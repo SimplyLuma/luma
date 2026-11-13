@@ -278,6 +278,40 @@ cp -r /lib/firmware/. /run/luma-husky-firmware/
 echo -n /run/luma-husky-firmware > /sys/module/firmware_class/parameters/path
 cp /luma/modules/*.ko /run/luma-husky-modules/ 2>/dev/null
 
+# --- 6b. modem image, read-only and root-only ----------------------------------
+# As stock mounts the booted slot's modem partition read-only
+# (/mnt/vendor/modem_img), Luma mounts it read-only (read-only loop, ext4
+# noload) where the modem driver's firmware-name points, inside a ramfs
+# (RAM only, never swapped) of mode 0700 root: the firmware loader reads it
+# with kernel credentials and no user can list or open it. Nothing else is
+# staged at boot: as on stock, the modem's NV (efs), CP signature (persist)
+# and replay data (modem_userdata) are read only by whatever starts the modem,
+# when it starts it, and are never copied ahead of time. The two slots can
+# carry different builds; the slot comes from androidboot.slot_suffix.
+modem_fw=/run/luma-husky-firmware/google/s5300
+partdev() {
+	for u in /sys/class/block/sd*/uevent; do
+		grep -qx "PARTNAME=$1" "$u" 2>/dev/null || continue
+		echo "/dev/$(sed -n 's/^DEVNAME=//p' "$u")"
+		return
+	done
+}
+mkdir -p "$modem_fw"
+if mount -t ramfs -o mode=0700,nodev,nosuid,noexec ramfs "$modem_fw"; then
+	slot=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot.slot_suffix=//p' | tail -n 1)
+	mpart=modem${slot:-_a} mdev=$(partdev "$mpart") mloop=""
+	if [ -b "$mdev" ] && mloop=$(losetup -f) && losetup -r "$mloop" "$mdev" &&
+		mkdir -p "$modem_fw/modem" &&
+		mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$mloop" "$modem_fw/modem"; then
+		say "$mpart mounted read-only for the modem"
+	else
+		[ -n "$mloop" ] && losetup -d "$mloop" 2>/dev/null
+		say "WARNING: $mpart not mounted; no modem image"
+	fi
+else
+	say "WARNING: no private modem directory; modem image not mounted"
+fi
+
 # --- 7. AoC: sensors, audio and Bluetooth ----------------------------------------
 # Audio: the calibration step and speaker-ready check, and the card's UCM
 # profile in a /run tree that PipeWire's alsa-lib reads (ALSA_CONFIG_UCM2; the
