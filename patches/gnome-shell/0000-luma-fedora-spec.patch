@@ -650,10 +650,13 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %{_userunitdir}/org.gnome.Shell-disable-extensions.service
  #{_userunitdir}/org.gnome.Shell.target
  %{_userunitdir}/org.gnome.Shell@.service
-@@ -272,6 +848,26 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
+@@ -272,6 +848,29 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/glib-2.0/schemas/*.xml
  
  %changelog
++* Sun Nov 29 2026 Project Luma <builds@project-luma.local> - 50.3-@RELEASE@
++- A second call's Answer and Decline act on that call, not on the first call's closed notification.
++
 +* Fri Nov 27 2026 Project Luma <builds@project-luma.local> - 50.3-1.luma.224
 +- Universal Clipboard: the newest copy reaches the account's other computers
 +  and handhelds through Connect Sync for two minutes; secrets and password
