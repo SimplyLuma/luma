@@ -752,19 +752,24 @@ class PhoneDaemon:
             self._window.destroy()
             self._window = None
         if outcome and self._call_id is not None and self._number:
+            # The call was logged under its own uid when it began; settle that
+            # row rather than adding a second one for the same call.
+            info = self._calls.get(self._call_id) or {}
+            uid = str(info.get("uid") or self._call_id)
             try:
                 duration = (
                     max(0, int(time.time()) - self._connected_at)
                     if self._connected_at else 0
                 )
-                self._store.add(
-                    self._number,
-                    direction="incoming",
-                    started=self._started_at or None,
-                    duration=duration,
-                    outcome=outcome,
-                    uid=self._call_id,
-                )
+                if not self._store.finish(uid, duration=duration, outcome=outcome):
+                    self._store.add(
+                        self._number,
+                        direction="incoming",
+                        started=self._started_at or None,
+                        duration=duration,
+                        outcome=outcome,
+                        uid=uid,
+                    )
             except Exception:
                 pass
             if outcome == "missed":
