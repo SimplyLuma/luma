@@ -713,6 +713,10 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %dir %{_sysconfdir}/skel/Photos
 
 %changelog
+* Sun Nov 29 2026 Malak Sedarous <18029995+malaksedarous@users.noreply.github.com> - 0.1.0-@RELEASE@
+- Phone: the shared call-history and policy folders are found when /home is a
+  link to /var/home, as on every ostree phone, so Phone opens there.
+
 * Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.1.0-1.luma.140
 - Connect: an empty or recreated store never deletes the account's copy.
   Messages, calls, Notes and Contacts snapshots and Photos refuse a push that
