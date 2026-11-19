@@ -235,9 +235,9 @@ class PhoneAgent:
         """Hear a native call and hand it to the call surface service if that isn't running."""
         if self.agent is None:
             return
-        from .phone_backend import IncomingCallMonitor, ModemCallMonitor, modem_voice_present
+        from .phone_backend import IncomingCallMonitor, ModemCallMonitor, ims_present, modem_voice_present
         # imsd owns native calls where it exists; otherwise ModemManager does.
-        monitor = IncomingCallMonitor if _ims_present() else ModemCallMonitor if modem_voice_present() else None
+        monitor = IncomingCallMonitor if ims_present() else ModemCallMonitor if modem_voice_present() else None
         if monitor is None:
             return
         try:
@@ -395,21 +395,6 @@ class PhoneAgent:
         self.agent.publish("missed-calls", self.missed)
         # The dock's unread badge: calls the person has not seen yet.
         self.agent.publish("badge", GLib.Variant("u", max(0, self.missed)))
-
-
-def _ims_present() -> bool:
-    """Whether this device has its own IMS call service (a handset)."""
-    try:
-        system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        from .phone_backend import ImsVoiceTransport
-        if name_has_owner(system, ImsVoiceTransport.BUS_NAME):
-            return True
-        names = system.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                                 "ListActivatableNames", None, GLib.VariantType("(as)"), Gio.DBusCallFlags.NONE,
-                                 2000, None).unpack()[0]
-        return ImsVoiceTransport.BUS_NAME in names
-    except GLib.Error:
-        return False
 
 
 def open_phone() -> None:

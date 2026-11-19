@@ -714,8 +714,9 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 
 %changelog
 * Sun Nov 29 2026 Malak Sedarous <18029995+malaksedarous@users.noreply.github.com> - 0.1.0-@RELEASE@
-- Phone: calls that reach ModemManager ring, show the call surface and can be
-  answered on phones without the IMS service.
+- Phone: on phones without the IMS service, calls through ModemManager ring,
+  show the call surface, can be answered, and can be placed from Phone; a
+  declined call appears once in Recents.
 
 * Sun Nov 29 2026 Malak Sedarous <18029995+malaksedarous@users.noreply.github.com> - 0.1.0-@RELEASE@
 - Phone: the shared call-history and policy folders are found when /home is a

@@ -52,6 +52,7 @@ from prairie_apps.phone_backend import (  # noqa: E402
     audio_input_muted,
     audio_output_route,
     classify_call_outcome,
+    is_modem_call,
     format_phone_number,
     set_audio_input_muted,
     set_audio_output_route,
@@ -504,9 +505,7 @@ class PhoneDaemon:
         return self._transport
 
     def _transport_for(self, call_id: str):
-        if call_id.startswith(ModemCallMonitor.ROOT + "/Call/"):
-            return ModemVoiceTransport()
-        return self._ims()
+        return ModemVoiceTransport() if is_modem_call(call_id) else self._ims()
 
     # -- signal handlers -------------------------------------------------
     def _on_added(self, call_id: str, direction: str, number: str) -> None:
