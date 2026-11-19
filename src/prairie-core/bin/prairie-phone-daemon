@@ -47,6 +47,8 @@ from prairie_apps.phone_backend import (  # noqa: E402
     CallStore,
     ImsVoiceTransport,
     IncomingCallMonitor,
+    ModemCallMonitor,
+    ModemVoiceTransport,
     audio_input_muted,
     audio_output_route,
     classify_call_outcome,
@@ -452,12 +454,22 @@ class PhoneDaemon:
             on_ended=self._on_ended,
             on_owner=self._owner_changed,
         )
+        # Phones without imsd place and receive calls through ModemManager.
+        # Its monitor ends its own calls when ModemManager goes away, so it
+        # needs no owner handler; the IMS one ends every call it tracks.
+        self._modem_monitor = ModemCallMonitor(
+            on_added=self._on_added,
+            on_incoming=self._on_incoming,
+            on_state=self._on_state,
+            on_ended=self._on_ended,
+        )
 
     # -- lifecycle -------------------------------------------------------
     def start(self) -> None:
         # Subscribe first; the monitor snapshots each appearing IMS owner.
         # An absent owner at boot is normal, not a fatal graphical failure.
         self._monitor.start()
+        self._modem_monitor.start()
 
     def _owner_changed(self, _owner):
         self._transport = None
@@ -478,6 +490,7 @@ class PhoneDaemon:
         self._incoming_indicator.withdraw()
         self._indicator.withdraw()
         self._monitor.stop()
+        self._modem_monitor.stop()
         if self._window is not None:
             self._window.stop()
             self._window.destroy()
@@ -489,6 +502,11 @@ class PhoneDaemon:
         if self._transport is None:
             self._transport = ImsVoiceTransport()
         return self._transport
+
+    def _transport_for(self, call_id: str):
+        if call_id.startswith(ModemCallMonitor.ROOT + "/Call/"):
+            return ModemVoiceTransport()
+        return self._ims()
 
     # -- signal handlers -------------------------------------------------
     def _on_added(self, call_id: str, direction: str, number: str) -> None:
@@ -642,7 +660,7 @@ class PhoneDaemon:
         self._ringer.stop()
         self._incoming_indicator.withdraw()
         try:
-            self._ims().accept(self._call_id)
+            self._transport_for(self._call_id).accept(self._call_id)
         except Exception:
             self._teardown("failed")
 
@@ -655,7 +673,7 @@ class PhoneDaemon:
         if info is not None:
             info["declined"] = not active
         try:
-            self._ims().hangup(self._call_id)
+            self._transport_for(self._call_id).hangup(self._call_id)
         except Exception:
             pass
         self._teardown("completed" if active else "rejected")
@@ -671,7 +689,7 @@ class PhoneDaemon:
         if not self._indicator_call_id:
             return
         try:
-            self._ims().hangup(self._indicator_call_id)
+            self._transport_for(self._indicator_call_id).hangup(self._indicator_call_id)
         except Exception:
             pass
 

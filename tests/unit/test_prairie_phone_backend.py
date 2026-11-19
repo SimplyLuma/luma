@@ -20,6 +20,7 @@ from prairie_apps.phone_backend import (  # noqa: E402
     FavouriteStore,
     ImsVoiceTransport,
     IncomingCallMonitor,
+    ModemCallMonitor,
     ModemVoiceTransport,
     audio_input_muted,
     audio_output_route,
@@ -221,6 +222,66 @@ class PhoneCapabilityTests(unittest.TestCase):
         monitor._handle_added(None, None, None, None, None, Parameters("incoming"))
         self.assertEqual(len(added), 2)
         self.assertEqual(incoming, [("call-incoming", "+15550101010")])
+
+    @staticmethod
+    def _modem_monitor(state, direction, events):
+        """A ModemCallMonitor over a fake bus holding one call with these properties."""
+        properties = {"State": state, "Direction": direction, "Number": "+15550101010"}
+
+        class Reply:
+            def unpack(self):
+                return (properties,)
+
+        class Bus:
+            def call_sync(self, *_arguments):
+                return Reply()
+
+        return ModemCallMonitor(
+            on_added=lambda *values: events.append(("added",) + values),
+            on_incoming=lambda *values: events.append(("incoming",) + values),
+            on_state=lambda *values: events.append(("state",) + values),
+            on_ended=lambda *values: events.append(("ended",) + values),
+            connection=Bus(),
+        )
+
+    @staticmethod
+    def _signal(*values):
+        class Parameters:
+            def unpack(self):
+                return values
+
+        return Parameters()
+
+    MODEM_CALL = "/org/freedesktop/ModemManager1/Call/4"
+
+    def test_modem_monitor_presents_a_ringing_incoming_call(self):
+        events = []
+        monitor = self._modem_monitor(state=3, direction=1, events=events)
+
+        monitor._handle_added(None, None, None, None, None, self._signal(self.MODEM_CALL))
+
+        self.assertIn(("incoming", self.MODEM_CALL, "+15550101010"), events)
+
+    def test_modem_monitor_does_not_present_an_outgoing_call(self):
+        events = []
+        monitor = self._modem_monitor(state=1, direction=2, events=events)
+
+        monitor._handle_added(None, None, None, None, None, self._signal(self.MODEM_CALL))
+
+        self.assertEqual(events, [("added", self.MODEM_CALL, "outgoing", "+15550101010")])
+
+    def test_modem_monitor_ends_a_call_the_remote_side_hangs_up_once(self):
+        events = []
+        monitor = self._modem_monitor(state=3, direction=1, events=events)
+        monitor._handle_added(None, None, None, None, None, self._signal(self.MODEM_CALL))
+        events.clear()
+        terminated, remote_hangup = 7, 4
+
+        monitor._handle_state(None, None, self.MODEM_CALL, None, None, self._signal(3, terminated, remote_hangup))
+        monitor._handle_deleted(None, None, None, None, None, self._signal(self.MODEM_CALL))
+
+        self.assertEqual(events, [("state", self.MODEM_CALL, "terminated", "remote-hangup"),
+                                  ("ended", self.MODEM_CALL)])
 
     def test_private_call_history(self):
         with tempfile.TemporaryDirectory() as root:

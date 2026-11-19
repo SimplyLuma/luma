@@ -12,7 +12,8 @@
   Missed Call notification with Call Back and Message. Without a phone chosen
   for calls it only watches for one to be chosen, having loaded nothing of
   Luma Connect.
-* **This device's own modem** (a handset's IMS service). The full-screen call
+* **This device's own modem** (a handset's IMS service, or ModemManager's voice
+  calls where there is none). The full-screen call
   surface above the lock screen belongs to prairie-phone-daemon, which is a
   GTK layer-shell process. When that service is not running, this agent hears
   the call first and starts it; while it runs, the agent leaves native calls to
@@ -232,11 +233,15 @@ class PhoneAgent:
     # -- this device's modem -------------------------------------------------------------
     def _start_native(self) -> None:
         """Hear a native call and hand it to the call surface service if that isn't running."""
-        if self.agent is None or not _ims_present():
+        if self.agent is None:
             return
-        from .phone_backend import IncomingCallMonitor
+        from .phone_backend import IncomingCallMonitor, ModemCallMonitor, modem_voice_present
+        # imsd owns native calls where it exists; otherwise ModemManager does.
+        monitor = IncomingCallMonitor if _ims_present() else ModemCallMonitor if modem_voice_present() else None
+        if monitor is None:
+            return
         try:
-            self._native_monitor = IncomingCallMonitor(on_incoming=self._native_incoming)
+            self._native_monitor = monitor(on_incoming=self._native_incoming)
             self._native_monitor.start()
         except GLib.Error:
             self._native_monitor = None

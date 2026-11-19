@@ -717,6 +717,162 @@ class IncomingCallMonitor:
             self.on_ended(str(call_id))
 
 
+class ModemCallMonitor:
+    """IncomingCallMonitor's callbacks, fed by ModemManager's voice calls.
+
+    A phone without Luma's IMS service (circuit-switched or CSFB voice through
+    ModemManager) creates its calls as /org/freedesktop/ModemManager1/Call/N
+    objects. Nothing subscribed to them, so an incoming call rang nowhere.
+    The call id handed to the callbacks is the call's object path, which
+    ModemVoiceTransport accepts and hangs up.
+
+    As with the IMS monitor, the peer address goes to the callbacks only; it is
+    never logged.
+    """
+
+    BUS_NAME = "org.freedesktop.ModemManager1"
+    ROOT = "/org/freedesktop/ModemManager1"
+    VOICE = "org.freedesktop.ModemManager1.Modem.Voice"
+    CALL = "org.freedesktop.ModemManager1.Call"
+    # MMCallState and MMCallDirection from ModemManager-enums.h.
+    STATES = {1: "dialing", 2: "ringing", 3: "incoming", 4: "active", 5: "held", 6: "waiting", 7: "terminated"}
+    INCOMING = 1
+    # MMCallStateReason, reduced to what classify_call_outcome understands.
+    REASONS = {4: "remote-hangup", 5: "refused-or-busy", 6: "error", 7: "audio-setup-failed"}
+
+    def __init__(self, on_added=None, on_incoming=None, on_state=None, on_ended=None,
+                 on_owner=None, connection=None) -> None:
+        self.on_added = on_added
+        self.on_incoming = on_incoming
+        self.on_state = on_state
+        self.on_ended = on_ended
+        self.on_owner = on_owner
+        self._connection = connection
+        self._subscriptions: list[int] = []
+        self._watch = 0
+        self._known: dict[str, str] = {}
+
+    def start(self) -> None:
+        import gi
+
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+
+        if self._watch:
+            return
+        self._connection = self._connection or Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        for interface, member, handler in (
+            (self.VOICE, "CallAdded", self._handle_added),
+            (self.VOICE, "CallDeleted", self._handle_deleted),
+            (self.CALL, "StateChanged", self._handle_state),
+        ):
+            self._subscriptions.append(self._connection.signal_subscribe(
+                self.BUS_NAME, interface, member, None, None, Gio.DBusSignalFlags.NONE, handler))
+        self._watch = Gio.bus_watch_name_on_connection(
+            self._connection, self.BUS_NAME, Gio.BusNameWatcherFlags.NONE,
+            lambda _connection, _name, owner: self._owner_changed(owner),
+            lambda *_args: self._owner_changed(None))
+
+    def stop(self) -> None:
+        from gi.repository import Gio
+        if self._watch:
+            Gio.bus_unwatch_name(self._watch)
+            self._watch = 0
+        for token in self._subscriptions:
+            self._connection.signal_unsubscribe(token)
+        self._subscriptions.clear()
+        self._known.clear()
+
+    def _owner_changed(self, owner) -> None:
+        # Calls of a vanished ModemManager are over; end them so they are logged.
+        for path in list(self._known):
+            self._end(path)
+        if callable(self.on_owner):
+            self.on_owner(owner)
+        if owner:
+            self._snapshot()
+
+    def _snapshot(self) -> None:
+        """Present calls that already exist, e.g. one ringing when the service starts."""
+        from gi.repository import GLib
+        try:
+            objects = self._connection.call_sync(
+                self.BUS_NAME, self.ROOT, "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+                None, GLib.VariantType("(a{oa{sa{sv}}})"), 0, 5000, None).unpack()[0]
+        except GLib.Error:
+            return
+        for interfaces in objects.values():
+            for path in interfaces.get(self.VOICE, {}).get("Calls", []):
+                self._added(str(path))
+
+    def _properties(self, path: str) -> dict:
+        from gi.repository import GLib
+        try:
+            return self._connection.call_sync(
+                self.BUS_NAME, path, "org.freedesktop.DBus.Properties", "GetAll",
+                GLib.Variant("(s)", (self.CALL,)), GLib.VariantType("(a{sv})"), 0, 5000, None).unpack()[0]
+        except GLib.Error:
+            return {}
+
+    def _added(self, path: str) -> None:
+        if path in self._known:
+            return
+        properties = self._properties(path)
+        state = int(properties.get("State", 0))
+        if not properties or state == 7:
+            return
+        direction = "incoming" if int(properties.get("Direction", 0)) == self.INCOMING else "outgoing"
+        number = str(properties.get("Number", ""))
+        self._known[path] = direction
+        if callable(self.on_added):
+            self.on_added(path, direction, number)
+        if direction == "incoming" and state in (3, 6) and callable(self.on_incoming):
+            self.on_incoming(path, number)
+        if state in (4, 5, 6) and callable(self.on_state):
+            self.on_state(path, self.STATES[state], "")
+
+    def _end(self, path: str) -> None:
+        if self._known.pop(path, None) is not None and callable(self.on_ended):
+            self.on_ended(path)
+
+    def _handle_added(self, _conn, _sender, _path, _iface, _signal, params) -> None:
+        (path,) = params.unpack()
+        self._added(str(path))
+
+    def _handle_deleted(self, _conn, _sender, _path, _iface, _signal, params) -> None:
+        (path,) = params.unpack()
+        self._end(str(path))
+
+    def _handle_state(self, _conn, _sender, path, _iface, _signal, params) -> None:
+        _old, new, reason = params.unpack()
+        if path not in self._known:
+            self._added(path)
+            return
+        if new == 7:
+            if callable(self.on_state):
+                self.on_state(path, "terminated", self.REASONS.get(int(reason), ""))
+            self._end(path)
+        elif new in self.STATES and callable(self.on_state):
+            self.on_state(path, self.STATES[new], "")
+
+
+def modem_voice_present() -> bool:
+    """Whether ModemManager has a modem with voice calls (a handset without imsd)."""
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+    try:
+        system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        objects = system.call_sync(
+            ModemCallMonitor.BUS_NAME, ModemCallMonitor.ROOT, "org.freedesktop.DBus.ObjectManager",
+            "GetManagedObjects", None, GLib.VariantType("(a{oa{sa{sv}}})"), Gio.DBusCallFlags.NO_AUTO_START,
+            2000, None).unpack()[0]
+    except GLib.Error:
+        return False
+    return any(ModemCallMonitor.VOICE in interfaces for interfaces in objects.values())
+
+
 def preferred_voice_transport():
     """Keep the installed native IMS owner through discovery/registration loss."""
     # This packaged service is the FP6 native voice ownership contract.

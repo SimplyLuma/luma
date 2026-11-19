@@ -714,6 +714,10 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 
 %changelog
 * Sun Nov 29 2026 Malak Sedarous <18029995+malaksedarous@users.noreply.github.com> - 0.1.0-@RELEASE@
+- Phone: calls that reach ModemManager ring, show the call surface and can be
+  answered on phones without the IMS service.
+
+* Sun Nov 29 2026 Malak Sedarous <18029995+malaksedarous@users.noreply.github.com> - 0.1.0-@RELEASE@
 - Phone: the shared call-history and policy folders are found when /home is a
   link to /var/home, as on every ostree phone, so Phone opens there.
 
