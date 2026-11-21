@@ -38,7 +38,9 @@ a page (overlay-apps) with "N apps allowed · M showing now", an Allowed group
 its overlay is on screen, a switch) and a Not allowed group: only apps that
 asked and were refused ("Asked yesterday"); apps that never asked are not
 listed. A switch moves no row while the page is shown. Switches call
-SetCapability(app, 4, allowed). Phone and TV draw the same pages in their
+SetCapability(app, 4, allowed). The Shell's Overlay settings link opens it:
+launch-panel ('applications', ['overlay-apps']), as does
+`gnome-control-center applications overlay-apps`. Phone and TV draw the same pages in their
 own layouts; there the usage shares the description's wrapping line, and on
 a TV the violet dot goes into the indented heading.
 
@@ -813,7 +815,7 @@ index 3f4a66d..bf2a987 100644
     * (VM run 20260930T230328-dp13-heads2-mirror), Mirror kept and kept on
     * reopening (20260930T230745-dp15-heads2-mirror-keep), Join from mirror
 diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
-index 1855b8d..709dc22 100644
+index 1855b8d..b458091 100644
 --- a/shell/cc-luma-shell.c
 +++ b/shell/cc-luma-shell.c
 @@ -45,6 +45,7 @@ static const struct { const char *page; const char *panel; } routes[] = {
@@ -824,6 +826,27 @@ index 1855b8d..709dc22 100644
    { "accounts", "online-accounts" }, { "acct-fm", "online-accounts" }, { "acct-nc", "online-accounts" },
    { "privacy", "privacy" }, { "p-lock", "privacy" }, { "p-loc", "privacy" }, { "p-cam", "privacy" },
    { "p-mic", "privacy" }, { "p-files", "privacy" }, { "p-diag", "privacy" }, { "p-dev", "privacy" },
+@@ -254,6 +255,20 @@ shell_set_active_panel_from_id (CcShell *shell, const char *id, GVariant *parame
+   CcLumaShell *self = CC_LUMA_SHELL (shell);
+   const char *page = cc_luma_shell_page_for_panel (id);
+   gboolean has_parameters = parameters && g_variant_n_children (parameters) > 0;
++  /* A LumaUI page under the panel, named after it: ('applications', ['overlay-apps']),
++   * as the Shell's links send it and `gnome-control-center applications overlay-apps`. */
++  if (has_parameters)
++    {
++      g_autoptr (GVariant) first = g_variant_get_child_value (parameters, 0);
++      g_autoptr (GVariant) value = g_variant_is_of_type (first, G_VARIANT_TYPE_VARIANT) ? g_variant_get_variant (first) : g_variant_ref (first);
++      const char *sub = g_variant_is_of_type (value, G_VARIANT_TYPE_STRING) ? g_variant_get_string (value, NULL) : NULL;
++      if (sub && g_strcmp0 (sub, "overlay-apps") == 0 && g_str_equal (id, "applications"))
++        {
++          if (cc_luma_live_page_ready (self->model, sub) && show_view (self, sub))
++            return TRUE;
++          return show_panel (self, id, sub, NULL, error);
++        }
++    }
+   /* A panel asked for with parameters (a device, a subpage) is the panel's. */
+   if (page && !has_parameters && cc_luma_live_page_ready (self->model, page) && show_view (self, page))
+     return TRUE;
 diff --git a/shell/cc-luma-view-application-options.c b/shell/cc-luma-view-application-options.c
 index f93bb71..56118ac 100644
 --- a/shell/cc-luma-view-application-options.c

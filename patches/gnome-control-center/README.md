@@ -361,7 +361,8 @@ Desktop background and Take the keyboard, each with its usage ("Used today",
 "Never used"); usage and tile are violet (LumaUI token `overlay`) only while
 the capability is in use. **Apps › Display over other apps** lists the apps
 allowed to draw overlays and those that asked and were refused; apps that
-never asked are not listed. Every switch calls `SetCapability`, which stores
+never asked are not listed; `launch-panel` `('applications', ['overlay-apps'])`
+and `gnome-control-center applications overlay-apps` open it. Every switch calls `SetCapability`, which stores
 the choice (permission store table `luma`, entry `display-over-apps`) and
 applies it at once. Desktop background replaces Change wallpaper and Take the
 keyboard replaces Keyboard shortcuts: the one switch also writes the portal's
