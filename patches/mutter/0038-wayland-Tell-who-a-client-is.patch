@@ -17,9 +17,9 @@ Mutter has no wp_security_context_v1, and capsules reach the display
 socket directly, so the peer's credentials are what can be trusted here.
 ---
  src/meson.build                           |   2 +
- src/wayland/meta-wayland-client-sandbox.c | 332 ++++++++++++++++++++++
+ src/wayland/meta-wayland-client-sandbox.c | 336 ++++++++++++++++++++++
  src/wayland/meta-wayland-client-sandbox.h |  58 ++++
- 3 files changed, 392 insertions(+)
+ 3 files changed, 396 insertions(+)
  create mode 100644 src/wayland/meta-wayland-client-sandbox.c
  create mode 100644 src/wayland/meta-wayland-client-sandbox.h
 
@@ -38,10 +38,10 @@ index 8f207d9..aff45aa 100644
  ]
 diff --git a/src/wayland/meta-wayland-client-sandbox.c b/src/wayland/meta-wayland-client-sandbox.c
 new file mode 100644
-index 0000000..2125783
+index 0000000..c112997
 --- /dev/null
 +++ b/src/wayland/meta-wayland-client-sandbox.c
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,336 @@
 +/*
 + * Copyright (C) 2026 Project Luma
 + *
@@ -256,6 +256,7 @@ index 0000000..2125783
 +          MetaWaylandClientIdentity *identity)
 +{
 +  g_autofree char *leaf = NULL;
++  MetaWaylandClient *wayland_client;
 +  pid_t pid = 0;
 +  uid_t uid;
 +  gid_t gid;
@@ -264,7 +265,10 @@ index 0000000..2125783
 +
 +  wl_client_get_credentials (client, &pid, &uid, &gid);
 +
-+  if (meta_get_wayland_client (client) || (pid > 0 && pid == getpid ()))
++  wayland_client = meta_get_wayland_client (client);
++  if ((wayland_client &&
++       meta_wayland_client_get_kind (wayland_client) != META_WAYLAND_CLIENT_KIND_PUBLIC) ||
++      (pid > 0 && pid == getpid ()))
 +    {
 +      identity->is_shell = TRUE;
 +      return;

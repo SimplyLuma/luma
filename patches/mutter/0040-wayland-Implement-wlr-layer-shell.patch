@@ -48,11 +48,11 @@ layer-shell-surfaces-changed report what is on screen.
  src/core/window-private.h              |    9 +
  src/core/window.c                      |   12 +-
  src/core/workspace-private.h           |    4 +
- src/core/workspace.c                   |   36 +
+ src/core/workspace.c                   |   32 +
  src/meson.build                        |    3 +
  src/meta/compositor.h                  |    3 +
  src/meta/meta-wayland-compositor.h     |   57 +
- src/wayland/meta-wayland-layer-shell.c | 2854 ++++++++++++++++++++++++
+ src/wayland/meta-wayland-layer-shell.c | 2885 ++++++++++++++++++++++++
  src/wayland/meta-wayland-layer-shell.h |   47 +
  src/wayland/meta-wayland-private.h     |    2 +
  src/wayland/meta-wayland-surface.c     |    5 +
@@ -60,7 +60,7 @@ layer-shell-surfaces-changed report what is on screen.
  src/wayland/meta-wayland.c             |   56 +
  src/wayland/meta-window-wayland.c      |   50 +
  src/wayland/meta-window-wayland.h      |    3 +
- 18 files changed, 3253 insertions(+), 5 deletions(-)
+ 18 files changed, 3280 insertions(+), 5 deletions(-)
  create mode 100644 src/wayland/meta-wayland-layer-shell.c
  create mode 100644 src/wayland/meta-wayland-layer-shell.h
 
@@ -347,20 +347,18 @@ index 854c7ec..241c939 100644
  GList * meta_workspace_get_onmonitor_region (MetaWorkspace      *workspace,
                                               MetaLogicalMonitor *logical_monitor);
 diff --git a/src/core/workspace.c b/src/core/workspace.c
-index 9c61890..d4923a5 100644
+index 9c61890..3de9203 100644
 --- a/src/core/workspace.c
 +++ b/src/core/workspace.c
-@@ -46,6 +46,9 @@
+@@ -46,6 +46,7 @@
  #include "core/meta-workspace-manager-private.h"
  #include "core/workspace-private.h"
  #include "meta/prefs.h"
-+#ifdef HAVE_WAYLAND
 +#include "wayland/meta-wayland-layer-shell.h"
-+#endif
  
  void meta_workspace_queue_calc_showing   (MetaWorkspace *workspace);
  static void focus_ancestor_or_mru_window (MetaWorkspace *workspace,
-@@ -83,6 +86,8 @@ typedef struct _MetaWorkspaceLogicalMonitorData
+@@ -83,6 +84,8 @@ typedef struct _MetaWorkspaceLogicalMonitorData
  {
    GList *logical_monitor_region;
    MtkRectangle logical_monitor_work_area;
@@ -369,23 +367,21 @@ index 9c61890..d4923a5 100644
  } MetaWorkspaceLogicalMonitorData;
  
  typedef struct _MetaWorkspaceFocusableAncestorData
-@@ -1010,6 +1015,15 @@ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
+@@ -1010,6 +1013,13 @@ meta_workspace_ensure_work_areas_validated (MetaWorkspace *workspace)
                                              &logical_monitor->rect,
                                              &work_area);
  
 +      /* Layer-shell exclusive zones, arranged inside what the shell left. */
 +      data->logical_monitor_shell_work_area = work_area;
-+#ifdef HAVE_WAYLAND
 +      meta_wayland_layer_shell_apply_exclusive_zones (
 +        meta_context_get_wayland_compositor (context),
 +        logical_monitor,
 +        &work_area);
-+#endif
 +
        if (workspace->display->work_area_inset > 0)
          {
            const MtkRectangle *monitor = &logical_monitor->rect;
-@@ -1196,6 +1210,28 @@ meta_workspace_get_work_area_for_logical_monitor (MetaWorkspace      *workspace,
+@@ -1196,6 +1206,28 @@ meta_workspace_get_work_area_for_logical_monitor (MetaWorkspace      *workspace,
                                              area);
  }
  
@@ -524,10 +520,10 @@ index 7f4a507..9bd9421 100644
  G_END_DECLS
 diff --git a/src/wayland/meta-wayland-layer-shell.c b/src/wayland/meta-wayland-layer-shell.c
 new file mode 100644
-index 0000000..2b54695
+index 0000000..77a91f9
 --- /dev/null
 +++ b/src/wayland/meta-wayland-layer-shell.c
-@@ -0,0 +1,2854 @@
+@@ -0,0 +1,2885 @@
 +/*
 + * wlr-layer-shell-unstable-v1 for Mutter.
 + *
@@ -706,6 +702,7 @@ index 0000000..2b54695
 +  gulong monitors_changed_id;
 +  gulong workareas_changed_id;
 +  gulong focus_window_id;
++  gulong fullscreen_id;
 +  gulong active_workspace_id;
 +};
 +
@@ -2133,6 +2130,20 @@ index 0000000..2b54695
 +
 +static gboolean layer_shell_update_limits_cb (gpointer user_data);
 +
++/* Surfaces of one application on one output count together; without an
++ * application ID, those of one process. */
++static char *
++layer_surface_coverage_key (MetaWaylandLayerSurface *layer_surface,
++                            MetaLogicalMonitor      *logical_monitor)
++{
++  if (layer_surface->app_id)
++    return g_strdup_printf ("%s\x1f%d", layer_surface->app_id,
++                            logical_monitor->number);
++
++  return g_strdup_printf ("\x1f%d\x1f%d", layer_surface->pid,
++                          logical_monitor->number);
++}
++
 +static void
 +add_app (GPtrArray  *apps,
 +         const char *app)
@@ -2279,8 +2290,7 @@ index 0000000..2b54695
 +          layer_surface_is_exempt (layer_surface, window, logical_monitor))
 +        continue;
 +
-+      key = g_strdup_printf ("%s\x1f%d\x1f%d", layer_surface_app (layer_surface),
-+                             layer_surface->pid, logical_monitor->number);
++      key = layer_surface_coverage_key (layer_surface, logical_monitor);
 +      total = g_hash_table_lookup (totals, key);
 +      if (!total)
 +        {
@@ -2309,8 +2319,7 @@ index 0000000..2b54695
 +      if (!layer_surface_is_exempt (layer_surface, window, logical_monitor))
 +        {
 +          g_autofree char *key =
-+            g_strdup_printf ("%s\x1f%d\x1f%d", layer_surface_app (layer_surface),
-+                             layer_surface->pid, logical_monitor->number);
++            layer_surface_coverage_key (layer_surface, logical_monitor);
 +
 +          total = g_hash_table_lookup (totals, key);
 +        }
@@ -3061,6 +3070,9 @@ index 0000000..2b54695
 +meta_wayland_layer_surface_dispose (GObject *object)
 +{
 +  MetaWaylandLayerSurface *layer_surface = META_WAYLAND_LAYER_SURFACE (object);
++  MetaWaylandLayerShell *layer_shell = layer_surface->layer_shell;
++  gboolean reserved = layer_surface->mapped &&
++                      layer_state_reserves (&layer_surface->current);
 +
 +  if (layer_surface->output)
 +    g_clear_signal_handler (&layer_surface->output_destroyed_id,
@@ -3073,6 +3085,16 @@ index 0000000..2b54695
 +
 +  layer_surface_reset (layer_surface);
 +  layer_surface_detach (layer_surface);
++  layer_surface->mapped = FALSE;
++
++  /* The wl_surface can go first (a client that quits): what it reserved
++   * and covered goes with it. */
++  if (layer_shell)
++    {
++      if (reserved)
++        layer_shell_invalidate_work_areas (layer_shell);
++      layer_shell_arrange (layer_shell);
++    }
 +
 +  G_OBJECT_CLASS (meta_wayland_layer_surface_parent_class)->dispose (object);
 +}
@@ -3292,6 +3314,10 @@ index 0000000..2b54695
 +  layer_shell->focus_window_id =
 +    g_signal_connect (display, "notify::focus-window",
 +                      G_CALLBACK (on_focus_window_changed), layer_shell);
++  /* A full-screen window, the game under an overlay, changes its turn. */
++  layer_shell->fullscreen_id =
++    g_signal_connect_swapped (display, "in-fullscreen-changed",
++                              G_CALLBACK (layer_shell_update_limits), layer_shell);
 +}
 +
 +static void
@@ -3304,6 +3330,7 @@ index 0000000..2b54695
 +    {
 +      g_clear_signal_handler (&layer_shell->workareas_changed_id, display);
 +      g_clear_signal_handler (&layer_shell->focus_window_id, display);
++      g_clear_signal_handler (&layer_shell->fullscreen_id, display);
 +    }
 +}
 +

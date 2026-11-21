@@ -166,7 +166,7 @@ async function run() {
         bar.lines().join('|'));
     const barWindow = await bar.waitWindow();
     check('bar is a dock window', barWindow?.get_window_type() === Meta.WindowType.DOCK);
-    check('bar at the top edge', barWindow && rect(barWindow).y === monitor.y &&
+    check('bar at the top of the work area', barWindow && rect(barWindow).y === base.y &&
         rect(barWindow).width === 1920 && rect(barWindow).height === 30,
     JSON.stringify(barWindow && rect(barWindow)));
     await sleep(300);
