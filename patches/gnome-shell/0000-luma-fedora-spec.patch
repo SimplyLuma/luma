@@ -511,7 +511,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +tar -xf %{SOURCE9034} -C data/icons/scalable/status --exclude=LICENSE
 +tar -xOf %{SOURCE9034} LICENSE > LUCIDE-KEYCAP-LICENSE.txt
 +# The layer-shell name tag's violet is the LumaUI overlay token (0380).
-+printf '// Generated from design-tokens.json (overlay) in %%prep.\nexport const OVERLAY = "%%s";\n' \
++printf '// Generated from design-tokens.json (overlay) when the package is built.\nexport const OVERLAY = "%%s";\n' \
 +  "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["overlay"]["color"])' %{SOURCE9081})" \
 +  > js/ui/lumaLayerShellTokens.js
  
