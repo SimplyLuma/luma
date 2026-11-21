@@ -337,6 +337,9 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-page.lumaui-plain .luma-options-page-header { margin-bottom: 0; spacing: 4px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-page.lumaui-plain .luma-options-page-meta { margin-right: 7px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-page.lumaui-plain .luma-options-page-scroll { margin: 0 6px; }
+/* In a drawer the sheet keeps its own padding: nothing hangs. */
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .luma-options-page.lumaui-plain .luma-options-page-scroll { margin: 0; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .luma-options-page.lumaui-plain .luma-options-page-meta { margin-right: 4px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-page-meta { font-size: 12px; color: rgba(238,240,244,.5); margin-right: 4px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .luma-options-page-meta,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .luma-options-page-meta { color: rgba(22,25,29,.5); }
