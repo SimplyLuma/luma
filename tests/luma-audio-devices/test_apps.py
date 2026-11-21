@@ -132,8 +132,11 @@ class Capture(unittest.TestCase):
 
 
 class _Info:
-    def __init__(self, desktop_id, name, icon=None, commandline=None, wm_class=None):
+    def __init__(self, desktop_id, name, icon=None, commandline=None, wm_class=None, keys=None):
         self._id, self._name, self._icon, self._cmd, self._wm = desktop_id, name, icon, commandline, wm_class
+        self._keys = keys or {}
+
+    def get_boolean(self, key): return self._keys.get(key) == "true"
 
     def get_id(self): return self._id
     def get_name(self): return self._name
@@ -160,6 +163,9 @@ class _Gio:
             _Info("mpv.desktop", "mpv Media Player", "mpv", "mpv --player-operation-mode=pseudo-gui -- %U"),
             _Info("org.gnome.Rhythmbox3.desktop", "Rhythmbox", "org.gnome.Rhythmbox3", "rhythmbox %U"),
             _Info("spotify.desktop", "Spotify", "spotify-client", "env LD_PRELOAD= spotify %U", "Spotify"),
+            _Info("org.projectluma.Messages.desktop", "Messages", "org.projectluma.Messages", "prairie-messages",
+                  keys={"X-Luma-Scoped-Alerts": "true"}),
+            _Info("org.projectluma.Phone.desktop", "Phone", "org.projectluma.Phone", "prairie-phone"),
         ]
 
         @staticmethod
@@ -194,6 +200,14 @@ class Identity(unittest.TestCase):
 
     def test_system(self):
         self.assertEqual(self.index.identify(apps.SYSTEM_KEY, {}).name, "System sounds")
+
+    def test_scoped_alerts_are_declared_by_the_installed_app(self):
+        # Installed and declared; installed without the key; not installed.
+        self.assertTrue(self.index.scopes_alerts("org.projectluma.Messages"))
+        self.assertFalse(self.index.scopes_alerts("org.projectluma.Phone"))
+        self.assertFalse(self.index.scopes_alerts("org.example.Missing"))
+        # Only the app's own entry declares it, never one found by another name.
+        self.assertFalse(self.index.scopes_alerts("prairie-messages"))
 
 
 class _Control:
@@ -241,8 +255,7 @@ class MixerModel(unittest.TestCase):
         self.assertTrue(mixer.update(self.graph()))
         rows = {row["id"]: row for row in mixer.rows()}
         # The other sounds first, then apps in the order they started.
-        self.assertEqual(list(rows), ["@system", "org.projectluma.Phone",
-                                      "ToneA", "paplay"])
+        self.assertEqual(list(rows), ["@system", "ToneA", "paplay"])
         self.assertEqual([r["id"] for r in rows.values() if r["listed"]], ["ToneA", "paplay"])
         self.assertEqual(rows["paplay"]["output"], "")
         self.assertEqual(rows["@system"]["name"], "System sounds")
