@@ -95,6 +95,9 @@ def main() -> int:
     loop.run()
     assert idle.pipeline is None, "the last widget gone, the pipeline goes"
     idle.stop()
+    loop = GLib.MainLoop()
+    GLib.timeout_add(500, loop.quit)
+    loop.run()  # the programs' own threads finish before the interpreter goes
     return 0
 
 
