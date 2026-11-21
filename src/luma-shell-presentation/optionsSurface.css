@@ -338,6 +338,7 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-page.lumaui-plain .luma-options-page-meta { margin-right: 7px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-page.lumaui-plain .luma-options-page-scroll { margin: 0 6px; }
 /* In a drawer the sheet keeps its own padding: nothing hangs. */
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options.lumaui-plain-open { padding: 11px 17px 14px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .luma-options-page.lumaui-plain .luma-options-page-scroll { margin: 0; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .luma-options-page.lumaui-plain .luma-options-page-meta { margin-right: 4px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-page-meta { font-size: 12px; color: rgba(238,240,244,.5); margin-right: 4px; }
