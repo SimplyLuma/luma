@@ -64,6 +64,9 @@ export const MediaRow = GObject.registerClass({
         this._title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._line = new St.Label({style_class: 'lumaui-media-row-line'});
         this._line.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        // Drawn 2 px into the title's box: the words box has no spacing, and the
+        // line is lifted 1 px more without moving the slider under it.
+        this._line.translation_y = -1;
         this.slider = new Slider(0);
         this.slider.add_style_class_name('lumaui-media-row-slider');
         this.slider.x_expand = true;
