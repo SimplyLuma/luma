@@ -21,6 +21,9 @@ const results = [];
 const shots = [];
 
 const compositor = global.context.get_wayland_compositor();
+const seat = Clutter.get_default_backend().get_default_seat();
+const virtualKeyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+const virtualPointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
 const overlayGroup = global.compositor.get_layer_overlay_group();
 
 const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
@@ -147,6 +150,9 @@ async function ensureDesktop() {
 
 async function run() {
     await ensureDesktop();
+    // Headless Mutter has no keymap until a keyboard exists; a client that
+    // binds wl_keyboard before that crashes it in send_keymap().
+    await sleep(2000);
     const monitor = global.display.get_monitor_geometry(0);
     const base = workArea();
     check('virtual monitor', monitor.width === 1920 && monitor.height === 1080,

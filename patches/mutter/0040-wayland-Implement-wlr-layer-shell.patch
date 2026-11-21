@@ -44,15 +44,15 @@ layer-shell-surfaces-changed report what is on screen.
 ---
  src/compositor/compositor-private.h    |    3 +
  src/compositor/compositor.c            |  108 +-
- src/core/display-private.h             |    4 +
- src/core/window-private.h              |    8 +
+ src/core/display-private.h             |    5 +
+ src/core/window-private.h              |    9 +
  src/core/window.c                      |   12 +-
  src/core/workspace-private.h           |    4 +
  src/core/workspace.c                   |   36 +
  src/meson.build                        |    3 +
  src/meta/compositor.h                  |    3 +
  src/meta/meta-wayland-compositor.h     |   57 +
- src/wayland/meta-wayland-layer-shell.c | 2842 ++++++++++++++++++++++++
+ src/wayland/meta-wayland-layer-shell.c | 2854 ++++++++++++++++++++++++
  src/wayland/meta-wayland-layer-shell.h |   47 +
  src/wayland/meta-wayland-private.h     |    2 +
  src/wayland/meta-wayland-surface.c     |    5 +
@@ -60,7 +60,7 @@ layer-shell-surfaces-changed report what is on screen.
  src/wayland/meta-wayland.c             |   56 +
  src/wayland/meta-window-wayland.c      |   50 +
  src/wayland/meta-window-wayland.h      |    3 +
- 18 files changed, 3239 insertions(+), 5 deletions(-)
+ 18 files changed, 3253 insertions(+), 5 deletions(-)
  create mode 100644 src/wayland/meta-wayland-layer-shell.c
  create mode 100644 src/wayland/meta-wayland-layer-shell.h
 
@@ -252,28 +252,29 @@ index d1bf807..34f5e31 100644
    meta_cullable_cull_unobscured (META_CULLABLE (priv->feedback_group), unobscured_region);
    mtk_region_unref (unobscured_region);
 diff --git a/src/core/display-private.h b/src/core/display-private.h
-index e0b15aa..f14664e 100644
+index e0b15aa..94f43b3 100644
 --- a/src/core/display-private.h
 +++ b/src/core/display-private.h
-@@ -69,6 +69,10 @@ typedef struct _MetaX11Display MetaX11Display;
- 
- struct _MetaDisplay
+@@ -71,6 +71,11 @@ struct _MetaDisplay
  {
+   GObject parent_instance;
+ 
 +  /* Layer surfaces and their popups are not shown (the session is
 +   * locked). */
 +  gboolean layer_surfaces_hidden;
 +
-   GObject parent_instance;
- 
++
    /* Logical pixels every monitor's work area keeps from edges no strut covers. */
+   int work_area_inset;
+ 
 diff --git a/src/core/window-private.h b/src/core/window-private.h
-index fac0668..4988920 100644
+index fac0668..e2886da 100644
 --- a/src/core/window-private.h
 +++ b/src/core/window-private.h
-@@ -232,6 +232,14 @@ typedef struct _MetaSizeHints {
- 
- struct _MetaWindow
+@@ -234,6 +234,15 @@ struct _MetaWindow
  {
+   GObject parent_instance;
+ 
 +  /* wlr-layer-shell: a layer surface backs this window, on layer
 +   * layer_shell_layer (0 background ... 3 overlay). The layer shell alone
 +   * places such a window. */
@@ -282,9 +283,10 @@ index fac0668..4988920 100644
 +  /* The last click or touch on it (g_get_monotonic_time ()). */
 +  int64_t layer_shell_last_action_us;
 +
-   GObject parent_instance;
- 
++
    MetaDisplay *display;
+   uint64_t id;
+   guint64 stamp;
 diff --git a/src/core/window.c b/src/core/window.c
 index 6f1e357..1d05359 100644
 --- a/src/core/window.c
@@ -522,10 +524,10 @@ index 7f4a507..9bd9421 100644
  G_END_DECLS
 diff --git a/src/wayland/meta-wayland-layer-shell.c b/src/wayland/meta-wayland-layer-shell.c
 new file mode 100644
-index 0000000..34d4de3
+index 0000000..2b54695
 --- /dev/null
 +++ b/src/wayland/meta-wayland-layer-shell.c
-@@ -0,0 +1,2842 @@
+@@ -0,0 +1,2854 @@
 +/*
 + * wlr-layer-shell-unstable-v1 for Mutter.
 + *
@@ -1285,8 +1287,11 @@ index 0000000..34d4de3
 +
 +  window = meta_window_wayland_new (display, surface);
 +  meta_wayland_shell_surface_set_window (shell_surface, window);
++  window->type = META_WINDOW_NORMAL;
++  meta_window_set_type (window, window_type_for_layer (layer_surface->current.layer));
 +  layer_surface_update_window (layer_surface, window);
 +  meta_compositor_sync_window_group (display->compositor, window);
++  meta_window_update_layer (window);
 +}
 +
 +static void
@@ -3020,8 +3025,17 @@ index 0000000..34d4de3
 +meta_wayland_layer_surface_managed (MetaWaylandShellSurface *shell_surface,
 +                                    MetaWindow              *window)
 +{
-+  layer_surface_update_window (META_WAYLAND_LAYER_SURFACE (shell_surface),
-+                               window);
++  MetaWaylandLayerSurface *layer_surface =
++    META_WAYLAND_LAYER_SURFACE (shell_surface);
++
++  /* The window is still being constructed: what the compositor and the
++   * stack read when it is added. layer_surface_create_window() does the
++   * rest. */
++  window->is_layer_surface = TRUE;
++  window->layer_shell_layer = layer_surface->current.layer;
++  window->type = window_type_for_layer (layer_surface->current.layer);
++  window->input = layer_surface->current.keyboard_interactivity !=
++                  ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
 +}
 +
 +static void
