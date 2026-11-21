@@ -21,7 +21,7 @@ mkdir -p "$out/build" "$out/runtime" "$out/config/glib-2.0/settings" "$out/data"
 chmod 0700 "$out/runtime"
 rm -f "$out"/*.png "$out"/*.log "$out/result.json"
 
-protocol=$repo/src/luma-platform/protocols/wlr-layer-shell-unstable-v1.xml
+protocol=$repo/patches/mutter/protocols/wlr-layer-shell-unstable-v1.xml
 xdg_shell=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
 for xml in "$protocol" "$xdg_shell"; do
   base=$(basename "$xml" .xml)

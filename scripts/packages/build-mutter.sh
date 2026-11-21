@@ -60,7 +60,7 @@ printf '%s  %s\n' "$shape_protocol_sha256" "$shape_protocol" | sha256sum --check
   exit 1
 }
 
-layer_shell_protocol="$repo_root/src/luma-platform/protocols/wlr-layer-shell-unstable-v1.xml"
+layer_shell_protocol="$repo_root/patches/mutter/protocols/wlr-layer-shell-unstable-v1.xml"
 printf '%s  %s\n' "$layer_shell_protocol_sha256" "$layer_shell_protocol" | sha256sum --check --status || {
   printf 'error: wlr-layer-shell-unstable-v1 protocol checksum mismatch\n' >&2
   exit 1
