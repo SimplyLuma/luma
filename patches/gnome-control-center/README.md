@@ -351,3 +351,22 @@ Systems, Inc.") and a row that opens Cisco's terms
 rule allows for the active local session, then reads the status again.
 Without luma-openh264 the rows are left out; the Apps page does not wait for
 the status.
+
+`0109-lumaui-apps-display-over-other-apps.patch`: what apps may draw outside
+their windows (layer-shell surfaces; Mutter 0038–0040, gnome-shell 0380),
+read from the Shell's `org.projectluma.LayerShell1` (`Apps`, `Surfaces`,
+`OverlayApps`) by a new adapter, `layer`, as `CFLAYER`. An app's page gets an
+**On screen** group above Allowed to: Display over other apps, Add a panel,
+Desktop background and Take the keyboard, each with its usage ("Used today",
+"Never used"); usage and tile are violet (LumaUI token `overlay`) only while
+the capability is in use. **Apps › Display over other apps** lists the apps
+allowed to draw overlays and those that asked and were refused; apps that
+never asked are not listed. Every switch calls `SetCapability`, which stores
+the choice (permission store table `luma`, entry `display-over-apps`) and
+applies it at once. Desktop background replaces Change wallpaper and Take the
+keyboard replaces Keyboard shortcuts: the one switch also writes the portal's
+`wallpaper` entry (sandboxed apps) and GNOME Shell's `shortcuts-inhibitor`
+entry, and shows on when either allows it. Without the interface nothing is
+drawn and the old rows stay. `layers-2` and `panel-top` travel in Settings'
+resources until LumaUI's icon theme has them. Test:
+`luma-settings-layer-shell`; conform: `settings-overlay-perms`.

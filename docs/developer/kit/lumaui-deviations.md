@@ -165,6 +165,11 @@ Depot (`depot-redesign`) against the Design Center mockup:
 - `depot-specimen-panel`: FramedPicture draws a specimen's panel (round clip and drop shadow) in its own snapshot at the specimen's box, so the capture gives them to the Off and On panel itself; the mockup draws them on its parent at the same box. Radius and shadow of that panel only.
 - `depot-float-back-blur`: `no-backdrop-blur` for the item page's floating Back key over a picture, up to ΔE 5.
 
+## Settings Display over other apps (overlay-perms-*)
+
+- overlay-perms-lone-row: the list's Not allowed group holds one row. GTK clips that row with its group's 16 px corners and the comparator gives the clip, and the standard Settings group's filled well behind it, to the row; the reference's row is transparent over a hairline card. The two-row Allowed group draws the same way and is not reported.
+- overlay-perms-hero-wash: the reference is the page alone on a plain stage; Settings draws Apps' page wash (hue 300) behind the page, and in light the app hero's translucent well and its Open key take a little of it (up to ΔE 5).
+
 ## Charlie's phone (charlie-*, phone-no-key-hints)
 
 - charlie-island-one-control: v71 draws the list's title island (☰ | the mailbox) as one `<button>`, the island itself. LumaUI's TitleIsland draws the same island with ☰ a presentation square merged into the title button (one control for the keyboard and screen readers), so the measured control starts after ☰ and the island's surface (fill, 16 radius, shadow) is the island's. v71 draws ☰ and the grown island's ✕ in ways the capture does not read as glyphs. Nothing on screen differs. Phone captures of list, unread and mailboxes only.

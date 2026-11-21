@@ -637,6 +637,25 @@
       "prop": "^radius$",
       "spec_value": "^0$",
       "gtk_value": "^18$"
+    },
+    {
+      "id": "overlay-perms-lone-row",
+      "doc": "lumaui-deviations.md: Settings Display over other apps (overlay-perms-*)",
+      "apps": ["settings-overlay-perms"],
+      "states": ["list"],
+      "reason": "Not allowed holds one row. GTK clips it with its group's 16 px corners and the comparator gives that clip, and the standard Settings group's filled well behind it, to the row; the reference row is transparent over a hairline card. The two-row Allowed group draws the same and is not reported.",
+      "subject": "^switch \"Playground\"$",
+      "prop": "^(radius|surface colour)$"
+    },
+    {
+      "id": "overlay-perms-hero-wash",
+      "doc": "lumaui-deviations.md: Settings Display over other apps (overlay-perms-*)",
+      "apps": ["settings-overlay-perms"],
+      "states": ["app"],
+      "reason": "The reference is the page alone, on a plain stage. Settings draws Apps' page wash (hue 300) behind the page, and in light the app hero's translucent well and its Open key take a little of it.",
+      "subject": "^(card \"Diskord\"|button \"Open\")$",
+      "prop": "^surface colour$",
+      "max_delta": 5
     }
   ]
 }
