@@ -37,6 +37,7 @@ M.SYSTEM_KEY = "@system"
 -- a name or a binary) is that app's, not System sounds.
 M.SCOPED_EVENT_APPS = {
   ["org.projectluma.Messages"] = true,
+  ["org.projectluma.Phone"] = true,
 }
 
 local function nonempty (value)

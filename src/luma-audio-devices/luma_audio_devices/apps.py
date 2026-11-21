@@ -37,7 +37,10 @@ SYSTEM_KEY = "@system"
 # Apps whose own event sounds have their own level: an event stream that
 # carries one of these app IDs (application.id or the portal's app ID, never
 # a name or a binary) is that app's, not System sounds.
-SCOPED_EVENT_APPS = frozenset(("org.projectluma.Messages",))
+SCOPED_EVENT_APPS = frozenset(("org.projectluma.Messages", "org.projectluma.Phone"))
+# The desktop entry key by which an app declares that its alert sounds carry
+# its app ID, so the mixer gives it an "Other sounds" row of its own.
+SCOPED_ALERTS_KEY = "X-Luma-Scoped-Alerts"
 
 
 def _nonempty(value) -> str | None:
@@ -216,6 +219,16 @@ class DesktopIndex:
             if info is not None:
                 return info
         return None
+
+    def scopes_alerts(self, app_id: str) -> bool:
+        """The app is installed and its desktop entry declares that its alert
+        sounds carry its app ID (SCOPED_ALERTS_KEY=true)."""
+        info = self.lookup(app_id)
+        if info is None or (info.get_id() or "") != app_id + ".desktop":
+            return False
+        if not hasattr(info, "get_boolean"):
+            return False
+        return bool(info.get_boolean(SCOPED_ALERTS_KEY))
 
     def is_browser(self, desktop_id: str) -> bool:
         """A web browser or one of its web apps: its player names a page, so

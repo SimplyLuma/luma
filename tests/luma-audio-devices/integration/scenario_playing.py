@@ -12,6 +12,7 @@ and the installed service, like scenario_mixer.py."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -53,7 +54,19 @@ def near(value, target: float, tolerance: float = 0.01) -> bool:
     return isinstance(value, (int, float)) and abs(value - target) < tolerance
 
 
+def install_alert_apps() -> None:
+    """Phone installed with alerts that carry its app ID; Messages installed
+    without: only Phone is an other sound."""
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
+    data.mkdir(parents=True, exist_ok=True)
+    for app, name, scoped in (("org.projectluma.Phone", "Phone", True), ("org.projectluma.Messages", "Messages", False)):
+        (data / f"{app}.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=" + name + "\nExec=true\n"
+            + ("X-Luma-Scoped-Alerts=true\n" if scoped else ""))
+
+
 def main() -> int:
+    install_alert_apps()
     add(SPEAKER)
     add(DAC)
     run("pw-metadata", "-n", "default", "0", "default.configured.audio.sink",
@@ -73,7 +86,7 @@ def main() -> int:
         check(sorted(listed) == ["PlayerA", "PlayerB"], f"the playing list holds only apps with a stream ({listed})")
         others = [key for key, entry in applications().items() if entry["other"]]
         check(others == ["@system", "org.projectluma.Phone"],
-              f"the other sounds are present while silent ({others})")
+              f"the other sounds are System sounds and the installed apps that scope their alerts ({others})")
         check(not any(applications()[key]["listed"] for key in others), "a silent other sound is not in the playing list")
 
         # An app without a media player is its own name, with no transport.

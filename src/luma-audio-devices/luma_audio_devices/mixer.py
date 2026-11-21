@@ -9,10 +9,11 @@ stream is never listed. What the app is playing and its transport come from
 its MPRIS player when it has one (mpris.py); without one the row is the app's
 own name and icon.
 
-"Other sounds" (System sounds, Phone) are rows that stay while
-silent: their volume holds for sounds not yet played. Messages joins them
-once an event sound has carried its app ID (apps.SCOPED_EVENT_APPS): only
-then can its alert be levelled apart from System sounds.
+"Other sounds" are rows that stay while silent: their volume holds for
+sounds not yet played. System sounds is always one. Messages and Phone are
+one each while the app is installed and declares that its alert sounds carry
+its app ID (apps.DesktopIndex.scopes_alerts): only then can its alerts be
+levelled apart from System sounds.
 
 Volume, mute and output changes go to WirePlumber as luma-app-audio commands
 (luma/app-audio.lua), which applies them to every stream of the app and
@@ -29,24 +30,19 @@ import logging
 
 from . import apps, mpris
 
-__all__ = ("Application", "Mixer", "MAX_VOLUME", "LINGER_SECONDS", "OTHER_SOUNDS")
+__all__ = ("Application", "Mixer", "MAX_VOLUME", "LINGER_SECONDS", "ALERT_APPS")
 
 log = logging.getLogger("luma-audio-devices")
 
 MAX_VOLUME = 1.5
 LINGER_SECONDS = 10.0
 SYSTEM_ROUTE_KEY = "restore.stream.Output/Audio.media.role:Notification"
-# Apps whose sounds are listed under "Other sounds" whether or not they are
-# sounding: (app key, name when no desktop entry is installed). Only apps
-# that play their own sounds belong here: a notification sound is the
-# Shell's event sound whichever app sent it, so it is System sounds.
-OTHER_SOUNDS = (
-    ("org.projectluma.Phone", "Phone"),
-)
-# Other sounds listed only once one of their event sounds carried the app's
-# ID: (app key, name when no desktop entry is installed).
-SCOPED_OTHER_SOUNDS = (
+# Apps listed under "Other sounds" while they are installed and declare
+# that their alert sounds carry their app ID: (app key, name when no desktop
+# entry is installed), in the order the rows show.
+ALERT_APPS = (
     ("org.projectluma.Messages", "Messages"),
+    ("org.projectluma.Phone", "Phone"),
 )
 SAVED_STATE_PREFIX = "app.state:"
 
@@ -200,40 +196,27 @@ class Mixer:
         system = rows[apps.SYSTEM_KEY]
         system.other = True
         system.listed = False
-        # So are the other sounds: silent, they show the level WirePlumber
-        # remembers for the app (published as app.state:<key>).
-        for key, fallback_name in OTHER_SOUNDS:
-            row = rows.get(key)
-            if row is None:
-                saved = graph.metadata_json("luma-app-audio", SAVED_STATE_PREFIX + key) or {}
-                volume = saved.get("volume") if isinstance(saved, dict) else None
-                mute = saved.get("mute") if isinstance(saved, dict) else None
-                identity = self._identify(key, {"application.name": fallback_name}, {})
-                row = rows[key] = Application(
-                    key, identity.name, identity.icon, identity.desktop_id, "app",
-                    apps.linear_to_cubic(volume) if isinstance(volume, (int, float)) else 1.0,
-                    mute is True, "", False, listed=False)
-            row.other = True
-        # An app that levels its own event sounds is an other sound once one
-        # carried its ID: while one sounds, or while WirePlumber remembers a
-        # level for it. It is in the playing list only for its other streams.
-        for key, fallback_name in SCOPED_OTHER_SOUNDS:
-            row = rows.get(key)
-            if row is not None and key in media:
+        # So are the apps whose alerts are levelled on their own: silent,
+        # they show the level WirePlumber remembers for the app (published as
+        # app.state:<key>). An app that does not scope its alerts has no such
+        # row; its streams are a playing app like any other.
+        for key, fallback_name in ALERT_APPS:
+            if not self._scopes_alerts(key):
                 continue
-            saved = graph.metadata_json("luma-app-audio", SAVED_STATE_PREFIX + key)
-            saved = saved if isinstance(saved, dict) else {}
-            if row is None:
-                if not isinstance(saved.get("volume"), (int, float)) and not isinstance(saved.get("mute"), bool):
-                    continue
-                identity = self._identify(key, {"application.name": fallback_name}, {})
-                row = rows[key] = Application(
-                    key, identity.name, identity.icon, identity.desktop_id, "app",
-                    apps.linear_to_cubic(saved["volume"]) if isinstance(saved.get("volume"), (int, float)) else 1.0,
-                    saved.get("mute") is True, "", False)
+            row = rows.get(key)
+            if row is None or key not in media:
+                saved = graph.metadata_json("luma-app-audio", SAVED_STATE_PREFIX + key)
+                saved = saved if isinstance(saved, dict) else {}
+                if row is None:
+                    identity = self._identify(key, {"application.name": fallback_name}, {})
+                    volume = saved.get("volume")
+                    row = rows[key] = Application(
+                        key, identity.name, identity.icon, identity.desktop_id, "app",
+                        apps.linear_to_cubic(volume) if isinstance(volume, (int, float)) else 1.0,
+                        saved.get("mute") is True, "", False)
+                row.listed = False
+                row.gone_at = None
             row.other = True
-            row.listed = False
-            row.gone_at = None
 
         for row in rows.values():
             if not row.streams and row.kind != "system" and not row.other:
@@ -261,7 +244,7 @@ class Mixer:
     def saved_state_keys(self) -> list[str]:
         """App keys whose remembered level the service asks WirePlumber to
         publish: the other sounds, and every app in the playing list."""
-        keys = [key for key, _name in OTHER_SOUNDS + SCOPED_OTHER_SOUNDS]
+        keys = [key for key, _name in ALERT_APPS if self._scopes_alerts(key)]
         keys += [row.key for row in self.applications.values()
                  if row.kind == "app" and row.listed and row.key not in keys]
         return keys
@@ -271,6 +254,15 @@ class Mixer:
         deadlines = [row.gone_at + LINGER_SECONDS for row in self.applications.values()
                      if row.gone_at is not None]
         return min(deadlines) if deadlines else None
+
+    def _scopes_alerts(self, key: str) -> bool:
+        if self._index is None:
+            return False
+        try:
+            return self._index.scopes_alerts(key)
+        except Exception:  # a broken desktop entry must not break the mixer
+            log.exception("cannot read the alert scope of %s", key)
+            return False
 
     def _is_browser(self, desktop_id: str) -> bool:
         if self._index is None or not desktop_id:

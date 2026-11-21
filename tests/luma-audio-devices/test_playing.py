@@ -13,6 +13,7 @@ from luma_audio_devices.graph import Graph
 from luma_audio_devices.mixer import LINGER_SECONDS, Mixer
 
 STREAM = "Stream/Output/Audio"
+MESSAGES, PHONE = "org.projectluma.Messages", "org.projectluma.Phone"
 
 
 class _Control:
@@ -27,7 +28,14 @@ class _Control:
 
 
 class _Index:
-    """A desktop index of three apps, one of them a browser."""
+    """A desktop index of three apps, one of them a browser; `scoped` are the
+    installed apps whose alert sounds carry their app ID."""
+
+    def __init__(self, scoped=()):
+        self.scoped = set(scoped)
+
+    def scopes_alerts(self, app_id):
+        return app_id in self.scoped
 
     ENTRIES = {
         "org.projectluma.Tide": ("Tide", "org.projectluma.Tide", False),
@@ -100,8 +108,7 @@ class Grouping(unittest.TestCase):
         mixer.update(Graph(), 0.0, [player])
         self.assertEqual(listed(mixer), [])
         # The other sounds are there, silent, and not in the playing list.
-        self.assertEqual([r["id"] for r in mixer.rows() if r["other"]],
-                         ["@system", "org.projectluma.Phone"])
+        self.assertEqual([r["id"] for r in mixer.rows() if r["other"]], ["@system"])
 
     def test_rows_keep_the_order_they_started_in(self):
         graph = Graph()
@@ -158,7 +165,6 @@ class Linger(unittest.TestCase):
         self.mixer.update(self.graph, 105.0)
         self.assertAlmostEqual(listed(self.mixer)[0]["volume"], 0.5, places=3)
         self.assertIn("org.projectluma.Tide", self.mixer.saved_state_keys())
-        self.assertEqual(self.mixer.saved_state_keys()[:1], ["org.projectluma.Phone"])
 
     def test_the_next_track_keeps_the_row(self):
         self.graph.apply([gone(40)])
@@ -181,57 +187,73 @@ class Linger(unittest.TestCase):
         self.assertIsNone(self.mixer.next_deadline())
 
 
-class ScopedEventSounds(unittest.TestCase):
-    """Messages is an other sound only once an event sound carried its app ID."""
+class AlertApps(unittest.TestCase):
+    """Messages and Phone are other sounds while installed with alerts that
+    carry their app ID; System sounds always is. Never from a remembered level
+    or a recent sound."""
 
     def other(self, mixer):
         return [r["id"] for r in mixer.rows() if r["other"]]
 
-    def test_an_unscoped_alert_is_system_sounds(self):
-        graph = Graph()
-        graph.apply([stream(50, {"application.name": "Messages", "media.role": "event"})])
-        mixer = Mixer(_Index(), _Control())
-        mixer.update(graph, 0.0)
-        self.assertEqual(self.other(mixer), ["@system", "org.projectluma.Phone"])
-        self.assertEqual(listed(mixer), [])
-        self.assertEqual(mixer.applications["@system"].streams, [50])
+    def test_system_sounds_always_shows(self):
+        for index in (None, _Index()):
+            mixer = Mixer(index, _Control())
+            mixer.update(Graph(), 0.0)
+            self.assertEqual(self.other(mixer), ["@system"])
+            self.assertEqual(mixer.saved_state_keys(), [])
 
-    def test_an_alert_with_the_app_id_is_its_own_row(self):
+    def test_installed_apps_that_scope_their_alerts_show_silent(self):
+        mixer = Mixer(_Index({MESSAGES, PHONE}), _Control())
+        mixer.update(Graph(), 0.0)
+        self.assertEqual(self.other(mixer), ["@system", MESSAGES, PHONE])
+        self.assertEqual(listed(mixer), [])
+        self.assertEqual(mixer.saved_state_keys(), [MESSAGES, PHONE])
+        mixer = Mixer(_Index({PHONE}), _Control())
+        mixer.update(Graph(), 0.0)
+        self.assertEqual(self.other(mixer), ["@system", PHONE])
+
+    def test_a_remembered_level_or_a_recent_sound_is_not_enough(self):
         graph = Graph()
-        graph.apply([stream(50, {"application.id": "org.projectluma.Messages", "media.role": "event"})])
+        graph.apply([stream(50, {"application.id": MESSAGES, "media.role": "event"}),
+                     {"id": 9, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "luma-app-audio"},
+                      "metadata": [{"subject": 0, "key": "app.state:" + MESSAGES,
+                                    "value": '{"volume": 0.125, "mute": false}'}]}])
         mixer = Mixer(_Index(), _Control())
         mixer.update(graph, 0.0)
-        self.assertEqual(self.other(mixer), ["@system", "org.projectluma.Messages", "org.projectluma.Phone"])
-        self.assertEqual(listed(mixer), [])
-        self.assertEqual(mixer.applications["org.projectluma.Messages"].streams, [50])
-        self.assertIn("org.projectluma.Messages", mixer.saved_state_keys())
-        # It stays, silent, at the level WirePlumber remembers for it.
-        graph.apply([gone(50), {"id": 9, "type": "PipeWire:Interface:Metadata",
-                                "props": {"metadata.name": "luma-app-audio"},
-                                "metadata": [{"subject": 0, "key": "app.state:org.projectluma.Messages",
-                                              "value": '{"volume": 0.125, "mute": false}'}]}])
+        self.assertEqual(self.other(mixer), ["@system"])
+        graph.apply([gone(50)])
         mixer.update(graph, 1.0)
-        row = mixer.applications["org.projectluma.Messages"]
+        self.assertEqual(self.other(mixer), ["@system"])
+
+    def test_a_silent_row_shows_the_remembered_level(self):
+        graph = Graph()
+        graph.apply([{"id": 9, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "luma-app-audio"},
+                      "metadata": [{"subject": 0, "key": "app.state:" + MESSAGES,
+                                    "value": '{"volume": 0.125, "mute": false}'}]}])
+        mixer = Mixer(_Index({MESSAGES}), _Control())
+        mixer.update(graph, 0.0)
+        row = mixer.applications[MESSAGES]
         self.assertTrue(row.other)
         self.assertFalse(row.listed)
         self.assertAlmostEqual(row.volume, 0.5, places=3)
         self.assertIsNone(mixer.next_deadline())
 
-    def test_never_heard_with_its_id_it_has_no_row(self):
+    def test_an_alert_with_the_app_id_is_its_row_not_system_sounds(self):
         graph = Graph()
-        graph.apply([{"id": 9, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "luma-app-audio"},
-                      "metadata": [{"subject": 0, "key": "app.state:org.projectluma.Messages", "value": "{}"}]}])
-        mixer = Mixer(_Index(), _Control())
+        graph.apply([stream(50, {"application.id": MESSAGES, "media.role": "event"}),
+                     stream(51, {"application.name": "Messages", "media.role": "event"})])
+        mixer = Mixer(_Index({MESSAGES}), _Control())
         mixer.update(graph, 0.0)
-        self.assertNotIn("org.projectluma.Messages", self.other(mixer))
+        self.assertEqual(mixer.applications[MESSAGES].streams, [50])
+        self.assertEqual(mixer.applications["@system"].streams, [51])
+        self.assertEqual(listed(mixer), [])
 
     def test_its_media_is_in_the_playing_list(self):
         graph = Graph()
-        graph.apply([stream(50, {"application.id": "org.projectluma.Messages", "media.role": "event"}),
-                     stream(51, {"application.id": "org.projectluma.Messages"})])
-        mixer = Mixer(_Index(), _Control())
+        graph.apply([stream(51, {"application.id": MESSAGES})])
+        mixer = Mixer(_Index({MESSAGES}), _Control())
         mixer.update(graph, 0.0)
-        self.assertEqual([r["id"] for r in listed(mixer)], ["org.projectluma.Messages"])
+        self.assertEqual([r["id"] for r in listed(mixer)], [MESSAGES])
 
 
 class WithoutAPlayer(unittest.TestCase):
