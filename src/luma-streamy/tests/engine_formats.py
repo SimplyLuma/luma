@@ -49,7 +49,7 @@ def centre(engine: Engine) -> tuple[int, int, int]:
     tap.set_state(Gst.State.PLAYING)
     sink = tap.get_by_name("probe")
     sample = None
-    for _ in range(25):
+    for _ in range(40):
         run(0.05)
         sample = sink.emit("try-pull-sample", 200 * Gst.MSECOND)
         if sample is not None:
