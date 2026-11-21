@@ -39,32 +39,27 @@ def run(seconds: float) -> None:
     loop.run()
 
 
-def centre(engine: Engine) -> tuple[int, int, int]:
-    """The program's centre pixel (RGB)."""
-    tap = Gst.parse_bin_from_description("queue ! gldownload ! videoconvert ! video/x-raw,format=RGBA ! "
-                                         "appsink name=probe emit-signals=false max-buffers=1 drop=true sync=false async=false",
-                                         True)
-    engine.pipeline.add(tap)
-    engine.pipeline.get_by_name("program-landscape").link(tap)
-    tap.set_state(Gst.State.PLAYING)
-    sink = tap.get_by_name("probe")
-    sample = None
-    for _ in range(40):
-        run(0.05)
-        sample = sink.emit("try-pull-sample", 200 * Gst.MSECOND)
-        if sample is not None:
+def composited(engine: Engine, widget_id: str) -> int:
+    """How many program frames composited the widget's own picture within 5 s (its layer's mixer pad
+    had a buffer when the mixer chose its inputs)."""
+    layer = engine.branches[widget_id].layers["landscape"]
+    pad = layer.frame.get_static_pad("src").get_peer()
+    mixer = engine.pipeline.get_by_name("mixer-landscape")
+    count = [0]
+
+    def selected(agg, *_args):
+        if agg.peek_next_sample(pad) is not None:
+            count[0] += 1
+
+    handler = mixer.connect("samples-selected", selected)
+    for _ in range(50):
+        mixer.set_property("emit-signals", True)  # the engine turns it on only while a change settles
+        run(0.1)
+        if count[0] >= 5:
             break
-    tap.set_state(Gst.State.NULL)
-    engine.pipeline.get_by_name("program-landscape").unlink(tap)
-    engine.pipeline.remove(tap)
-    assert sample is not None, "no program picture"
-    st = sample.get_caps().get_structure(0)
-    width, height = st.get_value("width"), st.get_value("height")
-    ok, info = sample.get_buffer().map(Gst.MapFlags.READ)
-    i = ((height // 2) * width + width // 2) * 4
-    pixel = tuple(info.data[i:i + 3])
-    sample.get_buffer().unmap(info)
-    return pixel
+    mixer.disconnect(handler)
+    mixer.set_property("emit-signals", False)
+    return count[0]
 
 
 def check(kind: str, caps: str) -> list[str]:
@@ -102,9 +97,9 @@ def check(kind: str, caps: str) -> list[str]:
             if branch.fade >= FADE_MS:
                 break
             run(0.1)
-        pixel = centre(engine)
-        if max(pixel) < 80:
-            errors.append(f"{attempt}: the program shows no picture at the centre {pixel}")
+        frames = composited(engine, widget.id)
+        if frames < 5:
+            errors.append(f"{attempt}: {frames} program frames composited its picture")
         if attempt == "first":
             # The branch closes and opens again (a scene switch back, a share resumed).
             engine.show_scene(scene, skip={widget.id})
