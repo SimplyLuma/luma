@@ -360,7 +360,7 @@
  * a round key takes its ring in one colour (St seams a circle whose sides differ). */
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-chip.on { color: #eef0f4; background-color: #353a42; border: 1px solid rgba(255,255,255,.10); border-top-color: rgba(255,255,255,.16); border-bottom-color: rgba(0,0,0,.25); box-shadow: 0 2px 3px rgba(0,0,0,.15); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-sound-chip.on,
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-sound-chip.on { color: #16191d; background-color: #fff; border-color: rgba(25,27,31,.12); border-top-color: #fff; border-bottom-color: rgba(25,27,31,.18); box-shadow: 0 2px 3px rgba(25,27,31,.10); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-sound-chip.on { color: #16191d; background-color: #fff; border: 1px solid rgba(0,0,0,.08); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-chip-content { spacing: 7px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-chip-icon { icon-size: 15px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-chip.on .lumaui-sound-chip-icon { color: -st-accent-color; }
@@ -392,17 +392,18 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-media-row-badge,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-media-row-badge { border-color: rgb(233,234,237); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-badge-icon { icon-size: 17px; border-radius: 5px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-words { spacing: 1px; }
+/* The line hangs 2 px into the title's box, as drawn (mediaRow.js lifts it 1 px more); the slider keeps its place. */
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-words { spacing: 0; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-title { font-size: 12.5px; font-weight: 650; color: #eef0f4; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-media-row-title,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-media-row-title { color: #16191d; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-line { font-size: 11px; color: rgba(238,240,244,.57); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-media-row-line,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-media-row-line { color: rgba(22,25,29,.78); }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-slider { height: 16px; min-height: 16px; margin: 1px 6px 0 0; -barlevel-height: 4px; -barlevel-background-color: rgba(0,0,0,.32); -barlevel-active-background-color: -st-accent-color; -barlevel-overdrive-color: -st-accent-color; -barlevel-overdrive-separator-width: 0; -slider-handle-radius: 6px; -slider-handle-border-width: 1px; -slider-handle-border-color: rgba(0,0,0,.22); color: #fff; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-slider { height: 16px; min-height: 16px; margin: 2px 6px 0 0; -barlevel-height: 4px; -barlevel-background-color: rgba(0,0,0,.32); -barlevel-active-background-color: -st-accent-color; -barlevel-overdrive-color: -st-accent-color; -barlevel-overdrive-separator-width: 0; -slider-handle-radius: 6px; -slider-handle-border-width: 1px; -slider-handle-border-color: rgba(0,0,0,.22); color: #fff; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-media-row-slider,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-media-row-slider { -barlevel-background-color: rgba(22,25,29,.12); }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-slider:rtl { margin: 1px 0 0 6px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row-slider:rtl { margin: 2px 0 0 6px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-media-row.muted .lumaui-media-row-slider { -barlevel-active-background-color: rgba(238,240,244,.3); color: rgba(238,240,244,.6); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-media-row.muted .lumaui-media-row-slider,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-media-row.muted .lumaui-media-row-slider { -barlevel-active-background-color: rgba(22,25,29,.28); }
