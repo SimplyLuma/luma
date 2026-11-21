@@ -52,7 +52,7 @@ layer-shell-surfaces-changed report what is on screen.
  src/meson.build                        |    3 +
  src/meta/compositor.h                  |    3 +
  src/meta/meta-wayland-compositor.h     |   57 +
- src/wayland/meta-wayland-layer-shell.c | 2885 ++++++++++++++++++++++++
+ src/wayland/meta-wayland-layer-shell.c | 2887 ++++++++++++++++++++++++
  src/wayland/meta-wayland-layer-shell.h |   47 +
  src/wayland/meta-wayland-private.h     |    2 +
  src/wayland/meta-wayland-surface.c     |    5 +
@@ -60,7 +60,7 @@ layer-shell-surfaces-changed report what is on screen.
  src/wayland/meta-wayland.c             |   56 +
  src/wayland/meta-window-wayland.c      |   50 +
  src/wayland/meta-window-wayland.h      |    3 +
- 18 files changed, 3280 insertions(+), 5 deletions(-)
+ 18 files changed, 3282 insertions(+), 5 deletions(-)
  create mode 100644 src/wayland/meta-wayland-layer-shell.c
  create mode 100644 src/wayland/meta-wayland-layer-shell.h
 
@@ -520,10 +520,10 @@ index 7f4a507..9bd9421 100644
  G_END_DECLS
 diff --git a/src/wayland/meta-wayland-layer-shell.c b/src/wayland/meta-wayland-layer-shell.c
 new file mode 100644
-index 0000000..77a91f9
+index 0000000..96280b3
 --- /dev/null
 +++ b/src/wayland/meta-wayland-layer-shell.c
-@@ -0,0 +1,2885 @@
+@@ -0,0 +1,2887 @@
 +/*
 + * wlr-layer-shell-unstable-v1 for Mutter.
 + *
@@ -2871,6 +2871,7 @@ index 0000000..77a91f9
 +      layer_surface->current.keyboard_interactivity)
 +    {
 +      layer_surface_update_window (layer_surface, window);
++      layer_surface_report_used (layer_surface);
 +      if (layer_surface->current.keyboard_interactivity ==
 +          ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE)
 +        layer_surface_drop_focus (layer_surface);
@@ -2973,6 +2974,7 @@ index 0000000..77a91f9
 +          layer_surface->current.keyboard_interactivity)
 +        {
 +          layer_surface_update_window (layer_surface, window);
++          layer_surface_report_used (layer_surface);
 +          focus_changed = TRUE;
 +
 +          if (layer_surface->current.keyboard_interactivity ==

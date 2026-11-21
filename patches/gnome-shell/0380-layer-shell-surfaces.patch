@@ -72,10 +72,10 @@ index 71d4978..362912a 100644
      }
 diff --git a/js/ui/lumaLayerShell.js b/js/ui/lumaLayerShell.js
 new file mode 100644
-index 0000000..8f67364
+index 0000000..8fbb346
 --- /dev/null
 +++ b/js/ui/lumaLayerShell.js
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,421 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Layer-shell surfaces (wlr-layer-shell, Mutter 0038-0040) in the Shell.
 +//
@@ -102,7 +102,6 @@ index 0000000..8f67364
 +
 +import * as Main from './main.js';
 +import * as MessageTray from './messageTray.js';
-+import * as PanelMenu from './panelMenu.js';
 +import * as Model from './lumaLayerShellModel.js';
 +import {OVERLAY} from './lumaLayerShellTokens.js';
 +
@@ -217,33 +216,57 @@ index 0000000..8f67364
 +    }
 +});
 +
-+// Unstyled placeholder for the status indicator: an icon per overlay app; a
-+// click stops it. Its design (the shelf island cell and popover) replaces it.
++// Unstyled placeholder for the status indicator: an icon per overlay app
++// in a plain box at the primary monitor's top-right corner; hovering shows
++// "<App> is displaying over other apps", a click stops it. Its design (the
++// shelf island cell and popover) replaces it.
 +const OverlayIndicator = GObject.registerClass(
-+class OverlayIndicator extends PanelMenu.Button {
++class OverlayIndicator extends St.BoxLayout {
 +    _init(onStop) {
-+        super._init(0.0, _('Displaying over other apps'), true);
++        super._init({
++            name: 'lumaLayerOverlayIndicator',
++            reactive: true,
++            style: 'spacing: 6px; padding: 6px; background-color: rgba(0, 0, 0, 0.6);',
++        });
 +        this._onStop = onStop;
-+        this._box = new St.BoxLayout();
-+        this.add_child(this._box);
++        this._label = new St.Label({visible: false, style: 'padding: 4px; background-color: rgba(0, 0, 0, 0.8); color: #ffffff;'});
++        Main.layoutManager.addTopChrome(this);
++        Main.layoutManager.addTopChrome(this._label);
++        this.connect('destroy', () => this._label.destroy());
 +    }
 +
 +    setApps(appIds) {
-+        this._box.destroy_all_children();
++        this.destroy_all_children();
 +        for (const appId of appIds) {
 +            const {name, gicon} = appInfo(appId);
++            const text = _('%s is displaying over other apps').format(name);
 +            const button = new St.Button({
 +                can_focus: true,
-+                accessible_name: _('%s is displaying over other apps').format(name),
++                track_hover: true,
++                accessible_name: text,
 +                child: new St.Icon({
 +                    gicon: gicon ?? new Gio.ThemedIcon({name: 'application-x-executable'}),
 +                    icon_size: 16,
 +                }),
 +            });
-+            button.connect('clicked', () => this._onStop(appId));
-+            this._box.add_child(button);
++            button.connect('notify::hover', () => {
++                this._label.text = text;
++                this._label.visible = button.hover;
++                const [x, y] = button.get_transformed_position();
++                this._label.set_position(Math.max(0, x - 200), y + 30);
++            });
++            button.connect('clicked', () => {
++                this._label.hide();
++                this._onStop(appId);
++            });
++            this.add_child(button);
 +        }
 +        this.visible = appIds.length > 0;
++        const monitor = Main.layoutManager.primaryMonitor;
++        if (monitor) {
++            const [, width] = this.get_preferred_width(-1);
++            this.set_position(monitor.x + monitor.width - width - 8, monitor.y + 40);
++        }
 +    }
 +});
 +
@@ -456,7 +479,6 @@ index 0000000..8f67364
 +            return;
 +        if (!this._indicator) {
 +            this._indicator = new OverlayIndicator(appId => this.Stop(appId));
-+            Main.panel.addToStatusArea('luma-layer-overlay', this._indicator);
 +        }
 +        this._indicator.setApps(apps);
 +    }
