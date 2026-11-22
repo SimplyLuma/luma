@@ -77,7 +77,7 @@ ignoredisk --only-use=vda
 zerombr
 clearpart --all --initlabel --disklabel=gpt --drives=vda
 autopart --type=btrfs --noswap
-bootloader --timeout=1 --append="rhgb quiet consoleblank=0 console=tty0 console={console}"
+bootloader --timeout=1 --append="rhgb quiet consoleblank=0 systemd.default_device_timeout_sec=600 console=tty0 console={console}"
 firstboot --disable
 user --name={USER} --gecos="Depot Review" --lock
 rootpw --lock
@@ -195,10 +195,24 @@ def boot(disk: Path, arch: str, work: Path, port: int, memory: str = "4096", cpu
                             stderr=open(work / "qemu.log", "w"))
 
 
-def wait_ssh(guest: "Guest", process, timeout: int) -> bool:
+EMERGENCY = "You are in emergency mode"
+
+
+def in_emergency(serial: Path) -> bool:
+    """The guest gave up booting (on a loaded host, usually device units that
+    timed out); it never comes back from there."""
+    try:
+        return EMERGENCY in serial.read_text(errors="replace")
+    except OSError:
+        return False
+
+
+def wait_ssh(guest: "Guest", process, timeout: int, serial: Path | None = None) -> bool:
     started = time.time()
     while time.time() - started < timeout:
         if process.poll() is not None:
+            return False
+        if serial is not None and in_emergency(serial):
             return False
         if guest.run("true", timeout=30).returncode == 0:
             return True
@@ -238,6 +252,7 @@ def prepare_base(disk: Path, arch: str = "x86_64") -> None:
                     guest.run(write_review_dconf(), timeout=60, check=True)
                     guest.run("rpm-ostree kargs --append-if-missing=plymouth.enable=0 "
                               "--append-if-missing=consoleblank=0 "
+                              "--append-if-missing=systemd.default_device_timeout_sec=600 "
                               "--delete-if-present=rhgb --delete-if-present=quiet", timeout=600, check=True)
                     jobs = guest.run("systemctl list-jobs --no-legend | head -20", timeout=30).stdout
                     log("pending jobs at configure:\n" + jobs)
@@ -456,8 +471,11 @@ def run_app(base: Path, key: Path, package: Path | None, app_id: str, fmt: str, 
     guest = Guest(port, key)
     try:
         qmp = QMP(qmp_path(work))
-        if not wait_ssh(guest, process, boot_timeout):
-            if process.poll() is not None:
+        if not wait_ssh(guest, process, boot_timeout, work / "serial.log"):
+            if in_emergency(work / "serial.log"):
+                couldnt_run("boot", "guest_emergency", "The test VM didn't start in time.",
+                            detail=f"guest in emergency mode after {int(time.time() - started)} s")
+            elif process.poll() is not None:
                 couldnt_run("boot", "vm_exited", "The test VM stopped while it was starting.",
                             detail=f"qemu exited with {process.returncode}")
             else:
