@@ -43,6 +43,10 @@
   {
    "name": "content",
    "spec": "#stage .bn-i, #stage .bn-src, #stage .bn-when, #stage .bn-sum, #stage .bn-body, #stage .bn-acts button"
+  },
+  {
+   "name": "art",
+   "spec": "#stage .bn-i"
   }
  ],
  "pairs": [],
@@ -53,6 +57,9 @@
   "fills": "fills",
   "max_fill_over10": 0.005,
   "glyphs_as_text": true,
-  "mean_without_text": true
+  "mean_without_text": true,
+  "exclude_groups": [
+   "art"
+  ]
  }
 }
