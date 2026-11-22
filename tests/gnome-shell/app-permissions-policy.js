@@ -20,7 +20,9 @@ function assert(value, message) {
 }
 
 const [modelSource, service, offer, messageList] = args.map(read);
-const Model = await import(`data:text/javascript,${encodeURIComponent(modelSource)}`);
+const absolute = gjs ? GLib.canonicalize_filename(args[0], null) : (await import('node:path')).resolve(args[0]);
+const Model = await import(`file://${absolute}`);
+assert(modelSource.includes('export function offerWords'), 'the model module is the first argument');
 
 const words = Model.offerWords('Tide', 'Music');
 assert(words.title === 'Music folder', 'the title is the folder and "folder"');
