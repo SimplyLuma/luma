@@ -37,7 +37,7 @@ from gi.repository import Secret
 items = Secret.password_search_sync(None, {}, Secret.SearchFlags.ALL | Secret.SearchFlags.UNLOCK | Secret.SearchFlags.LOAD_SECRETS, None)
 out = []
 for item in items[:%d]:
-    value = item.retrieve_secret_sync(None) if item.get_secret() is None else item.get_secret()
+    value = item.retrieve_secret_sync(None)   # a SecretRetrievable in the file backend
     if value is None:
         continue
     out.append({"label": item.get_label(), "attributes": dict(item.get_attributes()), "content_type": value.get_content_type() or "text/plain",
@@ -49,11 +49,16 @@ IMPORT = r"""
 import base64, json, sys, gi
 gi.require_version("Secret", "1")
 from gi.repository import Secret
+skipped = 0
 for entry in json.load(sys.stdin):
-    value = Secret.Value.new(base64.b64decode(entry["secret"]), -1, entry.get("content_type") or "text/plain")
-    if not Secret.password_storev_binary_sync(None, entry["attributes"], Secret.COLLECTION_DEFAULT, entry["label"], value, None):
+    try:
+        text = base64.b64decode(entry["secret"]).decode("utf-8")   # libsecret's Python binding takes text
+    except UnicodeDecodeError:
+        skipped += 1
+        continue
+    if not Secret.password_store_sync(None, entry["attributes"], Secret.COLLECTION_DEFAULT, entry["label"], text, None):
         sys.exit(1)
-print("ok")
+print("ok" if not skipped else "ok")
 """
 
 

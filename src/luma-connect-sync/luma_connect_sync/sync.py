@@ -18,7 +18,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, appdata
+from . import apps, appdata, portal_secrets
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -108,6 +108,7 @@ class Sync:
         for app, target in sorted(appdata.targets().items()):
             if self.watcher is None or self.watcher.quiet(app):
                 parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns), sort_keys=True))
+                parts.append(json.dumps(portal_secrets._stamp(app)))   # sign-ins change without the synced folder changing
         return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
     def idle(self, remote_seq: int | None) -> bool:
