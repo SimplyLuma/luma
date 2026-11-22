@@ -1,7 +1,7 @@
 {
  "app": "app-perms-install",
  "title": "App permissions: the install sheet",
- "about": "The install sheet (Valet, luma-application-installer) against design-center 8bd4ccf mockups/app-perms/install.html. Pixel mode: the app PNGs are crops of the VM (2x) from the Valet fixture tests/fixtures/valet-app-perms.json (LUMA_VALET_STATE=kiln|polychrome|cli). The reference's inline actions are left out: Valet keeps Install and Cancel at the window's foot. Valet keeps its own header (spec section 1), so the verdict is over the permission blocks (accepted deviation valet-keeps-its-header). The reference's flat window fill is replaced with Valet's main-column surface as measured in the VM (dark rgb(28,27,31), light rgb(220,222,225)), so the comparison measures the sheet, not the window. Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match.",
+ "about": "The install sheet (Valet, luma-application-installer) against design-center 8bd4ccf mockups/app-perms/install.html. Pixel mode: the app PNGs are crops of the VM (2x) from the Valet fixture tests/fixtures/valet-app-perms.json (LUMA_VALET_STATE=kiln|polychrome|cli). The reference's inline actions are left out: Valet keeps Install and Cancel at the window's foot. Valet keeps its own header (spec section 1), so the verdict is over the permission blocks (accepted deviation valet-keeps-its-header). The reference's flat window fill is replaced with Valet's main-column surface as measured in the VM (dark rgb(28,27,31), light rgb(220,222,225)), so the comparison measures the sheet, not the window. Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match. Valet's lit header wash is the app's own material (review 3): its band, the window's top 380 px (LIT_HEADER wash_height), is left out of every score.",
  "spec": {
   "root": "design-center",
   "url": "mockups/app-perms/install.html?app=kiln",
@@ -42,6 +42,10 @@
     {
      "eval": "(() => { document.querySelectorAll('#stage svg.i').forEach(s => s.setAttribute('stroke-width', '1.6')); })()",
      "wait": 100
+    },
+    {
+     "eval": "(() => { const s = document.getElementById('stage'); s.style.position = 'relative'; if (document.getElementById('ap-wash')) return; const m = document.createElement('div'); m.id = 'ap-wash'; m.style.cssText = 'position:absolute;left:0;top:0;right:0;height:272px;pointer-events:none'; s.appendChild(m); })()",
+     "wait": 50
     }
    ]
   },
@@ -57,6 +61,10 @@
     {
      "eval": "(() => { document.querySelectorAll('#stage svg.i').forEach(s => s.setAttribute('stroke-width', '1.6')); })()",
      "wait": 100
+    },
+    {
+     "eval": "(() => { const s = document.getElementById('stage'); s.style.position = 'relative'; if (document.getElementById('ap-wash')) return; const m = document.createElement('div'); m.id = 'ap-wash'; m.style.cssText = 'position:absolute;left:0;top:0;right:0;height:272px;pointer-events:none'; s.appendChild(m); })()",
+     "wait": 50
     }
    ]
   },
@@ -72,6 +80,10 @@
     {
      "eval": "(() => { document.querySelectorAll('#stage svg.i').forEach(s => s.setAttribute('stroke-width', '1.6')); })()",
      "wait": 100
+    },
+    {
+     "eval": "(() => { const s = document.getElementById('stage'); s.style.position = 'relative'; if (document.getElementById('ap-wash')) return; const m = document.createElement('div'); m.id = 'ap-wash'; m.style.cssText = 'position:absolute;left:0;top:0;right:0;height:272px;pointer-events:none'; s.appendChild(m); })()",
+     "wait": 50
     }
    ]
   }
@@ -100,6 +112,10 @@
   {
    "name": "controls",
    "spec": "#stage .cfsw, #stage .cfrd, #stage .vtcan, #stage .ap-tick, #stage .bt"
+  },
+  {
+   "name": "wash",
+   "spec": "#ap-wash"
   }
  ],
  "pairs": [],
@@ -112,7 +128,8 @@
   "glyphs_as_text": true,
   "mean_without_text": true,
   "exclude_groups": [
-   "art"
+   "art",
+   "wash"
   ]
  }
 }

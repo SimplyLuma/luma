@@ -1,7 +1,7 @@
 {
  "app": "app-perms-offer-tv",
  "title": "App permissions: the folder offer on a TV",
- "about": "The folder offer (Shell 0383) against design-center 8bd4ccf mockups/app-perms/offer.html: the Shell's standard banner, Tide asking for Music. Pixel mode: crops of the VM's banner (2x). Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match. The banner's translucent surface is masked (real shell material is canonical): the score covers its words, tile and badge and button fills only.",
+ "about": "The folder offer (Shell 0383) against design-center 8bd4ccf mockups/app-perms/offer.html: the Shell's standard banner, Tide asking for Music. Pixel mode: crops of the VM's banner (2x). Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match. The banner's translucent surface is masked (real shell material is canonical): the score covers its words, tile and badge and button fills only. Design ruling (a): the buttons' fills are translucent material too and are masked; their labels and edges (2 px) count.",
  "spec": {
   "root": "design-center",
   "url": "mockups/app-perms/offer.html?app=tide&folder=Music&posture=tv",
@@ -61,6 +61,12 @@
   "mean_without_text": true,
   "exclude_groups": [
    "art"
+  ],
+  "material": [
+   {
+    "group": "controls",
+    "inset": 2
+   }
   ]
  }
 }

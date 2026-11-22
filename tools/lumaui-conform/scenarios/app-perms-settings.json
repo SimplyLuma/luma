@@ -114,6 +114,7 @@
   "exclude_groups": [
    "art",
    "wash"
-  ]
+  ],
+  "fill_rim": 3
  }
 }

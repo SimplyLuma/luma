@@ -27,6 +27,9 @@
 // scenario.pixel.glyphs_as_text: icon glyphs (Lucide strokes) count as text: left out of fill heat.
 // scenario.pixel.text_pad (default 2): how far beyond each text box text pixels reach, for a
 // surface whose type metrics are accepted as built (the shell's banner).
+// scenario.pixel.material: [{group, inset}] translucent material inside those boxes (their edges,
+// inset px, still count) is left out of every score, except where text is: a shell button's fill.
+// scenario.pixel.fill_rim (default 2): the rim at each fill box's edge the fill check leaves to edges.
 // scenario.pixel.mean_without_text: the verdict's mean leaves out text (and glyphs, with the above);
 // the report gives both means.
 // A spec captured at a device scale (scenario spec.scale) has its boxes, the 2 px text growth and
@@ -71,7 +74,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
       .flatMap(n => ((spec.groups || []).find(g => g.name === n) || { boxes: [] }).boxes);
     const textBoxes = (spec.texts || []).map(t => t.box).filter(Boolean);
     const scopeBoxes = scopeDev ? (spec.groups.find(g => g.name === '@scope') || { boxes: [] }).boxes : null;
-    const r = await page.evaluate(async ({ a, b, groups, fills, texts, scope, excludeGroups, m, noFill }) => {
+    const r = await page.evaluate(async ({ a, b, groups, fills, texts, scope, excludeGroups, m, rim, noFill, material }) => {
       const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
       const [ia, ib] = await Promise.all([load(a), load(b)]); const W = ia.width, H = ia.height;
       const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -85,6 +88,10 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
         // 1 px beyond the box: the image's own edge pixels are resampled too.
         for (let y = Math.max(0, Math.floor(bx.y) - 1); y < Math.min(H, Math.ceil(bx.y + bx.h) + 1); y++)
           for (let x = Math.max(0, Math.floor(bx.x) - 1); x < Math.min(W, Math.ceil(bx.x + bx.w) + 1); x++) skip[y * W + x] = 1;
+      for (const mt of material) for (const gr of groups.filter(gr => gr.name === mt.group)) for (const bx of gr.boxes)
+        for (let y = Math.max(0, Math.ceil(bx.y + mt.inset)); y < Math.min(H, bx.y + bx.h - mt.inset); y++)
+          for (let x = Math.max(0, Math.ceil(bx.x + mt.inset)); x < Math.min(W, bx.x + bx.w - mt.inset); x++)
+            if (!texts.some(t => x >= t.x - m && x < t.x + t.w + m && y >= t.y - m && y < t.y + t.h + m)) skip[y * W + x] = 1;
       const dE = new Float32Array(W * H); let over10 = 0, sum = 0, counted = 0;
       for (let k = 0; k < W * H; k++) { if (skip[k]) continue; const i = k * 4, p = LAB(A[i], A[i + 1], A[i + 2]), q = LAB(Bd[i], Bd[i + 1], Bd[i + 2]);
         const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); dE[k] = d; sum += d; counted++; if (d > 10) over10++; }
@@ -104,7 +111,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
       if (fills) {
         const inText = (x, y) => texts.some(t => x >= t.x - m && x < t.x + t.w + m && y >= t.y - m && y < t.y + t.h + m);
         const seen = new Uint8Array(W * H);
-        for (const bx of fills) for (let y = Math.max(0, Math.ceil(bx.y + m)); y < Math.min(H, bx.y + bx.h - m); y++) for (let x = Math.max(0, Math.ceil(bx.x + m)); x < Math.min(W, bx.x + bx.w - m); x++) {
+        for (const bx of fills) for (let y = Math.max(0, Math.ceil(bx.y + rim)); y < Math.min(H, bx.y + bx.h - rim); y++) for (let x = Math.max(0, Math.ceil(bx.x + rim)); x < Math.min(W, bx.x + bx.w - rim); x++) {
           const k = y * W + x; if (seen[k] || skip[k] || inText(x, y)) continue;
           if (noFill.some(c => x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h)) continue;
           if (scope && !scope.some(c => x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h)) continue; seen[k] = 1; fillPx++; if (dE[k] > 10) fillHot++; }
@@ -120,7 +127,8 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
             if (inT(x, y)) continue; s2 += dE[y * W + x]; c2++; }
           return { mean_without_text: c2 ? s2 / c2 : 0 }; })(),
         heat: ch.toDataURL('image/png'), side: side.toDataURL('image/png') };
-    }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups, m: (scenario.pixel?.text_pad ?? 2) * k, noFill });
+    }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups, m: (scenario.pixel?.text_pad ?? 2) * k, rim: (scenario.pixel?.fill_rim ?? 2) * k, noFill,
+      material: (scenario.pixel?.material || []).map(mt => ({ group: mt.group, inset: (mt.inset ?? 2) * k })) });
     fs.writeFileSync(path.join(dir, `heat-${st}.png`), Buffer.from(r.heat.split(',')[1], 'base64'));
     fs.writeFileSync(path.join(dir, `pixel-${st}.png`), Buffer.from(r.side.split(',')[1], 'base64'));
     delete r.heat; delete r.side;
@@ -130,7 +138,8 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
     const meanLimit = Math.min(limits.max_mean, ...applied.filter(d => d.max_mean != null).map(d => d.max_mean));
     const waive = applied.some(d => d.waive_over10);
     r.deviations = applied.map(d => d.id);
-    const fillOk = limits.max_fill_over10 == null || r.fill_over10 == null || r.fill_over10 <= limits.max_fill_over10;
+    const fillLimit = Math.max(limits.max_fill_over10 ?? 0, ...applied.filter(d => d.max_fill_over10 != null).map(d => d.max_fill_over10));
+    const fillOk = limits.max_fill_over10 == null || r.fill_over10 == null || r.fill_over10 <= fillLimit;
     const judged = scenario.pixel?.mean_without_text ? r.mean_without_text : r.mean;
     r.pass = (!scopeDev || (scoped && scoped.px > 0)) && judged <= meanLimit && (waive || r.over10 <= limits.max_over10) && fillOk;
     rows.push(r);

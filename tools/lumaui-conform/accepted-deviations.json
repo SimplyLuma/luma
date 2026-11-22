@@ -685,6 +685,16 @@
       "states": ".*",
       "scope": "content",
       "pad": 2
+    },
+    {
+      "id": "settings-card-rim-slip",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 3 ruling: light Settings' all-files card below the masked wash band leaves only its bottom rim in the fill check; the ~27 hot pixels are that 1 px rim after a 1 px alignment slip, which counts as an edge.",
+      "mode": "pixel",
+      "apps": ["app-perms-settings"],
+      "variants": ["light"],
+      "states": "^all$",
+      "max_fill_over10": 0.006
     }
   ]
 }
