@@ -95,7 +95,9 @@ install -d -o {USER} -g {USER} /home/{USER}/.config /home/{USER}/.local /home/{U
 printf 'yes\\n' > /home/{USER}/.config/gnome-initial-setup-done
 : > /home/{USER}/.local/state/luma-setup/welcome-done
 chown {USER}:{USER} /home/{USER}/.config/gnome-initial-setup-done /home/{USER}/.local/state/luma-setup/welcome-done
-{write_review_dconf()}systemctl set-default graphical.target
+{write_review_dconf()}systemctl mask {" ".join(ANDROID_SYSTEM_UNITS)}
+systemctl --global mask {" ".join(REVIEW_USER_MASKS)}
+systemctl set-default graphical.target
 restorecon -RF /etc/gdm /var/lib/AccountsService/users /home/{USER} /etc/dconf || true
 %end
 %post --nochroot
@@ -248,14 +250,42 @@ def wait_session(guest: "Guest", timeout: int) -> str:
     return ""
 
 
-def prepare_base(disk: Path, arch: str = "x86_64") -> None:
-    """Make an installed base boot straight to a stable logged-in desktop."""
+PREPARED_STAMP = "/etc/luma-depot-review/prepared"
+
+
+def prepare_refusal(stamped: bool, holders: str, force: bool) -> str:
+    """Why prepare-base must not touch this base, or "". Its boots run first-boot
+    jobs inside the base (Android's setup was one), so a prepared base is never
+    prepared again: build a new one. A base other disks back onto can't change."""
+    if holders:
+        return f"the base is open by other processes ({holders}); disks backed by it would break"
+    if stamped and not force:
+        return "the base is already prepared; re-preparing runs first-boot jobs inside it. Build a new base"
+    return ""
+
+
+def disk_holders(disk: Path) -> str:
+    result = subprocess.run(["fuser", str(disk)], capture_output=True, text=True)
+    return result.stdout.strip()
+
+
+def prepare_base(disk: Path, arch: str = "x86_64", force: bool = False) -> None:
+    """Make an installed base boot straight to a stable logged-in desktop.
+
+    Works on an overlay and commits it into the base only after the verify boot
+    passed, so a refusal or a failure leaves the base as it was."""
     key = disk.parent / "review-key"
+    why = prepare_refusal(False, disk_holders(disk), force)
+    if why:
+        raise RuntimeError(f"prepare-base: {why}")
     work = Path(tempfile.mkdtemp(prefix="prepare-", dir=disk.parent))
+    overlay = work / "prepare.qcow2"
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", str(disk.resolve()), "-F", "qcow2",
+                    str(overlay)], check=True)
     try:
         for attempt in ("configure", "verify"):
             port = free_port()
-            process = boot(disk, arch, work, port, memory="6144", cpus="4")
+            process = boot(overlay, arch, work, port, memory="6144", cpus="4")
             guest = Guest(port, key)
             started = time.time()
             try:
@@ -263,6 +293,10 @@ def prepare_base(disk: Path, arch: str = "x86_64") -> None:
                     raise RuntimeError(f"{attempt}: no SSH after {int(time.time() - started)} s")
                 log(f"{attempt}: SSH after {int(time.time() - started)} s")
                 if attempt == "configure":
+                    stamped = guest.run(f"test -e {PREPARED_STAMP}", timeout=30).returncode == 0
+                    why = prepare_refusal(stamped, "", force)
+                    if why:
+                        raise RuntimeError(f"prepare-base: {why}")
                     guest.run("systemctl mask " + " ".join(REVIEW_MASKS), timeout=60, check=True)
                     guest.run("systemctl --global mask " + " ".join(REVIEW_USER_MASKS), timeout=60, check=True)
                     guest.run(write_review_dconf(), timeout=60, check=True)
@@ -270,6 +304,8 @@ def prepare_base(disk: Path, arch: str = "x86_64") -> None:
                               "--append-if-missing=consoleblank=0 "
                               "--append-if-missing=systemd.default_device_timeout_sec=600 "
                               "--delete-if-present=rhgb --delete-if-present=quiet", timeout=600, check=True)
+                    guest.run(f"mkdir -p {Path(PREPARED_STAMP).parent} && date -u +%FT%TZ > {PREPARED_STAMP}",
+                              timeout=30, check=True)
                     jobs = guest.run("systemctl list-jobs --no-legend | head -20", timeout=30).stdout
                     log("pending jobs at configure:\n" + jobs)
                 else:
@@ -295,6 +331,11 @@ def prepare_base(disk: Path, arch: str = "x86_64") -> None:
                     process.wait()
                 shutil.copy(work / "serial.log", disk.parent / f"prepare-{attempt}-serial.log")
                 qmp_path(work).unlink(missing_ok=True)
+        why = prepare_refusal(False, disk_holders(disk), force)
+        if why:
+            raise RuntimeError(f"prepare-base: {why}")
+        subprocess.run(["qemu-img", "commit", "-q", str(overlay)], check=True)
+        log(f"prepare-base: committed into {disk}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -450,6 +491,7 @@ def wake(guest: "Guest", uid: str) -> None:
 
 
 SCREEN_TRIES = 4
+LAUNCH_SECONDS = 180
 UNIT_STATES = ("active", "activating", "deactivating", "inactive", "failed")
 
 
@@ -461,6 +503,13 @@ def parse_unit_state(returncode: int, stdout: str) -> str:
     if returncode in (124, 255) or state not in UNIT_STATES:
         return "unknown"
     return state
+
+
+def stuck_in_ldconfig(comms: str) -> bool:
+    """The app's unit is still only Flatpak building its library cache: flatpak,
+    bwrap and ldconfig, and nothing of the app itself."""
+    names = set(comms.split())
+    return "ldconfig" in names and names <= {"flatpak", "bwrap", "ldconfig"}
 
 
 def judge_launch(control: bool | None) -> str:
@@ -584,7 +633,7 @@ def run_app(base: Path, key: Path, package: Path | None, app_id: str, fmt: str, 
             over a minute)."""
             alive, seen, unknown, probes = False, 0, 0, 0
             launched = time.time()
-            for _ in range(36):
+            while time.time() - launched < LAUNCH_SECONDS:
                 time.sleep(5)
                 probe = guest.run(f"runuser -u {USER} -- env {env} systemctl --user is-active {unit}", timeout=20)
                 state = parse_unit_state(probe.returncode, probe.stdout)
@@ -674,6 +723,14 @@ def run_app(base: Path, key: Path, package: Path | None, app_id: str, fmt: str, 
             return failed_launch("Your app closed right after it started. Its log is attached for you.",
                                  (journal.stdout[-1000:] + "\n" + status.stdout[-500:]))
         if seen < 2:
+            procs = guest.run(f"cat /sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/"
+                              "depot-review-app.service/cgroup.procs 2>/dev/null | xargs -r ps -o comm= -p",
+                              timeout=30).stdout
+            if stuck_in_ldconfig(procs):
+                couldnt_run("launch", "flatpak_ldconfig_timeout", "Flatpak didn't finish preparing the runtime "
+                            "in time, so your app's launch couldn't be watched.",
+                            detail=f"still in Flatpak's first-run ldconfig after {LAUNCH_SECONDS} s: {procs.split()}")
+                return result
             return failed_launch("Your app started but no window appeared within three minutes.",
                                  journal.stdout[-1500:])
         # Stop the app and look again: the change must leave with it.
@@ -735,6 +792,7 @@ def main(argv: list[str] | None = None) -> int:
     pb = sub.add_parser("prepare-base")
     pb.add_argument("--disk", type=Path, required=True)
     pb.add_argument("--arch", default="x86_64")
+    pb.add_argument("--force", action="store_true", help="prepare a base that is already prepared")
     r = sub.add_parser("run")
     r.add_argument("--base", type=Path, required=True)
     r.add_argument("--key", type=Path, required=True)
@@ -746,7 +804,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "prepare-base":
-        prepare_base(args.disk, args.arch)
+        prepare_base(args.disk, args.arch, force=args.force)
         return 0
     if args.command == "build-base":
         build_base(args.iso, args.out, args.arch)

@@ -63,6 +63,23 @@ class Launch(unittest.TestCase):
         self.assertIn("systemctl --global mask --runtime luma-android-prewarm", run)
         self.assertNotIn("--runtime", vm.android_off(runtime=False))
 
+    def test_prepare_base_refuses(self):
+        self.assertEqual(vm.prepare_refusal(False, "", False), "")
+        self.assertIn("already prepared", vm.prepare_refusal(True, "", False))
+        self.assertEqual(vm.prepare_refusal(True, "", True), "")
+        self.assertIn("open by other processes", vm.prepare_refusal(False, "794438", True))
+
+    def test_fresh_base_masks_android_from_the_first_boot(self):
+        ks = vm.kickstart("ssh-ed25519 AAAA test", "ttyS0")
+        self.assertIn("systemctl mask luma-android-initialize.service waydroid-container.service", ks)
+        self.assertIn("systemctl --global mask luma-android-prewarm.timer", ks)
+
+    def test_hung_first_run_ldconfig(self):
+        self.assertTrue(vm.stuck_in_ldconfig("flatpak\nbwrap\nbwrap\nldconfig\n"))
+        self.assertFalse(vm.stuck_in_ldconfig("flatpak\nbwrap\nearshot\n"))
+        self.assertFalse(vm.stuck_in_ldconfig("flatpak\nbwrap\nldconfig\nearshot\n"))
+        self.assertFalse(vm.stuck_in_ldconfig(""))
+
     def test_emergency_mode_is_seen(self):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
