@@ -77,6 +77,7 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 - GetState says whether the account has Sync, whether this device is a member,
   its name and when the recovery key was saved; GetRestore rows name the device
   each app came from and, while its data comes over, its size.
+- A removed device's attention says when the removal was first seen.
 
 * Mon Nov 23 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.1
 - Re-review fixes: approve checks and wraps from one request; capped, visible

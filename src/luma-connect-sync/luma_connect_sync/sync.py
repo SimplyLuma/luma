@@ -171,7 +171,9 @@ class Sync:
             return self._record("up_to_date", "", seconds=round(time.time() - started, 2))
 
     def _record(self, state: str, detail: str, **extra) -> dict:
-        self.last = {"state": state, "detail": detail, "at": int(time.time()), **extra}
+        prev = self.local.get("last", {})
+        since = prev.get("since", prev.get("at")) if prev.get("state") == state else int(time.time())
+        self.last = {"state": state, "detail": detail, "at": int(time.time()), "since": since, **extra}
         if state == "up_to_date":
             self.last["last_sync"] = int(time.time())
         else:
@@ -296,7 +298,7 @@ class Sync:
         attention = None
         replaced = self.local.get("recovery_replaced")
         if state == "revoked":
-            attention = {"reason": "revoked", "detail": last.get("detail", "")}
+            attention = {"reason": "revoked", "detail": last.get("detail", ""), "at": last.get("since", last.get("at"))}
         elif replaced:
             # Review S1: never silent. Shown until the person reads the new words (RevealRecoveryKey) and acknowledges.
             attention = {"reason": "new_recovery_key", "at": replaced.get("at"),
