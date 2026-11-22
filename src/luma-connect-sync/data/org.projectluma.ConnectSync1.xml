@@ -70,6 +70,10 @@
     <!-- {recent: [{app, name, from, at, files}], versions: {app: [{path, label, device, at}]}}: the losing copy of a
          file changed on two devices is kept as a labelled sibling in the app's zone, never overwritten. -->
     <method name="ListConflicts"><arg name="json" type="s" direction="out"/></method>
+    <!-- kept (in ListConflicts): {app: [{label, device, at, kept_until, files}]}, the copies kept on this device.
+         UseVersion puts one back in the app's folder while the app is closed (Error.AppRunning otherwise);
+         what it replaces is kept the same way. Shell and Settings only. -->
+    <method name="UseVersion"><arg name="app" type="s" direction="in"/><arg name="label" type="s" direction="in"/></method>
     <signal name="AppsChanged"/>
 
     <!-- Devices: [{device, name, class: computer|handheld|tv, state, this_device, last_sync}] -->
