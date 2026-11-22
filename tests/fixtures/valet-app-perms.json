@@ -139,6 +139,50 @@
     },
     "never": true
    }
+  },
+  {
+   "id": "recipe",
+   "n": "Recipe Box",
+   "dev": "Hearth Apps",
+   "ok": true,
+   "file": "Depot",
+   "fmt": "flatpak",
+   "v": "3.0.2",
+   "sz": "22 MB",
+   "inst": "22 MB",
+   "g": "app-window",
+   "a": "oklch(0.78 0.14 140)",
+   "b": "oklch(0.55 0.15 160)",
+   "desc": "Recipes",
+   "runs": "Runs in a sandbox. It sees only the photos and folders you give it.",
+   "src": "Depot",
+   "sig": "Hearth Apps",
+   "perms": [
+    [
+     "Network",
+     "globe",
+     true,
+     ""
+    ]
+   ],
+   "adds": [],
+   "net": [],
+   "rt": "org.freedesktop.Platform 24.08 (already installed, shared)",
+   "access": {
+    "files": {
+     "level": "chooser",
+     "folders": [],
+     "suggested_level": "chooser",
+     "suggested_folders": []
+    },
+    "uses": [
+     "network",
+     "sync"
+    ],
+    "blocked": [],
+    "devices": {},
+    "never": true
+   }
   }
  ],
  "installed": [],
