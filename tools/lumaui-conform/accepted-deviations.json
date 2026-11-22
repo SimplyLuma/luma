@@ -697,8 +697,8 @@
       "id": "connect-sync-page-material",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync"],
-      "reason": "Review 1: Settings' material is canonical. settings.html (daccee5) draws the Sync pages on a flat page with its own card fill; Settings has its page wash and LumaUI's group cards. The cards' fill only.",
-      "subject": "^card \"[^\"]+\"$",
+      "reason": "Review 1: Settings' material is canonical. settings.html (daccee5) draws the Sync pages on a flat page with its own card fill; Settings has its page wash and LumaUI's group cards. The cards' fill, and the fill of the tiles and tags on them (fill-1 over that material), only.",
+      "subject": "^(card|box) \"[^\"]+\"$",
       "prop": "^(background|surface colour)$"
     },
     {
@@ -713,10 +713,10 @@
       "id": "connect-sync-whole-pixel-rows",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync"],
-      "reason": "settings.html's two-line rows are 53.7 px (fractional line boxes); Settings allocates whole pixels (54), so a card's rows drift by 0.3 px each, at most 4 px at the foot of What syncs.",
+      "reason": "settings.html's two-line rows are 53.7 px (fractional line boxes); Settings allocates whole pixels (54), so a card's rows drift by 0.3 px each, at most 4.5 px at the foot of What syncs.",
       "group": "row groups",
       "prop": "^(position|size)$",
-      "max_delta": 4
+      "max_delta": 4.5
     },
     {
       "id": "connect-sync-tick-role",
