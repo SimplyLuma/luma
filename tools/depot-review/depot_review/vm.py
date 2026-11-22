@@ -171,6 +171,15 @@ REVIEW_MASKS = ("luma-update-check.service", "luma-update-check.timer",
                 "snapd.socket", "NetworkManager-wait-online.service")
 
 
+def qmp_path(work: Path) -> Path:
+    """The run's QMP socket. AF_UNIX paths stop at 108 bytes, and job folders
+    can be deeper than that; then the socket lives in the temp folder."""
+    path = work / "qmp.sock"
+    if len(os.fsencode(path)) < 100:
+        return path
+    return Path(tempfile.gettempdir()) / f"depot-qmp-{zlib.crc32(os.fsencode(work)):08x}-{os.getpid()}.sock"
+
+
 def boot(disk: Path, arch: str, work: Path, port: int, memory: str = "4096", cpus: str = "2"):
     display = (["-device", f"virtio-vga,xres={WIDTH},yres={HEIGHT}"] if arch == "x86_64"
                else ["-device", f"virtio-gpu-pci,xres={WIDTH},yres={HEIGHT}"])
@@ -178,7 +187,7 @@ def boot(disk: Path, arch: str, work: Path, port: int, memory: str = "4096", cpu
         "-m", memory, "-smp", cpus, "-display", "none", *display,
         "-drive", f"file={disk},if=virtio,format=qcow2,cache=unsafe,discard=unmap",
         "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{port}-:22",
-        "-qmp", f"unix:{work / 'qmp.sock'},server=on,wait=off", "-serial", f"file:{work / 'serial.log'}",
+        "-qmp", f"unix:{qmp_path(work)},server=on,wait=off", "-serial", f"file:{work / 'serial.log'}",
         "-monitor", "none",
         "-object", "rng-random,filename=/dev/urandom,id=rng0", "-device", "virtio-rng-pci,rng=rng0",
     ]
@@ -242,7 +251,7 @@ def prepare_base(disk: Path, arch: str = "x86_64") -> None:
                     again = wait_session(guest, 10)
                     if again != uid:
                         raise RuntimeError("verify: the desktop session did not stay logged in")
-                    qmp = QMP(work / "qmp.sock")
+                    qmp = QMP(qmp_path(work))
                     qmp.command("screendump", filename=str(work / "desktop.ppm"))
                     width, height, rgb = read_ppm(work / "desktop.ppm")
                     write_png(disk.parent / f"base-{arch}-desktop.png", width, height, rgb)
@@ -254,6 +263,7 @@ def prepare_base(disk: Path, arch: str = "x86_64") -> None:
                     process.kill()
                     process.wait()
                 shutil.copy(work / "serial.log", disk.parent / f"prepare-{attempt}-serial.log")
+                qmp_path(work).unlink(missing_ok=True)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -445,7 +455,7 @@ def run_app(base: Path, key: Path, package: Path | None, app_id: str, fmt: str, 
     process = boot(overlay, arch, work, port, memory=memory, cpus=cpus)
     guest = Guest(port, key)
     try:
-        qmp = QMP(work / "qmp.sock")
+        qmp = QMP(qmp_path(work))
         if not wait_ssh(guest, process, boot_timeout):
             if process.poll() is not None:
                 couldnt_run("boot", "vm_exited", "The test VM stopped while it was starting.",
@@ -579,6 +589,7 @@ def run_app(base: Path, key: Path, package: Path | None, app_id: str, fmt: str, 
         for name in ("serial.log", "qemu.log"):
             if (work / name).exists():
                 shutil.copy(work / name, out / name)
+        qmp_path(work).unlink(missing_ok=True)
         shutil.rmtree(work, ignore_errors=True)
 
 
