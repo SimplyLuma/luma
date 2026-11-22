@@ -50,6 +50,7 @@ install -D -m 0644 data/org.projectluma.ConnectSync1.xml %{buildroot}%{_datadir}
 install -D -m 0644 data/org.projectluma.connect-sync.policy %{buildroot}%{_datadir}/polkit-1/actions/org.projectluma.connect-sync.policy
 install -D -m 0644 data/sync/exclude.d/00-luma.conf %{buildroot}%{_datadir}/luma/sync/exclude.d/00-luma.conf
 install -D -m 0644 data/sync/deny.d/00-self-syncing.txt %{buildroot}%{_datadir}/luma/sync/deny.d/00-self-syncing.txt
+install -D -m 0644 data/sync/deny.d/10-luma-connect-services.txt %{buildroot}%{_datadir}/luma/sync/deny.d/10-luma-connect-services.txt
 
 %check
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli"

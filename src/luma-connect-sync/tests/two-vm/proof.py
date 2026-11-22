@@ -56,8 +56,13 @@ class Proof:
 
     # -- plumbing
     def vm(self, *args: str, input: str | None = None, timeout: int = 600, check: bool = True) -> subprocess.CompletedProcess:
-        return subprocess.run([str(HERE / "vm.sh"), str(self.work), *args], input=input, text=True, capture_output=True,
-                              timeout=timeout, check=check)
+        try:
+            return subprocess.run([str(HERE / "vm.sh"), str(self.work), *args], input=input, text=True, capture_output=True,
+                                  timeout=timeout, check=check)
+        except subprocess.TimeoutExpired:
+            if check:
+                raise
+            return subprocess.CompletedProcess(args, 124, "", "timed out")
 
     def ssh(self, name: str, command: str, **kw) -> str:
         return self.vm("ssh", name, command, **kw).stdout
@@ -118,8 +123,11 @@ class Proof:
         self.emit("local Hub with the sync module answers /api/sync/v1/ (401 without a device)", ok, state_dir)
 
     def start(self, name: str) -> None:
-        self.vm("stop", name, check=False)
-        self.vm("start", name, str(PORTS[name]))
+        running = (self.work / f"{name}.port").exists() and self.vm("ssh", name, "true", check=False, timeout=20).returncode == 0
+        booting = subprocess.run(["virsh", "-c", "qemu:///system", "domstate", f"connect-sync-{name}"], capture_output=True, text=True).stdout.strip() == "running"
+        if not running and not booting:
+            self.vm("stop", name, check=False)
+            self.vm("start", name, str(PORTS[name]))
         ok, seconds = self.wait("ssh", lambda: self.ssh(name, "true", timeout=20) == "", 1800, 10)
         if not self.emit(f"{name}: boots and answers SSH", ok, f"{seconds:.0f} s"):
             raise SystemExit(1)
@@ -135,7 +143,8 @@ class Proof:
         """Copy the current source into running VMs (after a code change), without rebooting them."""
         subprocess.run(["tar", "-czf", str(self.work / "lcs.tgz"), "--exclude=__pycache__", "--exclude=tests", "-C", str(SOURCE), "."], check=True)
         for name in [n for n in ("a", "b", "c") if (self.work / f"{n}.port").exists()]:
-            if self.vm("ssh", name, "true", check=False, timeout=30).returncode:
+            if self.vm("ssh", name, "true", check=False, timeout=60).returncode:
+                self.emit(f"{name}: source updated", False, "not reachable")
                 continue
             subprocess.run(f"{HERE}/vm.sh {self.work} ssh {name} 'cat > /root/lcs.tgz' < {self.work / 'lcs.tgz'}", shell=True, check=True)
             lib = f"{HOME}/.local/lib/luma-connect-sync"
@@ -147,10 +156,14 @@ class Proof:
         for name in ("a", "b"):
             self.start(name)
 
+    def s_vm_b(self) -> None:
+        self.start("b")
+
     def keyring(self, name: str) -> None:
         """TEST-ONLY: a passwordless autologin session has no login keyring; make a disposable one, unlocked with a
         random password that is never printed or kept (as tests/os/gate/browser-fixture-keyring.py does)."""
-        self.user(name, "head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=secrets >/dev/null", check=False)
+        self.ssh(name, f"pkill -u {USER} -f gnome-keyring-daemon; sleep 2; rm -f {HOME}/.local/share/keyrings/login.keyring", check=False)
+        self.user(name, "head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=secrets --daemonize >/dev/null; sleep 2", check=False)
         probe = self.user(name, "python3 -c \"import gi; gi.require_version('Secret','1'); from gi.repository import Secret; "
                                 "print(Secret.Collection.for_alias_sync(Secret.Service.get_sync(Secret.ServiceFlags.LOAD_COLLECTIONS, None), "
                                 "'default', 0, None).get_locked())\"", check=False).strip()
@@ -166,8 +179,8 @@ class Proof:
                  input=registration)
         self.state.setdefault("devices", {})[name] = answer["device_id"]
         self.save()
-        self.user(name, "systemctl --user daemon-reload && systemctl --user restart luma-connect-syncd")
-        ok, _ = self.wait("service", lambda: "active" in self.user(name, "systemctl --user is-active luma-connect-syncd", check=False), 60, 2)
+        self.user(name, "systemctl --user daemon-reload; systemctl --user restart luma-connect-syncd", check=False, timeout=180)
+        ok, _ = self.wait("service", lambda: self.user(name, "systemctl --user is-active luma-connect-syncd", check=False).strip() == "active", 180, 3)
         self.emit(f"{name}: signed in to the local Hub; luma-connect-syncd running", ok, answer["device_id"])
 
     def s_enrol(self) -> None:
