@@ -60,7 +60,7 @@ status.html, restore.html; cs.css, cs.js).
  .../status/luma-sync-refresh-cw-symbolic.svg  |   7 +
  .../status/luma-sync-smartphone-symbolic.svg  |   5 +
  .../scalable/status/luma-sync-tv-symbolic.svg |   5 +
- data/theme/luma-shelf.css                     | 161 ++++
+ data/theme/luma-shelf.css                     | 163 ++++
  js/js-resources.gresource.xml                 |   3 +
  js/ui/appDisplay.js                           |  10 +
  js/ui/lumaConnectSync.js                      | 854 ++++++++++++++++++
@@ -68,7 +68,7 @@ status.html, restore.html; cs.css, cs.js).
  js/ui/lumaConnectSyncRestore.js               | 133 +++
  js/ui/main.js                                 |  13 +
  js/ui/panel.js                                |  31 +
- 16 files changed, 1534 insertions(+)
+ 16 files changed, 1536 insertions(+)
 
 diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
 index 21e3eec..01ac411 100644
@@ -169,10 +169,10 @@ index 0000000..8507164
 +  <rect width="20" height="15" x="2" y="7" rx="2" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 889936a..4bf07c5 100644
+index 889936a..491ff64 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
-@@ -3281,3 +3281,164 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+@@ -3281,3 +3281,166 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
  .luma-dockf-applications .luma-dockf-cell-name { height: 34px; }
  
  .luma-dockf-applications .luma-dockf-grid { padding: 12px; spacing: 8px; }
@@ -321,11 +321,13 @@ index 889936a..4bf07c5 100644
 +
 +/* TV: this patch's banners as the standard banner at TV scale, top right
 + * (banner.html?posture=tv, ap.css .ban x1.5): 588 px, the focus a 3 px ring at x1.5. */
-+.luma-sync-tvban { width: 540px; padding: 22.5px 27px 21px 21px; border-radius: 30px; font-family: Figtree;
++.luma-sync-tvban { width: 540px; padding: 21px 27px 21px 21px; border-radius: 30px; font-family: Figtree;
 +  background-color: #21252b; color: #eceef1; box-shadow: 0 27px 60px -27px rgba(0,0,0,.35); }
 +.luma-sync-tvban.luma-sync-light { background-color: #eceef1; color: #1f2328; }
 +.luma-sync-tvban-row { spacing: 18px; }
-+.luma-sync-tvban-icon { icon-size: 51px; margin-top: -1.5px; }
++/* The standard banner's tile at 1.5 times: a 51 px box at 21,21, the theme icon's art 48 px centred (no negative margin: St wraps it). */
++.luma-sync-tvban-icon { icon-size: 48px; padding: 1.5px; }
++.luma-sync-tvban-col { margin-top: 1.5px; }
 +.luma-sync-tvban-src { font-size: 15px; font-weight: 700; color: rgba(236,238,241,.5); }
 +.luma-sync-tvban-when { font-size: 16.5px; color: rgba(236,238,241,.5); }
 +.luma-sync-tvban-sum { margin-top: 3px; font-size: 19.5px; font-weight: 700; }
@@ -388,7 +390,7 @@ index ec720ed..32b5990 100644
          const isMiddleButton = button && button === Clutter.BUTTON_MIDDLE;
 diff --git a/js/ui/lumaConnectSync.js b/js/ui/lumaConnectSync.js
 new file mode 100644
-index 0000000..a1f467c
+index 0000000..07122a2
 --- /dev/null
 +++ b/js/ui/lumaConnectSync.js
 @@ -0,0 +1,854 @@
@@ -874,7 +876,7 @@ index 0000000..a1f467c
 +        const icon = new St.Icon({gicon: new Gio.ThemedIcon({name: CONNECT_ICON}), style_class: 'luma-sync-tvban-icon'});
 +        const row = new St.BoxLayout({style_class: 'luma-sync-tvban-row'});
 +        row.add_child(icon);
-+        const column = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true});
++        const column = new St.BoxLayout({style_class: 'luma-sync-tvban-col', orientation: Clutter.Orientation.VERTICAL, x_expand: true});
 +        const top = new St.BoxLayout();
 +        top.add_child(spaced('luma-sync-tvban-src', notification.source.title.toLocaleUpperCase(), 1.2));
 +        top.add_child(new St.Widget({x_expand: true}));
@@ -1757,3 +1759,4 @@ index 6f4052a..564e214 100644
      setStatusWell(well) {
 -- 
 2.47.0
+
