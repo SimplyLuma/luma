@@ -19,6 +19,11 @@ keeps its frame at any width. The phone identity path is unchanged.
 Moving a part that holds the focus keeps the focus in the part on
 screen; GTK's own fallback focused the first sidebar row, and focusing a
 row selects it, which opened another page.
+
+Without a title island the kit's floating back button holds the top
+left, so the page's first row (its title, or a subpage's way up) starts
+after it: the button's width plus the island's gap from its back button
+to its title.
 ---
 diff --git a/shell/cc-luma-window.c b/shell/cc-luma-window.c
 index 3566197..a737d9c 100644
@@ -211,6 +216,23 @@ index 3566197..a737d9c 100644
    /* follow_page pushes a page only when it changes; the same page asked for again after Back
     * (gnome-control-center wwan, a second time) must leave the list too. */
    if (f && f->stack && !g_str_equal (luma_list_first_get_showing (LUMA_LIST_FIRST (f->stack)), "detail"))
+diff --git a/shell/luma-settings.css b/shell/luma-settings.css
+index b0e1828..e8a46b6 100644
+--- a/shell/luma-settings.css
++++ b/shell/luma-settings.css
+@@ -8,6 +8,12 @@
+ .cf-back:hover { background: @luma_hover; color: @luma_ink; }
+ .cf-back image { -gtk-icon-size: 16px; }
+ .cf-head { min-height: 52px; }
++/* List first without a title island (a computer at phone width): the kit's floating ‹ holds the top left,
++ * so the page's first row starts after it, the island's own gap from its ‹ to its title. */
++#cf-list-first box:not(.cf-island-page) > box.cf-head {
++  margin-left: calc(var(--lumaui-list-first-back) + var(--lumaui-title-island-text-padding-start)); }
++#cf-list-first box:not(.cf-island-page) > button.cf-back {
++  margin-left: calc(var(--lumaui-list-first-back) + var(--lumaui-title-island-text-padding-start) - 6px); }
+ /* v71 phone: under the title island the page's first block sits 16 below it (.cfpage > :first-of-type { margin-top: 0 }) */
+ .cf-island-page > .cf-hero:first-child, .cf-island-page > .cf-group:first-child { margin-top: 0; }
+ label.cf-h1 { line-height: 37px; }
 diff --git a/shell/meson.build b/shell/meson.build
 index 4fe77e3..a9e4e4a 100644
 --- a/shell/meson.build
