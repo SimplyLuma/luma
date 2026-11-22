@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from depot_review import capacity, checks, service  # noqa: E402
-from depot_review.hub import HubError  # noqa: E402
+from depot_review.hub import Hub, HubError  # noqa: E402
 
 
 def couldnt_run(reason="boot_timeout"):
@@ -46,6 +46,15 @@ class Classify(unittest.TestCase):
         self.assertNotIn("infrastructure", out[0])
         self.assertEqual((out[1]["key"], out[1]["reason"]), ("vm:launch (x86_64)", "screen_off"))
         self.assertEqual(checks.outcome(out), checks.COULDNT_RUN)
+
+    def test_unreachable_hub_download_is_a_hub_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            token = Path(folder) / "token"
+            token.write_text("t")
+            hub = Hub("https://hub.invalid", str(token), {})
+            with self.assertRaises(HubError):
+                hub.download("https://hub.invalid/x", Path(folder) / "x", limit=10)
+            self.assertFalse((Path(folder) / "x.part").exists())
 
     def test_plumbing_errors(self):
         self.assertEqual(service.failure_report(HubError("GET x: timed out"))["status"], checks.COULDNT_RUN)
