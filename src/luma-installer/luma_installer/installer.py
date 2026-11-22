@@ -233,6 +233,9 @@ class InstallerWindow(AppWindow):
                 self.review_plan = access.chosen()
             if declared_network is not None and 'network' in access.uses:
                 access.allowed['network'] = bool(declared_network)
+            elif report.kind == 'flatpakref' and 'network' in access.uses:
+                # The remote's metadata shares the network: blocking it is a Flatpak override after install.
+                self._declared_network = True
             access.listeners.append(self._access_changed)
             self.card.set_access(access)
         else:

@@ -127,6 +127,36 @@ class Review(unittest.TestCase):
         self.assertEqual(calls, [("SetFileLevel", (APP, "folders")), ("SetFolder", (APP, "Music", True))])
 
 
+class FlatpakRef(unittest.TestCase):
+    def test_metadata_from_a_remote_this_computer_has(self):
+        from luma_installer import package_access
+        with tempfile.TemporaryDirectory() as folder:
+            ref = Path(folder) / "kiln.flatpakref"
+            ref.write_text("[Flatpak Ref]\nName=com.kilnlabs.Kiln\nBranch=stable\nUrl=https://dl.flathub.org/repo/\n")
+            calls = []
+
+            def runner(argv, **_kwargs):
+                calls.append(argv)
+                out = ("flathub\thttps://dl.flathub.org/repo/\n" if argv[1] == "remotes" else
+                       "[Application]\nname=com.kilnlabs.Kiln\n[Context]\nshared=network;ipc;\nfilesystems=xdg-pictures;\n")
+                return mock.Mock(returncode=0, stdout=out)
+            details = package_access.remote_metadata(ref, runner=runner)
+        self.assertEqual(calls[1], ["flatpak", "remote-info", "--show-metadata", "flathub", "app/com.kilnlabs.Kiln//stable"])
+        with mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: name):
+            found = app_permissions.plan(declared={"filesystems": details["Context · filesystems"].split(";")},
+                                         uses=package_access.flatpak_uses(details))
+        self.assertEqual((found["files"]["level"], found["files"]["folders"]), ("folders", ["Pictures"]))
+        self.assertEqual(found["uses"], ["network"])
+
+    def test_unknown_remote_suggests_from_nothing(self):
+        from luma_installer import package_access
+        with tempfile.TemporaryDirectory() as folder:
+            ref = Path(folder) / "x.flatpakref"
+            ref.write_text("[Flatpak Ref]\nName=org.example.X\nUrl=https://example.org/repo\n")
+            runner = lambda argv, **_k: mock.Mock(returncode=0, stdout="flathub\thttps://dl.flathub.org/repo/\n")
+            self.assertIsNone(package_access.remote_metadata(ref, runner=runner))
+
+
 class AllFiles(unittest.TestCase):
     def test_flatpaks_that_declare_home_are_listed(self):
         service = app_permissions.AppPermissionsService.__new__(app_permissions.AppPermissionsService)

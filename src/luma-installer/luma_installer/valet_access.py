@@ -239,7 +239,8 @@ def _label(text: str, css: str, *, wrap: bool = False, role: str | None = None) 
 class AccessSheet(Gtk.Box):
     """The three blocks in Valet's main column, drawn from an `Access`."""
 
-    MAX_WIDTH = 600
+    # ap.css: the blocks are at most 600 wide, and the reference sheet is as wide as its Never line (569).
+    MAX_WIDTH = 569
 
     def __init__(self) -> None:
         install_access_style()
