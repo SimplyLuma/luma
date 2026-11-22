@@ -3,7 +3,7 @@
 # the Hub module are live; it runs as a user-level preview until then.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -73,15 +73,22 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Mon Nov 23 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.2
+- GetState says whether the account has Sync, whether this device is a member,
+  its name and when the recovery key was saved; GetRestore rows name the device
+  each app came from and, while its data comes over, its size.
+
 * Mon Nov 23 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.1
 - Re-review fixes: approve checks and wraps from one request; capped, visible
   join answers; the joining device waits for the person's confirmation;
   replaced recovery keys are shown; late recovery joins are dropped; the
   zone generation floor covers every zone; signed requests.
+
 * Sun Nov 22 2026 Project Luma <dev@projectluma.org> - 0.2.0-1.luma.1
 - Security review fixes, wire format 2: signed membership, approvals bound to
   the joining device's keys, signed bundles with removed devices, zone key
   generation floor, owner-scoped app zones, fixed 1 MiB blocks with Padmé
   padding, sealed tombstones, keys sealed with systemd-creds --user.
+
 * Sun Nov 22 2026 Project Luma <dev@projectluma.org> - 0.1.0-1.luma.1
 - Phase 1 of ADR-054: keys, join, installed apps and closed-app state.
