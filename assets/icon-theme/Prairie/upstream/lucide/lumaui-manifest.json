@@ -598,6 +598,15 @@
       "gtk_symbolic_sha256": "16939eafc07fec45e07a483c7176bf493c2fcbb2969172ca039c61b25709999c"
     },
     {
+      "lucide": "cloud-alert",
+      "icon": "lumaui-cloud-alert-symbolic",
+      "source": "upstream/lucide/lumaui/cloud-alert.svg",
+      "sha256": "6f3723a7f2326a2d5bc6f4aefc3191b634aa2d9dc06e1e34b5608b0a19862d6f",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "37cb8d285c819e81fe195ca317ef95a294202ac7c1767d88279d96bf8af19cb5",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/cloud-alert.svg"
+    },
+    {
       "lucide": "cloud-fog",
       "icon": "lumaui-cloud-fog-symbolic",
       "source": "upstream/lucide/lumaui/cloud-fog.svg",
@@ -623,6 +632,15 @@
       "upstream_version": "1.48.0",
       "gtk_symbolic_sha256": "133f02d16bc493982ae3915ea33e15612200ca43e865a9b85fca3c539f7fd043",
       "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/cloud-moon.svg"
+    },
+    {
+      "lucide": "cloud-off",
+      "icon": "lumaui-cloud-off-symbolic",
+      "source": "upstream/lucide/lumaui/cloud-off.svg",
+      "sha256": "5f557be9c8411d521d4dbc109884bd7cd1926e12564b5b5e828beef3cbba257e",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "3f2bfeefec10fa5f5c122cb5b72bb8b141c3d23c7d3351789eeb9c2cdfb12f43",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/cloud-off.svg"
     },
     {
       "lucide": "cloud-rain",
@@ -1243,6 +1261,15 @@
       "sha256": "8f168cc2da8f08e88972e81224d1ad5a5cc114c22ecc55ae90074686a9391037",
       "upstream_version": "1.48.0",
       "gtk_symbolic_sha256": "b7a669c29fbfd813bf4791099b31cb666c33e6355fafd18edc21043898bbff33"
+    },
+    {
+      "lucide": "laptop",
+      "icon": "lumaui-laptop-symbolic",
+      "source": "upstream/lucide/lumaui/laptop.svg",
+      "sha256": "9d0cdbac2283afcbfd28fc58699cda2704684a8c260cfe5c2fc18a5e9935af1b",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "b2b7a65c7b683d3f86abe07765de724cc59997d050da8e01c9bb855c5e1d28a4",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/laptop.svg"
     },
     {
       "lucide": "layers",
