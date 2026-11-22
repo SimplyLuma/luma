@@ -1,7 +1,7 @@
 {
  "app": "app-perms-offer",
  "title": "App permissions: the folder offer",
- "about": "The folder offer (Shell 0383) against design-center 8bd4ccf mockups/app-perms/offer.html: the Shell's standard banner, Tide asking for Music. Pixel mode: crops of the VM's banner (2x). Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match.",
+ "about": "The folder offer (Shell 0383) against design-center 8bd4ccf mockups/app-perms/offer.html: the Shell's standard banner, Tide asking for Music. Pixel mode: crops of the VM's banner (2x). Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match. The banner's translucent surface is masked (real shell material is canonical): the score covers its words, tile and badge and button fills only.",
  "spec": {
   "root": "design-center",
   "url": "mockups/app-perms/offer.html?app=tide&folder=Music",
@@ -28,6 +28,10 @@
     {
      "eval": "(() => { document.querySelectorAll('#stage svg.i').forEach(s => s.setAttribute('stroke-width', '1.6')); })()",
      "wait": 100
+    },
+    {
+     "eval": "(() => { document.querySelectorAll('#stage .bn-src, #stage .bn-sum, #stage .bn-body').forEach(e => { e.style.width = 'fit-content'; }); })()",
+     "wait": 50
     }
    ]
   }

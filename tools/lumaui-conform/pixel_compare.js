@@ -25,6 +25,8 @@
 // An accepted deviation's "fill_exclude" names groups whose pixels the fill-heat check skips
 // (they still count toward the mean): canonical kit controls drawn by the real toolkit.
 // scenario.pixel.glyphs_as_text: icon glyphs (Lucide strokes) count as text: left out of fill heat.
+// scenario.pixel.text_pad (default 2): how far beyond each text box text pixels reach, for a
+// surface whose type metrics are accepted as built (the shell's banner).
 // scenario.pixel.mean_without_text: the verdict's mean leaves out text (and glyphs, with the above);
 // the report gives both means.
 // A spec captured at a device scale (scenario spec.scale) has its boxes, the 2 px text growth and
@@ -118,7 +120,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
             if (inT(x, y)) continue; s2 += dE[y * W + x]; c2++; }
           return { mean_without_text: c2 ? s2 / c2 : 0 }; })(),
         heat: ch.toDataURL('image/png'), side: side.toDataURL('image/png') };
-    }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups, m: 2 * k, noFill });
+    }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups, m: (scenario.pixel?.text_pad ?? 2) * k, noFill });
     fs.writeFileSync(path.join(dir, `heat-${st}.png`), Buffer.from(r.heat.split(',')[1], 'base64'));
     fs.writeFileSync(path.join(dir, `pixel-${st}.png`), Buffer.from(r.side.split(',')[1], 'base64'));
     delete r.heat; delete r.side;
