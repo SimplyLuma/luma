@@ -1,7 +1,7 @@
 {
  "app": "connect-sync-banner",
- "title": "Connect Sync: the standard banners (design-center 2cd8bf0, mockups/connect-sync/banner.html)",
- "about": "The Shell's standard notification banner showing Valet's restore notification and gnome-shell 0384's recovery-key banner, in pixel mode. Storage full and Removed from Sync use the same banner, drawn here from banner.html's own markup with their words (cs.js STATES). The banner surface and button fills are material (masked inside a 2 px rim); labels, button size, position and radius, the icon tile and text count.",
+ "title": "Connect Sync: the standard banners (design-center 92686ea, mockups/connect-sync/banner.html)",
+ "about": "The Shell's standard notification banner showing Valet's restore notification and gnome-shell 0384's recovery-key banner, in pixel mode. Storage full and Removed from Sync use the same banner, drawn here from banner.html's own markup with their words (cs.js STATES). The banner surface and button fills are material (masked inside a 2 px rim), so the banner has no fill left to heat-check; labels, button size, position and radius, the icon art and text count in the mean.",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/banner.html",
@@ -89,8 +89,6 @@
  "pixel": {
   "max_mean": 4.0,
   "max_over10": 1.0,
-  "fills": "art",
-  "max_fill_over10": 0.005,
   "material_groups": [
    "material"
   ],

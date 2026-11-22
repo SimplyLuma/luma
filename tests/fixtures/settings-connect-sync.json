@@ -1476,12 +1476,12 @@
    }
   },
   "CFSYNC": {
-   "now": 1795292580,
+   "now": 1795314180,
    "state": {
     "state": "up_to_date",
     "detail": "",
     "attention": null,
-    "last_sync": 1795292460,
+    "last_sync": 1795314060,
     "enabled": true,
     "set_up": true,
     "member": true,
@@ -1516,7 +1516,7 @@
     },
     "devices": 3,
     "recovery": {
-     "saved_at": 1795262400
+     "saved_at": 1795284000
     },
     "device_name": "ThinkPad"
    },
@@ -1527,7 +1527,7 @@
      "size": 429916160,
      "enabled": true,
      "state": "synced",
-     "last_synced": 1795292460,
+     "last_synced": 1795314060,
      "glyph": "image",
      "tint": "cs-kiln"
     },
@@ -1545,7 +1545,7 @@
      "size": 41943040,
      "enabled": true,
      "state": "synced",
-     "last_synced": 1795206180,
+     "last_synced": 1795227780,
      "asset": "luma-v4-music"
     },
     {
@@ -1563,7 +1563,7 @@
      "size": 2097152,
      "enabled": true,
      "state": "synced",
-     "last_synced": 1795288980
+     "last_synced": 1795310580
     },
     {
      "app": "org.projectluma.Tasks",
@@ -1571,7 +1571,7 @@
      "size": 1887436,
      "enabled": true,
      "state": "synced",
-     "last_synced": 1795288980
+     "last_synced": 1795310580
     },
     {
      "app": "org.projectluma.Write",
@@ -1579,7 +1579,7 @@
      "size": 1677721,
      "enabled": true,
      "state": "synced",
-     "last_synced": 1795288980
+     "last_synced": 1795310580
     },
     {
      "app": "org.projectluma.Calendar",
@@ -1587,7 +1587,7 @@
      "size": 1468006,
      "enabled": true,
      "state": "synced",
-     "last_synced": 1795288980
+     "last_synced": 1795310580
     },
     {
      "app": "org.projectluma.Contacts",
@@ -1595,7 +1595,7 @@
      "size": 1258291,
      "enabled": true,
      "state": "synced",
-     "last_synced": 1795288980
+     "last_synced": 1795310580
     },
     {
      "app": "org.projectluma.Memos",
@@ -1603,7 +1603,7 @@
      "size": 1048576,
      "enabled": true,
      "state": "synced",
-     "last_synced": 1795288980
+     "last_synced": 1795310580
     },
     {
      "app": "org.projectluma.Clock",
@@ -1611,7 +1611,7 @@
      "size": 838860,
      "enabled": true,
      "state": "synced",
-     "last_synced": 1795288980
+     "last_synced": 1795310580
     },
     {
      "app": "org.projectluma.Maps",
@@ -1619,7 +1619,7 @@
      "size": 629145,
      "enabled": true,
      "state": "synced",
-     "last_synced": 1795288980
+     "last_synced": 1795310580
     }
    ],
    "devices": [
@@ -1629,7 +1629,7 @@
      "class": "computer",
      "state": "member",
      "this_device": true,
-     "last_sync": 1795292460
+     "last_sync": 1795314060
     },
     {
      "device": "d-xps",
@@ -1637,7 +1637,7 @@
      "class": "computer",
      "state": "member",
      "this_device": false,
-     "last_sync": 1795292280
+     "last_sync": 1795313880
     },
     {
      "device": "d-pixel",
@@ -1645,7 +1645,7 @@
      "class": "handheld",
      "state": "member",
      "this_device": false,
-     "last_sync": 1795206180
+     "last_sync": 1795227780
     }
    ],
    "words": [
@@ -1707,7 +1707,7 @@
       "app": "org.example.Kiln",
       "name": "Kiln",
       "from": "Dell XPS 14",
-      "at": 1795254060,
+      "at": 1795275660,
       "files": [
        "data/kiln.db"
       ]
@@ -1719,8 +1719,8 @@
       {
        "label": "20261121-0938 Dell XPS 14",
        "device": "Dell XPS 14",
-       "at": 1795253880,
-       "kept_until": 1797932280,
+       "at": 1795275480,
+       "kept_until": 1797953880,
        "files": [
         "data/kiln.db"
        ]
