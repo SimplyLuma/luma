@@ -52,7 +52,14 @@ export function panelRows(state) {
     if (notes.length) {
         section();
         rows.push({kind: 'label', key: 'label', count: notes.length});
-        notes.forEach((note, index) => rows.push({kind: 'note', key: `note:${note.id ?? index}`, note}));
+        notes.forEach((note, index) => {
+            rows.push({kind: 'note', key: `note:${note.id ?? index}`, note});
+            // OK on a notification with actions drops them under it; OK on one runs it.
+            if (state.open?.note != null && state.open.note === note.id) {
+                (note.actions ?? []).forEach((label, action) =>
+                    rows.push({kind: 'note-action', key: `note:${note.id}:${action}`, note, action, label}));
+            }
+        });
         if (notes.some(note => note.clearable)) rows.push({kind: 'clear', key: 'clear'});
     }
     const restart = Boolean(state.power?.restart), powerOff = Boolean(state.power?.powerOff);
@@ -155,6 +162,19 @@ export function noteRecords(sources, closed, max = Infinity, timeOf = note => no
         .filter(note => !closed.has(note.lifecycleState))
         .sort((a, b) => timeOf(b) - timeOf(a) || (b.sortSequence ?? 0) - (a.sortSequence ?? 0));
     return notes.slice(0, max);
+}
+
+// A notification as the shared TV toast (tokens.toast; banners stay hidden on a TV): the
+// title says what happened, a short figure in the body ("6 apps", "1.2 GB") is the value,
+// any other body the quiet line under it. A notice may give its own TV words
+// (notification.tvToast: {title, value, sub}); its actions wait in the quick panel's list.
+export function toastParts(notification) {
+    const own = notification.tvToast ?? {};
+    const body = String(notification.body ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    const figure = /^\d[\d.,]*\s?[^\s\d]{0,8}$/u.test(body);
+    const value = own.value !== undefined ? own.value : figure ? body : null;
+    const sub = own.sub !== undefined ? own.sub : !figure && body ? body : null;
+    return {title: own.title ?? (notification.title || notification.source?.title || ''), value: value || null, sub: sub || null};
 }
 
 // How long ago, in the words the TV shows: now, 4 min, 2 h, 3 d.

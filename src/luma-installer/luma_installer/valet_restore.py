@@ -113,13 +113,16 @@ class RestoreModel:
         # failed: it is tried again later by the service; say why.
         return Row(app, name, state, str(r.get("reason") or "Couldn’t be installed"), "", None, False, False)
 
-    def done_notification(self) -> tuple[str, str]:
+    def done_notification(self, tv: bool = False) -> tuple[str, str]:
         """Title and body of the banner the window closes to (design-center daccee5 banner.html?kind=restored).
-        Unavailable apps stay in the list and aren't counted."""
+        On a TV the Shell shows it as the TV toast, whose value is a short figure: the body is just the count
+        (design-center fbb3764, banner.html?posture=tv). Unavailable apps stay in the list and aren't counted."""
         sources = self.sources()
         source = sources[0] if len(sources) == 1 else "your other devices"
         count = sum(1 for r in self.raw if r.get("state") == "ready")
         here = f"this {self.here}" if self.here else "this device"
+        if tv:
+            return "Your apps are ready", "1 app" if count == 1 else f"{count} apps"
         if count == 1:
             return "Your apps are ready", f"1 app from {source} is on {here}."
         return "Your apps are ready", f"{count} apps from {source} are on {here}."
@@ -129,9 +132,19 @@ class RestoreModel:
 SHOW_ACTION = "app.show-restore"
 
 
-def done_notification(model: RestoreModel) -> Gio.Notification:
-    """Valet's standard notification when a restore finishes: the words, and Show."""
-    title, body = model.done_notification()
+def tv_posture() -> bool:
+    """Whether the Shell is in TV posture (org.project_luma.shell-state posture)."""
+    source = Gio.SettingsSchemaSource.get_default()
+    schema = source.lookup("org.project_luma.shell-state", True) if source else None
+    if not schema or not schema.has_key("posture"):
+        return False
+    return Gio.Settings.new("org.project_luma.shell-state").get_string("posture") == "tv"
+
+
+def done_notification(model: RestoreModel, tv: bool | None = None) -> Gio.Notification:
+    """Valet's standard notification when a restore finishes: the words, and Show (on a TV, Show waits in the
+    quick panel's list)."""
+    title, body = model.done_notification(tv_posture() if tv is None else tv)
     note = Gio.Notification.new(title)
     note.set_body(body)
     note.set_default_action(SHOW_ACTION)

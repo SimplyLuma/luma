@@ -686,16 +686,6 @@
       "subject": "^text \"orbit lantern",
       "prop": "^lines$",
       "max_count": 1
-    },
-    {
-      "id": "connect-sync-sign-in-glyph",
-      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
-      "apps": ["settings-connect-sync"],
-      "states": ["removed"],
-      "reason": "Review 1 gives Sign in again… the log-in glyph (cs.js HERO.removed names it), but settings.html at daccee5 renders the button without it, so the reference button is 96 wide with no icon. Settings draws the glyph: the button is 23 px wider and starts 23 px further left.",
-      "subject": "^(button \"Sign in again\"|icon log-in)$",
-      "prop": "^(position|size|extra)$",
-      "max_count": 3
     }
   ]
 }

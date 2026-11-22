@@ -886,7 +886,8 @@ needing attention; its pop gives the state, one sentence, one action and
 Sync settings. Storage full and Removed from Sync post one banner each. An
 app still restoring has a dimmed tile with an accent ring and opens its row in
 Valet (`luma-installer --restore APP`). Phone: status bar cell, drawers; TV:
-x1.5, focus on Not me. `%check`: `tests/gnome-shell/connect-sync-policy.js`;
+x1.5, focus on Not me; its notices are the shared TV toast (tv.js) with their
+actions in the quick panel's list. `%check`: `tests/gnome-shell/connect-sync-policy.js`;
 in a session: `tests/gnome-shell/connect-sync-session-probe.py`. Shell .200.
 
 `0385-notification-lip-ink-on-the-phone.patch`: the phone presentation

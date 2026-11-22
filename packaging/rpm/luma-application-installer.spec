@@ -405,6 +405,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 - Restoring from your other devices (ADR-054): `luma-installer --restore
   [APP_ID]` lists the apps Luma Connect Sync brings to a new device, from
   GetRestore, with their progress; it closes to a notification when done.
+- On a TV the finish notification's body is the count, the TV toast's value.
 
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.107
 - One permission store for every format (ADR-052 step 3): grants keyed by
