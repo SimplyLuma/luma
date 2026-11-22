@@ -91,8 +91,7 @@ class Connection:
         return self.bus
 
     def stop(self):
-        self.stopped = True
-        os.close(self.fd)
+        self.stopped = True  # like GStreamer's, it leaves the fd to the caller
 
 
 class Service:

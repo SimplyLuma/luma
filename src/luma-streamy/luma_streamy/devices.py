@@ -131,20 +131,28 @@ class AudioDevices:
         self._started_at = float("-inf")  # when the monitor the list comes from was started (monotonic)
         self._missing_since: dict[str, float] = {}
         self._confirm = 0
+        self._thread: threading.Thread | None = None
         self.restart()
 
     def restart(self) -> None:
-        """A fresh monitor; its list replaces this one's once it is in, and the old monitor stops."""
+        """A fresh monitor; its list replaces this one's once it is in. The old monitor stops first: a
+        monitor's device providers are GStreamer's one-per-process ones, whose start and stop are
+        counted, so one started beside the old would share its connection rather than open its own."""
         self._generation += 1
-        threading.Thread(target=self._start, args=(self._generation, time.monotonic()), name="streamy-devices",
-                         daemon=True).start()
+        self._thread = threading.Thread(target=self._start, args=(self._generation, time.monotonic(), self._thread),
+                                        name="streamy-devices", daemon=True)
+        self._thread.start()
 
-    def _start(self, generation: int, started: float) -> None:
+    def _start(self, generation: int, started: float, before: threading.Thread | None) -> None:
         import gi
 
         gi.require_version("Gst", "1.0")
         from gi.repository import Gst
 
+        if before is not None:
+            before.join(2.0)  # it sees it is not wanted within a quarter second, and stops its monitor
+        if generation != self._generation:
+            return
         monitor = self._new_monitor()
         if monitor is None:
             return
@@ -167,7 +175,8 @@ class AudioDevices:
             if device is not None and (device.kind, device.name) not in seen:
                 seen.add((device.kind, device.name))
                 found.append(device)
-        GLib.idle_add(lambda: self._listed(generation, started, found) and False)
+        # At the main loop's own priority: a busy window (redraws) never holds the list back.
+        GLib.idle_add(lambda: self._listed(generation, started, found) and False, priority=GLib.PRIORITY_DEFAULT)
 
     def _listed(self, generation: int, started: float, found: list[Device]) -> None:
         if generation != self._generation:

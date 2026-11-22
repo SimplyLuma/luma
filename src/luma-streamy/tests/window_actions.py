@@ -38,6 +38,14 @@ def pump(seconds: float = 0.3) -> None:
     loop.run()
 
 
+def pump_until(until, seconds: float) -> bool:
+    """Run the main loop until ``until()`` or ``seconds`` passed; whether it came true."""
+    end = time.monotonic() + seconds
+    while not until() and time.monotonic() < end:
+        pump(0.05)
+    return until()
+
+
 def check(app) -> None:
     from luma_appkit.bar_panel import PanelRow
 
@@ -374,7 +382,7 @@ def unplugged(win) -> None:
     gone = Device("alsa_input.test-pocket", "Pocket Mic", "source")
     default = Device("alsa_input.test-builtin", "Built-in Microphone", "source", default=True)
     listed = [default]
-    confirm = devices_module.CONFIRM_S + 1.0  # a fresh monitor is asked, and lists
+    confirm = devices_module.CONFIRM_S + 3.0  # a fresh monitor is asked, and lists
     scene = win.project.active_scene
     mic = win.project.add_widget(scene.id, "microphone", source={"device": gone.name, "device-name": gone.label})
     shown = []
@@ -385,7 +393,7 @@ def unplugged(win) -> None:
         devices.restart()
         pump(0.3)
         assert mic.id not in win.widget_errors, f"unplugged before a fresh list said so: {win.widget_errors}"
-        pump(confirm)
+        pump_until(lambda: win.widget_errors.get(mic.id) == "unplugged", confirm)
         assert win.widget_errors.get(mic.id) == "unplugged", f"not unplugged: {win.widget_errors.get(mic.id)}"
         assert win.source_summary(mic) == "Pocket Mic unplugged", win.source_summary(mic)
         win.select(mic.id)
@@ -395,13 +403,13 @@ def unplugged(win) -> None:
         # Plugged in again: it reconnects with nothing pressed.
         listed.append(gone)
         devices.restart()
-        pump(0.5)
+        pump_until(lambda: mic.id not in win.widget_errors and mic.id in win.engine.branches, 2)
         assert mic.id not in win.widget_errors, f"still {win.widget_errors.get(mic.id)}"
         assert mic.id in win.engine.branches, "it did not reconnect"
         # Unplugged again, then "Use …": the default from now on.
         listed.remove(gone)
         devices.restart()
-        pump(confirm)
+        pump_until(lambda: win.widget_errors.get(mic.id) == "unplugged", confirm)
         assert win.widget_errors.get(mic.id) == "unplugged", f"not unplugged again: {win.widget_errors.get(mic.id)}"
         win.use_stand_in(mic)
         pump()

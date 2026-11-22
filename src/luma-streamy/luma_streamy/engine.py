@@ -148,6 +148,27 @@ def _set_prop(element: Gst.Element, name: str, value) -> None:
 CONSTRUCT_ONLY = {"force-live"}
 
 
+def source_fds(elements) -> list[int]:
+    """The PipeWire connections given to ``elements``' pipewiresrc (pipewiresrc copies the fd it is given
+    and never closes it: open, the connection and its portal client stay)."""
+    fds = []
+    for element in elements:
+        factory = element.get_factory()
+        if factory is not None and factory.get_name() == "pipewiresrc" and element.get_property("fd") >= 0 and \
+                not element.is_locked_state():  # a branch on its way out closes its own (Engine._remove_branch)
+            fds.append(element.get_property("fd"))
+    return fds
+
+
+def close_fds(fds: list[int]) -> None:
+    """Once their sources are NULL."""
+    for fd in fds:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
 def make(spec: Element) -> Gst.Element:
     early = {k: v for k, v in spec.props.items() if k in CONSTRUCT_ONLY}
     if early:
@@ -817,6 +838,7 @@ class Engine(GObject.Object):
         # The close thread lets the pipeline go before it counts as done; the last reference is the main
         # thread's (_drop_on_main), so the pipeline is never disposed on a thread a quit no longer waits for.
         held = [pipeline]
+        fds = source_fds(pipeline.iterate_recurse())
         _drop_on_main([pipeline])
         del pipeline
 
@@ -824,6 +846,7 @@ class Engine(GObject.Object):
             try:
                 old = holder.pop()
                 old.set_state(Gst.State.NULL)
+                close_fds(fds)
                 for device in devices:
                     GLib.idle_add(self._released, device)
             finally:
@@ -1806,6 +1829,9 @@ class Engine(GObject.Object):
             for element in branch.elements:
                 if element.get_parent() is pipeline:
                     pipeline.remove(element)
+            for element in branch.elements:
+                element.set_locked_state(False)
+            close_fds(source_fds(branch.elements))
             if device:
                 self._released(device)
             if not branch.picture and self.pipeline is pipeline:

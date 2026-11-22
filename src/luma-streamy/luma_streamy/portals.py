@@ -90,19 +90,30 @@ class PortalError(RuntimeError):
     pass
 
 
-def _devices(fd: int, wanted: str):
-    """The PipeWire devices a remote shows, through GStreamer's provider (which owns and closes ``fd``)."""
+def pipewire_provider():
+    """A PipeWire device provider of our own, or None. The factory's own (``factory.get()``) is one per
+    process, shared with every GstDeviceMonitor: its start and stop are counted, so a second start with
+    another fd connects nothing (the list comes from whichever remote started it first), and anyone's
+    stop can end the connection a camera list depends on."""
     import gi
 
     gi.require_version("Gst", "1.0")
-    from gi.repository import Gst
+    from gi.repository import GObject, Gst
 
     Gst.init(None)
     factory = Gst.DeviceProviderFactory.find("pipewiredeviceprovider")
-    if factory is None:
-        os.close(fd)
+    factory = factory.load() if factory is not None else None
+    if factory is None or not factory.get_device_provider_type():
+        return None
+    return GObject.new(factory.get_device_provider_type())
+
+
+def _devices(fd: int, wanted: str):
+    """The PipeWire devices a remote shows, through a provider of our own. The provider copies ``fd``
+    and never closes it: the caller closes it once the provider has stopped."""
+    provider = pipewire_provider()
+    if provider is None:
         return None, []
-    provider = factory.get()
     provider.set_property("fd", fd)
     if not provider.start():
         return None, []
@@ -120,18 +131,13 @@ def camera_nodes(fd: int) -> list[tuple[str, str, tuple[int, int] | None]]:
     The target is the node's object.serial (or its node.name), which is what
     pipewiresrc's target-object wants on that remote; a global node id is not.
     """
-    import gi
-
-    gi.require_version("Gst", "1.0")
-    from gi.repository import Gst
-
-    Gst.init(None)
-    factory = Gst.DeviceProviderFactory.find("pipewiredeviceprovider")
-    if factory is None:
+    provider = pipewire_provider()
+    if provider is None:
+        os.close(fd)
         return []
-    provider = factory.get()
-    provider.set_property("fd", fd)  # the provider owns and closes it
+    provider.set_property("fd", fd)  # copied, never closed by the provider: closed after stop()
     if not provider.start():
+        os.close(fd)
         return []
     try:
         nodes = []
@@ -158,15 +164,17 @@ def camera_nodes(fd: int) -> list[tuple[str, str, tuple[int, int] | None]]:
         return nodes
     finally:
         provider.stop()
+        os.close(fd)
 
 
 def node_serial(fd: int, node_id: int) -> str | None:
-    """The object.serial of node ``node_id`` on a portal's PipeWire remote (which owns ``fd``), or None.
+    """The object.serial of node ``node_id`` on a portal's PipeWire remote (``fd``, closed here), or None.
 
     A portal older than ScreenCast v6 gives only the node id; pipewiresrc's target-object
     wants the serial, which the remote's own registry knows."""
     provider, devices = _devices(fd, "Video/Source")
     if provider is None:
+        os.close(fd)
         return None
     try:
         for device in devices:
@@ -181,6 +189,7 @@ def node_serial(fd: int, node_id: int) -> str | None:
         return None
     finally:
         provider.stop()
+        os.close(fd)
 
 
 @dataclass(frozen=True)
@@ -348,7 +357,7 @@ class CameraWatch:
         self.error: str | None = None
         self.on_changed = on_changed
         self._open_remote = open_remote
-        self._provider = provider or (lambda fd: _devices(fd, "Video/Source")[0])
+        self._provider = provider or (lambda fd: _devices(fd, "Video/Source")[0])  # the caller closes fd
         self._lock = threading.Lock()
         self._generation = 0  # the newest connection asked for
         self._live = 0  # the connection the list comes from
@@ -403,19 +412,30 @@ class CameraWatch:
             provider = None
         if provider is None:
             os.close(watch_fd)
-            GLib.idle_add(lambda: self._failed(generation, "The camera list could not be read") and False)
+            os.close(fd)
+            GLib.idle_add(lambda: self._failed(generation, "The camera list could not be read") and False,
+                          priority=GLib.PRIORITY_DEFAULT)
             return
-        GLib.idle_add(lambda cameras=self._list(provider): self._listed(generation, asked, watch_fd, cameras) and False)
         bus = provider.get_bus()
         try:
+            # A fresh client hears of the nodes as it starts (a list taken at once can be empty): the
+            # first list waits until the provider has been quiet for a moment, a second at most.
+            settled = time.monotonic() + 1.0
+            while time.monotonic() < settled and bus.timed_pop(100 * Gst.MSECOND) is not None:
+                pass
+            # At the main loop's own priority: a busy window (redraws) never holds the list back.
+            GLib.idle_add(lambda cameras=self._list(provider): self._listed(generation, asked, watch_fd, cameras)
+                          and False, priority=GLib.PRIORITY_DEFAULT)
             while generation in (self._generation, self._live):
                 message = bus.timed_pop(250 * Gst.MSECOND)
                 if message is not None and message.type in (Gst.MessageType.DEVICE_ADDED,
                                                              Gst.MessageType.DEVICE_REMOVED,
                                                              Gst.MessageType.DEVICE_CHANGED):
-                    GLib.idle_add(lambda cameras=self._list(provider): self._changed(generation, cameras) and False)
+                    GLib.idle_add(lambda cameras=self._list(provider): self._changed(generation, cameras) and False,
+                                  priority=GLib.PRIORITY_DEFAULT)
         finally:
             provider.stop()
+            os.close(fd)  # the provider copied it: closed, the service sees this client go
 
     @staticmethod
     def _list(provider) -> list[Camera]:
@@ -453,7 +473,9 @@ class CameraWatch:
         self._set(cameras)
 
     def _changed(self, generation: int, cameras: list[Camera]) -> None:
-        if generation == self._live:
+        with self._lock:
+            same = cameras == self.cameras
+        if generation == self._live and not same:  # the provider reports every node it hears of
             self._set(cameras)
 
     def _failed(self, generation: int, error: str) -> None:
