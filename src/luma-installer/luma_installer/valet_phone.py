@@ -111,13 +111,24 @@ button.valet-phone-row.choice { min-height: 42px; }
 .valet-phone.tv .valet-phone-never { margin: 24px 6px 0; }
 .valet-phone.tv .valet-phone-never > label { font-size: 18px; }
 .valet-phone.tv .valet-phone-never > image { -gtk-icon-size: 21px; }
+/* The header and the rows' words at x1.5 too (.vlp-hd h1 26, .vtdev 13.5, .vlp-row b 14.5, small 12). */
+.valet-phone.tv .valet-phone-head label.lumaui-t-page-title { font-size: 39px; }
+.valet-phone.tv .valet-phone-head.access .valet-phone-sub { font-size: 20.25px; }
+.valet-phone.tv button.valet-phone-row label.lumaui-t-list-title { font-size: 21.75px; }
+.valet-phone.tv button.valet-phone-row label.valet-phone-row-sub { font-size: 18px; }
+.valet-phone.tv .valet-phone-head { padding: 18px 0 27px; }
+.valet-phone.tv .valet-phone-head.access .valet-phone-hero { margin: 9px 0 30px; }
+.valet-phone.tv .valet-phone-head label.lumaui-t-page-title { margin-top: 7px; }
+.valet-phone.tv .valet-phone-head.access > box { margin-top: 12px; }
+.valet-phone.tv button.valet-phone-row label.valet-phone-row-sub { margin-top: 4px; }
+.valet-phone.tv switch.lumaui-switch { --lumaui-switch-knob: 24px; --lumaui-switch-inset: 4.5px; }
 """
 _style_loaded: set[int] = set()
 
 
-def _tristate(on) -> Gtk.AccessibleTristate:
-    """CHECKED takes a GtkAccessibleTristate; a bool warns (G_VALUE_HOLDS_INT) and is dropped."""
-    return Gtk.AccessibleTristate.TRUE if on else Gtk.AccessibleTristate.FALSE
+def _tristate(on) -> int:
+    """CHECKED reads a GtkAccessibleTristate as an int; a bool or the enum warns (G_VALUE_HOLDS_INT) and is dropped."""
+    return int(Gtk.AccessibleTristate.TRUE if on else Gtk.AccessibleTristate.FALSE)
 
 
 def install_phone_style() -> None:
@@ -578,6 +589,8 @@ class ValetPhone(Gtk.Box):
         never.append(lock)
         line = _label(NEVER, "small", wrap=True)
         line.set_hexpand(True)
+        # Wrap to the column instead of widening it: the TV column is centred at its natural width.
+        line.set_max_width_chars(1)
         never.append(line)
         self.column.append(never)
         if self.tv and focus is not None and not self._tv_focused:

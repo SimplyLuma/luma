@@ -35,11 +35,11 @@ index 889936a..f128e0f 100644
 + * scale (x1.5) at the top right: 51 px icon at 21,21, text from x=90, source,
 + * title, body, content-width actions 45 px tall, the remote's focus a white ring. */
 +.luma-perm-toast-tv { width: 543px; padding: 21px 24px 21px 21px; spacing: 18px; border-radius: 30px;
-+  background-color: #21252b; color: #f2f3f5; font-family: Figtree;
++  background-color: #15181d; color: #f2f3f5; font-family: Figtree;
 +  box-shadow: 0 27px 60px -27px rgba(0,0,0,.35); }
 +.luma-perm-toast-tv.luma-surface-light { background-color: #eceef1; color: #1f2328; }
 +.luma-perm-toast-tile { width: 51px; height: 51px; }
-+.luma-perm-toast-badge { border: 3px solid #21252b; border-radius: 7.5px; }
++.luma-perm-toast-badge { border: 3px solid #15181d; border-radius: 7.5px; }
 +.luma-surface-light .luma-perm-toast-badge { border-color: #eceef1; }
 +.luma-perm-toast-column { spacing: 0; padding-top: 1.5px; }
 +.luma-perm-toast-top { height: 18px; }
@@ -52,8 +52,8 @@ index 889936a..f128e0f 100644
 +.luma-perm-toast-actions { spacing: 9px; padding-top: 16.5px; }
 +/* Opaque fills (the .1 white over the banner): St paints the focus ring, a
 + * spread shadow, under a translucent fill. */
-+.luma-perm-toast-button { min-width: 108px; height: 45px; padding: 0 19.5px; border-radius: 15px;
-+  font-size: 18px; font-weight: 650; color: #f2f3f5; background-color: #373b40; }
++.luma-perm-toast-button { height: 45px; padding: 0 19.5px; border-radius: 15px;
++  font-size: 18px; font-weight: 650; color: #f2f3f5; background-color: #2c2f34; }
 +.luma-surface-light .luma-perm-toast-button { color: #1f2328; background-color: #dfe1e5; }
 +.luma-perm-toast-tv .luma-perm-toast-actions .luma-perm-toast-button:focus { box-shadow: 0 0 0 4.5px #ffffff; }
  .luma-notification-lip .notification-banner.luma-lip-card .message-header { min-height: 12px; spacing: 0; }
