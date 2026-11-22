@@ -65,7 +65,8 @@
   "material": [
    {
     "group": "toast",
-    "edge": 2
+    "edge": 2,
+    "keep": "art"
    }
   ]
  }
