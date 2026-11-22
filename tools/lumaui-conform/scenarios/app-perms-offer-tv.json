@@ -35,7 +35,7 @@
  "groups": [
   {
    "name": "fills",
-   "spec": "#stage, #stage .bn-i, #stage .bn-acts button"
+   "spec": "#stage, #stage .bn-acts button"
   },
   {
    "name": "content",
@@ -48,6 +48,10 @@
   {
    "name": "controls",
    "spec": "#stage .bn-acts button"
+  },
+  {
+   "name": "badge",
+   "spec": "#stage .bn-i i"
   }
  ],
  "pairs": [],
@@ -64,6 +68,10 @@
    {
     "group": "controls",
     "edge": 2
+   },
+   {
+    "group": "badge",
+    "ring": 2
    }
   ]
  }

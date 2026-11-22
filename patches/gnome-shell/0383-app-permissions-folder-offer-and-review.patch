@@ -34,11 +34,11 @@ index 889936a..f128e0f 100644
 + * banner carries them; on a TV, where the lip is hidden, the same banner at TV
 + * scale (x1.5) at the top right: 51 px icon at 21,21, text from x=90, source,
 + * title, body, content-width actions 45 px tall, the remote's focus a white ring. */
-+.luma-perm-toast-tv { width: 543px; padding: 21px 24px 21px 21px; spacing: 18px; border-radius: 30px;
++.luma-perm-toast-tv { width: 543px; padding: 22.5px 24px 21px 22.5px; spacing: 19.5px; border-radius: 30px;
 +  background-color: #21252b; color: #f2f3f5; font-family: Figtree;
 +  box-shadow: 0 27px 60px -27px rgba(0,0,0,.35); }
 +.luma-perm-toast-tv.luma-surface-light { background-color: #eceef1; color: #1f2328; }
-+.luma-perm-toast-tile { width: 51px; height: 51px; }
++.luma-perm-toast-tile { width: 48px; height: 48px; }
 +.luma-perm-toast-badge { border: 3px solid #21252b; border-radius: 7.5px; }
 +.luma-surface-light .luma-perm-toast-badge { border-color: #eceef1; }
 +.luma-perm-toast-column { spacing: 0; padding-top: 1.5px; }
@@ -302,10 +302,10 @@ index 0000000..6ac846f
 +            orientation: Clutter.Orientation.HORIZONTAL});
 +        const tile = new St.Widget({style_class: 'luma-perm-toast-tile', layout_manager: new Clutter.BinLayout(),
 +            y_align: Clutter.ActorAlign.START});
-+        tile.add_child(maskedIcon(gicon, 51, 'luma-perm-toast-icon'));
++        tile.add_child(maskedIcon(gicon, 48, 'luma-perm-toast-icon'));
 +        const badge = maskedIcon(new Gio.ThemedIcon({name: SETTINGS_ICON}), 24, 'luma-perm-toast-badge');
 +        badge.set({x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.END, x_expand: true, y_expand: true});
-+        badge.translation_x = badge.translation_y = 6;
++        // The standard banner's badge x1.5: inside the tile's corner, its ring flush with it.
 +        tile.add_child(badge);
 +        this.add_child(tile);
 +        const column = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true,

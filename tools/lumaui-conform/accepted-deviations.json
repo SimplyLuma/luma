@@ -674,7 +674,7 @@
       "mode": "pixel",
       "apps": ["app-perms-offer", "app-perms-offer-tv"],
       "states": ".*",
-      "fill_exclude": ["controls"]
+      "fill_exclude": ["controls", "art"]
     },
     {
       "id": "settings-page-wash",
