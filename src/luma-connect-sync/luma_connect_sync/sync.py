@@ -324,8 +324,11 @@ class Sync:
                 state, progress = "waiting", None
             else:
                 progress = None
+            record = entry.get("record") or {}
             rows.append({"app": app, "name": entry.get("name") or app, "kind": entry.get("kind"), "state": state,
-                         "progress": progress, "reason": entry.get("reason", "")})
+                         "progress": progress, "reason": entry.get("reason", ""),
+                         # The device the app came from (ListDevices names it) and, while its data comes over, its size.
+                         "from": record.get("from"), "bytes": data.get("total") if state == "restoring" else None})
         return rows
 
     def _kv_prefix(self, prefix: str) -> dict:

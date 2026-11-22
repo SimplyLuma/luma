@@ -3,7 +3,7 @@
 # the Hub module are live; it runs as a user-level preview until then.
 Name:           luma-connect-sync
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -69,5 +69,9 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Sun Nov 22 2026 Project Luma <dev@projectluma.org> - 0.1.0-1.luma.2
+- GetRestore rows name the device each app came from and, while its data
+  comes over, its size.
+
 * Sun Nov 22 2026 Project Luma <dev@projectluma.org> - 0.1.0-1.luma.1
 - Phase 1 of ADR-054: keys, join, installed apps and closed-app state.

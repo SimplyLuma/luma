@@ -280,6 +280,28 @@ class DataTests(Base):
             self.assertTrue(appdata.is_excluded(rel, patterns), rel)
         self.assertFalse(appdata.is_excluded("data/documents/recipe.txt", patterns))
 
+    def test_restore_rows_name_the_source_and_the_size(self) -> None:
+        ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
+        self.fill(ta.folder)
+        self.assertEqual(self.a.appdata.sync_app(ta, quiet=True), "synced")
+        self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
+        expected = sum(p.stat().st_size for p in tb.folder.rglob("*") if p.is_file() and not p.is_symlink())
+        self.assertEqual(self.b.appdata.info("org.example.Kiln")["total"], expected)
+        # Sync.restore() reads the install record and the app's data state; no Hub needed.
+        from types import SimpleNamespace
+        from luma_connect_sync.sync import Sync
+        installs = {"install:flatpak:org.example.Kiln": {"state": "ready", "id": "org.example.Kiln", "name": "Kiln", "kind": "flatpak",
+                                                       "record": {"id": "org.example.Kiln", "from": "dev-a"}},
+                    "install:flatpak:org.example.Tide": {"state": "installing", "id": "org.example.Tide", "kind": "flatpak",
+                                                       "record": {"id": "org.example.Tide", "from": "dev-a"}}}
+        data = {"org.example.Kiln": {"state": "restoring", "progress": 0.44, "total": 410}}
+        fake = SimpleNamespace(_kv_prefix=lambda prefix: installs, appdata=SimpleNamespace(info=lambda app: data.get(app, {})))
+        rows = {r["app"]: r for r in Sync.restore(fake)}
+        self.assertEqual(rows["org.example.Kiln"], {"app": "org.example.Kiln", "name": "Kiln", "kind": "flatpak", "state": "restoring",
+                                                    "progress": 0.44, "reason": "", "from": "dev-a", "bytes": 410})
+        self.assertEqual((rows["org.example.Tide"]["state"], rows["org.example.Tide"]["bytes"], rows["org.example.Tide"]["from"]),
+                         ("installing", None, "dev-a"))
+
     def test_apps_zone_union(self) -> None:
         self.a.engine.save("apps", "flatpak:org.example.One", {"kind": "flatpak", "id": "org.example.One", "from": "a"})
         self.b.engine.fetch("apps")
