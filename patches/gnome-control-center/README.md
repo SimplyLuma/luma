@@ -351,3 +351,38 @@ Systems, Inc.") and a row that opens Cisco's terms
 rule allows for the active local session, then reads the status again.
 Without luma-openh264 the rows are left out; the Apps page does not wait for
 the status.
+
+`0111-lumaui-luma-connect-sync.patch` (ADR-054; design-center 38858a5,
+`mockups/connect-sync`): **Luma account › Sync** ("‹ Luma Connect"), read from
+luma-connect-syncd (`org.projectluma.ConnectSync1`) by a new adapter, `sync`,
+as CFSYNC (`GetState`, `ListApps`, `ListDevices`, again on `StateChanged` and
+`AppsChanged`; an unchanged reading redraws nothing). The hero has the state tile, the state and its
+line, the main switch and the storage bar ("1.8 GB of 5 GB", by kind beside
+it, not on a phone); under it "Only your devices can read what syncs. Luma
+can't." What syncs has a switch per ADR-054 category (`SetCategory`); App
+data the four biggest apps with "size · state", "Uses Luma Connect" and
+Delete synced data (`DeleteAppData`, polkit) for apps on the Sync API, and
+"All N apps" (page `sync-apps`); Devices a class icon, "Class · synced …" and
+Remove… with its confirm (`RemoveDevice`, polkit; a new recovery key comes
+back when the removed device held it and is shown once); Recovery key's
+Show… calls `RevealRecoveryKey` (polkit) and opens the key read-only.
+Turning the switch on on the first device calls `BeginSetup` and shows the
+key: 24 numbered words (4 columns, 3 on a phone), Save as a file… and
+Print…, no Copy; Continue waits for "I've saved my recovery key somewhere
+safe"; Cancel, Esc and the scrim call `CancelSetup` and leave Sync off; step 2
+asks for three words, each green when it matches, and Turn on Sync
+(`FinishSetup`, `SetEnabled`) waits for all three. On a device joining an
+account that has Sync, it calls `RequestJoin` and shows the code in two wells
+with the devices that can approve (`JoinChanged`, `GetJoin`), or the recovery
+key field ("18 of 24 words", `JoinWithRecoveryKey`). Turning it off asks
+first (`SetEnabled(false)`, polkit). The Shell's links open the page with
+`('users', ['sync'])` and the join sheet with `('users', ['sync', 'join'])`.
+A phone draws the sheet as a bottom drawer with stacked 44 px actions; a TV
+at 1.5 times with the remote on Cancel. Fixtures carry CFSYNC
+(`tests/fixtures/settings-connect-sync.json`) and may name `luma-v4-*`
+artwork; `LUMA_SETTINGS_SYNC_SHEET=show|ticked|confirm|join|enter|key` shows
+one sheet alone for conform. Test: luma-settings-connect-sync (words; a
+stand-in luma-connect-syncd on a private bus: the tick gates Continue, Cancel
+leaves Sync off, three words gate Turn on Sync, SetCategory). Release
+`1.luma.75`; needs platform `1.luma.155` (Prairie cloud-off, cloud-alert,
+laptop).

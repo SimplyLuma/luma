@@ -637,6 +637,34 @@
       "prop": "^radius$",
       "spec_value": "^0$",
       "gtk_value": "^18$"
+    },
+    {
+      "id": "connect-sync-caret",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet"],
+      "states": ["enter"],
+      "reason": "sheet.html draws the recovery key field's caret as a literal '|' at half opacity; GTK's text view draws a real caret, which the comparator does not read as text.",
+      "subject": "^text \"\\|\"$",
+      "prop": "^missing$",
+      "max_count": 1
+    },
+    {
+      "id": "connect-sync-card-names",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "settings.html draws switch rows as plain divs, so a card takes its first row's words as its name; in Settings that row is a switch named the same, and the comparator pairs the card with it. The card itself is drawn at the reference's size.",
+      "subject": "^card \"(Apps installed|Kiln)\"$",
+      "prop": "^size$",
+      "max_count": 2
+    },
+    {
+      "id": "connect-sync-restore-artwork",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["valet-restore"],
+      "reason": "restore.html draws Kiln as the kit's placeholder tile and Recipe Box with an app-window glyph; Valet draws Kiln's own artwork and a placeholder for an app it has no artwork for. One app icon each way, in the list's first column.",
+      "subject": "^icon app-icon$",
+      "prop": "^(missing|extra)$",
+      "max_count": 2
     }
   ]
 }
