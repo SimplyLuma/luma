@@ -874,3 +874,17 @@ Mutter 0042, ADR-053) is marked on its window tile with an eye-off chip,
 tile's accessible name; sharing that window still shows it. Screen tiles
 leave such windows out of their clones, so a screen preview shows what the
 screen share will. Tests: `tests/mutter/window-capture`. Shell .197.
+
+`0384-connect-sync-approval-card-status-and-restoring-tiles.patch` (ADR-054,
+design-center 38858a5 `mockups/connect-sync`) reads
+`org.projectluma.ConnectSync1`. Another device asking to join raises a
+Shell-owned card at the top centre on every member ("Approve ThinkPad?", the
+six digits, Not me and Approve at equal width; ApproveJoin / DenyJoin) that
+stays until the request is answered anywhere. A status cell joins the
+island's slots (`QuickSettings.setStatusCell`) only while syncing, paused or
+needing attention; its pop gives the state, one sentence, one action and
+Sync settings. Storage full and Removed from Sync post one banner each. An
+app still restoring has a dimmed tile with an accent ring and opens its row in
+Valet (`luma-installer --restore APP`). Phone: status bar cell, drawers; TV:
+x1.5, focus on Not me. `%check`: `tests/gnome-shell/connect-sync-policy.js`;
+in a session: `tests/gnome-shell/connect-sync-session-probe.py`. Shell .200.
