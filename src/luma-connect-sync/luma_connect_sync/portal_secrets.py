@@ -1,88 +1,138 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Sign-ins of Flatpak apps (ADR-054 §4.1): the secret portal's per-app secret.
+"""Sign-ins of Flatpak apps (ADR-054 §4.1), carried in the "keychain" zone.
 
 A sandboxed app that stores passwords through libsecret keeps them in its
-own encrypted file (``data/keyrings/default.keyring`` in its data folder),
-locked with a secret the portal keeps for it in the host keyring under the
-attribute ``app_id``. The file travels with the folder; this module carries
-the portal's item in the "keychain" zone, so the file opens on the other
-device. Values are only ever held in memory and in the encrypted record.
+own file (``data/keyrings/default.keyring``), locked with a secret that the
+secret portal keeps for that app alone; the host keyring does not let other
+clients read it (gnome-keyring 50 hides portal items). So the file itself
+can't be opened on another device, and this service can't read the portal's
+secret either.
+
+Instead the items are read and written *as the app*: a short helper runs in
+the app's own sandbox (``flatpak run --command=python3 <app>``), where
+libsecret opens the app's file with the app's own portal secret. On the
+receiving device the same helper stores them, so they are encrypted under
+that device's portal secret. ``data/keyrings/`` itself never syncs. The
+helper runs only when the app is closed and its keyring file changed, or a
+newer record arrived. Apps that talk to the host keyring directly are not
+covered in Phase 1 (their items belong to the keychain category).
 """
 from __future__ import annotations
 
-import base64
 import hashlib
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
 
 ZONE = "keychain"
-MAX_ITEMS = 8
+MAX_ITEMS = 64
+HELPER_RUNS: dict[str, float] = {}     # app -> when a helper last ran under its id (the watcher ignores those closes)
+
+EXPORT = r"""
+import base64, json, sys, gi
+gi.require_version("Secret", "1")
+from gi.repository import Secret
+items = Secret.password_search_sync(None, {}, Secret.SearchFlags.ALL | Secret.SearchFlags.UNLOCK | Secret.SearchFlags.LOAD_SECRETS, None)
+out = []
+for item in items[:%d]:
+    value = item.retrieve_secret_sync(None) if item.get_secret() is None else item.get_secret()
+    if value is None:
+        continue
+    out.append({"label": item.get_label(), "attributes": dict(item.get_attributes()), "content_type": value.get_content_type() or "text/plain",
+                "secret": base64.b64encode(bytes(value.get())).decode()})
+print(json.dumps(sorted(out, key=lambda e: sorted(e["attributes"].items()))))
+""" % MAX_ITEMS
+
+IMPORT = r"""
+import base64, json, sys, gi
+gi.require_version("Secret", "1")
+from gi.repository import Secret
+for entry in json.load(sys.stdin):
+    value = Secret.Value.new(base64.b64decode(entry["secret"]), -1, entry.get("content_type") or "text/plain")
+    if not Secret.password_storev_binary_sync(None, entry["attributes"], Secret.COLLECTION_DEFAULT, entry["label"], value, None):
+        sys.exit(1)
+print("ok")
+"""
 
 
-def _secret():
-    import gi
-    gi.require_version("Secret", "1")
-    from gi.repository import Secret
-    return Secret
+def keyring_file(app: str) -> Path:
+    return Path.home() / ".var/app" / app / "data/keyrings/default.keyring"
+
+
+def uses_portal(app: str) -> bool:
+    """Its own keyring file exists and it can't reach the host keyring directly."""
+    if not keyring_file(app).is_file():
+        return False
+    try:
+        permissions = subprocess.run(["flatpak", "info", "--show-permissions", app], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "org.freedesktop.secrets" not in permissions
+
+
+def _helper(app: str, code: str, stdin: str = "") -> str:
+    HELPER_RUNS[app] = time.monotonic()
+    result = subprocess.run(["flatpak", "run", "--command=python3", "--die-with-parent", app, "-c", code], input=stdin, text=True,
+                            capture_output=True, timeout=120, env={**os.environ, "LC_ALL": "C.UTF-8"})
+    HELPER_RUNS[app] = time.monotonic()
+    if result.returncode:
+        raise RuntimeError(f"the sign-in helper for {app} failed")
+    return result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
 
 
 def read(app: str) -> list[dict[str, object]]:
     try:
-        Secret = _secret()
-        service = Secret.Service.get_sync(Secret.ServiceFlags.OPEN_SESSION | Secret.ServiceFlags.LOAD_COLLECTIONS, None)
-        items = service.search_sync(None, {"app_id": app}, Secret.SearchFlags.ALL | Secret.SearchFlags.UNLOCK | Secret.SearchFlags.LOAD_SECRETS, None)
-    except Exception:  # noqa: BLE001 - no keyring: nothing to carry
+        return json.loads(_helper(app, EXPORT) or "[]")
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
         return []
-    out = []
-    for item in items[:MAX_ITEMS]:
-        value = item.get_secret()
-        if value is None:
-            continue
-        attributes = dict(item.get_attributes())
-        if attributes.get("app_id") != app:
-            continue
-        out.append({"label": item.get_label(), "attributes": attributes, "content_type": value.get_content_type() or "text/plain",
-                    "secret": base64.b64encode(bytes(value.get())).decode()})
-    return sorted(out, key=lambda entry: sorted(dict(entry["attributes"]).items()))
 
 
-def write(entries: list[dict[str, object]]) -> None:
-    Secret = _secret()
-    service = Secret.Service.get_sync(Secret.ServiceFlags.OPEN_SESSION | Secret.ServiceFlags.LOAD_COLLECTIONS, None)
-    collection = Secret.Collection.for_alias_sync(service, Secret.COLLECTION_DEFAULT, Secret.CollectionFlags.NONE, None)
-    if collection is None:
-        raise RuntimeError("The keyring has no default collection.")
-    if collection.get_locked():
-        service.unlock_sync([collection], None)
-    for entry in entries:
-        value = Secret.Value.new(base64.b64decode(str(entry["secret"])), -1, str(entry.get("content_type") or "text/plain"))
-        Secret.Item.create_sync(collection, None, str(entry["label"]), dict(entry["attributes"]), value, Secret.ItemCreateFlags.REPLACE, None)
+def write(app: str, entries: list[dict[str, object]]) -> None:
+    if _helper(app, IMPORT, json.dumps(entries)) != "ok":
+        raise RuntimeError(f"the sign-ins of {app} could not be stored")
 
 
 def fingerprint(entries: list[dict[str, object]]) -> str:
-    return hashlib.sha256(repr(entries).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
 
 
-def changed(engine, app: str) -> bool:
-    entries = read(app)
-    _version, record = engine.get(ZONE, f"portal:{app}")
-    return bool(entries) and (record or {}).get("items") != entries
+def _stamp(app: str) -> list[int]:
+    try:
+        info = keyring_file(app).stat()
+        return [info.st_size, info.st_mtime_ns]
+    except OSError:
+        return []
 
 
-def publish(engine, app: str) -> None:
-    entries = read(app)
-    if not entries:
+def changed(engine, local, app: str) -> bool:
+    """Cheap: the app's keyring file moved since we last read it."""
+    seen = local.get(f"portal:{app}", {})
+    return bool(_stamp(app)) and seen.get("stamp") != _stamp(app)
+
+
+def publish(engine, local, app: str) -> None:
+    if not changed(engine, local, app) or not uses_portal(app):
         return
+    entries = read(app)
+    state = local.get(f"portal:{app}", {})
     _version, record = engine.get(ZONE, f"portal:{app}")
-    if (record or {}).get("items") != entries:
-        engine.save(ZONE, f"portal:{app}", {"items": entries})
+    merged = {fingerprint([e]): e for e in ((record or {}).get("items") or []) + entries}
+    items = sorted(merged.values(), key=lambda e: sorted(dict(e["attributes"]).items()))[:MAX_ITEMS]
+    if items and (record or {}).get("items") != items:
+        engine.save(ZONE, f"portal:{app}", {"items": items})
+    local.put(f"portal:{app}", {**state, "stamp": _stamp(app), "applied": fingerprint(items)})
 
 
-def restore(engine, app: str, prefer_local: bool = False) -> None:
+def restore(engine, local, app: str) -> None:
+    """Store the synced sign-ins in this device's copy of the app's keyring, as the app."""
     if engine.zone(ZONE, create=False) is not None:
         engine.fetch(ZONE)
     _version, record = engine.get(ZONE, f"portal:{app}")
-    if not record or not record.get("items"):
+    items = (record or {}).get("items") or []
+    state = local.get(f"portal:{app}", {})
+    if not items or state.get("applied") == fingerprint(items):
         return
-    if prefer_local and read(app):
-        return
-    if read(app) != record["items"]:
-        write(record["items"])
+    write(app, items)
+    local.put(f"portal:{app}", {**state, "stamp": _stamp(app), "applied": fingerprint(items)})

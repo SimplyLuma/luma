@@ -21,12 +21,14 @@ start)
     --serial "file,path=/var/log/libvirt/qemu/connect-sync-$name-serial.log" \
     --os-variant fedora-unknown --noautoconsole --wait 0
   ;;
-stop) systemctl stop "connect-sync-tunnel-$name" 2>/dev/null || true; virsh -q --connect qemu:///system destroy "connect-sync-$name" >/dev/null 2>&1 || true ;;
+stop) systemctl stop "connect-sync-tunnel-$name.scope" "connect-sync-tunnel-$name" 2>/dev/null || true; virsh -q --connect qemu:///system destroy "connect-sync-$name" >/dev/null 2>&1 || true ;;
 ssh) shift 3; exec ssh -q -p "$(port)" -i "$work/key" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 "$@" ;;
 tunnel)
-  # The VM reaches the local Hub as http://127.0.0.1:3100 (plain http only to its own loopback).
-  systemctl stop "connect-sync-tunnel-$name" 2>/dev/null || true
-  systemd-run --unit="connect-sync-tunnel-$name" --collect -p Restart=always -p RestartSec=5 -- ssh -N -p "$(port)" -i "$work/key" -o BatchMode=yes \
-    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -R "3100:127.0.0.1:$4" root@127.0.0.1
+  # The VM reaches the local Hub as http://127.0.0.1:43100 (plain http only to its own loopback; the guest policy refuses sshd a listener on 3100).
+  # A scope, not a service: on this host SELinux keeps transient services from running ssh.
+  systemctl stop "connect-sync-tunnel-$name.scope" 2>/dev/null || true
+  systemd-run --scope --unit="connect-sync-tunnel-$name" --collect -- setsid nohup bash -c "while true; do ssh -N -p $(port) -i $work/key -o BatchMode=yes \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -R 43100:127.0.0.1:$4 root@127.0.0.1; sleep 5; done" \
+    >/dev/null 2>&1 </dev/null &
   ;;
 esac

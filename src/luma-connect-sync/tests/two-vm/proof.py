@@ -159,6 +159,12 @@ class Proof:
     def s_vm_b(self) -> None:
         self.start("b")
 
+    def s_tunnels(self) -> None:
+        for name in [n for n in ("a", "b", "c") if (self.work / f"{n}.port").exists()]:
+            self.vm("tunnel", name, str(HUB_PORT), check=False)
+            ok, _ = self.wait("tunnel", lambda: self.ssh(name, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:43100/api/sync/v1/account", check=False) == "401", 60, 3)
+            self.emit(f"{name}: reaches the local Hub", ok, "")
+
     def keyring(self, name: str) -> None:
         """TEST-ONLY: a passwordless autologin session has no login keyring; make a disposable one, unlocked with a
         random password that is never printed or kept (as tests/os/gate/browser-fixture-keyring.py does)."""
@@ -169,10 +175,10 @@ class Proof:
                                 "'default', 0, None).get_locked())\"", check=False).strip()
         self.emit(f"{name}: login keyring unlocked (disposable test keyring)", probe == "False", probe)
 
-    def enrol(self, name: str) -> None:
+    def enrol(self, name: str, device_id: str | None = None) -> None:
         self.keyring(name)
-        answer = self.hub_post("/__test/devices", {"account": "owner", "name": NAMES[name]})
-        registration = json.dumps({"device_id": answer["device_id"], "token": answer["token"], "hub": "http://127.0.0.1:3100",
+        answer = self.hub_post("/__test/devices", {"account": "owner", "name": NAMES[name], **({"device_id": device_id} if device_id else {})})
+        registration = json.dumps({"device_id": answer["device_id"], "token": answer["token"], "hub": "http://127.0.0.1:43100",
                                    "name": NAMES[name], "registered_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
         d = f"{HOME}/.local/share/luma/connect"
         self.ssh(name, f"install -d -m 0700 -o {USER} -g {USER} {HOME}/.local/share/luma {d} && install -m 0600 -o {USER} -g {USER} /dev/stdin {d}/device.json",
@@ -316,12 +322,29 @@ done
         self.emit("a converges on the merged result", ok, f"{seconds:.0f} s")
 
     def s_revoke(self) -> None:
-        out = self.cli("a", f"revoke {self.state['devices']['b']}")
+        """Remove b: a moves to a new account key and new zone keys; b says it no longer syncs and keeps its files."""
+        epoch_before = self.status("a")["account"]["epoch"]
+        out = self.cli("a", f"revoke {self.state['devices']['b']}", check=False)
         status = self.status("a")
-        self.emit("a removes b; a's account key moves to epoch 2", status["account"]["epoch"] == 2, out.strip())
-        ok, _ = self.wait("b revoked", lambda: self.status("b")["state"] == "attention", 120, 5)
+        self.emit("a removes b; a's account key moves on one epoch", status["account"]["epoch"] == epoch_before + 1, out.strip())
+        ok, _ = self.wait("b revoked", lambda: self.status("b").get("attention", {}).get("reason") == "revoked", 180, 5)
         self.emit("b: says it no longer syncs; its files stay", ok and "proof-draft" in self.ssh("b", f"ls {HOME}/.var/app/{DOC_APP}/data/org.gnome.TextEditor/drafts"),
                   json.dumps(self.status("b").get("attention")))
+
+    def s_rejoin(self) -> None:
+        """The removed laptop signs in again (same installation, same device id) and still has the words: not enough."""
+        self.enrol("b", self.state["devices"]["b"])
+        refused = self.vm("ssh", "b", "/root/as-user.sh luma-connect-sync recover", input=self.ssh("a", f"cat {HOME}/.recovery-words"), check=False)
+        self.emit("b: the recovery key is refused for a removed device; another device must approve it",
+                  refused.returncode != 0 and "Approve it on one of your devices" in refused.stderr, refused.stderr.strip()[-200:])
+        self.s_join()
+        self.emit("b: approved again by a, with new keys", self.status("b")["account"]["standing"] == "member", "")
+        # Remove it once more, replacing the recovery key, since it held the old words.
+        epoch_before = self.status("a")["account"]["epoch"]
+        out = self.cli("a", f"revoke {self.state['devices']['b']} --new-recovery-key {HOME}/.recovery-words-new")
+        self.ssh("a", f"mv {HOME}/.recovery-words {HOME}/.recovery-words-old && mv {HOME}/.recovery-words-new {HOME}/.recovery-words")
+        self.emit("a removes b again and replaces the recovery key", self.status("a")["account"]["epoch"] == epoch_before + 1
+                  and self.ssh("a", f"wc -w < {HOME}/.recovery-words").strip() == "24", out.strip())
 
     def s_recover(self) -> None:
         self.vm("stop", "b", check=False)
@@ -330,9 +353,12 @@ done
         words = self.ssh("a", f"cat {HOME}/.recovery-words")
         wrong = self.vm("ssh", "c", "/root/as-user.sh luma-connect-sync recover", input="abandon " * 23 + "art\n", check=False)
         self.emit("c: a wrong recovery key is refused", wrong.returncode != 0 and "doesn't match" in wrong.stderr, wrong.stderr.strip()[-200:])
+        if self.ssh("a", f"test -f {HOME}/.recovery-words-old && echo yes", check=False).strip() == "yes":
+            old = self.vm("ssh", "c", "/root/as-user.sh luma-connect-sync recover", input=self.ssh("a", f"cat {HOME}/.recovery-words-old"), check=False)
+            self.emit("c: the replaced recovery key opens nothing", old.returncode != 0 and "doesn't match" in old.stderr, old.stderr.strip()[-200:])
         right = self.vm("ssh", "c", "/root/as-user.sh luma-connect-sync recover", input=words, check=False)
         del words
-        self.emit("c: joins with the recovery key (epoch 2)", right.returncode == 0 and self.status("c")["account"]["epoch"] == 2, right.stdout.strip())
+        self.emit("c: joins with the current recovery key", right.returncode == 0 and self.status("c")["account"]["standing"] == "member", right.stdout.strip())
         self.user("c", "systemctl --user restart luma-connect-syncd")
         self.user("c", "flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo")
         store = set(self.state.get("store_apps", []))
@@ -343,6 +369,18 @@ done
         self.emit("c: app state arrives", ok, f"{seconds:.0f} s")
         signed = self.user("c", f"flatpak run --command=sh {self.portal_app()} -c {shlex.quote(self.secret_script('lookup'))}", input=self.state["password_canary"], check=False).strip()
         self.emit("c: the sign-in opens", signed == "True", signed)
+
+    def s_signin(self) -> None:
+        """A sign-in stored by the app on a (secret portal) opens in the same app on the other running member."""
+        other = "c" if (self.work / "c.port").exists() and self.vm("ssh", "c", "true", check=False, timeout=30).returncode == 0 else "b"
+        app = self.portal_app()
+        stored = self.user("a", f"flatpak run --command=sh {app} -c {shlex.quote(self.secret_script('store'))}", input=self.state["password_canary"]).strip()
+        self.emit(f"a: a sign-in stored through the secret portal in {app}", stored == "True", stored)
+        def opens() -> bool:
+            return self.user(other, f"flatpak run --command=sh {app} -c {shlex.quote(self.secret_script('lookup'))}",
+                             input=self.state["password_canary"], check=False).strip() == "True"
+        ok, seconds = self.wait("sign-in", opens, 900, 60)  # probing runs the app; leave room for its quiet point
+        self.emit(f"{other}: the sign-in opens in {app} (its items carried in the keychain zone, stored under {other}'s own portal secret)", ok, f"{seconds:.0f} s")
 
     def s_grep(self) -> None:
         hub = self.state["hub_state"]

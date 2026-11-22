@@ -7,7 +7,7 @@
   requests                                         other devices asking to join, with codes
   approve JOIN --code NNNNNN | deny JOIN           answer a request
   recover [--words-file PATH]                      join with the recovery key (stdin otherwise)
-  revoke DEVICE                                    remove a device and replace the keys
+  revoke DEVICE [--new-recovery-key FILE]          remove a device and replace the keys (and the recovery key)
   app on|off APP | app delete APP                  per-app switch; delete its synced data
   sync [--app APP]                                 one cycle now
   daemon                                           run the service (luma-connect-syncd)
@@ -59,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
     recover.add_argument("--words-file")
     revoke = commands.add_parser("revoke")
     revoke.add_argument("device")
+    revoke.add_argument("--new-recovery-key", metavar="WORDS_FILE",
+                        help="also replace the recovery key (when the removed device held it); the new words go to this file")
     app = commands.add_parser("app")
     app.add_argument("action", choices=["on", "off", "delete"])
     app.add_argument("app")
@@ -74,7 +76,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         sync = Sync()
         if arguments.command == "status":
-            hub = sync.account.state()
+            try:
+                hub = sync.account.state()
+            except HubError as error:
+                if error.status != 401:
+                    raise
+                # This device's Connect credential was revoked: it no longer syncs; everything on it stays.
+                _print({"state": "attention", "attention": {"reason": "revoked", "detail": "This device no longer syncs. Everything on it stays."},
+                        "account": {"standing": "revoked"}})
+                return 0
             mine = sync.account.me(hub) or {}
             bundle = sync.account.bundle()
             _print({**sync.state(), "account": {"epoch": hub["epoch"], "rekey": hub["rekey"], "standing": mine.get("state", "new"),
@@ -134,8 +144,10 @@ def main(argv: list[str] | None = None) -> int:
             print("Joined with the recovery key. This device now syncs.")
         elif arguments.command == "revoke":
             with sync.exclusive():
-                epoch = sync.account.revoke(arguments.device)
-            print(f"Removed. Your other devices have new keys (epoch {epoch}).")
+                epoch, words = sync.account.revoke(arguments.device, new_recovery=bool(arguments.new_recovery_key))
+            if words:
+                _private_write(Path(arguments.new_recovery_key), " ".join(words) + "\n")
+            print(f"Removed. Your other devices have new keys (epoch {epoch})." + (" The new recovery key was written to the file you named." if words else ""))
         elif arguments.command == "app":
             if arguments.action == "delete":
                 target = appdata.targets().get(arguments.app)

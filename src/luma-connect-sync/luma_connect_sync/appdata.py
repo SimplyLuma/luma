@@ -47,6 +47,8 @@ SQLITE_SUFFIXES = ("-wal", "-shm", "-journal")
 DEFAULT_EXCLUDES = [
     "cache", ".cache", "tmp", "*.lock", "lock", "Singleton*", "*.pid", ".flatpak-info",
     "GPUCache", "ShaderCache", "GrShaderCache", "DawnCache", "shader-cache", "mesa_shader_cache*", "*.sock", ".luma-sync-*",
+    # Locked with this device's portal secret; its items travel through the keychain zone instead (portal_secrets).
+    "keyrings",
 ]
 DATA_DIRS = [Path("/usr/share/luma/sync"), Path(__file__).resolve().parent.parent / "data" / "sync"]
 
@@ -604,17 +606,22 @@ class AppData:
         if remote_new and version_date and head.get("version_date", 0) > version_date:
             return self._state(app, "waiting_update")
         base = self.base_manifest(app) if base_id else None
-        local_new = self.local_changed(target, base) or portal_secrets.changed(self.engine, app)
+        local_new = self.local_changed(target, base) or (target.kind == "flatpak" and portal_secrets.changed(self.engine, self.local, app))
+        if target.kind == "flatpak" and not remote_new:
+            # A sign-in can change without the folder changing (the keyring file never syncs).
+            portal_secrets.restore(self.engine, self.local, app)
         if not local_new and not remote_new:
             return self._state(app, "synced")
         if remote_new and not local_new:
             self._set_progress(app, "restoring", 0.0)
             remote = self.remote_manifest(target, head)
-            portal_secrets.restore(self.engine, app)
             self.apply(target, remote, progress=lambda value: self._set_progress(app, "restoring", value))
+            if target.kind == "flatpak":
+                portal_secrets.restore(self.engine, self.local, app)
             return self._state(app, "synced", from_device=head.get("device_name") or head.get("device"))
         for _attempt in range(3):
-            portal_secrets.publish(self.engine, app)
+            if target.kind == "flatpak":
+                portal_secrets.publish(self.engine, self.local, app)
             snapshot, manifest = self.snapshot(target, base_id, base, version_date)
             if not remote_new:
                 if self.publish(target, snapshot, manifest):
@@ -645,7 +652,8 @@ class AppData:
                         self.keep_version(target, rel, temporary, who)
                     finally:
                         temporary.unlink(missing_ok=True)
-            portal_secrets.restore(self.engine, app, prefer_local=True)
+            if target.kind == "flatpak":
+                portal_secrets.restore(self.engine, self.local, app)
             merged = self.store_manifest(zone, merged, head["snapshot"])  # type: ignore[index]
             local_keep = {rel for rel, entry in merged["files"].items() if manifest["files"].get(rel) == entry}
             self.apply(target, merged, local_keep=local_keep)

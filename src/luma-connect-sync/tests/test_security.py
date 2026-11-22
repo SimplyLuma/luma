@@ -76,6 +76,7 @@ class PathRules(unittest.TestCase):
         for bad in ("", "/etc/passwd", "../x", "a/../../x", "a//b", "./a", "a/.", "a\0b"):
             self.assertFalse(appdata.safe_relative(bad), repr(bad))
         self.assertTrue(appdata.safe_relative("data/keyrings/default.keyring"))
+        self.assertTrue(appdata.is_excluded("data/keyrings/default.keyring", appdata.excludes()), "sign-ins travel as items, never as the file")
         self.assertFalse(appdata.safe_link("data/l", "/etc/shadow"))
         self.assertFalse(appdata.safe_link("data/l", "../../x"))
         self.assertTrue(appdata.safe_link("data/l", "../config/x"))

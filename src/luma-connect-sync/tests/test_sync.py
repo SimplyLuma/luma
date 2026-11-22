@@ -278,7 +278,7 @@ class DataTests(Base):
         patterns = appdata.excludes()
         for rel in ("cache/x", ".cache/y", "tmp/z", "data/a.lock", "data/SingletonLock", "config/GPUCache/data_0"):
             self.assertTrue(appdata.is_excluded(rel, patterns), rel)
-        self.assertFalse(appdata.is_excluded("data/keyrings/default.keyring", patterns))
+        self.assertFalse(appdata.is_excluded("data/documents/recipe.txt", patterns))
 
     def test_apps_zone_union(self) -> None:
         self.a.engine.save("apps", "flatpak:org.example.One", {"kind": "flatpak", "id": "org.example.One", "from": "a"})
