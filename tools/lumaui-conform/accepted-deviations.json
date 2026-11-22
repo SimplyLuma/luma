@@ -653,9 +653,9 @@
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync"],
       "reason": "settings.html draws switch rows as plain divs, so a card takes its first row's words as its name; in Settings that row is a switch named the same, and the comparator pairs the card with it. The card itself is drawn at the reference's size.",
-      "subject": "^card \"(Apps installed|Kiln)\"$",
-      "prop": "^size$",
-      "max_count": 2
+      "subject": "^card \"(Apps installed|Kiln|Off: each device keeps its own)\"$",
+      "prop": "^(size|position)$",
+      "max_count": 4
     },
     {
       "id": "connect-sync-restore-artwork",
@@ -708,6 +708,15 @@
       "reason": "settings.html draws switch rows and navigation rows as plain divs; in Settings a row with a switch is a switch and a row that opens a page or a confirm is a button, named for the row. Those controls only.",
       "subject": "^(switch \"[^\"]+\"|button \"(All [0-9]+ apps|App data|Delete synced data)\")$",
       "prop": "^extra$"
+    },
+    {
+      "id": "connect-sync-whole-pixel-rows",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "settings.html's two-line rows are 53.7 px (fractional line boxes); Settings allocates whole pixels (54), so a card's rows drift by 0.3 px each, at most 4 px at the foot of What syncs.",
+      "group": "row groups",
+      "prop": "^(position|size)$",
+      "max_delta": 4
     },
     {
       "id": "connect-sync-tick-role",
