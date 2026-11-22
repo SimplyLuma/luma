@@ -32,6 +32,8 @@ def load():
 
 
 charger = load()
+# Journal lines on stdout would land between a test's name and its "ok".
+charger.log = lambda *args, **kwargs: None
 
 
 class Clock:
