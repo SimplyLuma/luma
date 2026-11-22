@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.106%{?dist}
+Release:        1.luma.107%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -236,6 +236,7 @@ install -D -m 0644 data/org.projectluma.ApplicationInstaller.desktop \
   %{buildroot}%{_datadir}/applications/org.projectluma.ApplicationInstaller.desktop
 install -D -m 0644 data/io.luma.Valet.desktop %{buildroot}%{_datadir}/applications/io.luma.Valet.desktop
 install -D -m 0644 data/io.luma.Install.desktop %{buildroot}%{_datadir}/applications/io.luma.Install.desktop
+install -D -m 0644 data/io.luma.Valet.service %{buildroot}%{_datadir}/dbus-1/services/io.luma.Valet.service
 install -D -m 0644 data/org.projectluma.ApplicationInstaller2.service \
   %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ApplicationInstaller2.service
 install -D -m 0644 data/luma-application-packages.xml \
@@ -294,6 +295,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %dir %{_datadir}/wireplumber/scripts/luma
 %{_datadir}/wireplumber/scripts/luma/application-capture.lua
 %{_datadir}/applications/io.luma.Valet.desktop
+%{_datadir}/dbus-1/services/io.luma.Valet.service
 %{_datadir}/applications/io.luma.Install.desktop
 %license LICENSE.md
 %{_bindir}/luma-installer
@@ -374,6 +376,11 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.107
+- A finished restore closes to a notification, "Your apps are ready", with
+  Show to open the list again; Valet can be started for it over D-Bus
+  (io.luma.Valet.service).
+
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.106
 - Restoring from your other devices (ADR-054): `luma-installer --restore
   [APP_ID]` lists the apps Luma Connect Sync brings to a new device, from

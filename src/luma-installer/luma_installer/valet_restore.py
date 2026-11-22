@@ -114,12 +114,29 @@ class RestoreModel:
         return Row(app, name, state, str(r.get("reason") or "Couldn’t be installed"), "", None, False, False)
 
     def done_notification(self) -> tuple[str, str]:
-        """Title and body of the notification the window closes to."""
+        """Title and body of the banner the window closes to (design-center daccee5 banner.html?kind=restored).
+        Unavailable apps stay in the list and aren't counted."""
         sources = self.sources()
         source = sources[0] if len(sources) == 1 else "your other devices"
-        ready = sum(1 for r in self.raw if r.get("state") == "ready")
-        apps = f"{ready} app" if ready == 1 else f"{ready} apps"
-        return "Your apps are here", f"{apps} from {source} are ready to use."
+        count = sum(1 for r in self.raw if r.get("state") == "ready")
+        here = f"this {self.here}" if self.here else "this device"
+        if count == 1:
+            return "Your apps are ready", f"1 app from {source} is on {here}."
+        return "Your apps are ready", f"{count} apps from {source} are on {here}."
+
+
+#: The banner's one action, and its default: the restore list again.
+SHOW_ACTION = "app.show-restore"
+
+
+def done_notification(model: RestoreModel) -> Gio.Notification:
+    """Valet's standard notification when a restore finishes: the words, and Show."""
+    title, body = model.done_notification()
+    note = Gio.Notification.new(title)
+    note.set_body(body)
+    note.set_default_action(SHOW_ACTION)
+    note.add_button("Show", SHOW_ACTION)
+    return note
 
 
 class RestoreSource:
@@ -384,10 +401,7 @@ def restore_window(application, wanted: str | None = None):
     window.set_body(card)
 
     def finished(model: RestoreModel) -> None:
-        title, body = model.done_notification()
-        note = Gio.Notification.new(title)
-        note.set_body(body)
-        application.send_notification(NOTIFICATION_ID, note)
+        application.send_notification(NOTIFICATION_ID, done_notification(model))
         window.close()
 
     controller = RestoreController(page, fixture=fixture, finished=finished)
