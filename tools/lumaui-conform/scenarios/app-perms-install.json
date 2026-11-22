@@ -96,6 +96,10 @@
   {
    "name": "art",
    "spec": "#stage .vlic"
+  },
+  {
+   "name": "controls",
+   "spec": "#stage .cfsw, #stage .cfrd, #stage .vtcan, #stage .ap-tick, #stage .bt"
   }
  ],
  "pairs": [],

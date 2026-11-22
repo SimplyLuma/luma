@@ -657,6 +657,34 @@
       "states": ".*",
       "scope": "content",
       "pad": 2
+    },
+    {
+      "id": "lumaui-controls-canonical",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 3 (as the mixer slider): LumaUI's real controls are canonical for #537, the radio dot's accent, the switch and button rims. Their pixels are left out of the fill-heat check; the mean still counts them.",
+      "mode": "pixel",
+      "apps": ["app-perms-settings", "app-perms-remove", "app-perms-remove-tv", "app-perms-install", "app-perms-install-tv"],
+      "states": ".*",
+      "fill_exclude": ["controls"]
+    },
+    {
+      "id": "shell-banner-as-built",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 1: the shell's banner placement, type, badge and Not now width are accepted as built; the banner's buttons are left out of the fill-heat check, the mean still counts them.",
+      "mode": "pixel",
+      "apps": ["app-perms-offer", "app-perms-offer-tv"],
+      "states": ".*",
+      "fill_exclude": ["controls"]
+    },
+    {
+      "id": "settings-page-wash",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 3: the page's top hue wash is Settings' own material and is masked, as shell material is: Settings is compared over its content (the header, hero, groups and notes), not the page surface around them, and the scenario leaves the wash's band (the island's top 300 px, where it also shows through the light cards) out of every score.",
+      "mode": "pixel",
+      "apps": ["app-perms-settings"],
+      "states": ".*",
+      "scope": "content",
+      "pad": 2
     }
   ]
 }

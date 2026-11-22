@@ -40,6 +40,10 @@
   {
    "name": "art",
    "spec": "#stage .bn-i"
+  },
+  {
+   "name": "controls",
+   "spec": "#stage .bn-acts button"
   }
  ],
  "pairs": [],

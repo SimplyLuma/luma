@@ -22,6 +22,8 @@
 // scenario.pixel.exclude_groups names groups whose boxes are left out of every score (image
 // content such as artwork, which measures scaling rather than design), 1 px beyond each box;
 // the heat map greys them.
+// An accepted deviation's "fill_exclude" names groups whose pixels the fill-heat check skips
+// (they still count toward the mean): canonical kit controls drawn by the real toolkit.
 // scenario.pixel.glyphs_as_text: icon glyphs (Lucide strokes) count as text: left out of fill heat.
 // scenario.pixel.mean_without_text: the verdict's mean leaves out text (and glyphs, with the above);
 // the report gives both means.
@@ -63,9 +65,11 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
       spec.groups = [...(spec.groups || []), { name: '@scope', boxes: (grp ? grp.boxes : []).map(b => ({ x: b.x - pad * k, y: b.y - pad * k, w: b.w + 2 * pad * k, h: b.h + 2 * pad * k })) }];
     }
     const fillGroup = scenario.pixel?.fills ? (spec.groups || []).find(g => g.name === scenario.pixel.fills) : null;
+    const noFill = applied.flatMap(d => d.fill_exclude || [])
+      .flatMap(n => ((spec.groups || []).find(g => g.name === n) || { boxes: [] }).boxes);
     const textBoxes = (spec.texts || []).map(t => t.box).filter(Boolean);
     const scopeBoxes = scopeDev ? (spec.groups.find(g => g.name === '@scope') || { boxes: [] }).boxes : null;
-    const r = await page.evaluate(async ({ a, b, groups, fills, texts, scope, excludeGroups, m }) => {
+    const r = await page.evaluate(async ({ a, b, groups, fills, texts, scope, excludeGroups, m, noFill }) => {
       const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
       const [ia, ib] = await Promise.all([load(a), load(b)]); const W = ia.width, H = ia.height;
       const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -100,6 +104,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
         const seen = new Uint8Array(W * H);
         for (const bx of fills) for (let y = Math.max(0, Math.ceil(bx.y + m)); y < Math.min(H, bx.y + bx.h - m); y++) for (let x = Math.max(0, Math.ceil(bx.x + m)); x < Math.min(W, bx.x + bx.w - m); x++) {
           const k = y * W + x; if (seen[k] || skip[k] || inText(x, y)) continue;
+          if (noFill.some(c => x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h)) continue;
           if (scope && !scope.some(c => x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h)) continue; seen[k] = 1; fillPx++; if (dE[k] > 10) fillHot++; }
       }
       return { W, H, appW: ib.width, appH: ib.height, mean: counted ? sum / counted : 0, over10: counted ? over10 / counted : 0, excluded: W * H - counted, regions,
@@ -113,7 +118,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
             if (inT(x, y)) continue; s2 += dE[y * W + x]; c2++; }
           return { mean_without_text: c2 ? s2 / c2 : 0 }; })(),
         heat: ch.toDataURL('image/png'), side: side.toDataURL('image/png') };
-    }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups, m: 2 * k });
+    }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups, m: 2 * k, noFill });
     fs.writeFileSync(path.join(dir, `heat-${st}.png`), Buffer.from(r.heat.split(',')[1], 'base64'));
     fs.writeFileSync(path.join(dir, `pixel-${st}.png`), Buffer.from(r.side.split(',')[1], 'base64'));
     delete r.heat; delete r.side;

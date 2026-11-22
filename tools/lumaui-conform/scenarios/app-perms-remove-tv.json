@@ -35,6 +35,10 @@
   {
    "name": "content",
    "spec": "#stage h2, #stage > p, #stage .ap-docs, #stage .ap-ck, #stage .ap-rma .bt"
+  },
+  {
+   "name": "controls",
+   "spec": "#stage .bt, #stage .ap-ck i"
   }
  ],
  "pairs": [],

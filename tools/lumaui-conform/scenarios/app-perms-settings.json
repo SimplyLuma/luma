@@ -21,6 +21,10 @@
    {
     "eval": "(() => { const s = document.querySelector('#stage'); s.style.minHeight = '0'; })()",
     "wait": 200
+   },
+   {
+    "eval": "(() => { const s = document.getElementById('stage'); s.style.position = 'relative'; const m = document.createElement('div'); m.id = 'ap-wash'; m.style.cssText = 'position:absolute;left:0;top:0;right:0;height:300px;pointer-events:none'; s.appendChild(m); })()",
+    "wait": 50
    }
   ],
   "scale": 2
@@ -87,7 +91,15 @@
   },
   {
    "name": "art",
-   "spec": "#stage .vlic"
+   "spec": "#stage .vlic, #stage .cfimg"
+  },
+  {
+   "name": "controls",
+   "spec": "#stage .cfsw, #stage .cfrd, #stage .bt"
+  },
+  {
+   "name": "wash",
+   "spec": "#ap-wash"
   }
  ],
  "pairs": [],
@@ -100,7 +112,8 @@
   "glyphs_as_text": true,
   "mean_without_text": true,
   "exclude_groups": [
-   "art"
+   "art",
+   "wash"
   ]
  }
 }

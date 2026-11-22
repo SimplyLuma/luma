@@ -48,6 +48,10 @@
   {
    "name": "art",
    "spec": "#stage .vlic"
+  },
+  {
+   "name": "controls",
+   "spec": "#stage .cfsw, #stage .cfrd, #stage .vtcan, #stage .bt"
   }
  ],
  "pairs": [],
