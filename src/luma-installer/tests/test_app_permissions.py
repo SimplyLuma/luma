@@ -284,6 +284,21 @@ class Broker(unittest.TestCase):
             self.assertEqual([found["name"] for found in native_messaging.manifests_in_tree(root)], ["org.x"])
 
 
+class Scope(unittest.TestCase):
+    def test_launcher_joins_the_application_scope_before_its_proxy_starts(self):
+        from luma_installer import closure_launcher
+        calls = []
+        unit = f"app-luma-deb_x-{os.getpid()}.scope"
+        with mock.patch.object(closure_launcher.shutil, "which", return_value="/usr/bin/busctl"), \
+                mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/1000"}), \
+                mock.patch.object(closure_launcher.subprocess, "run",
+                                  side_effect=lambda command, **_: (calls.append(command), mock.Mock(returncode=0))[1]), \
+                mock.patch.object(closure_launcher.Path, "read_text", return_value=f"0::/app.slice/{unit}\n"):
+            self.assertTrue(closure_launcher.enter_scope("deb-x"))
+        self.assertIn(unit, calls[0])
+        self.assertIn(str(os.getpid()), calls[0])
+
+
 class InstallTransaction(unittest.TestCase):
     def test_plan_from_a_package_tree(self):
         with Home() as root:

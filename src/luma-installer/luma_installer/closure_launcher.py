@@ -377,6 +377,40 @@ def scope_prefix(app_id: str) -> list[str]:
             f"--unit=app-luma-{name}-{os.getpid()}.scope", "--"]
 
 
+def enter_scope(app_id: str) -> bool:
+    """Move this launcher into the application's own scope, before it starts anything.
+
+    The bus proxy, the display relay and the sandbox then all belong to the
+    application: xdg-desktop-portal sees the proxy as the caller of every
+    portal request, and names the application from its scope (portal patch
+    0005, ``app_identity``). False: the scope comes from ``scope_prefix``.
+    """
+    if not shutil.which("busctl") or not os.environ.get("XDG_RUNTIME_DIR"):
+        return False
+    name = "".join(character if character.isalnum() else "_" for character in app_id)
+    unit = f"app-luma-{name}-{os.getpid()}.scope"
+    try:
+        done = subprocess.run(["busctl", "--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                               "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", unit, "fail",
+                               "3", "PIDs", "au", "1", str(os.getpid()), "Slice", "s", "app.slice",
+                               "CollectMode", "s", "inactive-or-failed", "0"],
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if done.returncode:
+        return False
+    # The move is a job; what this launcher starts next has to be inside.
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            if unit in Path("/proc/self/cgroup").read_text():
+                return True
+        except OSError:
+            break
+        time.sleep(0.01)
+    return False
+
+
 def guard_record(app_id: str, tree: dict[str, object], record: dict[str, object] | None = None) -> dict[str, object]:
     """One record for everything that asks about the application while it starts:
     what its tree exports, under what Valet recorded when it was installed."""
@@ -433,6 +467,7 @@ def launch(store: Store, app_id: str, extra: list[str] | None = None, *, graphic
         label_data(instance, level)
     identity = hashlib.sha256(app_id.encode()).hexdigest()
     held = running_lock(instance)
+    scoped = enter_scope(app_id)
     access = sandbox_permissions.for_start(app_id, described)
     proxy, bus_socket = capsule_launcher._start_bus_proxy(runtime, identity, runtime_policy.own_bus_arguments(described),
                                                          described)
@@ -455,7 +490,7 @@ def launch(store: Store, app_id: str, extra: list[str] | None = None, *, graphic
         program = command if command is not None else payload(tree, session.wayland, list(extra or []))
         # The keeper's namespaces are joined before the Landlock scope (``front``), which
         # forbids reaching a process outside it.
-        full = [*scope_prefix(app_id), *access.gate, *access.nsenter, *front, *arguments, *filter_options, "--", *program]
+        full = [*([] if scoped else scope_prefix(app_id)), *access.gate, *access.nsenter, *front, *arguments, *filter_options, "--", *program]
         if command is not None:
             return subprocess.run(full, env=env, check=False).returncode
         return capsule_launcher._guarded(described, full, env, watched=watched)
