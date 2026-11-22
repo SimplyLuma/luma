@@ -808,10 +808,10 @@ index 1855b8d..90a4e23 100644
    { "p-mic", "privacy" }, { "p-files", "privacy" }, { "p-diag", "privacy" }, { "p-dev", "privacy" },
 diff --git a/shell/cc-luma-view-app-permissions.c b/shell/cc-luma-view-app-permissions.c
 new file mode 100644
-index 0000000..e7593e6
+index 0000000..bf1f7dc
 --- /dev/null
 +++ b/shell/cc-luma-view-app-permissions.c
-@@ -0,0 +1,923 @@
+@@ -0,0 +1,925 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* App permissions for every format (ADR-052 step 3; design-center 8bd4ccf,
 + * mockups/app-perms/settings.html): one page per app, whatever its format,
@@ -1436,7 +1436,9 @@ index 0000000..e7593e6
 +  JsonArray *sizes = array_member (detail, "stray_sizes");
 +  guint count = docs ? json_array_get_length (docs) : 0;
 +  gboolean phone = luma_ui_mobile_form_factor () || luma_ui_is_phone_width (v->root);
-+  gboolean tv = luma_ui_tv_posture () && !phone;
++  /* The window's own TV frame says whether it is on a TV (its type is already x1.5 there). */
++  GtkRoot *window = gtk_widget_get_root (v->root);
++  gboolean tv = !phone && GTK_IS_WINDOW (window) && luma_window_get_tv_active (GTK_WINDOW (window));
 +
 +  GtkWidget *sheet = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
 +  gtk_widget_set_name (sheet, "ap-remove-sheet");
@@ -1858,7 +1860,7 @@ index 0000000..c5f5083
 +  <path d="M13.3 16.3 15 18" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/shell/luma-settings-you.css b/shell/luma-settings-you.css
-index c6528d3..6fd8164 100644
+index c6528d3..b89e5e1 100644
 --- a/shell/luma-settings-you.css
 +++ b/shell/luma-settings-you.css
 @@ -1,5 +1,66 @@
@@ -1895,19 +1897,19 @@ index c6528d3..6fd8164 100644
 +.ap-rm .ap-rma { margin-top: 22px; }
 +.ap-rm button.ap-danger { color: oklch(0.7 0.17 25); }
 +.ap-rm.phone .ap-rma button { min-height: 44px; }
++/* A TV window draws its type at x1.5 already: the sheet's geometry follows (?posture=tv). */
 +box.lumaui-dialog.ap-rm.tv { min-width: 588px; padding: 36px 36px 30px; border-radius: 30px; }
-+.ap-rm.tv .ap-rm-title { font-size: 25.5px; line-height: 33px; }
-+.ap-rm.tv .ap-rm-body { margin-top: 9px; font-size: 18.75px; line-height: 27px; }
++.ap-rm.tv .ap-rm-title { line-height: 33px; }
++.ap-rm.tv .ap-rm-body { margin-top: 9px; line-height: 27px; }
++.ap-rm.tv .ap-ck-title { line-height: 27px; }
 +.ap-rm.tv .ap-docs { margin-top: 21px; padding: 6px 0; border-radius: 18px; }
-+.ap-rm.tv .ap-doc { min-height: 54px; padding: 0 18px; font-size: 18.75px; border-spacing: 15px; }
++.ap-rm.tv .ap-doc { min-height: 54px; padding: 0 18px; border-spacing: 15px; }
 +.ap-rm.tv .ap-doc image { -gtk-icon-size: 22.5px; }
-+.ap-rm.tv .ap-doc-size { font-size: 18px; }
 +.ap-rm.tv .ap-ck { margin-top: 21px; border-spacing: 15px; }
 +.ap-rm.tv .ap-ck check { min-width: 27px; min-height: 27px; border-radius: 10.5px; -gtk-icon-size: 16.5px; }
-+.ap-rm.tv .ap-ck-title { font-size: 19.5px; line-height: 27px; }
-+.ap-rm.tv .ap-ck-line { margin-top: 3px; font-size: 18px; line-height: 25px; }
++.ap-rm.tv .ap-ck-line { margin-top: 3px; line-height: 25px; }
 +.ap-rm.tv .ap-rma { margin-top: 33px; border-spacing: 12px; }
-+.ap-rm.tv .ap-rma button { min-height: 54px; padding: 0 18px; border-radius: 15px; font-size: 19.5px; }
++.ap-rm.tv .ap-rma button { min-height: 54px; padding: 0 18px; border-radius: 15px; }
 +.ap-rm.tv .ap-rma button:focus { box-shadow: inset 0 0 0 3px #fff; }
 +.ap-orig { margin-top: 3px; }
 +.ap-orig image.ap-orig-glyph { -gtk-icon-size: 13px; color: @luma_muted; }
