@@ -1,0 +1,103 @@
+{
+ "app": "connect-sync-status",
+ "title": "Connect Sync: the status popover (design-center 38858a5, mockups/connect-sync/status.html)",
+ "about": "The island popover per state (cs.js STATES), measured in pixel mode against crops of the real Shell popover (gnome-shell 0384) in a VM.",
+ "spec": {
+  "root": "design-center",
+  "url": "mockups/connect-sync/status.html",
+  "window": "#stage",
+  "ready": "html[data-ready]",
+  "viewport": {
+   "width": 420,
+   "height": 360
+  },
+  "init_script": "if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'mode=light');"
+ },
+ "states": [
+  {
+   "name": "syncing",
+   "about": "Syncing, with progress",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "document.getElementById('q').innerHTML = CS.pop('syncing');",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "done",
+   "about": "Up to date (reference only: the cell is hidden)",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "document.getElementById('q').innerHTML = CS.pop('done');",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "paused",
+   "about": "Paused, Sync now",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "document.getElementById('q').innerHTML = CS.pop('paused');",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "conflict",
+   "about": "a conflict, Show versions",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "document.getElementById('q').innerHTML = CS.pop('conflict');",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "quota",
+   "about": "storage full, Manage storage",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "document.getElementById('q').innerHTML = CS.pop('quota');",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "revoked",
+   "about": "removed from Sync, Join again",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "document.getElementById('q').innerHTML = CS.pop('revoked');",
+     "wait": 600
+    }
+   ]
+  }
+ ],
+ "phone_states": [],
+ "groups": [
+  {
+   "name": "fills",
+   "spec": "#stage, #stage .cs-line > span, #stage .cs-row button, #stage .cs-prog"
+  },
+  {
+   "name": "content",
+   "spec": "#stage .q2h b, #stage .cs-line b, #stage .cs-line small, #stage .cs-msg, #stage .q2more"
+  }
+ ],
+ "pairs": [],
+ "text_aliases": {},
+ "pixel": {
+  "max_mean": 4.0,
+  "max_over10": 1.0,
+  "fills": "fills",
+  "max_fill_over10": 0.005
+ }
+}
