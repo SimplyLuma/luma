@@ -1,7 +1,7 @@
 {
  "app": "connect-sync-banner-tv",
  "title": "Connect Sync: the standard banners at TV scale (design-center b118c1d, mockups/connect-sync/banner.html)",
- "about": "The Shell's standard notification banner showing Valet's restore notification and gnome-shell 0384's recovery-key, storage-full and removed banners, in pixel mode. Scored as the app-perms offer: the banner surface, button fills and badge ring are material (masked; edges judged by geometry), the icon tile is art, and the mean leaves out text.",
+ "about": "The Shell's standard notification banner showing Valet's restore notification and gnome-shell 0384's recovery-key, storage-full and removed banners, in pixel mode. Scored as the app-perms offer: button fills and the badge ring are material (masked; edges judged by geometry), the surface is a fill, the icon tile is art, and the mean leaves out text. Valet's restored banner is left out on TV, awaiting a ruling: the Shell shows no notification banners in TV posture.",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/banner.html?posture=tv",
@@ -14,17 +14,6 @@
   "init_script": "if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'mode=light');"
  },
  "states": [
-  {
-   "name": "restored",
-   "about": "Valet's finish notification: Your apps are ready, Show",
-   "window": "#stage",
-   "spec": [
-    {
-     "eval": "CS.load().then(() => { document.getElementById('stage').innerHTML = CS.banner('restored'); })",
-     "wait": 600
-    }
-   ]
-  },
   {
    "name": "keyjoin",
    "about": "A device joined with the recovery key: Remove…, It was me",
@@ -74,10 +63,6 @@
    "spec": "#stage .bn-i"
   },
   {
-   "name": "surface",
-   "spec": "#stage"
-  },
-  {
    "name": "controls",
    "spec": "#stage .bn-acts button"
   },
@@ -97,10 +82,6 @@
   "mean_without_text": true,
   "exclude_groups": [],
   "material": [
-   {
-    "group": "surface",
-    "edge": 2
-   },
    {
     "group": "controls",
     "edge": 2
