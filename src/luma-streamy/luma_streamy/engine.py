@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import atexit
 import os
+import sys
 import threading
 import time
 import weakref
@@ -51,6 +52,34 @@ def _stop_engines() -> None:
     interpreter finalizes; a GL thread still at work when Mesa unloads crashes the process."""
     for engine in list(_engines):
         engine.stop(wait=5.0)
+
+
+#: Previews leaving a program, held until the main loop finds itself their only owner (see _drop_on_main).
+_dropping: list[Gst.Element] = []
+
+
+def _drop_on_main(elements: list[Gst.Element]) -> None:
+    """Let a preview's elements go on the main thread. GTK's paintable sink holds GDK objects that may
+    only be dropped there (dropped elsewhere, it aborts the process): whatever else still holds them (the
+    old pipeline going NULL on a close thread, a pool stop, a reference cycle the collector could free
+    on a streaming thread), the last reference is this list's, released from the main loop once they are
+    out of their pipeline and nothing else refers to them. At a quit they are simply never released."""
+    if not _dropping:
+        GLib.timeout_add(250, _release_dropped)
+    _dropping.extend(elements)
+
+
+def _release_dropped() -> bool:
+    i = 0
+    while i < len(_dropping):
+        element = _dropping[i]
+        # References: the list, the name ``element`` and getrefcount's own argument.
+        if element.get_parent() is None and element.__grefcount__ == 1 and sys.getrefcount(element) <= 3:
+            del _dropping[i]
+        else:
+            i += 1
+        element = None  # the last one goes here, on the main thread
+    return bool(_dropping)
 
 
 class Teardown:
@@ -677,7 +706,8 @@ class Engine(GObject.Object):
             GLib.idle_add(lambda: [pipeline.remove(e) for e in elements if e.get_parent() is pipeline] and False)
 
         self._call_async(pipeline, stop, items)
-        program.paintable = None
+        _drop_on_main(program.preview)
+        program.preview, program.paintable, program.sink_pad = [], None, None
         self.emit("preview-changed", fmt)
 
     # ── The program pipeline ──
@@ -751,6 +781,8 @@ class Engine(GObject.Object):
             for element in program.preview:
                 element.set_locked_state(True)
                 element.set_state(Gst.State.NULL)
+            _drop_on_main(program.preview)  # the old pipeline may well go on the close thread
+            program.preview, program.paintable, program.sink_pad = [], None, None
         self.pipeline = None
         # Off the window's thread: a source still stuck opening holds its state lock, and the
         # pipeline's own NULL waits on it. Nothing here needs the old pipeline any more.
