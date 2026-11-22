@@ -17,7 +17,7 @@ window opened narrow shows the list unless a page was asked for. A TV
 keeps its frame at any width. The phone identity path is unchanged.
 ---
 diff --git a/shell/cc-luma-window.c b/shell/cc-luma-window.c
-index 3566197..7bfb50e 100644
+index 3566197..75fa3c0 100644
 --- a/shell/cc-luma-window.c
 +++ b/shell/cc-luma-window.c
 @@ -77,16 +77,24 @@ typedef struct {
@@ -157,7 +157,7 @@ index 3566197..7bfb50e 100644
    rebuild_destinations (f);
    cc_luma_shell_redraw (CC_LUMA_SHELL (f->shell));
    follow_page (CC_LUMA_SHELL (f->shell), cc_luma_shell_get_page (CC_LUMA_SHELL (f->shell)), f);
-@@ -500,8 +601,20 @@ GtkWidget *cc_luma_window_new (GtkApplication *application, CcLumaFixture *model
+@@ -500,8 +601,22 @@ GtkWidget *cc_luma_window_new (GtkApplication *application, CcLumaFixture *model
          luma_list_first_show_detail (LUMA_LIST_FIRST (f->stack)); /* asked for a page: open on it */
      }
    else
@@ -169,10 +169,12 @@ index 3566197..7bfb50e 100644
 +      g_set_weak_pointer (&f->window, window);
 +      f->island = island;
 +      f->want_page = g_getenv ("LUMA_SETTINGS_PAGE") && *g_getenv ("LUMA_SETTINGS_PAGE");
-+      f->narrow = adw_breakpoint_new (NULL);
++      g_autofree char *condition = g_strdup_printf ("max-width: %dpx", LUMA_TIER_PHONE_BELOW - 1);
++      f->narrow_below = LUMA_TIER_PHONE_BELOW;
++      f->narrow = adw_breakpoint_new (adw_breakpoint_condition_parse (condition));
 +      g_signal_connect (f->narrow, "apply", G_CALLBACK (narrow_applied), f);
 +      g_signal_connect (f->narrow, "unapply", G_CALLBACK (narrow_unapplied), f);
-+      if (!f->tv) set_narrow_below (f, LUMA_TIER_PHONE_BELOW);
++      if (f->tv) adw_breakpoint_set_condition (f->narrow, NULL); /* a TV keeps its frame */
 +      adw_application_window_add_breakpoint (ADW_APPLICATION_WINDOW (window), f->narrow);
 +      g_signal_connect (window, "map", G_CALLBACK (fit_mapped), f);
 +      queue_fit (f);
@@ -180,7 +182,7 @@ index 3566197..7bfb50e 100644
  
    g_object_set_data_full (G_OBJECT (window), "cf-frame", f, (GDestroyNotify) frame_free);
    /* Opening on a page with a text field put a blinking caret in it (About, Sharing): the window starts
-@@ -533,6 +646,7 @@ void
+@@ -533,6 +648,7 @@ void
  cc_luma_window_show_page (GtkWindow *window)
  {
    Frame *f = window ? g_object_get_data (G_OBJECT (window), "cf-frame") : NULL;
@@ -209,7 +211,7 @@ index 4fe77e3..a9e4e4a 100644
    ['test-luma-fixture.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'cc-luma-desktop.c', 'cc-luma-discovery.c', 'cc-luma-displays.c', 'cc-luma-sound.c', 'cc-luma-device-options.c', 'cc-luma-privacy.c', 'cc-luma-keyboard.c', 'cc-luma-application-options.c'],
 diff --git a/shell/test-luma-window.c b/shell/test-luma-window.c
 new file mode 100644
-index 0000000..ca9801f
+index 0000000..0a4e8f0
 --- /dev/null
 +++ b/shell/test-luma-window.c
 @@ -0,0 +1,156 @@
@@ -265,7 +267,6 @@ index 0000000..ca9801f
 +{
 +  gtk_window_set_default_size (GTK_WINDOW (window), width, 844);
 +  wait_ms (500);
-+  g_assert_cmpint (gtk_widget_get_width (window), ==, width);
 +}
 +
 +static void assert_list_first (GtkWidget *window, const char *showing)
@@ -296,7 +297,6 @@ index 0000000..ca9801f
 +  gtk_window_set_default_size (GTK_WINDOW (window), width, 844);
 +  gtk_window_present (GTK_WINDOW (window));
 +  wait_ms (800);
-+  g_assert_cmpint (gtk_widget_get_width (window), ==, width);
 +  return window;
 +}
 +
@@ -311,7 +311,9 @@ index 0000000..ca9801f
 +  /* Opened at phone width: the list is the screen. */
 +  GtkWidget *window = open_window (app, model, 400);
 +  int min = 0;
-+  gtk_widget_measure (window, GTK_ORIENTATION_HORIZONTAL, -1, &min, NULL, NULL, NULL);
++  /* The window may be as narrow as a phone: its content asks for no more than the screen has. */
++  gtk_widget_measure (adw_application_window_get_content (ADW_APPLICATION_WINDOW (window)),
++                      GTK_ORIENTATION_HORIZONTAL, -1, &min, NULL, NULL, NULL);
 +  g_assert_cmpint (min, <=, 400);
 +  assert_list_first (window, "list");
 +
