@@ -885,3 +885,13 @@ Valet's "Kiln installed" notification whose Review runs `luma-install
 --review`. `lumaPermissionOffer.showOffer()` is the offer surface the layer
 permission offer (0381) can share. Tests: `tests/gnome-shell/app-permissions-policy.js`.
 Shell .199.
+`0385-notification-lip-ink-on-the-phone.patch`: the phone presentation
+paints the notification lip in the Dock's dark palette in every appearance
+mode (`src/luma-shell-presentation/presentation.css`) and turns the lip's
+material off, but the binding kept the appearance mode's classes on it: in
+Light the lip carried `luma-surface-light` and its text, source line, time
+and buttons took dark ink on the dark surface.
+`SurfaceMaterialBinding.setClassTreatment()` lets a host that paints a
+surface's fill itself name the treatment of that fill (null follows the
+mode again); the lip names `dark` while the presentation is `mobile`.
+Desktop and TV are unchanged. Shell .198.
