@@ -104,13 +104,75 @@ def unit_of(relative: str) -> str:
 
 # ---------------------------------------------------------------- finding apps
 
+# Settings no app may own: the desktop's, the shell's, the session's and Luma's.
+RESERVED_DCONF = ("/org/gnome/desktop/", "/org/gnome/shell/", "/org/gnome/mutter/", "/org/gnome/settings-daemon/",
+                  "/org/freedesktop/", "/org/projectluma/", "/ca/desrt/", "/system/")
+
+
+def allowed_dconf(app: str) -> set[str]:
+    """The dconf paths an app's state may carry: its own id as a path, and nothing that is or holds a reserved one."""
+    if not app or any(not part.replace("_", "").replace("-", "").isalnum() for part in app.split(".")) or app.count(".") < 2:
+        return set()
+    paths = {"/" + app.replace(".", "/") + "/", "/" + app.lower().replace(".", "/") + "/"}
+    # If either spelling touches a reserved path, the app gets none: dconf paths are case-sensitive but people's apps aren't.
+    if any(path.lower().startswith(reserved) or reserved.startswith(path.lower()) for path in paths for reserved in RESERVED_DCONF):
+        return set()
+    return paths
+
+
 def dconf_paths(app: str) -> list[str]:
-    candidates = {"/" + app.replace(".", "/") + "/", "/" + app.lower().replace(".", "/") + "/"}
-    out = []
-    for path in sorted(candidates):
-        if dconf_dump(path):
-            out.append(path)
-    return out
+    return [path for path in sorted(allowed_dconf(app)) if dconf_dump(path)]
+
+
+def safe_relative(rel: object) -> bool:
+    """A manifest path: relative, normalised, no '..', no empty or '.' parts, no NUL."""
+    if not isinstance(rel, str) or not rel or rel.startswith("/") or "\0" in rel:
+        return False
+    return all(part not in {"", ".", ".."} for part in rel.split("/"))
+
+
+def safe_link(rel: str, target: object) -> bool:
+    """A symlink stays inside the folder: a relative target that doesn't climb above it."""
+    if not isinstance(target, str) or not target or target.startswith("/") or "\0" in target:
+        return False
+    depth = len(rel.split("/")) - 1
+    for part in target.split("/"):
+        if part == "..":
+            depth -= 1
+            if depth < 0:
+                return False
+        elif part not in {"", "."}:
+            depth += 1
+    return True
+
+
+def check_manifest(app: str, manifest: dict) -> dict:
+    """Refuse a manifest with a path that leaves the folder; drop links that point out of it and foreign dconf paths."""
+    files = manifest.get("files")
+    if not isinstance(files, dict):
+        raise SnapshotAborted("the manifest has no file list")
+    links = set()
+    clean = {}
+    for rel, entry in files.items():
+        if not safe_relative(rel) or not isinstance(entry, dict) or entry.get("t") not in {"f", "d", "l"}:
+            raise SnapshotAborted("the manifest names a path outside the app's folder")
+        if entry["t"] == "l":
+            if not safe_link(rel, entry.get("to")):
+                continue
+            links.add(rel)
+        clean[rel] = entry
+    for rel in clean:
+        parts = rel.split("/")
+        if any("/".join(parts[:i]) in links for i in range(1, len(parts))):
+            raise SnapshotAborted("the manifest puts a file below a symlink")
+    allowed = allowed_dconf(app)
+    dconf = {path: dump for path, dump in (manifest.get("dconf") or {}).items() if path in allowed and isinstance(dump, str)}
+    return {**manifest, "files": clean, "dconf": dconf}
+
+
+def open_regular(path: Path) -> int:
+    """Open a file to read without following a symlink at its last component."""
+    return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
 
 
 def dconf_dump(path: str) -> str:
@@ -258,6 +320,8 @@ class AppData:
     # -- snapshot (upload)
     def snapshot(self, target: Target, parent: str | None, base: dict | None, version_date: int = 0) -> tuple[str, dict]:
         """Read the closed app's folder and upload what is new. Returns (snapshot id, manifest)."""
+        if target.folder.is_symlink():
+            raise SnapshotAborted("the app's data folder is a symlink")
         zone_info = self.engine.zone(target.zone)
         zone = zone_info["zone"]  # type: ignore[index]
         previous = {rel: entry for rel, entry in ((base or {}).get("files") or {}).items() if entry["t"] == "f"}
@@ -300,8 +364,8 @@ class AppData:
             entry = {"t": "f", "s": info.st_size, "mt": info.st_mtime_ns, "m": stat.S_IMODE(info.st_mode)}
             if info.st_size > LARGE:
                 parts = []
-                with open(path, "rb") as stream:
-                    for chunk in chunking.chunks(stream):
+                with os.fdopen(open_regular(path), "rb") as stream:
+                    for chunk in chunking.chunks(stream, self.engine.chunk_key(zone)):
                         digest.update(chunk)
                         blob = self.engine.blob_id(zone, chunk)
                         if blob in self.engine.missing(zone, [blob]):
@@ -310,7 +374,7 @@ class AppData:
                         parts.append([blob, 0, len(chunk)])
                 entry["p"] = parts
             else:
-                with open(path, "rb") as stream:
+                with os.fdopen(open_regular(path), "rb") as stream:
                     content = stream.read()
                 digest.update(content)
                 if content:
@@ -362,7 +426,7 @@ class AppData:
         body = b"".join(self.engine.get_blob(zone, blob) for blob in head["manifest"])
         if hashlib.sha256(body).hexdigest()[:32] != head["snapshot"]:
             raise SnapshotAborted("the snapshot's manifest does not match its id")
-        manifest = json.loads(body)
+        manifest = check_manifest(target.app, json.loads(body))
         manifest["_snapshot"] = head["snapshot"]
         return manifest
 
@@ -381,7 +445,10 @@ class AppData:
     def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, progress=None) -> dict:
         """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied."""
         zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
+        manifest = check_manifest(target.app, manifest)
         folder = target.folder
+        if folder.is_symlink():
+            raise SnapshotAborted("the app's data folder is a symlink")
         folder.parent.mkdir(parents=True, exist_ok=True)
         staging = folder.parent / f".{folder.name}.luma-sync-{secrets.token_hex(4)}"
         staging.mkdir(mode=0o700)
@@ -397,6 +464,10 @@ class AppData:
                 if entry["t"] == "d":
                     (staging / rel).mkdir(mode=0o700, parents=True, exist_ok=True)
             for rel, entry in entries:
+                # Nothing is ever written through a symlink: every parent must be a real folder of the staging tree.
+                if (staging / rel).parent.resolve() != staging.resolve() / Path(rel).parent:
+                    raise SnapshotAborted("the manifest would write through a symlink")
+            for rel, entry in entries:
                 path = staging / rel
                 path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 if entry["t"] == "l":
@@ -410,17 +481,17 @@ class AppData:
                 if local_keep and rel in local_keep:
                     same = True
                 if same:
-                    os.link(folder / rel, path)
+                    os.link(folder / rel, path, follow_symlinks=False)
                 else:
                     self._assemble(zone, entry, path, cache)
-                    os.chmod(path, entry["m"])
+                    os.chmod(path, int(entry["m"]) & 0o777)
                     os.utime(path, ns=(entry["mt"], entry["mt"]))
                 done += entry["s"]
                 if progress:
                     progress(done / total)
             for rel, entry in entries:
                 if entry["t"] == "d":
-                    os.chmod(staging / rel, entry["m"])
+                    os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
             # What never syncs (caches, locks) stays as it was on this device.
             if folder.is_dir():
                 for child in folder.iterdir():
@@ -445,6 +516,8 @@ class AppData:
 
     # -- conflicts
     def keep_version(self, target: Target, rel: str, source: Path, who: str) -> Path:
+        if not safe_relative(rel):
+            raise SnapshotAborted("a kept version names a path outside the app's folder")
         stamp = time.strftime("%Y%m%d-%H%M")
         destination = self.versions_root / target.app / f"{stamp} {who}" / rel
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

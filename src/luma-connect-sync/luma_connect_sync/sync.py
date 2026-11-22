@@ -250,6 +250,14 @@ class Sync:
         for gone in seen - ids:
             self.emit("JoinCleared", gone, "answered")
         self.local.put("joins_seen", sorted(seen & ids))
+        # A device that let itself in with the recovery key is shown on every member, with Remove.
+        known = set(self.local.get("recovery_joins_seen", []))
+        for device in self.account.state(fresh=False)["devices"]:
+            key = f"{device['device']}:{device.get('joined_at')}"
+            if device.get("joined_via") == "recovery" and device["state"] == "member" and device["device"] != self.hub.device and key not in known:
+                self.emit("RecoveryJoined", device["device"], device["name"], device.get("class", "computer"))
+                known.add(key)
+        self.local.put("recovery_joins_seen", sorted(known))
 
     # ------------------------------------------------------------ what the UI reads
     def state(self) -> dict:

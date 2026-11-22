@@ -4,6 +4,9 @@
      /org/projectluma/ConnectSync1. Values typed "s" named *json are JSON documents
      (see README.md). The recovery key is only ever in a method reply. -->
 <node>
+  <!-- Callers in a sandbox (Flatpak, ADR-052 store apps and capsules, snaps) are refused on every method.
+       ApproveJoin, RemoveDevice, DeleteAppData and SetEnabled(false) need polkit org.projectluma.connect-sync.manage
+       (auth_self_keep); RevealRecoveryKey needs org.projectluma.connect-sync.reveal-recovery-key (auth_self). -->
   <interface name="org.projectluma.ConnectSync1">
     <!-- State: {state: off|joining|syncing|paused|up_to_date|attention, detail,
          attention: null | {reason: conflict|quota|revoked, detail, ...}, last_sync,
@@ -58,7 +61,14 @@
 
     <!-- Devices: [{device, name, class: computer|handheld|tv, state, this_device, last_sync}] -->
     <method name="ListDevices"><arg name="json" type="s" direction="out"/></method>
-    <method name="RemoveDevice"><arg name="device" type="s" direction="in"/></method>
+    <!-- polkit org.projectluma.connect-sync.manage. new_recovery_key replaces the recovery key too (offered when the
+         removed device held the words); the new words come back, else an empty list. -->
+    <method name="RemoveDevice">
+      <arg name="device" type="s" direction="in"/><arg name="new_recovery_key" type="b" direction="in"/>
+      <arg name="words" type="as" direction="out"/>
+    </method>
+    <!-- A device joined with the recovery key (no approval): every member raises the card, with Remove. -->
+    <signal name="RecoveryJoined"><arg name="device" type="s"/><arg name="name" type="s"/><arg name="class" type="s"/></signal>
 
     <!-- Restore, for Valet and the launcher: [{app, name, kind,
          state: installing|restoring|waiting|ready|unavailable|failed|offered, progress, reason}] -->

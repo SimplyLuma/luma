@@ -6,23 +6,22 @@ work=$1 action=$2 name=$3
 port() { cat "$work/$name.port"; }
 case "$action" in
 start)
+  # libvirt, configured as the nightly's media verification boots its installs (scripts/os/verify-media.sh).
   p=$4 base=${5:-$work/base.qcow2}
   [ -f "$work/$name.qcow2" ] || qemu-img create -q -f qcow2 -b "$base" -F qcow2 "$work/$name.qcow2"
-  # firmware.env (written after the install): CODE=<OVMF code file> CODE_FORMAT= VARS=<base vars copy> VARS_FORMAT=
-  . "$work/firmware.env"
-  [ -f "$work/$name.vars" ] || cp "$VARS" "$work/$name.vars"
   echo "$p" > "$work/$name.port"
-  systemd-run --unit="connect-sync-vm-$name" --collect -p KillMode=mixed -- nice -n 10 qemu-system-x86_64 -name "connect-sync-$name" \
-    -machine q35,accel=kvm -cpu host -smp 4 -m 4096 \
-    -drive if=pflash,format="$CODE_FORMAT",readonly=on,file="$CODE" \
-    -drive if=pflash,format="$VARS_FORMAT",file="$work/$name.vars" \
-    -drive file="$work/$name.qcow2",if=virtio,format=qcow2,cache=unsafe,discard=unmap \
-    -netdev user,id=n0,hostfwd=tcp:127.0.0.1:"$p"-:22 -device virtio-net-pci,netdev=n0 \
-    -device virtio-vga -display none -vnc "127.0.0.1:$((p - 41500 + 70))" \
-    -device qemu-xhci -device usb-tablet -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0 \
-    -serial file:"$work/$name.serial.log"
+  virsh -q --connect qemu:///system destroy "connect-sync-$name" >/dev/null 2>&1 || true
+  virsh -q --connect qemu:///system undefine --nvram "connect-sync-$name" >/dev/null 2>&1 || true
+  unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+  virt-install --connect qemu:///system --name "connect-sync-$name" --import \
+    --memory 4096 --vcpus 4 --cpu host-passthrough --machine q35 --boot uefi \
+    --disk "path=$work/$name.qcow2,format=qcow2,bus=virtio,cache=unsafe,discard=unmap" \
+    --network "passt,portForward0.proto=tcp,portForward0.range0.start=$p,portForward0.range0.to=22" \
+    --graphics vnc,listen=127.0.0.1 --video virtio --rng /dev/urandom \
+    --serial "file,path=/var/log/libvirt/qemu/connect-sync-$name-serial.log" \
+    --os-variant fedora-unknown --noautoconsole --wait 0
   ;;
-stop) systemctl stop "connect-sync-vm-$name" "connect-sync-tunnel-$name" 2>/dev/null || true ;;
+stop) systemctl stop "connect-sync-tunnel-$name" 2>/dev/null || true; virsh -q --connect qemu:///system destroy "connect-sync-$name" >/dev/null 2>&1 || true ;;
 ssh) shift 3; exec ssh -q -p "$(port)" -i "$work/key" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 "$@" ;;
 tunnel)
   # The VM reaches the local Hub as http://127.0.0.1:3100 (plain http only to its own loopback).

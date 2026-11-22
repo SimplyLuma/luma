@@ -19,6 +19,7 @@ import shlex
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -101,14 +102,15 @@ class Proof:
         subprocess.run(["rm", "-rf", state_dir], check=True)
         subprocess.run(["systemd-run", "--unit=connect-sync-devhub-proof", "--collect", f"-p", f"WorkingDirectory={self.tree}",
                         "-E", f"LUMA_HUB_STATE={state_dir}", "nice", "node", "tests/dev-hub.mjs", "--port", str(HUB_PORT)], check=True, capture_output=True)
-        ok, _ = self.wait("hub", lambda: urllib.request.urlopen(f"http://127.0.0.1:{HUB_PORT}/api/sync/v1/account", timeout=3), 30, 1)
-        if not ok:  # 401 raises; that is the answer we want
+        def answers() -> bool:
             try:
                 urllib.request.urlopen(f"http://127.0.0.1:{HUB_PORT}/api/sync/v1/account", timeout=3)
             except urllib.error.HTTPError as error:
-                ok = error.code == 401
+                return error.code == 401
             except OSError:
-                ok = False
+                return False
+            return False
+        ok, _ = self.wait("hub", answers, 60, 1)
         self.state["hub_state"] = state_dir
         self.state["canary"] = "lcs-canary-" + secrets.token_hex(12)
         self.state["password_canary"] = "lcs-signin-" + secrets.token_hex(12)
@@ -128,6 +130,18 @@ class Proof:
         out = subprocess.run(f"{HERE}/vm.sh {self.work} ssh {name} bash -s < {HERE}/prepare-vm.sh", shell=True, text=True, capture_output=True, timeout=600)
         self.emit(f"{name}: signed-in session and user-level preview installed", out.returncode == 0, (out.stdout + out.stderr).strip())
         self.vm("tunnel", name, str(HUB_PORT))
+
+    def s_update(self) -> None:
+        """Copy the current source into running VMs (after a code change), without rebooting them."""
+        subprocess.run(["tar", "-czf", str(self.work / "lcs.tgz"), "--exclude=__pycache__", "--exclude=tests", "-C", str(SOURCE), "."], check=True)
+        for name in [n for n in ("a", "b", "c") if (self.work / f"{n}.port").exists()]:
+            if self.vm("ssh", name, "true", check=False, timeout=30).returncode:
+                continue
+            subprocess.run(f"{HERE}/vm.sh {self.work} ssh {name} 'cat > /root/lcs.tgz' < {self.work / 'lcs.tgz'}", shell=True, check=True)
+            lib = f"{HOME}/.local/lib/luma-connect-sync"
+            self.ssh(name, f"rm -rf {lib} && install -d -o {USER} -g {USER} {lib} && tar -xzf /root/lcs.tgz -C {lib} && chown -R {USER}:{USER} {lib}")
+            self.user(name, "systemctl --user restart luma-connect-syncd 2>/dev/null || true", check=False)
+            self.emit(f"{name}: source updated", True, "")
 
     def s_vms(self) -> None:
         for name in ("a", "b"):

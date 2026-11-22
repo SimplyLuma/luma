@@ -15,6 +15,7 @@ BuildRequires:  systemd-rpm-macros
 BuildRequires:  python3dist(cryptography) >= 50
 BuildRequires:  libsodium
 BuildRequires:  python3-gobject-base
+BuildRequires:  dbus-daemon
 Requires:       python3
 Requires:       python3dist(cryptography) >= 50
 Requires:       libsodium

@@ -118,8 +118,11 @@ class FakeHub:
                         raise Refused(409, "keys_conflict")
                     row["class"] = data.get("class", "computer")
                     return 200, {"state": row["state"], "created": False}
+                if row and (row["sign_pub"] == data["sign_pub"] or row["box_pub"] == data["box_pub"]):
+                    raise Refused(409, "old_keys")
                 a["devices"][device] = {"device": device, "sign_pub": data["sign_pub"], "box_pub": data["box_pub"], "state": "pending",
-                                        "class": data.get("class", "computer"), "cert": None, "cert_epoch": None, "last_seen_at": int(time.time() * 1000)}
+                                        "class": data.get("class", "computer"), "cert": None, "cert_epoch": None, "last_seen_at": int(time.time() * 1000),
+                                        "joined_via": None, "joined_at": None, "was_revoked": bool(row)}
                 self.bump(a)
                 return 201, {"state": "pending", "created": True}
             if rest == "wait" and method == "GET":
@@ -153,7 +156,8 @@ class FakeHub:
                 for d in live:
                     row = a["devices"][d]
                     if d in wrapped:
-                        row.update(state="member", cert=data.get("certs", {}).get(d), cert_epoch=data["epoch"] if data.get("certs", {}).get(d) else None)
+                        row.update(state="member", cert=data.get("certs", {}).get(d), cert_epoch=data["epoch"] if data.get("certs", {}).get(d) else None,
+                                   joined_via=row.get("joined_via") or ("setup" if a["epoch"] == 0 else "approval"))
                     elif row["state"] == "member":
                         row.update(state="pending", cert=None, cert_epoch=None)
                 if data.get("recovery"):
@@ -174,8 +178,11 @@ class FakeHub:
                     del a["joins"][join["id"]]
                 elif a["recovery"] is None:
                     raise Refused(403, "no_recovery")
+                elif a["devices"][target].get("was_revoked"):
+                    raise Refused(403, "approval_required")
                 a["envelopes"][target] = {"epoch": data["epoch"], "wrapper": device, "ciphertext": data["ciphertext"], "signature": data["signature"]}
-                a["devices"][target].update(state="member", cert=data["cert"], cert_epoch=data["epoch"])
+                a["devices"][target].update(state="member", cert=data["cert"], cert_epoch=data["epoch"],
+                                            joined_via="recovery" if target == device else "approval", joined_at=int(time.time() * 1000))
                 return 201, {"epoch": a["epoch"], "seq": self.bump(a)}
             if rest == "keys/envelope" and method == "GET":
                 if device not in a["envelopes"]:

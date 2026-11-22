@@ -111,8 +111,19 @@ class Account:
         mine = self.me(state)
         if mine and mine["state"] != "revoked" and unb64(mine["sign_pub"]) == keys.sign_pub and mine.get("class") == self.device_class:
             return mine
-        self.hub.put("devices/self", {"sign_pub": b64(keys.sign_pub), "box_pub": b64(keys.box_pub),
-                                      "proof": b64(keys.proof(state["account"], self.device)), "class": self.device_class})
+        try:
+            self.hub.put("devices/self", {"sign_pub": b64(keys.sign_pub), "box_pub": b64(keys.box_pub),
+                                          "proof": b64(keys.proof(state["account"], self.device)), "class": self.device_class})
+        except HubError as error:
+            if error.code != "old_keys":
+                raise
+            # This device was removed; its old keys are never used again. New keys, and a join that needs approval.
+            self.forget()
+            keys = DeviceKeys.generate()
+            self.keystore.put(self.device, "device-keys", keys.to_bytes())
+            self._keys = keys
+            self.hub.put("devices/self", {"sign_pub": b64(keys.sign_pub), "box_pub": b64(keys.box_pub),
+                                          "proof": b64(keys.proof(state["account"], self.device)), "class": self.device_class})
         return self.me(self.state())  # type: ignore[return-value]
 
     # ------------------------------------------------------------ turning Sync on
@@ -198,8 +209,12 @@ class Account:
                 out.append(device)
         return out
 
-    def rekey(self) -> int:
-        """A device was removed: a new account key for the devices that remain, and new zone keys for new writes."""
+    def rekey(self, new_recovery: bytes | None = None) -> int:
+        """A device was removed: a new account key for the devices that remain, and new zone keys for new writes.
+
+        With new_recovery (32 bytes of fresh entropy) the recovery key is replaced in the same step, so a removed
+        device that kept the old words can't use them: the recovery envelope is for the new key only.
+        """
         bundle = self.bundle()
         if bundle is None:
             raise SyncStateError("join_again", "This device has no account key.")
@@ -208,13 +223,16 @@ class Account:
             self._take_envelope(bundle)
             bundle = self.bundle()
             state = self.state()
-            if not state.get("rekey"):
+            if not state.get("rekey") and new_recovery is None:
                 return bundle.epoch  # type: ignore[union-attr]
         keys = self.keys()
         members = [d for d in self.trusted_members(state)]
         if not any(d["device"] == self.device for d in members):
             raise SyncStateError("join_again", "This device isn't a trusted member any more.")
         new = bundle.successor({d["device"]: d["sign_pub"] for d in members})  # type: ignore[union-attr]
+        if new_recovery is not None:
+            new.recovery_pub = crypto.recovery_keypair(new_recovery, new.account).public_key().public_bytes(**crypto.RAW)
+            new.prev = crypto.mac(crypto.hkdf(bundle.ask, "luma-sync-epoch-chain-v1"), crypto.canonical(new.body()))  # type: ignore[union-attr]
         envelopes, certs = [], {}
         for device in members:
             envelope = crypto.wrap(new, device["device"], unb64(device["box_pub"]))
@@ -239,13 +257,18 @@ class Account:
                 return self.bundle().epoch  # type: ignore[union-attr]
             raise
         self._keep(new)
+        if new_recovery is not None:
+            self.keystore.put(self.device, "recovery", " ".join(crypto.recovery_words(new_recovery)).encode())
         return new.epoch
 
-    def revoke(self, device: str) -> int:
+    def revoke(self, device: str, new_recovery: bool = False) -> tuple[int, list[str] | None]:
+        """Remove a device; the remaining ones get a new account key and new zone keys. Returns (epoch, new words or None)."""
         if device == self.device:
             raise SyncStateError("self", "Remove this device from another one, or turn Sync off here.")
+        entropy = crypto.new_recovery_entropy() if new_recovery else None
         self.hub.revoke(device)
-        return self.rekey()
+        epoch = self.rekey(entropy)
+        return epoch, crypto.recovery_words(entropy) if entropy else None
 
     # ------------------------------------------------------------ joining (the new device)
     def request_join(self) -> JoinView:
@@ -320,9 +343,14 @@ class Account:
             raise SyncStateError("wrong_key", "That key doesn't match this account")
         keys = self.keys()
         mine = crypto.wrap(bundle, self.device, keys.box_pub)
-        self.hub.post("keys/envelope", {"device": self.device, "epoch": bundle.epoch, "ciphertext": b64(mine),
-                                        "signature": b64(keys.sign.sign(crypto.envelope_message(bundle.account, self.device, bundle.epoch, mine))),
-                                        "cert": b64(bundle.cert(self.device, keys.sign_pub, keys.box_pub))})
+        try:
+            self.hub.post("keys/envelope", {"device": self.device, "epoch": bundle.epoch, "ciphertext": b64(mine),
+                                            "signature": b64(keys.sign.sign(crypto.envelope_message(bundle.account, self.device, bundle.epoch, mine))),
+                                            "cert": b64(bundle.cert(self.device, keys.sign_pub, keys.box_pub))})
+        except HubError as error:
+            if error.code == "approval_required":
+                raise SyncStateError("approval_required", "This device was removed from Sync before. Approve it on one of your devices instead.") from None
+            raise
         self._keep(bundle)
         self.keystore.put(self.device, "recovery", " ".join(words).encode())
         self.local.delete("join")

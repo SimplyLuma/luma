@@ -106,10 +106,10 @@ class CryptoTests(unittest.TestCase):
         from luma_connect_sync import chunking
         import io
         data = os.urandom(9 * 1024 * 1024)
-        first = list(chunking.chunks(io.BytesIO(data)))
+        first = list(chunking.chunks(io.BytesIO(data), b"k" * 32))
         self.assertEqual(b"".join(first), data)
         self.assertTrue(all(len(c) <= chunking.MAX for c in first))
-        shifted = list(chunking.chunks(io.BytesIO(b"x" * 1000 + data)))
+        shifted = list(chunking.chunks(io.BytesIO(b"x" * 1000 + data), b"k" * 32))
         self.assertGreater(len(set(first) & set(shifted)), 0, "an insertion at the start keeps later chunks")
 
 
@@ -151,7 +151,7 @@ class KeyTests(Base):
         # Zones written before the revocation stay readable by those who remain.
         a.engine.save("apps", "flatpak:org.example.One", {"kind": "flatpak", "id": "org.example.One"})
         old_ask = a.account.bundle().ask
-        epoch = a.account.revoke(b.hub.device)
+        epoch, _words = a.account.revoke(b.hub.device)
         self.assertEqual(epoch, 2)
         self.assertNotEqual(a.account.bundle().ask, old_ask)
         self.assertEqual(d.account.refresh(), "member")

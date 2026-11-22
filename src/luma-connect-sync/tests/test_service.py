@@ -88,6 +88,15 @@ class ServiceTests(unittest.TestCase):
                 time.sleep(0.1)
         return connection, device
 
+    def approve_directly(self, name: str, join_id: str, code: str) -> None:
+        """What the CLI does as the person, outside any sandbox."""
+        from harness import make_device
+        home = self.root / name
+        registration = json.loads((home / ".local/share/luma/connect/device.json").read_text())
+        device = make_device(name, self.url, registration["device_id"], registration["token"], self.root / f"{name}-cli")
+        device.keystore.root = home / "keys"
+        device.account.approve(join_id, code)
+
     @staticmethod
     def call(connection, method: str, args=None, reply: str | None = None):
         result = connection.call_sync("org.projectluma.ConnectSync1", "/org/projectluma/ConnectSync1", "org.projectluma.ConnectSync1", method,
@@ -128,7 +137,12 @@ class ServiceTests(unittest.TestCase):
             requests = json.loads(self.call(a, "ListJoinRequests", None, "(s)")[0])
             time.sleep(0.2)
         self.assertEqual(requests[0]["code"], view["code"])
-        self.call(a, "ApproveJoin", GLib.Variant("(ss)", (requests[0]["id"], view["code"])))
+        # Approving needs the person's password (polkit); with no agent here the service refuses.
+        with self.assertRaises(GLib.Error) as refused:
+            self.call(a, "ApproveJoin", GLib.Variant("(ss)", (requests[0]["id"], view["code"])))
+        self.assertIn("NotAuthorized", refused.exception.message)
+        self.assertEqual(json.loads(self.call(b, "GetJoin", None, "(s)")[0])["state"], "code", "nothing was approved")
+        self.approve_directly("Desktop", requests[0]["id"], view["code"])
         self.assertEqual(json.loads(self.call(b, "GetJoin", None, "(s)")[0])["state"], "approved")
         context = GLib.MainContext.default()
         while context.pending():
@@ -145,10 +159,14 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(json.loads(self.call(a, "GetState", None, "(s)")[0])["categories"]["wifi"])
         self.assertIsInstance(json.loads(self.call(a, "ListApps", None, "(s)")[0]), list)
         self.assertIsInstance(json.loads(self.call(a, "GetRestore", None, "(s)")[0]), list)
-        # Remove the laptop: the desktop gets a new account key.
-        self.call(a, "RemoveDevice", GLib.Variant("(s)", (b_id,)))
-        self.assertEqual(self.fake.accounts["owner"]["epoch"], 2)
-        self.assertEqual([d["name"] for d in json.loads(self.call(a, "ListDevices", None, "(s)")[0])], ["Desktop"])
+        # Removing a device, deleting synced data and turning Sync off need the password too.
+        for method, args in (("RemoveDevice", GLib.Variant("(sb)", (b_id, False))), ("DeleteAppData", GLib.Variant("(s)", ("org.example.App",))),
+                             ("SetEnabled", GLib.Variant("(b)", (False,)))):
+            with self.assertRaises(GLib.Error) as refused:
+                self.call(a, method, args)
+            self.assertIn("NotAuthorized", refused.exception.message, method)
+        self.assertEqual(self.fake.accounts["owner"]["epoch"], 1)
+        self.call(a, "SetEnabled", GLib.Variant("(b)", (True,)))
 
 
 if __name__ == "__main__":

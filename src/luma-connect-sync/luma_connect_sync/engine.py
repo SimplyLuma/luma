@@ -25,6 +25,7 @@ from .crypto import CryptoError, b64, unb64
 from .hub import Hub, HubError
 
 RAW, ZLIB = 0, 1
+PAD = 64 * 1024          # every stored piece is a multiple of this many bytes
 
 
 def state_directory(device: str) -> Path:
@@ -238,6 +239,9 @@ class Engine:
     def blob_id(self, zone: str, data: bytes) -> str:
         return crypto.blob_id(self.bundle().names, zone, data)
 
+    def chunk_key(self, zone: str) -> bytes:
+        return crypto.hkdf(self.bundle().names, "luma-sync-chunk-v1\0" + zone)
+
     def missing(self, zone: str, ids: list[str]) -> set[str]:
         out: set[str] = set()
         for start in range(0, len(ids), 1000):
@@ -248,7 +252,12 @@ class Engine:
         blob = blob or self.blob_id(zone, data)
         generation, key = self.current(zone)
         packed = zlib.compress(data, 3)
-        body = bytes([ZLIB]) + packed if len(packed) < len(data) else bytes([RAW]) + data
+        payload, kind = (packed, ZLIB) if len(packed) < len(data) else (data, RAW)
+        # One ciphertext per piece, the same from any source: generation, nonce, then
+        # [kind][length][payload][zero padding] sealed, padded to a multiple of PAD.
+        overhead = 4 + 24 + 16 + 5
+        padding = (-(overhead + len(payload))) % PAD
+        body = bytes([kind]) + len(payload).to_bytes(4, "big") + payload + bytes(padding)
         sealed = generation.to_bytes(4, "big") + crypto.seal(key, body, crypto.blob_ad(self.bundle().account, zone, blob, generation))
         self._retrying(lambda: self.hub.put_blob(zone, blob, sealed))
         return blob
@@ -257,7 +266,11 @@ class Engine:
         sealed = self._retrying(lambda: self.hub.get_blob(zone, blob))
         generation = int.from_bytes(sealed[:4], "big")
         body = crypto.open_sealed(self.key(zone, generation), sealed[4:], crypto.blob_ad(self.bundle().account, zone, blob, generation))
-        data = zlib.decompress(body[1:]) if body[0] == ZLIB else body[1:]
+        length = int.from_bytes(body[1:5], "big")
+        if length > len(body) - 5 or any(body[5 + length:]):
+            raise CryptoError("a piece is malformed")
+        payload = body[5:5 + length]
+        data = zlib.decompress(payload) if body[0] == ZLIB else payload
         if self.blob_id(zone, data) != blob:
             raise CryptoError("a piece did not match its name")
         return data

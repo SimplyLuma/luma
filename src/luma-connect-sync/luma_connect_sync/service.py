@@ -32,8 +32,38 @@ OBJECT_PATH = "/org/projectluma/ConnectSync1"
 INTERFACE = "org.projectluma.ConnectSync1"
 ERROR = "org.projectluma.ConnectSync1.Error"
 REVEAL_ACTION = "org.projectluma.connect-sync.reveal-recovery-key"
+MANAGE_ACTION = "org.projectluma.connect-sync.manage"      # approve a device, remove one, delete synced data, turn Sync off
+PROC = Path("/proc")
 IDLE_WAIT = 240           # long-poll: about 15 requests an hour while nothing happens
 log = logging.getLogger("luma-connect-sync")
+
+
+def sandboxed(pid: int, proc: Path = PROC) -> str:
+    """Why a caller is an app in a sandbox (Flatpak, ADR-052 store app or capsule, snap), or "" for the person's own session.
+
+    Sandboxed apps never reach this service: one with session-bus access could
+    otherwise read a join code and approve a device.
+    """
+    base = proc / str(pid)
+    try:
+        if (base / "root/.flatpak-info").exists():
+            return "flatpak"
+    except OSError:
+        return "unreadable"
+    try:
+        cgroup = (base / "cgroup").read_text()
+    except OSError:
+        return "unreadable"
+    for marker, kind in (("/app-flatpak-", "flatpak"), ("/app-luma-", "luma-app"), ("/snap.", "snap")):
+        if marker in cgroup:
+            return kind
+    try:
+        context = (base / "attr/current").read_text().strip("\0\n ")
+    except OSError:
+        context = ""
+    if "luma_application.process" in context or ":container_t:" in context:
+        return "luma-app"
+    return ""
 
 
 def introspection() -> str:
@@ -101,7 +131,7 @@ class Service:
         if self.connection is None:
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
-                     "JoinRequested": "(sssss)", "JoinCleared": "(ss)"}[name]
+                     "JoinRequested": "(sssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)"}[name]
         self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
         return False
 
@@ -127,6 +157,11 @@ class Service:
         handler = getattr(self, f"m_{method}", None)
         if handler is None:
             invocation.return_dbus_error(f"{ERROR}.UnknownMethod", method)
+            return
+        pid = self._pid(sender)
+        why = sandboxed(pid) if pid else "unknown"
+        if why:
+            invocation.return_dbus_error(f"{ERROR}.NotAuthorized", "Apps in a sandbox can't use Luma Connect Sync.")
             return
 
         def run() -> None:
@@ -157,7 +192,9 @@ class Service:
     def m_GetState(self, _sender):
         return self._json(self.sync.state())
 
-    def m_SetEnabled(self, _sender, on):
+    def m_SetEnabled(self, sender, on):
+        if not on:
+            self._require(sender, MANAGE_ACTION)
         self.sync.set_setting(enabled=on)
         self.wake.set()
         return None
@@ -190,8 +227,7 @@ class Service:
         return None
 
     def m_RevealRecoveryKey(self, sender):
-        if not self._authorized(sender, REVEAL_ACTION):
-            raise SyncStateError("not_authorized", "Your password is needed to show the recovery key.")
+        self._require(sender, REVEAL_ACTION)
         return GLib.Variant("(as)", (self.sync.account.recovery_words(),))
 
     # Joining (this device)
@@ -222,7 +258,8 @@ class Service:
     def m_ListJoinRequests(self, _sender):
         return self._json(self.sync.account.join_requests())
 
-    def m_ApproveJoin(self, _sender, join_id, code):
+    def m_ApproveJoin(self, sender, join_id, code):
+        self._require(sender, MANAGE_ACTION)
         self.sync.account.approve(join_id, code)
         self.sync.emit("JoinCleared", join_id, "approved")
         return None
@@ -242,7 +279,8 @@ class Service:
         self.wake.set()
         return None
 
-    def m_DeleteAppData(self, _sender, app):
+    def m_DeleteAppData(self, sender, app):
+        self._require(sender, MANAGE_ACTION)
         target = appdata.targets().get(app)
         if target is None:
             raise SyncStateError("unknown_app", "That app isn't on this device.")
@@ -272,11 +310,13 @@ class Service:
     def m_ListDevices(self, _sender):
         return self._json(self.sync.devices())
 
-    def m_RemoveDevice(self, _sender, device):
+    def m_RemoveDevice(self, sender, device, new_recovery_key):
+        """Remove a device; with new_recovery_key, also replace the recovery key (returns the new words, else [])."""
+        self._require(sender, MANAGE_ACTION)
         with self.sync.exclusive():
-            self.sync.account.revoke(device)
+            _epoch, words = self.sync.account.revoke(device, new_recovery=bool(new_recovery_key))
         self.sync.emit("StateChanged")
-        return None
+        return GLib.Variant("(as)", (words or [],))
 
     # Restore
     def m_GetRestore(self, _sender):
@@ -297,12 +337,23 @@ class Service:
                 versions[app] = [{k: v for k, v in entry.items() if k != "file"} for entry in kept]
         return self._json({"recent": self.sync.local.get("conflicts", []), "versions": versions})
 
-    # ------------------------------------------------------------ polkit
+    # ------------------------------------------------------------ callers and polkit
+    def _pid(self, sender: str) -> int:
+        try:
+            return int(self.connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                                                 GLib.Variant("(s)", (sender,)), GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0])
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def _require(self, sender: str, action: str) -> None:
+        if not self._authorized(sender, action):
+            raise SyncStateError("not_authorized", "Your password is needed for this.")
+
     def _authorized(self, sender: str, action: str) -> bool:
         try:
-            bus = self.connection
-            pid = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
-                                GLib.Variant("(s)", (sender,)), GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+            pid = self._pid(sender)
+            if not pid:
+                return False
             start = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19])
             system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
             subject = ("unix-process", {"pid": GLib.Variant("u", pid), "start-time": GLib.Variant("t", start), "uid": GLib.Variant("i", os.getuid())})
