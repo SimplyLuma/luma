@@ -191,7 +191,8 @@ _STYLE = """
 .valet-restore-row.wanted { background: alpha(@luma_accent, .10); }
 .valet-restore-name { font-size: 13.5px; }
 .valet-restore-dim { opacity: .45; filter: saturate(.4); }
-.valet-restore-ready { color: @luma_good; }
+/* cs.css --cs-ok, oklch(0.74 0.13 150), one green in both modes */
+.valet-restore-ready { color: #69c27e; }
 """
 
 
@@ -237,7 +238,7 @@ class RestorePage(Gtk.Box):
         self.title = apply_type(Gtk.Label(label="Restoring from your other devices", xalign=0, wrap=True), "title_1", weight=700)
         self.title.add_css_class("valet-restore-title")
         self.line = apply_type(Gtk.Label(xalign=0, wrap=True), "body", muted=True)
-        self.line.set_margin_top(6)
+        self.line.set_margin_top(9)  # mockup p 6 px under a 24 px h1 at line-height 1.4; title_1 is 1.15
         self.line.set_name("vl-restore-line")
         self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.list.add_css_class("valet-restore-list")
