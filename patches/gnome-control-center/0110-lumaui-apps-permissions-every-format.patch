@@ -25,8 +25,13 @@ or used, the rest one "Other devices" row that opens in place; Network and
 background (Network's "Using it now" in green); On screen, drawn by the
 layer-permissions patch when it is in the build (a weak
 cc_luma_view_on_screen_render), else nothing; Used recently, refusals
-included; Remove (not for built-in apps), whose sheet names documents found in its data folder,
-with "Move them to Documents" and "Keep its data" checked.
+included; Remove (not for built-in apps), whose sheet (settings.html?page=remove) names the
+documents found in its data folder by name and size in a well, with "Move them
+to Documents" and "Keep its data" checked, Cancel then Remove in danger text: a
+drawer with stacked 44 px actions on a phone, x1.5 with remote focus on Cancel
+on a TV. While a running app takes a change only at its next start (a Flatpak),
+Files ends with "<App> is open" and Restart <App> (settings.html?pending), which
+asks AppPermissions1.RestartApp; the shell quits it the normal way and reopens it.
 
 Apps gains "Apps that can use all your files" with the count, and its page
 lists each app with origin and why and a switch; off is File picker only.
@@ -803,10 +808,10 @@ index 1855b8d..90a4e23 100644
    { "p-mic", "privacy" }, { "p-files", "privacy" }, { "p-diag", "privacy" }, { "p-dev", "privacy" },
 diff --git a/shell/cc-luma-view-app-permissions.c b/shell/cc-luma-view-app-permissions.c
 new file mode 100644
-index 0000000..64bfcc1
+index 0000000..e7593e6
 --- /dev/null
 +++ b/shell/cc-luma-view-app-permissions.c
-@@ -0,0 +1,921 @@
+@@ -0,0 +1,923 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* App permissions for every format (ADR-052 step 3; design-center 8bd4ccf,
 + * mockups/app-perms/settings.html): one page per app, whatever its format,
@@ -1439,6 +1444,8 @@ index 0000000..64bfcc1
 +  gtk_widget_add_css_class (sheet, "ap-rm");
 +  if (phone) gtk_widget_add_css_class (sheet, "phone");
 +  if (tv) gtk_widget_add_css_class (sheet, "tv");
++  /* The sheet's surface and its documents' well are drawn per appearance (settings.html ?mode=light). */
++  if (!adw_style_manager_get_dark (adw_style_manager_get_default ())) gtk_widget_add_css_class (sheet, "light");
 +  g_autofree char *title = g_strdup_printf ("Remove %s?", name);
 +  GtkWidget *heading = gtk_label_new (title);
 +  gtk_label_set_xalign (GTK_LABEL (heading), 0);
@@ -1851,10 +1858,10 @@ index 0000000..c5f5083
 +  <path d="M13.3 16.3 15 18" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/shell/luma-settings-you.css b/shell/luma-settings-you.css
-index c6528d3..91fb774 100644
+index c6528d3..6fd8164 100644
 --- a/shell/luma-settings-you.css
 +++ b/shell/luma-settings-you.css
-@@ -1,5 +1,64 @@
+@@ -1,5 +1,66 @@
  /* Settings' you pages: page-only surfaces (heroes). Tokens only. */
  
 +/* App permissions (ADR-052 step 3; design-center 8bd4ccf mockups/app-perms ap.css):
@@ -1866,12 +1873,14 @@ index c6528d3..91fb774 100644
 +.ap-pend label.cf-title { font-weight: 600; }
 +.ap-pend .cf-ri image { color: @luma_check_on; }
 +/* settings.html ?page=remove (.ap-rm): Settings' standard sheet, 440 wide; a drawer on a phone; x1.5 on a TV. */
-+box.lumaui-dialog.ap-rm { min-width: 392px; padding: 24px 24px 20px; border-radius: 20px; }
++box.lumaui-dialog.ap-rm { min-width: 392px; padding: 24px 24px 20px; border-radius: 20px; background: #1d2024;
++  box-shadow: 0 24px 60px -20px rgba(0,0,0,.6), inset 0 0 0 1px @luma_border; }
++box.lumaui-dialog.ap-rm.light { background: #fbfbfc; }
 +box.lumaui-dialog.ap-rm.phone { min-width: 0; margin: 0; padding: 22px 18px 24px; border-radius: 28px 28px 0 0; }
 +.ap-rm .ap-rm-title { font-size: 17px; line-height: 22px; font-weight: 700; letter-spacing: -0.17px; color: @luma_ink; }
 +.ap-rm .ap-rm-body { margin-top: 6px; font-size: 12.5px; line-height: 18px; color: @luma_muted; }
 +.ap-rm .ap-docs { margin-top: 14px; padding: 4px 0; border-radius: 12px; box-shadow: inset 0 0 0 1px @luma_border; }
-+@media (prefers-color-scheme: light) { .ap-rm .ap-docs { background: @luma_well; box-shadow: none; } }
++.ap-rm.light .ap-docs { background: @luma_well; box-shadow: none; }
 +.ap-rm .ap-doc { min-height: 36px; padding: 0 12px; font-size: 12.5px; color: @luma_ink; }
 +.ap-rm .ap-doc image { -gtk-icon-size: 15px; color: @luma_muted; }
 +.ap-rm .ap-doc-size, .ap-rm .ap-doc.more { font-size: 12px; color: @luma_muted; }
