@@ -27,6 +27,15 @@ it (the FP6's 0041/0042 sat on main for two weeks).
 
   device-kernels.py build --device VENDOR/CODENAME --output DIR [--root DIR]
       Run the device's [kernel] build script with --output DIR.
+
+  device-kernels.py gate --device VENDOR/CODENAME --package-dir DIR --shell CMD --gates DIR
+      The automated part of the phone gate, on a phone already running the
+      kernel under test (RAM boot, or installed through luma-device-boot):
+      scripts/devices/kernel-gate-checks.py through CMD (for example
+      "ssh root@phone"), with the kernel notes the package in DIR declares.
+      All checks passing writes GATES/<vendor>-<codename>/<package>-<evr>.pass
+      with their result; the person running the gate adds what only a person
+      can see (touch after resume) to that record.
 """
 from __future__ import annotations
 
@@ -38,6 +47,7 @@ import lzma
 import re
 import subprocess
 import sys
+import time
 import tomllib
 import urllib.request
 from pathlib import Path
@@ -224,6 +234,40 @@ def build(root: Path, slug: str, output: Path) -> int:
     return subprocess.run(["bash", str(root / device["kernel"]["build"]), "--output", str(output)], cwd=root).returncode
 
 
+def declared_notes(package_dir: Path) -> tuple[str, str, str]:
+    """(package, evr, kernel_notes_sha256) of the device kernel package in DIR."""
+    rpms = sorted(p for p in package_dir.glob("*.rpm") if not p.name.endswith(".src.rpm"))
+    for rpm_file in rpms:
+        name, evr = subprocess.run(["rpm", "-qp", "--nosignature", "--qf", "%{NAME} %{VERSION}-%{RELEASE}", str(rpm_file)],
+                                   capture_output=True, text=True, check=True).stdout.split()
+        listing = subprocess.run(["rpm", "-qlp", "--nosignature", str(rpm_file)], capture_output=True, text=True,
+                                 check=True).stdout.split()
+        manifest = next((p for p in listing if p.endswith("/device-boot.json")), None)
+        if not manifest:
+            continue
+        data = subprocess.run(f"rpm2cpio '{rpm_file}' | cpio -i --quiet --to-stdout '.{manifest}'", shell=True,
+                              capture_output=True, check=True).stdout
+        return name, evr, json.loads(data).get("kernel_notes_sha256", "")
+    raise ValueError(f"{package_dir} holds no package with a device-boot declaration")
+
+
+def gate(root: Path, slug: str, package_dir: Path, shell: str, gates: Path) -> int:
+    package, evr, notes = declared_notes(package_dir)
+    script = (root / "scripts/devices/kernel-gate-checks.py").read_bytes()
+    command = f"{shell} python3 - --notes {notes}" if notes else f"{shell} python3 -"
+    result = subprocess.run(command, shell=True, input=script, capture_output=True)
+    sys.stdout.write(result.stdout.decode())
+    if result.returncode != 0:
+        print(f"FAIL  {slug} {package}-{evr}: kernel gate checks failed; nothing recorded", file=sys.stderr)
+        return 1
+    record = gates / slug.replace("/", "-") / f"{package}-{evr}.pass"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps({"device": slug, "package": package, "evr": evr,
+                                  "checks": json.loads(result.stdout), "time": time.time()}, indent=2) + "\n")
+    print(f"PASS  {slug} {package}-{evr}: {record}")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=ROOT)
@@ -236,7 +280,14 @@ def main(argv=None) -> int:
     b = sub.add_parser("build")
     b.add_argument("--device", required=True)
     b.add_argument("--output", type=Path, required=True)
+    g = sub.add_parser("gate")
+    g.add_argument("--device", required=True)
+    g.add_argument("--package-dir", type=Path, required=True)
+    g.add_argument("--shell", required=True)
+    g.add_argument("--gates", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "gate":
+        return gate(args.root, args.device, args.package_dir, args.shell, args.gates)
     if args.command == "check":
         errors = check(args.root, args.base, args.head)
         for error in errors:
