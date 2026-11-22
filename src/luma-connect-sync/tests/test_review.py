@@ -255,6 +255,25 @@ class H3Keystore(unittest.TestCase):
         finally:
             os.environ["PATH"] = old
 
+    def test_keys_sealed_to_a_reset_tpm(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        tool = root / "bin/systemd-creds"
+        tool.parent.mkdir()
+        tool.write_text("#!/bin/sh\necho 'The TPM integrity check for this key failed, key probably belongs to another TPM.' >&2\nexit 1\n")
+        tool.chmod(0o755)
+        (root / "keys").mkdir()
+        (root / "keys/dev-1.bundle.cred").write_bytes(b"sealed")
+        old = os.environ["PATH"]
+        os.environ["PATH"] = f"{tool.parent}:{old}"
+        try:
+            started = time.monotonic()
+            with self.assertRaises(keystore.KeystoreError) as refused:
+                keystore.CredsKeystore(root / "keys").get("dev-1", "bundle")
+            self.assertLess(time.monotonic() - started, 5, "no retries for a key no retry can open")
+            self.assertIn("join again", str(refused.exception))
+        finally:
+            os.environ["PATH"] = old
+
     def test_default_is_sealed_files(self) -> None:
         old = os.environ.pop("LUMA_CONNECT_SYNC_KEYSTORE", None)
         try:
