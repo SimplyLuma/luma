@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.105%{?dist}
+Release:        1.luma.107%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -401,9 +401,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
-* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.107
-- (Release moves to 1.luma.107 with the pins in config/desktop when this is
-  merged; until then the spec builds 1.luma.105.)
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.107
 - One permission store for every format (ADR-052 step 3): grants keyed by
   application ID in the desktop's permission store, the
   org.projectluma.AppPermissions1 service for the install sheet, Settings
@@ -422,6 +420,11 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
   are present in the sandbox (device_requests).
 - A native-messaging broker between browsers and applications in different
   sandboxes (native_messaging).
+
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.106
+- SELinux: capsules and store applications may use ~/Music (audio_home_t)
+  with the same rights as the other standard folders (user_home_t). A music
+  player saw the folder and could not list, read or save into it.
 
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.105
 - The keyring broker never lets an application search, read, adopt or
