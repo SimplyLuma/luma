@@ -838,7 +838,10 @@ class Engine(GObject.Object):
         # The close thread lets the pipeline go before it counts as done; the last reference is the main
         # thread's (_drop_on_main), so the pipeline is never disposed on a thread a quit no longer waits for.
         held = [pipeline]
-        fds = source_fds(pipeline.iterate_recurse())
+        inside: list = []
+        pipeline.iterate_recurse().foreach(inside.append)
+        fds = source_fds(inside)
+        del inside
         _drop_on_main([pipeline])
         del pipeline
 
