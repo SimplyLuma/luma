@@ -647,6 +647,16 @@
       "states": ".*",
       "scope": "body",
       "pad": 2
+    },
+    {
+      "id": "translucent-shell-material-folder-offer",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "As translucent-shell-material (layer permissions): the folder offer is the Shell's standard banner, whose material shows what is behind it; the reference draws an opaque card. Compared over its content: the app's tile and badge, the source, time, title and body, and the two buttons.",
+      "mode": "pixel",
+      "apps": ["app-perms-offer", "app-perms-offer-tv"],
+      "states": ".*",
+      "scope": "content",
+      "pad": 2
     }
   ]
 }

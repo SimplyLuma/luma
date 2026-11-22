@@ -304,54 +304,54 @@
   "ncFiles": true,
   "ncCal": true,
   "ncCon": false,
-  "apperm_level_com_kilnlabs_kiln": "folders",
-  "apperm_net_com_kilnlabs_kiln": true,
-  "apperm_bg_com_kilnlabs_kiln": false,
-  "apperm_auto_com_kilnlabs_kiln": false,
-  "apperm_files_com_kilnlabs_kiln": false,
-  "apperm_dev_camera_com_kilnlabs_kiln": false,
-  "apperm_dev_microphone_com_kilnlabs_kiln": false,
-  "apperm_dev_location_com_kilnlabs_kiln": false,
-  "apperm_dev_screen_com_kilnlabs_kiln": false,
-  "apperm_dev_usb_com_kilnlabs_kiln": false,
-  "apperm_dev_controller_com_kilnlabs_kiln": false,
-  "apperm_dev_serial_com_kilnlabs_kiln": false,
-  "apperm_level_org_projectluma_filer": "all",
-  "apperm_net_org_projectluma_filer": true,
-  "apperm_bg_org_projectluma_filer": false,
-  "apperm_auto_org_projectluma_filer": false,
-  "apperm_files_org_projectluma_filer": true,
-  "apperm_dev_camera_org_projectluma_filer": false,
-  "apperm_dev_microphone_org_projectluma_filer": false,
-  "apperm_dev_location_org_projectluma_filer": false,
-  "apperm_dev_screen_org_projectluma_filer": false,
-  "apperm_dev_usb_org_projectluma_filer": false,
-  "apperm_dev_controller_org_projectluma_filer": false,
-  "apperm_dev_serial_org_projectluma_filer": false,
-  "apperm_level_org_projectluma_connect": "all",
-  "apperm_net_org_projectluma_connect": true,
-  "apperm_bg_org_projectluma_connect": false,
-  "apperm_auto_org_projectluma_connect": false,
-  "apperm_files_org_projectluma_connect": true,
-  "apperm_dev_camera_org_projectluma_connect": false,
-  "apperm_dev_microphone_org_projectluma_connect": false,
-  "apperm_dev_location_org_projectluma_connect": false,
-  "apperm_dev_screen_org_projectluma_connect": false,
-  "apperm_dev_usb_org_projectluma_connect": false,
-  "apperm_dev_controller_org_projectluma_connect": false,
-  "apperm_dev_serial_org_projectluma_connect": false,
-  "apperm_level_org_projectluma_installed_deb_vault_backup": "all",
-  "apperm_net_org_projectluma_installed_deb_vault_backup": true,
-  "apperm_bg_org_projectluma_installed_deb_vault_backup": false,
-  "apperm_auto_org_projectluma_installed_deb_vault_backup": false,
-  "apperm_files_org_projectluma_installed_deb_vault_backup": true,
-  "apperm_dev_camera_org_projectluma_installed_deb_vault_backup": false,
-  "apperm_dev_microphone_org_projectluma_installed_deb_vault_backup": false,
-  "apperm_dev_location_org_projectluma_installed_deb_vault_backup": false,
-  "apperm_dev_screen_org_projectluma_installed_deb_vault_backup": false,
-  "apperm_dev_usb_org_projectluma_installed_deb_vault_backup": false,
-  "apperm_dev_controller_org_projectluma_installed_deb_vault_backup": false,
-  "apperm_dev_serial_org_projectluma_installed_deb_vault_backup": false
+  "apperm_level_com_2ekilnlabs_2eKiln": "folders",
+  "apperm_net_com_2ekilnlabs_2eKiln": true,
+  "apperm_bg_com_2ekilnlabs_2eKiln": false,
+  "apperm_auto_com_2ekilnlabs_2eKiln": false,
+  "apperm_files_com_2ekilnlabs_2eKiln": false,
+  "apperm_dev_camera_com_2ekilnlabs_2eKiln": false,
+  "apperm_dev_microphone_com_2ekilnlabs_2eKiln": false,
+  "apperm_dev_location_com_2ekilnlabs_2eKiln": false,
+  "apperm_dev_screen_com_2ekilnlabs_2eKiln": false,
+  "apperm_dev_usb_com_2ekilnlabs_2eKiln": false,
+  "apperm_dev_controller_com_2ekilnlabs_2eKiln": false,
+  "apperm_dev_serial_com_2ekilnlabs_2eKiln": false,
+  "apperm_level_org_2eprojectluma_2eFiler": "all",
+  "apperm_net_org_2eprojectluma_2eFiler": true,
+  "apperm_bg_org_2eprojectluma_2eFiler": false,
+  "apperm_auto_org_2eprojectluma_2eFiler": false,
+  "apperm_files_org_2eprojectluma_2eFiler": true,
+  "apperm_dev_camera_org_2eprojectluma_2eFiler": false,
+  "apperm_dev_microphone_org_2eprojectluma_2eFiler": false,
+  "apperm_dev_location_org_2eprojectluma_2eFiler": false,
+  "apperm_dev_screen_org_2eprojectluma_2eFiler": false,
+  "apperm_dev_usb_org_2eprojectluma_2eFiler": false,
+  "apperm_dev_controller_org_2eprojectluma_2eFiler": false,
+  "apperm_dev_serial_org_2eprojectluma_2eFiler": false,
+  "apperm_level_org_2eprojectluma_2eConnect": "all",
+  "apperm_net_org_2eprojectluma_2eConnect": true,
+  "apperm_bg_org_2eprojectluma_2eConnect": false,
+  "apperm_auto_org_2eprojectluma_2eConnect": false,
+  "apperm_files_org_2eprojectluma_2eConnect": true,
+  "apperm_dev_camera_org_2eprojectluma_2eConnect": false,
+  "apperm_dev_microphone_org_2eprojectluma_2eConnect": false,
+  "apperm_dev_location_org_2eprojectluma_2eConnect": false,
+  "apperm_dev_screen_org_2eprojectluma_2eConnect": false,
+  "apperm_dev_usb_org_2eprojectluma_2eConnect": false,
+  "apperm_dev_controller_org_2eprojectluma_2eConnect": false,
+  "apperm_dev_serial_org_2eprojectluma_2eConnect": false,
+  "apperm_level_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": "all",
+  "apperm_net_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": true,
+  "apperm_bg_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": false,
+  "apperm_auto_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": false,
+  "apperm_files_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": true,
+  "apperm_dev_camera_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": false,
+  "apperm_dev_microphone_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": false,
+  "apperm_dev_location_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": false,
+  "apperm_dev_screen_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": false,
+  "apperm_dev_usb_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": false,
+  "apperm_dev_controller_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": false,
+  "apperm_dev_serial_org_2eprojectluma_2eInstalled_2edeb_2dvault_2dbackup": false
  },
  "data": {
   "CFNETS": [
@@ -881,6 +881,16 @@
     120,
     80,
     14
+   ],
+   "connect": [
+    20,
+    4,
+    1
+   ],
+   "vault": [
+    30,
+    2,
+    1
    ]
   },
   "CFPERMS": {
@@ -930,9 +940,15 @@
     "search",
     "wall"
    ],
-   "kiln": [],
-   "connect": [],
-   "vault": []
+   "kiln": [
+    "notif"
+   ],
+   "connect": [
+    "notif"
+   ],
+   "vault": [
+    "notif"
+   ]
   },
   "CFPERM": {
    "search": [
@@ -1918,6 +1934,26 @@
    "id": "about-sys",
    "title": "System details",
    "parent": "about"
+  },
+  {
+   "id": "app:kiln",
+   "title": "Kiln",
+   "parent": "apps"
+  },
+  {
+   "id": "app:connect",
+   "title": "Luma Connect",
+   "parent": "apps"
+  },
+  {
+   "id": "app:vault",
+   "title": "Vault Backup",
+   "parent": "apps"
+  },
+  {
+   "id": "all-files",
+   "title": "Apps that can use all your files",
+   "parent": "apps"
   }
  ]
 }

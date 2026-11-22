@@ -90,6 +90,7 @@ button.valet-phone-row.choice { min-height: 42px; }
 .valet-radio.on { background: @luma_check_on; box-shadow: none; }
 .valet-radio.on > box { margin: 5.5px; min-width: 7px; min-height: 7px; border-radius: 999px; background: #fff; }
 .valet-phone-never { margin: 16px 4px 0; border-spacing: 8px; }
+.valet-phone-folders { padding: 0 14px 12px 44px; }
 .valet-phone-never > image { -gtk-icon-size: 14px; color: @luma_good; margin-top: 1px; }
 .valet-phone-never > label { font-size: 12px; color: @luma_muted; }
 /* TV: the same column at TV scale (x1.5), remote focus an inset 3 px white ring */
@@ -158,6 +159,7 @@ class ValetPhone(Gtk.Box):
         self._width_watch = WidthWatch(self, lambda _width: self._place_home())
         self._page_key: object = None
         self._bar_key: object = None
+        self._tv_focused = False
 
     # ── drawing ─────────────────────────────────────────────────────────────
 
@@ -520,6 +522,17 @@ class ValetPhone(Gtk.Box):
             levels.append(row)
             if access.level == key:
                 focus = row
+            if key == "folders" and access.chooser_open():
+                # These folders, when it wasn't suggested: the person's folders as chips under the row.
+                chips = Adw.WrapBox(child_spacing=6, line_spacing=6)
+                chips.set_name("vl-phone-folder-choice")
+                chips.add_css_class("valet-phone-folders")
+                for name in access.home_folders:
+                    chip = Gtk.ToggleButton(active=name in access.folders, label=name)
+                    chip.add_css_class("valet-use")
+                    chip.connect("toggled", lambda b, n=name: access.set_folder(n, b.get_active()))
+                    chips.append(chip)
+                levels.append(chips)
         words = {key: (title, icon) for key, title, icon in USES}
         if access.uses or access.device:
             self._access_heading("Uses")
@@ -552,8 +565,9 @@ class ValetPhone(Gtk.Box):
         line.set_hexpand(True)
         never.append(line)
         self.column.append(never)
-        if self.tv and focus is not None:
-            # Remote focus starts on the selected file level.
+        if self.tv and focus is not None and not self._tv_focused:
+            # Remote focus starts on the selected file level, once: a later change keeps it where it is.
+            self._tv_focused = True
             focus.set_focus_on_click(False)
 
             def grab() -> bool:

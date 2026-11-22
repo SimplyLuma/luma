@@ -47,6 +47,11 @@ def plan_from_detail(detail: dict) -> dict:
         blocked.append("background")
     if "autostart" in uses and not detail.get("autostart", False):
         blocked.append("autostart")
+    # Camera, microphone, location, screen: the portals' own entries, refused or never granted.
+    granted = {str(row.get("kind")): bool(row.get("granted")) for row in detail.get("devices") or [] if isinstance(row, dict)}
+    for use in uses:
+        if use in app_permissions.PORTAL_DEVICES and use in granted and not granted[use]:
+            blocked.append(use)
     devices = device_summary(list(detail.get("device_requests") or []))
     if devices:
         devices["granted"] = bool(detail.get("granted_devices"))

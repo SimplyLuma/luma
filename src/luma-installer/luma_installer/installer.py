@@ -231,7 +231,7 @@ class InstallerWindow(AppWindow):
             access = Access(report.access, native=native, review=bool(self.review_key))
             if self.review_key:
                 self.review_plan = access.chosen()
-            if declared_network is not None and 'network' in access.uses:
+            if declared_network is not None and 'network' in access.uses and not self.review_key:
                 access.allowed['network'] = bool(declared_network)
             elif report.kind == 'flatpakref' and 'network' in access.uses:
                 # The remote's metadata shares the network: blocking it is a Flatpak override after install.
@@ -243,13 +243,28 @@ class InstallerWindow(AppWindow):
             self.card.set_permissions([
                 (internet[0], internet[1], declared_network, True, self._network_changed)
             ] if declared_network is not None else [])
-        self.card.set_facts([
-            ('Version', report.version or 'Not declared'),
-            ('Package size', human_size(report.byte_size)),
-            ('Format', report.kind.upper()),
-            ('From', report.details.get('Repository', report.path.name if report.path else 'Not declared')),
-            ('Signed by', report.publisher or 'Not declared'),
-        ])
+        if self.review_key and record is not None:
+            # After a command-line install the facts are the installed app's (its record), as on the sheet.
+            from .app_permissions import origin
+            words = {'flatpak': 'Flatpak', 'deb': 'Debian package', 'rpm': 'Fedora package', 'appimage': 'AppImage'}
+            kind, source = origin(record)
+            facts = [('Version', str(record.get('version') or report.version or 'Not declared')),
+                     ('Format', words.get(kind, kind.upper() or 'Not declared')),
+                     ('From', source or 'Not declared')]
+            if record.get('source_bytes'):
+                facts.insert(1, ('Size', human_size(int(record['source_bytes']))))
+            facts.append(('Signed by', str(record.get('publisher') or report.publisher or 'Not declared')))
+            self.card.set_facts(facts)
+            source_file = Path(str(record.get('source') or ''))
+            self.card.file_label.set_label(source_file.name if source_file.name else report.title)
+        else:
+            self.card.set_facts([
+                ('Version', report.version or 'Not declared'),
+                ('Package size', human_size(report.byte_size)),
+                ('Format', report.kind.upper()),
+                ('From', report.details.get('Repository', report.path.name if report.path else 'Not declared')),
+                ('Signed by', report.publisher or 'Not declared'),
+            ])
         self.card.keep.set_sensitive(report.kind != 'snap')
         # Keeping data is the default every time; deleting it takes an explicit uncheck.
         self.card.keep.set_active(True)
@@ -340,7 +355,7 @@ class InstallerWindow(AppWindow):
         self.update_foot()
 
     def update_foot(self):
-        if self.report is None: return
+        if self.report is None or self.review_key: return
         label = self.report.title if self.removing else self.report.path.name
         # Source file size is not installed footprint. Do not relabel it as one.
         suffix = (' · uninstalled' if self.done else ' · installed') if self.removing else ' · ' + human_size(self.report.byte_size)

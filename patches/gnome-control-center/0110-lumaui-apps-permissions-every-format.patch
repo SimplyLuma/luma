@@ -12,7 +12,7 @@ per app and field (apperm_level, _net, _bg, _auto, _files, _dev_<kind>);
 writes call SetFileLevel, SetNetwork, SetBackground, SetAutostart and
 SetDevice. "appPerm" adds or removes a folder (SetFolder), reads a detail,
 or removes the app (MoveStrayDocuments when asked, then luma-appctl remove
-or flatpak uninstall). Without the service CFAPPPERM is null and an app's
+or flatpak uninstall, a failure reported). Without the service CFAPPPERM is null and an app's
 page keeps its older rows.
 
 An app's page, whatever its format, top to bottom: the name with "Version
@@ -25,7 +25,7 @@ or used, the rest one "Other devices" row that opens in place; Network and
 background (Network's "Using it now" in green); On screen, drawn by the
 layer-permissions patch when it is in the build (a weak
 cc_luma_view_on_screen_render), else nothing; Used recently, refusals
-included; Remove, whose sheet names documents found in its data folder,
+included; Remove (not for built-in apps), whose sheet names documents found in its data folder,
 with "Move them to Documents" and "Keep its data" checked.
 
 Apps gains "Apps that can use all your files" with the count, and its page
@@ -39,21 +39,26 @@ Settings carries the Lucide file-search and cable glyphs in its resources
 ---
 diff --git a/shell/cc-luma-app-permissions.c b/shell/cc-luma-app-permissions.c
 new file mode 100644
-index 0000000..13df2d9
+index 0000000..4f58318
 --- /dev/null
 +++ b/shell/cc-luma-app-permissions.c
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,101 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +#include "cc-luma-app-permissions.h"
 +#include <string.h>
 +
++/* A key as a settings name: letters and digits kept, anything else as _XX
++ * (its hex), so two app keys never share a name and none holds a '.'. */
 +char *
 +cc_luma_app_perm_munge (const char *key)
 +{
-+  char *m = g_ascii_strdown (key ? key : "", -1);
-+  for (char *c = m; *c; c++)
-+    if (!g_ascii_isalnum (*c)) *c = '_';
-+  return m;
++  GString *m = g_string_new (NULL);
++  for (const char *c = key ? key : ""; *c; c++)
++    {
++      if (g_ascii_isalnum (*c)) g_string_append_c (m, *c);
++      else g_string_append_printf (m, "_%02x", (guchar) *c);
++    }
++  return g_string_free (m, FALSE);
 +}
 +
 +char *
@@ -141,7 +146,7 @@ index 0000000..13df2d9
 +}
 diff --git a/shell/cc-luma-app-permissions.h b/shell/cc-luma-app-permissions.h
 new file mode 100644
-index 0000000..6cc56e2
+index 0000000..16bf1a8
 --- /dev/null
 +++ b/shell/cc-luma-app-permissions.h
 @@ -0,0 +1,34 @@
@@ -168,7 +173,7 @@ index 0000000..6cc56e2
 +#define CC_LUMA_APP_PERM_DATA "CFAPPPERM"
 +#define CC_LUMA_APP_PERM_WRITE "appPerm"
 +
-+/* "org.projectluma.Installed.x" → "org_projectluma_installed_x". */
++/* "org.projectluma.Installed.x" → "org_2eprojectluma_2eInstalled_2ex": injective, no dots. */
 +char *cc_luma_app_perm_munge (const char *key);
 +char *cc_luma_app_perm_key_name (const char *field, const char *key);
 +/* CFAPPPERM, or NULL when no service reports it. */
@@ -201,10 +206,10 @@ index d158874..c5c3821 100644
    if (self->resource_dir && g_strcmp0 (id, "memos") == 0)
 diff --git a/shell/cc-luma-live-app-permissions.c b/shell/cc-luma-live-app-permissions.c
 new file mode 100644
-index 0000000..cef79cc
+index 0000000..0fd8bba
 --- /dev/null
 +++ b/shell/cc-luma-live-app-permissions.c
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,538 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Live app permissions (ADR-052 step 3): org.projectluma.AppPermissions1 on
 + * the session bus (luma-application-installer, D-Bus activated), published as
@@ -422,7 +427,10 @@ index 0000000..cef79cc
 +          publish (s);
 +        }
 +      else
-+        g_message ("Settings: app permissions for %s: %s", read->key, error->message);
++        {
++          g_message ("Settings: app permissions for %s: %s", read->key, error->message);
++          g_hash_table_remove (s->wanted, read->key);  /* the next draw asks again */
++        }
 +    }
 +  g_free (read->key);
 +  g_free (read);
@@ -493,6 +501,17 @@ index 0000000..cef79cc
 +}
 +
 +static void
++removed (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  if (g_subprocess_wait_check_finish (G_SUBPROCESS (source), result, &error)) return;
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  Perm *s = data;
++  cc_luma_fixture_report_write_error (s->model, error);
++  read_apps (s);
++}
++
++static void
 +uninstall (Removal *r)
 +{
 +  g_autoptr (GError) error = NULL;
@@ -515,7 +534,8 @@ index 0000000..cef79cc
 +    }
 +  g_ptr_array_add (argv, NULL);
 +  g_autoptr (GSubprocess) process = g_subprocess_newv ((const char * const *) argv->pdata, G_SUBPROCESS_FLAGS_NONE, &error);
-+  if (!process) cc_luma_fixture_report_write_error (r->s->model, error);
++  if (!process) { cc_luma_fixture_report_write_error (r->s->model, error); return; }
++  g_subprocess_wait_check_async (process, r->s->cancel, removed, r->s);
 +}
 +
 +static void
@@ -549,8 +569,12 @@ index 0000000..cef79cc
 +    }
 +  if (g_str_equal (op, "detail"))
 +    {
-+      g_hash_table_add (s->wanted, g_strdup (key));
-+      read_detail (s, key);
++      /* Asked for again on every draw until it arrives: read once, then on Changed and Used. */
++      if (!g_hash_table_contains (s->wanted, key))
++        {
++          g_hash_table_add (s->wanted, g_strdup (key));
++          read_detail (s, key);
++        }
 +      return TRUE;
 +    }
 +  if (g_str_equal (op, "folder"))
@@ -592,6 +616,7 @@ index 0000000..cef79cc
 +perm_write (gpointer state, const char *name, JsonNode *value, GError **error)
 +{
 +  Perm *s = state;
++  if (!g_str_equal (name, CC_LUMA_APP_PERM_WRITE) && !g_str_has_prefix (name, "apperm_")) return FALSE;
 +  if (!s->present)
 +    {
 +      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "App permissions are not available");
@@ -607,23 +632,20 @@ index 0000000..cef79cc
 +        }
 +      return change (s, o, error);
 +    }
-+  if (!g_str_has_prefix (name, "apperm_")) return FALSE;
-+  /* apperm_<field>_<munged>, where field is level, net, bg, auto, files or dev_<kind>. */
++  /* apperm_<field>_<munged>, field one of level, net, bg, auto, files or dev_<row>. */
 +  const char *rest = name + strlen ("apperm_");
 +  const char *key = NULL;
 +  g_autofree char *field = NULL;
-+  GHashTableIter iter;
-+  gpointer m, k;
-+  g_hash_table_iter_init (&iter, s->by_munged);
-+  while (!key && g_hash_table_iter_next (&iter, &m, &k))
++  const char *fields[] = { "level", "net", "bg", "auto", "files" };
++  for (guint i = 0; !field && i < G_N_ELEMENTS (fields); i++)
++    if (g_str_has_prefix (rest, fields[i]) && rest[strlen (fields[i])] == '_')
++      field = g_strdup (fields[i]);
++  for (guint r = 0; !field && r < G_N_ELEMENTS (device_rows); r++)
 +    {
-+      gsize ml = strlen (m), rl = strlen (rest);
-+      if (rl > ml + 1 && g_str_has_suffix (rest, m) && rest[rl - ml - 1] == '_')
-+        {
-+          key = k;
-+          field = g_strndup (rest, rl - ml - 1);
-+        }
++      g_autofree char *f = g_strconcat ("dev_", device_rows[r].row, NULL);
++      if (g_str_has_prefix (rest, f) && rest[strlen (f)] == '_') field = g_steal_pointer (&f);
 +    }
++  if (field) key = g_hash_table_lookup (s->by_munged, rest + strlen (field) + 1);
 +  if (!key)
 +    {
 +      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "No such app: %s", name);
@@ -650,10 +672,25 @@ index 0000000..cef79cc
 +    call (s, "SetAutostart", g_variant_new ("(sb)", key, flag));
 +  else if (g_str_has_prefix (field, "dev_"))
 +    {
++      /* One row may stand for several kinds (USB: usb, hid, lighting): only those the app has. */
++      JsonObject *detail = s->detail && json_object_has_member (s->detail, key) ? json_object_get_object_member (s->detail, key) : NULL;
++      JsonArray *devices = detail && json_object_has_member (detail, "devices") ? json_object_get_array_member (detail, "devices") : NULL;
 +      for (guint r = 0; r < G_N_ELEMENTS (device_rows); r++)
-+        if (g_str_equal (field + 4, device_rows[r].row))
++        {
++          if (!g_str_equal (field + 4, device_rows[r].row)) continue;
++          gboolean sent = FALSE;
 +          for (guint i = 0; device_rows[r].kinds[i]; i++)
-+            call (s, "SetDevice", g_variant_new ("(ssb)", key, device_rows[r].kinds[i], flag));
++            for (guint d = 0; devices && d < json_array_get_length (devices); d++)
++              if (!g_strcmp0 (json_object_get_string_member_with_default (json_array_get_object_element (devices, d), "kind", ""),
++                              device_rows[r].kinds[i]))
++                {
++                  call (s, "SetDevice", g_variant_new ("(ssb)", key, device_rows[r].kinds[i], flag));
++                  sent = TRUE;
++                  break;
++                }
++          if (!sent)
++            call (s, "SetDevice", g_variant_new ("(ssb)", key, device_rows[r].kinds[0], flag));
++        }
 +    }
 +  else
 +    return FALSE;
@@ -760,10 +797,10 @@ index 1855b8d..90a4e23 100644
    { "p-mic", "privacy" }, { "p-files", "privacy" }, { "p-diag", "privacy" }, { "p-dev", "privacy" },
 diff --git a/shell/cc-luma-view-app-permissions.c b/shell/cc-luma-view-app-permissions.c
 new file mode 100644
-index 0000000..2f518cf
+index 0000000..f234ce6
 --- /dev/null
 +++ b/shell/cc-luma-view-app-permissions.c
-@@ -0,0 +1,768 @@
+@@ -0,0 +1,770 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* App permissions for every format (ADR-052 step 3; design-center 8bd4ccf,
 + * mockups/app-perms/settings.html): one page per app, whatever its format,
@@ -1402,7 +1439,7 @@ index 0000000..2f518cf
 +  if (!entry) return FALSE;
 +  JsonObject *detail = cc_luma_app_perm_entry (perm, "detail", key);
 +  own_glyphs (v->root);
-+  if (!detail && cc_luma_fixture_is_live (v->model) && g_strcmp0 (v->drawn_page, v->page) != 0)
++  if (!detail && cc_luma_fixture_is_live (v->model))
 +    {
 +      /* Ask once when the page opens; the adapter publishes it and the page draws again. */
 +      g_autoptr (JsonObject) change = json_object_new ();
@@ -1461,7 +1498,9 @@ index 0000000..2f518cf
 +  if (cc_luma_view_on_screen_render)
 +    cc_luma_view_on_screen_render (v, app);
 +  recent_group (v, detail, now);
-+  remove_group (v, key, name);
++  /* Built-in apps come with Luma and update with it: nothing to remove here. */
++  if (g_strcmp0 (json_object_get_string_member_with_default (entry, "origin", ""), "Built in") != 0)
++    remove_group (v, key, name);
 +  return TRUE;
 +}
 +

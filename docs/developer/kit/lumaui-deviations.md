@@ -176,3 +176,9 @@ Depot (`depot-redesign`) against the Design Center mockup:
 - charlie-info-rows: v71's Information lists its people as plain rows; LumaUI's DetailsRow is one control each (name and address), for the keyboard and screen readers.
 - charlie-photo-clip: v71 rounds a lone photo with its grid's 18 px clip (the photo inside is square); GTK clips the grid the same at the same box, and the comparator gives that clip to the photo.
 - charlie-open-key-wrap: v71's phone bar wraps its items (.crphbar flex-wrap) and, with a file picked, the Open key's glyph lands over its word: that bar is 8 px taller and its keys sit 4 px higher. LumaUI keeps the key on one line, as every other bar key.
+
+## App permissions (ADR-052 step 3)
+
+Pixel mode at 2x (`spec.scale`) against design-center 8bd4ccf `mockups/app-perms`; VM captures at 2x. Text and glyph strokes (Lucide at LumaUI's 1.6) count as text: heat there is allowed and the verdict's mean leaves them out (`glyphs_as_text`, `mean_without_text`).
+- valet-keeps-its-header: spec section 1 keeps Valet's header and its main column's surface (the recessed card under the app's lit header wash); the reference draws its own header on a flat window fill, replaced in the comparison by Valet's measured surface. The sheet is compared over its blocks.
+- translucent-shell-material-folder-offer: the folder offer is the Shell's standard banner, whose material shows what is behind it; compared over its content (tile and badge, words, buttons). The Shell's banner metrics are canonical (layer-permissions review).

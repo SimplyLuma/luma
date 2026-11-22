@@ -1,7 +1,7 @@
 {
  "app": "app-perms-install",
  "title": "App permissions: the install sheet",
- "about": "The install sheet (Valet, luma-application-installer) against design-center 8bd4ccf mockups/app-perms/install.html. Pixel mode: the app PNGs are crops of the VM (2x) from the Valet fixture tests/fixtures/valet-app-perms.json (LUMA_VALET_STATE=kiln|polychrome|cli). The reference's inline actions are left out: Valet keeps Install and Cancel at the window's foot. Valet keeps its own header (spec section 1), so the verdict is over the permission blocks (accepted deviation valet-keeps-its-header). The reference's flat window fill is replaced with Valet's main-column surface as measured in the VM (dark rgb(28,27,31)), so the comparison measures the sheet, not the window. Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match.",
+ "about": "The install sheet (Valet, luma-application-installer) against design-center 8bd4ccf mockups/app-perms/install.html. Pixel mode: the app PNGs are crops of the VM (2x) from the Valet fixture tests/fixtures/valet-app-perms.json (LUMA_VALET_STATE=kiln|polychrome|cli). The reference's inline actions are left out: Valet keeps Install and Cancel at the window's foot. Valet keeps its own header (spec section 1), so the verdict is over the permission blocks (accepted deviation valet-keeps-its-header). The reference's flat window fill is replaced with Valet's main-column surface as measured in the VM (dark rgb(28,27,31), light rgb(220,222,225)), so the comparison measures the sheet, not the window. Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match.",
  "spec": {
   "root": "design-center",
   "url": "mockups/app-perms/install.html?app=kiln",
@@ -19,7 +19,7 @@
   "init_script": "if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'mode=light');",
   "before": [
    {
-    "eval": "(() => { if (document.documentElement.dataset.mode !== 'light') document.querySelector('#w-valet').style.background = 'rgb(28, 27, 31)'; })()",
+    "eval": "(() => { document.querySelector('#w-valet').style.background = document.documentElement.dataset.mode === 'light' ? 'rgb(220, 222, 225)' : 'rgb(28, 27, 31)'; })()",
     "wait": 100
    }
   ],
