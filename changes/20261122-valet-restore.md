@@ -1,7 +1,7 @@
 ---
 type: feature
 component: Apps
-packages: [luma-application-installer, luma-connect-sync]
+packages: [luma-application-installer]
 highlight: false
 ---
 Summary: Valet shows the apps coming from your other devices

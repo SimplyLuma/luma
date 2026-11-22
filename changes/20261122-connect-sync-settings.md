@@ -1,7 +1,7 @@
 ---
 type: feature
 component: Settings
-packages: [gnome-control-center, luma-developer-platform, luma-connect-sync]
+packages: [gnome-control-center, luma-developer-platform]
 highlight: true
 ---
 Summary: Sync in Settings
