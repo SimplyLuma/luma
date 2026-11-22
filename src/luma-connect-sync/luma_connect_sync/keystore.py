@@ -128,6 +128,10 @@ class CredsKeystore:
                     return result.stdout
                 # systemd-creds' own message; it never contains the secret.
                 reason = (result.stderr.decode(errors="replace").strip().splitlines() or [f"exit {result.returncode}"])[-1][:200]
+                if "TPM" in reason or "integrity" in reason:
+                    # Sealed to a security chip that was reset or replaced: no retry will open it.
+                    raise KeystoreError("This device's Sync keys can't be opened any more (its security chip was reset or "
+                                        "replaced). Remove it from another device, then join again.")
             time.sleep(1 + 2 * attempt)
         raise KeystoreError(f"This device's credential service refused Sync's keys ({reason}).")
 

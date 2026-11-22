@@ -343,8 +343,12 @@ done
             return setting == "'dark'" and document == canary
         ok, seconds = self.wait("state", arrived, 600, 5)
         self.emit("b: the setting and the document arrive after closing on a (quiet point 20 s + sync)", ok, f"{time.monotonic() - closed:.0f} s after closing")
-        signed = self.user("b", f"flatpak run --command=sh {app} -c {shlex.quote(self.secret_script('lookup'))}", input=self.state["password_canary"], check=False).strip()
-        self.emit("b: the sign-in opens on b (portal secret carried in the app's owner-scoped portal record)", signed == "True", signed)
+        # The sign-in can follow one cycle later (a's keyring may change after its folder was sent); probing runs the app.
+        def opens() -> bool:
+            return self.user("b", f"flatpak run --command=sh {app} -c {shlex.quote(self.secret_script('lookup'))}",
+                             input=self.state["password_canary"], check=False).strip() == "True"
+        ok, seconds = self.wait("sign-in", opens, 600, 60)
+        self.emit("b: the sign-in opens on b (portal secret carried in the app's owner-scoped portal record)", ok, f"{seconds:.0f} s")
 
     def s_running(self) -> None:
         self.user("b", f"setsid nohup flatpak run --command=sleep {DOC_APP} 75 > /dev/null 2>&1 &")
