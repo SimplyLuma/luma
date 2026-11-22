@@ -808,10 +808,10 @@ index 1855b8d..90a4e23 100644
    { "p-mic", "privacy" }, { "p-files", "privacy" }, { "p-diag", "privacy" }, { "p-dev", "privacy" },
 diff --git a/shell/cc-luma-view-app-permissions.c b/shell/cc-luma-view-app-permissions.c
 new file mode 100644
-index 0000000..bf1f7dc
+index 0000000..be49100
 --- /dev/null
 +++ b/shell/cc-luma-view-app-permissions.c
-@@ -0,0 +1,925 @@
+@@ -0,0 +1,978 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* App permissions for every format (ADR-052 step 3; design-center 8bd4ccf,
 + * mockups/app-perms/settings.html): one page per app, whatever its format,
@@ -1383,7 +1383,7 @@ index 0000000..bf1f7dc
 +
 +/* The reference's check sits beside the first line of its words (.ap-ck: flex, start). */
 +static GtkWidget *
-+remove_check (GtkWidget *sheet, const char *title, const char *line, const char *name, const char *key)
++remove_check (GtkWidget *sheet, GtkWidget *inner, const char *title, const char *line, const char *name, const char *key)
 +{
 +  GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
 +  gtk_widget_add_css_class (row, "ap-ck");
@@ -1412,7 +1412,7 @@ index 0000000..bf1f7dc
 +  g_signal_connect (click, "pressed", G_CALLBACK (check_words_pressed), check);
 +  gtk_widget_add_controller (words, GTK_EVENT_CONTROLLER (click));
 +  gtk_box_append (GTK_BOX (row), words);
-+  gtk_box_append (GTK_BOX (sheet), row);
++  gtk_box_append (GTK_BOX (inner), row);
 +  g_object_set_data (G_OBJECT (sheet), key, check);
 +  return check;
 +}
@@ -1423,6 +1423,47 @@ index 0000000..bf1f7dc
 +  return bytes >= 1000 * 1000 ? g_strdup_printf ("%.1f MB", bytes / 1e6)
 +       : bytes >= 1000 ? g_strdup_printf ("%" G_GINT64_FORMAT " KB", bytes / 1000)
 +       : g_strdup_printf ("%" G_GINT64_FORMAT " bytes", bytes);
++}
++
++/* A TV window's frame styles every LumaUI dialog as its generic TV sheet (luma-tv-frame.c, at
++ * USER+10: 760tv wide, 40tv padding, its own type and buttons). The Remove sheet is the desktop
++ * sheet at x1.5 (settings.html?page=remove&posture=tv), so it names its own TV metrics above that. */
++static const char REMOVE_TV_CSS[] =
++  "window.lumaui-tv box.lumaui-dialog.ap-rm.tv { min-width: 588px; padding: 36px 36px 30px; border-radius: 30px; border-spacing: 0;"
++  "  background-color: #1d2024; background-image: none; box-shadow: 0 36px 90px -30px rgba(0,0,0,.6), inset 0 0 0 1.5px rgba(255,255,255,.09); }\n"
++  "window.lumaui-tv box.lumaui-dialog.ap-rm.tv.light { background-color: #fbfbfc; }\n"
++  "window.lumaui-tv box.lumaui-dialog.ap-rm.tv label { font-family: Figtree, sans-serif; font-weight: 400; color: inherit; }\n"
++  "window.lumaui-tv box.lumaui-dialog.ap-rm.tv label.ap-rm-title { font-size: 25.5px; line-height: 33px; font-weight: 700; }\n"
++  "window.lumaui-tv .ap-rm.tv label.ap-rm-body { margin-top: 9px; font-size: 18.75px; line-height: 27px; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-docs { margin-top: 21px; padding: 6px 0; border-radius: 18px; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-doc { min-height: 54px; padding: 0 18px; border-spacing: 15px; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-doc label { font-size: 18.75px; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-doc image { -gtk-icon-size: 22.5px; }\n"
++  "window.lumaui-tv .ap-rm.tv label.ap-doc-size { font-size: 18px; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-ck { margin-top: 21px; border-spacing: 15px; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-ck check { min-width: 27px; min-height: 27px; border-radius: 10.5px; -gtk-icon-size: 16.5px; }\n"
++  "window.lumaui-tv box.lumaui-dialog.ap-rm.tv label.ap-ck-title { font-size: 19.5px; line-height: 27px; font-weight: 550; }\n"
++  "window.lumaui-tv .ap-rm.tv label.ap-ck-line { margin-top: 3px; font-size: 18px; line-height: 25px; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-rma { margin-top: 33px; border-spacing: 12px; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-rma button { min-height: 54px; padding: 0 18px; border-radius: 15px; background-image: none;"
++  "  background-color: transparent; box-shadow: none; color: #f2f3f5; }\n"
++  "window.lumaui-tv .ap-rm.tv.light .ap-rma button { color: #1f2328; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-rma button label { font-size: 19.5px; font-weight: 500; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-rma button.ap-danger { background-color: #34373a; color: oklch(0.7 0.17 25); }\n"
++  "window.lumaui-tv .ap-rm.tv.light .ap-rma button.ap-danger { background-color: #e7e7e8; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-rma button:focus-visible, window.lumaui-tv .ap-rm.tv .ap-rma button:focus {"
++  "  background-image: none; box-shadow: inset 0 0 0 3px #fff; }\n"
++  "window.lumaui-tv .ap-rm.tv .ap-rma button:focus-visible label, window.lumaui-tv .ap-rm.tv .ap-rma button label { color: inherit; }\n";
++
++static void
++remove_tv_style (GtkWidget *widget)
++{
++  static GtkCssProvider *provider;
++  if (provider) return;
++  provider = gtk_css_provider_new ();
++  gtk_css_provider_load_from_string (provider, REMOVE_TV_CSS);
++  gtk_style_context_add_provider_for_display (gtk_widget_get_display (widget), GTK_STYLE_PROVIDER (provider),
++                                              GTK_STYLE_PROVIDER_PRIORITY_USER + 20U);
 +}
 +
 +static void
@@ -1445,15 +1486,27 @@ index 0000000..bf1f7dc
 +  gtk_widget_add_css_class (sheet, "lumaui-dialog");
 +  gtk_widget_add_css_class (sheet, "ap-rm");
 +  if (phone) gtk_widget_add_css_class (sheet, "phone");
-+  if (tv) gtk_widget_add_css_class (sheet, "tv");
++  if (tv)
++    {
++      remove_tv_style (sheet);
++      gtk_widget_add_css_class (sheet, "tv");
++    }
 +  /* The sheet's surface and its documents' well are drawn per appearance (settings.html ?mode=light). */
 +  if (!adw_style_manager_get_dark (adw_style_manager_get_default ())) gtk_widget_add_css_class (sheet, "light");
++  /* The sheet's column is as wide as the design's (392, x1.5 on a TV): its words wrap to it
++   * rather than widening the sheet. */
++  GtkWidget *inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  GtkWidget *clamp = adw_clamp_new ();
++  adw_clamp_set_maximum_size (ADW_CLAMP (clamp), tv ? 588 : 392);
++  adw_clamp_set_tightening_threshold (ADW_CLAMP (clamp), tv ? 588 : 392);
++  adw_clamp_set_child (ADW_CLAMP (clamp), inner);
++  gtk_box_append (GTK_BOX (sheet), clamp);
 +  g_autofree char *title = g_strdup_printf ("Remove %s?", name);
 +  GtkWidget *heading = gtk_label_new (title);
 +  gtk_label_set_xalign (GTK_LABEL (heading), 0);
 +  gtk_label_set_wrap (GTK_LABEL (heading), TRUE);
 +  gtk_widget_add_css_class (heading, "ap-rm-title");
-+  gtk_box_append (GTK_BOX (sheet), heading);
++  gtk_box_append (GTK_BOX (inner), heading);
 +  /* ADR §2.4: documents it kept in its own data folder are named, with their sizes. */
 +  g_autofree char *said = count ? g_strdup_printf ("These documents are in %s’s own data:", name)
 +                                : g_strdup_printf ("%s leaves this computer. You can install it again.", name);
@@ -1462,7 +1515,7 @@ index 0000000..bf1f7dc
 +  gtk_label_set_wrap (GTK_LABEL (body), TRUE);
 +  gtk_label_set_max_width_chars (GTK_LABEL (body), 1);
 +  gtk_widget_add_css_class (body, "ap-rm-body");
-+  gtk_box_append (GTK_BOX (sheet), body);
++  gtk_box_append (GTK_BOX (inner), body);
 +  if (count)
 +    {
 +      GtkWidget *well = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
@@ -1496,11 +1549,11 @@ index 0000000..bf1f7dc
 +          gtk_widget_add_css_class (row, "more");
 +          gtk_box_append (GTK_BOX (well), row);
 +        }
-+      gtk_box_append (GTK_BOX (sheet), well);
-+      remove_check (sheet, "Move them to Documents", NULL, "ap-remove-move", "ap-move");
++      gtk_box_append (GTK_BOX (inner), well);
++      remove_check (sheet, inner, "Move them to Documents", NULL, "ap-remove-move", "ap-move");
 +    }
 +  g_autofree char *stays = g_strdup_printf ("Its settings and history stay, so %s picks up where it left off if you install it again.", name);
-+  remove_check (sheet, "Keep its data", stays, "ap-remove-keep", "ap-keep");
++  remove_check (sheet, inner, "Keep its data", stays, "ap-remove-keep", "ap-keep");
 +
 +  GtkWidget *actions = gtk_box_new (phone ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, 8);
 +  gtk_widget_add_css_class (actions, "ap-rma");
@@ -1513,7 +1566,7 @@ index 0000000..bf1f7dc
 +  /* A phone stacks them, the action on top (the reference's column-reverse). */
 +  gtk_box_append (GTK_BOX (actions), phone ? go : cancel);
 +  gtk_box_append (GTK_BOX (actions), phone ? cancel : go);
-+  gtk_box_append (GTK_BOX (sheet), actions);
++  gtk_box_append (GTK_BOX (inner), actions);
 +  g_signal_connect (cancel, "clicked", G_CALLBACK (remove_cancel), sheet);
 +  g_signal_connect (go, "clicked", G_CALLBACK (remove_go), sheet);
 +
@@ -1860,10 +1913,10 @@ index 0000000..c5f5083
 +  <path d="M13.3 16.3 15 18" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/shell/luma-settings-you.css b/shell/luma-settings-you.css
-index c6528d3..b89e5e1 100644
+index c6528d3..aaf035f 100644
 --- a/shell/luma-settings-you.css
 +++ b/shell/luma-settings-you.css
-@@ -1,5 +1,66 @@
+@@ -1,5 +1,53 @@
  /* Settings' you pages: page-only surfaces (heroes). Tokens only. */
  
 +/* App permissions (ADR-052 step 3; design-center 8bd4ccf mockups/app-perms ap.css):
@@ -1897,20 +1950,7 @@ index c6528d3..b89e5e1 100644
 +.ap-rm .ap-rma { margin-top: 22px; }
 +.ap-rm button.ap-danger { color: oklch(0.7 0.17 25); }
 +.ap-rm.phone .ap-rma button { min-height: 44px; }
-+/* A TV window draws its type at x1.5 already: the sheet's geometry follows (?posture=tv). */
-+box.lumaui-dialog.ap-rm.tv { min-width: 588px; padding: 36px 36px 30px; border-radius: 30px; }
-+.ap-rm.tv .ap-rm-title { line-height: 33px; }
-+.ap-rm.tv .ap-rm-body { margin-top: 9px; line-height: 27px; }
-+.ap-rm.tv .ap-ck-title { line-height: 27px; }
-+.ap-rm.tv .ap-docs { margin-top: 21px; padding: 6px 0; border-radius: 18px; }
-+.ap-rm.tv .ap-doc { min-height: 54px; padding: 0 18px; border-spacing: 15px; }
-+.ap-rm.tv .ap-doc image { -gtk-icon-size: 22.5px; }
-+.ap-rm.tv .ap-ck { margin-top: 21px; border-spacing: 15px; }
-+.ap-rm.tv .ap-ck check { min-width: 27px; min-height: 27px; border-radius: 10.5px; -gtk-icon-size: 16.5px; }
-+.ap-rm.tv .ap-ck-line { margin-top: 3px; line-height: 25px; }
-+.ap-rm.tv .ap-rma { margin-top: 33px; border-spacing: 12px; }
-+.ap-rm.tv .ap-rma button { min-height: 54px; padding: 0 18px; border-radius: 15px; }
-+.ap-rm.tv .ap-rma button:focus { box-shadow: inset 0 0 0 3px #fff; }
++/* On a TV the sheet's metrics are set over the TV frame's dialog style (cc-luma-view-app-permissions.c). */
 +.ap-orig { margin-top: 3px; }
 +.ap-orig image.ap-orig-glyph { -gtk-icon-size: 13px; color: @luma_muted; }
 +.ap-flds { padding: 2px 16px 14px 58px; }
