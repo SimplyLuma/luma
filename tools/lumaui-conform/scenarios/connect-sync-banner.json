@@ -1,7 +1,7 @@
 {
  "app": "connect-sync-banner",
- "title": "Connect Sync: the standard banners (design-center 92686ea, mockups/connect-sync/banner.html)",
- "about": "The Shell's standard notification banner showing Valet's restore notification and gnome-shell 0384's recovery-key banner, in pixel mode. Storage full and Removed from Sync use the same banner, drawn here from banner.html's own markup with their words (cs.js STATES). The banner surface and button fills are material (masked inside a 2 px rim), so the banner has no fill left to heat-check; labels, button size, position and radius, the icon art and text count in the mean.",
+ "title": "Connect Sync: the standard banners (design-center b118c1d, mockups/connect-sync/banner.html)",
+ "about": "The Shell's standard notification banner showing Valet's restore notification and gnome-shell 0384's recovery-key, storage-full and removed banners, in pixel mode. Scored as the app-perms offer: the banner surface, button fills and badge ring are material (masked; edges judged by geometry), the icon tile is art, and the mean leaves out text.",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/banner.html",
@@ -72,16 +72,28 @@
  ],
  "groups": [
   {
-   "name": "art",
-   "spec": "#stage .bn-i"
-  },
-  {
-   "name": "material",
+   "name": "fills",
    "spec": "#stage, #stage .bn-acts button"
   },
   {
    "name": "content",
-   "spec": "#stage .bn-src, #stage .bn-sum, #stage .bn-body, #stage .bn-acts button"
+   "spec": "#stage .bn-i, #stage .bn-src, #stage .bn-when, #stage .bn-sum, #stage .bn-body, #stage .bn-acts button"
+  },
+  {
+   "name": "art",
+   "spec": "#stage .bn-i"
+  },
+  {
+   "name": "surface",
+   "spec": "#stage"
+  },
+  {
+   "name": "controls",
+   "spec": "#stage .bn-acts button"
+  },
+  {
+   "name": "badge",
+   "spec": "#stage .bn-i i"
   }
  ],
  "pairs": [],
@@ -89,11 +101,24 @@
  "pixel": {
   "max_mean": 4.0,
   "max_over10": 1.0,
-  "material_groups": [
-   "material"
-  ],
-  "material_keep": [
-   "art"
+  "fills": "fills",
+  "max_fill_over10": 0.005,
+  "glyphs_as_text": true,
+  "mean_without_text": true,
+  "exclude_groups": [],
+  "material": [
+   {
+    "group": "surface",
+    "edge": 2
+   },
+   {
+    "group": "controls",
+    "edge": 2
+   },
+   {
+    "group": "badge",
+    "ring": 2
+   }
   ]
  }
 }
