@@ -1694,15 +1694,17 @@ index 0000000..c5f5083
 +  <path d="M13.3 16.3 15 18" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/shell/luma-settings-you.css b/shell/luma-settings-you.css
-index c6528d3..98d66fb 100644
+index c6528d3..02fd384 100644
 --- a/shell/luma-settings-you.css
 +++ b/shell/luma-settings-you.css
-@@ -1,5 +1,24 @@
+@@ -1,5 +1,26 @@
  /* Settings' you pages: page-only surfaces (heroes). Tokens only. */
  
 +/* App permissions (ADR-052 step 3; design-center 8bd4ccf mockups/app-perms ap.css):
 + * the origin line, the chosen folders as chips, usage in green while in use,
 + * Used recently's quieter rows and the all-files note. */
++/* settings.html .cfpage.ap .cfbt.danger: the Remove button reads red; the sheet says what is lost. */
++#ap-remove-button { color: oklch(0.7 0.17 25); }
 +.ap-orig { margin-top: 3px; }
 +.ap-orig image.ap-orig-glyph { -gtk-icon-size: 13px; color: @luma_muted; }
 +.ap-flds { padding: 2px 16px 14px 58px; }

@@ -28,9 +28,13 @@
  "states": [
   {
    "name": "app",
-   "about": "Kiln's page, every group",
+   "about": "Kiln's page, every group; On screen is 0109's (#526) and a slot until it lands, so the reference drops it",
    "window": "#stage",
    "spec": [
+    {
+     "eval": "(() => { [...document.querySelectorAll('#stage .cfgrp')].filter(g => /^On screen/.test(g.textContent.trim())).forEach(g => g.remove()); })()",
+     "wait": 100
+    },
     {
      "eval": "(() => { document.querySelectorAll('#stage svg.i').forEach(s => s.setAttribute('stroke-width', '1.6')); })()",
      "wait": 100
