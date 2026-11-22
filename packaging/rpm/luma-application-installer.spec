@@ -401,8 +401,8 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
-* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.106
-- (Release moves to 1.luma.106 with the pins in config/desktop when this is
+* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.107
+- (Release moves to 1.luma.107 with the pins in config/desktop when this is
   merged; until then the spec builds 1.luma.105.)
 - One permission store for every format (ADR-052 step 3): grants keyed by
   application ID in the desktop's permission store, the
