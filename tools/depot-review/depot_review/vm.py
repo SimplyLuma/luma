@@ -169,13 +169,13 @@ REVIEW_MASKS = ("luma-update-check.service", "luma-update-check.timer",
                 "fedora-atomic-desktop-appstream-cache-refresh.service",
                 "fedora-atomic-desktop-mandb-update.service", "snapd.seeded.service", "snapd.service",
                 "snapd.socket", "NetworkManager-wait-online.service",
-                *("luma-android-initialize.service", "luma-android.service", "waydroid-container.service"))
+                "luma-android-initialize.service", "waydroid-container.service")
 # Android never runs in the review VM: Flatpak checks don't need it, and once
 # luma-android-initialize has set it up (any boot without /var/lib/waydroid/
 # waydroid.cfg, prepare-base's own boots included) the session's prewarm starts
 # it in every run, taking a quarter of the VM's memory and a core of dex2oat.
 REVIEW_USER_MASKS = ("luma-android-prewarm.timer", "luma-android-prewarm.service", "luma-android-session.service")
-ANDROID_SYSTEM_UNITS = ("luma-android-initialize.service", "luma-android.service", "waydroid-container.service")
+ANDROID_SYSTEM_UNITS = ("luma-android-initialize.service", "waydroid-container.service")
 
 
 def android_off(runtime: bool = True) -> str:
