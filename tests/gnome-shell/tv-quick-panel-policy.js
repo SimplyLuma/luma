@@ -157,6 +157,8 @@ assert(M.toastParts({title: 'Saved', body: 'Your photo is in Pictures.'}).sub ==
 assert(M.toastParts({title: 'A', body: 'B', tvToast: {sub: 'C'}}).sub === 'C', "a notice's own TV words win");
 assert(/notification-request-banner/.test(home) && /new TvToast\(this\)/.test(home) && /toastParts\(notification\)/.test(home),
     'tv.js routes what would be a banner to the TV toast');
+assert(tokens.toast.gap >= 14 && !/margin[^;`]*px\(\s*-|14 - t\.gap/.test(home.slice(home.indexOf('class TvToast'), home.indexOf('class TvPresentation'))),
+    'the toast never sets a negative margin (St wraps it)');
 assert(!/addTopChrome\([^)]*affectsInputRegion/.test(home), "addTopChrome takes no affectsInputRegion (Params refuses it and TV posture would stop half way in)");
 
 // One action per OK press (Pi, 1 Nov: one press of a held OK switched Wi-Fi off, then 24 more

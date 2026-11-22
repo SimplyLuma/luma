@@ -55,6 +55,8 @@ function visibleAppWindows() {
 // one showing). Parts: lead (an app's tile), title, value (a short figure),
 // sub (a quiet line). It rises in over motion.toast_in_ms and leaves after
 // motion.toast_ms, or toast_long_ms when it has a sub line to read.
+const VALUE_GAP = 14;  // toast.js: the value's margin from the words
+
 export class TvToast {
     constructor(tv) {
         this._tv = tv;
@@ -78,7 +80,7 @@ export class TvToast {
         tv._u = tv._unit();
         const ink = TOKENS.materials.ink, ink3 = TOKENS.materials.ink_3;
         this.actor.style = `min-height: ${px(t.min_height)}; padding: ${px(t.padding_y)} ${px(t.padding_end)} ${px(t.padding_y)} ${px(gicon ? t.padding_start : t.padding_end)};
-            spacing: ${px(t.gap)}; border-radius: ${px(t.radius)}; background-color: ${tv._material('toast')};
+            spacing: ${px(VALUE_GAP)}; border-radius: ${px(t.radius)}; background-color: ${tv._material('toast')};
             box-shadow: 0 ${px(18)} ${px(44)} ${px(-10)} rgba(0,0,0,.55); border: ${px(1.5)} solid rgba(0,0,0,.45); color: ${ink};`;
         this._lead.visible = Boolean(gicon);
         if (gicon) {
@@ -86,13 +88,16 @@ export class TvToast {
             this._lead.icon_size = Math.round(t.lead * tv._u);
         }
         this._title.text = title;
+        // The lead's gap is the toast's (gap); the value sits 14 from the words (toast.js). St wraps a
+        // negative margin, so the box spaces by the smaller and the words take the rest.
+        this._text.style = `margin-left: ${px(gicon ? t.gap - VALUE_GAP : 0)};`;
         this._title.style = `${tv._font(t.title_size, t.title_weight)} color: ${ink};`;
         this._sub.visible = Boolean(sub);
         this._sub.text = sub ?? '';
         this._sub.style = `${tv._font(t.sub_size, t.sub_weight)} color: ${ink3}; margin-top: ${px(2)};`;
         this._value.visible = Boolean(value);
         this._value.text = value ?? '';
-        this._value.style = `${tv._font(t.value_size, t.value_weight)} color: ${ink}; margin-left: ${px(14 - t.gap)};`;
+        this._value.style = `${tv._font(t.value_size, t.value_weight)} color: ${ink};`;
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor) return;
         this.actor.show();
