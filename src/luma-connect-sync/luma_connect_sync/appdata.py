@@ -38,6 +38,7 @@ import secrets
 import shutil
 import stat
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -128,9 +129,13 @@ def unit_of(relative: str) -> str:
 # ---------------------------------------------------------------- owners (review H4)
 
 def _gpg_fingerprints(keyring: Path) -> list[str]:
+    if not keyring.is_file():
+        return []
     try:
-        out = subprocess.run(["gpg", "--batch", "--no-options", "--homedir", "/nonexistent", "--with-colons", "--show-keys", str(keyring)],
-                             capture_output=True, text=True, timeout=20, check=False).stdout
+        # A throwaway home: gpg refuses a missing one, and the person's own keyring is never touched.
+        with tempfile.TemporaryDirectory(prefix="luma-sync-gpg-") as home:
+            out = subprocess.run(["gpg", "--batch", "--no-options", "--no-autostart", "--homedir", home, "--with-colons",
+                                  "--show-keys", str(keyring)], capture_output=True, text=True, timeout=20, check=False).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     return sorted({line.split(":")[9] for line in out.splitlines() if line.startswith("fpr:") and len(line.split(":")) > 9})

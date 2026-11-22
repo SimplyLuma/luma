@@ -281,6 +281,15 @@ class H4Owner(Members):
         with self.assertRaises(appdata.SnapshotAborted):
             self.b.appdata.remote_manifest(impostor, head)
 
+    def test_fingerprints_from_a_real_keyring(self) -> None:
+        import glob
+        import shutil
+        keys = sorted(glob.glob("/etc/pki/rpm-gpg/RPM-GPG-KEY-*")) + sorted(glob.glob("/usr/share/keyrings/*.gpg"))
+        if not shutil.which("gpg") or not keys:
+            self.skipTest("needs gpg and a public key on this machine")
+        self.assertTrue(appdata._gpg_fingerprints(Path(keys[0])), "gpg must read the keyring without a home of its own")
+        self.assertEqual(appdata._gpg_fingerprints(Path("/nonexistent/keyring.gpg")), [])
+
     def test_owner_is_the_remote_and_its_keys(self) -> None:
         installed = {"org.example.Kiln": {"remote": "flathub", "installation": "user"}}
         saved = apps.remotes, appdata._gpg_fingerprints
