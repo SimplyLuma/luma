@@ -1066,6 +1066,11 @@ class InstallerApplication(Adw.Application):
             self._fixture_state_dir = tempfile.TemporaryDirectory(prefix='valet-fixture-state-')
             os.environ['XDG_STATE_HOME'] = self._fixture_state_dir.name
         Adw.Application.do_startup(self)
+        # The restore banner's Show (valet_restore.SHOW_ACTION): the shell activates it on the running
+        # Valet, or starts Valet as a D-Bus service for it (io.luma.Valet.service).
+        show = Gio.SimpleAction.new('show-restore', None)
+        show.connect('activate', lambda *_a: self.open_restore())
+        self.add_action(show)
         if not any(os.environ.get(k) for k in ('LUMA_VALET_FIXTURE', 'LUMA_VALET_RESTORE_FIXTURE', 'LUMA_VALET_PREVIEW')):
             cleanup_abandoned_user_transactions()
 
@@ -1109,6 +1114,11 @@ def main(argv=None):
     if len(values) == 2 and values[0] == '--inspect-json': return inspect_json(Path(values[1]))
     if len(values) == 2 and values[0] == '--remove': return InstallerApplication().run([sys.argv[0], *values])
     if values[:1] == ['--restore'] and len(values) <= 2: return InstallerApplication().run([sys.argv[0], *values])
+    if values == ['--gapplication-service']:
+        # D-Bus activation for a notification's action: no window until an action asks for one.
+        app = InstallerApplication()
+        app.set_inactivity_timeout(10000)
+        return app.run([sys.argv[0], *values])
     if values in ([], ['--choose']): return InstallerApplication().run([sys.argv[0]])
     if len(values) != 1 or values[0].startswith('-'):
         print('usage: luma-install [FILE | FOLDER] | --remove APP_ID | --restore [APP_ID]', file=sys.stderr); return 2

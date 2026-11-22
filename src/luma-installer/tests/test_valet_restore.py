@@ -47,8 +47,23 @@ class RestoreModelTests(unittest.TestCase):
 
     def test_notification_words(self):
         done = [dict(r, state="ready") for r in FIXTURE["rows"][:5]] + [FIXTURE["rows"][5]]
+        # The unavailable app stays in the list and isn't counted (design-center daccee5 banner.html?kind=restored).
         self.assertEqual(RestoreModel(done, FIXTURE["devices"]).done_notification(),
-                         ("Your apps are here", "5 apps from Dell XPS 14 are ready to use."))
+                         ("Your apps are ready", "5 apps from Dell XPS 14 are on this ThinkPad."))
+        one = [dict(FIXTURE["rows"][1])]
+        self.assertEqual(RestoreModel(one, []).done_notification(),
+                         ("Your apps are ready", "1 app from your other devices is on this device."))
+
+    def test_notification_has_show(self):
+        done = [dict(r, state="ready") for r in FIXTURE["rows"]]
+        made = mock.Mock()
+        with mock.patch.object(valet_restore.Gio.Notification, "new", return_value=made) as new:
+            note = valet_restore.done_notification(RestoreModel(done, FIXTURE["devices"]))
+        self.assertIs(note, made)
+        new.assert_called_once_with("Your apps are ready")
+        made.set_body.assert_called_once_with("6 apps from Dell XPS 14 are on this ThinkPad.")
+        made.add_button.assert_called_once_with("Show", "app.show-restore")
+        made.set_default_action.assert_called_once_with("app.show-restore")
 
 
 class _Page:
@@ -112,6 +127,27 @@ class RestoreRoutingTests(unittest.TestCase):
             command.get_arguments.return_value = ["luma-install", "--restore"]
             installer.InstallerApplication.do_command_line(app, command)
         self.assertEqual(opened, ["org.example.Kiln", None])
+
+    def test_show_action_opens_the_list(self):
+        from luma_installer import installer
+        app = installer.InstallerApplication()
+        opened = []
+        with mock.patch.object(installer.Adw.Application, "do_startup"), \
+                mock.patch.object(installer, "cleanup_abandoned_user_transactions"), \
+                mock.patch.object(installer.InstallerApplication, "open_restore", lambda self, app_id=None: opened.append(app_id)):
+            installer.InstallerApplication.do_startup(app)
+            app.lookup_action("show-restore").activate(None)
+        self.assertEqual(opened, [None])
+
+    def test_started_as_a_service_for_the_action(self):
+        from luma_installer import installer
+        with mock.patch.object(installer.InstallerApplication, "run", autospec=True, return_value=0) as run:
+            self.assertEqual(installer.main(["--gapplication-service"]), 0)
+        app, argv = run.call_args.args
+        self.assertEqual(argv[1:], ["--gapplication-service"])
+        self.assertEqual(app.get_inactivity_timeout(), 10000)
+        service = Path(__file__).resolve().parents[1] / "data/io.luma.Valet.service"
+        self.assertIn("Exec=/usr/bin/luma-install --gapplication-service", service.read_text())
 
 
 if __name__ == "__main__":
