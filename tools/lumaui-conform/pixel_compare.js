@@ -9,6 +9,21 @@
 // A state passes when its mean ΔE (CIE76, over the whole window) is at most max_mean (3) and
 // at most max_over10 (2%) of its pixels differ by more than ΔE 10; scenario.pixel overrides both.
 // Region scores: the scenario's groups (spec selectors) and a 4×3 grid of the window.
+// Accepted deviations with "mode": "pixel" (accepted-deviations.json, or --deviations) apply
+// to the states their "states" pattern names in the "apps" listed: "scope" (a scenario group,
+// grown by "pad" px) limits the verdict to those pixels; "max_mean" with "waive_over10" judges
+// the state by its mean ΔE alone; "variants" limits a deviation to those variants
+// (dark-phone, ...). Each applied deviation is named in the report.
+// Fills: scenario.pixel.fills names a group whose boxes are fills (surfaces, wells, chips,
+// icons, buttons); "fill heat" is the share of their pixels over ΔE 10, leaving out text
+// (each spec text box grown by 2 px) and a 2 px rim at each fill box's edge. With
+// scenario.pixel.max_fill_over10 set, a state passes only with fill heat at or under it.
+// Under a scope deviation, only fill pixels inside the scope count.
+// scenario.pixel.glyphs_as_text: icon glyphs (Lucide strokes) count as text: left out of fill heat.
+// scenario.pixel.mean_without_text: the verdict's mean leaves out text (and glyphs, with the above);
+// the report gives both means.
+// A spec captured at a device scale (scenario spec.scale) has its boxes, the 2 px text growth and
+// rims and a scope's pad scaled to the PNG.
 const fs = require('fs'), path = require('path');
 const { chromium } = require('./lib/playwright');
 
@@ -17,6 +32,9 @@ const scenario = JSON.parse(fs.readFileSync(opt('scenario'), 'utf8')), dir = opt
 const meta = JSON.parse(fs.readFileSync(path.join(dir, 'spec-meta.json'), 'utf8'));
 const variant = `${meta.theme}${meta.phone ? '-phone' : ''}`;
 const limits = Object.assign({ max_mean: 3, max_over10: 0.02 }, scenario.pixel || {});
+const devFile = opt('deviations') || path.join(__dirname, 'accepted-deviations.json');
+const deviations = (fs.existsSync(devFile) ? JSON.parse(fs.readFileSync(devFile, 'utf8')).deviations || [] : [])
+  .filter(d => d.mode === 'pixel' && (!d.apps || d.apps.includes(scenario.app)) && (!d.variants || d.variants.includes(variant)));
 const appPng = st => [path.join(pngs, variant, `${st}.png`), path.join(pngs, `${st}.png`)].find(f => fs.existsSync(f));
 const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64');
 
@@ -27,7 +45,24 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
     const sp = path.join(dir, `spec-${st}.png`), ap = appPng(st);
     if (!ap) { rows.push({ state: st, missing: true }); continue; }
     const spec = JSON.parse(fs.readFileSync(path.join(dir, `spec-${st}.json`), 'utf8'));
-    const r = await page.evaluate(async ({ a, b, groups }) => {
+    const k = +(scenario.spec.scale || 1);
+    if (k !== 1) {
+      const sc = b => ({ ...b, x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k });
+      spec.groups = (spec.groups || []).map(g => ({ ...g, boxes: g.boxes.map(sc) }));
+      spec.texts = (spec.texts || []).map(t => (t.box ? { ...t, box: sc(t.box) } : t));
+      spec.icons = (spec.icons || []).map(t => (t.box ? { ...t, box: sc(t.box) } : t));
+    }
+    if (scenario.pixel?.glyphs_as_text) spec.texts = [...(spec.texts || []), ...(spec.icons || []).filter(i => i.box)];
+    const applied = deviations.filter(d => new RegExp(d.states || '.').test(st));
+    const scopeDev = applied.find(d => d.scope);
+    if (scopeDev) {
+      const grp = (spec.groups || []).find(g => g.name === scopeDev.scope), pad = scopeDev.pad || 0;
+      spec.groups = [...(spec.groups || []), { name: '@scope', boxes: (grp ? grp.boxes : []).map(b => ({ x: b.x - pad * k, y: b.y - pad * k, w: b.w + 2 * pad * k, h: b.h + 2 * pad * k })) }];
+    }
+    const fillGroup = scenario.pixel?.fills ? (spec.groups || []).find(g => g.name === scenario.pixel.fills) : null;
+    const textBoxes = (spec.texts || []).map(t => t.box).filter(Boolean);
+    const scopeBoxes = scopeDev ? (spec.groups.find(g => g.name === '@scope') || { boxes: [] }).boxes : null;
+    const r = await page.evaluate(async ({ a, b, groups, fills, texts, scope, m }) => {
       const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
       const [ia, ib] = await Promise.all([load(a), load(b)]); const W = ia.width, H = ia.height;
       const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -50,13 +85,37 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
         return { name, mean: c ? s / c : 0, over10: c ? o / c : 0, px: c }; };
       const regions = groups.filter(gr => gr.boxes.length).map(gr => score(gr.name, gr.boxes));
       for (let gy = 0; gy < 3; gy++) for (let gx = 0; gx < 4; gx++) regions.push(score(`grid ${'top middle bottom'.split(' ')[gy]} ${gx + 1}/4`, [{ x: gx * W / 4, y: gy * H / 3, w: W / 4, h: H / 3 }]));
+      let fillPx = 0, fillHot = 0;
+      if (fills) {
+        const inText = (x, y) => texts.some(t => x >= t.x - m && x < t.x + t.w + m && y >= t.y - m && y < t.y + t.h + m);
+        const seen = new Uint8Array(W * H);
+        for (const bx of fills) for (let y = Math.max(0, Math.ceil(bx.y + m)); y < Math.min(H, bx.y + bx.h - m); y++) for (let x = Math.max(0, Math.ceil(bx.x + m)); x < Math.min(W, bx.x + bx.w - m); x++) {
+          const k = y * W + x; if (seen[k] || inText(x, y)) continue;
+          if (scope && !scope.some(c => x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h)) continue; seen[k] = 1; fillPx++; if (dE[k] > 10) fillHot++; }
+      }
       return { W, H, appW: ib.width, appH: ib.height, mean: sum / (W * H), over10: over10 / (W * H), regions,
+        fill_over10: fills ? (fillPx ? fillHot / fillPx : 0) : null, fill_px: fillPx,
+        ...(() => { // the mean without text (and glyphs), over the scope when there is one
+          const inT = (x, y) => texts.some(t => x >= t.x - m && x < t.x + t.w + m && y >= t.y - m && y < t.y + t.h + m);
+          let s2 = 0, c2 = 0;
+          for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+            if (scope && !scope.some(c => x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h)) continue;
+            if (inT(x, y)) continue; s2 += dE[y * W + x]; c2++; }
+          return { mean_without_text: c2 ? s2 / c2 : 0 }; })(),
         heat: ch.toDataURL('image/png'), side: side.toDataURL('image/png') };
-    }, { a: data(sp), b: data(ap), groups: spec.groups || [] });
+    }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, m: 2 * k });
     fs.writeFileSync(path.join(dir, `heat-${st}.png`), Buffer.from(r.heat.split(',')[1], 'base64'));
     fs.writeFileSync(path.join(dir, `pixel-${st}.png`), Buffer.from(r.side.split(',')[1], 'base64'));
     delete r.heat; delete r.side;
-    r.state = st; r.app = path.relative(pngs, ap); r.pass = r.mean <= limits.max_mean && r.over10 <= limits.max_over10;
+    r.state = st; r.app = path.relative(pngs, ap);
+    const scoped = scopeDev && r.regions.find(g => g.name === '@scope');
+    if (scoped) { r.window_mean = r.mean; r.window_over10 = r.over10; r.mean = scoped.mean; r.over10 = scoped.over10; }
+    const meanLimit = Math.min(limits.max_mean, ...applied.filter(d => d.max_mean != null).map(d => d.max_mean));
+    const waive = applied.some(d => d.waive_over10);
+    r.deviations = applied.map(d => d.id);
+    const fillOk = limits.max_fill_over10 == null || r.fill_over10 == null || r.fill_over10 <= limits.max_fill_over10;
+    const judged = scenario.pixel?.mean_without_text ? r.mean_without_text : r.mean;
+    r.pass = (!scopeDev || (scoped && scoped.px > 0)) && judged <= meanLimit && (waive || r.over10 <= limits.max_over10) && fillOk;
     rows.push(r);
   }
   await browser.close();
@@ -66,13 +125,13 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
     `Spec PNG against the app PNGs in \`${pngs}\`. A state passes at mean ΔE ≤ ${limits.max_mean} and ≤ ${pct(limits.max_over10)} of pixels over ΔE 10.`, '',
     '| state | app PNG | mean ΔE | pixels over ΔE 10 | verdict |', '|---|---|---|---|---|');
   for (const r of rows) out.push(r.missing ? `| ${r.state} | missing (${r.state}.png) | | | FAIL |`
-    : `| ${r.state} | ${r.app}${r.appW !== r.W || r.appH !== r.H ? ` (${r.appW}×${r.appH} scaled to ${r.W}×${r.H})` : ''} | ${f1(r.mean)} | ${pct(r.over10)} | ${r.pass ? 'PASS' : 'FAIL'} |`);
+    : `| ${r.state} | ${r.app}${r.appW !== r.W || r.appH !== r.H ? ` (${r.appW}×${r.appH} scaled to ${r.W}×${r.H})` : ''} | ${f1(r.mean)}${r.mean_without_text != null ? ` (${f1(r.mean_without_text)} without text)` : ''} | ${pct(r.over10)}${r.fill_over10 != null ? ` (fills ${pct(r.fill_over10)})` : ''} | ${r.pass ? 'PASS' : 'FAIL'}${r.deviations.length ? ` (accepted: ${r.deviations.join(', ')})` : ''} |`);
   for (const r of rows.filter(x => !x.missing)) {
     out.push('', `## ${r.state}`, '', `![side by side](pixel-${r.state}.png)`, '', '| region | mean ΔE | over ΔE 10 |', '|---|---|---|');
     for (const g of [...r.regions].sort((a, b) => b.mean - a.mean)) out.push(`| ${g.name} | ${f1(g.mean)} | ${pct(g.over10)} |`);
   }
   fs.writeFileSync(path.join(dir, 'REPORT.md'), out.join('\n') + '\n');
   fs.writeFileSync(path.join(dir, 'pixel.json'), JSON.stringify({ variant, limits, pass, states: rows }, null, 1));
-  console.log(`${pass ? 'PASS' : 'FAIL'} (pixel): ${rows.map(r => r.missing ? `${r.state} missing` : `${r.state} ΔE ${f1(r.mean)}, ${pct(r.over10)} over 10`).join('; ')}. Report: ${path.join(dir, 'REPORT.md')}`);
+  console.log(`${pass ? 'PASS' : 'FAIL'} (pixel): ${rows.map(r => r.missing ? `${r.state} missing` : `${r.state} ΔE ${f1(r.mean)} (${f1(r.mean_without_text)} without text), ${pct(r.over10)} over 10${r.fill_over10 != null ? `, fills ${pct(r.fill_over10)}` : ''}`).join('; ')}. Report: ${path.join(dir, 'REPORT.md')}`);
   process.exit(pass ? 0 : 1);
 })().catch(e => { console.error(e.message || e); process.exit(3); });

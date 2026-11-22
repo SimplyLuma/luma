@@ -637,6 +637,16 @@
       "prop": "^radius$",
       "spec_value": "^0$",
       "gtk_value": "^18$"
+    },
+    {
+      "id": "valet-keeps-its-header",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Spec section 1: the install sheet's header (icon, name, kind, publisher) stays as Valet has it, and so does the main column's surface (its recessed card under the app's lit header wash, as the targets show); the reference page draws its own header on a flat window fill. The sheet is compared over its permission blocks: the headings, the three cards, the chips, the device request, the Never line and the review strip (on a phone and a TV: the facts, headings and lists).",
+      "mode": "pixel",
+      "apps": ["app-perms-install", "app-perms-install-tv"],
+      "states": ".*",
+      "scope": "body",
+      "pad": 2
     }
   ]
 }

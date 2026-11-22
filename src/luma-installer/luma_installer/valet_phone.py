@@ -87,7 +87,7 @@ _STYLE = """
 .valet-phone-access-heading { margin: 22px 4px 0; font-size: 13px; font-weight: 650; color: @luma_ink_secondary; }
 button.valet-phone-row.choice { min-height: 42px; }
 .valet-radio { min-width: 18px; min-height: 18px; border-radius: 999px; box-shadow: inset 0 0 0 1.5px @luma_faint; }
-.valet-radio.on { background: @luma_accent; box-shadow: none; }
+.valet-radio.on { background: @luma_check_on; box-shadow: none; }
 .valet-radio.on > box { margin: 5.5px; min-width: 7px; min-height: 7px; border-radius: 999px; background: #fff; }
 .valet-phone-never { margin: 16px 4px 0; border-spacing: 8px; }
 .valet-phone-never > image { -gtk-icon-size: 14px; color: @luma_good; margin-top: 1px; }
@@ -218,9 +218,8 @@ class ValetPhone(Gtk.Box):
             return
         self._draw_head()
         if t.access is not None and not t.removing:
+            # app-perms sheetPhone: header, facts, Files, Uses, Never; the decision in the bar.
             self._draw_access()
-            if t.advanced.get_visible() and not self.tv:
-                self._draw_advanced_row()
             return
         if t.removing and t.keep_choices.get_visible():
             self._draw_keep_choice()

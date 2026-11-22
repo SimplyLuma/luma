@@ -31,6 +31,9 @@ with "Move them to Documents" and "Keep its data" checked.
 Apps gains "Apps that can use all your files" with the count, and its page
 lists each app with origin and why and a switch; off is File picker only.
 
+A fixture app may name its artwork beside the fixture (CFAPPINFO
+spec_artwork), as 0109 does; the same hunk.
+
 Settings carries the Lucide file-search and cable glyphs in its resources
 (/org/gnome/Settings/icons) until the platform's icon set has them.
 ---
@@ -176,6 +179,26 @@ index 0000000..6cc56e2
 +const char *cc_luma_app_perm_settings_app (JsonObject *data, const char *key);
 +JsonObject *cc_luma_app_perm_entry (JsonObject *perm, const char *member, const char *key);
 +G_END_DECLS
+diff --git a/shell/cc-luma-fixture.c b/shell/cc-luma-fixture.c
+index d158874..c5c3821 100644
+--- a/shell/cc-luma-fixture.c
++++ b/shell/cc-luma-fixture.c
+@@ -570,6 +570,15 @@ char *cc_luma_fixture_asset_path (CcLumaFixture *self, const char *id, GError **
+         }
+   if (self->resource_dir && (g_strcmp0 (id, "luma-favicon") == 0 || g_strcmp0 (id, "priya") == 0))
+     return g_build_filename (self->resource_dir, g_strcmp0 (id, "priya") == 0 ? "priya.png" : "luma-favicon.svg", NULL);
++  /* Any other fixture app names its artwork file beside the fixture (CFAPPINFO spec_artwork). */
++  JsonObject *info = self->resource_dir && id && member_type (cc_luma_fixture_get_data (self), "CFAPPINFO", JSON_NODE_OBJECT)
++                     ? json_object_get_object_member (cc_luma_fixture_get_data (self), "CFAPPINFO") : NULL;
++  if (info && member_type (info, id, JSON_NODE_OBJECT))
++    {
++      const char *artwork = json_object_get_string_member_with_default (json_object_get_object_member (info, id), "spec_artwork", NULL);
++      if (artwork && !g_strrstr (artwork, "/") && g_str_has_prefix (artwork, "luma-v4-"))
++        return g_build_filename (self->resource_dir, artwork, NULL);
++    }
+   if (self->resource_dir && g_strcmp0 (id, "tasks") == 0)
+     return g_build_filename (self->resource_dir, "org.projectluma.Tasks.svg", NULL);
+   if (self->resource_dir && g_strcmp0 (id, "memos") == 0)
 diff --git a/shell/cc-luma-live-app-permissions.c b/shell/cc-luma-live-app-permissions.c
 new file mode 100644
 index 0000000..cef79cc

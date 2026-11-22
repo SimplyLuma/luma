@@ -58,28 +58,29 @@ _STYLE = """
 .valet-access-section { margin-top: 32px; }
 .valet-access-section.first { margin-top: 0; }
 .valet-access-heading { margin-bottom: 9px; border-spacing: 8px; }
-.valet-access-heading > label.title { font-size: 12px; font-weight: 600; color: @luma_ink_secondary; }
-.valet-access-heading > label.note { font-size: 12px; font-weight: 500; color: @luma_muted; opacity: .8; }
+.valet-access-heading > label.title { font-size: 12px; line-height: 17px; font-weight: 600; color: @luma_ink_secondary; }
+.valet-access-heading > label.note { font-size: 12px; line-height: 17px; font-weight: 500; color: @luma_muted; opacity: .8; }
 /* .ap-opt: a 13 px card per level; the chosen one raised like a chip, with a tick */
 .valet-levels { border-spacing: 8px; }
-button.valet-level { min-height: 86px; padding: 0; border-radius: 13px; border: none; background: none;
+button.valet-level.valet-level { min-height: 86px; min-width: 0; padding: 0; margin: 0; border-radius: 13px; border: none; background: none;
   box-shadow: inset 0 0 0 1px @luma_border; color: @luma_ink_secondary; outline-offset: -1px; }
 button.valet-level:hover { background: alpha(@luma_ink, .03); }
 button.valet-level:checked { background: @luma_chip; color: @luma_ink;
   box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow; }
-.valet-level-body { padding: 12px 13px; border-spacing: 3px; }
-.valet-level-body > image { color: @luma_muted; margin-bottom: 5px; -gtk-icon-size: 17px; }
+.valet-level-body { padding: 12px 13px; border-spacing: 0; }
+.valet-level-body > image { color: @luma_muted; margin: 0 0 5px 0; padding: 0; min-width: 17px; min-height: 17px; -gtk-icon-size: 17px; }
 button.valet-level:checked .valet-level-body > image { color: @luma_ink; }
-.valet-level-title { font-size: 13px; font-weight: 600; color: @luma_ink; }
-.valet-level-detail { font-size: 11.5px; color: @luma_muted; }
-.valet-level-tick { margin: 11px; min-width: 18px; min-height: 18px; border-radius: 999px;
-  background: @luma_accent; color: #fff; }
+/* The reference's type: 13 px on a 1.4 line, 11.5 px on 1.35 (GTK takes whole pixels). */
+.valet-level-title { margin-top: 3px; font-size: 13px; line-height: 18px; font-weight: 600; color: @luma_ink; }
+.valet-level-detail { margin-top: 3px; font-size: 11.5px; line-height: 16px; color: @luma_muted; }
+.valet-level-tick { margin: 11px; min-width: 18px; min-height: 18px; border-radius: 7px; /* the reference's 50% squircle */
+  background: @luma_check_on; color: #fff; }
 .valet-level-tick > image { -gtk-icon-size: 11px; color: #fff; }
-.valet-level-suggested { margin-top: 4px; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 650;
-  color: @luma_ink_secondary; background: @luma_fill; }
+.valet-level-suggested { margin-top: 7px; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 650;
+  line-height: 15px; color: @luma_ink_secondary; background: @luma_fill; }
 /* .vtcan: Valet's toggle chips (Uses), and the folder chooser under the cards */
 .valet-folder-choice { margin-top: 8px; }
-button.valet-use { min-height: 32px; padding: 0 12px 0 10px; border-radius: 10px; border: none; background: none;
+button.valet-use.valet-use { min-height: 32px; min-width: 0; padding: 0 12px 0 10px; margin: 0; border-radius: 10px; border: none; background: none;
   box-shadow: inset 0 0 0 1px @luma_border; color: @luma_muted; }
 button.valet-use > box { border-spacing: 7px; }
 button.valet-use label { font-size: 12.5px; font-weight: 500; text-decoration-line: line-through;
@@ -94,16 +95,16 @@ button.valet-use:checked image { color: @luma_ink_secondary; }
 .valet-device-request { margin-top: 8px; padding: 11px 14px 11px 12px; border-radius: 13px; border-spacing: 12px;
   background: @luma_well; box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 1px 0 @luma_well_lip; }
 .valet-device-request > image { -gtk-icon-size: 18px; color: @luma_ink_secondary; }
-.valet-device-title { font-size: 13px; font-weight: 600; color: @luma_ink; }
-.valet-device-detail { font-size: 11.5px; color: @luma_muted; margin-top: 2px; }
+.valet-device-title { font-size: 13px; line-height: 18px; font-weight: 600; color: @luma_ink; }
+.valet-device-detail { font-size: 11.5px; line-height: 16px; color: @luma_muted; margin-top: 2px; }
 /* .ap-never: a line, not a choice */
 .valet-never { margin-top: 30px; border-spacing: 8px; }
 .valet-never > image { -gtk-icon-size: 14px; color: @luma_good; margin-top: 1px; }
-.valet-never > label { font-size: 12px; line-height: 1.45; color: @luma_muted; }
+.valet-never > label { font-size: 12px; line-height: 17px; color: @luma_muted; }
 /* .ap-cli: the command line's review strip */
 .valet-review { padding: 5px 10px; border-radius: 8px; border-spacing: 7px; background: @luma_fill; }
 .valet-review > image { -gtk-icon-size: 14px; color: @luma_ink_secondary; }
-.valet-review > label { font-size: 12px; color: @luma_ink_secondary; }
+.valet-review > label { font-size: 12px; line-height: 17px; color: @luma_ink_secondary; }
 """
 _style_loaded: set[int] = set()
 
@@ -228,6 +229,20 @@ class Access:
             self._changed()
 
 
+class _Strut(Gtk.Widget):
+    """Nothing to see: asks for `width` as its natural width and nothing as its minimum."""
+
+    def __init__(self, width: int) -> None:
+        super().__init__()
+        self._width = width
+        self.set_can_target(False)
+
+    def do_measure(self, orientation, _for_size):
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return 0, self._width, -1, -1
+        return 0, 0, -1, -1
+
+
 def _label(text: str, css: str, *, wrap: bool = False, role: str | None = None) -> Gtk.Label:
     label = Gtk.Label(label=text, xalign=0, wrap=wrap)
     if wrap:
@@ -239,8 +254,10 @@ def _label(text: str, css: str, *, wrap: bool = False, role: str | None = None) 
 class AccessSheet(Gtk.Box):
     """The three blocks in Valet's main column, drawn from an `Access`."""
 
-    # ap.css: the blocks are at most 600 wide, and the reference sheet is as wide as its Never line (569).
-    MAX_WIDTH = 569
+    # ap.css: the Never line is at most 600 wide; the sheet's blocks are as wide as the reference's
+    # column (its Never line at 12 px, 569), so the three cards keep the reference's proportions.
+    MAX_WIDTH = 600
+    BLOCK_WIDTH = 569
 
     def __init__(self) -> None:
         install_access_style()
@@ -270,11 +287,17 @@ class AccessSheet(Gtk.Box):
         self.device_switch = None
 
     def _heading(self, section: Gtk.Box, title: str, note: str) -> None:
-        heading = Gtk.Box(spacing=8)
+        heading = Gtk.Box(spacing=0)
         heading.add_css_class("valet-access-heading")
         heading.append(_label(title, "title"))
         heading.append(_label(note, "note"))
         section.append(heading)
+
+    def _block(self, child: Gtk.Widget) -> Gtk.Widget:
+        """A block as wide as the reference's column where there is room, narrower where there is not."""
+        child.set_halign(Gtk.Align.START)
+        child.prepend(_Strut(self.BLOCK_WIDTH))
+        return child
 
     def _section(self, name: str, first: bool = False) -> Gtk.Box:
         section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -282,7 +305,7 @@ class AccessSheet(Gtk.Box):
         section.add_css_class("valet-access-section")
         if first:
             section.add_css_class("first")
-        self.append(section)
+        self.append(self._block(section))
         return section
 
     def _draw(self) -> None:
@@ -294,16 +317,19 @@ class AccessSheet(Gtk.Box):
             if access is None:
                 return
             if access.review:
-                strip = Gtk.Box(spacing=7, halign=Gtk.Align.FILL)
+                strip = Gtk.Box(spacing=0, halign=Gtk.Align.FILL)
                 strip.set_name("vl-review")
                 strip.add_css_class("valet-review")
                 strip.append(icons.image("terminal", pixel_size=14))
                 strip.append(_label(REVIEW, "review"))
-                strip.set_margin_bottom(32)
-                self.append(strip)
+                # ap.css .ap-cli is a <p>: its 12 px bottom margin, the 12 px grid gap and the section's 20.
+                strip.set_margin_bottom(44)
+                column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                column.append(strip)
+                self.append(self._block(column))
             files = self._section("vl-files", first=True)
             self._heading(files, "Files", FILES_NOTE)
-            row = Gtk.Box(spacing=8, homogeneous=True)
+            row = Gtk.Box(spacing=0, homogeneous=True)
             row.set_name("vl-levels")
             row.add_css_class("valet-levels")
             group = None
@@ -316,7 +342,7 @@ class AccessSheet(Gtk.Box):
                 else:
                     button.set_group(group)
                 overlay = Gtk.Overlay()
-                body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, valign=Gtk.Align.START)
+                body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0, valign=Gtk.Align.START)
                 body.add_css_class("valet-level-body")
                 glyph = icons.image(icon, pixel_size=17)
                 glyph.set_halign(Gtk.Align.START)
@@ -377,7 +403,7 @@ class AccessSheet(Gtk.Box):
                     uses.append(chips)
                 if access.device:
                     uses.append(self._device_row(access))
-            never = Gtk.Box(spacing=8)
+            never = Gtk.Box(spacing=0)
             never.set_name("vl-never")
             never.add_css_class("valet-never")
             lock = icons.image("lock", pixel_size=14)
@@ -393,7 +419,7 @@ class AccessSheet(Gtk.Box):
     def _chip(self, title: str, icon: str, active: bool) -> Gtk.ToggleButton:
         chip = Gtk.ToggleButton(active=active, halign=Gtk.Align.START)
         chip.add_css_class("valet-use")
-        line = Gtk.Box(spacing=7)
+        line = Gtk.Box(spacing=0)  # CSS border-spacing gives the 7 px
         line.append(icons.image(icon, pixel_size=14))
         line.append(Gtk.Label(label=title))
         chip.set_child(line)
@@ -402,7 +428,7 @@ class AccessSheet(Gtk.Box):
         return chip
 
     def _device_row(self, access: Access) -> Gtk.Widget:
-        row = Gtk.Box(spacing=12)
+        row = Gtk.Box(spacing=0)
         row.set_name("vl-device-request")
         row.add_css_class("valet-device-request")
         row.append(icons.image(str(access.device.get("icon") or "usb"), pixel_size=18))
