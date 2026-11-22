@@ -42,7 +42,9 @@ def evaluate(js):
                             Gio.DBusCallFlags.NONE, 10000, None).unpack()
     if not ok:
         raise SystemExit(f'Eval failed (unsafe mode?): {out}')
-    return json.loads(out) if out else None
+    value = json.loads(out) if out else None
+    # A JS string comes back JSON-quoted: the JSON it holds.
+    return json.loads(value) if isinstance(value, str) else value
 
 
 def done(check, ok, **detail):
@@ -71,7 +73,8 @@ elif what == 'answer':
     done('answer', label == ('Approve' if index else 'Not me'), pressed=label)
 elif what in ('tile', 'activate'):
     app = sys.argv[2]
-    rows = {r['app']: r for r in sync('GetRestore')}
+    # The rows the Shell holds: GetRestore's, or the test's own (setRestoreRows).
+    rows = {r['app']: r for r in (evaluate('JSON.stringify(Main.lumaConnectSync._restoreRows ?? [])') or [])}
     restoring = rows.get(app, {}).get('state') in ('installing', 'restoring', 'waiting')
     if what == 'tile':
         view = evaluate('(() => { const m = Main.lumaConnectSync; '

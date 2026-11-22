@@ -30,7 +30,8 @@ cell in the status bar's right group, the pop a bottom drawer; TV: the top
 bar's status group and a page at TV scale. Storage full and Removed from
 Sync post one banner each from "Luma Connect"; conflicts never do.
 
-Restoring apps (GetRestore, RestoreChanged): an app's grid and dock tile at
+Restoring apps (GetRestore, RestoreChanged): an app's grid, dock and launcher
+drawer tile (lumaPresentation/appDrawer.js, in luma-shell-presentation) at
 55% opacity and saturation 0.5 with a 3 px accent ring and "Restoring…";
 activating it runs `luma-installer --restore APP` instead of the app.
 Valet is opened once when restore rows first appear.
@@ -54,12 +55,12 @@ status.html, restore.html; cs.css, cs.js).
  data/theme/luma-shelf.css                     | 134 ++++
  js/js-resources.gresource.xml                 |   3 +
  js/ui/appDisplay.js                           |  10 +
- js/ui/lumaConnectSync.js                      | 704 ++++++++++++++++++
+ js/ui/lumaConnectSync.js                      | 709 ++++++++++++++++++
  js/ui/lumaConnectSyncModel.js                 | 257 +++++++
- js/ui/lumaConnectSyncRestore.js               | 124 +++
+ js/ui/lumaConnectSyncRestore.js               | 133 ++++
  js/ui/main.js                                 |  13 +
  js/ui/panel.js                                |  31 +
- 16 files changed, 1321 insertions(+)
+ 16 files changed, 1335 insertions(+)
 
 diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
 index 21e3eec..01ac411 100644
@@ -160,7 +161,7 @@ index 0000000..8507164
 +  <rect width="20" height="15" x="2" y="7" rx="2" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 889936a..9adf652 100644
+index 889936a..be16522 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
 @@ -3281,3 +3281,137 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
@@ -262,7 +263,7 @@ index 889936a..9adf652 100644
 +.luma-sync-appr-tile { width: 40px; height: 40px; border-radius: 11px; background-color: rgba(255,255,255,.08); }
 +.luma-sync-light .luma-sync-appr-tile { background-color: rgba(0,0,0,.05); }
 +.luma-sync-appr-glyph { icon-size: 20px; }
-+.luma-sync-appr-title { font-size: 16px; font-weight: 700; }
++.luma-sync-appr-title { height: 22px; font-size: 16px; font-weight: 700; }
 +.luma-sync-appr-sub { margin-top: 2px; font-size: 12px; color: rgba(236,238,241,.6); }
 +.luma-sync-light .luma-sync-appr-sub { color: rgba(31,35,40,.6); }
 +.luma-sync-appr-body { margin-top: 14px; font-size: 12.5px; color: rgba(236,238,241,.78); }
@@ -289,7 +290,7 @@ index 889936a..9adf652 100644
 +.luma-sync-appr-tv .luma-sync-appr-head { margin-top: 21px; spacing: 18px; }
 +.luma-sync-appr-tv .luma-sync-appr-tile { width: 60px; height: 60px; border-radius: 16.5px; }
 +.luma-sync-appr-tv .luma-sync-appr-glyph { icon-size: 30px; }
-+.luma-sync-appr-tv .luma-sync-appr-title { font-size: 24px; }
++.luma-sync-appr-tv .luma-sync-appr-title { height: 34px; font-size: 24px; }
 +.luma-sync-appr-tv .luma-sync-appr-sub { margin-top: 3px; font-size: 18px; }
 +.luma-sync-appr-tv .luma-sync-appr-body { margin-top: 21px; font-size: 18.75px; }
 +.luma-sync-appr-tv .luma-sync-appr-code { margin-top: 18px; spacing: 12px; }
@@ -352,10 +353,10 @@ index ec720ed..32b5990 100644
          const isMiddleButton = button && button === Clutter.BUTTON_MIDDLE;
 diff --git a/js/ui/lumaConnectSync.js b/js/ui/lumaConnectSync.js
 new file mode 100644
-index 0000000..f9d680e
+index 0000000..6018a1b
 --- /dev/null
 +++ b/js/ui/lumaConnectSync.js
-@@ -0,0 +1,704 @@
+@@ -0,0 +1,709 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Luma Connect Sync in the Shell (ADR-054; design-center 38858a5,
 +// mockups/connect-sync: approve.html, status.html, cs.css, cs.js).
@@ -852,8 +853,7 @@ index 0000000..f9d680e
 +            const rows = await this._service.json('GetRestore');
 +            if (this._restoreRows !== null && Model.openValet(this._restoreRows, rows))
 +                this._spawn(['luma-installer', '--restore']);
-+            this._restoreRows = rows;
-+            Restore.setRows(rows);
++            this.setRestoreRows(rows);
 +        } catch (e) {
 +            log(`Connect Sync: GetRestore: ${e.message}`);
 +        }
@@ -1026,6 +1026,12 @@ index 0000000..f9d680e
 +    showCardFor(request) {
 +        this._setRequests([request]);
 +        return this._cards.get(request.id)?.actor;
++    }
++
++    // GetRestore rows to the tiles (the session test passes its own).
++    setRestoreRows(rows) {
++        this._restoreRows = rows;
++        Restore.setRows(rows);
 +    }
 +
 +    // What an app's tile shows while it restores (the session test reads it).
@@ -1325,10 +1331,10 @@ index 0000000..7f84f60
 +}
 diff --git a/js/ui/lumaConnectSyncRestore.js b/js/ui/lumaConnectSyncRestore.js
 new file mode 100644
-index 0000000..8c66631
+index 0000000..f90fceb
 --- /dev/null
 +++ b/js/ui/lumaConnectSyncRestore.js
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,133 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// An app still restoring from the person's other devices (ADR-054 §6,
 +// design-center 38858a5 restore.html .cs-tile): its launcher and dock tile
@@ -1346,15 +1352,14 @@ index 0000000..8c66631
 +const _rows = new Map();
 +// cs.css .cs-ring: a 74 px ring around a 64 px icon.
 +const RING_SCALE = 74 / 64;
-+const _icons = new Set();
 +
 +// rows: GetRestore.
 +export function setRows(rows) {
 +    _rows.clear();
 +    for (const row of rows ?? [])
 +        _rows.set(row.app, row);
-+    for (const icon of [..._icons])
-+        sync(icon);
++    for (const tile of [..._tiles])
++        sync(tile);
 +}
 +
 +export function tileFor(app) {
@@ -1401,27 +1406,27 @@ index 0000000..8c66631
 +    cr.$dispose();
 +}
 +
-+// The icon's look follows its row: called on attach and on every change.
-+function sync(appIcon) {
-+    const view = tileFor(appIcon.app);
-+    const base = appIcon.icon;
-+    const artwork = base?._iconBin;
-+    if (!artwork)
-+        return;
-+    let state = appIcon._lumaRestore;
++// The tile's look follows its row: called on attach and on every change.
++// A tile is {owner, app, artwork, captionBox}: the actor whose life it
++// shares, the Shell.App, the icon artwork to dim and ring, and the vertical
++// box that takes "Restoring…" under the name (null where there is no name).
++function sync(tile) {
++    const view = tileFor(tile.app);
++    const artwork = tile.artwork;
++    let state = tile.state;
 +    if (!view) {
 +        if (state) {
 +            artwork.opacity = 255;
 +            artwork.remove_effect_by_name('luma-restore-desaturate');
 +            state.ring.destroy();
 +            state.caption?.destroy();
-+            appIcon._lumaRestore = null;
++            tile.state = null;
 +        }
 +        return;
 +    }
 +    if (!state) {
 +        const ring = new St.DrawingArea({style_class: 'luma-sync-restore-ring', reactive: false});
-+        ring.connect('repaint', () => drawRing(ring, appIcon._lumaRestore?.fraction ?? 0));
++        ring.connect('repaint', () => drawRing(ring, tile.state?.fraction ?? 0));
 +        const parent = artwork.get_parent();
 +        const holder = new St.Widget({layout_manager: new Clutter.BinLayout(), x_align: artwork.x_align});
 +        parent.replace_child(artwork, holder);
@@ -1430,28 +1435,38 @@ index 0000000..8c66631
 +        ring.set({x_expand: true, y_expand: true, pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
 +            scale_x: RING_SCALE, scale_y: RING_SCALE});
 +        let caption = null;
-+        if (base.label && base.label.visible !== false && base._box) {
++        if (tile.captionBox) {
 +            caption = new St.Label({style_class: 'luma-sync-restore-caption', text: view.caption,
 +                x_align: Clutter.ActorAlign.CENTER});
-+            base._box.add_child(caption);
++            tile.captionBox.add_child(caption);
 +        }
-+        state = appIcon._lumaRestore = {ring, caption, fraction: 0};
++        state = tile.state = {ring, caption, fraction: 0};
 +    }
 +    artwork.opacity = view.opacity;
-+    if (!artwork.get_effect('luma-restore-desaturate')) {
-+        const effect = new Clutter.DesaturateEffect({factor: view.saturation});
-+        artwork.add_effect_with_name('luma-restore-desaturate', effect);
-+    }
++    if (!artwork.get_effect('luma-restore-desaturate'))
++        artwork.add_effect_with_name('luma-restore-desaturate', new Clutter.DesaturateEffect({factor: view.saturation}));
 +    state.fraction = view.ring;
 +    state.ring.queue_repaint();
 +}
 +
++const _tiles = new Set();
++
++// Any launcher tile: the app grid's and dock's AppIcon (appDisplay.js) and
++// the launcher drawer's tile (lumaPresentation/appDrawer.js).
++export function attachTile(owner, app, artwork, captionBox = null) {
++    const tile = {owner, app, artwork, captionBox, state: null};
++    _tiles.add(tile);
++    owner.connect('destroy', () => _tiles.delete(tile));
++    if (_rows.size)
++        sync(tile);
++}
++
 +// AppIcon._init (grid and dock).
 +export function attach(appIcon) {
-+    _icons.add(appIcon);
-+    appIcon.connect('destroy', () => _icons.delete(appIcon));
-+    if (_rows.size)
-+        sync(appIcon);
++    const base = appIcon.icon;
++    if (!base?._iconBin)
++        return;
++    attachTile(appIcon, appIcon.app, base._iconBin, base.label && base._box ? base._box : null);
 +}
 diff --git a/js/ui/main.js b/js/ui/main.js
 index e74fd28..dd17b05 100644
