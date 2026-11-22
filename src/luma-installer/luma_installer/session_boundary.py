@@ -200,7 +200,7 @@ def desktop_schemas(holder: Path | None = None, source: Path = SCHEMA_SOURCE) ->
         return None
 
 
-def document_portal(app: str, inside: Path, host_runtime: Path | None = None, *, podman: bool = False) -> list[str]:
+def document_portal(app: str, inside: Path, host_runtime: Path | None = None) -> list[str]:
     """The document portal's view for one application, where portals hand it files.
 
     A file chosen in the file picker reaches an application identified by
@@ -211,8 +211,7 @@ def document_portal(app: str, inside: Path, host_runtime: Path | None = None, *,
     view = host_runtime / "doc" / "by-app" / app
     if not app or not (host_runtime / "doc" / "by-app").is_dir():
         return []
-    if podman:
-        return ["--volume", f"{view}:{inside / 'doc'}:rslave"]
+    # bubblewrap only: the portal's FUSE mount refuses podman's user namespace (launcher._launch_deb).
     return ["--bind-try", str(view), str(inside / "doc")]
 
 

@@ -361,7 +361,10 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
         arguments[arguments.index("--network=host")] = "--network=none"
     for node in access.devices:
         arguments.extend(("--device", node))
-    arguments.extend(session_boundary.document_portal(access.app, capsule_runtime, podman=True))
+    # No document portal view for a capsule: the portal's FUSE mount refuses podman's user
+    # namespace, and crun then fails the whole start ("cannot stat /proc/self/fd/N").
+    # A capsule's bus proxy is outside the application's scope, so the portal treats it as
+    # the host and answers with real paths, which its folder view already covers.
     arguments.extend(session_boundary.native_messaging(access.app, capsule_runtime, podman=True))
     # The desktop's identity tells toolkits which keyring, theme and portal
     # conventions apply; Chromium without it stores sign-ins in plain text and
