@@ -1,7 +1,7 @@
 {
  "app": "connect-sync-banner",
  "title": "Connect Sync: the standard banners (design-center b118c1d, mockups/connect-sync/banner.html)",
- "about": "The Shell's standard notification banner showing Valet's restore notification and gnome-shell 0384's recovery-key, storage-full and removed banners, in pixel mode. Scored as the app-perms offer: button fills and the badge ring are material (masked; edges judged by geometry), the surface is a fill, the icon tile is art, and the mean leaves out text.",
+ "about": "The Shell's standard notification banner showing Valet's restore notification and gnome-shell 0384's recovery-key, storage-full and removed banners, in pixel mode. Scored as the app-perms offer: the banner surface (the phone's lip included), button fills and the badge ring are material (masked; edges judged by geometry), the icon tile is art and stays scored, and the mean leaves out text.",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/banner.html",
@@ -90,6 +90,10 @@
   {
    "name": "badge",
    "spec": "#stage .bn-i i"
+  },
+  {
+   "name": "surface",
+   "spec": "#stage"
   }
  ],
  "pairs": [],
@@ -97,12 +101,15 @@
  "pixel": {
   "max_mean": 4.0,
   "max_over10": 1.0,
-  "fills": "fills",
-  "max_fill_over10": 0.005,
   "glyphs_as_text": true,
   "mean_without_text": true,
   "exclude_groups": [],
   "material": [
+   {
+    "group": "surface",
+    "edge": 0,
+    "keep": "art"
+   },
    {
     "group": "controls",
     "edge": 2
