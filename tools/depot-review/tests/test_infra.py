@@ -127,7 +127,7 @@ class Slot(unittest.TestCase):
         with self.assertRaises(capacity.NoCapacity) as raised:
             with self.slot(busy=lambda: "luma-heavy.slice is frozen by the thermal guard"):
                 pass
-        self.assertEqual(raised.exception.reason, "thermal")
+        self.assertEqual(raised.exception.reason, "busy")
 
     def test_lane_held_by_another_vm(self):
         holder = os.open(self.lock, os.O_RDWR | os.O_CREAT)
@@ -141,6 +141,9 @@ class Slot(unittest.TestCase):
             os.close(holder)
         with self.slot():  # free again once the other VM is done
             pass
+
+    def test_loaded_host_is_busy(self):
+        self.assertIn("load", capacity.host_busy(loadavg=lambda: (999.0, 0, 0)))
 
     def test_meminfo(self):
         path = os.path.join(self.dir.name, "meminfo")
