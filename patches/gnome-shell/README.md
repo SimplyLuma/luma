@@ -914,9 +914,10 @@ keeps its height. Shell .200.
 A v4 app icon draws its plate as a rounded square, 860 on its 1024
 canvas; at a tile's size that plate was 84% of the tile. `js/ui/lumaAppIconPlate.js`
 reads an icon's SVG once per path and modification time: when its first
-drawn element is a rounded square centred on a square canvas, the icon is
-drawn at the scale that makes the square cover the tile (rounded up to the
-tile's parity), and the tile's clip takes the margin. A raster, legacy,
+drawn element is a rounded square centred on a square canvas, the icon's
+texture is rendered at least that large and the icon is scaled about its
+centre so the square meets the tile's edges exactly; the tile's clip takes
+the margin. A raster, legacy,
 third-party or unreadable icon is drawn at the tile's size on a plate the
 Shell draws behind it (`.luma-app-icon-plate`), never cropped. Used through
 `iconMask.js` `syncAppIconPlate` by the notification tile (its art now one

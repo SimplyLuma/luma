@@ -10,9 +10,9 @@ as large as the tile and the tile's corner mask never reached it. The
 LumaUI app-icon helper (lumaAppIconPlate.js, used through iconMask.js
 syncAppIconPlate) reads an icon's SVG once per file and modification time;
 an icon whose first drawn element is a rounded square centred on a square
-canvas is drawn at the scale that makes that square cover the tile (of
-the tile's parity, so it centres on whole pixels), and the tile clips the
-margin. Any other icon, a raster, a legacy or third-party icon, or a file
+canvas has its texture rendered at least that large and is scaled about
+its centre so the square meets the tile's edges exactly, and the tile
+clips the margin. Any other icon, a raster, a legacy or third-party icon, or a file
 that cannot be read, is drawn at the tile's size on a plate the Shell
 draws behind it, never cropped.
 
@@ -22,10 +22,10 @@ its icon never paints over the ring.
 ---
  data/theme/luma-shelf.css     |  8 ++-
  js/js-resources.gresource.xml |  1 +
- js/ui/iconMask.js             | 55 +++++++++++++++++++++
+ js/ui/iconMask.js             | 69 ++++++++++++++++++++++++++
  js/ui/lumaAppIconPlate.js     | 92 +++++++++++++++++++++++++++++++++++
  js/ui/messageList.js          | 59 +++++++++++++++++-----
- 5 files changed, 202 insertions(+), 13 deletions(-)
+ 5 files changed, 216 insertions(+), 13 deletions(-)
  create mode 100644 js/ui/lumaAppIconPlate.js
 
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
@@ -60,7 +60,7 @@ index 03e1a30..a21d539 100644
      <file>ui/shelfMedia.js</file>
      <file>ui/lumaAndroidActivation.js</file>
 diff --git a/js/ui/iconMask.js b/js/ui/iconMask.js
-index 8ea1c07..500a195 100644
+index 8ea1c07..bdf60d0 100644
 --- a/js/ui/iconMask.js
 +++ b/js/ui/iconMask.js
 @@ -1,10 +1,13 @@
@@ -77,7 +77,7 @@ index 8ea1c07..500a195 100644
  // radius is a fraction of the actor's shorter side. The offscreen texture is
  // the actor's paint volume, enlarged beyond the actor on every side, so the
  // texture coordinates are mapped back to actor pixels (as LumaRoundedClip
-@@ -40,6 +43,58 @@ export function smoothOffscreenSampling(effect) {
+@@ -40,6 +43,72 @@ export function smoothOffscreenSampling(effect) {
  // they read as one family. Stated as a fraction so it holds at every size.
  export const ICON_CORNER_RATIO = 10 / 36;
  
@@ -102,6 +102,16 @@ index 8ea1c07..500a195 100644
 +    }
 +}
 +
++// A layout gives the icon no more than its clip, so St draws the larger
++// texture into the clip's size; scaling the icon about its centre by the
++// plate's scale shows the plate exactly as large as the clip, for the clip
++// to crop the margin.
++function setOverhang(icon, ratio) {
++    icon.set_pivot_point(0.5, 0.5);
++    if (icon.scale_x !== ratio || icon.scale_y !== ratio)
++        icon.set_scale(ratio, ratio);
++}
++
 +// Draws an app icon so a plate fills its clip, the masked tile it sits in:
 +// an icon with a plate at the plate's scale (the clip takes the margin
 +// around it), any other at the clip's size on the plate the clip draws
@@ -119,6 +129,9 @@ index 8ea1c07..500a195 100644
 +    const want = plate === null ? base : platedIconSize(base, plate);
 +    if (icon.icon_size !== want)
 +        icon.icon_size = want;
++    // A layout gives a child no more than the clip; negative margins let the
++    // icon take its full size, centred, for the clip to crop.
++    setOverhang(icon, plate ?? 1);
 +    if (plate === null && icon.gicon)
 +        clip.add_style_class_name('luma-app-icon-plate');
 +    else
@@ -130,6 +143,7 @@ index 8ea1c07..500a195 100644
 +export function clearAppIconPlate(icon, clip) {
 +    if (icon.icon_size !== -1)
 +        icon.icon_size = -1;
++    setOverhang(icon, 1);
 +    clip.remove_style_class_name('luma-app-icon-plate');
 +}
 +
@@ -138,7 +152,7 @@ index 8ea1c07..500a195 100644
  // Sets <prefix>_extent (the texture in logical pixels), <prefix>_size (the
 diff --git a/js/ui/lumaAppIconPlate.js b/js/ui/lumaAppIconPlate.js
 new file mode 100644
-index 0000000..d8c4124
+index 0000000..114890d
 --- /dev/null
 +++ b/js/ui/lumaAppIconPlate.js
 @@ -0,0 +1,92 @@
@@ -227,8 +241,8 @@ index 0000000..d8c4124
 +    return scale;
 +}
 +
-+// The size to draw an icon at so its plate covers `size`: at least
-+// size x scale, and of the same parity as size so it centres on whole pixels.
++// The size to render an icon's texture at so its plate is at least `size`
++// pixels across (size x scale, rounded up to size's parity).
 +export function platedIconSize(size, scale) {
 +    if (!(scale > 1))
 +        return size;
