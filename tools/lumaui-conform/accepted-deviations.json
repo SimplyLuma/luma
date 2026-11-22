@@ -671,9 +671,52 @@
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
       "states": ["show", "confirm", "enter"],
-      "reason": "Review 1: a key button that can't be pressed yet (Continue, Turn on Sync, Join) wears LumaUI's insensitive style, which is canonical; sheet.html dims the key's own fill instead. Surface colour only, those three buttons.",
-      "subject": "^button \"(Continue|Turn on Sync|Join)\"$",
-      "prop": "^surface colour$",
+      "reason": "Review 1: a key button that can't be pressed yet (Continue, Turn on Sync, Join) wears LumaUI's insensitive style, which is canonical; sheet.html dims the key's own fill and label instead. Fill and label colour only, those three buttons.",
+      "subject": "^(button|text) \"(Continue|Turn on Sync|Join)\"$",
+      "prop": "^(surface colour|colour)$",
+      "max_count": 2
+    },
+    {
+      "id": "connect-sync-lumaui-buttons",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "reason": "Review 1: LumaUI's controls are canonical. sheet.html draws the kit's .bt (10 px corners, its own padding, fill-2); the sheet's buttons are LumaUI's key and fill buttons (12 px corners, LumaUI padding and fill), up to 4 px wider. Corners, width and fill only.",
+      "subject": "^button \"[^\"]+\"$",
+      "prop": "^(radius|size|surface colour)$",
+      "max_delta": 4
+    },
+    {
+      "id": "connect-sync-sheet-material",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "reason": "Review 1: Settings' material is canonical. The sheet is LumaUI's dialog surface, lighter than sheet.html's in dark, so the step tiles and device chips (fill-1 over it) are lighter by the same amount. Their fill colour only.",
+      "subject": "^box \"(icon:[a-z-]+|[^\"]+)\"$",
+      "prop": "^surface colour$"
+    },
+    {
+      "id": "connect-sync-page-material",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "Review 1: Settings' material is canonical. settings.html (daccee5) draws the Sync pages on a flat page with its own card fill; Settings has its page wash and LumaUI's group cards. The cards' fill only.",
+      "subject": "^card \"[^\"]+\"$",
+      "prop": "^(background|surface colour)$"
+    },
+    {
+      "id": "connect-sync-switch-rows",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "settings.html draws switch rows and navigation rows as plain divs; in Settings a row with a switch is a switch and a row that opens a page or a confirm is a button, named for the row. Those controls only.",
+      "subject": "^(switch \"[^\"]+\"|button \"(All [0-9]+ apps|App data|Delete synced data)\")$",
+      "prop": "^extra$"
+    },
+    {
+      "id": "connect-sync-tick-role",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "states": ["show", "ticked"],
+      "reason": "sheet.html draws the tick as a span (.cs-box) with no role; in Settings it is a check box a keyboard and a screen reader reach.",
+      "subject": "^checkbox \"I",
+      "prop": "^extra$",
       "max_count": 1
     },
     {
