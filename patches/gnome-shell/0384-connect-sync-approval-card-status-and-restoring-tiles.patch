@@ -390,7 +390,7 @@ index ec720ed..32b5990 100644
          const isMiddleButton = button && button === Clutter.BUTTON_MIDDLE;
 diff --git a/js/ui/lumaConnectSync.js b/js/ui/lumaConnectSync.js
 new file mode 100644
-index 0000000..07122a2
+index 0000000..b6b8439
 --- /dev/null
 +++ b/js/ui/lumaConnectSync.js
 @@ -0,0 +1,854 @@
@@ -873,7 +873,7 @@ index 0000000..07122a2
 +            orientation: Clutter.Orientation.VERTICAL});
 +        if (SurfaceMaterials.LIGHT_FAMILY.has(SurfaceMaterials.effectiveTreatment()))
 +            this.actor.add_style_class_name('luma-sync-light');
-+        const icon = new St.Icon({gicon: new Gio.ThemedIcon({name: CONNECT_ICON}), style_class: 'luma-sync-tvban-icon'});
++        const icon = new St.Icon({gicon: new Gio.ThemedIcon({name: CONNECT_ICON}), style_class: 'luma-sync-tvban-icon', y_align: Clutter.ActorAlign.START});
 +        const row = new St.BoxLayout({style_class: 'luma-sync-tvban-row'});
 +        row.add_child(icon);
 +        const column = new St.BoxLayout({style_class: 'luma-sync-tvban-col', orientation: Clutter.Orientation.VERTICAL, x_expand: true});
