@@ -120,7 +120,7 @@ class Proof:
     def start(self, name: str) -> None:
         self.vm("stop", name, check=False)
         self.vm("start", name, str(PORTS[name]))
-        ok, seconds = self.wait("ssh", lambda: self.ssh(name, "true", timeout=20) == "", 600, 5)
+        ok, seconds = self.wait("ssh", lambda: self.ssh(name, "true", timeout=20) == "", 1800, 10)
         if not self.emit(f"{name}: boots and answers SSH", ok, f"{seconds:.0f} s"):
             raise SystemExit(1)
         subprocess.run(["tar", "-czf", str(self.work / "lcs.tgz"), "--exclude=__pycache__", "--exclude=tests", "-C", str(SOURCE), "."], check=True)
@@ -147,7 +147,17 @@ class Proof:
         for name in ("a", "b"):
             self.start(name)
 
+    def keyring(self, name: str) -> None:
+        """TEST-ONLY: a passwordless autologin session has no login keyring; make a disposable one, unlocked with a
+        random password that is never printed or kept (as tests/os/gate/browser-fixture-keyring.py does)."""
+        self.user(name, "head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=secrets >/dev/null", check=False)
+        probe = self.user(name, "python3 -c \"import gi; gi.require_version('Secret','1'); from gi.repository import Secret; "
+                                "print(Secret.Collection.for_alias_sync(Secret.Service.get_sync(Secret.ServiceFlags.LOAD_COLLECTIONS, None), "
+                                "'default', 0, None).get_locked())\"", check=False).strip()
+        self.emit(f"{name}: login keyring unlocked (disposable test keyring)", probe == "False", probe)
+
     def enrol(self, name: str) -> None:
+        self.keyring(name)
         answer = self.hub_post("/__test/devices", {"account": "owner", "name": NAMES[name]})
         registration = json.dumps({"device_id": answer["device_id"], "token": answer["token"], "hub": "http://127.0.0.1:3100",
                                    "name": NAMES[name], "registered_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})

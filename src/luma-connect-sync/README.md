@@ -64,6 +64,30 @@ JSON shapes is `data/org.projectluma.ConnectSync1.xml`. Settings, the shell
 Errors are `org.projectluma.ConnectSync1.Error.<Code>` with a plain message
 (`WrongKey`: "That key doesn't match this account").
 
+Callers in a sandbox (Flatpak, ADR-052 store apps and capsules, snaps) are
+refused on every method. `ApproveJoin`, `RemoveDevice`, `DeleteAppData` and
+`SetEnabled(false)` need polkit `org.projectluma.connect-sync.manage`
+(`auth_self_keep`), `RevealRecoveryKey` needs
+`org.projectluma.connect-sync.reveal-recovery-key`.
+
+## Hardening
+
+- Incoming manifests: every path relative and normalised, nothing created
+  below or through a symlink, symlinks that leave the folder dropped, file
+  modes stripped of set-id bits; snapshots never follow a symlink.
+- dconf: only `/<app id as path>/`, and never an app whose path is or holds
+  `/org/gnome/desktop/`, `/org/gnome/shell/`, `/org/gnome/mutter/`,
+  `/org/gnome/settings-daemon/`, `/org/freedesktop/`, `/org/projectluma/`,
+  `/ca/desrt/` or `/system/`.
+- Chunk boundaries come from a gear table keyed per zone; every stored piece
+  is one ciphertext padded to a multiple of 64 KiB, the same whichever way
+  it later travels.
+- A removed device gets new keys and must be approved again; removing a
+  device can replace the recovery key; a recovery-key join raises
+  `RecoveryJoined` on every member.
+- A file changed on two devices keeps both: the newer is current, the other
+  stays as a labelled sibling record in the app's zone (`ListConflicts`).
+
 ## Command line
 
 `luma-connect-sync status | setup | join | requests | approve | deny |
