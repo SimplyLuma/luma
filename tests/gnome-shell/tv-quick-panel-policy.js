@@ -157,6 +157,7 @@ assert(M.toastParts({title: 'Saved', body: 'Your photo is in Pictures.'}).sub ==
 assert(M.toastParts({title: 'A', body: 'B', tvToast: {sub: 'C'}}).sub === 'C', "a notice's own TV words win");
 assert(/notification-request-banner/.test(home) && /new TvToast\(this\)/.test(home) && /toastParts\(notification\)/.test(home),
     'tv.js routes what would be a banner to the TV toast');
+assert(!/addTopChrome\([^)]*affectsInputRegion/.test(home), "addTopChrome takes no affectsInputRegion (Params refuses it and TV posture would stop half way in)");
 
 // One action per OK press (Pi, 1 Nov: one press of a held OK switched Wi-Fi off, then 24 more
 // presses without the repeat flag switched it on 24 times).

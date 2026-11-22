@@ -67,7 +67,8 @@ export class TvToast {
         this._text.add_child(this._title);
         this._text.add_child(this._sub);
         [this._lead, this._text, this._value].forEach(child => this.actor.add_child(child));
-        Main.layoutManager.addTopChrome(this.actor, {affectsInputRegion: false});
+        // Top chrome: above full-screen apps. It takes no input (a toast says one thing and goes).
+        Main.layoutManager.addTopChrome(this.actor);
         this.actor.hide();
         this._timeout = 0;
     }
