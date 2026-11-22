@@ -2438,8 +2438,8 @@ class StreamyWindow(AppWindow):
     def _refresh_bar(self) -> None:
         """The bar: the selection (its chip and quick actions) on the left when there is one, then always
         the two outputs. Record becomes "Stop recording" with its running time while recording; Go live
-        becomes "End stream" with the LIVE time and bitrate while live (or "Add a destination" when no
-        stream row would go live). Each runs on its own; both can run together."""
+        becomes "End stream" with the LIVE time and bitrate while live, and is there only when a stream
+        row would go live (adding one lives in Destinations). Each runs on its own; both can run together."""
         items: list = []
         live = self.stream_state != "off"
         w = self._selected_widget()
@@ -2506,8 +2506,6 @@ class StreamyWindow(AppWindow):
             items.append(BarAction("square", "End stream", danger=True, primary=True, on_activate=self.ask_end_stream))
         elif self._streams_ready():
             items.append(BarAction("radio-tower", "Go live", primary=True, on_activate=self.go_live))
-        else:
-            items.append(BarAction("plus", "Add a destination", primary=True, on_activate=self.add_destination))
         self._sync_canvas_state()
         self._sync_output_title()
         if more is not None:
