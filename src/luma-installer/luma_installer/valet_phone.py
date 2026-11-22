@@ -505,7 +505,7 @@ class ValetPhone(Gtk.Box):
         return dot
 
     def _draw_access(self) -> None:
-        from .valet_access import LEVELS, NEVER, USES, DEVICE_PHONE_DETAIL
+        from .valet_access import FIXED_USES, LEVELS, NEVER, USES, DEVICE_PHONE_DETAIL, _sync_note
         t = self.ticket
         access = t.access
         self._draw_facts_strip(t.phone_facts())
@@ -521,11 +521,13 @@ class ValetPhone(Gtk.Box):
             if access.level == key:
                 focus = row
         words = {key: (title, icon) for key, title, icon in USES}
-        if access.uses or access.device:
+        if [use for use in access.uses if use not in FIXED_USES] or access.device:
             self._access_heading("Uses")
             uses = self._list("vl-phone-uses")
             for use in access.uses:
                 title, icon = words[use]
+                if use in FIXED_USES:
+                    continue
                 on = access.allowed.get(use, True)
                 switch = Switch(active=on)
                 switch.update_state([Gtk.AccessibleState.HIDDEN], [True])
@@ -542,6 +544,9 @@ class ValetPhone(Gtk.Box):
                                        on_click=lambda: access.set_device(not access.device_granted))
                 row.set_name("vl-phone-device-request")
                 uses.append(row)
+        if "sync" in access.uses:
+            # No switch at install (ADR-054 §5.5): the line alone, in the Never line's place style.
+            self.column.append(_sync_note("vl-phone-sync-note", "valet-phone-never", 21 if self.tv else 14))
         never = Gtk.Box(spacing=8)
         never.set_name("vl-phone-never")
         never.add_css_class("valet-phone-never")

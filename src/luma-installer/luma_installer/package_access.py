@@ -131,6 +131,11 @@ def flatpak_uses(details: dict[str, str]) -> list[str]:
         uses.extend(("camera", "microphone"))
     if talk:
         uses.append("notifications")
+    # The Connect Sync API (ADR-054 §5): an app that may talk to it syncs its data with the person's devices.
+    # (facts.flatpak_metadata's parser lowercases bus names.)
+    policy = {key.lower(): value for key, value in details.items()}
+    if policy.get("session bus policy · org.projectluma.connectsync1", "") in {"talk", "own"}:
+        uses.append("sync")
     return uses
 
 

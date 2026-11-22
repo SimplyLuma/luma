@@ -42,7 +42,14 @@ USES = (
     ("notifications", "Notifications", "bell"),
     ("background", "Run in background", "refresh-cw"),
     ("autostart", "Start at sign-in", "power"),
+    ("sync", "Syncs with your devices", "cloud"),
 )
+#: Uses that are a fact about the app, not a choice: shown as an allowed chip that
+#: can't be blocked here. Sync (ADR-054 §5.5): no prompt and no switch at install;
+#: Settings › Luma Connect › Sync turns it off.
+FIXED_USES = frozenset({"sync"})
+SYNC_NOTE = ("Syncs its data with your other devices through Luma Connect. "
+             "Encrypted; only your devices can read it.")
 NEVER = ("Never your keys, passwords, browser profiles, other apps’ data, "
          "or anything that runs when you sign in.")
 REVIEW = "Installed from the command line with these. Change anything here."
@@ -101,6 +108,7 @@ button.valet-use:checked image { color: @luma_ink_secondary; }
 .valet-never { margin-top: 30px; border-spacing: 8px; }
 .valet-never > image { -gtk-icon-size: 14px; color: @luma_good; margin-top: 1px; }
 .valet-never > label { font-size: 12px; line-height: 17px; color: @luma_muted; }
+.valet-never.valet-sync-note { margin-top: 10px; }
 /* .ap-cli: the command line's review strip */
 .valet-review { padding: 5px 10px; border-radius: 8px; border-spacing: 7px; background: @luma_fill; }
 .valet-review > image { -gtk-icon-size: 14px; color: @luma_ink_secondary; }
@@ -155,7 +163,7 @@ class Access:
             asked.insert(0, "network")
         order = [key for key, *_ in USES]
         self.uses = sorted(dict.fromkeys(use for use in asked if use in order), key=order.index)
-        blocked = set(plan.get("blocked") or [])
+        blocked = set(plan.get("blocked") or []) - FIXED_USES
         self.allowed = {use: use not in blocked for use in self.uses}
         devices = dict(plan.get("devices") or {})
         self.device = devices if devices.get("requests") else {}
@@ -219,6 +227,8 @@ class Access:
         self._changed()
 
     def set_use(self, use: str, on: bool) -> None:
+        if use in FIXED_USES:
+            return
         if self.allowed.get(use) != on:
             self.allowed[use] = on
             self._changed()
@@ -227,6 +237,21 @@ class Access:
         if self.device_granted != on:
             self.device_granted = on
             self._changed()
+
+
+def _sync_note(name: str, css: str, size: int) -> Gtk.Widget:
+    """design-center 38858a5 install-thirdparty: a cloud line under the chips, as the Never line."""
+    note = Gtk.Box(spacing=0)
+    note.set_name(name)
+    note.add_css_class(css)
+    note.add_css_class("valet-sync-note")
+    cloud = icons.image("cloud", pixel_size=size)
+    cloud.set_valign(Gtk.Align.START)
+    note.append(cloud)
+    line = _label(SYNC_NOTE, "never", wrap=True)
+    line.set_hexpand(True)
+    note.append(line)
+    return note
 
 
 class _Strut(Gtk.Widget):
@@ -397,10 +422,18 @@ class AccessSheet(Gtk.Box):
                         title, icon = words[use]
                         chip = self._chip(title, icon, access.allowed.get(use, True))
                         chip.set_name("vl-use-" + use)
-                        chip.connect("toggled", self._use_toggled, use)
-                        self.use_buttons[use] = chip
+                        if use in FIXED_USES:
+                            # A fact, not a choice: drawn allowed, never toggled here.
+                            chip.set_can_target(False)
+                            chip.set_focusable(False)
+                            chip.set_tooltip_text(None)
+                        else:
+                            chip.connect("toggled", self._use_toggled, use)
+                            self.use_buttons[use] = chip
                         chips.append(chip)
                     uses.append(chips)
+                    if "sync" in access.uses:
+                        uses.append(_sync_note("vl-sync-note", "valet-never", 14))
                 if access.device:
                     uses.append(self._device_row(access))
             never = Gtk.Box(spacing=0)

@@ -183,5 +183,27 @@ class AllFiles(unittest.TestCase):
         self.assertEqual(app_permissions.origin({**record, "origin": "flathub"}), ("flatpak", "Flathub"))
 
 
+class SyncUse(unittest.TestCase):
+    """ADR-054 §5.5: an app on the Connect Sync API shows "Syncs with your devices"; no switch at install."""
+
+    def test_declared_by_the_bus_policy(self):
+        from luma_installer import facts, package_access
+        details = facts.flatpak_metadata("[Application]\nname=com.hearth.RecipeBox\n[Context]\nshared=network;\n"
+                                         "[Session Bus Policy]\norg.projectluma.ConnectSync1=talk\n")
+        self.assertEqual(package_access.flatpak_uses(details), ["network", "sync"])
+        self.assertEqual(package_access.flatpak_uses({"Context · shared": "network"}), ["network"])
+
+    def test_sync_is_shown_but_never_blocked(self):
+        from luma_installer.valet_access import Access, SYNC_NOTE
+        access = Access({"uses": ["sync", "network"], "blocked": ["sync"]})
+        self.assertEqual(access.uses, ["network", "sync"])
+        self.assertTrue(access.allowed["sync"])
+        access.set_use("sync", False)
+        self.assertTrue(access.allowed["sync"])
+        self.assertEqual(access.chosen()["blocked"], [])
+        self.assertEqual(SYNC_NOTE, "Syncs its data with your other devices through Luma Connect. "
+                                    "Encrypted; only your devices can read it.")
+
+
 if __name__ == "__main__":
     unittest.main()
