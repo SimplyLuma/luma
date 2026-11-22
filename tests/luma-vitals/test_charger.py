@@ -130,7 +130,7 @@ class ChargerTest(unittest.TestCase):
         self.calls = []
         self.real_systemctl = charger.systemctl
         charger.systemctl = lambda *args: self.calls.append(args)
-        self.charger = charger.Charger(self.fs.root, clock=self.clock)
+        self.charger = charger.Charger(self.fs.root, clock=self.clock, record=self.fs.root / "stopped")
         self.charger.screen.plymouth = None
 
     def tearDown(self):
@@ -145,6 +145,24 @@ class ChargerTest(unittest.TestCase):
         states = {self.fs.get(f"class/remoteproc/remoteproc{i}/name"): self.fs.get(f"class/remoteproc/remoteproc{i}/state")
                   for i in range(4)}
         self.assertEqual(states, {"adsp": "running", "modem": "stop", "wpss": "stop", "cdsp": "stop"})
+        self.charger.processors.restart()
+        self.assertEqual(self.fs.get("class/remoteproc/remoteproc1/state"), "start")
+
+    def test_a_restarted_service_still_restarts_what_was_stopped(self):
+        self.charger.processors.stop_idle()
+        again = charger.Charger(self.fs.root, clock=self.clock, record=self.fs.root / "stopped")
+        again.processors.stop_idle()
+        again.processors.restart()
+        for index in (1, 2, 3):
+            self.assertEqual(self.fs.get(f"class/remoteproc/remoteproc{index}/state"), "start")
+
+    def test_a_processor_that_comes_up_later_is_stopped_too(self):
+        self.fs.put("class/remoteproc/remoteproc1/state", "offline")  # still booting
+        self.charger.tick()
+        self.assertEqual(self.fs.get("class/remoteproc/remoteproc1/state"), "offline")
+        self.fs.put("class/remoteproc/remoteproc1/state", "running")
+        self.advance(1)
+        self.assertEqual(self.fs.get("class/remoteproc/remoteproc1/state"), "stop")
         self.charger.processors.restart()
         self.assertEqual(self.fs.get("class/remoteproc/remoteproc1/state"), "start")
 
