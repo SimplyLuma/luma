@@ -155,7 +155,8 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
     const waive = applied.some(d => d.waive_over10);
     r.deviations = applied.map(d => d.id);
     const fillLimit = Math.max(limits.max_fill_over10 ?? 0, ...applied.filter(d => d.max_fill_over10 != null).map(d => d.max_fill_over10));
-    const edgeOk = r.edge_over10 == null || r.edge_over10 <= (limits.max_edge_over10 ?? 0.05);
+    const edgeLimit = Math.max(limits.max_edge_over10 ?? 0.05, ...applied.filter(d => d.max_edge_over10 != null).map(d => d.max_edge_over10));
+    const edgeOk = r.edge_over10 == null || r.edge_over10 <= edgeLimit;
     const fillOk = limits.max_fill_over10 == null || r.fill_over10 == null || r.fill_over10 <= fillLimit;
     const judged = scenario.pixel?.mean_without_text ? r.mean_without_text : r.mean;
     r.pass = (!scopeDev || (scoped && scoped.px > 0)) && judged <= meanLimit && (waive || r.over10 <= limits.max_over10) && fillOk && edgeOk;

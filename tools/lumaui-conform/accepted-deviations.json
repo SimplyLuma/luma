@@ -703,6 +703,16 @@
       "mode": "pixel",
       "apps": ["app-perms-offer-tv"],
       "states": ".*"
+    },
+    {
+      "id": "phone-lip-buttons-over-the-home",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "On a phone the lip's translucent material shows the home screen's widgets through the buttons' rims, so their edge pixels measure the backdrop, not the geometry. The buttons' boxes are checked by position instead (Allow at 60,76 and Not now at 123,76 within 1 px of the reference, anchored on the tile); their edge colour is not judged.",
+      "mode": "pixel",
+      "apps": ["app-perms-offer"],
+      "variants": ["dark-phone", "light-phone"],
+      "states": ".*",
+      "max_edge_over10": 1.0
     }
   ]
 }

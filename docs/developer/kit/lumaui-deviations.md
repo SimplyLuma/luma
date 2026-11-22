@@ -184,4 +184,8 @@ Pixel mode at 2x (`spec.scale`) against design-center `mockups/app-perms` (revie
 - lumaui-controls-canonical: LumaUI's real controls are canonical (the radio dot's accent, the switch, button rims); their pixels are left out of the fill-heat check (`fill_exclude`), the mean still counts them.
 - shell-banner-as-built: the Shell banner's placement, type, badge and Not now width are accepted as built; its buttons are left out of the fill-heat check.
 - settings-page-wash: the page's top hue wash is Settings' own material; Settings is compared over its content, and the wash's band (the island's top 300 px) is left out.
+- shell-banner-as-built / material masks: the banner's surface, button fills and badge ring are translucent material and masked; text, the tile and badge art and the buttons' geometry count.
+- tv-tile-edge-and-not-now-box: at x1.5 the tile's sub-pixel edge ring is a rim; Not now's slightly wider box and its focus ring are edges.
+- phone-lip-buttons-over-the-home: on a phone the lip shows the home's widgets through the buttons' rims; their boxes are checked by position, not edge colour.
+- settings-card-rim-slip: light Settings' all-files card's bottom rim after a 1 px slip is an edge.
 - translucent-shell-material-folder-offer: the folder offer is the Shell's standard banner, whose material shows what is behind it; compared over its content (tile and badge, words, buttons). The Shell's banner metrics are canonical (layer-permissions review).
