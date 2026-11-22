@@ -743,11 +743,10 @@
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync-sheet"],
       "states": ["enter"],
-      "phone": true,
-      "reason": "The recovery key field's words are IBM Plex Mono, wider than the reference's ui-monospace (system-mono-face), so in a phone's 332 px field the 18 words take one more line.",
-      "subject": "^text \"orbit lantern",
-      "prop": "^lines$",
-      "max_count": 1
+      "reason": "The recovery key field's words are IBM Plex Mono, wider than the reference's ui-monospace (system-mono-face), so the 18 pasted words wrap differently: a phone's 332 px field takes one more line, and the field is up to 3 px taller with its text 3 px higher.",
+      "subject": "^(text|card) \"orbit lantern",
+      "prop": "^(lines|size|position)$",
+      "max_count": 3
     }
   ]
 }

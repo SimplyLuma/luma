@@ -192,4 +192,4 @@ Luma account › Sync's sheets (`settings-connect-sync-sheet`) against design-ce
 - `connect-sync-whole-pixel-rows`: the reference's two-line rows are 53.7 px; Settings' are 54, so rows drift 0.3 px each, at most 4.5 px.
 - `connect-sync-mono-code`: the join code in IBM Plex Mono is about 2 px narrower per half than in the reference's ui-monospace (`system-mono-face`); the wells' width and the second half's start, join state only.
 - `connect-sync-tick-role`: the reference's tick is a span with no role; Settings' is a check box. That one extra check box.
-- `connect-sync-mono-wrap`: the recovery key field's IBM Plex Mono is wider than the reference's ui-monospace (`system-mono-face`), so on a phone the 18 pasted words take four lines instead of three. Line count only, that one text.
+- `connect-sync-mono-wrap`: the recovery key field's IBM Plex Mono is wider than the reference's ui-monospace (`system-mono-face`), so the 18 pasted words wrap differently: four lines instead of three on a phone, and a field up to 3 px taller with its text 3 px higher. That field and its text only.
