@@ -142,8 +142,10 @@ luma-charger.target instead of the session: no Shell, modem, IMS, Android or
 network. The battery level is shown on the boot splash for a few seconds and
 on each press of the power key, and the display is off otherwise. Holding the
 power key for two seconds starts the phone; when the charger has been gone
-for ten seconds the phone powers off. The modem, Wi-Fi and compute processors
-are stopped while it charges. Every other boot, and every machine without
+for ten seconds the phone powers off, and so it does, cleanly, when the
+battery stays at 2% and discharging for a minute on a charger too weak even
+for this. The modem, Wi-Fi and compute processors are stopped while it
+charges. Every other boot, and every machine without
 that bootloader flag, is untouched.
 
 %package crash-evidence
@@ -331,8 +333,9 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 - Add luma-vitals-charger: a boot with androidboot.mode=charger gets
   luma-charger.target (sysinit only); the level on the boot splash, display
   off otherwise, power key shows it, a 2 s hold starts the phone from 3%, the
-  phone powers off 10 s after the charger is removed, and the modem, Wi-Fi
-  and compute processors are stopped while it charges
+  phone powers off 10 s after the charger is removed or after 60 s at 2% and
+  discharging, and the modem, Wi-Fi and compute processors are stopped while
+  it charges
 - power-guard: power off cleanly when every system battery stays at 2% or
   less and discharging on mains power for 60 s
 

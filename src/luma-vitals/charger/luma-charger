@@ -47,6 +47,11 @@ UNPLUGGED_SECONDS = 10.0
 POLL_SECONDS = 60.0
 #: The battery appears once the charger firmware is up.
 BATTERY_WAIT_SECONDS = 90.0
+#: A charger that gives less than even this boot draws (a port that never
+#: enumerated the phone gives 0.5 W): power off cleanly at the power guard's
+#: floor rather than brown out. Off, the PMIC charges on its own.
+FLOOR_PERCENT = 2
+FLOOR_SECONDS = 60.0
 #: Below this a full boot would only drain the battery to the power guard's
 #: floor (2%) and turn the phone off again.
 START_MIN_PERCENT = 3
@@ -297,6 +302,7 @@ class Charger:
         self.hide_at: float | None = None
         self.held_since: float | None = None
         self.unplugged_since: float | None = None
+        self.floor_since: float | None = None
 
     def show(self, too_low: bool = False) -> None:
         battery = self.supplies.battery()
@@ -323,7 +329,7 @@ class Charger:
             self.show()
 
     def tick(self) -> str | None:
-        """Deadlines: 'start' or 'off' end the charger."""
+        """Deadlines: 'start', 'off' or 'empty' end the charger."""
         now = self.clock()
         # The kernel boots the modem on its own, often after this service
         # started (FP6: modem up ~25 s into a charger boot), so look each time.
@@ -336,6 +342,16 @@ class Charger:
                 self.show(too_low=True)
             else:
                 return "start"
+        battery = self.supplies.battery()
+        if (battery and battery[0] is not None and battery[0] <= FLOOR_PERCENT
+                and battery[1] == "Discharging"):
+            if self.floor_since is None:
+                self.floor_since = now
+                log("Battery at the floor and discharging on the charger", 4, battery=battery)
+            elif now - self.floor_since >= FLOOR_SECONDS:
+                return "empty"
+        else:
+            self.floor_since = None
         if self.supplies.external():
             self.unplugged_since = None
         elif self.unplugged_since is None:
@@ -356,6 +372,8 @@ class Charger:
             deadlines.append(self.held_since + LONG_PRESS_SECONDS)
         if self.unplugged_since is not None:
             deadlines.append(self.unplugged_since + UNPLUGGED_SECONDS)
+        if self.floor_since is not None:
+            deadlines.append(self.floor_since + FLOOR_SECONDS)
         return max(0.05, min(deadlines) - now)
 
     def wait_for_battery(self, sock) -> bool:
@@ -403,6 +421,11 @@ class Charger:
                 return 0
             if outcome == "off":
                 self.power_off()
+                return 0
+            if outcome == "empty":
+                log("Battery empty on a charger that cannot keep up: powering off", 2,
+                    battery=self.supplies.battery())
+                systemctl("poweroff")
                 return 0
 
 

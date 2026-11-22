@@ -210,6 +210,16 @@ class ChargerTest(unittest.TestCase):
         self.assertIsNone(self.advance(charger.UNPLUGGED_SECONDS - 1))
         self.assertEqual(self.advance(1.1), "off")
 
+    def test_flat_on_a_charger_that_cannot_keep_up_powers_off(self):
+        self.fs.supply("qcom-battmgr-bat", capacity=2, status="Discharging")
+        self.assertIsNone(self.charger.tick())
+        self.assertIsNone(self.advance(charger.FLOOR_SECONDS - 1))
+        self.fs.supply("qcom-battmgr-bat", status="Charging")  # it caught up
+        self.assertIsNone(self.advance(2))
+        self.fs.supply("qcom-battmgr-bat", status="Discharging")
+        self.assertIsNone(self.advance(1))
+        self.assertEqual(self.advance(charger.FLOOR_SECONDS), "empty")
+
     def test_start_restarts_processors_and_isolates_the_default(self):
         self.charger.processors.stop_idle()
         self.charger.start_phone("test")
