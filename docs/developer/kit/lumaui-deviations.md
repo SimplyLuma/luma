@@ -179,6 +179,9 @@ Depot (`depot-redesign`) against the Design Center mockup:
 
 ## App permissions (ADR-052 step 3)
 
-Pixel mode at 2x (`spec.scale`) against design-center 8bd4ccf `mockups/app-perms`; VM captures at 2x. Text and glyph strokes (Lucide at LumaUI's 1.6) count as text: heat there is allowed and the verdict's mean leaves them out (`glyphs_as_text`, `mean_without_text`).
+Pixel mode at 2x (`spec.scale`) against design-center `mockups/app-perms` (review 3: 2659aed; the banner at 42e7cbf); VM captures at 2x with `LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1`. App artwork (Valet's and Settings' tiles, the offer's tile) is left out of every score (`exclude_groups`). Text and glyph strokes (Lucide at LumaUI's 1.6) count as text: heat there is allowed and the verdict's mean leaves them out (`glyphs_as_text`, `mean_without_text`).
 - valet-keeps-its-header: spec section 1 keeps Valet's header and its main column's surface (the recessed card under the app's lit header wash); the reference draws its own header on a flat window fill, replaced in the comparison by Valet's measured surface. The sheet is compared over its blocks.
+- lumaui-controls-canonical: LumaUI's real controls are canonical (the radio dot's accent, the switch, button rims); their pixels are left out of the fill-heat check (`fill_exclude`), the mean still counts them.
+- shell-banner-as-built: the Shell banner's placement, type, badge and Not now width are accepted as built; its buttons are left out of the fill-heat check.
+- settings-page-wash: the page's top hue wash is Settings' own material; Settings is compared over its content, and the wash's band (the island's top 300 px) is left out.
 - translucent-shell-material-folder-offer: the folder offer is the Shell's standard banner, whose material shows what is behind it; compared over its content (tile and badge, words, buttons). The Shell's banner metrics are canonical (layer-permissions review).
