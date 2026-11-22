@@ -1,7 +1,7 @@
 {
  "app": "connect-sync-banner",
- "title": "Connect Sync: the standard banners (design-center daccee5, mockups/connect-sync/banner.html)",
- "about": "The Shell's standard notification banner showing Valet's restore notification and gnome-shell 0384's recovery-key banner, in pixel mode.",
+ "title": "Connect Sync: the standard banners (design-center 72259a4, mockups/connect-sync/banner.html)",
+ "about": "The Shell's standard notification banner showing Valet's restore notification and gnome-shell 0384's recovery-key banner, in pixel mode. Storage full and Removed from Sync use the same banner, drawn here from banner.html's own markup with their words (cs.js STATES).",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/banner.html",
@@ -40,11 +40,35 @@
      "wait": 600
     }
    ]
+  },
+  {
+   "name": "quota",
+   "about": "Storage full (0384)",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "CS.load().then(() => { document.getElementById('stage').innerHTML = `<span class=\"bn-i\" style=\"background-image:url(${CS.AP('connect')})\"></span><span class=\"bn-src\">Luma Connect</span><span class=\"bn-when\">now</span><b class=\"bn-sum\">Storage full</b><span class=\"bn-body\">New changes stay on this device until there’s room.</span><span class=\"bn-acts\"><button type=\"button\">Manage storage</button></span>`; })",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "revoked",
+   "about": "Removed from Sync (0384)",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "CS.load().then(() => { document.getElementById('stage').innerHTML = `<span class=\"bn-i\" style=\"background-image:url(${CS.AP('connect')})\"></span><span class=\"bn-src\">Luma Connect</span><span class=\"bn-when\">now</span><b class=\"bn-sum\">Removed from Sync</b><span class=\"bn-body\">This device no longer syncs. Everything on it stays. Sign in to Luma Connect again to rejoin.</span><span class=\"bn-acts\"><button type=\"button\">Sign in again</button></span>`; })",
+     "wait": 600
+    }
+   ]
   }
  ],
  "phone_states": [
   "restored",
-  "keyjoin"
+  "keyjoin",
+  "quota",
+  "revoked"
  ],
  "groups": [
   {
