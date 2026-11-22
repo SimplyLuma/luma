@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.107%{?dist}
+Release:        1.luma.108%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -401,6 +401,17 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.108
+- The install sheet for every route (ADR-052 step 3): Files as three file
+  levels with the suggested one tagged, Uses for what the package asks for,
+  its device rules as one request, the fixed Never line; review mode for
+  command-line installs (valet_access, valet_review); phone and TV columns.
+- Depot asks with the same sheet (depot_access).
+- AppPermissions1 names each stray document's size, tracks a change a running
+  Flatpak takes at its next start (PendingRestart) and asks the shell to
+  restart it (RestartApp).
+- A .deb whose container has no /usr/share/pixmaps installs (icon lookup).
+
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.107
 - One permission store for every format (ADR-052 step 3): grants keyed by
   application ID in the desktop's permission store, the
