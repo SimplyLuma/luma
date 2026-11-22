@@ -53,12 +53,15 @@ class RestoreModelTests(unittest.TestCase):
         one = [dict(FIXTURE["rows"][1])]
         self.assertEqual(RestoreModel(one, []).done_notification(),
                          ("Your apps are ready", "1 app from your other devices is on this device."))
+        # On a TV the Shell's TV toast shows the count as its value (design-center fbb3764).
+        self.assertEqual(RestoreModel(done, FIXTURE["devices"]).done_notification(tv=True), ("Your apps are ready", "5 apps"))
+        self.assertEqual(RestoreModel(one, []).done_notification(tv=True), ("Your apps are ready", "1 app"))
 
     def test_notification_has_show(self):
         done = [dict(r, state="ready") for r in FIXTURE["rows"]]
         made = mock.Mock()
         with mock.patch.object(valet_restore.Gio.Notification, "new", return_value=made) as new:
-            note = valet_restore.done_notification(RestoreModel(done, FIXTURE["devices"]))
+            note = valet_restore.done_notification(RestoreModel(done, FIXTURE["devices"]), tv=False)
         self.assertIs(note, made)
         new.assert_called_once_with("Your apps are ready")
         made.set_body.assert_called_once_with("6 apps from Dell XPS 14 are on this ThinkPad.")

@@ -34,9 +34,10 @@ TV quick panel has no page model). Storage full and Removed from Sync post
 one banner each from "Luma Connect"; conflicts never do. A device that joins
 with the recovery key (RecoveryJoined) posts one banner on every syncing
 device, "ThinkPad joined with your recovery key", with Remove… (Settings
-['sync', 'remove', DEVICE]) and It was me; it stays until answered. On a TV,
-where the notification lip is hidden, these banners are the standard
-banner at x1.5 at the top right with the focus on the last action.
+['sync', 'remove', DEVICE]) and It was me; it stays until answered. On a TV
+these notices are the shared TV toast (the TV code routes every banner
+there); the recovery-key one says "Not you? Remove it from the quick panel.",
+where its actions are.
 
 Restoring apps (GetRestore, RestoreChanged): an app's grid, dock and launcher
 drawer tile (lumaPresentation/appDrawer.js, in luma-shell-presentation) at
@@ -60,15 +61,15 @@ status.html, restore.html; cs.css, cs.js).
  .../status/luma-sync-refresh-cw-symbolic.svg  |   7 +
  .../status/luma-sync-smartphone-symbolic.svg  |   5 +
  .../scalable/status/luma-sync-tv-symbolic.svg |   5 +
- data/theme/luma-shelf.css                     | 163 ++++
+ data/theme/luma-shelf.css                     | 143 ++++
  js/js-resources.gresource.xml                 |   3 +
  js/ui/appDisplay.js                           |  10 +
- js/ui/lumaConnectSync.js                      | 854 ++++++++++++++++++
- js/ui/lumaConnectSyncModel.js                 | 284 ++++++
+ js/ui/lumaConnectSync.js                      | 776 ++++++++++++++++++
+ js/ui/lumaConnectSyncModel.js                 | 284 +++++++
  js/ui/lumaConnectSyncRestore.js               | 133 +++
  js/ui/main.js                                 |  13 +
  js/ui/panel.js                                |  31 +
- 16 files changed, 1536 insertions(+)
+ 16 files changed, 1438 insertions(+)
 
 diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
 index 21e3eec..01ac411 100644
@@ -169,10 +170,10 @@ index 0000000..8507164
 +  <rect width="20" height="15" x="2" y="7" rx="2" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 889936a..491ff64 100644
+index 889936a..403ccbd 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
-@@ -3281,3 +3281,166 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+@@ -3281,3 +3281,146 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
  .luma-dockf-applications .luma-dockf-cell-name { height: 34px; }
  
  .luma-dockf-applications .luma-dockf-grid { padding: 12px; spacing: 8px; }
@@ -319,26 +320,6 @@ index 889936a..491ff64 100644
 +.luma-sync-page .luma-sync-action { height: 40px; padding: 0 18px; font-size: 14px; }
 +.luma-sync-page .luma-sync-link { margin-left: -2px; }
 +
-+/* TV: this patch's banners as the standard banner at TV scale, top right
-+ * (banner.html?posture=tv, ap.css .ban x1.5): 588 px, the focus a 3 px ring at x1.5. */
-+.luma-sync-tvban { width: 540px; padding: 21px 27px 21px 21px; border-radius: 30px; font-family: Figtree;
-+  background-color: #21252b; color: #eceef1; box-shadow: 0 27px 60px -27px rgba(0,0,0,.35); }
-+.luma-sync-tvban.luma-sync-light { background-color: #eceef1; color: #1f2328; }
-+.luma-sync-tvban-row { spacing: 18px; }
-+/* The standard banner's tile at 1.5 times: a 51 px box at 21,21, the theme icon's art 48 px centred (no negative margin: St wraps it). */
-+.luma-sync-tvban-icon { icon-size: 48px; padding: 1.5px; }
-+.luma-sync-tvban-col { margin-top: 1.5px; }
-+.luma-sync-tvban-src { font-size: 15px; font-weight: 700; color: rgba(236,238,241,.5); }
-+.luma-sync-tvban-when { font-size: 16.5px; color: rgba(236,238,241,.5); }
-+.luma-sync-tvban-sum { margin-top: 3px; font-size: 19.5px; font-weight: 700; }
-+.luma-sync-tvban-body { margin-top: 4.5px; font-size: 18.75px; color: rgba(236,238,241,.78); }
-+.luma-sync-light .luma-sync-tvban-src, .luma-sync-light .luma-sync-tvban-when { color: rgba(31,35,40,.5); }
-+.luma-sync-light .luma-sync-tvban-body { color: rgba(31,35,40,.78); }
-+.luma-sync-tvban-acts { margin-top: 16.5px; spacing: 9px; }
-+.luma-sync-tvban-button { height: 45px; padding: 0 19.5px; border-radius: 15px; font-size: 18px; font-weight: 650;
-+  color: #eceef1; background-color: #32363c; }
-+.luma-sync-light .luma-sync-tvban-button { color: #1f2328; background-color: #dfe1e4; }
-+.luma-sync-tvban-button:focus { box-shadow: 0 0 0 4.5px #ffffff; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
 index 03e1a30..0f0f1f3 100644
 --- a/js/js-resources.gresource.xml
@@ -390,10 +371,10 @@ index ec720ed..32b5990 100644
          const isMiddleButton = button && button === Clutter.BUTTON_MIDDLE;
 diff --git a/js/ui/lumaConnectSync.js b/js/ui/lumaConnectSync.js
 new file mode 100644
-index 0000000..b6b8439
+index 0000000..f4d38b0
 --- /dev/null
 +++ b/js/ui/lumaConnectSync.js
-@@ -0,0 +1,854 @@
+@@ -0,0 +1,776 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Luma Connect Sync in the Shell (ADR-054; design-center 38858a5,
 +// mockups/connect-sync: approve.html, status.html, cs.css, cs.js).
@@ -862,75 +843,6 @@ index 0000000..b6b8439
 +    }
 +}
 +
-+// ── On a TV ─────────────────────────────────────────────────────────────
-+// The notification lip is hidden on a TV (tv.js): this patch's banners are
-+// the standard banner at TV scale at the top right (banner.html?posture=tv),
-+// the remote's focus on the last action, answering the same notification.
-+class TvBanner {
-+    constructor(notification, onDone) {
-+        this._notification = notification;
-+        this.actor = new St.BoxLayout({style_class: 'luma-sync-tvban', reactive: true,
-+            orientation: Clutter.Orientation.VERTICAL});
-+        if (SurfaceMaterials.LIGHT_FAMILY.has(SurfaceMaterials.effectiveTreatment()))
-+            this.actor.add_style_class_name('luma-sync-light');
-+        const icon = new St.Icon({gicon: new Gio.ThemedIcon({name: CONNECT_ICON}), style_class: 'luma-sync-tvban-icon', y_align: Clutter.ActorAlign.START});
-+        const row = new St.BoxLayout({style_class: 'luma-sync-tvban-row'});
-+        row.add_child(icon);
-+        const column = new St.BoxLayout({style_class: 'luma-sync-tvban-col', orientation: Clutter.Orientation.VERTICAL, x_expand: true});
-+        const top = new St.BoxLayout();
-+        top.add_child(spaced('luma-sync-tvban-src', notification.source.title.toLocaleUpperCase(), 1.2));
-+        top.add_child(new St.Widget({x_expand: true}));
-+        top.add_child(new St.Label({style_class: 'luma-sync-tvban-when', text: _('now')}));
-+        column.add_child(top);
-+        column.add_child(new St.Label({style_class: 'luma-sync-tvban-sum', text: notification.title}));
-+        column.add_child(paragraph('luma-sync-tvban-body', notification.body, 25.5));
-+        const actions = new St.BoxLayout({style_class: 'luma-sync-tvban-acts'});
-+        this._buttons = notification.actions.map(action => {
-+            const button = new St.Button({style_class: 'luma-sync-tvban-button', label: action.label, can_focus: true});
-+            button.connect('clicked', () => {
-+                action.callback();
-+                notification.destroy(MessageTray.NotificationDestroyedReason.SOURCE_CLOSED);
-+            });
-+            actions.add_child(button);
-+            return button;
-+        });
-+        column.add_child(actions);
-+        row.add_child(column);
-+        this.actor.add_child(row);
-+        this.actor.connect('key-press-event', (_a, event) => {
-+            if (event.get_key_symbol() === Clutter.KEY_Escape || event.get_key_symbol() === Clutter.KEY_Back) {
-+                this.dismiss();
-+                return Clutter.EVENT_STOP;
-+            }
-+            return global.focus_manager.navigate_from_event(event) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
-+        });
-+        notification.connectObject('destroy', () => this.dismiss(), this);
-+        this._onDone = onDone;
-+    }
-+
-+    show() {
-+        const monitor = Main.layoutManager.primaryMonitor;
-+        Main.layoutManager.addTopChrome(this.actor);
-+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-+        const [, width] = this.actor.get_preferred_width(-1);
-+        this.actor.set_position(monitor.x + monitor.width - 72 * scale - width, monitor.y + 72 * scale);
-+        this._grab = Main.pushModal(this.actor);
-+        this._buttons.at(-1)?.grab_key_focus();
-+    }
-+
-+    dismiss() {
-+        if (!this.actor)
-+            return;
-+        this._notification.disconnectObject(this);
-+        if (this._grab)
-+            Main.popModal(this._grab);
-+        this._grab = null;
-+        this.actor.destroy();
-+        this.actor = null;
-+        this._onDone?.();
-+    }
-+}
-+
 +// ── Everything together ─────────────────────────────────────────────────
 +export class ConnectSync {
 +    constructor() {
@@ -1102,16 +1014,6 @@ index 0000000..b6b8439
 +            notification.addAction(banner.action, () => this._act(banner.action));
 +        notification.connect('activated', () => openSettings(Model.ROUTE.settings));
 +        source.addNotification(notification);
-+        this._tvBanner(notification);
-+    }
-+
-+    _tvBanner(notification) {
-+        if (posture() !== 'tv')
-+            return null;
-+        const banner = new TvBanner(notification);
-+        banner.show();
-+        this._lastTvBanner = banner;
-+        return banner;
 +    }
 +
 +    // A device joined with the recovery key: one standard banner on every
@@ -1129,10 +1031,11 @@ index 0000000..b6b8439
 +            source, title: banner.title, body: banner.body, isTransient: false,
 +            urgency: MessageTray.Urgency.HIGH,
 +        });
++        // On a TV the shared TV toast says it (tv.js); Remove… and It was me wait in the quick panel.
++        notification.tvToast = {sub: _('Not you? Remove it from the quick panel.')};
 +        notification.addAction(banner.actions[0], () => openSettings(banner.route));
 +        notification.addAction(banner.actions[1], () => {});
 +        source.addNotification(notification);
-+        this._tvBanner(notification);
 +        return notification;
 +    }
 +
