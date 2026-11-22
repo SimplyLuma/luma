@@ -15,9 +15,13 @@ screen, a pick pushes the page, Back returns. Wider, set_frame lays out
 the two panes as before. Narrowing shows the page the window was on; a
 window opened narrow shows the list unless a page was asked for. A TV
 keeps its frame at any width. The phone identity path is unchanged.
+
+Moving a part that holds the focus keeps the focus in the part on
+screen; GTK's own fallback focused the first sidebar row, and focusing a
+row selects it, which opened another page.
 ---
 diff --git a/shell/cc-luma-window.c b/shell/cc-luma-window.c
-index 3566197..75fa3c0 100644
+index 3566197..a737d9c 100644
 --- a/shell/cc-luma-window.c
 +++ b/shell/cc-luma-window.c
 @@ -77,16 +77,24 @@ typedef struct {
@@ -55,7 +59,7 @@ index 3566197..75fa3c0 100644
    if (f->stack && g_strcmp0 (f->shown, page) != 0)
      luma_list_first_show_detail (LUMA_LIST_FIRST (f->stack));
    g_free (f->shown);
-@@ -411,10 +421,101 @@ static void rebuild_destinations (Frame *f)
+@@ -411,10 +421,118 @@ static void rebuild_destinations (Frame *f)
    f->following = FALSE;
  }
  
@@ -84,6 +88,8 @@ index 3566197..75fa3c0 100644
 +static void place_parts (Frame *f, gboolean narrow)
 +{
 +  if (!f->window || narrow == (f->stack != NULL)) return;
++  GtkWidget *focus = gtk_root_get_focus (GTK_ROOT (f->window));
++  if (focus) g_object_ref (focus);
 +  g_object_ref (f->sidebar);
 +  g_object_ref (f->island);
 +  detach_part (f->sidebar);
@@ -103,6 +109,21 @@ index 3566197..75fa3c0 100644
 +      luma_application_window_set_frame (LUMA_APPLICATION_WINDOW (f->window), f->sidebar, f->island);
 +      queue_fit (f);
 +    }
++  /* Moving a part that held the focus makes GTK move it after the next paint, to the first focusable
++   * widget: a sidebar row, and focusing a row selects it, which opened that page. Keep the focus in
++   * the part on screen (where it was, else the page's row, else the page), so GTK has nothing to move. */
++  if (gtk_widget_get_mapped (f->window))
++    {
++      GtkWidget *shown = !f->stack ? NULL
++                         : g_str_equal (luma_list_first_get_showing (LUMA_LIST_FIRST (f->stack)), "detail") ? f->island
++                         : f->sidebar;
++      GtkWidget *row = GTK_WIDGET (gtk_list_box_get_selected_row (f->list));
++      if (!(focus && gtk_widget_get_root (focus) == GTK_ROOT (f->window) &&
++            (!shown || gtk_widget_is_ancestor (focus, shown)) && gtk_widget_grab_focus (focus)) &&
++          !(row && shown != f->island && gtk_widget_grab_focus (row)) && shown != f->sidebar)
++        gtk_widget_child_focus (f->island, GTK_DIR_TAB_FORWARD);
++    }
++  g_clear_object (&focus);
 +  g_object_unref (f->island);
 +  g_object_unref (f->sidebar);
 +}
@@ -157,7 +178,7 @@ index 3566197..75fa3c0 100644
    rebuild_destinations (f);
    cc_luma_shell_redraw (CC_LUMA_SHELL (f->shell));
    follow_page (CC_LUMA_SHELL (f->shell), cc_luma_shell_get_page (CC_LUMA_SHELL (f->shell)), f);
-@@ -500,8 +601,22 @@ GtkWidget *cc_luma_window_new (GtkApplication *application, CcLumaFixture *model
+@@ -500,8 +618,22 @@ GtkWidget *cc_luma_window_new (GtkApplication *application, CcLumaFixture *model
          luma_list_first_show_detail (LUMA_LIST_FIRST (f->stack)); /* asked for a page: open on it */
      }
    else
@@ -182,7 +203,7 @@ index 3566197..75fa3c0 100644
  
    g_object_set_data_full (G_OBJECT (window), "cf-frame", f, (GDestroyNotify) frame_free);
    /* Opening on a page with a text field put a blinking caret in it (About, Sharing): the window starts
-@@ -533,6 +648,7 @@ void
+@@ -533,6 +665,7 @@ void
  cc_luma_window_show_page (GtkWindow *window)
  {
    Frame *f = window ? g_object_get_data (G_OBJECT (window), "cf-frame") : NULL;
