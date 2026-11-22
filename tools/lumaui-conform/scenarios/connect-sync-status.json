@@ -1,7 +1,7 @@
 {
  "app": "connect-sync-status",
  "title": "Connect Sync: the status popover (design-center 38858a5, mockups/connect-sync/status.html)",
- "about": "The island popover per state (cs.js STATES), measured in pixel mode against crops of the real Shell popover (gnome-shell 0384) in a VM.",
+ "about": "The island popover per state (cs.js STATES), measured in pixel mode against crops of the real Shell popover (gnome-shell 0384) in a VM. The popover's own surface is the shell's translucent material and is not a fill; the tile, the action and the progress bar are.",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/status.html",
@@ -85,7 +85,7 @@
  "groups": [
   {
    "name": "fills",
-   "spec": "#stage, #stage .cs-line > span, #stage .cs-row button, #stage .cs-prog"
+   "spec": "#stage .cs-line > span, #stage .cs-row button, #stage .cs-prog"
   },
   {
    "name": "content",

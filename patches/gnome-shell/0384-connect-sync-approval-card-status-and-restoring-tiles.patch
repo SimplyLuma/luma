@@ -161,7 +161,7 @@ index 0000000..8507164
 +  <rect width="20" height="15" x="2" y="7" rx="2" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 889936a..be16522 100644
+index 889936a..d9766f1 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
 @@ -3281,3 +3281,137 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
@@ -247,9 +247,9 @@ index 889936a..be16522 100644
 +.luma-sync-tv .luma-sync-prog-fill { height: 6px; border-radius: 3px; }
 +.luma-sync-tv .luma-sync-msg { margin: 30px 0 0 12px; font-size: 18px; }
 +.luma-sync-tv .luma-sync-row { margin: 27px 18px 0 9px; }
-+.luma-sync-tv .luma-sync-action { height: 42px; padding: 0 18px; border-radius: 13.5px; font-size: 18px; }
-+.luma-sync-tv .luma-sync-link { height: 42px; margin: 21px 0 0 6px; padding: 0 12px; border-radius: 12px; font-size: 18px; }
-+.luma-sync-tv .luma-sync-action:focus, .luma-sync-tv .luma-sync-link:focus { border: 3px solid #ffffff; }
++.luma-sync-tv .luma-sync-action { height: 36px; padding: 0 15px; border: 3px solid transparent; border-radius: 13.5px; font-size: 18px; }
++.luma-sync-tv .luma-sync-link { height: 36px; margin: 21px 0 0 6px; padding: 0 9px; border: 3px solid transparent; border-radius: 12px; font-size: 18px; }
++.luma-sync-tv .luma-sync-action:focus, .luma-sync-tv .luma-sync-link:focus { border-color: #ffffff; }
 +
 +/* The approval card (cs.css .cs-appr): Shell-owned, top centre, 400 px. */
 +.luma-sync-appr { width: 400px; padding: 18px 20px; spacing: 0; border-radius: 22px; font-family: Figtree;
@@ -259,7 +259,7 @@ index 889936a..be16522 100644
 +.luma-sync-appr-from-icon { icon-size: 16px; }
 +.luma-sync-appr-from-text { font-size: 10px; font-weight: 700; color: rgba(236,238,241,.55); }
 +.luma-sync-light .luma-sync-appr-from-text { color: rgba(31,35,40,.55); }
-+.luma-sync-appr-head { margin-top: 14px; spacing: 12px; }
++.luma-sync-appr-head { min-height: 41px; margin-top: 14px; spacing: 12px; }
 +.luma-sync-appr-tile { width: 40px; height: 40px; border-radius: 11px; background-color: rgba(255,255,255,.08); }
 +.luma-sync-light .luma-sync-appr-tile { background-color: rgba(0,0,0,.05); }
 +.luma-sync-appr-glyph { icon-size: 20px; }
@@ -270,7 +270,7 @@ index 889936a..be16522 100644
 +.luma-sync-light .luma-sync-appr-body { color: rgba(31,35,40,.78); }
 +.luma-sync-appr-code { margin-top: 12px; spacing: 8px; }
 +/* 48 px wells as the reference's line-height 1 (Pango's line for the mono face is taller). */
-+.luma-sync-appr-well { height: 43px; padding: 5px 12px 0; border-radius: 14px; font-family: monospace; font-size: 28px;
++.luma-sync-appr-well { width: 55px; height: 43px; padding: 5px 12px 0; border-radius: 14px; font-family: monospace; font-size: 28px;
 +  font-weight: 600; background-color: rgba(255,255,255,.07); }
 +.luma-sync-light .luma-sync-appr-well { background-color: rgba(0,0,0,.05); }
 +.luma-sync-appr-buttons { margin-top: 16px; spacing: 8px; }
@@ -282,22 +282,22 @@ index 889936a..be16522 100644
 +/* Phone: a bottom sheet, full width, 44 px buttons. */
 +.luma-sync-appr-phone { width: auto; border-radius: 28px 28px 0 0; padding: 20px 20px 30px; }
 +.luma-sync-appr-phone .luma-sync-appr-button { height: 44px; }
-+/* TV: x1.5; the remote's focus is a 3 px white ring (inside the button). */
++/* TV: x1.5; the remote's focus is the reference's 3 px white ring at x1.5 (inside the button). */
 +.luma-sync-appr-tv { width: 600px; padding: 27px 30px; border-radius: 33px; }
 +.luma-sync-appr-tv .luma-sync-appr-from { spacing: 10.5px; height: 24px; }
 +.luma-sync-appr-tv .luma-sync-appr-from-icon { icon-size: 24px; }
 +.luma-sync-appr-tv .luma-sync-appr-from-text { font-size: 15px; }
-+.luma-sync-appr-tv .luma-sync-appr-head { margin-top: 21px; spacing: 18px; }
++.luma-sync-appr-tv .luma-sync-appr-head { min-height: 61px; margin-top: 21px; spacing: 18px; }
 +.luma-sync-appr-tv .luma-sync-appr-tile { width: 60px; height: 60px; border-radius: 16.5px; }
 +.luma-sync-appr-tv .luma-sync-appr-glyph { icon-size: 30px; }
 +.luma-sync-appr-tv .luma-sync-appr-title { height: 34px; font-size: 24px; }
 +.luma-sync-appr-tv .luma-sync-appr-sub { margin-top: 3px; font-size: 18px; }
 +.luma-sync-appr-tv .luma-sync-appr-body { margin-top: 21px; font-size: 18.75px; }
 +.luma-sync-appr-tv .luma-sync-appr-code { margin-top: 18px; spacing: 12px; }
-+.luma-sync-appr-tv .luma-sync-appr-well { height: 64px; padding: 8px 18px 0; border-radius: 21px; font-size: 42px; }
++.luma-sync-appr-tv .luma-sync-appr-well { width: 83px; height: 64px; padding: 8px 18px 0; border-radius: 21px; font-size: 42px; }
 +.luma-sync-appr-tv .luma-sync-appr-buttons { margin-top: 24px; spacing: 12px; }
-+.luma-sync-appr-tv .luma-sync-appr-button { height: 54px; border-radius: 16.5px; font-size: 19.5px; }
-+.luma-sync-appr-tv .luma-sync-appr-button:focus { border: 3px solid #ffffff; }
++.luma-sync-appr-tv .luma-sync-appr-button { height: 45px; border: 4.5px solid transparent; border-radius: 16.5px; font-size: 19.5px; }
++.luma-sync-appr-tv .luma-sync-appr-button:focus { border-color: #ffffff; }
 +
 +/* An app still restoring (restore.html .cs-tile): the ring in the accent. */
 +.luma-sync-restore-ring { color: -st-accent-color; }
