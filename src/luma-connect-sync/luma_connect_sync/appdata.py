@@ -686,6 +686,47 @@ class AppData:
         shutil.copy2(source, destination, follow_symlinks=False)
         return destination
 
+    def kept_versions(self, app: str) -> list[dict]:
+        """The copies of an app's files kept on this device after a conflict, newest first:
+        [{label, device, at, kept_until, files}] (label is the version's folder name, "<stamp> <device>")."""
+        root = self.versions_root / app
+        if not root.is_dir():
+            return []
+        out = []
+        for version in root.iterdir():
+            if not version.is_dir() or version.is_symlink():
+                continue
+            stamp, _, device = version.name.partition(" ")
+            try:
+                at = int(time.mktime(time.strptime(stamp, "%Y%m%d-%H%M")))
+            except ValueError:
+                at = int(version.stat().st_mtime)
+            files = sorted(p.relative_to(version).as_posix() for p in version.rglob("*") if p.is_file() and not p.is_symlink())
+            out.append({"label": version.name, "device": device, "at": at, "kept_until": at + VERSION_DAYS * 86400, "files": files[:50]})
+        return sorted(out, key=lambda v: -v["at"])
+
+    def use_version(self, target: Target, label: str) -> list[str]:
+        """Put a kept copy back in the app's folder (the app is closed); what it replaces is kept the same way."""
+        root = self.versions_root / target.app
+        version = root / label
+        if not label or "/" in label or label.startswith(".") or version.parent != root or not version.is_dir() or version.is_symlink():
+            raise SnapshotAborted("That copy isn't kept on this device any more.")
+        replaced = []
+        for source in sorted(p for p in version.rglob("*") if p.is_file() and not p.is_symlink()):
+            rel = source.relative_to(version).as_posix()
+            if not safe_relative(rel):
+                raise SnapshotAborted("a kept version names a path outside the app's folder")
+            current = target.folder / rel
+            if current.is_symlink():
+                raise SnapshotAborted("a kept version would write through a link")
+            if current.is_file():
+                self.keep_version(target, rel, current, self.device_name or "this device")
+            current.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, current, follow_symlinks=False)
+            replaced.append(rel)
+        shutil.rmtree(version, ignore_errors=True)
+        return replaced
+
     def prune_versions(self) -> None:
         root = self.versions_root
         if not root.is_dir():

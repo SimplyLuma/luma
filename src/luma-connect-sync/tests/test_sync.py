@@ -251,6 +251,18 @@ class DataTests(Base):
         siblings = self.a.appdata.siblings(ta)
         self.assertEqual([(v["path"], v["label"].startswith("Version from Desktop")) for v in siblings], [("data/documents/recipe.txt", True)],
                          "the losing copy is a labelled sibling on every device, never silently overwritten")
+        # Settings' versions page: the kept copy is listed, and Use this one… swaps it in, keeping what it replaces.
+        rows = self.b.appdata.kept_versions("org.example.Kiln")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["files"], ["data/documents/recipe.txt"])
+        self.assertEqual(rows[0]["kept_until"] - rows[0]["at"], 30 * 86400)
+        self.b.appdata.use_version(tb, rows[0]["label"])
+        self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), "from A\n")
+        after = self.b.appdata.kept_versions("org.example.Kiln")
+        self.assertEqual([r["files"] for r in after], [["data/documents/recipe.txt"]], "the replaced copy is kept in turn")
+        self.assertEqual([p.read_text() for p in self.b.appdata.versions_root.rglob("recipe.txt")], ["from B, newer\n"])
+        with self.assertRaises(Exception):
+            self.b.appdata.use_version(tb, "../../escape")
 
     def test_opt_out_and_delete(self) -> None:
         ta = self.a.target("org.example.Kiln")
