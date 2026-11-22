@@ -170,7 +170,7 @@
       "icon": "lumaui-arrow-right-symbolic",
       "source": "upstream/lucide/lumaui/arrow-right.svg",
       "sha256": "75e3cc5b0970e196f4f4cf46a7f742a8f7cdec8c428dffe359a77201175dba68",
-      "upstream_version": "1.48.0",
+      "upstream_version": "1.39.0",
       "gtk_symbolic_sha256": "857f9c17cb6a392677d10cacdd5975127331a72da5d2c278b377564a2156d628"
     },
     {
@@ -380,6 +380,15 @@
       "sha256": "76d8facc846a6b95ded9220ec89db214f650e13d463bb354f3c538263d7c0721",
       "upstream_version": "1.48.0",
       "gtk_symbolic_sha256": "996ab186390391aa24883e820f3bc542a9e2fd994796e724d01a6bd602309e5d"
+    },
+    {
+      "lucide": "cable",
+      "icon": "lumaui-cable-symbolic",
+      "source": "upstream/lucide/lumaui/cable.svg",
+      "sha256": "dae40223bcc31663eb5c174731e3743da2d0a49b58091691368545fa025600c2",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "34d4147ec9e01d77e49a4d4b2ffc8980f14d39474403d7279d48c913eee4ff5a",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/cable.svg"
     },
     {
       "lucide": "cake",
@@ -891,6 +900,15 @@
       "gtk_symbolic_sha256": "f717a79f45fc24beda5077a9130e890f0ac42f2ec30f3865df5e2b32fe409b92"
     },
     {
+      "lucide": "file-search",
+      "icon": "lumaui-file-search-symbolic",
+      "source": "upstream/lucide/lumaui/file-search.svg",
+      "sha256": "481096aa5fa76c20df6f613218855056a6cc9408dfe1b9acd92058822048504d",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "997429ea500d13c34b1c657b233395c4c7fdc1d6c28f8de4136502f96fef374d",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/file-search.svg"
+    },
+    {
       "lucide": "file-text",
       "icon": "lumaui-file-text-symbolic",
       "source": "upstream/lucide/lumaui/file-text.svg",
@@ -1301,6 +1319,15 @@
       "gtk_symbolic_sha256": "ae68170e34a0cae13ab7d75d80a26c5921ed2bd717e7c87b4c6f3ce9a633d0c9"
     },
     {
+      "lucide": "lightbulb",
+      "icon": "lumaui-lightbulb-symbolic",
+      "source": "upstream/lucide/lumaui/lightbulb.svg",
+      "sha256": "5d8071d6bef792be59aa998c5408a60e742c8d4d7a6208d57bf28f73aa450c6b",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "6a31893fddbda762a01b22d5b83613445055c10c187ef6689c29c02fd106dd28",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/lightbulb.svg"
+    },
+    {
       "lucide": "link",
       "icon": "lumaui-link-symbolic",
       "source": "upstream/lucide/lumaui/link.svg",
@@ -1554,7 +1581,7 @@
       "icon": "lumaui-monitor-smartphone-symbolic",
       "source": "upstream/lucide/lumaui/monitor-smartphone.svg",
       "sha256": "8e5bcf8a4c030bfe013e88d2a0cd0f519fc7c804141d50a2bf32454da20100b5",
-      "upstream_version": "1.48.0",
+      "upstream_version": "not stated in supplied SVG",
       "gtk_symbolic_sha256": "01aa67d9cb5c134fcc25b95fd44159c3499b400f002a936ce812638b0ae313ca"
     },
     {
@@ -2447,7 +2474,7 @@
       "icon": "lumaui-tablet-symbolic",
       "source": "upstream/lucide/lumaui/tablet.svg",
       "sha256": "d3f7609a62014154c728b774ce9410f9088773d0867411c12b8bf963b8645332",
-      "upstream_version": "1.48.0",
+      "upstream_version": "not stated in supplied SVG",
       "gtk_symbolic_sha256": "dbcd62fa35e7242eda8a791d678cbe373626b1aa8b5d0b8e39f6d65f76a19756"
     },
     {
@@ -2560,7 +2587,7 @@
       "icon": "lumaui-tv-symbolic",
       "source": "upstream/lucide/lumaui/tv.svg",
       "sha256": "1d47e5de7e912d21e1f431fdda9accd52095c3ad1e07d875bf89132232b2e97e",
-      "upstream_version": "1.48.0",
+      "upstream_version": "not stated in supplied SVG",
       "gtk_symbolic_sha256": "547ec673297366da1324723a1c6c7539de56c8fecbf9c26ffd12e0996e799fa2"
     },
     {

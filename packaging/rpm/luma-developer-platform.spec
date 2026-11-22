@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.152%{?dist}
+Release:        1.luma.154%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -382,6 +382,10 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
+- Prairie: lumaui-file-search, lumaui-cable and lumaui-lightbulb (Lucide),
+  for the app permission sheet and Settings.
+
 * Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.152
 - luma_window_set_hidden_from_capture(), luma_window_get_hidden_from_capture()
   and luma_window_get_capture_hiding_supported(): a window stays on screen

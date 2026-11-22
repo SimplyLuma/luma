@@ -874,3 +874,14 @@ Mutter 0042, ADR-053) is marked on its window tile with an eye-off chip,
 tile's accessible name; sharing that window still shows it. Screen tiles
 leave such windows out of their clones, so a screen preview shows what the
 screen share will. Tests: `tests/mutter/window-capture`. Shell .197.
+
+`0383-app-permissions-folder-offer-and-review.patch` (ADR-052 step 3): a
+`Refused(app, folder)` from `org.projectluma.AppPermissions1` becomes the
+standard notification banner from the app's source, the Settings icon as the
+Shell's badge (`lumaShellBadge`), "Music folder" / "Let Tide use your Music
+folder?", Allow and Not now (`AnswerOffer`; dismiss is Not now). On a TV the
+same banner at x1.5, top right, focus on Not now. `ReviewRequested` becomes
+Valet's "Kiln installed" notification whose Review runs `luma-install
+--review`. `lumaPermissionOffer.showOffer()` is the offer surface the layer
+permission offer (0381) can share. Tests: `tests/gnome-shell/app-permissions-policy.js`.
+Shell .199.

@@ -25,6 +25,7 @@ from .safety import cleanup_abandoned_user_transactions
 from . import workflow
 from .removal import apply_view, display_name, removal_view, unavailable_view
 from .valet_permissions import network_declared
+from .valet_access import Access
 from .valet_ticket import ValetTicket
 from .valet_fixture import ValetFixture
 from .desktop import iter_records
@@ -56,8 +57,11 @@ def valet_menu(window, extra=()):
 
 
 class InstallerWindow(AppWindow):
-    def __init__(self, application, path=None, remove_id=None, error=None):
+    def __init__(self, application, path=None, remove_id=None, error=None, review_key=None):
         self.path = path
+        #: A command-line install's review (valet_review): the sheet after the fact.
+        self.review_key = review_key
+        self.review_plan = None
         self.report = None
         self.eligible = False
         self.trust = None
@@ -88,7 +92,9 @@ class InstallerWindow(AppWindow):
         super().__init__(application=application, app_id='io.luma.Valet', title='Valet',
                          icon_name='io.luma.Valet', commands=commands,
                          geometry_scope='removal' if self.removing else 'install',
-                         default_width=820, default_height=410,
+                         # The install sheet (Files, Uses, Never) needs the room the removal ticket does not.
+                         default_width=820 if self.removing else 1180,
+                         default_height=410 if self.removing else 700,
                          minimum_width=340 if mobile_form_factor() else 720,
                          minimum_height=300)
         self.title_bar.set_name('vl-top')
@@ -125,7 +131,8 @@ class InstallerWindow(AppWindow):
         self.card.name.set_label('Reading application…')
         if remove_id: self.show_identity(remove_id)
         self.card.file_label.set_label(path.name if path else '')
-        self.card.set_phase('ready', 'Uninstall' if self.removing else 'Install', 'Reading application…')
+        self.card.set_phase('ready', 'Uninstall' if self.removing else 'Done' if review_key else 'Install',
+                            'Reading application…')
         self.card.primary.set_sensitive(False)
         self.card.advanced.set_sensitive(False)
         if error:
@@ -177,6 +184,14 @@ class InstallerWindow(AppWindow):
 
     def inspect_worker(self, remove_id, generation):
         try:
+            if self.review_key:
+                from . import valet_review
+                record = valet_review.record_for_key(self.review_key)
+                report, record = workflow.installed_report(valet_review.application_id(record, self.review_key))
+                plan = valet_review.plan_from_detail(valet_review.Service().detail(self.review_key))
+                report = replace(report, access=plan)
+                GLib.idle_add(self.inspected, report, record, generation)
+                return
             if remove_id:
                 report, record = workflow.installed_report(remove_id)
             else:
@@ -209,26 +224,22 @@ class InstallerWindow(AppWindow):
         self._declared_network = declared_network
         # The one permission vocabulary Depot uses too (luma_appkit.content_permissions).
         internet = PERMISSION_GLYPHS['internet']
-        # Placeholder rows for ADR-052 step 3 (the design is built on top): the file level
-        # Luma suggests from what the app is, and its package's device request, from
-        # report.access (package_access). The device switch decides whether it is granted.
-        access = dict(report.access or {})
-        files = dict(access.get("files") or {})
-        devices = dict(access.get("devices") or {})
-        level_words = {"chooser": "File picker only", "folders": "These folders", "all": "All your files"}
-        placeholder = []
-        if files:
-            word = level_words.get(str(files.get("level")), "File picker only")
-            named = ", ".join(str(name) for name in files.get("folders") or [])
-            placeholder.append((f"{word}: {named}" if named else word, "folder", True, False, None))
-        if devices.get("requests"):
-            def device_changed(allowed, values=devices):
-                values["granted"] = bool(allowed)
-            placeholder.append((str(devices.get("name") or "Devices"), str(devices.get("icon") or "usb"),
-                                bool(devices.get("default", True)), True, device_changed))
-        self.card.set_permissions(([
-            (internet[0], internet[1], declared_network, True, self._network_changed)
-        ] if declared_network is not None else []) + placeholder)
+        # ADR-052 step 3: the one permission sheet (Files, Uses, Never) for every format
+        # that has a plan (package_access); other formats keep the network chip.
+        if report.access and not self.removing:
+            native = (record or {}).get('format', report.kind) not in {'flatpak', 'flatpakref'}
+            access = Access(report.access, native=native, review=bool(self.review_key))
+            if self.review_key:
+                self.review_plan = access.chosen()
+            if declared_network is not None and 'network' in access.uses:
+                access.allowed['network'] = bool(declared_network)
+            access.listeners.append(self._access_changed)
+            self.card.set_access(access)
+        else:
+            self.card.set_access(None)
+            self.card.set_permissions([
+                (internet[0], internet[1], declared_network, True, self._network_changed)
+            ] if declared_network is not None else [])
         self.card.set_facts([
             ('Version', report.version or 'Not declared'),
             ('Package size', human_size(report.byte_size)),
@@ -243,13 +254,13 @@ class InstallerWindow(AppWindow):
             self.card.keep.set_tooltip_text('snapd retains an automatic snapshot according to system policy.')
         else: self.card.keep.set_tooltip_text(None)
         protected = self.removing and record is not None and not record.get('removable', True)
-        verb = 'Uninstall' if self.removing else 'Open' if report.kind == 'appimage' else 'Install'
+        verb = 'Uninstall' if self.removing else 'Review' if self.review_key else 'Open' if report.kind == 'appimage' else 'Install'
         self.set_title(report.title if protected else verb + ' · ' + report.title)
         self.populate_facts()
         if not self.eligible:
             return self.failed(architecture_mismatch_message(report))
         self.ready()
-        if not self.removing and report.kind == 'appimage':
+        if not self.removing and not self.review_key and report.kind == 'appimage':
             self.run_appimage()
         return False
 
@@ -276,6 +287,20 @@ class InstallerWindow(AppWindow):
         self.update_foot()
         self.open_record()
 
+    def _access_changed(self):
+        access = self.card.access
+        if self.review_key and access is not None:
+            # Installed already: a change here applies at once.
+            from . import valet_review
+            try:
+                valet_review.Service().apply(self.review_key, self.review_plan, access)
+                self.review_plan = access.chosen()
+            except Exception as error:
+                self.card.phase_label.set_label(str(error))
+            return
+        if access is not None and self._declared_network is not None and 'network' in access.uses:
+            self._network_changed(access.allowed.get('network', True))
+
     def _network_changed(self, allowed):
         if allowed == self._declared_network:
             self.permission_changes.pop('network', None)
@@ -296,6 +321,10 @@ class InstallerWindow(AppWindow):
             # Nothing to review: say why, offer Close, and never a red button or a data choice.
             apply_view(self.card, unavailable_view(message))
             self.closes_only = True
+            self.card.primary.set_sensitive(True)
+        elif self.review_key:
+            self.card.set_phase('ready', 'Done', message)
+            self.card.secondary.set_label('Open ' + self.report.title)
             self.card.primary.set_sensitive(True)
         else:
             advice = '\n'.join(self.report.warnings) if self.report and self.report.kind == 'android' else ''
@@ -423,8 +452,22 @@ class InstallerWindow(AppWindow):
         self._advanced_open = opened
         self.card.advanced.set_label('Advanced' if not opened else 'Close advanced')
 
+    def finish_review(self, open_it=False):
+        from . import valet_review
+        try:
+            valet_review.Service().finish(self.review_key)
+        except Exception:
+            pass  # still pending: the review is offered again next time
+        if open_it and self.record:
+            self.open_record()
+            GLib.timeout_add_seconds(2, lambda: self.close() or False)
+        else:
+            self.close()
+
     def primary_clicked(self, *_args):
         if self.busy or self.inspecting: return
+        if self.review_key:
+            self.finish_review(); return
         if self.closes_only:
             self.close(); return
         if self.done:
@@ -457,6 +500,9 @@ class InstallerWindow(AppWindow):
             if self.removing:
                 result = workflow.remove(self.record, keep)
             else:
+                if self.card.access is not None:
+                    # What the sheet shows is what is recorded (package_access.record_install).
+                    self.report = replace(self.report, access=self.card.access.chosen())
                 result = workflow.install(self.report, dict(self.permission_changes))
             GLib.idle_add(self.completed, result)
         except Cancelled:
@@ -625,6 +671,8 @@ class InstallerWindow(AppWindow):
         return False
 
     def secondary_clicked(self, *_args):
+        if self.review_key and not self.busy and not self.inspecting:
+            self.finish_review(open_it=True); return
         if self.busy:
             if self.transaction and self.transaction.cancel():
                 self.card.phase_label.set_label('Cancelling…')
@@ -766,7 +814,9 @@ class FixtureWindow(AppWindow):
         )),))
         super().__init__(application=application, app_id='io.luma.Valet', title='Valet',
                          icon_name='io.luma.Valet', commands=commands,
-                         default_width=720, default_height=340, minimum_width=340, minimum_height=300)
+                         default_width=1180 if self._fixture_state in self.fixture.apps or self._fixture_state == 'cli' else 720,
+                         default_height=700 if self._fixture_state in self.fixture.apps or self._fixture_state == 'cli' else 340,
+                         minimum_width=340, minimum_height=300)
         self.title_bar.set_name('vl-top')
         self.identity.set_tooltip_text('Valet menu')
         self.ticket = ValetTicket()
@@ -799,6 +849,12 @@ class FixtureWindow(AppWindow):
             self.fixture.step = 'Downloading from Flathub'
         elif self._fixture_state == 'advanced':
             self.fixture.advanced = True
+        elif self._fixture_state in self.fixture.apps:
+            # The permission sheet's samples (valet-app-perms.json): ?app=kiln|polychrome.
+            self.fixture.open_app(self._fixture_state)
+        elif self._fixture_state == 'cli':
+            self.fixture.open_app('kiln')
+        self._access_cache = {}
         self._render()
         if self.fixture.advanced:
             self.ticket.advanced.set_active(True)
@@ -993,6 +1049,22 @@ class FixtureWindow(AppWindow):
         ticket.name.set_label(app['n'])
         ticket.set_subtitle(app['desc'], app['dev'], verified=app['ok'])
         editable = app['fmt'] in {'flatpak', 'apk', 'exe'} and not f.done and not f.progress
+        if app.get('access'):
+            review = self._fixture_state == 'cli'
+            key = (app['id'], review)
+            if key not in self._access_cache:
+                self._access_cache[key] = Access(app['access'], native=app['fmt'] != 'flatpak', review=review,
+                                                 folders=list(f.folders))
+            ticket.set_access(self._access_cache[key])
+            ticket.file_label.set_label(app['file'])
+            ticket.set_stamp(None)
+            ticket.set_facts([('Version', app['v']), ('Size', app['inst']), ('Format', self.FORMATS[app['fmt']]),
+                              ('From', app['src']), ('Signed by', app['sig'] or 'Not signed')])
+            ticket.set_phase('ready', 'Done' if review else 'Install')
+            ticket.secondary.set_label('Open ' + app['n'] if review else 'Cancel')
+            self._show_advanced(app)
+            return
+        ticket.set_access(None)
         ticket.set_permissions([(row[0], row[1], f.permission_allowed(i), editable,
                                  (lambda _allowed, index=i: f.toggle_permission(index)))
                                 for i, row in enumerate(app['perms'])])
@@ -1039,6 +1111,8 @@ class InstallerApplication(Adw.Application):
         args = command.get_arguments()[1:]
         if len(args) == 2 and args[0] == "--remove":
             InstallerWindow(self, remove_id=args[1]).present()
+        elif len(args) == 2 and args[0] == "--review":
+            InstallerWindow(self, review_key=args[1]).present()
         elif len(args) == 1:
             file = command.create_file_for_arg(args[0])
             self.do_open([file], 1, "")
@@ -1091,8 +1165,8 @@ def main(argv=None):
     if os.environ.get('LUMA_VALET_FIXTURE'):
         return InstallerApplication().run([sys.argv[0]])
     if len(values) == 2 and values[0] == '--inspect-json': return inspect_json(Path(values[1]))
-    if len(values) == 2 and values[0] == '--remove': return InstallerApplication().run([sys.argv[0], *values])
+    if len(values) == 2 and values[0] in ('--remove', '--review'): return InstallerApplication().run([sys.argv[0], *values])
     if values in ([], ['--choose']): return InstallerApplication().run([sys.argv[0]])
     if len(values) != 1 or values[0].startswith('-'):
-        print('usage: luma-install [FILE | FOLDER] | --remove APP_ID', file=sys.stderr); return 2
+        print('usage: luma-install [FILE | FOLDER] | --remove APP_ID | --review APP', file=sys.stderr); return 2
     return InstallerApplication().run([sys.argv[0], str(Path(values[0]).expanduser().absolute())])

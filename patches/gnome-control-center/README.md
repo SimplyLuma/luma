@@ -351,3 +351,11 @@ Systems, Inc.") and a row that opens Cisco's terms
 rule allows for the active local session, then reads the status again.
 Without luma-openh264 the rows are left out; the Apps page does not wait for
 the status.
+
+`0110-lumaui-apps-permissions-every-format.patch` (ADR-052 step 3): one page
+per app for every format from `org.projectluma.AppPermissions1` (adapter
+`appperm`, CFAPPPERM): Files (three levels, folders as chips), Devices,
+Network and background, On screen (drawn by 0109 when it is in the build,
+through a weak `cc_luma_view_on_screen_render`), Used recently, Remove with
+the stray-document sheet; and Apps › Apps that can use all your files.
+Without the service an app's page keeps its older rows. Release .74.

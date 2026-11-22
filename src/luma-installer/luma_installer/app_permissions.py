@@ -348,12 +348,17 @@ class Permissions:
     def review_apps(self) -> list[str]:
         return sorted(app for app, value in self.store.lookup(TABLE, "review").items() if value == ["pending"])
 
+    def reason(self, app: str) -> str:
+        value = self._get("reason", app)
+        return value[0] if value else ""
+
     def summary(self, app: str) -> dict[str, object]:
         suggested = self._get("suggested", app)
         return {"level": self.level(app), "folders": self.named_folders(app),
                 "suggested_level": suggested[0] if suggested else "", "network": self.network(app),
                 "background": self.background(app), "autostart": self.autostart(app),
-                "review_pending": self.review_pending(app), "uses": self._get("uses", app)}
+                "review_pending": self.review_pending(app), "uses": self._get("uses", app),
+                "reason": self.reason(app), "recorded": bool(self._get("files", app))}
 
     def detail(self, app: str) -> dict[str, object]:
         suggested = self._get("suggested", app)
@@ -371,6 +376,9 @@ class Permissions:
             folders = [str(folder) for folder in files.get("folders") or [] if _plain(str(folder))]  # type: ignore[union-attr]
             existing = self._get("files", app)
             self._set("suggested", app, [str(files.get("suggested_level") or level), *folders])
+            if files.get("reason"):
+                # Why it has the level it has, for Settings' "Apps that can use all your files".
+                self._set("reason", app, [str(files.get("reason"))])
             if not existing:
                 self._set("files", app, [level if level in LEVELS else "chooser"])
                 self._set("folders", app, folders)
@@ -385,6 +393,17 @@ class Permissions:
                     self._set("devices", app, requests)
             if not self._get("network", app):
                 self._set("network", app, ["on"])
+            # Uses the person blocked on the sheet (valet_access.Access.chosen).
+            blocked = {str(use) for use in chosen.get("blocked") or [] if use in USES}  # type: ignore[union-attr]
+            if "network" in blocked:
+                self._set("network", app, ["off"])
+            if "autostart" in blocked:
+                self._set("autostart", app, ["off"])
+            if "background" in blocked:
+                self._set("background", app, ["no"], table="background")
+            for kind in sorted(blocked & set(PORTAL_DEVICES)):
+                table, entry = PORTAL_DEVICES[kind]
+                self._set(entry, app, ["no"], table=table)
             if review:
                 self._set("review", app, ["pending"])
         self._applied(app)
@@ -479,7 +498,7 @@ class Permissions:
     def forget(self, app: str) -> None:
         """An application was removed: its rows go with it."""
         for entry in ("files", "folders", "folder-history", "network", "autostart", "devices", "device-requests",
-                      "uses", "used", "suggested", "review"):
+                      "uses", "used", "suggested", "review", "reason"):
             self.store.delete(TABLE, entry, app)
         self.store.delete("background", "background", app)
         for table, entry in PORTAL_DEVICES.values():
@@ -528,17 +547,30 @@ def flatpak_apps() -> dict[str, dict[str, object]]:
         return dict(_FLATPAKS["apps"])  # type: ignore[arg-type]
     found: dict[str, dict[str, object]] = {}
     try:
-        listed = subprocess.run(["flatpak", "list", "--app", "--columns=application,name,origin,version"],
+        listed = subprocess.run(["flatpak", "list", "--app", "--columns=application,name,origin,version,installation"],
                                 capture_output=True, text=True, timeout=20).stdout
     except (OSError, subprocess.SubprocessError):
         listed = ""
     for line in listed.splitlines():
-        parts = (line.split("\t") + ["", "", "", ""])[:4]
+        parts = (line.split("\t") + ["", "", "", "", ""])[:5]
         if parts[0]:
             found[parts[0]] = {"format": "flatpak", "flatpak_id": parts[0], "name": parts[1] or parts[0],
-                               "origin": parts[2], "version": parts[3]}
+                               "origin": parts[2], "version": parts[3], "installation": parts[4]}
     _FLATPAKS.update({"at": time.monotonic(), "apps": found})
     return found
+
+
+def declared_level(app: str) -> str:
+    """A Flatpak's own file level from its deployed metadata (no subprocess); "" if not a Flatpak."""
+    from . import flatpak_permissions
+    for root in (Path.home() / ".local/share/flatpak", Path("/var/lib/flatpak")):
+        metadata = root / "app" / app / "current/active/metadata"
+        try:
+            text = metadata.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        return flatpak_permissions.level(flatpak_permissions.filesystems_from_metadata(text))[0]
+    return ""
 
 
 def origin(record: dict[str, object]) -> tuple[str, str]:
@@ -549,6 +581,9 @@ def origin(record: dict[str, object]) -> tuple[str, str]:
     pretty = userland.replace("-", " ").title().replace("Lts", "LTS") if userland else ""
     if kind == "flatpak":
         remote = str(record.get("origin") or record.get("remote") or "")
+        if remote in {"luma", "luma-system"} and str(record.get("flatpak_id") or "").startswith("org.projectluma.") \
+                and str(record.get("installation") or "system") == "system":
+            return "flatpak", "Built in"
         return "flatpak", ("Depot" if remote in {"luma", "depot", "luma-depot"} else
                            "Flathub" if remote == "flathub" else remote or "Flatpak")
     if kind == "deb":
@@ -711,9 +746,22 @@ class AppPermissionsService:
         for app in sorted(set(records) | set(self.model.known())):
             record = records.get(app, {})
             kind, source = origin(record) if record else ("flatpak" if not app.startswith(app_identity.PREFIX) else "unknown", "")
+            summary = self.model.summary(app)
+            if kind == "flatpak" and not summary["recorded"]:
+                # Not installed through Luma's sheet: what the bundle itself declares.
+                declared = declared_level(app)
+                if declared:
+                    summary["level"] = declared
+                    summary["reason"] = summary["reason"] or "declared"
             listed[app] = {"name": str(record.get("name") or app), "format": kind, "origin": source,
-                           "icon": str(record.get("icon") or ""), **self.model.summary(app)}
+                           "icon": str(record.get("icon") or ""),
+                           "application_id": str(record.get("application_id") or record.get("_id") or ""),
+                           "installation": str(record.get("installation") or ""), **summary}
         return listed
+
+    def all_files(self) -> list[str]:
+        """Every app that can use all your files: recorded so, or a Flatpak that declares it."""
+        return sorted(app for app, entry in self.apps().items() if entry.get("level") == "all")
 
     def detail(self, app: str) -> dict[str, object]:
         record = {**flatpak_apps(), **installed_records()}.get(app, {})
@@ -734,7 +782,7 @@ class AppPermissionsService:
         if name == "Apps":
             return GLib.Variant("a{sa{sv}}", {app: _variant_dict(values) for app, values in self.apps().items()})
         if name == "AllFilesApps":
-            return GLib.Variant("as", self.model.all_files_apps())
+            return GLib.Variant("as", self.all_files())
         if name == "ReviewPending":
             return GLib.Variant("as", self.model.review_apps())
         return None

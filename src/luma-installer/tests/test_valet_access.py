@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The install sheet's permission part (valet_access, valet_review): what it shows and what Install records."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from luma_installer import app_permissions, valet_review
+from luma_installer.app_permissions import MemoryStore, Permissions
+from luma_installer.valet_access import Access, NEVER, REVIEW
+
+APP = "org.projectluma.Installed.deb-polychrome-0123456789ab"
+FOLDERS = ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"]
+
+
+def plan(**kwargs):
+    with mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: name):
+        return app_permissions.plan(**kwargs)
+
+
+class Sheet(unittest.TestCase):
+    def test_suggested_level_per_app_kind_is_selected_and_tagged(self):
+        for categories, level, folders in ((["Graphics", "Photography"], "folders", ["Pictures"]),
+                                           (["AudioVideo", "Audio", "Player"], "folders", ["Music"]),
+                                           (["System", "FileManager"], "all", []),
+                                           (["Utility", "TextEditor"], "chooser", [])):
+            access = Access(plan(categories=categories), folders=FOLDERS)
+            self.assertEqual((access.level, access.suggested_level), (level, level))
+            self.assertEqual(access.folders, folders)
+        access = Access(plan(categories=["Graphics", "Photography"]), folders=FOLDERS)
+        self.assertEqual(access.level_detail("folders"), "Pictures")
+        self.assertEqual(access.level_detail("chooser"), "Only files you choose")
+        self.assertEqual(access.level_detail("all"), "Everything in your home folder")
+
+    def test_these_folders_not_suggested_opens_the_chooser(self):
+        access = Access(plan(categories=["Utility"]), folders=FOLDERS)
+        self.assertEqual(access.level_detail("folders"), "Pick folders")
+        self.assertFalse(access.chooser_open())
+        access.set_level("folders")
+        self.assertTrue(access.chooser_open())
+        access.set_folder("Music", True)
+        access.set_folder("Downloads", True)
+        self.assertEqual(access.level_detail("folders"), "Music, Downloads")
+        chosen = access.chosen()
+        self.assertEqual(chosen["files"]["level"], "folders")
+        self.assertEqual(chosen["files"]["folders"], ["Music", "Downloads"])
+        self.assertEqual(chosen["files"]["suggested_level"], "chooser")
+        # A suggested These folders keeps its own folders and needs no chooser.
+        suggested = Access(plan(categories=["Photography"]), folders=FOLDERS)
+        suggested.set_level("chooser")
+        suggested.set_level("folders")
+        self.assertFalse(suggested.chooser_open())
+        self.assertEqual(suggested.folders, ["Pictures"])
+
+    def test_uses_only_what_it_asks_for(self):
+        self.assertEqual(Access(plan(uses=["network", "camera", "notifications"])).uses,
+                         ["network", "camera", "notifications"])
+        self.assertEqual(Access(plan()).uses, [])  # nothing asked: no Uses block
+        # A native package declares nothing and gets the network as any host program does.
+        self.assertEqual(Access(plan(uses=["autostart"]), native=True).uses, ["network", "autostart"])
+
+    def test_blocked_uses_are_recorded(self):
+        with tempfile.TemporaryDirectory() as home:
+            access = Access(plan(uses=["network", "camera", "background", "autostart"]))
+            access.set_use("camera", False)
+            access.set_use("network", False)
+            access.set_use("autostart", False)
+            model = Permissions(MemoryStore(), home=Path(home))
+            model.install(APP, access.chosen())
+            self.assertFalse(model.network(APP))
+            self.assertFalse(model.autostart(APP))
+            self.assertEqual(model.store.lookup("devices", "camera"), {APP: ["no"]})
+
+    def test_device_request_on_by_default_and_off(self):
+        devices = {"name": "USB lighting and keyboards", "icon": "usb", "kinds": ["lighting", "hid"], "count": 2,
+                   "requests": ["lighting:1d50:6089", "hid:1532:0084"], "default": True}
+        access = Access(plan(devices=devices))
+        self.assertTrue(access.device_granted)
+        self.assertEqual(access.device_detail(), "Its package’s device rules ask for direct access to 2 kinds of device")
+        with tempfile.TemporaryDirectory() as home:
+            model = Permissions(MemoryStore(), home=Path(home))
+            model.install(APP, access.chosen())
+            self.assertEqual(model.devices(APP), devices["requests"])
+            access.set_device(False)
+            model.forget(APP)
+            model.install(APP, access.chosen())
+            self.assertEqual(model.devices(APP), [])  # installed without the rules
+            self.assertEqual(model.device_requests(APP), devices["requests"])
+
+    def test_never_line_is_fixed(self):
+        self.assertEqual(NEVER, "Never your keys, passwords, browser profiles, other apps’ data, "
+                                "or anything that runs when you sign in.")
+        self.assertEqual(REVIEW, "Installed from the command line with these. Change anything here.")
+
+
+class Review(unittest.TestCase):
+    def detail(self):
+        return {"level": "folders", "folders": ["Pictures"], "suggested_level": "folders", "suggested_folders": ["Pictures"],
+                "uses": ["network", "camera"], "network": False, "background": False, "autostart": False,
+                "device_requests": ["lighting:1d50:6089"], "granted_devices": ["lighting:1d50:6089"]}
+
+    def test_the_sheet_reads_what_the_command_line_recorded(self):
+        access = Access(valet_review.plan_from_detail(self.detail()), review=True)
+        self.assertTrue(access.review)
+        self.assertEqual((access.level, access.folders, access.suggested_level), ("folders", ["Pictures"], "folders"))
+        self.assertFalse(access.allowed["network"])
+        self.assertTrue(access.device_granted)
+        self.assertEqual(access.device["name"], "USB lighting")
+
+    def test_a_change_applies_at_once(self):
+        before = valet_review.plan_from_detail(self.detail())
+        access = Access(before, review=True)
+        access.set_level("chooser")
+        access.set_use("network", True)
+        access.set_device(False)
+        service = valet_review.Service.__new__(valet_review.Service)
+        calls = []
+        service.call = lambda method, signature, *args, reply=None: calls.append((method, args))
+        service.apply(APP, before, access)
+        self.assertEqual(calls, [("SetFileLevel", (APP, "chooser")), ("SetNetwork", (APP, True)),
+                                 ("SetDeviceRequests", (APP, False))])
+        calls.clear()
+        later = access.chosen()
+        access.set_level("folders")
+        access.set_folder("Music", True)
+        service.apply(APP, later, access)
+        self.assertEqual(calls, [("SetFileLevel", (APP, "folders")), ("SetFolder", (APP, "Music", True))])
+
+
+class AllFiles(unittest.TestCase):
+    def test_flatpaks_that_declare_home_are_listed(self):
+        service = app_permissions.AppPermissionsService.__new__(app_permissions.AppPermissionsService)
+        with tempfile.TemporaryDirectory() as home:
+            service.model = Permissions(MemoryStore(), home=Path(home))
+            service.model.install(APP, {"files": {"level": "all", "reason": "sync"}})
+            flatpaks = {"org.example.Files": {"format": "flatpak", "flatpak_id": "org.example.Files", "name": "Files",
+                                              "origin": "flathub", "installation": "system"},
+                        "org.example.Notes": {"format": "flatpak", "flatpak_id": "org.example.Notes", "name": "Notes",
+                                              "origin": "flathub", "installation": "user"}}
+            declared = {"org.example.Files": "all", "org.example.Notes": "chooser"}
+            with mock.patch.object(app_permissions, "flatpak_apps", return_value=flatpaks), \
+                    mock.patch.object(app_permissions, "installed_records", return_value={}), \
+                    mock.patch.object(app_permissions, "declared_level", side_effect=lambda app: declared.get(app, "")):
+                self.assertEqual(service.all_files(), ["org.example.Files", APP])
+                apps = service.apps()
+        self.assertEqual(apps[APP]["reason"], "sync")
+        self.assertEqual(apps["org.example.Files"]["reason"], "declared")
+        self.assertEqual(apps["org.example.Files"]["origin"], "Flathub")
+
+    def test_built_in(self):
+        record = {"format": "flatpak", "flatpak_id": "org.projectluma.Filer", "origin": "luma", "installation": "system"}
+        self.assertEqual(app_permissions.origin(record), ("flatpak", "Built in"))
+        self.assertEqual(app_permissions.origin({**record, "origin": "flathub"}), ("flatpak", "Flathub"))
+
+
+if __name__ == "__main__":
+    unittest.main()
