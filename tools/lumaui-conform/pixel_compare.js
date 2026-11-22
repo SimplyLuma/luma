@@ -144,7 +144,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
           return { mean_without_text: c2 ? s2 / c2 : 0 }; })(),
         heat: ch.toDataURL('image/png'), side: side.toDataURL('image/png') };
     }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups, m: (scenario.pixel?.text_pad ?? 2) * k, rim: (scenario.pixel?.fill_rim ?? 2) * k, noFill,
-      material: (scenario.pixel?.material || []).map(mt => ({ group: mt.group, edge: (mt.edge ?? 2) * k, ring: (mt.ring || 0) * k, inner: (mt.ring ? 1 : 0) * k })) });
+      material: (scenario.pixel?.material || []).map(mt => ({ group: mt.group, edge: (mt.edge ?? 2) * k, ring: (mt.ring || 0) * k, inner: (mt.ring ? (mt.inner ?? 1) : 0) * k })) });
     fs.writeFileSync(path.join(dir, `heat-${st}.png`), Buffer.from(r.heat.split(',')[1], 'base64'));
     fs.writeFileSync(path.join(dir, `pixel-${st}.png`), Buffer.from(r.side.split(',')[1], 'base64'));
     delete r.heat; delete r.side;

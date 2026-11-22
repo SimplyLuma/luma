@@ -695,6 +695,14 @@
       "variants": ["light"],
       "states": "^all$",
       "max_fill_over10": 0.006
+    },
+    {
+      "id": "tv-tile-edge-and-not-now-box",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review rulings: TV is the desktop at x1.5, so 1-2 px rims become up to 3 px. The tile's sub-pixel edge ring at x1.5 is a rim (scenario material: art ring 1.5 px each side), and Not now's slightly wider box with its designed focus ring are edges (edge pixels over ΔE 10 up to 10%).",
+      "mode": "pixel",
+      "apps": ["app-perms-offer-tv"],
+      "states": ".*"
     }
   ]
 }

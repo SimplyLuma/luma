@@ -72,7 +72,13 @@
    {
     "group": "badge",
     "ring": 3
+   },
+   {
+    "group": "art",
+    "ring": 1.5,
+    "inner": 1.5
    }
-  ]
+  ],
+  "max_edge_over10": 0.1
  }
 }
