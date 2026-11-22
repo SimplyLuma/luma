@@ -722,6 +722,10 @@ class ValetTicket(Gtk.Overlay):
         self._queue_phone()
         self._update_layout()
 
+    def access_locked(self) -> bool:
+        """Once Install is pressed the sheet is a record: changes go to Settings (review mode excepted)."""
+        return self.access is not None and not self.access.review and self.phase != "ready"
+
     def set_access(self, access: Access | None) -> None:
         """The permission sheet (Files, Uses, Never), or None for the plain chip row."""
         if self.access is not None and self._queue_phone in self.access.listeners:
@@ -732,6 +736,7 @@ class ValetTicket(Gtk.Overlay):
             self.set_permissions([])
         self.access_sheet.set_access(access)
         self.access_clamp.set_visible(access is not None)
+        self.access_clamp.set_sensitive(not self.access_locked())
         # The sheet is taller than the old chip row: a short window scrolls it rather than clipping Install.
         self.ticket_room.set_policy(Gtk.PolicyType.EXTERNAL,
                                     Gtk.PolicyType.AUTOMATIC if access is not None else Gtk.PolicyType.EXTERNAL)
@@ -785,6 +790,7 @@ class ValetTicket(Gtk.Overlay):
         `text` under the name and `action` in the bar (v71's sample: "Remove", not "Remove Harbor")."""
         self.phase = phase
         self.removing = removing
+        self.access_clamp.set_sensitive(not self.access_locked())
         self._phone_text = phone_text
         self._phone_action = phone_action
         self.primary_label.set_label(action)

@@ -222,6 +222,11 @@ class ValetPhone(Gtk.Box):
         if t.access is not None and not t.removing:
             # app-perms sheetPhone: header, facts, Files, Uses, Never; the decision in the bar.
             self._draw_access()
+            if t.access_locked():
+                child = self.column.get_first_child()
+                while child is not None:
+                    child.set_sensitive(child.get_name() == "vl-phone-head")
+                    child = child.get_next_sibling()
             return
         if t.removing and t.keep_choices.get_visible():
             self._draw_keep_choice()
