@@ -15,7 +15,8 @@
          attention: null | {reason: conflict|quota|revoked, detail, ...}, last_sync,
          enabled, categories: {apps, app_data, settings, appearance, wallpaper, keyboard,
          wifi, passwords, browser}, phase_one: [...], storage: {used, quota}, devices,
-         this_device} -->
+         this_device, device_name, set_up (the account has Sync: turning it on joins), member (this device is one),
+         recovery: {saved_at}} -->
     <method name="GetState"><arg name="json" type="s" direction="out"/></method>
     <method name="SetEnabled"><arg name="on" type="b" direction="in"/></method>
     <method name="SetCategory"><arg name="category" type="s" direction="in"/><arg name="on" type="b" direction="in"/></method>
@@ -83,7 +84,9 @@
     <signal name="RecoveryJoined"><arg name="device" type="s"/><arg name="name" type="s"/><arg name="class" type="s"/></signal>
 
     <!-- Restore, for Valet and the launcher: [{app, name, kind,
-         state: installing|restoring|waiting|ready|unavailable|failed|offered, progress, reason}] -->
+         state: installing|restoring|waiting|ready|unavailable|failed|offered, progress, reason,
+         from (the device id the app came from, as ListDevices names it), bytes (while restoring: the size of the data
+         being brought over, else null)}] -->
     <method name="GetRestore"><arg name="json" type="s" direction="out"/></method>
     <method name="GetAppState"><arg name="app" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <signal name="RestoreChanged"><arg name="app" type="s"/></signal>
