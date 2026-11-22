@@ -51,6 +51,8 @@
     <method name="DeleteAppData"><arg name="app" type="s" direction="in"/></method>
     <method name="ApplyPending"><arg name="app" type="s" direction="in"/><arg name="applied" type="b" direction="out"/></method>
     <method name="Quiesce"><arg name="app" type="s" direction="in"/></method>
+    <!-- {recent: [{app, name, from, at, files}], versions: {app: [{path, label, device, at}]}}: the losing copy of a
+         file changed on two devices is kept as a labelled sibling in the app's zone, never overwritten. -->
     <method name="ListConflicts"><arg name="json" type="s" direction="out"/></method>
     <signal name="AppsChanged"/>
 

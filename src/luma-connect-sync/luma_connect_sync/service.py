@@ -289,7 +289,13 @@ class Service:
                                   "progress": info.get("progress")})
 
     def m_ListConflicts(self, _sender):
-        return self._json(self.sync.local.get("conflicts", []))
+        """{recent: conflicts merged on this device, versions: {app: [labelled siblings kept in the app's zone]}}"""
+        versions = {}
+        for app, target in appdata.targets().items():
+            kept = self.sync.appdata.siblings(target)
+            if kept:
+                versions[app] = [{k: v for k, v in entry.items() if k != "file"} for entry in kept]
+        return self._json({"recent": self.sync.local.get("conflicts", []), "versions": versions})
 
     # ------------------------------------------------------------ polkit
     def _authorized(self, sender: str, action: str) -> bool:

@@ -255,6 +255,9 @@ class DataTests(Base):
         self.assertEqual(tree(ta.folder).get("data/only-b.txt"), b"b\n")
         self.assertEqual((ta.folder / "data/documents/recipe.txt").read_text(), "from B, newer\n")
         self.assertTrue(self.b.local.get("conflicts"))
+        siblings = self.a.appdata.siblings(ta)
+        self.assertEqual([(v["path"], v["label"].startswith("Version from Desktop")) for v in siblings], [("data/documents/recipe.txt", True)],
+                         "the losing copy is a labelled sibling on every device, never silently overwritten")
 
     def test_opt_out_and_delete(self) -> None:
         ta = self.a.target("org.example.Kiln")

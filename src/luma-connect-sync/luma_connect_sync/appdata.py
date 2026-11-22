@@ -553,8 +553,16 @@ class AppData:
             merged, kept = self.merge(target, base, manifest, remote, head.get("device_name") or "another device")  # type: ignore[union-attr]
             zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
             who = head.get("device_name") or head.get("device") or "another device"  # type: ignore[union-attr]
+            stamp = time.strftime("%-d %b")
             for item in kept:
                 side, rel = item.split(":", 1)
+                # The losing copy stays in the zone as a labelled sibling every device can list and restore
+                # (ADR-054 §5a: unmergeable conflicts keep both), and as a file here for 30 days.
+                entry = (manifest if side == "local" else remote)["files"][rel]
+                owner = (self.device_name or "this device") if side == "local" else who
+                self.engine.save(target.zone, f"sibling:{rel}:{entry['h'][:16]}", {
+                    "path": rel, "label": f"Version from {owner}, {stamp}", "device": self.device if side == "local" else head.get("device"),
+                    "at": int(time.time()), "file": entry, "current": head["snapshot"]})  # type: ignore[index,union-attr]
                 if side == "local":
                     self.keep_version(target, rel, target.folder / rel, self.device_name or "this device")
                 else:
@@ -591,6 +599,11 @@ class AppData:
 
     def _set_progress(self, app: str, state: str, value: float) -> None:
         self.set_info(app, state=state, progress=round(value, 3))
+
+    def siblings(self, target: Target) -> list[dict]:
+        """Kept versions of files that changed on two devices, newest first."""
+        return sorted((value for name, (_v, value, _w) in self.engine.all(target.zone).items() if name.startswith("sibling:")),
+                      key=lambda value: -value["at"])
 
     def delete_synced(self, target: Target) -> None:
         """Delete synced data: the zone goes from the Hub; this device's folder stays."""
