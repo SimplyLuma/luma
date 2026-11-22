@@ -40,6 +40,36 @@ class Launch(unittest.TestCase):
         self.assertFalse(vm.window_verdict(0.35, 0.34))  # something else changed the screen
         self.assertFalse(vm.window_verdict(0.01, 0.0))   # nothing really appeared
 
+    def test_unit_state_probe(self):
+        self.assertEqual(vm.parse_unit_state(0, "active\n"), "active")
+        self.assertEqual(vm.parse_unit_state(3, "inactive\n"), "inactive")
+        self.assertEqual(vm.parse_unit_state(3, "failed"), "failed")
+        # A probe that timed out or lost SSH is not the app closing.
+        self.assertEqual(vm.parse_unit_state(124, ""), "unknown")
+        self.assertEqual(vm.parse_unit_state(255, ""), "unknown")
+        self.assertEqual(vm.parse_unit_state(1, "Failed to connect to bus: No medium found"), "unknown")
+
+    def test_control_app_decides_who_a_failed_launch_is_about(self):
+        self.assertEqual(vm.judge_launch(False), "infrastructure")  # the control failed too: the VM
+        self.assertEqual(vm.judge_launch(True), "app")              # the control opened a window
+        self.assertEqual(vm.judge_launch(None), "app")              # no control: the finding stands
+
+    def test_emergency_mode_is_seen(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            serial = Path(folder) / "serial.log"
+            self.assertFalse(vm.in_emergency(serial))
+            serial.write_text("[ TIME ] Timed out waiting for device\nYou are in emergency mode. After")
+            self.assertTrue(vm.in_emergency(serial))
+
+    def test_qmp_socket_fits_af_unix(self):
+        short = Path("/srv/jobs/run-x")
+        self.assertEqual(vm.qmp_path(short), short / "qmp.sock")
+        deep = Path("/srv/dev-storage/depot-review/work/jobs/recheck-sub_va4DOdlqJIxg-20261122T123356/attempt-1/"
+                    "vm-x86_64/run-_zghsieq")
+        self.assertLess(len(str(vm.qmp_path(deep))), 108)
+        self.assertNotEqual(vm.qmp_path(deep), vm.qmp_path(deep.with_name("run-other")))
+
 
 if __name__ == "__main__":
     unittest.main()
