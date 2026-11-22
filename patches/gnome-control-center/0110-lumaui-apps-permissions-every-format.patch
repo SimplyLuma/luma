@@ -797,10 +797,10 @@ index 1855b8d..90a4e23 100644
    { "p-mic", "privacy" }, { "p-files", "privacy" }, { "p-diag", "privacy" }, { "p-dev", "privacy" },
 diff --git a/shell/cc-luma-view-app-permissions.c b/shell/cc-luma-view-app-permissions.c
 new file mode 100644
-index 0000000..f234ce6
+index 0000000..96ed6c1
 --- /dev/null
 +++ b/shell/cc-luma-view-app-permissions.c
-@@ -0,0 +1,770 @@
+@@ -0,0 +1,773 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* App permissions for every format (ADR-052 step 3; design-center 8bd4ccf,
 + * mockups/app-perms/settings.html): one page per app, whatever its format,
@@ -1480,6 +1480,9 @@ index 0000000..f234ce6
 +  gtk_widget_add_css_class (glyph, "ap-orig-glyph");
 +  GtkWidget *where = cf_text (line, NULL);
 +  luma_ui_apply_type_full (where, "meta", TRUE);
++  /* A phone is narrower than the line: it ellipsizes instead of widening the page. */
++  gtk_label_set_ellipsize (GTK_LABEL (where), PANGO_ELLIPSIZE_END);
++  gtk_label_set_ellipsize (GTK_LABEL (title), PANGO_ELLIPSIZE_END);
 +  gtk_box_append (GTK_BOX (origin), glyph);
 +  gtk_box_append (GTK_BOX (origin), where);
 +  gtk_box_append (GTK_BOX (words), origin);
