@@ -168,11 +168,17 @@ class Proof:
     def keyring(self, name: str) -> None:
         """TEST-ONLY: a passwordless autologin session has no login keyring; make a disposable one, unlocked with a
         random password that is never printed or kept (as tests/os/gate/browser-fixture-keyring.py does)."""
-        self.ssh(name, f"pkill -u {USER} -f gnome-keyring-daemon; sleep 2; rm -f {HOME}/.local/share/keyrings/login.keyring", check=False)
-        self.user(name, "head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=secrets --daemonize >/dev/null; sleep 2", check=False)
-        probe = self.user(name, "python3 -c \"import gi; gi.require_version('Secret','1'); from gi.repository import Secret; "
-                                "print(Secret.Collection.for_alias_sync(Secret.Service.get_sync(Secret.ServiceFlags.LOAD_COLLECTIONS, None), "
-                                "'default', 0, None).get_locked())\"", check=False).strip()
+        probe = ""
+        for _attempt in range(4):
+            # Stop whatever keyring the session (or D-Bus activation) started, then one with a throwaway password.
+            self.ssh(name, f"systemctl --user -M {USER}@ stop gnome-keyring-daemon.service gnome-keyring-daemon.socket 2>/dev/null; "
+                           f"pkill -u {USER} -f gnome-keyring-daemon; sleep 2; rm -f {HOME}/.local/share/keyrings/login.keyring", check=False)
+            self.user(name, "head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=secrets --daemonize >/dev/null; sleep 3", check=False)
+            probe = self.user(name, "python3 -c \"import gi; gi.require_version('Secret','1'); from gi.repository import Secret; "
+                                    "print(Secret.Collection.for_alias_sync(Secret.Service.get_sync(Secret.ServiceFlags.LOAD_COLLECTIONS, None), "
+                                    "'default', 0, None).get_locked())\"", check=False).strip()
+            if probe == "False":
+                break
         self.emit(f"{name}: login keyring unlocked (disposable test keyring)", probe == "False", probe)
 
     def enrol(self, name: str, device_id: str | None = None) -> None:
@@ -215,7 +221,7 @@ class Proof:
         self.cli("a", f"approve {join_id} --code {code_b}")
         ok, seconds = self.wait("approved", lambda: "Approved" in self.user("b", "cat /tmp/lcs-join.log"), 120, 2)
         status = self.status("b")
-        self.emit("a approved; b is a member at epoch 1", ok and status["account"]["standing"] == "member", f"{seconds:.0f} s")
+        self.emit("a approved; b is a member", ok and status["account"]["standing"] == "member", f"{seconds:.0f} s, epoch {status['account']['epoch']}")
         self.user("b", "systemctl --user restart luma-connect-syncd")
 
     def s_apps(self) -> None:

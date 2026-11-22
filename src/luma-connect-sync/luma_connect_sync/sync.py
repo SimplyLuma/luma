@@ -189,7 +189,12 @@ class Sync:
             if current is None or not self._same(current[1], value):
                 self.engine.save(apps.ZONE, name, value)
         installed = apps.installed_names()
-        for name, (_version, value, _writer) in sorted(self.engine.all(apps.ZONE).items()):
+        everything = sorted(self.engine.all(apps.ZONE).items())
+        # Valet's restore list shows every app at once: the ones not reached yet as Waiting.
+        for name, (_version, value, _writer) in everything:
+            if name not in installed and value.get("class", "computer") == self.device_class and not self.local.get(f"install:{name}"):
+                self._install_state(name, "waiting", value)
+        for name, (_version, value, _writer) in everything:
             if name in installed:
                 self._install_state(name, "ready", value)
                 continue
