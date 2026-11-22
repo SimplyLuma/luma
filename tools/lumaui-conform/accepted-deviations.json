@@ -665,6 +665,27 @@
       "subject": "^icon app-icon$",
       "prop": "^(missing|extra)$",
       "max_count": 2
+    },
+    {
+      "id": "connect-sync-insensitive-key",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "states": ["show", "confirm", "enter"],
+      "reason": "Review 1: a key button that can't be pressed yet (Continue, Turn on Sync, Join) wears LumaUI's insensitive style, which is canonical; sheet.html dims the key's own fill instead. Surface colour only, those three buttons.",
+      "subject": "^button \"(Continue|Turn on Sync|Join)\"$",
+      "prop": "^surface colour$",
+      "max_count": 1
+    },
+    {
+      "id": "connect-sync-mono-wrap",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet"],
+      "states": ["enter"],
+      "phone": true,
+      "reason": "The recovery key field's words are IBM Plex Mono, wider than the reference's ui-monospace (system-mono-face), so in a phone's 332 px field the 18 words take one more line.",
+      "subject": "^text \"orbit lantern",
+      "prop": "^lines$",
+      "max_count": 1
     }
   ]
 }

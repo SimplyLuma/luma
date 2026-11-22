@@ -22,6 +22,11 @@
 // scenario.pixel.exclude_groups names groups whose boxes are left out of every score (image
 // content such as artwork, which measures scaling rather than design), 1 px beyond each box;
 // the heat map greys them.
+// scenario.pixel.material_groups names groups whose boxes are material (a translucent or
+// blurred surface, button fills): inside them both images are masked to the same colour (the
+// pixels count, at ΔE 0), except a 2 px rim at each box's edge (size, position, radius), text
+// (each spec text box grown by 2 px) and the boxes of scenario.pixel.material_keep groups
+// (icon and badge art), which are compared as usual.
 const fs = require('fs'), path = require('path');
 const { chromium } = require('./lib/playwright');
 
@@ -29,7 +34,7 @@ const args = process.argv.slice(2), opt = k => { const i = args.indexOf('--' + k
 const scenario = JSON.parse(fs.readFileSync(opt('scenario'), 'utf8')), dir = opt('dir'), pngs = opt('pngs');
 const meta = JSON.parse(fs.readFileSync(path.join(dir, 'spec-meta.json'), 'utf8'));
 const variant = `${meta.theme}${meta.phone ? '-phone' : ''}`;
-const limits = Object.assign({ max_mean: 3, max_over10: 0.02, exclude_groups: [] }, scenario.pixel || {});
+const limits = Object.assign({ max_mean: 3, max_over10: 0.02, exclude_groups: [], material_groups: [], material_keep: [] }, scenario.pixel || {});
 const devFile = opt('deviations') || path.join(__dirname, 'accepted-deviations.json');
 const deviations = (fs.existsSync(devFile) ? JSON.parse(fs.readFileSync(devFile, 'utf8')).deviations || [] : [])
   .filter(d => d.mode === 'pixel' && (!d.apps || d.apps.includes(scenario.app)) && (!d.variants || d.variants.includes(variant)));
@@ -52,7 +57,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
     const fillGroup = scenario.pixel?.fills ? (spec.groups || []).find(g => g.name === scenario.pixel.fills) : null;
     const textBoxes = (spec.texts || []).map(t => t.box).filter(Boolean);
     const scopeBoxes = scopeDev ? (spec.groups.find(g => g.name === '@scope') || { boxes: [] }).boxes : null;
-    const r = await page.evaluate(async ({ a, b, groups, fills, texts, scope, excludeGroups }) => {
+    const r = await page.evaluate(async ({ a, b, groups, fills, texts, scope, excludeGroups, materialGroups, materialKeep }) => {
       const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
       const [ia, ib] = await Promise.all([load(a), load(b)]); const W = ia.width, H = ia.height;
       const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -61,17 +66,23 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
       const A = xa.getImageData(0, 0, W, H).data, Bd = xb.getImageData(0, 0, W, H).data;
       const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }, g = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
       const LAB = (r, gg, bb) => { const R = lin(r), G = lin(gg), Bb = lin(bb); const X = (R * 0.4124 + G * 0.3576 + Bb * 0.1805) / 0.95047, Y = R * 0.2126 + G * 0.7152 + Bb * 0.0722, Z = (R * 0.0193 + G * 0.1192 + Bb * 0.9505) / 1.08883; return [116 * g(Y) - 16, 500 * (g(X) - g(Y)), 200 * (g(Y) - g(Z))]; };
-      const skip = new Uint8Array(W * H);
+      const skip = new Uint8Array(W * H), mat = new Uint8Array(W * H);
       for (const gr of groups.filter(gr => excludeGroups.includes(gr.name))) for (const bx of gr.boxes)
         // 1 px beyond the box: the image's own edge pixels are resampled too.
         for (let y = Math.max(0, Math.floor(bx.y) - 1); y < Math.min(H, Math.ceil(bx.y + bx.h) + 1); y++)
           for (let x = Math.max(0, Math.floor(bx.x) - 1); x < Math.min(W, Math.ceil(bx.x + bx.w) + 1); x++) skip[y * W + x] = 1;
+      const keep = groups.filter(gr => materialKeep.includes(gr.name)).flatMap(gr => gr.boxes);
+      const kept = (x, y) => texts.some(t => x >= t.x - 2 && x < t.x + t.w + 2 && y >= t.y - 2 && y < t.y + t.h + 2) ||
+        keep.some(k => x >= k.x - 1 && x < k.x + k.w + 1 && y >= k.y - 1 && y < k.y + k.h + 1);
+      for (const gr of groups.filter(gr => materialGroups.includes(gr.name))) for (const bx of gr.boxes)
+        for (let y = Math.max(0, Math.ceil(bx.y + 2)); y < Math.min(H, bx.y + bx.h - 2); y++)
+          for (let x = Math.max(0, Math.ceil(bx.x + 2)); x < Math.min(W, bx.x + bx.w - 2); x++) if (!kept(x, y)) mat[y * W + x] = 1;
       const dE = new Float32Array(W * H); let over10 = 0, sum = 0, counted = 0;
-      for (let k = 0; k < W * H; k++) { if (skip[k]) continue; const i = k * 4, p = LAB(A[i], A[i + 1], A[i + 2]), q = LAB(Bd[i], Bd[i + 1], Bd[i + 2]);
+      for (let k = 0; k < W * H; k++) { if (skip[k]) continue; if (mat[k]) { counted++; continue; } const i = k * 4, p = LAB(A[i], A[i + 1], A[i + 2]), q = LAB(Bd[i], Bd[i + 1], Bd[i + 2]);
         const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); dE[k] = d; sum += d; counted++; if (d > 10) over10++; }
       const ch = cv(W, H), xh = ch.getContext('2d'), H2 = xh.createImageData(W, H);
       for (let k = 0; k < W * H; k++) { const i = k * 4, l = (A[i] * 0.3 + A[i + 1] * 0.59 + A[i + 2] * 0.11) * 0.35, t = Math.min(1, Math.max(0, (dE[k] - 3) / 27));
-        if (skip[k]) { H2.data[i] = H2.data[i + 1] = H2.data[i + 2] = 96; H2.data[i + 3] = 255; continue; }
+        if (skip[k] || mat[k]) { H2.data[i] = H2.data[i + 1] = H2.data[i + 2] = skip[k] ? 96 : 64; H2.data[i + 3] = 255; continue; }
         H2.data[i] = l + (255 - l) * t; H2.data[i + 1] = l * (1 - t) + 40 * t; H2.data[i + 2] = l * (1 - t) + 40 * t; H2.data[i + 3] = 255; }
       xh.putImageData(H2, 0, 0);
       const side = cv(W * 3 + 32, H + 28), xs = side.getContext('2d'); xs.fillStyle = '#16171a'; xs.fillRect(0, 0, side.width, side.height);
@@ -92,7 +103,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
       return { W, H, appW: ib.width, appH: ib.height, mean: counted ? sum / counted : 0, over10: counted ? over10 / counted : 0, excluded: W * H - counted, regions,
         fill_over10: fills ? (fillPx ? fillHot / fillPx : 0) : null, fill_px: fillPx,
         heat: ch.toDataURL('image/png'), side: side.toDataURL('image/png') };
-    }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups });
+    }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups, materialGroups: limits.material_groups, materialKeep: limits.material_keep });
     fs.writeFileSync(path.join(dir, `heat-${st}.png`), Buffer.from(r.heat.split(',')[1], 'base64'));
     fs.writeFileSync(path.join(dir, `pixel-${st}.png`), Buffer.from(r.side.split(',')[1], 'base64'));
     delete r.heat; delete r.side;
@@ -111,7 +122,8 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
   const pct = v => (v * 100).toFixed(2) + '%', f1 = v => v.toFixed(2);
   out.push(`# ${scenario.title || scenario.app} (pixel mode, ${variant}): ${pass ? 'PASS' : 'FAIL'}`, '',
     `Spec PNG against the app PNGs in \`${pngs}\`. A state passes at mean ΔE ≤ ${limits.max_mean} and ≤ ${pct(limits.max_over10)} of pixels over ΔE 10.` +
-      (limits.exclude_groups.length ? ` Left out of every score (grey in the heat map): ${limits.exclude_groups.join(', ')}.` : ''), '',
+      (limits.exclude_groups.length ? ` Left out of every score (grey in the heat map): ${limits.exclude_groups.join(', ')}.` : '') +
+      (limits.material_groups.length ? ` Material, masked to ΔE 0 inside a 2 px rim and outside text${limits.material_keep.length ? ' and ' + limits.material_keep.join(', ') : ''} (dark grey): ${limits.material_groups.join(', ')}.` : ''), '',
     '| state | app PNG | mean ΔE | pixels over ΔE 10 | verdict |', '|---|---|---|---|---|');
   for (const r of rows) out.push(r.missing ? `| ${r.state} | missing (${r.state}.png) | | | FAIL |`
     : `| ${r.state} | ${r.app}${r.appW !== r.W || r.appH !== r.H ? ` (${r.appW}×${r.appH} scaled to ${r.W}×${r.H})` : ''} | ${f1(r.mean)} | ${pct(r.over10)}${r.fill_over10 != null ? ` (fills ${pct(r.fill_over10)})` : ''} | ${r.pass ? 'PASS' : 'FAIL'}${r.deviations.length ? ` (accepted: ${r.deviations.join(', ')})` : ''} |`);
