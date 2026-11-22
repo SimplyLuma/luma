@@ -16,7 +16,8 @@ def filtered(runtime):
 
 class GraphicalBoundary(unittest.TestCase):
     def test_confined_domain_and_private_home(self):
-        with tempfile.TemporaryDirectory() as d, patch('pathlib.Path.home',return_value=Path(d)), patch.dict(os.environ,{'XDG_RUNTIME_DIR':str(Path(d)/'run')},clear=True), patch('luma_installer.launcher._start_bus_proxy',return_value=filtered(Path(d)/'run')), patch('luma_installer.launcher.launch_guard.run',return_value=(0,1.0,[])) as run, patch('luma_installer.launcher._person_folders',return_value=[Path(d).resolve()/'Documents']):
+        with tempfile.TemporaryDirectory() as d, patch('pathlib.Path.home',return_value=Path(d)), patch.dict(os.environ,{'XDG_RUNTIME_DIR':str(Path(d)/'run')},clear=True), patch('luma_installer.launcher._start_bus_proxy',return_value=filtered(Path(d)/'run')), patch('luma_installer.launcher.launch_guard.run',return_value=(0,1.0,[])) as run, patch('luma_installer.launcher._person_folders',return_value=[Path(d).resolve()/'Documents']), patch('luma_installer.sandbox_permissions.model',return_value=None):
+            # No permission store here: a capsule gets the folders it always had (sandbox_permissions).
             runtime=Path(d)/'run'
             (runtime/'at-spi').mkdir(parents=True)
             (runtime/'at-spi/bus').touch()
