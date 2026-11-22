@@ -176,3 +176,11 @@ Depot (`depot-redesign`) against the Design Center mockup:
 - charlie-info-rows: v71's Information lists its people as plain rows; LumaUI's DetailsRow is one control each (name and address), for the keyboard and screen readers.
 - charlie-photo-clip: v71 rounds a lone photo with its grid's 18 px clip (the photo inside is square); GTK clips the grid the same at the same box, and the comparator gives that clip to the photo.
 - charlie-open-key-wrap: v71's phone bar wraps its items (.crphbar flex-wrap) and, with a file picked, the Open key's glyph lands over its word: that bar is 8 px taller and its keys sit 4 px higher. LumaUI keeps the key on one line, as every other bar key.
+
+## Connect Sync (connect-sync-*)
+
+Luma account › Sync's sheets (`settings-connect-sync-sheet`) against design-center 38858a5 `mockups/connect-sync/sheet.html`:
+
+- `connect-sync-caret`: the reference draws the recovery key field's caret as a "|" character; GTK draws a real caret. The enter state's one "|" only.
+- `connect-sync-card-names`: the reference's rows are plain divs, so What syncs' and App data's cards are named after their first row, which in Settings is a switch with that name; the comparator pairs the card with the row. Size only, those two cards.
+- `connect-sync-restore-artwork`: Valet's restore list (`valet-restore`) draws Kiln's own artwork where the reference draws a placeholder tile, and a placeholder where the reference draws Recipe Box's app-window glyph; one app icon is reported missing and one extra.
