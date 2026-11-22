@@ -119,6 +119,10 @@ install -D -m0644 data/depot.css %{buildroot}%{_datadir}/luma-depot/depot.css
 install -D -m0644 data/depot-redesign.css %{buildroot}%{_datadir}/luma-depot/depot-redesign.css
 install -D -m0644 data/luma-logo-white.svg %{buildroot}%{_datadir}/luma-depot/luma-logo-white.svg
 install -D -m0644 data/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg %{buildroot}%{_datadir}/luma-depot/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg
+# Valet's permission sheet draws three Lucide glyphs the platform's icon set has not taken yet.
+for glyph in lumaui-file-search-symbolic lumaui-cable-symbolic lumaui-lightbulb-symbolic; do
+  install -D -m0644 data/icons/hicolor/scalable/actions/$glyph.svg %{buildroot}%{_datadir}/luma-installer/icons/hicolor/scalable/actions/$glyph.svg
+done
 for pictures in screenshots photos rooms; do
   install -d %{buildroot}%{_datadir}/luma-depot/$pictures
   install -m 0644 data/$pictures/*.webp %{buildroot}%{_datadir}/luma-depot/$pictures/
@@ -364,6 +368,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/luma-refusal-watch.service
 %{_unitdir}/multi-user.target.wants/luma-refusal-watch.service
 %dir %attr(0000,root,root) %{_datadir}/luma-installer/refused
+%{_datadir}/luma-installer/icons/
 %{_bindir}/luma-seed-app-baseline
 %{_unitdir}/luma-app-baseline.service
 %{_unitdir}/graphical.target.wants/luma-app-baseline.service

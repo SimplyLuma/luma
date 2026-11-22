@@ -100,9 +100,7 @@ button.valet-phone-row.choice { min-height: 42px; }
 .valet-phone.tv .valet-phone-access-heading { margin: 33px 6px 0; font-size: 19.5px; }
 .valet-phone.tv .valet-phone-list { border-radius: 30px; margin-top: 15px; }
 .valet-phone.tv button.valet-phone-row { min-height: 63px; padding: 12px 21px; }
-.valet-phone.tv button.valet-phone-row label.lumaui-t-list-title { font-size: 21.75px; }
-.valet-phone.tv button.valet-phone-row label.valet-phone-row-sub { font-size: 18px; }
-.valet-phone.tv button.valet-phone-row:focus-visible { outline: none; border-radius: 18px; box-shadow: inset 0 0 0 3px #fff; }
+.valet-phone.tv button.valet-phone-row:focus-visible { outline: none; border-radius: 18px; box-shadow: inset 0 0 0 4.5px #fff; }
 .valet-phone.tv .valet-radio { min-width: 27px; min-height: 27px; box-shadow: inset 0 0 0 2.25px @luma_faint; }
 .valet-phone.tv .valet-radio.on { box-shadow: none; }
 .valet-phone.tv .valet-radio.on > box { margin: 8.25px; min-width: 10.5px; min-height: 10.5px; }
@@ -500,11 +498,11 @@ class ValetPhone(Gtk.Box):
 
     @staticmethod
     def _radio(on: bool) -> Gtk.Widget:
-        dot = Gtk.Box()
+        dot = Gtk.Box(halign=Gtk.Align.END, valign=Gtk.Align.CENTER, hexpand=False)
         dot.add_css_class("valet-radio")
         if on:
             dot.add_css_class("on")
-            dot.append(Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, hexpand=True))
+            dot.append(Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER))
         return dot
 
     def _draw_access(self) -> None:
@@ -558,7 +556,15 @@ class ValetPhone(Gtk.Box):
         if self.tv and focus is not None:
             # Remote focus starts on the selected file level.
             focus.set_focus_on_click(False)
-            GLib.idle_add(lambda: focus.grab_focus() and False)
+
+            def grab() -> bool:
+                root = focus.get_root()
+                if root is not None:
+                    root.set_focus_visible(True)  # the remote's ring shows from the start
+                focus.grab_focus()
+                return GLib.SOURCE_REMOVE
+
+            GLib.idle_add(grab)
 
     def _draw_advanced_row(self) -> None:
         t = self.ticket

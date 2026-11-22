@@ -30,6 +30,9 @@ with "Move them to Documents" and "Keep its data" checked.
 
 Apps gains "Apps that can use all your files" with the count, and its page
 lists each app with origin and why and a switch; off is File picker only.
+
+Settings carries the Lucide file-search and cable glyphs in its resources
+(/org/gnome/Settings/icons) until the platform's icon set has them.
 ---
 diff --git a/shell/cc-luma-app-permissions.c b/shell/cc-luma-app-permissions.c
 new file mode 100644
@@ -734,10 +737,10 @@ index 1855b8d..90a4e23 100644
    { "p-mic", "privacy" }, { "p-files", "privacy" }, { "p-diag", "privacy" }, { "p-dev", "privacy" },
 diff --git a/shell/cc-luma-view-app-permissions.c b/shell/cc-luma-view-app-permissions.c
 new file mode 100644
-index 0000000..96fd7ba
+index 0000000..2f518cf
 --- /dev/null
 +++ b/shell/cc-luma-view-app-permissions.c
-@@ -0,0 +1,757 @@
+@@ -0,0 +1,768 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* App permissions for every format (ADR-052 step 3; design-center 8bd4ccf,
 + * mockups/app-perms/settings.html): one page per app, whatever its format,
@@ -1356,6 +1359,16 @@ index 0000000..96fd7ba
 +  return fixed;
 +}
 +
++/* Settings carries file-search and cable itself (gnome-control-center.gresource.xml.in). */
++static void
++own_glyphs (GtkWidget *widget)
++{
++  static gboolean added;
++  if (added) return;
++  added = TRUE;
++  gtk_icon_theme_add_resource_path (gtk_icon_theme_get_for_display (gtk_widget_get_display (widget)), "/org/gnome/Settings/icons");
++}
++
 +gboolean
 +cc_luma_view_app_permissions_render (View *v, const char *app, gint64 app_megabytes)
 +{
@@ -1365,6 +1378,7 @@ index 0000000..96fd7ba
 +  JsonObject *entry = cc_luma_app_perm_entry (perm, "apps", key);
 +  if (!entry) return FALSE;
 +  JsonObject *detail = cc_luma_app_perm_entry (perm, "detail", key);
++  own_glyphs (v->root);
 +  if (!detail && cc_luma_fixture_is_live (v->model) && g_strcmp0 (v->drawn_page, v->page) != 0)
 +    {
 +      /* Ask once when the page opens; the adapter publishes it and the page draws again. */
@@ -1571,6 +1585,52 @@ index b40dc46..6d3f2d5 100644
    for (guint i = 0; pages && i < json_array_get_length (pages); i++)
      {
        JsonObject *p = json_array_get_object_element (pages, i);
+diff --git a/shell/gnome-control-center.gresource.xml.in b/shell/gnome-control-center.gresource.xml.in
+index 1f7e85d..7424d0e 100644
+--- a/shell/gnome-control-center.gresource.xml.in
++++ b/shell/gnome-control-center.gresource.xml.in
+@@ -13,6 +13,12 @@
+     <file>luma-settings-system.css</file>
+   </gresource>
+ 
++  <!-- App permissions (0110): Lucide glyphs the platform's icon set has not taken yet -->
++  <gresource prefix="/org/gnome/Settings/icons/scalable/actions">
++    <file alias="lumaui-file-search-symbolic.svg">icons/lumaui-file-search-symbolic.svg</file>
++    <file alias="lumaui-cable-symbolic.svg">icons/lumaui-cable-symbolic.svg</file>
++  </gresource>
++
+   <!-- Panel icons -->
+   <gresource prefix="/org/gnome/Settings">
+     <file>style.css</file>
+diff --git a/shell/icons/lumaui-cable-symbolic.svg b/shell/icons/lumaui-cable-symbolic.svg
+new file mode 100644
+index 0000000..291419a
+--- /dev/null
++++ b/shell/icons/lumaui-cable-symbolic.svg
+@@ -0,0 +1,10 @@
++<!-- Lucide geometry, ISC; adapted to GTK 4.20+ symbolic stroke classes. -->
++<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-cable" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
++  <path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M17 21v-2" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M21 21v-2" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M3 5V3" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M7 5V3" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++</svg>
+diff --git a/shell/icons/lumaui-file-search-symbolic.svg b/shell/icons/lumaui-file-search-symbolic.svg
+new file mode 100644
+index 0000000..c5f5083
+--- /dev/null
++++ b/shell/icons/lumaui-file-search-symbolic.svg
+@@ -0,0 +1,7 @@
++<!-- Lucide geometry, ISC; adapted to GTK 4.20+ symbolic stroke classes. -->
++<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-file-search" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
++  <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M14 2v5a1 1 0 0 0 1 1h5" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <circle cx="11.5" cy="14.5" r="2.5" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M13.3 16.3 15 18" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++</svg>
 diff --git a/shell/luma-settings-you.css b/shell/luma-settings-you.css
 index c6528d3..98d66fb 100644
 --- a/shell/luma-settings-you.css

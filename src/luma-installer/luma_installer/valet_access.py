@@ -108,11 +108,19 @@ button.valet-use:checked image { color: @luma_ink_secondary; }
 _style_loaded: set[int] = set()
 
 
+#: Lucide glyphs the sheet draws that the platform's icon set does not have yet.
+ICON_DIRS = (Path("/usr/share/luma-installer/icons"), Path(__file__).resolve().parents[1] / "data/icons")
+
+
 def install_access_style() -> None:
     display = Gdk.Display.get_default()
     if display is None or id(display) in _style_loaded:
         return
     add_style_builder(lambda _appearance: _STYLE)
+    theme = Gtk.IconTheme.get_for_display(display)
+    for folder in ICON_DIRS:
+        if folder.is_dir() and str(folder) not in theme.get_search_path():
+            theme.add_search_path(str(folder))
     _style_loaded.add(id(display))
 
 
