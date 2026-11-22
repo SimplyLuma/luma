@@ -35,11 +35,11 @@ index 889936a..f128e0f 100644
 + * scale (x1.5) at the top right: 51 px icon at 21,21, text from x=90, source,
 + * title, body, content-width actions 45 px tall, the remote's focus a white ring. */
 +.luma-perm-toast-tv { width: 543px; padding: 21px 24px 21px 21px; spacing: 18px; border-radius: 30px;
-+  background-color: #15181d; color: #f2f3f5; font-family: Figtree;
++  background-color: #21252b; color: #f2f3f5; font-family: Figtree;
 +  box-shadow: 0 27px 60px -27px rgba(0,0,0,.35); }
 +.luma-perm-toast-tv.luma-surface-light { background-color: #eceef1; color: #1f2328; }
 +.luma-perm-toast-tile { width: 51px; height: 51px; }
-+.luma-perm-toast-badge { border: 3px solid #15181d; border-radius: 7.5px; }
++.luma-perm-toast-badge { border: 3px solid #21252b; border-radius: 7.5px; }
 +.luma-surface-light .luma-perm-toast-badge { border-color: #eceef1; }
 +.luma-perm-toast-column { spacing: 0; padding-top: 1.5px; }
 +.luma-perm-toast-top { height: 18px; }
@@ -53,8 +53,8 @@ index 889936a..f128e0f 100644
 +/* Opaque fills (the .1 white over the banner): St paints the focus ring, a
 + * spread shadow, under a translucent fill. */
 +.luma-perm-toast-button { height: 45px; padding: 0 19.5px; border-radius: 15px;
-+  font-size: 18px; font-weight: 650; color: #f2f3f5; background-color: #2c2f34; }
-+.luma-surface-light .luma-perm-toast-button { color: #1f2328; background-color: #dfe1e5; }
++  font-size: 18px; font-weight: 650; color: #f2f3f5; background-color: #32363c; }
++.luma-surface-light .luma-perm-toast-button { color: #1f2328; background-color: #dfe1e4; }
 +.luma-perm-toast-tv .luma-perm-toast-actions .luma-perm-toast-button:focus { box-shadow: 0 0 0 4.5px #ffffff; }
  .luma-notification-lip .notification-banner.luma-lip-card .message-header { min-height: 12px; spacing: 0; }
  .luma-notification-lip .notification-banner.luma-lip-card .message-header .message-header-content { spacing: 8px; }
@@ -78,7 +78,7 @@ new file mode 100644
 index 0000000..be0f491
 --- /dev/null
 +++ b/js/ui/lumaAppPermissions.js
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,124 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// App permissions for every format (ADR-052 step 3), the Shell's part:
 +// - the folder offer. org.projectluma.AppPermissions1 emits Refused(app,
@@ -113,6 +113,8 @@ index 0000000..be0f491
 +                Gio.DBusSignalFlags.NONE, (_c, _s, _p, _i, _n, params) => this._refused(...params.deepUnpack())),
 +            this._bus.signal_subscribe(BUS_NAME, BUS_NAME, 'ReviewRequested', OBJECT_PATH, null,
 +                Gio.DBusSignalFlags.NONE, (_c, _s, _p, _i, _n, params) => this._review(...params.deepUnpack())),
++            this._bus.signal_subscribe(BUS_NAME, BUS_NAME, 'RestartRequested', OBJECT_PATH, null,
++                Gio.DBusSignalFlags.NONE, (_c, _s, _p, _i, _n, params) => this._restart(...params.deepUnpack())),
 +        ];
 +    }
 +
@@ -141,6 +143,28 @@ index 0000000..be0f491
 +        });
 +        this._offers.set(key, notification);
 +        notification.connect('destroy', () => this._offers.delete(key));
++    }
++
++    // Settings' "Restart <App>": ask the app to quit the normal way (its own unsaved-work
++    // prompt can appear and keep it open), then open it again once it has closed. Never killed.
++    _restart(app) {
++        const {app: shellApp} = appInfo(app);
++        if (!shellApp || shellApp.get_state() === Shell.AppState.STOPPED)
++            return;
++        let timeout = 0;
++        const id = shellApp.connect('notify::state', () => {
++            if (shellApp.get_state() !== Shell.AppState.STOPPED)
++                return;
++            shellApp.disconnect(id);
++            GLib.source_remove(timeout);
++            shellApp.activate();
++        });
++        // The person kept it open from its own prompt: stop waiting after a while.
++        timeout = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 300, () => {
++            shellApp.disconnect(id);
++            return GLib.SOURCE_REMOVE;
++        });
++        shellApp.request_quit();
 +    }
 +
 +    _review(app, name) {

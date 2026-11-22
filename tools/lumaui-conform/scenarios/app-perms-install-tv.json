@@ -21,7 +21,7 @@
    "window": "#stage",
    "spec": [
     {
-     "eval": "(() => { const k='polychrome', cli=false, x=APX.APPS[k], w=document.getElementById('w-valet'), st=document.getElementById('stage'); w.style.setProperty('--a', x.a); w.style.setProperty('--b', x.b); if (document.documentElement.dataset.posture === 'desktop') st.innerHTML = `<header class=\"vthd\">${APX.head(k)}</header><div class=\"vtmid\">${APX.sheet(k, cli)}</div>`; else { st.innerHTML = APX.sheetPhone(k); if (document.documentElement.dataset.posture === 'tv') st.querySelector('.vlp-list .vlp-row.on')?.classList.add('tvf'); } })()",
+     "eval": "(() => { const k='polychrome', cli=false, x=APX.APPS[k], w=document.getElementById('w-valet'), st=document.getElementById('stage'); w.style.setProperty('--a', x.a); w.style.setProperty('--b', x.b); if (document.documentElement.dataset.posture === 'desktop') st.innerHTML = `<header class=\"vthd\">${APX.head(k)}</header><div class=\"vtmid\">${APX.sheet(k, cli)}</div>`; else { st.innerHTML = APX.sheetPhone(k, document.documentElement.dataset.posture === 'tv' ? 72 : 88); if (document.documentElement.dataset.posture === 'tv') st.querySelector('.vlp-list .vlp-row.on')?.classList.add('tvf'); } })()",
      "wait": 600
     },
     {

@@ -122,6 +122,12 @@ button.valet-phone-row.choice { min-height: 42px; }
 .valet-phone.tv .valet-phone-head.access > box { margin-top: 12px; }
 .valet-phone.tv button.valet-phone-row label.valet-phone-row-sub { margin-top: 4px; }
 .valet-phone.tv switch.lumaui-switch { --lumaui-switch-knob: 24px; --lumaui-switch-inset: 4.5px; }
+/* The bar (Cancel, Install) at TV scale too: the window's bar metrics x1.5. */
+.lumaui-action-center.valet-tv { --lumaui-ac-bar-radius: 24px; --lumaui-ac-bar-padding: 6px; --lumaui-ac-bar-gap: 6px;
+  --lumaui-ac-bar-bottom: 36px; --lumaui-ac-control-height: 54px; --lumaui-ac-control-radius: 18px;
+  --lumaui-ac-control-padding-x: 18px; --lumaui-ac-icon: 24px; }
+.lumaui-action-center.valet-tv button.lumaui-bar-button { font-size: 19.5px; }
+.lumaui-action-center.valet-tv box.lumaui-ac-row.word-pair button.lumaui-bar-button.text { min-width: 81px; }
 """
 _style_loaded: set[int] = set()
 
@@ -479,6 +485,7 @@ class ValetPhone(Gtk.Box):
     def set_tv(self, tv: bool) -> None:
         """TV posture: the same column at TV scale (840 px), centred; focus starts on the file level."""
         (self.column.add_css_class if tv else self.column.remove_css_class)("tv")
+        (self.bar.add_css_class if tv else self.bar.remove_css_class)("valet-tv")
         self.column.set_size_request(840 if tv else -1, -1)
         self.column.set_halign(Gtk.Align.CENTER if tv else Gtk.Align.FILL)
         self._page_key = None

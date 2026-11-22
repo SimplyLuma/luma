@@ -1625,7 +1625,9 @@
      "version": "2.4.1",
      "data_bytes": 80000000,
      "declared_level": "",
-     "stray_documents": [],
+     "stray_documents": ["Glaze tests.kiln", "Studio plan.pdf"],
+     "stray_sizes": [1200000, 340000],
+     "pending_restart": false,
      "devices": [
       {
        "kind": "camera",

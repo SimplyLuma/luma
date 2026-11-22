@@ -40,6 +40,7 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -624,6 +625,17 @@ def stray_documents(data: Path | None, limit: int = 50) -> list[str]:
     return found
 
 
+def stray_sizes(data: Path | None, documents: list[str]) -> list[int]:
+    """Each stray document's size in bytes, in the same order (0 when it cannot be read)."""
+    sizes = []
+    for relative in documents:
+        try:
+            sizes.append((data / relative).stat().st_size if data is not None else 0)
+        except OSError:
+            sizes.append(0)
+    return sizes
+
+
 def move_stray_documents(data: Path | None, name: str, destination: Path | None = None) -> list[str]:
     moved: list[str] = []
     destination = destination or Path.home() / _xdg_folder("Documents") / name
@@ -670,6 +682,63 @@ def applier(model: "Permissions"):
     return apply
 
 
+# -- changes a running app takes only at its next start --------------------------------
+
+def flatpak_instances(app: str, runner=subprocess.run) -> frozenset[str]:
+    """The running instances of a Flatpak (``flatpak ps``)."""
+    try:
+        listed = runner(["flatpak", "ps", "--columns=instance,application"], capture_output=True, text=True,
+                        timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return frozenset()
+    return frozenset(line.split("\t")[0] for line in listed.splitlines()
+                     if "\t" in line and line.split("\t")[1].strip() == app)
+
+
+class PendingRestart:
+    """A change a running app can only take at its next start (today: a Flatpak's).
+
+    Settings shows "<App> is open" under Files while one waits. It goes when every
+    instance that was running at the change has closed (closed or restarted), or when
+    the person puts the setting back the way the running app has it.
+    """
+
+    def __init__(self, state, running, live) -> None:
+        self.state, self.running, self.live = state, running, live
+        self.waiting: dict[str, tuple[frozenset, object]] = {}
+
+    def before(self, app: str):
+        """The app's state before a change: what its running instances have."""
+        if self.live(app):
+            return None
+        held = self.waiting.get(app)
+        return held[1] if held else self.state(app)
+
+    def after(self, app: str, before) -> bool:
+        """After a change: whether the app now waits for a restart."""
+        if self.live(app) or before is None:
+            return False
+        instances = self.running(app)
+        if not instances or self.state(app) == before:
+            self.waiting.pop(app, None)
+            return False
+        held = self.waiting.get(app)
+        self.waiting[app] = (held[0] if held else instances, before)
+        return True
+
+    def check(self) -> list[str]:
+        """Apps that no longer wait: their instances from the change have all closed."""
+        done = []
+        for app, (instances, _before) in list(self.waiting.items()):
+            if not (self.running(app) & instances):
+                del self.waiting[app]
+                done.append(app)
+        return done
+
+    def waits(self, app: str) -> bool:
+        return app in self.waiting
+
+
 # -- D-Bus ------------------------------------------------------------------------------
 
 BUS_NAME = "org.projectluma.AppPermissions1"
@@ -693,6 +762,7 @@ INTERFACE_XML = """
     <method name="SetDeviceRequests"><arg type="s" name="app" direction="in"/><arg type="b" name="allowed" direction="in"/></method>
     <method name="FinishReview"><arg type="s" name="app" direction="in"/></method>
     <method name="RequestReview"><arg type="s" name="app" direction="in"/></method>
+    <method name="RestartApp"><arg type="s" name="app" direction="in"/></method>
     <method name="StrayDocuments"><arg type="s" name="app" direction="in"/><arg type="as" name="files" direction="out"/></method>
     <method name="MoveStrayDocuments"><arg type="s" name="app" direction="in"/><arg type="as" name="moved" direction="out"/></method>
     <method name="RecordUse"><arg type="s" name="app" direction="in"/><arg type="s" name="what" direction="in"/></method>
@@ -701,12 +771,16 @@ INTERFACE_XML = """
     <signal name="Refused"><arg type="s" name="app"/><arg type="s" name="folder"/></signal>
     <signal name="Used"><arg type="s" name="app"/><arg type="s" name="what"/></signal>
     <signal name="ReviewRequested"><arg type="s" name="app"/><arg type="s" name="name"/></signal>
+    <signal name="RestartRequested"><arg type="s" name="app"/></signal>
   </interface>
 </node>
 """
 
+# Changes that reach a running Flatpak only at its next start.
+_WAITING = {"SetFileLevel", "SetFolder", "AnswerOffer", "SetNetwork", "SetBackground", "SetAutostart"}
 _CHANGES = {"SetFileLevel", "SetFolder", "AnswerOffer", "SetNetwork", "SetBackground", "SetAutostart", "SetDevice",
-            "SetDeviceRequests", "FinishReview", "RequestReview", "MoveStrayDocuments", "RecordUse"}
+            "SetDeviceRequests", "FinishReview", "RequestReview", "MoveStrayDocuments", "RecordUse",
+            "RestartApp"}
 
 
 def _variant_dict(values: dict[str, object]):
@@ -738,6 +812,32 @@ class AppPermissionsService:
         node = Gio.DBusNodeInfo.new_for_xml(INTERFACE_XML)
         self.interface = node.interfaces[0]
         self.registration = connection.register_object(OBJECT_PATH, self.interface, self._call, self._property, None)
+        self.pending = PendingRestart(self._state, flatpak_instances, self._live)
+        self._pending_watch = 0
+
+    def _live(self, app: str) -> bool:
+        """Whether a change reaches the running app at once (everything Luma launches itself)."""
+        record = installed_records().get(app)
+        return not (record is not None and record.get("format") == "flatpak"
+                    or record is None and not app.startswith(app_identity.PREFIX))
+
+    def _state(self, app: str):
+        return (self.model.level(app), tuple(self.model.named_folders(app)), self.model.network(app),
+                self.model.background(app), self.model.autostart(app))
+
+    def _watch_pending(self) -> None:
+        """While a change waits, look every few seconds for the app closing."""
+        from gi.repository import GLib
+
+        def tick():
+            for app in self.pending.check():
+                self.changed(app)
+            if self.pending.waiting:
+                return GLib.SOURCE_CONTINUE
+            self._pending_watch = 0
+            return GLib.SOURCE_REMOVE
+        if self.pending.waiting and not self._pending_watch:
+            self._pending_watch = GLib.timeout_add_seconds(3, tick)
 
     # the UI's view of every application
     def apps(self) -> dict[str, dict[str, object]]:
@@ -771,11 +871,16 @@ class AppPermissionsService:
         if kind == "flatpak":
             from . import flatpak_permissions
             declared = flatpak_permissions.level(flatpak_permissions.declared_filesystems(app))[0]
+        strays = stray_documents(data)
         return {**self.apps().get(app, {"name": app}), **self.model.detail(app), "format": kind, "origin": source,
                 # A Flatpak cannot be narrowed below what its package declares (flatpak_permissions).
                 "declared_level": declared,
                 "version": str(record.get("version") or ""), "data_folder": str(data or ""),
-                "data_bytes": folder_bytes(data), "stray_documents": stray_documents(data)}
+                "data_bytes": folder_bytes(data), "stray_documents": strays,
+                # Settings' Remove sheet names each document with its size.
+                "stray_sizes": stray_sizes(data, strays),
+                # Settings' "<App> is open" row: a change that waits for the app's next start.
+                "pending_restart": self.pending.waits(app)}
 
     def _property(self, _connection, _sender, _path, _interface, name):
         from gi.repository import GLib
@@ -808,6 +913,7 @@ class AppPermissionsService:
                 return
             app = str(arguments[0]) if arguments and isinstance(arguments[0], str) else ""
             result = None
+            before = self.pending.before(app) if method in _WAITING else None
             if method == "GetApp":
                 result = GLib.Variant("(a{sv})", (_variant_dict(self.detail(app)),))
             elif method == "Plan":
@@ -838,6 +944,10 @@ class AppPermissionsService:
                 self._device_access()
             elif method == "FinishReview":
                 self.model.finish_review(app)
+            elif method == "RestartApp":
+                # The shell asks the app to quit the normal way (its unsaved-work prompt can
+                # appear) and opens it again once it has; nothing here ends it.
+                self.emit("RestartRequested", GLib.Variant("(s)", (app,)))
             elif method == "RequestReview":
                 self.model.store.set(TABLE, "review", app, ["pending"])
                 self.review(app, str(self.apps().get(app, {}).get("name") or app))
@@ -853,6 +963,9 @@ class AppPermissionsService:
             elif method == "Identify":
                 found, kind = app_identity.identify(int(arguments[0]))
                 result = GLib.Variant("(ss)", (found, kind))
+            if method in _WAITING:
+                self.pending.after(app, before)
+                self._watch_pending()
             if method in _CHANGES:
                 self.changed(app)
             invocation.return_value(result)

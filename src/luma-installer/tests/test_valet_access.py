@@ -183,5 +183,42 @@ class AllFiles(unittest.TestCase):
         self.assertEqual(app_permissions.origin({**record, "origin": "flathub"}), ("flatpak", "Flathub"))
 
 
+class Depot(unittest.TestCase):
+    """Depot asks with the same sheet; its catalogue keys make the plan."""
+
+    def app(self, **kwargs):
+        from types import SimpleNamespace
+        base = dict(app_id="kiln", name="Kiln", categories=("Graphics",), permissions=(), channel_kind="",
+                    package_kind="flatpak", flatpak_id="com.kilnlabs.Kiln")
+        base.update(kwargs)
+        return SimpleNamespace(**base)
+
+    def test_plan_from_the_listing(self):
+        from types import SimpleNamespace
+        from luma_installer import depot_access
+        keys = [SimpleNamespace(key=k) for k in ("files.pictures", "network", "devices.camera", "notifications")]
+        with mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: name):
+            found = depot_access.plan_for_app(self.app(permissions=keys))
+        self.assertEqual((found["files"]["level"], found["files"]["folders"]), ("folders", ["Pictures"]))
+        self.assertEqual(found["uses"], ["network", "camera", "notifications"])
+        access = Access(found)
+        self.assertEqual(access.suggested_level, "folders")
+
+    def test_only_what_the_model_installs(self):
+        from luma_installer import depot_access
+        self.assertTrue(depot_access.shows_sheet(self.app()))
+        self.assertTrue(depot_access.shows_sheet(self.app(package_kind="deb")))
+        self.assertFalse(depot_access.shows_sheet(self.app(channel_kind="snap", package_kind="snap")))
+
+    def test_the_choice_is_recorded_once(self):
+        from luma_installer import depot_access
+        depot_access.choose("kiln", {"files": {"level": "chooser"}})
+        recorded = []
+        depot_access.record_flatpak("com.kilnlabs.Kiln", depot_access.take("kiln"),
+                                    record=lambda app, chosen, flatpak: recorded.append((app, chosen, flatpak)))
+        self.assertEqual(recorded, [("com.kilnlabs.Kiln", {"files": {"level": "chooser"}}, True)])
+        self.assertIsNone(depot_access.take("kiln"))
+
+
 if __name__ == "__main__":
     unittest.main()

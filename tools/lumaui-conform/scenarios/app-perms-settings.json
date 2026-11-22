@@ -1,7 +1,7 @@
 {
  "app": "app-perms-settings",
  "title": "App permissions: Settings",
- "about": "Settings 0110 against design-center 8bd4ccf mockups/app-perms/settings.html: Kiln's page (?page=app) and Apps that can use all your files (?page=all). Pixel mode: crops of the VM's Settings page column (2x), Settings started with LUMA_SETTINGS_FIXTURE=tests/fixtures/settings-app-perms.json. Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match.",
+ "about": "Settings 0110 against design-center 6023f2f mockups/app-perms/settings.html: Kiln's page (?page=app) Apps that can use all your files (?page=all) and Kiln open with a change waiting (?pending). Pixel mode: crops of the VM's Settings page column (2x), Settings started with LUMA_SETTINGS_FIXTURE=tests/fixtures/settings-app-perms.json. Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match.",
  "spec": {
   "root": "design-center",
   "url": "mockups/app-perms/settings.html?page=app",
@@ -32,10 +32,6 @@
    "window": "#stage",
    "spec": [
     {
-     "eval": "(() => { if (!document.documentElement.dataset.posture || document.documentElement.dataset.posture === 'desktop') { document.getElementById('stage').style.width = '1004px'; const p = document.querySelector('#stage .cfpage'); if (p) { p.style.maxWidth = 'none'; p.style.width = '680px'; p.style.boxSizing = 'border-box'; } } })()",
-     "wait": 100
-    },
-    {
      "eval": "(() => { [...document.querySelectorAll('#stage .cfgrp')].filter(g => /^On screen/.test(g.textContent.trim())).forEach(g => g.remove()); })()",
      "wait": 100
     },
@@ -51,11 +47,22 @@
    "window": "#stage",
    "spec": [
     {
-     "eval": "(() => { if (!document.documentElement.dataset.posture || document.documentElement.dataset.posture === 'desktop') { document.getElementById('stage').style.width = '1004px'; const p = document.querySelector('#stage .cfpage'); if (p) { p.style.maxWidth = 'none'; p.style.width = '680px'; p.style.boxSizing = 'border-box'; } } })()",
-     "wait": 100
+     "eval": "(() => { document.querySelector('.cfpage').outerHTML = APX.allPage(); })()",
+     "wait": 400
     },
     {
-     "eval": "(() => { document.querySelector('.cfpage').outerHTML = APX.allPage(); })()",
+     "eval": "(() => { document.querySelectorAll('#stage svg.i').forEach(s => s.setAttribute('stroke-width', '1.6')); })()",
+     "wait": 100
+    }
+   ]
+  },
+  {
+   "name": "pending",
+   "about": "Kiln open while a Files change waits for its next start (?pending)",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "(() => { document.querySelector('.cfpage').outerHTML = APX.appPage('kiln', true); [...document.querySelectorAll('#stage .cfgrp')].filter(g => /^On screen/.test(g.textContent.trim())).forEach(g => g.remove()); })()",
      "wait": 400
     },
     {
@@ -66,7 +73,8 @@
   }
  ],
  "phone_states": [
-  "app"
+  "app",
+  "pending"
  ],
  "groups": [
   {
@@ -91,6 +99,8 @@
   "max_fill_over10": 0.005,
   "glyphs_as_text": true,
   "mean_without_text": true,
-  "exclude_groups": ["art"]
+  "exclude_groups": [
+   "art"
+  ]
  }
 }
