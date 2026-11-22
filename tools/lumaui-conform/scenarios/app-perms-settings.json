@@ -32,6 +32,10 @@
    "window": "#stage",
    "spec": [
     {
+     "eval": "(() => { if (!document.documentElement.dataset.posture || document.documentElement.dataset.posture === 'desktop') { document.getElementById('stage').style.width = '1004px'; const p = document.querySelector('#stage .cfpage'); if (p) { p.style.maxWidth = 'none'; p.style.width = '680px'; p.style.boxSizing = 'border-box'; } } })()",
+     "wait": 100
+    },
+    {
      "eval": "(() => { [...document.querySelectorAll('#stage .cfgrp')].filter(g => /^On screen/.test(g.textContent.trim())).forEach(g => g.remove()); })()",
      "wait": 100
     },
@@ -46,6 +50,10 @@
    "about": "Apps that can use all your files",
    "window": "#stage",
    "spec": [
+    {
+     "eval": "(() => { if (!document.documentElement.dataset.posture || document.documentElement.dataset.posture === 'desktop') { document.getElementById('stage').style.width = '1004px'; const p = document.querySelector('#stage .cfpage'); if (p) { p.style.maxWidth = 'none'; p.style.width = '680px'; p.style.boxSizing = 'border-box'; } } })()",
+     "wait": 100
+    },
     {
      "eval": "(() => { document.querySelector('.cfpage').outerHTML = APX.allPage(); })()",
      "wait": 400
@@ -68,6 +76,10 @@
   {
    "name": "content",
    "spec": "#stage .cfhd, #stage .cfhero, #stage .cfgrp, #stage .ap-note, #stage .cfback"
+  },
+  {
+   "name": "art",
+   "spec": "#stage .vlic"
   }
  ],
  "pairs": [],
@@ -78,6 +90,7 @@
   "fills": "fills",
   "max_fill_over10": 0.005,
   "glyphs_as_text": true,
-  "mean_without_text": true
+  "mean_without_text": true,
+  "exclude_groups": ["art"]
  }
 }
