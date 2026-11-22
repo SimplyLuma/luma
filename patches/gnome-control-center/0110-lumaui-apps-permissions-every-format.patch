@@ -146,7 +146,7 @@ index 0000000..4f58318
 +}
 diff --git a/shell/cc-luma-app-permissions.h b/shell/cc-luma-app-permissions.h
 new file mode 100644
-index 0000000..16bf1a8
+index 0000000..8b7ef9d
 --- /dev/null
 +++ b/shell/cc-luma-app-permissions.h
 @@ -0,0 +1,34 @@
@@ -165,7 +165,7 @@ index 0000000..16bf1a8
 + *   apperm_net_<m>, apperm_bg_<m>, apperm_auto_<m>, apperm_files_<m> (all files on)
 + *   apperm_dev_<kind>_<m>
 + * "appPerm" takes one change as an object {op, app, ...}: folder (folder, on),
-+ * detail, remove (keep, move). */
++ * detail, restart, remove (keep, move). */
 +#pragma once
 +#include "cc-luma-fixture.h"
 +
@@ -206,10 +206,10 @@ index d158874..c5c3821 100644
    if (self->resource_dir && g_strcmp0 (id, "memos") == 0)
 diff --git a/shell/cc-luma-live-app-permissions.c b/shell/cc-luma-live-app-permissions.c
 new file mode 100644
-index 0000000..0fd8bba
+index 0000000..76fd4f0
 --- /dev/null
 +++ b/shell/cc-luma-live-app-permissions.c
-@@ -0,0 +1,538 @@
+@@ -0,0 +1,544 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Live app permissions (ADR-052 step 3): org.projectluma.AppPermissions1 on
 + * the session bus (luma-application-installer, D-Bus activated), published as
@@ -588,6 +588,12 @@ index 0000000..0fd8bba
 +      call (s, "SetFolder", g_variant_new ("(ssb)", key, folder, member_bool (o, "on", TRUE)));
 +      return TRUE;
 +    }
++  if (g_str_equal (op, "restart"))
++    {
++      /* The shell asks the app to quit the normal way and opens it again (RestartRequested). */
++      call (s, "RestartApp", g_variant_new ("(s)", key));
++      return TRUE;
++    }
 +  if (g_str_equal (op, "remove"))
 +    {
 +      JsonObject *entry = json_object_get_object_member (s->apps, key);
@@ -797,10 +803,10 @@ index 1855b8d..90a4e23 100644
    { "p-mic", "privacy" }, { "p-files", "privacy" }, { "p-diag", "privacy" }, { "p-dev", "privacy" },
 diff --git a/shell/cc-luma-view-app-permissions.c b/shell/cc-luma-view-app-permissions.c
 new file mode 100644
-index 0000000..96ed6c1
+index 0000000..64bfcc1
 --- /dev/null
 +++ b/shell/cc-luma-view-app-permissions.c
-@@ -0,0 +1,773 @@
+@@ -0,0 +1,921 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* App permissions for every format (ADR-052 step 3; design-center 8bd4ccf,
 + * mockups/app-perms/settings.html): one page per app, whatever its format,
@@ -1078,7 +1084,39 @@ index 0000000..96ed6c1
 +}
 +
 +static void
-+files_group (View *v, const char *key, JsonObject *entry, JsonObject *detail)
++restart_clicked (GtkButton *button, View *v)
++{
++  g_autoptr (JsonObject) change = json_object_new ();
++  json_object_set_string_member (change, "op", "restart");
++  json_object_set_string_member (change, "app", g_object_get_data (G_OBJECT (button), "ap-key"));
++  send (v, change);
++}
++
++/* A running app that takes the change only at its next start (a Flatpak): the last row of
++ * Files says so, with Restart beside it (settings.html?pending). */
++static void
++pending_row (View *v, GtkBox *card, const char *key, const char *name)
++{
++  g_autofree char *title = g_strdup_printf ("%s is open", name);
++  g_autofree char *label = g_strdup_printf ("Restart %s", name);
++  GtkWidget *row = cf_bt (v, card, title, "This change applies the next time it opens", label, FALSE,
++                          G_CALLBACK (restart_clicked));
++  gtk_widget_set_name (row, "ap-pending");
++  gtk_widget_add_css_class (row, "ap-pend");
++  GtkWidget *line = GTK_IS_BUTTON (row) ? gtk_button_get_child (GTK_BUTTON (row)) : row;
++  GtkWidget *lead = cf_lead_icon ("refresh-cw");
++  if (GTK_IS_BOX (line)) gtk_box_prepend (GTK_BOX (line), lead);
++  GtkWidget *c = gtk_widget_get_last_child (row);
++  GtkWidget *button = c ? gtk_widget_get_first_child (c) : NULL;
++  if (button)
++    {
++      gtk_widget_set_name (button, "ap-restart");
++      g_object_set_data_full (G_OBJECT (button), "ap-key", g_strdup (key), g_free);
++    }
++}
++
++static void
++files_group (View *v, const char *key, JsonObject *entry, JsonObject *detail, const char *name)
 +{
 +  g_autofree char *bound = cc_luma_app_perm_key_name ("level", key);
 +  const char *level = cc_luma_view_text (v, bound);
@@ -1094,6 +1132,8 @@ index 0000000..96ed6c1
 +  if (!g_strcmp0 (level, "folders"))
 +    folders_row (v, card, key, array_member (entry, "folders"), TRUE);
 +  level_row (v, card, bound, "all", "hard-drive", "All your files", NEVER_KEYS, TRUE);
++  if (detail && json_object_get_boolean_member_with_default (detail, "pending_restart", FALSE))
++    pending_row (v, card, key, name);
 +}
 +
 +/* ── Devices ───────────────────────────────────────────────────────── */
@@ -1294,13 +1334,24 @@ index 0000000..96ed6c1
 +
 +/* ── Remove ────────────────────────────────────────────────────────── */
 +
++/* Remove…: Settings' standard sheet (settings.html?page=remove). The documents the app
++ * kept in its own data are named in a well; "Move them to Documents" and "Keep its data"
++ * are checked; Cancel, then Remove in danger text. A drawer on a phone, its actions
++ * stacked full width; remote focus starts on Cancel. */
 +static void
-+remove_confirmed (LumaDestructiveDialog *dialog, gboolean keep, GtkWidget *root)
++remove_answered (GtkWidget *sheet, gboolean remove)
 +{
-+  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
-+  const char *key = g_object_get_data (G_OBJECT (dialog), "ap-key");
-+  GtkWidget *move = g_object_get_data (G_OBJECT (dialog), "ap-move");
-+  if (!v || !key) return;
++  LumaModalHandle *handle = g_object_get_data (G_OBJECT (sheet), "ap-handle");
++  GtkWidget *root = g_object_get_data (G_OBJECT (sheet), "ap-root");
++  View *v = root ? g_object_get_data (G_OBJECT (root), "cf-view") : NULL;
++  const char *key = g_object_get_data (G_OBJECT (sheet), "ap-key");
++  GtkWidget *move = g_object_get_data (G_OBJECT (sheet), "ap-move");
++  GtkWidget *keep = g_object_get_data (G_OBJECT (sheet), "ap-keep");
++  gboolean moving = move && gtk_check_button_get_active (GTK_CHECK_BUTTON (move));
++  gboolean keeping = keep && gtk_check_button_get_active (GTK_CHECK_BUTTON (keep));
++  g_autofree char *app = g_strdup (key);
++  if (handle) luma_modal_handle_close (handle);
++  if (!remove || !v || !app) return;
 +  if (!cc_luma_fixture_is_live (v->model))
 +    {
 +      cc_luma_view_navigate (v, "apps");
@@ -1308,23 +1359,65 @@ index 0000000..96ed6c1
 +    }
 +  g_autoptr (JsonObject) change = json_object_new ();
 +  json_object_set_string_member (change, "op", "remove");
-+  json_object_set_string_member (change, "app", key);
-+  json_object_set_boolean_member (change, "keep", keep);
-+  json_object_set_boolean_member (change, "move", move && gtk_check_button_get_active (GTK_CHECK_BUTTON (move)));
++  json_object_set_string_member (change, "app", app);
++  json_object_set_boolean_member (change, "keep", keeping);
++  json_object_set_boolean_member (change, "move", moving);
 +  send (v, change);
 +  cc_luma_view_navigate (v, "apps");
 +}
 +
-+static GtkWidget *
-+find_class (GtkWidget *w, const char *cls)
++static void remove_cancel (GtkButton *b, GtkWidget *sheet) { (void) b; remove_answered (sheet, FALSE); }
++static void remove_go (GtkButton *b, GtkWidget *sheet) { (void) b; remove_answered (sheet, TRUE); }
++
++static void
++check_words_pressed (GtkGestureClick *g, int n, double x, double y, GtkCheckButton *check)
 +{
-+  if (gtk_widget_has_css_class (w, cls)) return w;
-+  for (GtkWidget *c = gtk_widget_get_first_child (w); c; c = gtk_widget_get_next_sibling (c))
++  (void) g; (void) n; (void) x; (void) y;
++  gtk_check_button_set_active (check, !gtk_check_button_get_active (check));
++}
++
++/* The reference's check sits beside the first line of its words (.ap-ck: flex, start). */
++static GtkWidget *
++remove_check (GtkWidget *sheet, const char *title, const char *line, const char *name, const char *key)
++{
++  GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
++  gtk_widget_add_css_class (row, "ap-ck");
++  GtkWidget *check = gtk_check_button_new ();
++  gtk_widget_set_valign (check, GTK_ALIGN_START);
++  gtk_check_button_set_active (GTK_CHECK_BUTTON (check), TRUE);
++  gtk_widget_set_name (check, name);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (check), GTK_ACCESSIBLE_PROPERTY_LABEL, title, -1);
++  gtk_box_append (GTK_BOX (row), check);
++  GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  gtk_widget_set_hexpand (words, TRUE);
++  GtkWidget *t = gtk_label_new (title);
++  gtk_label_set_xalign (GTK_LABEL (t), 0);
++  gtk_widget_add_css_class (t, "ap-ck-title");
++  gtk_box_append (GTK_BOX (words), t);
++  if (line)
 +    {
-+      GtkWidget *found = find_class (c, cls);
-+      if (found) return found;
++      GtkWidget *l = gtk_label_new (line);
++      gtk_label_set_xalign (GTK_LABEL (l), 0);
++      gtk_label_set_wrap (GTK_LABEL (l), TRUE);
++      gtk_label_set_max_width_chars (GTK_LABEL (l), 1);
++      gtk_widget_add_css_class (l, "ap-ck-line");
++      gtk_box_append (GTK_BOX (words), l);
 +    }
-+  return NULL;
++  GtkGesture *click = gtk_gesture_click_new ();
++  g_signal_connect (click, "pressed", G_CALLBACK (check_words_pressed), check);
++  gtk_widget_add_controller (words, GTK_EVENT_CONTROLLER (click));
++  gtk_box_append (GTK_BOX (row), words);
++  gtk_box_append (GTK_BOX (sheet), row);
++  g_object_set_data (G_OBJECT (sheet), key, check);
++  return check;
++}
++
++static char *
++doc_size (gint64 bytes)
++{
++  return bytes >= 1000 * 1000 ? g_strdup_printf ("%.1f MB", bytes / 1e6)
++       : bytes >= 1000 ? g_strdup_printf ("%" G_GINT64_FORMAT " KB", bytes / 1000)
++       : g_strdup_printf ("%" G_GINT64_FORMAT " bytes", bytes);
 +}
 +
 +static void
@@ -1333,40 +1426,101 @@ index 0000000..96ed6c1
 +  const char *key = g_object_get_data (G_OBJECT (button), "ap-key");
 +  const char *name = g_object_get_data (G_OBJECT (button), "ap-name");
 +  JsonObject *perm = cc_luma_app_perm_data (cc_luma_fixture_get_data (v->model));
-+  JsonArray *docs = array_member (cc_luma_app_perm_entry (perm, "detail", key), "stray_documents");
++  JsonObject *detail = cc_luma_app_perm_entry (perm, "detail", key);
++  JsonArray *docs = array_member (detail, "stray_documents");
++  JsonArray *sizes = array_member (detail, "stray_sizes");
 +  guint count = docs ? json_array_get_length (docs) : 0;
++  gboolean phone = luma_ui_mobile_form_factor () || luma_ui_is_phone_width (v->root);
++  gboolean tv = luma_ui_tv_posture () && !phone;
++
++  GtkWidget *sheet = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  gtk_widget_set_name (sheet, "ap-remove-sheet");
++  gtk_widget_add_css_class (sheet, "lumaui-dialog");
++  gtk_widget_add_css_class (sheet, "ap-rm");
++  if (phone) gtk_widget_add_css_class (sheet, "phone");
++  if (tv) gtk_widget_add_css_class (sheet, "tv");
 +  g_autofree char *title = g_strdup_printf ("Remove %s?", name);
-+  /* ADR §2.4: documents it kept in its own data folder are named. */
-+  GString *body = g_string_new (NULL);
++  GtkWidget *heading = gtk_label_new (title);
++  gtk_label_set_xalign (GTK_LABEL (heading), 0);
++  gtk_label_set_wrap (GTK_LABEL (heading), TRUE);
++  gtk_widget_add_css_class (heading, "ap-rm-title");
++  gtk_box_append (GTK_BOX (sheet), heading);
++  /* ADR §2.4: documents it kept in its own data folder are named, with their sizes. */
++  g_autofree char *said = count ? g_strdup_printf ("These documents are in %s’s own data:", name)
++                                : g_strdup_printf ("%s leaves this computer. You can install it again.", name);
++  GtkWidget *body = gtk_label_new (said);
++  gtk_label_set_xalign (GTK_LABEL (body), 0);
++  gtk_label_set_wrap (GTK_LABEL (body), TRUE);
++  gtk_label_set_max_width_chars (GTK_LABEL (body), 1);
++  gtk_widget_add_css_class (body, "ap-rm-body");
++  gtk_box_append (GTK_BOX (sheet), body);
 +  if (count)
 +    {
-+      g_string_append_printf (body, "%s kept %u %s in its own data folder: ", name, count, count == 1 ? "document" : "documents");
-+      for (guint i = 0; i < MIN (count, 4); i++)
++      GtkWidget *well = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++      gtk_widget_add_css_class (well, "ap-docs");
++      for (guint i = 0; i < MIN (count, 6); i++)
 +        {
++          GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
++          gtk_widget_add_css_class (row, "ap-doc");
++          gtk_box_append (GTK_BOX (row), luma_ui_icon_new ("file-text"));
 +          g_autofree char *base = g_path_get_basename (json_array_get_string_element (docs, i));
-+          g_string_append_printf (body, "%s%s", i ? ", " : "", base);
++          GtkWidget *what = gtk_label_new (base);
++          gtk_label_set_xalign (GTK_LABEL (what), 0);
++          gtk_label_set_ellipsize (GTK_LABEL (what), PANGO_ELLIPSIZE_MIDDLE);
++          gtk_widget_set_hexpand (what, TRUE);
++          gtk_box_append (GTK_BOX (row), what);
++          if (sizes && i < json_array_get_length (sizes))
++            {
++              g_autofree char *size = doc_size (json_array_get_int_element (sizes, i));
++              GtkWidget *how = gtk_label_new (size);
++              gtk_widget_add_css_class (how, "ap-doc-size");
++              gtk_box_append (GTK_BOX (row), how);
++            }
++          gtk_box_append (GTK_BOX (well), row);
 +        }
-+      if (count > 4) g_string_append_printf (body, " and %u more", count - 4);
-+      g_string_append (body, ".");
++      if (count > 6)
++        {
++          g_autofree char *more = g_strdup_printf ("and %u more", count - 6);
++          GtkWidget *row = gtk_label_new (more);
++          gtk_label_set_xalign (GTK_LABEL (row), 0);
++          gtk_widget_add_css_class (row, "ap-doc");
++          gtk_widget_add_css_class (row, "more");
++          gtk_box_append (GTK_BOX (well), row);
++        }
++      gtk_box_append (GTK_BOX (sheet), well);
++      remove_check (sheet, "Move them to Documents", NULL, "ap-remove-move", "ap-move");
 +    }
-+  else
-+    g_string_append_printf (body, "%s leaves this computer. You can install it again.", name);
-+  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title, body->str, "Remove", "trash-2", "Keep its data");
-+  g_string_free (body, TRUE);
-+  GtkWidget *keep = find_class (GTK_WIDGET (dialog), "lumaui-dialog-option");
-+  if (keep) gtk_check_button_set_active (GTK_CHECK_BUTTON (keep), TRUE);
-+  if (count && keep)
++  g_autofree char *stays = g_strdup_printf ("Its settings and history stay, so %s picks up where it left off if you install it again.", name);
++  remove_check (sheet, "Keep its data", stays, "ap-remove-keep", "ap-keep");
++
++  GtkWidget *actions = gtk_box_new (phone ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, 8);
++  gtk_widget_add_css_class (actions, "ap-rma");
++  if (!phone) gtk_widget_set_halign (actions, GTK_ALIGN_END);
++  GtkWidget *cancel = luma_text_button_new ("Cancel", NULL, NULL);
++  GtkWidget *go = luma_text_button_new ("Remove", NULL, "fill");
++  gtk_widget_set_name (cancel, "ap-remove-cancel");
++  gtk_widget_set_name (go, "ap-remove-confirm");
++  gtk_widget_add_css_class (go, "ap-danger");
++  /* A phone stacks them, the action on top (the reference's column-reverse). */
++  gtk_box_append (GTK_BOX (actions), phone ? go : cancel);
++  gtk_box_append (GTK_BOX (actions), phone ? cancel : go);
++  gtk_box_append (GTK_BOX (sheet), actions);
++  g_signal_connect (cancel, "clicked", G_CALLBACK (remove_cancel), sheet);
++  g_signal_connect (go, "clicked", G_CALLBACK (remove_go), sheet);
++
++  g_object_set_data_full (G_OBJECT (sheet), "ap-key", g_strdup (key), g_free);
++  g_object_set_data (G_OBJECT (sheet), "ap-root", v->root);
++  LumaLayerHost *host = luma_layer_host_window_host (v->root);
++  if (!host)
 +    {
-+      GtkWidget *move = gtk_check_button_new_with_label ("Move them to Documents");
-+      gtk_check_button_set_active (GTK_CHECK_BUTTON (move), TRUE);
-+      gtk_widget_add_css_class (move, "lumaui-dialog-option");
-+      gtk_widget_set_halign (move, gtk_widget_get_halign (keep));
-+      gtk_widget_set_name (move, "ap-remove-move");
-+      gtk_box_insert_child_after (GTK_BOX (gtk_widget_get_parent (keep)), move, gtk_widget_get_prev_sibling (keep));
-+      g_object_set_data (G_OBJECT (dialog), "ap-move", move);
++      g_object_ref_sink (sheet);
++      g_object_unref (sheet);
++      return;
 +    }
-+  g_object_set_data_full (G_OBJECT (dialog), "ap-key", g_strdup (key), g_free);
-+  g_signal_connect_object (dialog, "confirmed", G_CALLBACK (remove_confirmed), v->root, 0);
++  LumaModalHandle *handle = luma_layer_host_present_modal (host, sheet, cancel,
++                                                           phone ? LUMA_DRAWER_MODE_ALWAYS : LUMA_DRAWER_MODE_NEVER);
++  g_object_set_data (G_OBJECT (sheet), "ap-handle", handle);
++  if (tv) gtk_widget_grab_focus (cancel);
 +}
 +
 +static void
@@ -1494,7 +1648,7 @@ index 0000000..96ed6c1
 +  gtk_box_append (GTK_BOX (identity), open);
 +  cf_hero (v, identity, "cf-app-hero");
 +
-+  files_group (v, key, entry, detail);
++  files_group (v, key, entry, detail, name);
 +  devices_group (v, key, entry, detail, now);
 +  network_group (v, key, detail, now);
 +  /* On screen: the four rows exactly as the layer-permissions page draws them. */
@@ -1697,10 +1851,10 @@ index 0000000..c5f5083
 +  <path d="M13.3 16.3 15 18" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/shell/luma-settings-you.css b/shell/luma-settings-you.css
-index c6528d3..02fd384 100644
+index c6528d3..91fb774 100644
 --- a/shell/luma-settings-you.css
 +++ b/shell/luma-settings-you.css
-@@ -1,5 +1,26 @@
+@@ -1,5 +1,64 @@
  /* Settings' you pages: page-only surfaces (heroes). Tokens only. */
  
 +/* App permissions (ADR-052 step 3; design-center 8bd4ccf mockups/app-perms ap.css):
@@ -1708,6 +1862,44 @@ index c6528d3..02fd384 100644
 + * Used recently's quieter rows and the all-files note. */
 +/* settings.html .cfpage.ap .cfbt.danger: the Remove button reads red; the sheet says what is lost. */
 +#ap-remove-button { color: oklch(0.7 0.17 25); }
++/* settings.html ?pending (.ap-pend): "<App> is open", its title at 600, the glyph in the accent. */
++.ap-pend label.cf-title { font-weight: 600; }
++.ap-pend .cf-ri image { color: @luma_check_on; }
++/* settings.html ?page=remove (.ap-rm): Settings' standard sheet, 440 wide; a drawer on a phone; x1.5 on a TV. */
++box.lumaui-dialog.ap-rm { min-width: 392px; padding: 24px 24px 20px; border-radius: 20px; }
++box.lumaui-dialog.ap-rm.phone { min-width: 0; margin: 0; padding: 22px 18px 24px; border-radius: 28px 28px 0 0; }
++.ap-rm .ap-rm-title { font-size: 17px; line-height: 22px; font-weight: 700; letter-spacing: -0.17px; color: @luma_ink; }
++.ap-rm .ap-rm-body { margin-top: 6px; font-size: 12.5px; line-height: 18px; color: @luma_muted; }
++.ap-rm .ap-docs { margin-top: 14px; padding: 4px 0; border-radius: 12px; box-shadow: inset 0 0 0 1px @luma_border; }
++@media (prefers-color-scheme: light) { .ap-rm .ap-docs { background: @luma_well; box-shadow: none; } }
++.ap-rm .ap-doc { min-height: 36px; padding: 0 12px; font-size: 12.5px; color: @luma_ink; }
++.ap-rm .ap-doc image { -gtk-icon-size: 15px; color: @luma_muted; }
++.ap-rm .ap-doc-size, .ap-rm .ap-doc.more { font-size: 12px; color: @luma_muted; }
++.ap-rm .ap-ck { margin-top: 14px; }
++.ap-rm .ap-ck checkbutton { padding: 0; margin: 0; min-height: 0; background: none; }
++.ap-rm .ap-ck check { min-width: 18px; min-height: 18px; margin: 0; padding: 0; border: none; border-radius: 7px;
++  background: @luma_check_on; box-shadow: none; color: #fff;
++  -gtk-icon-source: -gtk-icontheme("lumaui-check-symbolic"); -gtk-icon-size: 11px; }
++.ap-rm .ap-ck check:not(:checked) { background: none; box-shadow: inset 0 0 0 1.5px @luma_muted; color: transparent; }
++.ap-rm .ap-ck-title { font-size: 13px; line-height: 18px; font-weight: 550; color: @luma_ink; }
++.ap-rm .ap-ck-line { margin-top: 2px; font-size: 12px; line-height: 17px; color: @luma_muted; }
++.ap-rm .ap-rma { margin-top: 22px; }
++.ap-rm button.ap-danger { color: oklch(0.7 0.17 25); }
++.ap-rm.phone .ap-rma button { min-height: 44px; }
++box.lumaui-dialog.ap-rm.tv { min-width: 588px; padding: 36px 36px 30px; border-radius: 30px; }
++.ap-rm.tv .ap-rm-title { font-size: 25.5px; line-height: 33px; }
++.ap-rm.tv .ap-rm-body { margin-top: 9px; font-size: 18.75px; line-height: 27px; }
++.ap-rm.tv .ap-docs { margin-top: 21px; padding: 6px 0; border-radius: 18px; }
++.ap-rm.tv .ap-doc { min-height: 54px; padding: 0 18px; font-size: 18.75px; border-spacing: 15px; }
++.ap-rm.tv .ap-doc image { -gtk-icon-size: 22.5px; }
++.ap-rm.tv .ap-doc-size { font-size: 18px; }
++.ap-rm.tv .ap-ck { margin-top: 21px; border-spacing: 15px; }
++.ap-rm.tv .ap-ck check { min-width: 27px; min-height: 27px; border-radius: 10.5px; -gtk-icon-size: 16.5px; }
++.ap-rm.tv .ap-ck-title { font-size: 19.5px; line-height: 27px; }
++.ap-rm.tv .ap-ck-line { margin-top: 3px; font-size: 18px; line-height: 25px; }
++.ap-rm.tv .ap-rma { margin-top: 33px; border-spacing: 12px; }
++.ap-rm.tv .ap-rma button { min-height: 54px; padding: 0 18px; border-radius: 15px; font-size: 19.5px; }
++.ap-rm.tv .ap-rma button:focus { box-shadow: inset 0 0 0 3px #fff; }
 +.ap-orig { margin-top: 3px; }
 +.ap-orig image.ap-orig-glyph { -gtk-icon-size: 13px; color: @luma_muted; }
 +.ap-flds { padding: 2px 16px 14px 58px; }
