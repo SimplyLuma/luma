@@ -387,6 +387,18 @@ leaves Sync off, three words gate Turn on Sync, SetCategory). Release
 `1.luma.75`; needs platform `1.luma.155` (Prairie cloud-off, cloud-alert,
 laptop).
 
+Review 1 (design-center daccee5): the hero says Off / Waiting for approval
+with the switch off; a removed device shows Removed from Sync with Sign in
+again… (Luma Connect's sign-in, then the join sheet) and the rest of the page
+dimmed to 45% and inert; Not approved has Use recovery key instead and Ask
+again (`RequestJoin`); the read-only key has its own words and Done; Show
+versions opens Sync › {App} (page `sync-versions`, `('users', ['sync',
+'versions', APP])`) with the copies `ListConflicts` keeps and Use this one…
+(`UseVersion`, after a confirm); `('users', ['sync', 'remove', DEVICE])` opens
+that device's Remove confirm (the recovery-key banner's Remove…). Words and
+codes go only to a `luma-connect-syncd.service` owner of the bus name (wire
+format 2).
+
 `0112-lumaui-settings-list-first-at-phone-width.patch`: the window chose its
 layout once, from the device identity, so a computer's window at phone width
 (a phone shell, a narrow tile, a 400 px VM) kept the two panes, and their

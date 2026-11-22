@@ -1,7 +1,7 @@
 {
  "app": "settings-connect-sync-sheet-tv",
  "title": "Settings: Connect Sync sheets (TV)",
- "about": "The sheets of Luma account › Sync (gnome-control-center 0111) against design-center 38858a5, mockups/connect-sync/sheet.html: the recovery key (show, ticked), its check (confirm), the new device's code (join) and the recovery entry (enter). The GTK side is the sheet card alone (LUMA_SETTINGS_SYNC_SHEET, fixture only), the reference's #stage the same card. TV posture (LUMA_POSTURE=tv): the sheet at 1.5 times, the remote on Cancel.",
+ "about": "The sheets of Luma account › Sync (gnome-control-center 0111) against design-center daccee5, mockups/connect-sync/sheet.html: the recovery key (show, ticked), its check (confirm), the new device's code (join) and the recovery entry (enter). The GTK side is the sheet card alone (LUMA_SETTINGS_SYNC_SHEET, fixture only), the reference's #stage the same card. TV posture (LUMA_POSTURE=tv): the sheet at 1.5 times, the remote on Cancel.",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/sheet.html?posture=tv",
@@ -233,6 +233,40 @@
     {
      "env": {
       "LUMA_SETTINGS_SYNC_SHEET": "confirm"
+     }
+    }
+   ]
+  },
+  {
+   "name": "key",
+   "about": "sheet.html?step=key",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').innerHTML = CS.keyView(); })()",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_SYNC_SHEET": "key"
+     }
+    }
+   ]
+  },
+  {
+   "name": "denied",
+   "about": "sheet.html?step=denied",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').innerHTML = CS.denied(); })()",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_SYNC_SHEET": "denied"
      }
     }
    ]

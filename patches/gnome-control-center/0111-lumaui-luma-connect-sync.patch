@@ -83,14 +83,15 @@ index d158874..ac6c181 100644
    if (self->resource_dir && g_strcmp0 (id, "memos") == 0)
 diff --git a/shell/cc-luma-live-sync.c b/shell/cc-luma-live-sync.c
 new file mode 100644
-index 0000000..3746292
+index 0000000..f7051d3
 --- /dev/null
 +++ b/shell/cc-luma-live-sync.c
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,238 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Live Luma Connect Sync (ADR-054): org.projectluma.ConnectSync1 on the
 + * session bus (luma-connect-syncd) published as CFSYNC (cc-luma-sync.h).
-+ *   GetState, ListApps, ListDevices   read at start, again on StateChanged
++ *   GetState, ListApps, ListDevices,
++ *   ListConflicts                     read at start, again on StateChanged
 + *                                     and AppsChanged; an unchanged reading draws nothing
 + * Writes: "syncOn" SetEnabled, "syncCat" SetCategory, "syncApp" SetAppEnabled.
 + * Without the service CFSYNC.state is null and the page says so. */
@@ -107,7 +108,7 @@ index 0000000..3746292
 +  gboolean ready, reading, again;
 +  guint pending;
 +  /* Never changed once published: CFSYNC shares them. */
-+  JsonNode *state, *apps, *devices;
++  JsonNode *state, *apps, *devices, *conflicts;
 +  char *error;
 +  char *published;  /* what was published last: the same reading again redraws nothing */
 +} Sync;
@@ -121,6 +122,7 @@ index 0000000..3746292
 +  json_object_set_member (sync, "state", s->state ? json_node_ref (s->state) : json_node_init_null (json_node_alloc ()));
 +  json_object_set_member (sync, "apps", s->apps ? json_node_ref (s->apps) : json_node_init_array (json_node_alloc (), json_array_new ()));
 +  json_object_set_member (sync, "devices", s->devices ? json_node_ref (s->devices) : json_node_init_array (json_node_alloc (), json_array_new ()));
++  if (s->conflicts) json_object_set_member (sync, "conflicts", json_node_ref (s->conflicts));
 +  if (s->error) json_object_set_string_member (sync, "error", s->error);
 +  g_autoptr (JsonNode) node = json_node_init_object (json_node_alloc (), sync);
 +  g_autofree char *text = json_to_string (node, FALSE);
@@ -200,6 +202,7 @@ index 0000000..3746292
 +  ask (s, "GetState", &s->state, JSON_NODE_OBJECT);
 +  ask (s, "ListApps", &s->apps, JSON_NODE_ARRAY);
 +  ask (s, "ListDevices", &s->devices, JSON_NODE_ARRAY);
++  ask (s, "ListConflicts", &s->conflicts, JSON_NODE_OBJECT);
 +}
 +
 +static void
@@ -312,6 +315,7 @@ index 0000000..3746292
 +  g_clear_pointer (&s->state, json_node_unref);
 +  g_clear_pointer (&s->apps, json_node_unref);
 +  g_clear_pointer (&s->devices, json_node_unref);
++  g_clear_pointer (&s->conflicts, json_node_unref);
 +  g_clear_pointer (&s->error, g_free);
 +  g_clear_pointer (&s->published, g_free);
 +  /* Replies in flight hold s (as cc-luma-live-applications.c): leak the shell. */
@@ -319,7 +323,7 @@ index 0000000..3746292
 +}
 +
 +const CcLumaAdapter cc_luma_adapter_sync = {
-+  ADAPTER, (const char * const[]) { "sync", "sync-apps", NULL }, sync_start, sync_write, sync_stop
++  ADAPTER, (const char * const[]) { "sync", "sync-apps", "sync-versions", NULL }, sync_start, sync_write, sync_stop
 +};
 diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
 index 3f4a66d..fb0718f 100644
@@ -370,14 +374,14 @@ index 332b120..2e99b11 100644
    for (guint i = 0; parent && pages && i < json_array_get_length (pages); i++)
      {
 diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
-index 1855b8d..059cf1a 100644
+index 1855b8d..7eb0683 100644
 --- a/shell/cc-luma-shell.c
 +++ b/shell/cc-luma-shell.c
 @@ -53,6 +53,7 @@ static const struct { const char *page; const char *panel; } routes[] = {
    { "a-zoom", "universal-access" }, { "sharing", "sharing" },
    { "region", "system" }, { "datetime", "system" }, { "users", "system" }, { "user-priya", "system" },
    { "remote", "system" }, { "ssh", "system" }, { "about", "system" }, { "about-sys", "system" }, { "me", "system" },
-+  { "sync", "system" }, { "sync-apps", "system" },
++  { "sync", "system" }, { "sync-apps", "system" }, { "sync-versions", "system" },
    /* TV posture's pages; their nearest GNOME panels, should the LumaUI page be unavailable. */
    { "tv-idle", "power" }, { "tv-remotes", "bluetooth" }, { "tv-account", "system" },
  };
@@ -386,17 +390,18 @@ index 1855b8d..059cf1a 100644
    { "region", "region" }, { "datetime", "datetime" }, { "users", "users" }, { "user-priya", "users" },
    { "remote", "remote-desktop" }, { "ssh", "remote-desktop" }, { "about", "about" }, { "about-sys", "about" }, { "me", "users" },
 -  { "tv-account", "users" },
-+  { "sync", "users" }, { "sync-apps", "users" }, { "tv-account", "users" },
++  { "sync", "users" }, { "sync-apps", "users" }, { "sync-versions", "users" }, { "tv-account", "users" },
  };
  static const struct { const char *panel; const char *page; } panel_pages[] = {
    { "background", "appearance" }, { "appearance", "appearance" }, { "dash", "shelf" }, { "multitasking", "windows" },
-@@ -254,6 +255,33 @@ shell_set_active_panel_from_id (CcShell *shell, const char *id, GVariant *parame
+@@ -254,6 +255,38 @@ shell_set_active_panel_from_id (CcShell *shell, const char *id, GVariant *parame
    CcLumaShell *self = CC_LUMA_SHELL (shell);
    const char *page = cc_luma_shell_page_for_panel (id);
    gboolean has_parameters = parameters && g_variant_n_children (parameters) > 0;
 +  /* Luma Connect Sync, as the Shell's links ask for it: ('users', ['sync']) opens
-+   * Luma account › Sync, ('users', ['sync', 'join']) with its join sheet
-+   * (`gnome-control-center users sync [join]`). */
++   * Luma account › Sync; with 'join' its join sheet, 'remove' DEVICE that device's
++   * Remove confirm, 'versions' APP the app's kept copies
++   * (`gnome-control-center users sync [join | remove DEVICE | versions APP]`). */
 +  if (has_parameters && (g_str_equal (id, "users") || g_str_equal (id, "system")))
 +    {
 +      g_autoptr (GVariant) first = g_variant_get_child_value (parameters, 0);
@@ -404,43 +409,47 @@ index 1855b8d..059cf1a 100644
 +      const char *sub = g_variant_is_of_type (value, G_VARIANT_TYPE_STRING) ? g_variant_get_string (value, NULL) : NULL;
 +      if (g_strcmp0 (sub, "sync") == 0)
 +        {
-+          gboolean join = FALSE;
-+          if (g_variant_n_children (parameters) > 1)
++          /* ('users', ['sync', 'join' | 'remove' DEVICE | 'versions' APP]) */
++          const char *words[3] = { NULL, NULL, NULL };
++          for (guint i = 1; i < 3 && i < g_variant_n_children (parameters); i++)
 +            {
-+              g_autoptr (GVariant) second = g_variant_get_child_value (parameters, 1);
-+              g_autoptr (GVariant) what = g_variant_is_of_type (second, G_VARIANT_TYPE_VARIANT) ? g_variant_get_variant (second) : g_variant_ref (second);
-+              join = g_variant_is_of_type (what, G_VARIANT_TYPE_STRING) && g_str_equal (g_variant_get_string (what, NULL), "join");
++              g_autoptr (GVariant) child = g_variant_get_child_value (parameters, i);
++              g_autoptr (GVariant) w = g_variant_is_of_type (child, G_VARIANT_TYPE_VARIANT) ? g_variant_get_variant (child) : g_variant_ref (child);
++              if (g_variant_is_of_type (w, G_VARIANT_TYPE_STRING)) words[i] = g_intern_string (g_variant_get_string (w, NULL));
 +            }
++          g_autofree char *request = g_strcmp0 (words[1], "join") == 0 ? g_strdup ("join")
++                                   : g_strcmp0 (words[1], "remove") == 0 && words[2] ? g_strconcat ("remove:", words[2], NULL)
++                                   : g_strcmp0 (words[1], "versions") == 0 && words[2] ? g_strconcat ("versions:", words[2], NULL) : NULL;
 +          if (cc_luma_live_page_ready (self->model, "sync") && show_view (self, "sync"))
 +            {
-+              if (join) cc_luma_view_sync_request (self->view, "join");
++              if (request) cc_luma_view_sync_request (self->view, request);
 +              return TRUE;
 +            }
 +          /* Sync has not answered yet: the Users panel meanwhile, the page once it has (model_changed). */
-+          g_object_set_data (G_OBJECT (self), "cs-join", GINT_TO_POINTER (join));
++          g_object_set_data_full (G_OBJECT (self), "cs-request", g_steal_pointer (&request), g_free);
 +          return show_panel (self, "system", "sync", NULL, error);
 +        }
 +    }
    /* A panel asked for with parameters (a device, a subpage) is the panel's. */
    if (page && !has_parameters && cc_luma_live_page_ready (self->model, page) && show_view (self, page))
      return TRUE;
-@@ -368,7 +396,9 @@ model_changed (CcLumaShell *self)
+@@ -368,7 +401,9 @@ model_changed (CcLumaShell *self)
    if (cc_luma_live_page_ready (self->model, self->page))
      {
        g_autofree char *page = g_strdup (self->page);
 -      show_view (self, page);
-+      if (show_view (self, page) && g_str_equal (page, "sync") && g_object_get_data (G_OBJECT (self), "cs-join"))
-+        cc_luma_view_sync_request (self->view, "join");
-+      g_object_set_data (G_OBJECT (self), "cs-join", NULL);
++      if (show_view (self, page) && g_str_equal (page, "sync") && g_object_get_data (G_OBJECT (self), "cs-request"))
++        cc_luma_view_sync_request (self->view, g_object_get_data (G_OBJECT (self), "cs-request"));
++      g_object_set_data (G_OBJECT (self), "cs-request", NULL);
      }
  }
  
 diff --git a/shell/cc-luma-sync.h b/shell/cc-luma-sync.h
 new file mode 100644
-index 0000000..551decf
+index 0000000..fe811fd
 --- /dev/null
 +++ b/shell/cc-luma-sync.h
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,42 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma Connect Sync (ADR-054) in Settings: Luma account › Sync.
 + *
@@ -475,6 +484,8 @@ index 0000000..551decf
 +char *cc_luma_sync_size (gint64 bytes);
 +/* "synced 2 min ago" (@lower, short) or "Synced 2 minutes ago"; @when and @now in seconds. */
 +char *cc_luma_sync_when (gint64 when, gint64 now, gboolean row);
++/* "today", "yesterday", "21 Nov" */
++char *cc_luma_sync_day (gint64 when, gint64 now);
 +/* The words under an app's row: "410 MB · synced 2 min ago". */
 +char *cc_luma_sync_app_line (JsonObject *app, gint64 now);
 +/* The words a recovery key's paste field counts ("18 of 24 words"). */
@@ -482,10 +493,10 @@ index 0000000..551decf
 +
 +G_END_DECLS
 diff --git a/shell/cc-luma-view-private.h b/shell/cc-luma-view-private.h
-index e8fb902..7c6b43f 100644
+index e8fb902..3e58e5d 100644
 --- a/shell/cc-luma-view-private.h
 +++ b/shell/cc-luma-view-private.h
-@@ -162,6 +162,12 @@ void cc_luma_view_defaults_render (View *v);
+@@ -162,6 +162,13 @@ void cc_luma_view_defaults_render (View *v);
  void cc_luma_view_media_render (View *v);
  void cc_luma_view_apps_render (View *v);
  void cc_luma_view_app_render (View *v);
@@ -494,16 +505,17 @@ index e8fb902..7c6b43f 100644
 + * capture of a sheet alone. */
 +void cc_luma_view_sync_render (View *v);
 +void cc_luma_view_sync_apps_render (View *v);
++void cc_luma_view_sync_versions_render (View *v);
 +gboolean cc_luma_view_sync_row (View *v);
  void cc_luma_view_navigate (View *v, const char *target);
  gboolean cc_luma_view_hardware_page (const char *page);
  void cc_luma_view_hardware_render (View *v);
 diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
 new file mode 100644
-index 0000000..05d85e5
+index 0000000..1bbf8b4
 --- /dev/null
 +++ b/shell/cc-luma-view-sync.c
-@@ -0,0 +1,1816 @@
+@@ -0,0 +1,2111 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (ADR-054; design-center 38858a5, mockups/connect-sync:
 + * settings.html, sheet.html, cs.css, cs.js). The hero with the main switch
@@ -516,8 +528,11 @@ index 0000000..05d85e5
 +#include <math.h>
 +#include <gio/gdesktopappinfo.h>
 +
++/* TV posture draws the sheet at 1.5 times (sheet.html ?posture=tv). */
++#define TVPX(n) ((int) ((n) * (luma_ui_tv_posture () ? 1.5 : 1)))
 +#define LOCK_LINE "Only your devices can read what syncs. Luma can’t."
 +#define KEEP_NOTE "Documents, Downloads and the desktop stay on each device."
++#define KEY_WORDS_SHOW "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe."
 +#define KEY_WORDS "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them and can’t reset them."
 +
 +/* ── Small readers ─────────────────────────────────────────────────── */
@@ -610,6 +625,19 @@ index 0000000..05d85e5
 +  if (days == 1) return g_strdup_printf ("%s yesterday", lead);
 +  g_autofree char *day = g_date_time_format (then, "%-d %b");
 +  return g_strdup_printf ("%s %s", lead, day);
++}
++
++/* "today", "yesterday", "21 Nov" */
++char *
++cc_luma_sync_day (gint64 when, gint64 now)
++{
++  g_autoptr (GDateTime) then = g_date_time_new_from_unix_local (when);
++  g_autoptr (GDateTime) today = g_date_time_new_from_unix_local (now);
++  int days = g_date_time_get_day_of_year (today) - g_date_time_get_day_of_year (then) +
++             365 * (g_date_time_get_year (today) - g_date_time_get_year (then));
++  if (days <= 0) return g_strdup ("today");
++  if (days == 1) return g_strdup ("yesterday");
++  return g_date_time_format (then, "%-d %b");
 +}
 +
 +static gint64
@@ -890,14 +918,44 @@ index 0000000..05d85e5
 +  write_key (v, "syncApp", value);
 +}
 +
++/* Words and codes go only to the real service (ADR-054 wire format 2): the bus name's owner must run in
++ * luma-connect-syncd.service, so another process that took the name gets nothing. */
++static gboolean
++owner_is_service (GDBusConnection *bus)
++{
++  if (g_getenv ("LUMA_SETTINGS_SYNC_ANY_OWNER")) return TRUE; /* the test's stand-in service */
++  g_autoptr (GVariant) owner = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
++                                                            "GetConnectionUnixProcessID", g_variant_new ("(s)", CC_LUMA_SYNC_BUS),
++                                                            G_VARIANT_TYPE ("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
++  if (!owner) return FALSE;
++  guint32 pid = 0;
++  g_variant_get (owner, "(u)", &pid);
++  g_autofree char *path = g_strdup_printf ("/proc/%u/cgroup", pid);
++  g_autofree char *cgroup = NULL;
++  if (!g_file_get_contents (path, &cgroup, NULL, NULL)) return FALSE;
++  return strstr (cgroup, "/luma-connect-syncd.service") != NULL;
++}
++
++static const char * const guarded[] = { "BeginSetup", "FinishSetup", "RequestJoin", "GetJoin", "JoinWithRecoveryKey", "RevealRecoveryKey", NULL };
++
 +/* A call to luma-connect-syncd whose answer the page or a sheet waits for. */
 +static void
 +sync_call (const char *method, GVariant *args, const char *reply, GCancellable *cancel, GAsyncReadyCallback done, gpointer data)
 +{
 +  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++  if (bus && g_strv_contains (guarded, method) && !owner_is_service (bus))
++    {
++      g_warning ("Settings: %s refused: %s isn't owned by luma-connect-syncd.service", method, CC_LUMA_SYNC_BUS);
++      g_clear_object (&bus);
++    }
 +  if (!bus)
 +    {
 +      if (args) g_variant_unref (g_variant_ref_sink (args));
++      if (done)
++        {
++          g_autoptr (GTask) task = g_task_new (NULL, cancel, done, data);
++          g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Luma Connect Sync isn’t running as itself.");
++        }
 +      return;
 +    }
 +  g_dbus_connection_call (bus, CC_LUMA_SYNC_BUS, CC_LUMA_SYNC_PATH, CC_LUMA_SYNC_IFACE, method, args,
@@ -908,6 +966,7 @@ index 0000000..05d85e5
 +static GVariant *
 +finish (GObject *source, GAsyncResult *result, GError **error)
 +{
++  if (G_IS_TASK (result)) return g_task_propagate_pointer (G_TASK (result), error);  /* refused before the call */
 +  GVariant *reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, error);
 +  if (!reply && error && *error) g_dbus_error_strip_remote_error (*error);
 +  return reply;
@@ -1037,7 +1096,7 @@ index 0000000..05d85e5
 +static GtkWidget *
 +actions (Sheet *s)
 +{
-+  GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
++  GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, luma_ui_tv_posture () ? 12 : 8);
 +  gtk_widget_add_css_class (row, "cs-acts");
 +  gtk_box_append (GTK_BOX (s->card), row);
 +  return row;
@@ -1058,11 +1117,11 @@ index 0000000..05d85e5
 +words_grid (char **words, gboolean phone)
 +{
 +  GtkWidget *grid = gtk_grid_new ();
-+  int columns = phone ? 3 : 4;
++  int columns = phone ? 3 : 4, gap = luma_ui_tv_posture () ? 9 : 6;
 +  gtk_widget_add_css_class (grid, "cs-words");
 +  gtk_grid_set_column_homogeneous (GTK_GRID (grid), TRUE);
-+  gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
-+  gtk_grid_set_column_spacing (GTK_GRID (grid), 6);
++  gtk_grid_set_row_spacing (GTK_GRID (grid), gap);
++  gtk_grid_set_column_spacing (GTK_GRID (grid), gap);
 +  for (guint i = 0; words && words[i]; i++)
 +    {
 +      GtkWidget *cell = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 7);
@@ -1230,9 +1289,9 @@ index 0000000..05d85e5
 +draw_key (Sheet *s, gboolean phone)
 +{
 +  gboolean show = s->step == SHEET_SHOW;
-+  heading (s, show ? NULL : "STEP 1 OF 2", "key-round", show ? "Your recovery key" : "Save your recovery key", KEY_WORDS);
++  heading (s, show ? NULL : "STEP 1 OF 2", "key-round", show ? "Your recovery key" : "Save your recovery key", show ? KEY_WORDS_SHOW : KEY_WORDS);
 +  gtk_box_append (GTK_BOX (s->card), words_grid (s->words, phone));
-+  GtkWidget *tools = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
++  GtkWidget *tools = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, TVPX (6));
 +  gtk_widget_add_css_class (tools, "cs-tools");
 +  GtkWidget *save = luma_text_button_new ("Save as a file…", "download", "fill");
 +  luma_text_button_set_small (GTK_BUTTON (save), TRUE);
@@ -1285,11 +1344,11 @@ index 0000000..05d85e5
 +  GtkWidget *ask = gtk_grid_new ();
 +  gtk_widget_add_css_class (ask, "cs-ask");
 +  gtk_grid_set_column_homogeneous (GTK_GRID (ask), TRUE);
-+  gtk_grid_set_column_spacing (GTK_GRID (ask), 10);
-+  gtk_grid_set_row_spacing (GTK_GRID (ask), 10);
++  gtk_grid_set_column_spacing (GTK_GRID (ask), TVPX (10));
++  gtk_grid_set_row_spacing (GTK_GRID (ask), TVPX (10));
 +  for (guint i = 0; i < 3; i++)
 +    {
-+      GtkWidget *field = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
++      GtkWidget *field = gtk_box_new (GTK_ORIENTATION_VERTICAL, TVPX (6));
 +      g_autofree char *caption = g_strdup_printf ("Word %d", s->check[i]);
 +      gtk_box_append (GTK_BOX (field), label (caption, "cs-lab"));
 +      GtkWidget *entry = gtk_entry_new ();
@@ -1386,7 +1445,7 @@ index 0000000..05d85e5
 +static GtkWidget *
 +code_wells (const char *code, const char *cls)
 +{
-+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
++  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, TVPX (10));
 +  gtk_widget_add_css_class (box, "cs-code");
 +  if (cls) gtk_widget_add_css_class (box, cls);
 +  for (guint i = 0; i < 2; i++)
@@ -1401,23 +1460,41 @@ index 0000000..05d85e5
 +  return box;
 +}
 +
++static void join_begun (GObject *source, GAsyncResult *result, gpointer data);
++
++/* Not approved (or no device answered in time): ask again for a new code. */
++static void
++ask_again_clicked (GtkButton *b, Sheet *s)
++{
++  gtk_widget_set_sensitive (GTK_WIDGET (b), FALSE);
++  g_free (s->join_state); s->join_state = g_strdup ("waiting");
++  g_clear_pointer (&s->code, g_free);
++  if (s->capture) return;
++  sync_call ("RequestJoin", NULL, "(s)", s->cancel, join_begun, s);
++}
++
 +static void
 +draw_join (Sheet *s)
 +{
 +  gboolean denied = g_strcmp0 (s->join_state, "denied") == 0;
 +  gboolean expired = g_strcmp0 (s->join_state, "expired") == 0;
-+  g_autofree char *title = g_strdup_printf ("Approve this %s", s->name);
-+  heading (s, NULL, "refresh-cw", denied ? "Not approved" : title,
-+           denied ? "One of your devices said this wasn’t them. Ask again, or use your recovery key."
-+                  : expired ? "No device answered in time. Ask again, or use your recovery key."
-+                            : "On one of your other devices, choose Approve when it shows this code.");
-+  if (!denied && !expired)
++  if (denied || expired)
 +    {
-+      s->code_box = code_wells (s->code, NULL);
-+      gtk_widget_set_halign (s->code_box, GTK_ALIGN_CENTER);
-+      gtk_box_append (GTK_BOX (s->card), s->code_box);
++      /* review 1 (sheet.html?step=denied): a shield-x tile, the words, the recovery key or ask again. */
++      g_autofree char *words = denied ? g_strdup_printf ("One of your devices chose Not me, so this %s wasn’t added.", s->name)
++                                      : g_strdup_printf ("None of your devices answered, so this %s wasn’t added.", s->name);
++      heading (s, NULL, "shield-x", "Not approved", words);
++      GtkWidget *row = actions (s);
++      act_left (row, sheet_button ("Use recovery key instead", "plain", NULL, G_CALLBACK (recovery_clicked), s));
++      gtk_box_append (GTK_BOX (row), sheet_button ("Ask again", "key", NULL, G_CALLBACK (ask_again_clicked), s));
++      return;
 +    }
-+  GtkWidget *devs = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
++  g_autofree char *title = g_strdup_printf ("Approve this %s", s->name);
++  heading (s, NULL, "refresh-cw", title, "On one of your other devices, choose Approve when it shows this code.");
++  s->code_box = code_wells (s->code, NULL);
++  gtk_widget_set_halign (s->code_box, GTK_ALIGN_CENTER);
++  gtk_box_append (GTK_BOX (s->card), s->code_box);
++  GtkWidget *devs = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, TVPX (8));
 +  gtk_widget_add_css_class (devs, "cs-devs");
 +  gtk_widget_set_halign (devs, GTK_ALIGN_CENTER);
 +  for (guint i = 0; s->approvers && i < json_array_get_length (s->approvers); i++)
@@ -1429,7 +1506,7 @@ index 0000000..05d85e5
 +      gtk_box_append (GTK_BOX (chip), label (str (a, "name"), NULL));
 +      gtk_box_append (GTK_BOX (devs), chip);
 +    }
-+  if (!denied && !expired) gtk_box_append (GTK_BOX (s->card), devs);
++  gtk_box_append (GTK_BOX (s->card), devs);
 +  GtkWidget *link = gtk_button_new_with_label ("Use recovery key instead");
 +  gtk_widget_add_css_class (link, "cs-link");
 +  gtk_widget_set_halign (link, GTK_ALIGN_CENTER);
@@ -1553,6 +1630,9 @@ index 0000000..05d85e5
 +          {
 +            gtk_widget_set_halign (b, GTK_ALIGN_FILL);
 +            gtk_widget_set_hexpand (b, TRUE);
++            /* the reference's stacked buttons keep their words at the start */
++            for (GtkWidget *l = gtk_widget_get_first_child (b); l; l = gtk_widget_get_next_sibling (l))
++              if (GTK_IS_LABEL (l)) { gtk_widget_set_halign (l, GTK_ALIGN_START); gtk_label_set_xalign (GTK_LABEL (l), 0); }
 +          }
 +      }
 +  /* A TV's remote starts on the way out, never on Continue. */
@@ -1641,11 +1721,19 @@ index 0000000..05d85e5
 +    {
 +      View *v = s->root ? g_object_get_data (G_OBJECT (s->root), "cf-view") : NULL;
 +      if (v && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) cc_luma_view_report_error (v, error);
-+      sheet_free (s);
++      if (!s->handle) sheet_free (s);
++      else sheet_draw (s);
 +      return;
 +    }
 +  const char *json = NULL;
 +  g_variant_get (reply, "(&s)", &json);
++  if (s->handle)
++    {
++      /* Ask again: the same sheet, a new code. */
++      take_join (s, json);
++      sheet_draw (s);
++      return;
++    }
 +  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
 +  if (bus)
 +    s->join_signal = g_dbus_connection_signal_subscribe (bus, CC_LUMA_SYNC_BUS, CC_LUMA_SYNC_IFACE, "JoinChanged", CC_LUMA_SYNC_PATH,
@@ -1750,16 +1838,28 @@ index 0000000..05d85e5
 +  const char *state = str (st, "state"), *detail = str (st, "detail");
 +  const char *reason = str (attention, "reason");
 +  Look look = { "cloud", "", NULL, NULL };
-+  if (!st || !flag (st, "enabled", TRUE) || g_strcmp0 (state, "off") == 0 || (st && !member (st) && g_strcmp0 (reason, "revoked") != 0))
-+    {
-+      look.icon = "cloud-off"; look.title = "Off";
-+      look.line = g_strdup (g_strcmp0 (state, "joining") == 0 ? "Waiting for one of your devices to approve" : "This device doesn’t sync");
-+      return look;
-+    }
 +  if (g_strcmp0 (reason, "revoked") == 0)
 +    {
++      /* review 1: "On Dell XPS 14 · today. Sign in again to rejoin." (who removed it and when, when known) */
++      const char *who = str (attention, "from_name") ? str (attention, "from_name") : str (attention, "from");
++      gint64 at = num (attention, "at", 0);
++      g_autofree char *when = at > 0 ? cc_luma_sync_day (at, now) : NULL;
 +      look.icon = "cloud-off"; look.cls = "cs-bad"; look.title = "Removed from Sync";
-+      look.line = g_strdup (detail && *detail ? detail : "This device no longer syncs");
++      look.line = who && when ? g_strdup_printf ("On %s · %s. Sign in again to rejoin.", who, when)
++                : who ? g_strdup_printf ("On %s. Sign in again to rejoin.", who)
++                : g_strdup ("Sign in again to rejoin.");
++      return look;
++    }
++  if (g_strcmp0 (state, "joining") == 0 && !member (st))
++    {
++      look.icon = "refresh-cw"; look.cls = "cs-dim"; look.title = "Waiting for approval";
++      look.line = g_strdup ("Choose Approve on one of your other devices");
++      return look;
++    }
++  if (!st || !flag (st, "enabled", TRUE) || g_strcmp0 (state, "off") == 0 || !member (st))
++    {
++      look.icon = "cloud-off"; look.cls = "cs-dim"; look.title = "Off";
++      look.line = g_strdup ("This device doesn’t sync");
 +      return look;
 +    }
 +  if (g_strcmp0 (reason, "quota") == 0)
@@ -1818,6 +1918,26 @@ index 0000000..05d85e5
 +  return apps_bytes (sync);
 +}
 +
++static gboolean
++removed (JsonObject *st)
++{
++  return g_strcmp0 (str (obj (st, "attention"), "reason"), "revoked") == 0;
++}
++
++/* Sign in again…: Luma Connect's own sign-in; once this device is signed in again, the join sheet. */
++static void
++sign_in_clicked (GtkButton *button, View *v)
++{
++  g_autoptr (GDesktopAppInfo) app = g_desktop_app_info_new ("org.projectluma.Connect.desktop");
++  g_autoptr (GError) error = NULL;
++  if (!app || !g_app_info_launch (G_APP_INFO (app), NULL, NULL, &error))
++    {
++      luma_toast_show (v->root, "Luma Connect isn’t installed", "error");
++      return;
++    }
++  g_object_set_data (G_OBJECT (v->root), "cs-after-sign-in", GINT_TO_POINTER (1));
++}
++
 +static GtkWidget *
 +hero (View *v, JsonObject *sync)
 +{
@@ -1849,13 +1969,26 @@ index 0000000..05d85e5
 +  gtk_grid_attach (GTK_GRID (grid), line, 1, 1, 1, 1);
 +  g_free (look.line);
 +  gboolean on = st && flag (st, "enabled", TRUE) && member (st) && g_strcmp0 (str (st, "state"), "off") != 0;
-+  GtkWidget *sw = switch_button ("Sync", on, NULL, "cs-main");
-+  g_signal_handlers_disconnect_by_func (sw, row_clicked, NULL);
-+  g_signal_connect (sw, "clicked", G_CALLBACK (main_switch_clicked), NULL);
-+  gtk_button_set_child (GTK_BUTTON (sw), g_object_get_data (G_OBJECT (sw), "cf-switch"));
-+  gtk_widget_add_css_class (sw, "cs-switch");
-+  gtk_widget_set_valign (sw, GTK_ALIGN_CENTER);
-+  gtk_grid_attach (GTK_GRID (grid), sw, 2, 0, 1, 2);
++  if (removed (st))
++    {
++      /* review 1: a removed device signs in to Luma Connect again, then joins; no switch. */
++      GtkWidget *again = luma_text_button_new ("Sign in again…", "log-in", "fill");
++      luma_text_button_set_small (GTK_BUTTON (again), TRUE);
++      gtk_widget_set_name (again, "cs-sign-in");
++      gtk_widget_set_valign (again, GTK_ALIGN_CENTER);
++      cc_luma_view_bind_command (v, again, G_CALLBACK (sign_in_clicked));
++      gtk_grid_attach (GTK_GRID (grid), again, 2, 0, 1, 2);
++    }
++  else
++    {
++      GtkWidget *sw = switch_button ("Sync", on, NULL, "cs-main");
++      g_signal_handlers_disconnect_by_func (sw, row_clicked, NULL);
++      g_signal_connect (sw, "clicked", G_CALLBACK (main_switch_clicked), NULL);
++      gtk_button_set_child (GTK_BUTTON (sw), g_object_get_data (G_OBJECT (sw), "cf-switch"));
++      gtk_widget_add_css_class (sw, "cs-switch");
++      gtk_widget_set_valign (sw, GTK_ALIGN_CENTER);
++      gtk_grid_attach (GTK_GRID (grid), sw, 2, 0, 1, 2);
++    }
 +  gint64 used = num (storage, "used", 0), quota = num (storage, "quota", 0);
 +  if (on && quota > 0)
 +    {
@@ -2149,12 +2282,36 @@ index 0000000..05d85e5
 +  cc_luma_view_bind_navigation (v, row, "sync-apps");
 +}
 +
++/* Fixture capture of review 1's hero states (LUMA_SETTINGS_SYNC_STATE=off|waiting|removed): the fixture's own CFSYNC, changed once. */
++static void
++fixture_state (View *v, JsonObject *sync)
++{
++  const char *want = g_getenv ("LUMA_SETTINGS_SYNC_STATE");
++  JsonObject *st = cc_luma_sync_state (sync);
++  if (live (v) || !want || !st || json_object_has_member (sync, "cs-variant")) return;
++  json_object_set_boolean_member (sync, "cs-variant", TRUE);
++  if (g_str_equal (want, "on")) return;
++  json_object_set_int_member (st, "devices", 2);
++  json_object_set_boolean_member (st, "member", FALSE);
++  json_object_set_string_member (st, "state", g_str_equal (want, "waiting") ? "joining" : g_str_equal (want, "off") ? "off" : "attention");
++  if (g_str_equal (want, "removed"))
++    {
++      JsonObject *attention = json_object_new ();
++      json_object_set_string_member (attention, "reason", "revoked");
++      json_object_set_string_member (attention, "from_name", "Dell XPS 14");
++      json_object_set_int_member (attention, "at", now_for (sync) - 3600);
++      json_object_set_object_member (st, "attention", attention);
++    }
++}
++
 +static gboolean capture_scroll (gpointer data);
 +
 +void
 +cc_luma_view_sync_render (View *v)
 +{
-+  JsonObject *sync = sync_of (v), *st = cc_luma_sync_state (sync);
++  JsonObject *sync = sync_of (v);
++  fixture_state (v, sync);
++  JsonObject *st = cc_luma_sync_state (sync);
 +  gint64 now = now_for (sync);
 +  JsonArray *devices = arr (sync, "devices");
 +  guint members = 0;
@@ -2162,8 +2319,8 @@ index 0000000..05d85e5
 +    members += g_strcmp0 (str (json_array_get_object_element (devices, i), "state"), "member") == 0 ||
 +               !str (json_array_get_object_element (devices, i), "state");
 +  members = MAX (members, (guint) num (st, "devices", 0));
-+  g_autofree char *meta = members ? g_strdup_printf ("%u %s · end-to-end encrypted", members, members == 1 ? "device" : "devices")
-+                                  : g_strdup ("End-to-end encrypted");
++  g_autofree char *meta = members && !removed (st) ? g_strdup_printf ("%u %s · end-to-end encrypted", members, members == 1 ? "device" : "devices")
++                                                   : g_strdup ("End-to-end encrypted");
 +  cf_header (v, "Sync", meta, NULL);
 +  if (!st)
 +    {
@@ -2172,7 +2329,7 @@ index 0000000..05d85e5
 +                   missing ? "Luma Connect Sync isn’t installed on this device" : "Sync keeps your devices in step once you’re signed in", NULL, NULL);
 +      return;
 +    }
-+  cf_hero (v, hero (v, sync), "cs-hero");
++  GtkWidget *top = cf_hero (v, hero (v, sync), "cs-hero");
 +  lock_line (v);
 +  JsonObject *cats = obj (st, "categories");
 +  GtkBox *card = cf_group (v, "What syncs", NULL);
@@ -2237,12 +2394,42 @@ index 0000000..05d85e5
 +  if (!live (v) && g_getenv ("LUMA_SETTINGS_SCROLL"))
 +    for (guint ms = 400; ms <= 1600; ms += 600)
 +      g_timeout_add (ms, capture_scroll, g_object_ref (v->body));
++  /* review 1: a removed device's page under the hero is there to read, dimmed and inert. */
++  for (GtkWidget *w = removed (st) ? gtk_widget_get_next_sibling (top) : NULL; w; w = gtk_widget_get_next_sibling (w))
++    {
++      gtk_widget_add_css_class (w, "cs-inert");
++      gtk_widget_set_opacity (w, 0.45);
++      gtk_widget_set_can_target (w, FALSE);
++      gtk_widget_set_can_focus (w, FALSE);
++    }
++  /* Signed in to Luma Connect again after Sign in again…: straight on to joining. */
++  if (live (v) && g_object_get_data (G_OBJECT (v->root), "cs-after-sign-in") && !removed (st) && !member (st) && set_up (st))
++    {
++      g_object_set_data (G_OBJECT (v->root), "cs-after-sign-in", NULL);
++      turn_on (v);
++    }
 +  /* Asked for by the Shell (Join again) or a fixture: open the sheet once. */
 +  const char *want = g_object_get_data (G_OBJECT (v->root), "cs-open");
 +  if (want)
 +    {
++      g_autofree char *what = g_strdup (want);
 +      g_object_set_data (G_OBJECT (v->root), "cs-open", NULL);
-+      if (!member (st) || !live (v)) turn_on (v);
++      if (g_str_has_prefix (what, "remove:"))
++        {
++          /* The recovery-key banner's Remove…: the Devices row's own confirm. */
++          for (guint i = 0; devices && i < json_array_get_length (devices); i++)
++            {
++              JsonObject *d = json_array_get_object_element (devices, i);
++              if (g_strcmp0 (str (d, "device"), what + 7) != 0 || flag (d, "this_device", FALSE)) continue;
++              GtkWidget *b = cf_button ("Remove…", "fill", TRUE);
++              g_object_set_data_full (G_OBJECT (b), "cs-device", g_strdup (str (d, "device")), g_free);
++              g_object_set_data_full (G_OBJECT (b), "cs-name", g_strdup (str (d, "name")), g_free);
++              g_object_set_data (G_OBJECT (b), "cs-icon", (gpointer) class_icon (str (d, "class")));
++              remove_clicked (GTK_BUTTON (g_object_ref_sink (b)), v);
++              g_object_unref (b);
++            }
++        }
++      else if (!member (st) || !live (v)) turn_on (v);
 +    }
 +}
 +
@@ -2259,6 +2446,118 @@ index 0000000..05d85e5
 +    }
 +  g_object_unref (body);
 +  return G_SOURCE_REMOVE;
++}
++
++/* ── Settings › Luma Connect › Sync › {App}: the two copies after a conflict (review 1, ?page=versions) ── */
++static JsonObject *
++app_of (JsonObject *sync, const char *id)
++{
++  JsonArray *apps = arr (sync, "apps");
++  for (guint i = 0; apps && id && i < json_array_get_length (apps); i++)
++    if (g_strcmp0 (str (json_array_get_object_element (apps, i), "app"), id) == 0) return json_array_get_object_element (apps, i);
++  return NULL;
++}
++
++/* "Changed today at 9:41" */
++static char *
++changed (gint64 at, gint64 now)
++{
++  g_autoptr (GDateTime) t = g_date_time_new_from_unix_local (at);
++  g_autofree char *day = cc_luma_sync_day (at, now);
++  g_autofree char *time = g_date_time_format (t, "%-H:%M");
++  return g_strdup_printf ("Changed %s at %s", day, time);
++}
++
++static void
++use_done (GObject *source, GAsyncResult *result, gpointer data)
++{
++  GtkWidget *root = data;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = finish (source, result, &error);
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  if (v && !reply) cc_luma_view_report_error (v, error);
++  else if (v) luma_toast_show (v->root, "Using the other copy", "success");
++  if (v) cc_luma_view_queue_refresh (v);
++  g_object_unref (root);
++}
++
++static void
++use_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root)
++{
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  const char *app = g_object_get_data (G_OBJECT (dialog), "cs-app"), *version = g_object_get_data (G_OBJECT (dialog), "cs-label");
++  if (!v || !live (v) || !app || !version) return;
++  sync_call ("UseVersion", g_variant_new ("(ss)", app, version), NULL, NULL, use_done, g_object_ref (root));
++}
++
++static void
++use_clicked (GtkButton *button, View *v)
++{
++  const char *who = g_object_get_data (G_OBJECT (button), "cs-who");
++  g_autofree char *title = g_strdup_printf ("Use the copy from %s?", who);
++  g_autofree char *body = g_strdup_printf ("This %s’s copy stays here for 30 days.", device_name (sync_of (v)));
++  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, title, body, "Use this one", "history", NULL);
++  g_object_set_data_full (G_OBJECT (dialog), "cs-app", g_strdup (g_object_get_data (G_OBJECT (button), "cs-app")), g_free);
++  g_object_set_data_full (G_OBJECT (dialog), "cs-label", g_strdup (g_object_get_data (G_OBJECT (button), "cs-label")), g_free);
++  g_signal_connect_object (dialog, "confirmed", G_CALLBACK (use_confirmed), v->root, 0);
++}
++
++void
++cc_luma_view_sync_versions_render (View *v)
++{
++  JsonObject *sync = sync_of (v);
++  const char *id = g_object_get_data (G_OBJECT (v->root), "cs-versions-app");
++  if (!id) id = g_getenv ("LUMA_SETTINGS_SYNC_APP");
++  JsonObject *app = app_of (sync, id);
++  gint64 now = now_for (sync);
++  g_autofree char *name = app ? app_name (v, app) : g_strdup (id ? id : "App");
++  g_autofree char *line = app ? cc_luma_sync_app_line (app, now) : NULL;
++  cf_header (v, name, line, NULL);
++  JsonArray *kept = arr (obj (obj (sync, "conflicts"), "kept"), id ? id : "");
++  JsonArray *recent = arr (obj (sync, "conflicts"), "recent");
++  gint64 mine = 0;
++  for (guint i = 0; recent && i < json_array_get_length (recent); i++)
++    {
++      JsonObject *c = json_array_get_object_element (recent, i);
++      if (g_strcmp0 (str (c, "app"), id) == 0) mine = MAX (mine, num (c, "at", 0));
++    }
++  if (!mine) mine = num (app, "last_synced", 0);
++  GtkBox *card = cf_group (v, "Versions", NULL);
++  JsonObject *me = this_device (sync);
++  g_autofree char *this_one = g_strdup_printf ("This %s", device_name (sync));
++  g_autofree char *mine_line = mine > 0 ? changed (mine, now) : g_strdup ("In use on this device");
++  custom_row (card, cf_lead_icon (class_icon (str (me, "class"))), title_line (this_one, "In use", "cs-me"), sub_label (mine_line), NULL, NULL);
++  for (guint i = 0; kept && i < json_array_get_length (kept); i++)
++    {
++      JsonObject *k = json_array_get_object_element (kept, i);
++      const char *who = str (k, "device") && *str (k, "device") ? str (k, "device") : "another device";
++      g_autofree char *from = g_strdup_printf ("From %s", who);
++      g_autofree char *when = changed (num (k, "at", 0), now);
++      g_autoptr (GDateTime) until = g_date_time_new_from_unix_local (num (k, "kept_until", 0));
++      g_autofree char *until_day = g_date_time_format (until, "%-d %b");
++      g_autofree char *words = g_strdup_printf ("%s · kept until %s", when, until_day);
++      GtkWidget *use = cf_button ("Use this one…", "fill", TRUE);
++      g_object_set_data_full (G_OBJECT (use), "cs-app", g_strdup (id), g_free);
++      g_object_set_data_full (G_OBJECT (use), "cs-label", g_strdup (str (k, "label")), g_free);
++      g_object_set_data_full (G_OBJECT (use), "cs-who", g_strdup (who), g_free);
++      gtk_widget_set_name (use, "cs-use-version");
++      cc_luma_view_bind_command (v, use, G_CALLBACK (use_clicked));
++      custom_row (card, cf_lead_icon ("laptop"), title_line (from, NULL, NULL), sub_label (words), use, NULL);
++    }
++  g_autofree char *note = g_strdup_printf ("%s changed on two devices before they synced, so both copies are kept. "
++                                           "Using the other one keeps this one here for 30 days.", name);
++  GtkWidget *keep = wrap (label (note, "cs-note"));
++  gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), keep);
++  if (app)
++    {
++      card = cf_group (v, NULL, NULL);
++      g_autofree char *title = g_strdup_printf ("Sync %s’s data", name);
++      GtkWidget *button = switch_button (title, flag (app, "enabled", TRUE), flip_app, "cs-app-switch");
++      g_object_set_data_full (G_OBJECT (button), "cs-key", g_strdup (id), g_free);
++      GtkWidget *t = cf_text (title, "cf-title");
++      luma_ui_apply_type (t, "row-title");
++      custom_row (card, app_lead (v, app, 30), t, NULL, g_object_get_data (G_OBJECT (button), "cf-switch"), button);
++    }
 +}
 +
 +/* Luma account › Sync › App data: every app, biggest first. */
@@ -2293,6 +2592,13 @@ index 0000000..05d85e5
 +cc_luma_view_sync_request (GtkWidget *root, const char *what)
 +{
 +  if (!root || !what) return;
++  if (g_str_has_prefix (what, "versions:"))
++    {
++      g_object_set_data_full (G_OBJECT (root), "cs-versions-app", g_strdup (what + 9), g_free);
++      View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++      if (v) cc_luma_view_navigate (v, "sync-versions");
++      return;
++    }
 +  g_object_set_data_full (G_OBJECT (root), "cs-open", g_strdup (what), g_free);
 +  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
 +  if (v) cc_luma_view_queue_refresh (v);
@@ -2305,13 +2611,14 @@ index 0000000..05d85e5
 +{
 +  JsonObject *sync = cc_luma_sync_data (cc_luma_fixture_get_data (model));
 +  if (!sync) return NULL;
-+  Step which = g_str_equal (step, "confirm") ? SHEET_CHECK : g_str_equal (step, "join") ? SHEET_JOIN
++  Step which = g_str_equal (step, "confirm") ? SHEET_CHECK : g_str_equal (step, "join") || g_str_equal (step, "denied") ? SHEET_JOIN
 +             : g_str_equal (step, "enter") ? SHEET_ENTER : g_str_equal (step, "key") ? SHEET_SHOW : SHEET_KEY;
 +  GtkWidget *window = gtk_application_window_new (app);
 +  gtk_widget_add_css_class (window, "cs-capture");
 +  gtk_window_set_decorated (GTK_WINDOW (window), FALSE);
 +  Sheet *s = fixture_sheet (sync, NULL, which);
 +  s->ticked = g_str_equal (step, "ticked");
++  if (g_str_equal (step, "denied")) { g_free (s->join_state); s->join_state = g_strdup ("denied"); }
 +  JsonArray *typed = arr (sync, "typed");
 +  for (guint i = 0; typed && i < 3 && i < json_array_get_length (typed); i++) s->typed[i] = g_strdup (json_array_get_string_element (typed, i));
 +  if (which == SHEET_ENTER && str (sync, "entered")) s->entered = g_strdup (str (sync, "entered"));
@@ -2352,7 +2659,7 @@ index 99ad590..812fbda 100644
    cf_vl (v, g, "Nick’s ThinkPad", "This computer", NULL, FALSE, NULL, lead ("monitor"));
    cf_vl (v, g, "Studio desktop", "Yesterday", NULL, FALSE, NULL, lead ("monitor"));
 diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
-index b40dc46..cf443a1 100644
+index b40dc46..54b2577 100644
 --- a/shell/cc-luma-view.c
 +++ b/shell/cc-luma-view.c
 @@ -101,7 +101,7 @@ static gboolean page_supported (const char *page)
@@ -2360,24 +2667,25 @@ index b40dc46..cf443a1 100644
    if (cc_luma_view_tv_page (page)) return TRUE;
    const char *pages[] = { "wifi", "wifi-net", "wifi-known", "hotspot", "network",
 -    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom" };
-+    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "sync", "sync-apps", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom" };
++    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "sync", "sync-apps", "sync-versions", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom" };
    for (guint i = 0; i < G_N_ELEMENTS (pages); i++)
      if (g_strcmp0 (page, pages[i]) == 0) return TRUE;
    return FALSE;
-@@ -1360,6 +1360,8 @@ static void render_page (View *v)
+@@ -1360,6 +1360,9 @@ static void render_page (View *v)
    else if (g_str_equal (v->page, "defaults")) cc_luma_view_defaults_render (v);
    else if (g_str_equal (v->page, "media")) cc_luma_view_media_render (v);
    else if (g_str_equal (v->page, "apps")) cc_luma_view_apps_render (v);
 +  else if (g_str_equal (v->page, "sync")) cc_luma_view_sync_render (v);
 +  else if (g_str_equal (v->page, "sync-apps")) cc_luma_view_sync_apps_render (v);
++  else if (g_str_equal (v->page, "sync-versions")) cc_luma_view_sync_versions_render (v);
    else if (g_str_has_prefix (v->page, "app:")) cc_luma_view_app_render (v);
    else if (cc_luma_view_hardware_page (v->page)) cc_luma_view_hardware_render (v);
    else if (cc_luma_view_people_page (v->page)) cc_luma_view_people_render (v);
-@@ -1574,6 +1576,7 @@ static gboolean page_valid (CcLumaFixture *model, const char *page)
+@@ -1574,6 +1577,7 @@ static gboolean page_valid (CcLumaFixture *model, const char *page)
    if (cc_luma_view_hardware_page (page) || cc_luma_view_people_page (page) || cc_luma_view_system_page (page)) return TRUE;
    if (cc_luma_view_tv_page (page)) return TRUE;
    if (g_str_equal (page, "apps")) return cc_luma_fixture_apps_validate (model);
-+  if (g_str_equal (page, "sync") || g_str_equal (page, "sync-apps")) return TRUE; /* drawn from whatever CFSYNC holds, or none */
++  if (g_str_equal (page, "sync") || g_str_equal (page, "sync-apps") || g_str_equal (page, "sync-versions")) return TRUE; /* drawn from whatever CFSYNC holds, or none */
    if (g_str_has_prefix (page, "app:")) return cc_luma_fixture_prepare_app (model, page + 4, NULL);
    if (g_str_equal (page, "power")) return cc_luma_power_fixture_validate (model);
    if (cc_luma_privacy_page (page)) return cc_luma_privacy_validate (model);
@@ -2397,19 +2705,19 @@ index eef9324..e71df05 100644
  gboolean cc_luma_view_set_variant (GtkWidget *view, const char *variant, GError **error);
  typedef void (*CcLumaViewErrorFunc) (GtkWidget *view, const GError *error, gpointer data);
 diff --git a/shell/luma-settings-structure.json b/shell/luma-settings-structure.json
-index 92be09a..d91afe0 100644
+index 92be09a..3577999 100644
 --- a/shell/luma-settings-structure.json
 +++ b/shell/luma-settings-structure.json
 @@ -1 +1 @@
 -{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","\u00a31,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 \u20ac","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1\u202f234\u202f567,89","1\u202f234,56 \u20ac","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","\u20b91,234.56","Metric","A4"],"JP":["\u65e5\u672c","2026\u5e749\u670824\u65e5\u6728\u66dc\u65e5","15:42","1,234,567.89","\uffe51,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Espa\u00f1ol"],["fr-FR","Fran\u00e7ais"],["hi-IN","\u0939\u093f\u0928\u094d\u0926\u0940"],["ja-JP","\u65e5\u672c\u8a9e"],["pt-BR","Portugu\u00eas (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = \u232b","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 \u00df \u00b4 \u232b","Tab q w e r t z u i o p \u00fc + #","Caps a s d f g h j k l \u00f6 \u00e4 Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Fran\u00e7ais":["\u00b2 & \u00e9 \" ' ( - \u00e8 _ \u00e7 \u00e0 ) = \u232b","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m \u00f9 Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi\u2011Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"}]}
 \ No newline at end of file
-+{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","\u00a31,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 \u20ac","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1\u202f234\u202f567,89","1\u202f234,56 \u20ac","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","\u20b91,234.56","Metric","A4"],"JP":["\u65e5\u672c","2026\u5e749\u670824\u65e5\u6728\u66dc\u65e5","15:42","1,234,567.89","\uffe51,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Espa\u00f1ol"],["fr-FR","Fran\u00e7ais"],["hi-IN","\u0939\u093f\u0928\u094d\u0926\u0940"],["ja-JP","\u65e5\u672c\u8a9e"],["pt-BR","Portugu\u00eas (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = \u232b","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 \u00df \u00b4 \u232b","Tab q w e r t z u i o p \u00fc + #","Caps a s d f g h j k l \u00f6 \u00e4 Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Fran\u00e7ais":["\u00b2 & \u00e9 \" ' ( - \u00e8 _ \u00e7 \u00e0 ) = \u232b","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m \u00f9 Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"wifi","title":"Wi\u2011Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"}]}
++{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","\u00a31,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 \u20ac","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1\u202f234\u202f567,89","1\u202f234,56 \u20ac","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","\u20b91,234.56","Metric","A4"],"JP":["\u65e5\u672c","2026\u5e749\u670824\u65e5\u6728\u66dc\u65e5","15:42","1,234,567.89","\uffe51,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Espa\u00f1ol"],["fr-FR","Fran\u00e7ais"],["hi-IN","\u0939\u093f\u0928\u094d\u0926\u0940"],["ja-JP","\u65e5\u672c\u8a9e"],["pt-BR","Portugu\u00eas (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = \u232b","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 \u00df \u00b4 \u232b","Tab q w e r t z u i o p \u00fc + #","Caps a s d f g h j k l \u00f6 \u00e4 Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Fran\u00e7ais":["\u00b2 & \u00e9 \" ' ( - \u00e8 _ \u00e7 \u00e0 ) = \u232b","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m \u00f9 Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"},{"id":"wifi","title":"Wi\u2011Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"}]}
 \ No newline at end of file
 diff --git a/shell/luma-settings-system.css b/shell/luma-settings-system.css
-index 6480a22..ed60967 100644
+index 6480a22..a3e3432 100644
 --- a/shell/luma-settings-system.css
 +++ b/shell/luma-settings-system.css
-@@ -33,3 +33,99 @@
+@@ -33,3 +33,124 @@
  
  /* Phone: the field keeps v70's intrinsic 170 px (padding included). */
  entry.cf-tx.cf-phone { min-width: 150px; }
@@ -2454,7 +2762,7 @@ index 6480a22..ed60967 100644
 +.cs-sheet .cs-ico { min-width: 44px; min-height: 44px; margin-bottom: 14px; border-radius: 13px; background: @luma_hover; }
 +.cs-sheet .cs-ico image { -gtk-icon-size: 22px; color: @luma_ink_secondary; }
 +.cs-sheet label.cs-h2 { font-size: 21px; font-weight: 700; letter-spacing: -0.42px; }
-+.cs-sheet label.cs-p { margin-top: 8px; font-size: 13px; line-height: 1.5; color: @luma_ink_secondary; }
++.cs-sheet label.cs-p { margin-top: 8px; font-size: 13px; line-height: 20px; color: @luma_ink_secondary; }
 +.cs-sheet .cs-words { margin-top: 18px; padding: 14px; border-radius: 14px; background: @luma_well;
 +  box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 1px 0 @luma_well_lip; }
 +.cs-sheet .cs-cell { padding: 5px 7px; }
@@ -2485,18 +2793,41 @@ index 6480a22..ed60967 100644
 +.cs-sheet label.cs-err { margin-top: 8px; font-size: 12px; color: @cs_bad; }
 +box.lumaui-dialog.cs-sheet.phone { min-width: 0; padding: 24px 20px 30px; border-radius: 28px 28px 0 0; }
 +.cs-sheet.phone .cs-acts button { min-height: 44px; }
-+/* TV: the same sheet at 1.5 times, the remote's focus ring on Cancel. */
++/* sheet.html ?posture=phone: the stacked actions keep their words at the start. */
++.cs-sheet.phone .cs-acts button { padding-left: 12px; padding-right: 12px; }
++.cs-sheet.phone .cs-acts button label { margin-right: auto; }
++/* TV: the desktop sheet at 1.5 times (sheet.html ?posture=tv zooms it), the remote's ring on Cancel or Not me. */
 +box.lumaui-dialog.cs-sheet.tv { min-width: 750px; padding: 42px 45px 36px; border-radius: 33px; }
-+.cs-sheet.tv label.cs-step { font-size: 17px; margin-bottom: 15px; }
-+.cs-sheet.tv .cs-ico { min-width: 66px; min-height: 66px; border-radius: 20px; margin-bottom: 21px; }
++.cs-sheet.tv label.cs-step { margin-bottom: 15px; font-size: 17.25px; letter-spacing: 0.35px; }
++.cs-sheet.tv .cs-ico { min-width: 66px; min-height: 66px; margin-bottom: 21px; border-radius: 19.5px; }
 +.cs-sheet.tv .cs-ico image { -gtk-icon-size: 33px; }
-+.cs-sheet.tv label.cs-h2 { font-size: 32px; }
-+.cs-sheet.tv label.cs-p, .cs-sheet.tv checkbutton.cs-check { font-size: 20px; }
-+.cs-sheet.tv .cs-words { padding: 21px; border-radius: 21px; margin-top: 27px; }
-+.cs-sheet.tv label.cs-w { font-size: 20px; } .cs-sheet.tv label.cs-n { font-size: 16px; min-width: 24px; }
-+.cs-sheet.tv .cs-cell { padding: 8px 10px; }
++.cs-sheet.tv label.cs-h2 { font-size: 31.5px; letter-spacing: -0.63px; }
++.cs-sheet.tv label.cs-p { margin-top: 12px; font-size: 19.5px; }
++.cs-sheet.tv .cs-words { margin-top: 27px; padding: 21px; border-radius: 21px; }
++.cs-sheet.tv .cs-cell { padding: 7.5px 10.5px; }
++.cs-sheet.tv label.cs-w { font-size: 19.5px; }
++.cs-sheet.tv label.cs-n { min-width: 24px; font-size: 15.75px; }
++.cs-sheet.tv .cs-tools { margin-top: 18px; }
++.cs-sheet.tv .cs-tools button { min-height: 42px; padding: 0 15px; border-radius: 12px; font-size: 18px; }
++.cs-sheet.tv .cs-tools button image { -gtk-icon-size: 24px; }
++.cs-sheet.tv button.cs-check { margin-top: 22.5px; font-size: 19.5px; }
++.cs-sheet.tv .cs-check .cs-box { min-width: 27px; min-height: 27px; border-radius: 7.5px; }
 +.cs-sheet.tv .cs-acts { margin-top: 33px; }
-+.cs-sheet.tv .cs-acts button:focus-visible { box-shadow: inset 0 0 0 3px white; }
++.cs-sheet.tv .cs-acts button { min-height: 54px; padding: 0 24px; border-radius: 15px; font-size: 19.5px; }
++.cs-sheet.tv .cs-ask { margin-top: 27px; }
++.cs-sheet.tv label.cs-lab { font-size: 17.25px; }
++.cs-sheet.tv entry.cs-in { min-height: 57px; padding: 0 18px; border-radius: 16.5px; font-size: 20.25px; }
++.cs-sheet.tv label.cs-well { padding: 21px 24px; border-radius: 21px; font-size: 60px; line-height: 60px; letter-spacing: 3.6px; }
++.cs-sheet.tv .cs-code { margin: 33px 0 9px; }
++.cs-sheet.tv .cs-devs { margin-top: 24px; font-size: 18.75px; }
++.cs-sheet.tv .cs-dev { padding: 7.5px 15px; border-radius: 13.5px; }
++.cs-sheet.tv .cs-dev image { -gtk-icon-size: 21px; }
++.cs-sheet.tv button.cs-link label { font-size: 18.75px; }
++.cs-sheet.tv button.cs-link { margin-top: 27px; }
++.cs-sheet.tv box.cs-paste { min-height: 132px; margin-top: 27px; padding: 18px 21px; border-radius: 21px; }
++.cs-sheet.tv textview.cs-paste-text, .cs-sheet.tv textview.cs-paste-text text { font-size: 20.25px; }
++.cs-sheet.tv label.cs-count { margin-top: 12px; font-size: 18px; }
++.cs-sheet.tv .cs-acts button:focus-visible, .cs-sheet.tv .cs-acts button.cs-left:focus { box-shadow: inset 0 0 0 3px white; }
 +.cs-vlic.cs-kiln.cf-ri { background: linear-gradient(in oklab 160deg, oklch(0.72 0.15 40), oklch(0.55 0.17 25)); }
 +label.cs-note { margin: 7px 6px 0; font-size: 12px; color: @luma_muted; }
 +.cs-st, .cs-sheet .cs-ico { min-width: 44px; }
@@ -2509,8 +2840,10 @@ index 6480a22..ed60967 100644
 +.cs-check .cs-box image { -gtk-icon-size: 12px; color: white; opacity: 0; }
 +button.cs-check:checked .cs-box { background: oklch(0.6 0.13 250); box-shadow: none; }
 +button.cs-check:checked .cs-box image { opacity: 1; }
++/* review 1: hero tiles for Off and Waiting in ink-3 */
++.cs-st image.cs-dim { color: @luma_muted; }
 diff --git a/shell/meson.build b/shell/meson.build
-index 4fe77e3..c0b42da 100644
+index 4fe77e3..0897747 100644
 --- a/shell/meson.build
 +++ b/shell/meson.build
 @@ -136,6 +136,8 @@ common_sources = files(
@@ -2541,16 +2874,16 @@ index 4fe77e3..c0b42da 100644
 +  ['test-luma-connect-sync.c', 'cc-luma-live-sync.c'] + fixture_view_sources + generated_sources,
 +  include_directories: top_inc, dependencies: fixture_view_deps)
 +test('luma-settings-connect-sync', connect_sync_test, timeout: 60,
-+  env: ['GTK_A11Y=none', 'GSK_RENDERER=cairo', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'TZ=UTC'])
++  env: ['GTK_A11Y=none', 'GSK_RENDERER=cairo', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'TZ=UTC', 'LUMA_SETTINGS_SYNC_ANY_OWNER=1'])
  
  live_bluetooth_test = executable('test-luma-live-bluetooth', ['test-luma-live-bluetooth.c', 'cc-luma-live-bluetooth.c'] + fixture_view_sources, dependencies: fixture_view_deps)
  test('luma-settings-live-bluetooth', live_bluetooth_test, timeout: 45,
 diff --git a/shell/test-luma-connect-sync.c b/shell/test-luma-connect-sync.c
 new file mode 100644
-index 0000000..6b479a8
+index 0000000..5388cf2
 --- /dev/null
 +++ b/shell/test-luma-connect-sync.c
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,365 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (0111).
 + * - words: sizes, relative times, an app's line, the paste field's count;
@@ -2620,6 +2953,9 @@ index 0000000..6b479a8
 +  "<method name='BeginSetup'><arg type='as' direction='out'/><arg type='ai' direction='out'/></method>"
 +  "<method name='FinishSetup'><arg type='a{is}' direction='in'/></method>"
 +  "<method name='CancelSetup'/>"
++  "<method name='RequestJoin'><arg type='s' direction='out'/></method>"
++  "<method name='GetJoin'><arg type='s' direction='out'/></method>"
++  "<method name='CancelJoin'/>"
 +  "<signal name='StateChanged'/>"
 +  "</interface></node>";
 +
@@ -2630,7 +2966,7 @@ index 0000000..6b479a8
 +typedef struct {
 +  GDBusConnection *bus;
 +  GPtrArray *calls;
-+  gboolean enabled, set_up, wallpaper;
++  gboolean enabled, set_up, wallpaper, member_off;
 +} Service;
 +
 +static void
@@ -2642,7 +2978,7 @@ index 0000000..6b479a8
 +    {
 +      g_autofree char *json = g_strdup_printf ("{\"state\":\"%s\",\"enabled\":%s,\"set_up\":%s,\"member\":%s,"
 +        "\"categories\":{\"apps\":true,\"app_data\":true,\"wallpaper\":%s},\"storage\":{\"used\":0,\"quota\":5000000000},\"devices\":1}",
-+        s->enabled ? "up_to_date" : "off", s->enabled ? "true" : "false", s->set_up ? "true" : "false", s->set_up ? "true" : "false",
++        s->enabled ? "up_to_date" : "off", s->enabled ? "true" : "false", s->set_up ? "true" : "false", s->set_up && !s->member_off ? "true" : "false",
 +        s->wallpaper ? "true" : "false");
 +      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", json));
 +      return;
@@ -2659,6 +2995,12 @@ index 0000000..6b479a8
 +      gint32 check[] = { 4, 13, 22 };
 +      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(^as@ai)", words,
 +                                             g_variant_new_fixed_array (G_VARIANT_TYPE_INT32, check, 3, sizeof (gint32))));
++      return;
++    }
++  if (g_str_equal (method, "RequestJoin") || g_str_equal (method, "GetJoin"))
++    {
++      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)",
++        "{\"state\":\"denied\",\"code\":\"\",\"join\":\"j1\",\"approvers\":[]}"));
 +      return;
 +    }
 +  if (g_str_equal (method, "FinishSetup")) s->set_up = TRUE;
@@ -2876,6 +3218,22 @@ index 0000000..6b479a8
 +  click (named (view, "cs-cat-wallpaper"));
 +  wait_call (&s, "SetCategory ('wallpaper', true)");
 +  g_assert_true (s.wallpaper);
++
++  /* A device joining an account that has Sync: Not approved, then Ask again asks again. */
++  s.enabled = FALSE;
++  s.member_off = TRUE;
++  g_dbus_connection_emit_signal (s.bus, NULL, CC_LUMA_SYNC_PATH, CC_LUMA_SYNC_IFACE, "StateChanged", NULL, NULL);
++  spin (600);
++  g_ptr_array_set_size (s.calls, 0);
++  click (named (view, "cs-main"));
++  wait_call (&s, "RequestJoin");
++  card = sheet (window);
++  g_assert_nonnull (card);
++  g_assert_nonnull (button (card, "Ask again"));
++  g_assert_nonnull (button (card, "Use recovery key instead"));
++  g_ptr_array_set_size (s.calls, 0);
++  click (button (card, "Ask again"));
++  wait_call (&s, "RequestJoin");
 +
 +  gtk_window_destroy (GTK_WINDOW (window));
 +  spin (100);

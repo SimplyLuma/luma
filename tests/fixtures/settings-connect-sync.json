@@ -1700,7 +1700,34 @@
      }
     ]
    },
-   "entered": "orbit lantern cactus velvet harbor magnet pencil timber ripple saddle quartz meadow ember falcon basket gentle cobalt walnut "
+   "entered": "orbit lantern cactus velvet harbor magnet pencil timber ripple saddle quartz meadow ember falcon basket gentle cobalt walnut ",
+   "conflicts": {
+    "recent": [
+     {
+      "app": "org.example.Kiln",
+      "name": "Kiln",
+      "from": "Dell XPS 14",
+      "at": 1795254060,
+      "files": [
+       "data/kiln.db"
+      ]
+     }
+    ],
+    "versions": {},
+    "kept": {
+     "org.example.Kiln": [
+      {
+       "label": "20261121-0938 Dell XPS 14",
+       "device": "Dell XPS 14",
+       "at": 1795253880,
+       "kept_until": 1797932280,
+       "files": [
+        "data/kiln.db"
+       ]
+      }
+     ]
+    }
+   }
   }
  },
  "pages": [

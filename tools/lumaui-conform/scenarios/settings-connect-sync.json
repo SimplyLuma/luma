@@ -1,7 +1,7 @@
 {
  "app": "settings-connect-sync",
  "title": "Settings: Luma account › Sync",
- "about": "Luma Connect Sync in Settings (gnome-control-center 0111) against design-center 38858a5, mockups/connect-sync/settings.html: Luma account › Sync drawn from tests/fixtures/settings-connect-sync.json (settings-v70 with CFSYNC: up to date, 1.8 of 5 GB, Kiln, Diskord, Tide, Recipe Box (uses the API), ThinkPad, Dell XPS 14, Pixel 9). As settings-overlay-perms: the reference is the page alone; its stage takes the Settings window's size (1180 x 1060, the page clipped below the title row as Settings' scroller clips it; the second state scrolled 600 px) with the page 680 px wide where the main island puts it; the sidebar and title row are left out of the GTK side.",
+ "about": "Luma Connect Sync in Settings (gnome-control-center 0111) against design-center daccee5, mockups/connect-sync/settings.html: Luma account › Sync drawn from tests/fixtures/settings-connect-sync.json (settings-v70 with CFSYNC: up to date, 1.8 of 5 GB, Kiln, Diskord, Tide, Recipe Box (uses the API), ThinkPad, Dell XPS 14, Pixel 9). As settings-overlay-perms: the reference is the page alone; its stage takes the Settings window's size (1180 x 1060, the page clipped below the title row as Settings' scroller clips it; the second state scrolled 600 px) with the page 680 px wide where the main island puts it; the sidebar and title row are left out of the GTK side.",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/settings.html",
@@ -217,6 +217,78 @@
      "env": {
       "LUMA_SETTINGS_PAGE": "sync",
       "LUMA_SETTINGS_SCROLL": "600"
+     }
+    }
+   ]
+  },
+  {
+   "name": "off",
+   "about": "Sync off: Off / This device doesn’t sync, the switch off",
+   "spec": [
+    {
+     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.settings('off'); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; })()",
+     "wait": 500
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_PAGE": "sync",
+      "LUMA_SETTINGS_SYNC_STATE": "off"
+     }
+    }
+   ]
+  },
+  {
+   "name": "waiting",
+   "about": "Waiting for approval",
+   "spec": [
+    {
+     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.settings('waiting'); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; })()",
+     "wait": 500
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_PAGE": "sync",
+      "LUMA_SETTINGS_SYNC_STATE": "waiting"
+     }
+    }
+   ]
+  },
+  {
+   "name": "removed",
+   "about": "Removed from Sync: Sign in again…, the page below dimmed and inert",
+   "spec": [
+    {
+     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.settings('removed'); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; })()",
+     "wait": 500
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_PAGE": "sync",
+      "LUMA_SETTINGS_SYNC_STATE": "removed"
+     }
+    }
+   ]
+  },
+  {
+   "name": "versions",
+   "about": "Show versions: Sync › Kiln's two copies",
+   "spec": [
+    {
+     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.versions(); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; })()",
+     "wait": 500
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_PAGE": "sync-versions",
+      "LUMA_SETTINGS_SYNC_APP": "org.example.Kiln"
      }
     }
    ]
