@@ -1,0 +1,50 @@
+{
+ "app": "connect-sync-approve",
+ "title": "Connect Sync: the approval card (design-center 38858a5, mockups/connect-sync/approve.html)",
+ "about": "The shell-owned approval card (gnome-shell 0384) in pixel mode. Phone: the bottom sheet with 44 px buttons.",
+ "spec": {
+  "root": "design-center",
+  "url": "mockups/connect-sync/approve.html",
+  "window": "#stage",
+  "ready": "html[data-ready]",
+  "viewport": {
+   "width": 480,
+   "height": 420
+  },
+  "init_script": "if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'mode=light');",
+  "phone_url": "mockups/connect-sync/approve.html?posture=phone",
+  "phone_viewport": {
+   "width": 400,
+   "height": 844
+  }
+ },
+ "states": [
+  {
+   "name": "card",
+   "about": "Approve ThinkPad?",
+   "window": "#stage .cs-appr",
+   "spec": []
+  }
+ ],
+ "phone_states": [
+  "card"
+ ],
+ "groups": [
+  {
+   "name": "fills",
+   "spec": "#stage .cs-appr, #stage .cs-hd span, #stage .cs-code span, #stage .cs-btns button"
+  },
+  {
+   "name": "content",
+   "spec": "#stage .cs-from, #stage h3, #stage small, #stage p, #stage .cs-code span, #stage .cs-btns button"
+  }
+ ],
+ "pairs": [],
+ "text_aliases": {},
+ "pixel": {
+  "max_mean": 4.0,
+  "max_over10": 1.0,
+  "fills": "fills",
+  "max_fill_over10": 0.005
+ }
+}

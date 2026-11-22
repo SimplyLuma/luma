@@ -358,6 +358,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1337:      0355-screen-share-ends-with-the-share.patch
 +Patch1339:      0358-notification-pill-breathes-once-per-notification.patch
 +Patch1382:      0382-share-picker-marks-windows-hidden-from-capture.patch
++Patch1384:      0384-connect-sync-approval-card-status-and-restoring-tiles.patch
 +Patch1385:      0385-notification-lip-ink-on-the-phone.patch
 +Patch1386:      0386-notification-lip-card-measured-at-its-width.patch
 +Patch1387:      0387-icon-mask-cuts-in-actor-pixels.patch
@@ -429,6 +430,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Source9063:     well-overflow-policy.js
 +Source9064:     app-mixer-policy.js
 +Source9070:     notification-breaths-policy.js
++Source9084:     connect-sync-policy.js
 +Source9071:     icon-mask-policy.js
 +Source9072:     app-icon-plate.js
  
@@ -560,6 +562,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +gjs -m %{SOURCE9063} js/ui/lumaWellModel.js js/ui/lumaWell.js js/ui/notificationDaemon.js
 +gjs -m %{SOURCE9064} js/ui/status/volume.js js/ui/quickSettings.js js/ui/panel.js js/ui/lumaPresentation/fillSlider.js
 +gjs -m %{SOURCE9070} js/ui/lumaNotificationBeacon.js
++gjs -m %{SOURCE9084} js/ui/lumaConnectSyncModel.js
 +gjs -m %{SOURCE9071} js/ui/iconMask.js
 +gjs -m %{SOURCE9072} js/ui/lumaAppIconPlate.js
  desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Extensions.desktop
