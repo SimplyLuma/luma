@@ -81,6 +81,10 @@ gpg --batch --homedir "$verify/gnupg" --import "$new/RPM-GPG-KEY-luma-os-release
 gpg --batch --homedir "$verify/gnupg" --verify "$new/repodata/repomd.xml.asc" "$new/repodata/repomd.xml" 2>/dev/null ||
   fail 'repomd.xml signature does not verify'
 
+# The web server reads these as another user: a package copied from a build
+# tree with group-only modes was served as 403 (FP6, 2026-11-22).
+find "$new" -type d -exec chmod 0755 {} +
+find "$new" -type f -exec chmod 0644 {} +
 rm -rf "$output"
 mv "$new" "$output"
 printf 'Device repository: %s (%d packages)\n' "$output" "$(find "$output/Packages" -name '*.rpm' | wc -l)"
