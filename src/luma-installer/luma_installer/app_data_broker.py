@@ -311,36 +311,51 @@ def authenticate(connection, sender):
     return app
 
 class Broker:
+    """Prepare each application's data once, however many launches ask.
+
+    A launch runs Prepare before the application's own process starts, so two
+    launches close together (the dock and a notification, Depot's update agent
+    and a person, a second click while the first is arriving) both ask. Every
+    caller for an application that is already being prepared waits for that
+    one result; a different application waits its turn. Refusing the second
+    caller showed it the data-repair screen on an account with nothing to keep.
+    """
     def __init__(self):
         self.loop = GLib.MainLoop()
         self.bus = None
-        self.active = False
-        self.sender = None
-        self.cancelled = None
+        self.jobs = {}
+        self.turn = threading.Lock()
         self.idle = GLib.timeout_add_seconds(60, self._idle)
         self.owner = Gio.bus_own_name(Gio.BusType.SESSION, BUS, Gio.BusNameOwnerFlags.NONE,
                                     self._acquired, None, lambda *_: self.loop.quit())
 
     def _idle(self):
-        if self.active: return GLib.SOURCE_CONTINUE
+        if self.jobs: return GLib.SOURCE_CONTINUE
         self.loop.quit(); return GLib.SOURCE_REMOVE
 
     def _acquired(self, connection, *_):
         self.bus = connection
         connection.register_object(OBJECT, Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], self._call, None, None)
 
+    def _drop(self, job, sender, message):
+        entry = job['waiters'].pop(sender, None)
+        if entry is None: return
+        invocation, watch = entry
+        if watch: Gio.bus_unwatch_name(watch)
+        if message: invocation.return_dbus_error(BUS + '.Refused', message)
+        if not job['waiters']: job['cancelled'].set()
+
     def _call(self, connection, sender, _path, _interface, method, _args, invocation):
         if method == 'Cancel':
-            if self.active and sender == self.sender:
-                self.cancelled.set()
-                invocation.return_value(GLib.Variant('()', ()))
-            else:
-                invocation.return_dbus_error(BUS + '.Refused', 'No migration belongs to this connection.')
+            for job in self.jobs.values():
+                if sender in job['waiters']:
+                    self._drop(job, sender, 'Migration cancelled; native data is intact.')
+                    invocation.return_value(GLib.Variant('()', ()))
+                    return
+            invocation.return_dbus_error(BUS + '.Refused', 'No migration belongs to this connection.')
             return
         if method != 'Prepare':
             invocation.return_dbus_error(BUS + '.Unsupported', 'Unsupported operation.'); return
-        if self.active:
-            invocation.return_dbus_error(BUS + '.Busy', 'Another application data migration is running.'); return
         try:
             app = authenticate(connection, sender)
             if app not in PATHS:
@@ -353,24 +368,30 @@ class Broker:
                     raise MigrationError('Close the native application before migrating its data.')
         except Exception as error:
             invocation.return_dbus_error(BUS + '.Refused', str(error)); return
-        self.active = True
-        self.sender = sender
-        self.cancelled = threading.Event()
-        cancellation = self.cancelled
-        watched = Gio.bus_watch_name_on_connection(connection, sender, Gio.BusNameWatcherFlags.NONE,
-            lambda *_: None, lambda *_: cancellation.set())
+        job = self.jobs.get(app)
+        fresh = job is None
+        if fresh:
+            job = self.jobs[app] = {'waiters': {}, 'cancelled': threading.Event()}
+        elif sender in job['waiters']:
+            invocation.return_dbus_error(BUS + '.Busy', 'This connection is already preparing the application.'); return
+        watch = Gio.bus_watch_name_on_connection(connection, sender, Gio.BusNameWatcherFlags.NONE,
+            None, lambda *_: GLib.idle_add(lambda: self._drop(job, sender, None)))
+        job['waiters'][sender] = (invocation, watch)
+        if not fresh: return
         def work():
             try:
-                migrate(app, cancelled=cancellation.is_set)
+                with self.turn:
+                    migrate(app, cancelled=job['cancelled'].is_set)
                 GLib.idle_add(finish, '')
             except Exception as error:
                 GLib.idle_add(finish, str(error))
         def finish(error):
-            self.active = False
-            self.sender = None
-            Gio.bus_unwatch_name(watched)
-            if error: invocation.return_dbus_error(BUS + '.Refused', error)
-            else: invocation.return_value(GLib.Variant('(s)', ('ready',)))
+            del self.jobs[app]
+            for invocation, watch in job['waiters'].values():
+                if watch: Gio.bus_unwatch_name(watch)
+                if error: invocation.return_dbus_error(BUS + '.Refused', error)
+                else: invocation.return_value(GLib.Variant('(s)', ('ready',)))
+            job['waiters'].clear()
             return GLib.SOURCE_REMOVE
         threading.Thread(target=work, daemon=False, name='luma-native-data-migration').start()
 
