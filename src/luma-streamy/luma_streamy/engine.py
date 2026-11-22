@@ -60,21 +60,27 @@ class Teardown:
 
     def __init__(self) -> None:
         self._done = threading.Condition()
-        self._running = 0
+        self._running: dict[str, int] = {}
 
-    def begin(self) -> None:
+    def begin(self, what: str) -> None:
         with self._done:
-            self._running += 1
+            self._running[what] = self._running.get(what, 0) + 1
 
-    def end(self) -> None:
+    def end(self, what: str) -> None:
         with self._done:
-            self._running -= 1
+            self._running[what] -= 1
+            if not self._running[what]:
+                del self._running[what]
             self._done.notify_all()
 
     def wait(self, timeout: float) -> bool:
         """Whether every stop finished within ``timeout`` seconds (the GIL is free meanwhile)."""
         with self._done:
-            return self._done.wait_for(lambda: self._running == 0, timeout)
+            return self._done.wait_for(lambda: not self._running, timeout)
+
+    def running(self) -> str:
+        with self._done:
+            return ", ".join(f"{what} ×{n}" for what, n in self._running.items())
 
 
 def _set_prop(element: Gst.Element, name: str, value) -> None:
@@ -678,13 +684,15 @@ class Engine(GObject.Object):
 
     def _call_async(self, pipeline: Gst.Pipeline, func, data) -> None:
         """``func(pipeline, data)`` on GStreamer's pool, counted by the teardown a quit waits for."""
+        what = func.__qualname__.replace("Engine.", "").replace(".<locals>", "")
+
         def run(p, d) -> None:
             try:
                 func(p, d)
             finally:
-                self._teardown.end()
+                self._teardown.end(what)
 
-        self._teardown.begin()
+        self._teardown.begin(what)
         pipeline.call_async(run, data)
 
     def start(self, project: Project) -> None:
@@ -752,9 +760,9 @@ class Engine(GObject.Object):
                 for device in devices:
                     GLib.idle_add(self._released, device)
             finally:
-                self._teardown.end()
+                self._teardown.end("close")
 
-        self._teardown.begin()
+        self._teardown.begin("close")
         threading.Thread(target=close, name="streamy-close", daemon=True).start()
         self._sound = False
         self._sound_tap = []
@@ -770,11 +778,17 @@ class Engine(GObject.Object):
             output.stop()
         self.enabled = False
         self._close()
-        if wait <= 0:
-            return True
-        done = self._teardown.wait(wait)
-        if not done:
-            log(f"the program did not stop within {wait:g} s")
+        return self.wait_stopped(wait) if wait > 0 else True
+
+    def wait_stopped(self, timeout: float) -> bool:
+        """Block up to ``timeout`` seconds until every stop running off the main loop has finished."""
+        done = self._teardown.wait(timeout)
+        if not done and timeout >= 1:
+            log(f"the program did not stop within {timeout:g} s: still running {self._teardown.running()}")
+            if os.environ.get("STREAMY_STOP_TRACE"):
+                import faulthandler
+
+                faulthandler.dump_traceback(all_threads=True)
         return done
 
     @property

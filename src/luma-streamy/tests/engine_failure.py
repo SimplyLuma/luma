@@ -61,12 +61,18 @@ def main() -> int:
     # 1 s: shared two-core builders pause a process for half a second on their own; a source
     # waited on by the main loop (the fault this catches) holds it for seconds.
     assert max(gaps) < 1.0, f"the main loop stalled for {max(gaps):.2f} s"
-    # Let the stuck source go, then stop everything without waiting on it.
-    fd = os.open(stuck, os.O_RDWR | os.O_NONBLOCK)
+    # Stop everything without waiting on the stuck source, then let it go: each time a reader has the pipe
+    # open (or is blocked opening it), a writer opens and closes at once, so its open returns and its read
+    # ends. The whole program is stopped before the next one starts.
     t = time.monotonic()
     engine.stop()
     assert time.monotonic() - t < 1.0
-    os.close(fd)
+    while not engine.wait_stopped(0.1):
+        try:
+            os.close(os.open(stuck, os.O_WRONLY | os.O_NONBLOCK))
+        except OSError:  # ENXIO: no reader yet
+            pass
+        assert time.monotonic() - t < 10, "the program did not stop"
 
     # Nothing to show and nothing sent: no pipeline at all. A widget added later starts a fresh
     # program, and its pictures keep reaching the mixer (the timing of a program opened late is right:
@@ -106,7 +112,7 @@ def main() -> int:
     idle.show_scene(empty.active_scene)
     run(0.5)
     assert idle.pipeline is None, "the last widget gone, the pipeline goes"
-    assert engine.stop(wait=10) and idle.stop(wait=10), "a program did not stop"
+    assert idle.stop(wait=10), "the program did not stop"
     return 0
 
 
