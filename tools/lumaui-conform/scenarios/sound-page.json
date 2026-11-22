@@ -68,6 +68,10 @@
     {
       "name": "artwork",
       "spec": "#stage .mxart, #stage .mxbadge"
+    },
+    {
+      "name": "fills",
+      "spec": "#stage .q2s, #stage .mxouts button, #stage .q2l, #stage .mxqr .ib"
     }
   ],
   "pixel": {
@@ -75,6 +79,7 @@
     "max_over10": 1.0,
     "exclude_groups": [
       "artwork"
-    ]
+    ],
+    "fills": "fills"
   }
 }

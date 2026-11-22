@@ -14,9 +14,12 @@ Python only builds and edits the graph; every frame stays in GStreamer.
 """
 from __future__ import annotations
 
+import atexit
 import os
+import sys
 import threading
 import time
+import weakref
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -31,6 +34,98 @@ from .graph import ALPHA_FORMATS, ALPHA_FOURCCS, Chain, Element, EncoderChoice, 
 from .model import FORMATS, Project, Scene, Widget  # noqa: E402
 
 FADE_MS = 300
+
+#: The GL display every program pipeline in this process shares (a gst.gl.GLDisplay context). Each pipeline
+#: making its own would open the same EGLDisplay underneath, and an old program's eglTerminate as its display
+#: goes breaks the GL of the program running after it (a restart, a second engine). The first display a
+#: program used (its own, or the preview sink's from GDK) is kept for the life of the process.
+_gl_display: Gst.Context | None = None
+
+
+#: Every engine alive in this process, so the interpreter never goes while one of them still runs.
+_engines: "weakref.WeakSet[Engine]" = weakref.WeakSet()
+
+
+@atexit.register
+def _stop_engines() -> None:
+    """At exit (also on an uncaught exception): every program NULL and every stop finished before the
+    interpreter finalizes; a GL thread still at work when Mesa unloads crashes the process."""
+    for engine in list(_engines):
+        engine.stop(wait=5.0)
+    # Then nothing GL may outlive the interpreter: a GL context still alive when libEGL's destructor runs
+    # is torn down by it, and llvmpipe rasterizes its last scene while the driver is being unloaded.
+    # Everything is NULL by now, so it all goes here, on the main thread.
+    global _gl_display
+    _dropping.clear()
+    _gl_display = None
+    import gc
+
+    gc.collect()
+    if os.environ.get("STREAMY_STOP_TRACE"):
+        try:
+            names = [open(f"/proc/self/task/{t}/comm").read().strip() for t in os.listdir("/proc/self/task")]
+        except OSError:
+            names = []
+        log(f"at exit: {names.count('gstglcontext')} GL context threads left")
+
+
+#: Elements and pipelines leaving the program, held until the main loop finds itself their only owner.
+_dropping: list[Gst.Element] = []
+
+
+def _drop_on_main(elements: list[Gst.Element]) -> None:
+    """Let ``elements`` go on the main thread. GTK's paintable sink holds GDK objects that may only be
+    dropped there (dropped elsewhere, it aborts the process), and a pipeline disposed on a close thread
+    could still be disposing GL elements when a quit exits. Whatever else still holds them (the old
+    pipeline going NULL on a close thread, a pool stop, a reference cycle the collector could free on a
+    streaming thread), the last reference is this list's, released from the main loop once they are out
+    of their pipeline and nothing else refers to them. At a quit they are simply never released (all NULL)."""
+    if not _dropping:
+        GLib.timeout_add(250, _release_dropped)
+    _dropping.extend(elements)
+
+
+def _release_dropped() -> bool:
+    i = 0
+    while i < len(_dropping):
+        element = _dropping[i]
+        # References: the list, the name ``element`` and getrefcount's own argument.
+        if element.get_parent() is None and element.__grefcount__ == 1 and sys.getrefcount(element) <= 3:
+            del _dropping[i]
+        else:
+            i += 1
+        element = None  # the last one goes here, on the main thread
+    return bool(_dropping)
+
+
+class Teardown:
+    """Counts the stops still running off the main loop (GStreamer's pool, a close thread), so a quit can
+    wait for them: a process that exits while a program is still going to NULL tears Mesa down under
+    its GL thread."""
+
+    def __init__(self) -> None:
+        self._done = threading.Condition()
+        self._running: dict[str, int] = {}
+
+    def begin(self, what: str) -> None:
+        with self._done:
+            self._running[what] = self._running.get(what, 0) + 1
+
+    def end(self, what: str) -> None:
+        with self._done:
+            self._running[what] -= 1
+            if not self._running[what]:
+                del self._running[what]
+            self._done.notify_all()
+
+    def wait(self, timeout: float) -> bool:
+        """Whether every stop finished within ``timeout`` seconds (the GIL is free meanwhile)."""
+        with self._done:
+            return self._done.wait_for(lambda: not self._running, timeout)
+
+    def running(self) -> str:
+        with self._done:
+            return ", ".join(f"{what} ×{n}" for what, n in self._running.items())
 
 
 def _set_prop(element: Gst.Element, name: str, value) -> None:
@@ -210,6 +305,8 @@ class Branch:
     #: (Engine._redraw) instead of waiting for the source's next frame, which a still window sends
     #: only as a keepalive.
     last: Gst.Buffer | None = None
+    #: Out of the program: a late probe keeps no picture (its GPU memory would hold a GL context).
+    closed: bool = False
 
     def frame(self, fmt: str = "landscape") -> Gst.Element | None:
         layer = self.layers.get(fmt)
@@ -495,6 +592,8 @@ class Engine(GObject.Object):
         self._sw_decode: set[str] = set()
         #: Enum properties last set by nick, per (element name, property): a move never re-sets them.
         self._strings: dict[tuple[str, str], str] = {}
+        self._teardown = Teardown()
+        _engines.add(self)
 
     # ── Canvases ──
 
@@ -624,11 +723,31 @@ class Engine(GObject.Object):
                 element.set_state(Gst.State.NULL)
             GLib.idle_add(lambda: [pipeline.remove(e) for e in elements if e.get_parent() is pipeline] and False)
 
-        pipeline.call_async(stop, items)
-        program.paintable = None
+        self._call_async(pipeline, stop, items)
+        _drop_on_main(program.preview)
+        program.preview, program.paintable, program.sink_pad = [], None, None
         self.emit("preview-changed", fmt)
 
     # ── The program pipeline ──
+
+    def _call_async(self, pipeline: Gst.Pipeline, func, data) -> None:
+        """``func(pipeline, data)`` on GStreamer's pool, counted by the teardown a quit waits for."""
+        what = func.__qualname__.replace("Engine.", "").replace(".<locals>", "")
+        # ``func`` and ``data`` (and everything their closures hold) are let go before the stop counts as
+        # done: an element released after it would be disposed while a quit no longer waits.
+        held = [func, data]
+
+        def run(p, holder) -> None:
+            try:
+                call, items = holder
+                holder.clear()
+                call(p, items)
+            finally:
+                call = items = None
+                self._teardown.end(what)
+
+        self._teardown.begin(what)
+        pipeline.call_async(run, held)
 
     def start(self, project: Project) -> None:
         """Show ``project``'s active scene. The pipeline itself exists only while something
@@ -642,6 +761,8 @@ class Engine(GObject.Object):
         if self.pipeline is not None:
             return
         self.pipeline = Gst.Pipeline.new("streamy-program")
+        if _gl_display is not None:
+            self.pipeline.set_context(_gl_display)
         bus = self.pipeline.get_bus()
         bus.add_signal_watch()
         bus.connect("message", self._message)
@@ -655,6 +776,8 @@ class Engine(GObject.Object):
         # dropped: no branch stops on its own while the mixers it feeds are torn down.
         branches = list(self.branches.values()) + list(self.placeholders.values())
         self.branches, self.placeholders = {}, {}
+        for branch in branches:
+            branch.closed, branch.last = True, None  # its GPU memory would keep a GL context alive
         self._placeholder_words.clear()
         self._revs.clear()
         self._applied_rev.clear()
@@ -667,6 +790,9 @@ class Engine(GObject.Object):
             self._releasing[device] = self._releasing.get(device, 0) + 1
         pipeline = self.pipeline
         pipeline.get_bus().remove_signal_watch()
+        global _gl_display
+        if _gl_display is None:
+            _gl_display = pipeline.get_context("gst.gl.GLDisplay")
         programs, self.programs = self.programs, {}
         if self._watch_timer:
             GLib.source_remove(self._watch_timer)
@@ -681,26 +807,55 @@ class Engine(GObject.Object):
             for element in program.preview:
                 element.set_locked_state(True)
                 element.set_state(Gst.State.NULL)
+            _drop_on_main(program.preview)  # the old pipeline may well go on the close thread
+            program.preview, program.paintable, program.sink_pad = [], None, None
         self.pipeline = None
         # Off the window's thread: a source still stuck opening holds its state lock, and the
         # pipeline's own NULL waits on it. Nothing here needs the old pipeline any more.
-        def close() -> None:
-            pipeline.set_state(Gst.State.NULL)
-            for device in devices:
-                GLib.idle_add(self._released, device)
+        # The close thread lets the pipeline go before it counts as done; the last reference is the main
+        # thread's (_drop_on_main), so the pipeline is never disposed on a thread a quit no longer waits for.
+        held = [pipeline]
+        _drop_on_main([pipeline])
+        del pipeline
 
-        threading.Thread(target=close, name="streamy-close", daemon=True).start()
+        def close(holder) -> None:
+            try:
+                old = holder.pop()
+                old.set_state(Gst.State.NULL)
+                for device in devices:
+                    GLib.idle_add(self._released, device)
+            finally:
+                old = None
+                self._teardown.end("close")
+
+        self._teardown.begin("close")
+        threading.Thread(target=close, args=(held,), name="streamy-close", daemon=True).start()
         self._sound = False
         self._sound_tap = []
         for fmt in programs:
             self.emit("preview-changed", fmt)
 
-    def stop(self) -> None:
-        """Everything off: outputs finish, captures stop, the pipeline goes."""
+    def stop(self, wait: float = 0.0) -> bool:
+        """Everything off: outputs finish, captures stop, the pipeline goes. The stops run off the main
+        loop; with ``wait``, block up to that many seconds until every one of them (also those of
+        earlier removals) has finished, and say whether they did. Quitting waits: no GStreamer or GL
+        thread may still be stopping when the process exits."""
         for output in list(self.outputs.values()):
             output.stop()
         self.enabled = False
         self._close()
+        return self.wait_stopped(wait) if wait > 0 else True
+
+    def wait_stopped(self, timeout: float) -> bool:
+        """Block up to ``timeout`` seconds until every stop running off the main loop has finished."""
+        done = self._teardown.wait(timeout)
+        if not done and timeout >= 1:
+            log(f"the program did not stop within {timeout:g} s: still running {self._teardown.running()}")
+            if os.environ.get("STREAMY_STOP_TRACE"):
+                import faulthandler
+
+                faulthandler.dump_traceback(all_threads=True)
+        return done
 
     @property
     def running(self) -> bool:
@@ -838,7 +993,7 @@ class Engine(GObject.Object):
         _ok, state, _pending = self.pipeline.get_state(0)
         if state != Gst.State.PLAYING:
             # On GStreamer's pool: a source still opening (a stuck device) never holds the window.
-            self.pipeline.call_async(lambda pipeline, _data: pipeline.set_state(Gst.State.PLAYING), None)
+            self._call_async(self.pipeline, lambda pipeline, _data: pipeline.set_state(Gst.State.PLAYING), None)
 
     def _idle_check(self) -> None:
         """Nothing captures, shows or is sent: the program goes, so it costs nothing."""
@@ -881,7 +1036,7 @@ class Engine(GObject.Object):
             width, height, (x, y, w, h) = branch.crop
             x, y = min(x, width - 1), min(y, height - 1)
             self._crop_layer(branch, layer, (x, y, min(w, width - x), min(h, height - y)))
-        self.pipeline.call_async(lambda _p, items: [e.sync_state_with_parent() for e in reversed(items)], elements)
+        self._call_async(self.pipeline, lambda _p, items: [e.sync_state_with_parent() for e in reversed(items)], elements)
 
     def _remove_layer(self, branch: Branch, fmt: str) -> None:
         layer = branch.layers.pop(fmt, None)
@@ -935,7 +1090,7 @@ class Engine(GObject.Object):
         self._placeholder_words[widget.id] = words
         for fmt in self.programs:
             self._add_layer(card, fmt, widget, zorder, card=True)
-        self.pipeline.call_async(lambda _p, items: [e.sync_state_with_parent() for e in reversed(items)], elements)
+        self._call_async(self.pipeline, lambda _p, items: [e.sync_state_with_parent() for e in reversed(items)], elements)
 
     def _update_placeholder(self, widget: Widget, zorder: int | None = None) -> None:
         card = self.placeholders.get(widget.id)
@@ -1047,21 +1202,24 @@ class Engine(GObject.Object):
         if widget.has_picture:
             for fmt in self.programs:
                 self._add_layer(branch, fmt, widget, zorder)
+            # Probes hold their branch weakly: a branch held by a probe on its own pads is a cycle through
+            # GStreamer the collector never sees, and its elements (and their GL objects) would never go.
             elements[-1].get_static_pad("sink").add_probe(
-                Gst.PadProbeType.BUFFER, self._first_picture, (branch, widget))
+                Gst.PadProbeType.BUFFER, self._first_picture, (weakref.ref(branch), widget))
             if not branch.still:
-                elements[-1].get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, self._keep_last, branch)
+                elements[-1].get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, self._keep_last,
+                                                              weakref.ref(branch))
         else:
             self._sync_monitor(branch, widget)
         # State changes run on GStreamer's thread pool: a source that takes its time
         # (a camera opening, a portal stream negotiating) never holds up the window.
-        self.pipeline.call_async(lambda _pipeline, items: [e.sync_state_with_parent() for e in reversed(items)],
+        self._call_async(self.pipeline, lambda _pipeline, items: [e.sync_state_with_parent() for e in reversed(items)],
                                  elements)
         if widget.has_picture:
             branch.watchdog = GLib.timeout_add_seconds(FIRST_PICTURE_S, self._no_picture, branch)
         if not self.fake and widget.kind in ("display", "window", "camera"):
             elements[0].get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, self._source_buffer,
-                                                        {"branch": branch, "seen": None})
+                                                        {"branch": weakref.ref(branch), "seen": None})
         alpha = next((e for e in elements if e.get_name().endswith("-alpha")), None)
         if alpha is not None:
             strict = widget.id not in self._no_alpha
@@ -1071,8 +1229,10 @@ class Engine(GObject.Object):
             self._trace(branch, elements)
 
     @staticmethod
-    def _keep_last(_pad: Gst.Pad, info: Gst.PadProbeInfo, branch: Branch) -> Gst.PadProbeReturn:
-        branch.last = info.get_buffer()
+    def _keep_last(_pad: Gst.Pad, info: Gst.PadProbeInfo, ref) -> Gst.PadProbeReturn:
+        branch = ref()
+        if branch is not None and not branch.closed:
+            branch.last = info.get_buffer()
         return Gst.PadProbeReturn.OK
 
     def _redraw(self, frame: Gst.Element) -> None:
@@ -1107,6 +1267,9 @@ class Engine(GObject.Object):
             if pad in self._supersede_probes:
                 return
             self._supersede_probes.add(pad)
+        # One probe per mixer pad for its life, never removed from a streaming thread: GStreamer frees a
+        # removed probe's Python closure while that thread holds the pad's lock, and the mixer's thread,
+        # holding the GIL in _samples_selected, takes the same lock to set the pad's geometry (a deadlock).
         pad.add_probe(Gst.PadProbeType.BUFFER, self._superseded, None)
 
     def _superseded(self, pad: Gst.Pad, info: Gst.PadProbeInfo, _data) -> Gst.PadProbeReturn:
@@ -1116,23 +1279,25 @@ class Engine(GObject.Object):
             if buffer is None or revision is None or buffer.offset < revision:
                 return Gst.PadProbeReturn.OK
             del self._superseding[pad]
-            self._supersede_probes.discard(pad)
         while True:
             waiting = pad.peek_buffer()
             if waiting is None or waiting.offset >= revision or not pad.drop_buffer():
                 break
-        return Gst.PadProbeReturn.REMOVE
+        return Gst.PadProbeReturn.OK
 
     def _source_buffer(self, pad: Gst.Pad, info: Gst.PadProbeInfo, state: dict) -> Gst.PadProbeReturn:
         """What a capture actually sends: its caps and, for a window cast, the crop region the window
         is in. The first is logged; a crop that changes (the window resized) is applied and reported."""
+        branch = state["branch"]()
+        if branch is None:
+            return Gst.PadProbeReturn.OK
         buffer = info.get_buffer()
         caps = pad.get_current_caps()
         if buffer is None or caps is None:
             return Gst.PadProbeReturn.OK
         state["n"] = state.get("n", 0) + 1
         if state["seen"] is not None:
-            if not state["branch"].widget_id.startswith("window"):
+            if not branch.widget_id.startswith("window"):
                 return Gst.PadProbeReturn.REMOVE  # only a window's crop region changes as it goes
             if state["n"] % 10:
                 return Gst.PadProbeReturn.OK  # a window resized shows within a third of a second
@@ -1142,7 +1307,6 @@ class Engine(GObject.Object):
         seen = (width, height, crop)
         if seen != state["seen"]:
             state["seen"] = seen
-            branch = state["branch"]
             if state.get("logged") is None:
                 state["logged"] = True
                 log(f"widget {branch.widget_id}: {caps.to_string()[:160]}; crop meta {crop or 'none'}")
@@ -1349,6 +1513,7 @@ class Engine(GObject.Object):
             self._applied_rev.pop(pad, None)
             self._pad_widget.pop(pad, None)
             self._superseding.pop(pad, None)
+            self._supersede_probes.discard(pad)
 
     def _samples_selected(self, mixer, _segment, pts, _dts, _duration, _info, program: Program) -> None:
         """The mixer's thread, before it composites a frame: each layer's pad takes the geometry of
@@ -1484,7 +1649,10 @@ class Engine(GObject.Object):
                 raise EngineError(f"{a.get_name()} does not link to {b.get_name()}")
 
     def _first_picture(self, _pad, _info, data) -> Gst.PadProbeReturn:
-        branch, widget = data
+        ref, widget = data
+        branch = ref()
+        if branch is None:
+            return Gst.PadProbeReturn.REMOVE
         branch.shown = True
         GLib.idle_add(self._fade_in, branch, widget)
         return Gst.PadProbeReturn.REMOVE
@@ -1531,7 +1699,7 @@ class Engine(GObject.Object):
         link_all(elements)
         tee.link(elements[0])
         branch.monitor, branch.monitor_device = elements, device
-        self.pipeline.call_async(lambda _p, items: [e.sync_state_with_parent() for e in reversed(items)], elements)
+        self._call_async(self.pipeline, lambda _p, items: [e.sync_state_with_parent() for e in reversed(items)], elements)
 
     def _drop_monitor(self, branch: Branch) -> None:
         elements, branch.monitor = branch.monitor, []
@@ -1579,7 +1747,7 @@ class Engine(GObject.Object):
                 element.set_state(Gst.State.NULL)
             GLib.idle_add(drop)
 
-        pipeline.call_async(stop, elements)
+        self._call_async(pipeline, stop, elements)
 
     def _remove_branch(self, widget_id: str) -> None:
         """Take a widget out without waiting. Its data stops at once (a probe drops it before the
@@ -1588,7 +1756,7 @@ class Engine(GObject.Object):
         pipeline. A sound mixer goes only once no stopping branch still feeds it."""
         branch = self.branches.pop(widget_id, None)
         if branch is not None:
-            branch.last = None
+            branch.closed, branch.last = True, None
         if branch is None or self.pipeline is None:
             return
         self._drop_monitor(branch)
@@ -1632,7 +1800,7 @@ class Engine(GObject.Object):
 
         for element in branch.elements:
             element.set_locked_state(True)  # the pipeline's own state changes leave it alone now
-        pipeline.call_async(stop, branch.elements)
+        self._call_async(pipeline, stop, branch.elements)
 
     def _released(self, device: str) -> bool:
         """A stream on ``device`` has stopped: one waiting for it opens now."""
