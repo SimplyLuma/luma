@@ -729,6 +729,15 @@
       "max_delta": 4
     },
     {
+      "id": "banner-button-width-follows-label",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "reason": "The banner's actions are content-width: each button's width follows its label's advance, which differs between Pango and Chromium (the desktop ruling of 22 Nov, Not now about 1 px wider, an edge; layer permissions' banner-button-width-follows-label-tv). On the phone's 338 px card, Sign in again's 0.7 px narrower label and its anti-aliased corners put its edges a little over the 5% check.",
+      "mode": "pixel",
+      "apps": ["connect-sync-banner"],
+      "variants": ["dark-phone", "light-phone"],
+      "max_edge_over10": 0.07
+    },
+    {
       "id": "connect-sync-tick-role",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],

@@ -30,6 +30,8 @@
 // scenario.pixel.material: [{group, edge}] translucent material inside those boxes is left out of
 // every score, except where text is (a shell button's fill). Its edge ring (edge px) is material too,
 // so it is judged by geometry alone: at most pixel.max_edge_over10 (default 5%) over ΔE 10.
+// An accepted deviation's max_edge_over10 raises that limit for its states (a control whose
+// width follows its label's advance).
 // {group, edge, keep}: a group named by keep (art on that surface, a tile) stays scored inside it.
 // With a surface material (keep set), an edge pixel is judged by what it is in each image: which
 // material it shows (the nearest of that image's commonest colours in each material, the surface or
@@ -184,7 +186,8 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
     const waive = applied.some(d => d.waive_over10);
     r.deviations = applied.map(d => d.id);
     const fillLimit = Math.max(limits.max_fill_over10 ?? 0, ...applied.filter(d => d.max_fill_over10 != null).map(d => d.max_fill_over10));
-    const edgeOk = r.edge_over10 == null || r.edge_over10 <= (limits.max_edge_over10 ?? 0.05);
+    const edgeLimit = Math.max(limits.max_edge_over10 ?? 0.05, ...applied.filter(d => d.max_edge_over10 != null).map(d => d.max_edge_over10));
+    const edgeOk = r.edge_over10 == null || r.edge_over10 <= edgeLimit;
     const fillOk = limits.max_fill_over10 == null || r.fill_over10 == null || r.fill_over10 <= fillLimit;
     const judged = scenario.pixel?.mean_without_text ? r.mean_without_text : r.mean;
     r.pass = (!scopeDev || (scoped && scoped.px > 0)) && judged <= meanLimit && (waive || r.over10 <= limits.max_over10) && fillOk && edgeOk;
