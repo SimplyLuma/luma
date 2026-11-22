@@ -34,11 +34,11 @@ index 889936a..f128e0f 100644
 + * banner carries them; on a TV, where the lip is hidden, the same banner at TV
 + * scale (x1.5) at the top right: 51 px icon at 21,21, text from x=90, source,
 + * title, body, content-width actions 45 px tall, the remote's focus a white ring. */
-+.luma-perm-toast-tv { width: 543px; padding: 22.5px 24px 21px 22.5px; spacing: 19.5px; border-radius: 30px;
++.luma-perm-toast-tv { width: 543px; padding: 21px 24px 21px 23.5px; spacing: 15.5px; border-radius: 30px;
 +  background-color: #21252b; color: #f2f3f5; font-family: Figtree;
 +  box-shadow: 0 27px 60px -27px rgba(0,0,0,.35); }
 +.luma-perm-toast-tv.luma-surface-light { background-color: #eceef1; color: #1f2328; }
-+.luma-perm-toast-tile { width: 48px; height: 48px; }
++.luma-perm-toast-tile { width: 51px; height: 51px; }
 +.luma-perm-toast-badge { border: 3px solid #21252b; border-radius: 7.5px; }
 +.luma-surface-light .luma-perm-toast-badge { border-color: #eceef1; }
 +.luma-perm-toast-column { spacing: 0; padding-top: 1.5px; }
@@ -46,10 +46,10 @@ index 889936a..f128e0f 100644
 +.luma-perm-toast-source { font-size: 15px; font-weight: 700; letter-spacing: 1.8px; color: rgba(242,243,245,.5); }
 +.luma-perm-toast-time { font-size: 16.5px; color: rgba(242,243,245,.5); }
 +.luma-surface-light .luma-perm-toast-source, .luma-surface-light .luma-perm-toast-time { color: rgba(31,35,40,.5); }
-+.luma-perm-toast-title { margin-top: 3px; height: 24px; font-size: 19.5px; font-weight: 700; }
-+.luma-perm-toast-body { margin-top: 4.5px; font-size: 18.75px; color: rgba(242,243,245,.78); }
++.luma-perm-toast-title { margin-top: 3px; height: 24px; font-size: 20.4px; font-weight: 600; }
++.luma-perm-toast-body { margin-top: 4.5px; font-size: 19.125px; font-weight: 400; color: rgba(242,243,245,.78); }
 +.luma-surface-light .luma-perm-toast-body { color: rgba(31,35,40,.78); }
-+.luma-perm-toast-actions { spacing: 9px; padding-top: 16.5px; }
++.luma-perm-toast-actions { spacing: 9px; padding-top: 15px; }
 +/* Opaque fills (the .1 white over the banner): St paints the focus ring, a
 + * spread shadow, under a translucent fill. */
 +.luma-perm-toast-button { height: 45px; padding: 0 19.5px; border-radius: 15px;
@@ -244,7 +244,7 @@ new file mode 100644
 index 0000000..6ac846f
 --- /dev/null
 +++ b/js/ui/lumaPermissionOffer.js
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,153 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// A permission offer: the shell's standard notification banner from the app's
 +// own source (its name the source line, its icon the tile), with the Settings
@@ -302,10 +302,11 @@ index 0000000..6ac846f
 +            orientation: Clutter.Orientation.HORIZONTAL});
 +        const tile = new St.Widget({style_class: 'luma-perm-toast-tile', layout_manager: new Clutter.BinLayout(),
 +            y_align: Clutter.ActorAlign.START});
-+        tile.add_child(maskedIcon(gicon, 48, 'luma-perm-toast-icon'));
-+        const badge = maskedIcon(new Gio.ThemedIcon({name: SETTINGS_ICON}), 24, 'luma-perm-toast-badge');
++        tile.add_child(maskedIcon(gicon, 51, 'luma-perm-toast-icon'));
++        const badge = maskedIcon(new Gio.ThemedIcon({name: SETTINGS_ICON}), 26, 'luma-perm-toast-badge');
 +        badge.set({x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.END, x_expand: true, y_expand: true});
-+        // The standard banner's badge x1.5: inside the tile's corner, its ring flush with it.
++        // The standard banner's tile and badge x1.5 (app art fills 15/16 of its icon box): a 48 px
++        // tile at 22.5, the 24 px badge inside its corner, 3 px in, inside its 3 px ring.
 +        tile.add_child(badge);
 +        this.add_child(tile);
 +        const column = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true,
