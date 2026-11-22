@@ -1,0 +1,59 @@
+{
+ "app": "connect-sync-banner-tv",
+ "title": "Connect Sync: the standard banners at TV scale (design-center daccee5, mockups/connect-sync/banner.html)",
+ "about": "The Shell's standard notification banner showing Valet's restore notification and gnome-shell 0384's recovery-key banner, in pixel mode. TV: x1.5 at the top right.",
+ "spec": {
+  "root": "design-center",
+  "url": "mockups/connect-sync/banner.html?posture=tv",
+  "window": "#stage",
+  "ready": "html[data-ready]",
+  "viewport": {
+   "width": 1000,
+   "height": 400
+  },
+  "init_script": "if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'mode=light');"
+ },
+ "states": [
+  {
+   "name": "restored",
+   "about": "Valet's finish notification: Your apps are ready, Show",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "CS.load().then(() => { document.getElementById('stage').innerHTML = CS.banner('restored'); })",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "keyjoin",
+   "about": "A device joined with the recovery key: Remove…, It was me",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "CS.load().then(() => { document.getElementById('stage').innerHTML = CS.banner('keyjoin'); })",
+     "wait": 600
+    }
+   ]
+  }
+ ],
+ "phone_states": [],
+ "groups": [
+  {
+   "name": "fills",
+   "spec": "#stage .bn-acts button, #stage .bn-i"
+  },
+  {
+   "name": "content",
+   "spec": "#stage .bn-src, #stage .bn-sum, #stage .bn-body, #stage .bn-acts button"
+  }
+ ],
+ "pairs": [],
+ "text_aliases": {},
+ "pixel": {
+  "max_mean": 4.0,
+  "max_over10": 1.0,
+  "fills": "fills",
+  "max_fill_over10": 0.005
+ }
+}
