@@ -191,5 +191,6 @@ Luma account › Sync's sheets (`settings-connect-sync-sheet`) against design-ce
 - `connect-sync-switch-rows`: the reference's switch and navigation rows are plain divs; in Settings they are switches and buttons named for the row. Those extra controls only.
 - `connect-sync-whole-pixel-rows`: the reference's two-line rows are 53.7 px; Settings' are 54, so rows drift 0.3 px each, at most 4.5 px.
 - `connect-sync-mono-code`: the join code in IBM Plex Mono is about 2 px narrower per half than in the reference's ui-monospace (`system-mono-face`); the wells' width and the second half's start, join state only.
+- `banner-button-width-follows-label` (pixel): the 22 Nov ruling as layer permissions' TV offer: a banner button's width follows its label's advance (Pango against Chromium, ≤1 px). On the phone card Sign in again's edges come out a little over 5%; the edge limit is 7% there.
 - `connect-sync-tick-role`: the reference's tick is a span with no role; Settings' is a check box. That one extra check box.
 - `connect-sync-mono-wrap`: the recovery key field's IBM Plex Mono is wider than the reference's ui-monospace (`system-mono-face`), so the 18 pasted words wrap differently: four lines instead of three on a phone, and a field up to 3 px taller with its text 3 px higher. That field and its text only.
