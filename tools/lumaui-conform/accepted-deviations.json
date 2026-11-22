@@ -680,9 +680,9 @@
       "id": "connect-sync-lumaui-buttons",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
-      "reason": "Review 1: LumaUI's controls are canonical. sheet.html draws the kit's .bt (10 px corners, its own padding, fill-2); the sheet's buttons are LumaUI's key and fill buttons (12 px corners, LumaUI padding and fill), up to 4 px wider. Corners, width and fill only.",
+      "reason": "Review 1: LumaUI's controls are canonical. sheet.html draws the kit's .bt (10 px corners, its own padding, fill-2); the sheet's buttons are LumaUI's key and fill buttons (12 px corners, LumaUI padding and fill), up to 4 px wider. Corners, width and fill, and the place of a right-aligned button by that width, only.",
       "subject": "^button \"[^\"]+\"$",
-      "prop": "^(radius|size|surface colour)$",
+      "prop": "^(radius|size|surface colour|position)$",
       "max_delta": 4
     },
     {
@@ -717,6 +717,16 @@
       "group": "row groups",
       "prop": "^(position|size)$",
       "max_delta": 4.5
+    },
+    {
+      "id": "connect-sync-mono-code",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "states": ["join"],
+      "reason": "The join code's digits are IBM Plex Mono, a little narrower at 40 px than the reference's ui-monospace (system-mono-face): each half of the code and its well are about 2 px narrower and the second half starts 2 px further along.",
+      "subject": "^(card|text) \"[0-9]{3}\"$",
+      "prop": "^(size|width|position)$",
+      "max_delta": 4
     },
     {
       "id": "connect-sync-tick-role",
