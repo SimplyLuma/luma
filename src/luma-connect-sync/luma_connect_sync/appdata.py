@@ -613,8 +613,10 @@ class AppData:
         if not local_new and not remote_new:
             return self._state(app, "synced")
         if remote_new and not local_new:
-            self._set_progress(app, "restoring", 0.0)
             remote = self.remote_manifest(target, head)
+            # Valet's restore row shows "180 of 410 MB": the size of what is being brought over.
+            total = sum(e.get("s", 0) for e in remote["files"].values() if e["t"] == "f")
+            self._set_progress(app, "restoring", 0.0, total=total)
             self.apply(target, remote, progress=lambda value: self._set_progress(app, "restoring", value))
             if target.kind == "flatpak":
                 portal_secrets.restore(self.engine, self.local, app)
@@ -678,8 +680,8 @@ class AppData:
         self.set_info(app, **values)
         return state
 
-    def _set_progress(self, app: str, state: str, value: float) -> None:
-        self.set_info(app, state=state, progress=round(value, 3))
+    def _set_progress(self, app: str, state: str, value: float, **extra) -> None:
+        self.set_info(app, state=state, progress=round(value, 3), **extra)
 
     def siblings(self, target: Target) -> list[dict]:
         """Kept versions of files that changed on two devices, newest first."""

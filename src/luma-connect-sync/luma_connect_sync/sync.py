@@ -289,7 +289,12 @@ class Sync:
                  "pending": "joining", "revoked": "attention", "attention": "attention"}.get(state, "syncing")
         if attention and shown == "up_to_date":
             shown = "attention"
+        mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
         return {"state": shown, "detail": last.get("detail", ""), "attention": attention, "last_sync": last.get("last_sync"),
+                # For Settings: turning Sync on sets the account up (no epoch yet) or asks to join it.
+                "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked",
+                "device_name": self.hub.registration.name,
+                "recovery": {"saved_at": self.local.get("recovery_saved_at")},
                 "enabled": settings["enabled"], "categories": settings["categories"], "phase_one": sorted(PHASE_ONE),
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device}
@@ -324,8 +329,11 @@ class Sync:
                 state, progress = "waiting", None
             else:
                 progress = None
+            record = entry.get("record") or {}
             rows.append({"app": app, "name": entry.get("name") or app, "kind": entry.get("kind"), "state": state,
-                         "progress": progress, "reason": entry.get("reason", "")})
+                         "progress": progress, "reason": entry.get("reason", ""),
+                         # The device the app came from (ListDevices names it) and, while its data comes over, its size.
+                         "from": record.get("from"), "bytes": data.get("total") if state == "restoring" else None})
         return rows
 
     def _kv_prefix(self, prefix: str) -> dict:

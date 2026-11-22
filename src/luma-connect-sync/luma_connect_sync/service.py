@@ -223,6 +223,7 @@ class Service:
             raise SyncStateError("no_setup", "Start again: the key wasn't shown on this device.")
         with self.sync.exclusive():
             self.sync.account.finish_setup(self.setup, {int(k): str(v) for k, v in answers.items()})
+        self.sync.local.put("recovery_saved_at", int(time.time()))
         self.setup = None
         self.wake.set()
         return None
@@ -320,6 +321,8 @@ class Service:
         self._require(sender, MANAGE_ACTION)
         with self.sync.exclusive():
             _epoch, words = self.sync.account.revoke(device, new_recovery=bool(new_recovery_key))
+        if words:
+            self.sync.local.put("recovery_saved_at", int(time.time()))
         self.sync.emit("StateChanged")
         return GLib.Variant("(as)", (words or [],))
 
