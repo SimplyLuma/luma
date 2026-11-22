@@ -638,6 +638,13 @@ def run_app(base: Path, key: Path, package: Path | None, app_id: str, fmt: str, 
                        f"on the same VM ({seen['seconds']} s, alive={seen['alive']})"
 
         def failed_launch(message: str, detail: str) -> dict:
+            # What the session was doing: a session that ended under the run is
+            # Depot's problem, and this is the evidence Nick reads.
+            session = guest.run("loginctl list-sessions --no-legend; loginctl show-user " + USER + " -p State; "
+                                "ls -la /run/user/; journalctl -b --no-pager -o short-monotonic "
+                                "-u gdm -u systemd-logind _COMM=gnome-shell _COMM=gnome-session-service | tail -n 80",
+                                timeout=60)
+            (out / "session.log").write_text(session.stdout + session.stderr)
             verdict, note = control()
             if judge_launch(verdict) == "infrastructure":
                 couldnt_run("launch", "control_failed", "The test VM couldn't run apps, so your app's launch "
