@@ -13,11 +13,11 @@
 # deployment's rpmdb. Keep the shared pins in step with inputs.env.
 
 # Shell, window manager and settings (replace Fedora base packages)
-gnome-control-center-50.4-1.luma.76.fc44.x86_64
-gnome-control-center-filesystem-50.4-1.luma.76.fc44.noarch
-gnome-shell-50.3-1.luma.201.fc44.x86_64
+gnome-control-center-50.4-1.luma.77.fc44.x86_64
+gnome-control-center-filesystem-50.4-1.luma.77.fc44.noarch
+gnome-shell-50.3-1.luma.202.fc44.x86_64
 gdm-1:50.3-1.luma.1.fc44.x86_64
-gnome-shell-common-50.3-1.luma.201.fc44.noarch
+gnome-shell-common-50.3-1.luma.202.fc44.noarch
 gnome-settings-daemon-50.1-1.luma.3.fc44.x86_64
 gnome-shell-extension-luma-tiling-toggle-0.1.0-1.luma.15.fc44.noarch
 gnome-shell-extension-tiling-shell-17.3-1.luma.28.fc44.noarch
@@ -96,8 +96,8 @@ luma-cast-backend-common-0.1.0-1.luma.1.fc44.noarch
 luma-cast-dlna-0.1.0-1.luma.1.fc44.noarch
 luma-cast-googlecast-0.1.0-1.luma.2.fc44.x86_64
 luma-cast-miracast-0.1.0-1.luma.1.fc44.x86_64
-luma-developer-platform-0.1.0-1.luma.152.fc44.x86_64
-luma-developer-platform-sdk-0.1.0-1.luma.152.fc44.noarch
+luma-developer-platform-0.1.0-1.luma.155.fc44.x86_64
+luma-developer-platform-sdk-0.1.0-1.luma.155.fc44.noarch
 luma-mods-0.1.0-1.luma.24.creator20261007.1.fc44.noarch
 luma-monitor-0.1.0-1.luma.22.fc44.noarch
 luma-notification-policy-0.1.0-1.luma.1~preview.20260905.1.fc44.noarch
@@ -127,7 +127,7 @@ python3-joserfc-1.7.5-0.1.luma.experiment.fc44.noarch
 luma-android-runtime-0.1.0-1.luma.118.fc44.noarch
 luma-android-images-20.0-1.luma.18.fc44.x86_64
 luma-apk-metadata-0.1.0-1.luma.2.android20261030.1.fc44.x86_64
-luma-application-installer-0.1.0-1.luma.107.fc44.noarch
+luma-application-installer-0.1.0-1.luma.108.fc44.noarch
 luma-appimage-compat-0.1.0-1.luma.1.fc44.x86_64
 luma-homebrew-0.1.0-1.luma.1.fc44.noarch
 luma-relay-0.1.0-1.luma.12.fc44.noarch
