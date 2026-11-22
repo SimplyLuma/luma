@@ -14,7 +14,10 @@ import unittest
 
 import gi
 
-gi.require_version("Gst", "1.0")
+try:
+    gi.require_version("Gst", "1.0")
+except ValueError:
+    raise unittest.SkipTest("GStreamer isn't installed")
 from gi.repository import GLib, Gst  # noqa: E402
 
 from luma_streamy import devices, portals  # noqa: E402
