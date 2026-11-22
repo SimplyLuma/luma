@@ -9,6 +9,7 @@ cycle cut short (offline, a crash, a full quota) is finished by the next.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -101,12 +102,29 @@ class Sync:
         self.events.append((name, args))
 
     # ------------------------------------------------------------ the cycle
-    def cycle(self, *, only_app: str | None = None) -> dict:
+    def local_fingerprint(self) -> str:
+        """Cheap: what is installed, and the metadata of every closed app's folder. No Hub request."""
+        parts = sorted(apps.installed_names())
+        for app, target in sorted(appdata.targets().items()):
+            if self.watcher is None or self.watcher.quiet(app):
+                parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns), sort_keys=True))
+        return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+    def idle(self, remote_seq: int | None) -> bool:
+        """Nothing new on the Hub since the last full cycle, and nothing new here: skip the cycle entirely."""
+        if remote_seq is None or remote_seq != self.local.get("cycle_seq"):
+            return False
+        return self.local_fingerprint() == self.local.get("cycle_local")
+
+    def cycle(self, *, only_app: str | None = None, remote_seq: int | None = None) -> dict:
         settings = self.settings()
         started = time.time()
+        if only_app is None and self.idle(remote_seq):
+            return self.last
         with self.exclusive():
             try:
                 standing = self.account.refresh()
+                seq_at_start = int(self.account.state(fresh=False).get("seq", 0))
             except Offline as error:
                 return self._record("offline", str(error))
             except HubError as error:
@@ -138,6 +156,10 @@ class Sync:
                 if error.status == 429:
                     return self._record("syncing", "Waiting for the Hub.", code="rate_limited")
                 raise
+            if only_app is None:
+                # Our own writes raised the sequence; the next cycle sees them once and is then idle.
+                self.local.put("cycle_seq", seq_at_start)
+                self.local.put("cycle_local", self.local_fingerprint())
             if time.time() - self.local.get("pruned", 0) > 86400:
                 self.appdata.prune_versions()
                 self.local.put("pruned", int(time.time()))

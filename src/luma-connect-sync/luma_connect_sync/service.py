@@ -55,7 +55,7 @@ class Service:
         self.setup = None
         self.seq = 0
         self.closed_at: dict[str, float] = {}
-        self.sync.watcher = Watcher(on_closed=self._closed)
+        self.sync.watcher = Watcher(on_closed=self._closed, on_installed=self.wake.set)
 
     # ------------------------------------------------------------ background work
     def _closed(self, apps: set[str]) -> None:
@@ -67,10 +67,12 @@ class Service:
     def worker(self) -> None:
         while not self.stop.is_set():
             try:
-                self.sync.cycle()
+                self.sync.cycle(remote_seq=self.seq if self.seq else None)
             except Exception:  # noqa: BLE001 - logged once; the next cycle starts clean
                 log.exception("Sync cycle failed")
             self._flush_events()
+            # Woken by the Hub (another device changed something), an app closing,
+            # an install or removal here, or a D-Bus call; otherwise a local look every 5 minutes.
             self.wake.wait(300)
             self.wake.clear()
 
