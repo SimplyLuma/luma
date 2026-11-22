@@ -56,9 +56,9 @@ iio-sensor-proxy-3.8-2.luma.1.fc44.x86_64
 xdg-desktop-portal-1.22.1-1.luma.4.fc44.x86_64
 
 # Camera stack (replace Fedora base packages)
-libcamera-0.7.2-2.luma.1.fc44.x86_64
-libcamera-ipa-0.7.2-2.luma.1.fc44.x86_64
-libcamera-gstreamer-0.7.2-2.luma.1.fc44.x86_64
+libcamera-0.7.2-2.luma.2.fc44.x86_64
+libcamera-ipa-0.7.2-2.luma.2.fc44.x86_64
+libcamera-gstreamer-0.7.2-2.luma.2.fc44.x86_64
 
 NetworkManager-1:1.56.1-2.luma.1.fc44.x86_64
 NetworkManager-adsl-1:1.56.1-2.luma.1.fc44.x86_64
@@ -140,14 +140,15 @@ luma-ari-runtime-0.4.0-1.luma.2.fc44.x86_64
 luma-display-config-0.1.0-1.luma.7.creator20261024.1.fc44.noarch
 luma-leaf-0.1.0-1.luma.13.creator20261007.1.fc44.noarch
 luma-tide-0.1.0-2.luma.40.fc44.noarch
-luma-streamy-0.1.0-1.luma.13.fc44.x86_64
+luma-streamy-0.1.0-1.luma.14.fc44.x86_64
 luma-viewer-0.1.0-1.luma.18.nightly20261026.1.fc44.noarch
 intel-crashlog-1.2.0-1.luma.1.fc44.x86_64
-luma-vitals-0.1.0-1.luma.16.fc44.noarch
-luma-vitals-energy-0.1.0-1.luma.16.fc44.noarch
-luma-vitals-memory-guard-0.1.0-1.luma.16.fc44.noarch
-luma-vitals-crash-evidence-0.1.0-1.luma.16.fc44.noarch
-luma-vitals-power-guard-0.1.0-1.luma.16.fc44.noarch
+luma-vitals-0.1.0-1.luma.17.fc44.noarch
+luma-vitals-charger-0.1.0-1.luma.17.fc44.noarch
+luma-vitals-energy-0.1.0-1.luma.17.fc44.noarch
+luma-vitals-memory-guard-0.1.0-1.luma.17.fc44.noarch
+luma-vitals-crash-evidence-0.1.0-1.luma.17.fc44.noarch
+luma-vitals-power-guard-0.1.0-1.luma.17.fc44.noarch
 viola-browser-stable-151.0.7922.72-15.viola8210.native48.creator20261121.1.fc44.x86_64
 luma-messages-e2ee-0.1.0-1.luma.2.creator20261007.1.fc44.x86_64
 
