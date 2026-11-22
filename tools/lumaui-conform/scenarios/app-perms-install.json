@@ -21,6 +21,10 @@
    {
     "eval": "(() => { document.querySelector('#w-valet').style.background = document.documentElement.dataset.mode === 'light' ? 'rgb(220, 222, 225)' : 'rgb(28, 27, 31)'; })()",
     "wait": 100
+   },
+   {
+    "eval": "(() => { if (document.documentElement.dataset.posture === 'phone') document.querySelector('#w-valet').style.width = '430px'; })()",
+    "wait": 100
    }
   ],
   "scale": 2

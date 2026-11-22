@@ -43,6 +43,9 @@ _STYLE = """
 /* v71 .vlp: 56 under the clock, the 16 gutter; the room above the bar is the kit's safe area. */
 .valet-phone { padding: 56px 16px 0; }
 .valet-phone-head { padding: 12px 0 18px; }
+/* app-perms sheetPhone (.vlp-hd): the hero's 6/18 margin (v71 .vlhero) and a 13.5 px byline. */
+.valet-phone-head.access .valet-phone-hero { margin: 6px 0 18px; }
+.valet-phone-head.access .valet-phone-sub { font-size: 13.5px; }
 .valet-phone-sub, .valet-phone-status { color: @luma_ink_secondary; }
 .valet-phone-mark { color: @luma_good; }
 .valet-phone-mark.warn, .valet-phone-sig.warn { color: @luma_warning_ink; }
@@ -110,6 +113,11 @@ button.valet-phone-row.choice { min-height: 42px; }
 .valet-phone.tv .valet-phone-never > image { -gtk-icon-size: 21px; }
 """
 _style_loaded: set[int] = set()
+
+
+def _tristate(on) -> Gtk.AccessibleTristate:
+    """CHECKED takes a GtkAccessibleTristate; a bool warns (G_VALUE_HOLDS_INT) and is dropped."""
+    return Gtk.AccessibleTristate.TRUE if on else Gtk.AccessibleTristate.FALSE
 
 
 def install_phone_style() -> None:
@@ -310,6 +318,8 @@ class ValetPhone(Gtk.Box):
         head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         head.set_name("vl-phone-head")
         head.add_css_class("valet-phone-head")
+        if t.access is not None and not t.removing:
+            head.add_css_class("access")
         head.append(self._hero())
         name = _label(t.name.get_label(), "page-title", weight=750, xalign=0.5)
         name.set_ellipsize(Pango.EllipsizeMode.END)
@@ -432,12 +442,12 @@ class ValetPhone(Gtk.Box):
                 line.append(switch)
                 item.set_child(line)
                 item.update_property([Gtk.AccessibleProperty.LABEL], [row["label"]])
-                item.update_state([Gtk.AccessibleState.CHECKED], [allowed])
+                item.update_state([Gtk.AccessibleState.CHECKED], [_tristate(allowed)])
 
                 def toggled(_button, c=control, s=switch):
                     c.set_active(not c.get_active())
                     s.set_active(c.get_active())
-                    _button.update_state([Gtk.AccessibleState.CHECKED], [c.get_active()])
+                    _button.update_state([Gtk.AccessibleState.CHECKED], [_tristate(c.get_active())])
 
                 item.connect("clicked", toggled)
             else:
@@ -498,7 +508,7 @@ class ValetPhone(Gtk.Box):
         line.append(control)
         row.set_child(line)
         row.update_property([Gtk.AccessibleProperty.LABEL], [title])
-        row.update_state([Gtk.AccessibleState.CHECKED], [checked])
+        row.update_state([Gtk.AccessibleState.CHECKED], [_tristate(checked)])
         row.connect("clicked", lambda _b: on_click())
         return row
 
@@ -614,7 +624,7 @@ class ValetPhone(Gtk.Box):
             line.append(self._row_words(title, subtitle))
             row.set_child(line)
             row.update_property([Gtk.AccessibleProperty.LABEL], [title])
-            row.update_state([Gtk.AccessibleState.CHECKED], [chosen])
+            row.update_state([Gtk.AccessibleState.CHECKED], [_tristate(chosen)])
             row.connect("clicked", lambda _b, target=button: target.set_active(True))
             listing.append(row)
 
