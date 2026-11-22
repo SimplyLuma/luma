@@ -24,7 +24,42 @@ Without a title island the kit's floating back button holds the top
 left, so the page's first row (its title, or a subpage's way up) starts
 after it: the button's width plus the island's gap from its back button
 to its title.
+
+A page's own phone breakpoint draws the page again at once instead of
+queueing it: narrowing a computer's window put the wide page in a
+phone-width bin for a frame, wider than the bin.
 ---
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index b40dc46..3e97e5d 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -1786,9 +1786,23 @@ void cc_luma_view_set_list_handler (GtkWidget *root, CcLumaViewListFunc handler,
+   v->list_handler = handler;
+   v->list_data = data;
+ }
+-/* Phone width changes some pages' anatomy (v70 #w-settings.phone rules). */
+-static void phone_applied (View *v) { if (!v->phone) { v->phone = TRUE; cc_luma_view_queue_refresh (v); } }
+-static void phone_unapplied (View *v) { if (v->phone) { v->phone = FALSE; cc_luma_view_queue_refresh (v); } }
++/* Phone width changes some pages' anatomy (v70 #w-settings.phone rules). The page is drawn again at
++ * once: the breakpoint applies before its bin measures the page, so the bin measures the page for its
++ * width (a queued redraw left a computer's wide page in a phone-width bin for a frame). A drag, an open
++ * menu or a password being typed keeps the queued redraw, as any redraw does. */
++static void phone_changed (View *v, gboolean phone)
++{
++  if (v->phone == phone) return;
++  v->phone = phone;
++  cc_luma_view_queue_refresh (v);
++  if (v->display_dragging || v->joining ||
++      (v->open_menu && luma_floating_menu_get_is_open (LUMA_FLOATING_MENU (v->open_menu))))
++    return;
++  g_clear_handle_id (&v->refresh, g_source_remove);
++  render (v);
++}
++static void phone_applied (View *v) { phone_changed (v, TRUE); }
++static void phone_unapplied (View *v) { phone_changed (v, FALSE); }
+ static void live_write_error (CcLumaFixture *model, const GError *error, GtkWidget *root);
+ static GtkWidget *new_view (CcLumaFixture *model, const char *page, CcLumaLiveLock *live_lock, CcLumaLivePermission *live_permission, GError **error)
+ {
 diff --git a/shell/cc-luma-window.c b/shell/cc-luma-window.c
 index 3566197..a737d9c 100644
 --- a/shell/cc-luma-window.c
