@@ -56,10 +56,12 @@ check(eq([q.title, q.sub, q.message, q.action], ['Storage full', '5 GB of 5 GB',
     'New changes stay on this device until there’s room.', 'Manage storage']), 'quota');
 const r = p(revoked);
 check(eq([r.title, r.sub, r.message, r.action], ['Removed from Sync', 'On Dell XPS 14 · today',
-    'This device no longer syncs. Everything on it stays.', 'Join again']), 'revoked');
+    'This device no longer syncs. Everything on it stays. Sign in to Luma Connect again to rejoin.', 'Sign in again']),
+'revoked');
 // Each action goes somewhere: the service or Settings.
 check(eq(M.ACTION['Sync now'], {method: 'SyncNow'}), 'Sync now calls SyncNow');
-check(eq(M.ACTION['Join again'].route, ['sync', 'join']), 'Join again opens the join sheet');
+check(M.ACTION['Sign in again'].app === 'org.projectluma.Connect.desktop', 'Sign in again opens the Luma Connect sign-in');
+check(eq(M.actionTarget('Show versions', c.subject).route, ['sync', 'versions', 'kiln']), 'Show versions opens the app\'s versions');
 check(eq(M.ACTION['Manage storage'].route, ['sync']), 'Manage storage opens Sync settings');
 for (const view of [paused, c, q, r])
     check(M.ACTION[view.action], `${view.action} has somewhere to go`);
@@ -67,7 +69,11 @@ for (const view of [paused, c, q, r])
 // Banners: storage full and removed, once on entering; conflicts never.
 check(M.banner(st('syncing'), quota)?.title === 'Storage full', 'quota posts a banner');
 check(M.banner(quota, quota) === null, 'only once');
-check(M.banner(st('up_to_date'), revoked)?.action === 'Join again', 'revoked posts a banner');
+check(M.banner(st('up_to_date'), revoked)?.action === 'Sign in again', 'revoked posts a banner');
+// A recovery-key join: a banner, not a card, with Remove… to Settings' confirm.
+const kj = M.keyJoinBanner('d9', 'ThinkPad');
+check(kj.title === 'ThinkPad joined with your recovery key' && kj.body === 'If this wasn’t you, remove it now.', 'key-join banner words');
+check(eq(kj.actions, ['Remove…', 'It was me']) && eq(kj.route, ['sync', 'remove', 'd9']), 'key-join banner actions');
 check(M.banner(st('up_to_date'), conflict) === null, 'a conflict never posts a banner');
 check(M.banner(null, quota).source === 'Luma Connect', 'the banner names Luma Connect');
 

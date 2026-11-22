@@ -24,11 +24,17 @@ its own button) only for syncing (refresh-cw), paused (cloud-off) or
 attention (cloud-alert amber; cloud-off red when removed). A click opens
 a 312 px shell pop: "Luma Connect", the state's tile, title and line, the
 progress bar while syncing, one sentence and at most one action (Sync now,
-Show versions, Manage storage, Join again), and Sync settings (Settings
-launch-panel ('users', ['sync']), Join again ['sync', 'join']). Phone: the
-cell in the status bar's right group, the pop a bottom drawer; TV: the top
-bar's status group and a page at TV scale. Storage full and Removed from
-Sync post one banner each from "Luma Connect"; conflicts never do.
+Show versions, Manage storage, Sign in again), and Sync settings (Settings
+launch-panel ('users', ['sync']); Show versions ['sync', 'versions', APP];
+Sign in again opens Luma Connect's sign-in). Phone: the
+cell in the status bar's right group, the pop a page in the Quick Options
+drawer (a QuickSettingsMenu studio page whose item never shows in the grid);
+TV: the top bar's status group and a sheet at TV scale at the top right (the
+TV quick panel has no page model). Storage full and Removed from Sync post
+one banner each from "Luma Connect"; conflicts never do. A device that joins
+with the recovery key (RecoveryJoined) posts one banner on every syncing
+device, "ThinkPad joined with your recovery key", with Remove… (Settings
+['sync', 'remove', DEVICE]) and It was me; it stays until answered.
 
 Restoring apps (GetRestore, RestoreChanged): an app's grid, dock and launcher
 drawer tile (lumaPresentation/appDrawer.js, in luma-shell-presentation) at
@@ -52,15 +58,15 @@ status.html, restore.html; cs.css, cs.js).
  .../status/luma-sync-refresh-cw-symbolic.svg  |   7 +
  .../status/luma-sync-smartphone-symbolic.svg  |   5 +
  .../scalable/status/luma-sync-tv-symbolic.svg |   5 +
- data/theme/luma-shelf.css                     | 134 ++++
+ data/theme/luma-shelf.css                     | 142 ++++
  js/js-resources.gresource.xml                 |   3 +
  js/ui/appDisplay.js                           |  10 +
- js/ui/lumaConnectSync.js                      | 709 ++++++++++++++++++
- js/ui/lumaConnectSyncModel.js                 | 257 +++++++
- js/ui/lumaConnectSyncRestore.js               | 133 ++++
+ js/ui/lumaConnectSync.js                      | 774 ++++++++++++++++++
+ js/ui/lumaConnectSyncModel.js                 | 284 +++++++
+ js/ui/lumaConnectSyncRestore.js               | 133 +++
  js/ui/main.js                                 |  13 +
  js/ui/panel.js                                |  31 +
- 16 files changed, 1335 insertions(+)
+ 16 files changed, 1435 insertions(+)
 
 diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
 index 21e3eec..01ac411 100644
@@ -161,10 +167,10 @@ index 0000000..8507164
 +  <rect width="20" height="15" x="2" y="7" rx="2" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 889936a..d9766f1 100644
+index 889936a..13de9a7 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
-@@ -3281,3 +3281,137 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+@@ -3281,3 +3281,145 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
  .luma-dockf-applications .luma-dockf-cell-name { height: 34px; }
  
  .luma-dockf-applications .luma-dockf-grid { padding: 12px; spacing: 8px; }
@@ -302,6 +308,14 @@ index 889936a..d9766f1 100644
 +/* An app still restoring (restore.html .cs-tile): the ring in the accent. */
 +.luma-sync-restore-ring { color: -st-accent-color; }
 +.luma-sync-restore-caption { font-size: 11px; color: rgba(255,255,255,.6); }
++
++/* Phone: the pop is a page in the Quick Options drawer (its heading and back
++ * are the drawer's); the rows keep the pop's measures, flush with the page. */
++.luma-sync-page .luma-sync-line, .luma-sync-page .luma-sync-prog, .luma-sync-page .luma-sync-row { margin-left: 0; margin-right: 0; }
++.luma-sync-page .luma-sync-line { margin-top: 4px; }
++.luma-sync-page .luma-sync-msg { margin-left: 2px; }
++.luma-sync-page .luma-sync-action { height: 40px; padding: 0 18px; font-size: 14px; }
++.luma-sync-page .luma-sync-link { margin-left: -2px; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
 index 03e1a30..0f0f1f3 100644
 --- a/js/js-resources.gresource.xml
@@ -353,10 +367,10 @@ index ec720ed..32b5990 100644
          const isMiddleButton = button && button === Clutter.BUTTON_MIDDLE;
 diff --git a/js/ui/lumaConnectSync.js b/js/ui/lumaConnectSync.js
 new file mode 100644
-index 0000000..6018a1b
+index 0000000..9e35db6
 --- /dev/null
 +++ b/js/ui/lumaConnectSync.js
-@@ -0,0 +1,709 @@
+@@ -0,0 +1,774 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Luma Connect Sync in the Shell (ADR-054; design-center 38858a5,
 +// mockups/connect-sync: approve.html, status.html, cs.css, cs.js).
@@ -388,6 +402,7 @@ index 0000000..6018a1b
 +import * as Main from './main.js';
 +import * as MessageTray from './messageTray.js';
 +import * as PopupMenu from './popupMenu.js';
++import * as QuickSettings from './quickSettings.js';
 +import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
 +import * as Model from './lumaConnectSyncModel.js';
 +import * as Restore from './lumaConnectSyncRestore.js';
@@ -500,11 +515,14 @@ index 0000000..6018a1b
 +
 +// The popover's content (cs.js pop()), the same in the desktop pop, the
 +// phone drawer and the TV page.
-+export function fillPopover(box, view, {onAction, onSettings}) {
++export function fillPopover(box, view, {onAction, onSettings, header = true}) {
 +    box.destroy_all_children();
-+    const header = new St.BoxLayout({style_class: 'luma-sync-pop-head'});
-+    header.add_child(new St.Label({style_class: 'luma-sync-pop-title', text: Model.POPOVER_TITLE, x_expand: true}));
-+    box.add_child(header);
++    // A Quick Options page has its own heading ("Luma Connect") and back.
++    if (header) {
++        const head = new St.BoxLayout({style_class: 'luma-sync-pop-head'});
++        head.add_child(new St.Label({style_class: 'luma-sync-pop-title', text: Model.POPOVER_TITLE, x_expand: true}));
++        box.add_child(head);
++    }
 +    const line = new St.BoxLayout({style_class: 'luma-sync-line'});
 +    const tile = new St.Bin({style_class: 'luma-sync-tile', y_align: Clutter.ActorAlign.CENTER});
 +    const glyph = icon(view.icon, 18, 'luma-sync-tile-glyph');
@@ -534,7 +552,7 @@ index 0000000..6018a1b
 +    if (view.action) {
 +        const row = new St.BoxLayout({style_class: 'luma-sync-row'});
 +        const button = new St.Button({style_class: 'luma-sync-action', label: view.action, can_focus: true});
-+        button.connect('clicked', () => onAction(view.action));
++        button.connect('clicked', () => onAction(view.action, view.subject ?? null));
 +        row.add_child(button);
 +        box.add_child(row);
 +        focus = button;
@@ -555,22 +573,25 @@ index 0000000..6018a1b
 +    }
 +
 +    get isOpen() {
-+        return !!(this._menu?.isOpen || this._sheet?.visible);
++        return !!(this._menu?.isOpen || this._sheet?.visible || this._pageItem?.menu?.isOpen);
 +    }
 +
 +    setView(view) {
 +        this._view = view;
 +        if (!view)
 +            this.close();
++        else if (this._pageItem?.menu?.isOpen)
++            this._fill(this._pageItem.menu.box, false);
 +        else if (this.isOpen)
 +            this._fill(this._menu?.isOpen ? this._menu.box : this._sheetBox);
 +    }
 +
-+    _fill(box) {
++    _fill(box, header = true) {
 +        return fillPopover(box, this._view, {
-+            onAction: action => {
++            header,
++            onAction: (action, subject) => {
 +                this.close();
-+                this._handlers.onAction(action);
++                this._handlers.onAction(action, subject);
 +            },
 +            onSettings: () => {
 +                this.close();
@@ -589,8 +610,34 @@ index 0000000..6018a1b
 +        const where = posture();
 +        if (where === 'desktop')
 +            this._openMenu(source);
-+        else
++        else if (where !== 'phone' || !this._openPage())
 +            this._openSheet(where);
++    }
++
++    // Phone: a page in the Quick Options drawer, as a toggle's detail page is
++    // (QuickSettingsMenu studio pages: the drawer's heading, back and scroll).
++    // The page's item never shows in the grid; only the status cell opens it.
++    _openPage() {
++        const quick = Main.panel?.statusArea?.quickSettings;
++        const drawer = Main.presentation?._handheldOptions;
++        if (!quick?.menu?.addItem || !drawer)
++            return false;
++        if (!this._pageItem || this._pageItem._lumaGone) {
++            const item = new QuickSettings.QuickSettingsItem({hasMenu: true, visible: false});
++            item.menu._studioTitle = Model.POPOVER_TITLE;
++            item.menu.box.add_style_class_name('luma-sync-page');
++            item.connect('destroy', () => {
++                item._lumaGone = true;
++            });
++            quick.menu.addItem(item);
++            this._pageItem = item;
++        }
++        drawer.open();
++        if (!quick.menu.isOpen)
++            return false;
++        this._fill(this._pageItem.menu.box, false);
++        this._pageItem.menu.open(true);
++        return true;
 +    }
 +
 +    _openMenu(source) {
@@ -655,6 +702,10 @@ index 0000000..6018a1b
 +    }
 +
 +    close() {
++        if (this._pageItem?.menu?.isOpen) {
++            this._pageItem.menu.close(true);
++            Main.presentation?._handheldOptions?.close();
++        }
 +        if (this._menu?.isOpen)
 +            this._menu.close(true);
 +        if (this._sheet?.visible) {
@@ -795,7 +846,7 @@ index 0000000..6018a1b
 +        this._requests = [];
 +        this._cards = new Map();
 +        this._restoreRows = null;
-+        this._popover = new StatusPopover({onAction: action => this._act(action)});
++        this._popover = new StatusPopover({onAction: (action, subject) => this._act(action, subject)});
 +        this._cell = null;
 +        this._service = new Service({
 +            appeared: () => this._readAll(),
@@ -814,6 +865,7 @@ index 0000000..6018a1b
 +                },
 +                RestoreChanged: () => this._readRestore(),
 +                AppsChanged: () => {},
++                RecoveryJoined: ([device, name]) => this._recoveryJoined(device, name),
 +            },
 +        });
 +        Main.layoutManager.connectObject('monitors-changed', () => this._queuePlace(), this);
@@ -930,11 +982,15 @@ index 0000000..6018a1b
 +        Main.panel?.statusArea?.quickSettings?._syncStatusSlots?.();
 +    }
 +
-+    async _act(action) {
-+        const what = Model.ACTION[action];
-+        if (what?.route)
++    async _act(action, subject = null) {
++        const what = Model.actionTarget(action, subject);
++        if (what?.route) {
 +            openSettings(what.route);
-+        else if (what?.method)
++        } else if (what?.app) {
++            // The Luma Connect sign-in, as Settings' TV account page opens it.
++            Main.overview.hide();
++            Shell.AppSystem.get_default().lookup_app(what.app)?.activate();
++        } else if (what?.method)
 +            await this._service.call(what.method).catch(e => log(`Connect Sync: ${what.method}: ${e.message}`));
 +    }
 +
@@ -954,6 +1010,27 @@ index 0000000..6018a1b
 +            notification.addAction(banner.action, () => this._act(banner.action));
 +        notification.connect('activated', () => openSettings(Model.ROUTE.settings));
 +        source.addNotification(notification);
++    }
++
++    // A device joined with the recovery key: one standard banner on every
++    // syncing device, kept in the list until answered (no card: nothing waits
++    // on it). Remove… opens Settings' Remove confirm for that device.
++    _recoveryJoined(device, name) {
++        const banner = Model.keyJoinBanner(device, name);
++        const source = new MessageTray.Source({
++            title: banner.source,
++            icon: new Gio.ThemedIcon({name: CONNECT_ICON}),
++            policy: new MessageTray.NotificationGenericPolicy(),
++        });
++        Main.messageTray.add(source);
++        const notification = new MessageTray.Notification({
++            source, title: banner.title, body: banner.body, isTransient: false,
++            urgency: MessageTray.Urgency.HIGH,
++        });
++        notification.addAction(banner.actions[0], () => openSettings(banner.route));
++        notification.addAction(banner.actions[1], () => {});
++        source.addNotification(notification);
++        return notification;
 +    }
 +
 +    // ── approval cards
@@ -1018,6 +1095,8 @@ index 0000000..6018a1b
 +        this._popover.setView(Model.popover(state, now()));
 +        const quick = Main.panel?.statusArea?.quickSettings;
 +        this._popover.toggle(this._cell.actor.visible || !quick ? this._cell.actor : quick);
++        if (this._popover._pageItem?.menu?.isOpen)
++            return this._popover._pageItem.menu.box;
 +        return posture() === 'desktop' ? this._popover._menu?.box : this._popover._sheetBox;
 +    }
 +
@@ -1068,10 +1147,10 @@ index 0000000..6018a1b
 +}
 diff --git a/js/ui/lumaConnectSyncModel.js b/js/ui/lumaConnectSyncModel.js
 new file mode 100644
-index 0000000..7f84f60
+index 0000000..a1b730c
 --- /dev/null
 +++ b/js/ui/lumaConnectSyncModel.js
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,284 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// What Luma Connect Sync shows in the Shell, without a Shell: the status
 +// cell and its popover, the banners, the approval card's words and the
@@ -1104,13 +1183,25 @@ index 0000000..7f84f60
 +    join: ['sync', 'join'],
 +});
 +
-+// What each action does: a method on the service, or a Settings route.
++// What each action does: a method on the service, a Settings route, or an
++// app. Show versions opens the app's versions page (Settings › Sync › App).
 +export const ACTION = Object.freeze({
 +    'Sync now': {method: 'SyncNow'},
-+    'Show versions': {route: ROUTE.settings},
++    'Show versions': {route: ['sync', 'versions']},
 +    'Manage storage': {route: ROUTE.settings},
-+    'Join again': {route: ROUTE.join},
++    'Sign in again': {app: 'org.projectluma.Connect.desktop'},
 +});
++
++// The route or app an action of a popover opens; `subject` is the app a
++// conflict names (Show versions) or the device a banner names (Remove…).
++export function actionTarget(action, subject = null) {
++    const what = ACTION[action];
++    if (!what)
++        return null;
++    if (what.route && subject && action === 'Show versions')
++        return {route: [...what.route, subject]};
++    return what;
++}
 +
 +const DAY = 86400;
 +
@@ -1219,6 +1310,7 @@ index 0000000..7f84f60
 +    case 'conflict': {
 +        const from = a.from ?? 'your other device';
 +        return {kind: k, icon: ICON['cloud-alert'], tone: TONE.warn, title: a.detail || 'Changed on two devices',
++            subject: a.app ?? null,
 +            sub: `Kept both · ${day(a.at, now) || 'today'}`,
 +            progress: null,
 +            message: `This device’s copy is in use. The copy from ${from} is kept for 30 days.`,
@@ -1236,8 +1328,9 @@ index 0000000..7f84f60
 +        const when = day(a.at, now) || 'today';
 +        return {kind: k, icon: ICON['cloud-off'], tone: TONE.bad, title: 'Removed from Sync',
 +            sub: a.by ? `On ${a.by} · ${when}` : `${when[0].toUpperCase()}${when.slice(1)}`,
-+            progress: null, message: 'This device no longer syncs. Everything on it stays.',
-+            action: 'Join again'};
++            progress: null,
++            message: 'This device no longer syncs. Everything on it stays. Sign in to Luma Connect again to rejoin.',
++            action: 'Sign in again'};
 +    }
 +    default:
 +        return null;
@@ -1252,6 +1345,19 @@ index 0000000..7f84f60
 +        return null;
 +    const view = popover(state, 0);
 +    return {kind: k, source: SOURCE, title: view.title, body: view.message, action: view.action};
++}
++
++// A device joined with the recovery key (RecoveryJoined): no card, as
++// nothing waits on it; one banner on every syncing device that stays in the
++// list until it is answered. Remove… opens Settings' Remove confirm.
++export function keyJoinBanner(device, name) {
++    return {
++        kind: 'keyjoin', source: SOURCE, device,
++        title: `${name || 'A device'} joined with your recovery key`,
++        body: 'If this wasn’t you, remove it now.',
++        actions: ['Remove…', 'It was me'],
++        route: ['sync', 'remove', device],
++    };
 +}
 +
 +// ── The approval card ───────────────────────────────────────────────────
