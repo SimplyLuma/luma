@@ -27,8 +27,9 @@
 // scenario.pixel.glyphs_as_text: icon glyphs (Lucide strokes) count as text: left out of fill heat.
 // scenario.pixel.text_pad (default 2): how far beyond each text box text pixels reach, for a
 // surface whose type metrics are accepted as built (the shell's banner).
-// scenario.pixel.material: [{group, inset}] translucent material inside those boxes (their edges,
-// inset px, still count) is left out of every score, except where text is: a shell button's fill.
+// scenario.pixel.material: [{group, edge}] translucent material inside those boxes is left out of
+// every score, except where text is (a shell button's fill). Its edge ring (edge px) is material too,
+// so it is judged by geometry alone: at most pixel.max_edge_over10 (default 5%) over ΔE 10.
 // scenario.pixel.fill_rim (default 2): the rim at each fill box's edge the fill check leaves to edges.
 // scenario.pixel.mean_without_text: the verdict's mean leaves out text (and glyphs, with the above);
 // the report gives both means.
@@ -88,13 +89,21 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
         // 1 px beyond the box: the image's own edge pixels are resampled too.
         for (let y = Math.max(0, Math.floor(bx.y) - 1); y < Math.min(H, Math.ceil(bx.y + bx.h) + 1); y++)
           for (let x = Math.max(0, Math.floor(bx.x) - 1); x < Math.min(W, Math.ceil(bx.x + bx.w) + 1); x++) skip[y * W + x] = 1;
+      const edge = new Uint8Array(W * H);
       for (const mt of material) for (const gr of groups.filter(gr => gr.name === mt.group)) for (const bx of gr.boxes)
-        for (let y = Math.max(0, Math.ceil(bx.y + mt.inset)); y < Math.min(H, bx.y + bx.h - mt.inset); y++)
-          for (let x = Math.max(0, Math.ceil(bx.x + mt.inset)); x < Math.min(W, bx.x + bx.w - mt.inset); x++)
-            if (!texts.some(t => x >= t.x - m && x < t.x + t.w + m && y >= t.y - m && y < t.y + t.h + m)) skip[y * W + x] = 1;
+        for (let y = Math.max(0, Math.floor(bx.y - mt.edge)); y < Math.min(H, bx.y + bx.h + mt.edge); y++)
+          for (let x = Math.max(0, Math.floor(bx.x - mt.edge)); x < Math.min(W, bx.x + bx.w + mt.edge); x++) {
+            if (texts.some(t => x >= t.x - m && x < t.x + t.w + m && y >= t.y - m && y < t.y + t.h + m)) continue;
+            const inner = y >= bx.y + mt.edge && y < bx.y + bx.h - mt.edge && x >= bx.x + mt.edge && x < bx.x + bx.w - mt.edge;
+            if (!inner) edge[y * W + x] = 1;
+            skip[y * W + x] = 1;
+          }
       const dE = new Float32Array(W * H); let over10 = 0, sum = 0, counted = 0;
       for (let k = 0; k < W * H; k++) { if (skip[k]) continue; const i = k * 4, p = LAB(A[i], A[i + 1], A[i + 2]), q = LAB(Bd[i], Bd[i + 1], Bd[i + 2]);
         const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); dE[k] = d; sum += d; counted++; if (d > 10) over10++; }
+      let edgePx = 0, edgeHot = 0;
+      for (let k = 0; k < W * H; k++) { if (!edge[k]) continue; const i = k * 4, p = LAB(A[i], A[i + 1], A[i + 2]), q = LAB(Bd[i], Bd[i + 1], Bd[i + 2]);
+        edgePx++; if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 10) edgeHot++; }
       const ch = cv(W, H), xh = ch.getContext('2d'), H2 = xh.createImageData(W, H);
       for (let k = 0; k < W * H; k++) { const i = k * 4, l = (A[i] * 0.3 + A[i + 1] * 0.59 + A[i + 2] * 0.11) * 0.35, t = Math.min(1, Math.max(0, (dE[k] - 3) / 27));
         if (skip[k]) { H2.data[i] = H2.data[i + 1] = H2.data[i + 2] = 96; H2.data[i + 3] = 255; continue; }
@@ -118,6 +127,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
       }
       return { W, H, appW: ib.width, appH: ib.height, mean: counted ? sum / counted : 0, over10: counted ? over10 / counted : 0, excluded: W * H - counted, regions,
         fill_over10: fills ? (fillPx ? fillHot / fillPx : 0) : null, fill_px: fillPx,
+        edge_over10: edgePx ? edgeHot / edgePx : null, edge_px: edgePx,
         ...(() => { // the mean without text (and glyphs), over the scope when there is one
           const inT = (x, y) => texts.some(t => x >= t.x - m && x < t.x + t.w + m && y >= t.y - m && y < t.y + t.h + m);
           let s2 = 0, c2 = 0;
@@ -128,7 +138,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
           return { mean_without_text: c2 ? s2 / c2 : 0 }; })(),
         heat: ch.toDataURL('image/png'), side: side.toDataURL('image/png') };
     }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups, m: (scenario.pixel?.text_pad ?? 2) * k, rim: (scenario.pixel?.fill_rim ?? 2) * k, noFill,
-      material: (scenario.pixel?.material || []).map(mt => ({ group: mt.group, inset: (mt.inset ?? 2) * k })) });
+      material: (scenario.pixel?.material || []).map(mt => ({ group: mt.group, edge: (mt.edge ?? 2) * k })) });
     fs.writeFileSync(path.join(dir, `heat-${st}.png`), Buffer.from(r.heat.split(',')[1], 'base64'));
     fs.writeFileSync(path.join(dir, `pixel-${st}.png`), Buffer.from(r.side.split(',')[1], 'base64'));
     delete r.heat; delete r.side;
@@ -139,9 +149,10 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
     const waive = applied.some(d => d.waive_over10);
     r.deviations = applied.map(d => d.id);
     const fillLimit = Math.max(limits.max_fill_over10 ?? 0, ...applied.filter(d => d.max_fill_over10 != null).map(d => d.max_fill_over10));
+    const edgeOk = r.edge_over10 == null || r.edge_over10 <= (limits.max_edge_over10 ?? 0.05);
     const fillOk = limits.max_fill_over10 == null || r.fill_over10 == null || r.fill_over10 <= fillLimit;
     const judged = scenario.pixel?.mean_without_text ? r.mean_without_text : r.mean;
-    r.pass = (!scopeDev || (scoped && scoped.px > 0)) && judged <= meanLimit && (waive || r.over10 <= limits.max_over10) && fillOk;
+    r.pass = (!scopeDev || (scoped && scoped.px > 0)) && judged <= meanLimit && (waive || r.over10 <= limits.max_over10) && fillOk && edgeOk;
     rows.push(r);
   }
   await browser.close();
@@ -159,6 +170,6 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
   }
   fs.writeFileSync(path.join(dir, 'REPORT.md'), out.join('\n') + '\n');
   fs.writeFileSync(path.join(dir, 'pixel.json'), JSON.stringify({ variant, limits, pass, states: rows }, null, 1));
-  console.log(`${pass ? 'PASS' : 'FAIL'} (pixel): ${rows.map(r => r.missing ? `${r.state} missing` : `${r.state} ΔE ${f1(r.mean)} (${f1(r.mean_without_text)} without text), ${pct(r.over10)} over 10${r.fill_over10 != null ? `, fills ${pct(r.fill_over10)}` : ''}`).join('; ')}. Report: ${path.join(dir, 'REPORT.md')}`);
+  console.log(`${pass ? 'PASS' : 'FAIL'} (pixel): ${rows.map(r => r.missing ? `${r.state} missing` : `${r.state} ΔE ${f1(r.mean)} (${f1(r.mean_without_text)} without text), ${pct(r.over10)} over 10${r.fill_over10 != null ? `, fills ${pct(r.fill_over10)}` : ''}${r.edge_over10 != null ? `, edges ${pct(r.edge_over10)}` : ''}`).join('; ')}. Report: ${path.join(dir, 'REPORT.md')}`);
   process.exit(pass ? 0 : 1);
 })().catch(e => { console.error(e.message || e); process.exit(3); });

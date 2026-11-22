@@ -656,7 +656,7 @@
       "apps": ["app-perms-offer", "app-perms-offer-tv"],
       "states": ".*",
       "scope": "content",
-      "pad": 2
+      "pad": 0
     },
     {
       "id": "lumaui-controls-canonical",
