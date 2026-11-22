@@ -168,7 +168,22 @@ def build_base(iso: Path, out: Path, arch: str = "x86_64", disk_gib: int = 40) -
 REVIEW_MASKS = ("luma-update-check.service", "luma-update-check.timer",
                 "fedora-atomic-desktop-appstream-cache-refresh.service",
                 "fedora-atomic-desktop-mandb-update.service", "snapd.seeded.service", "snapd.service",
-                "snapd.socket", "NetworkManager-wait-online.service")
+                "snapd.socket", "NetworkManager-wait-online.service",
+                *("luma-android-initialize.service", "luma-android.service", "waydroid-container.service"))
+# Android never runs in the review VM: Flatpak checks don't need it, and once
+# luma-android-initialize has set it up (any boot without /var/lib/waydroid/
+# waydroid.cfg, prepare-base's own boots included) the session's prewarm starts
+# it in every run, taking a quarter of the VM's memory and a core of dex2oat.
+REVIEW_USER_MASKS = ("luma-android-prewarm.timer", "luma-android-prewarm.service", "luma-android-session.service")
+ANDROID_SYSTEM_UNITS = ("luma-android-initialize.service", "luma-android.service", "waydroid-container.service")
+
+
+def android_off(runtime: bool = True) -> str:
+    """Shell that stops Android and keeps it from starting (for this boot only
+    with runtime=True, which also covers bases prepared before the masks)."""
+    scope = "--runtime " if runtime else ""
+    return (f"systemctl mask {scope}--now {' '.join(ANDROID_SYSTEM_UNITS)} >/dev/null 2>&1; "
+            f"systemctl --global mask {scope}{' '.join(REVIEW_USER_MASKS)} >/dev/null 2>&1; true")
 
 
 def qmp_path(work: Path) -> Path:
@@ -249,6 +264,7 @@ def prepare_base(disk: Path, arch: str = "x86_64") -> None:
                 log(f"{attempt}: SSH after {int(time.time() - started)} s")
                 if attempt == "configure":
                     guest.run("systemctl mask " + " ".join(REVIEW_MASKS), timeout=60, check=True)
+                    guest.run("systemctl --global mask " + " ".join(REVIEW_USER_MASKS), timeout=60, check=True)
                     guest.run(write_review_dconf(), timeout=60, check=True)
                     guest.run("rpm-ostree kargs --append-if-missing=plymouth.enable=0 "
                               "--append-if-missing=consoleblank=0 "
@@ -505,8 +521,9 @@ def run_app(base: Path, key: Path, package: Path | None, app_id: str, fmt: str, 
                 couldnt_run("boot", "boot_timeout", "The test VM didn't start in time.",
                             detail=f"no SSH after {int(time.time() - started)} s")
             return result
-        # The policy is in the base; this also covers bases built before it was.
-        guest.run(write_review_dconf(), timeout=60)
+        # The policy and the Android masks are in the base; this also covers
+        # bases prepared before they were.
+        guest.run(write_review_dconf() + android_off(), timeout=90)
         uid = wait_session(guest, max(60, boot_timeout - int(time.time() - started)))
         if not uid:
             couldnt_run("boot", "desktop_timeout", "The test VM's desktop didn't start.",

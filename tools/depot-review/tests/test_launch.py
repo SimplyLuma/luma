@@ -54,6 +54,15 @@ class Launch(unittest.TestCase):
         self.assertEqual(vm.judge_launch(True), "app")              # the control opened a window
         self.assertEqual(vm.judge_launch(None), "app")              # no control: the finding stands
 
+    def test_android_stays_off_in_the_review_vm(self):
+        self.assertIn("waydroid-container.service", vm.REVIEW_MASKS)
+        self.assertIn("luma-android-initialize.service", vm.REVIEW_MASKS)
+        self.assertIn("luma-android-prewarm.timer", vm.REVIEW_USER_MASKS)
+        run = vm.android_off()
+        self.assertIn("systemctl mask --runtime --now", run)
+        self.assertIn("systemctl --global mask --runtime luma-android-prewarm", run)
+        self.assertNotIn("--runtime", vm.android_off(runtime=False))
+
     def test_emergency_mode_is_seen(self):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
