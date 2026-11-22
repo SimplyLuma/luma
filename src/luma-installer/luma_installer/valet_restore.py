@@ -182,9 +182,9 @@ def _icon(app: str, name: str, picture: str | None):
 _STYLE = """
 .valet-restore { padding: 30px 34px; }
 .valet-restore-title { font-weight: 700; }
-.valet-restore-list { margin-top: 20px; border-radius: 16px; box-shadow: inset 0 0 0 1px @luma_hairline; }
+.valet-restore-list { margin-top: 20px; border-radius: 16px; box-shadow: inset 0 0 0 1px @luma_border; }
 .valet-restore-row { padding: 12px 16px; border-radius: 0; }
-.valet-restore-row + .valet-restore-row { border-top: 1px solid @luma_hairline; }
+.valet-restore-row + .valet-restore-row { border-top: 1px solid @luma_border; }
 .valet-restore-row.first { border-radius: 16px 16px 0 0; }
 .valet-restore-row.last { border-radius: 0 0 16px 16px; }
 .valet-restore-row.first.last { border-radius: 16px; }
@@ -363,7 +363,7 @@ def restore_window(application, wanted: str | None = None):
     commands = CommandRegistry((CommandGroup("", (
         Command("valet.new", "Install an app…", lambda: application.activate(), icons.icon_name("download")),)),))
     window = AppWindow(application=application, app_id="io.luma.Valet", title="Valet", icon_name="io.luma.Valet",
-                       commands=commands, default_width=820, default_height=560, minimum_width=340, minimum_height=300)
+                       commands=commands, default_width=1180, default_height=700, minimum_width=340, minimum_height=300)
     window.title_bar.set_name("vl-top")
     page = RestorePage(wanted, pictures)
     scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, has_frame=False, child=page,
