@@ -31,6 +31,17 @@ TIMEOUT = 3600
 SYSTEM_PREFIXES = ("org.projectluma.Platform", "org.freedesktop.Platform", "org.gnome.Platform", "org.kde.Platform")
 
 
+BASELINE_ROLES = Path("/usr/share/luma/app-baseline/roles.json")
+
+
+def image_apps() -> set[str]:
+    """Apps the OS image itself ships (the offline app baseline): every device has them, so they don't sync."""
+    try:
+        return set(json.loads(BASELINE_ROLES.read_text()).get("roles") or {})
+    except (OSError, ValueError):
+        return set()
+
+
 def _run(arguments: list[str], timeout: int = 60, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(arguments, capture_output=True, text=True, timeout=timeout, check=check,
                           env={**os.environ, "LC_ALL": "C.UTF-8"})
@@ -133,7 +144,10 @@ def local_records(device: str, device_class: str = "computer") -> dict[str, dict
     out: dict[str, dict[str, object]] = {}
     known = {remote["name"] + "@" + remote["installation"]: remote for remote in remotes()}
     held = masked()
+    shipped = image_apps()
     for app in installed_flatpaks().values():
+        if app["id"] in shipped:
+            continue
         remote = known.get(app["remote"] + "@" + app["installation"]) or known.get(app["remote"] + "@system") or known.get(app["remote"] + "@user")
         if not remote:
             continue

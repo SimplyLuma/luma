@@ -76,8 +76,8 @@ def _lines(kind: str) -> list[str]:
         folder = root / kind
         if folder.is_dir():
             for path in sorted(folder.iterdir()):
-                if path.suffix in {".conf", ".txt"}:
-                    out += [line.strip() for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")]
+                if path.suffix in {".conf", ".txt"} and not path.name.startswith(".") and path.is_file():
+                    out += [line.strip() for line in path.read_text(errors="replace").splitlines() if line.strip() and not line.startswith("#")]
     return out
 
 
