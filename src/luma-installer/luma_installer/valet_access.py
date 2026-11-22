@@ -54,9 +54,10 @@ DEVICE_PHONE_DETAIL = "From its package’s device rules"
 _STYLE = """
 /* ap.css .ap-sec: the section label and its quiet note */
 .valet-access { border-spacing: 0; }
-/* .vtmid is a 12 px grid: a section's 20 px margin reads as 32 between blocks. */
+/* .vtmid is a 12 px grid: a section's 20 px margin reads as 32 between blocks;
+   the first keeps its 20 below the hero's own 20 px gap (the ticket's middle margin). */
 .valet-access-section { margin-top: 32px; }
-.valet-access-section.first { margin-top: 0; }
+.valet-access-section.first { margin-top: 20px; }
 .valet-access-heading { margin-bottom: 9px; border-spacing: 8px; }
 .valet-access-heading > label.title { font-size: 12px; line-height: 17px; font-weight: 600; color: @luma_ink_secondary; }
 .valet-access-heading > label.note { font-size: 12px; line-height: 17px; font-weight: 500; color: @luma_muted; opacity: .8; }
@@ -322,8 +323,10 @@ class AccessSheet(Gtk.Box):
                 strip.add_css_class("valet-review")
                 strip.append(icons.image("terminal", pixel_size=14))
                 strip.append(_label(REVIEW, "review"))
-                # ap.css .ap-cli is a <p>: its 12 px bottom margin, the 12 px grid gap and the section's 20.
-                strip.set_margin_bottom(44)
+                # ap.css .ap-cli: 10 px below the hero's gap; then its <p> 12 px bottom margin and the
+                # 12 px grid gap before Files' own 20.
+                strip.set_margin_top(10)
+                strip.set_margin_bottom(24)
                 column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
                 column.append(strip)
                 self.append(self._block(column))

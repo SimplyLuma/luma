@@ -814,8 +814,7 @@ class ValetTicket(Gtk.Overlay):
         if glyph:
             self.notice_icon.set_from_icon_name(f"lumaui-{glyph}-symbolic")
         self.keep_choices.set_visible(removing and phase == "ready")
-        self.middle.set_margin_top(8 if removing and phase == "ready" else
-                                   10 if self.access is not None and self.access.review else 20)
+        self.middle.set_margin_top(8 if removing and phase == "ready" else 20)
         (self.phase_label.add_css_class if phase == "ready" and text and glyph != "triangle-alert"
          else self.phase_label.remove_css_class)("valet-note")
         after = (self.keep_choices if removing and phase == "ready" else
