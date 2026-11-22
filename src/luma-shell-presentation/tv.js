@@ -79,25 +79,27 @@ export class TvToast {
         const tv = this._tv, {toast: t, motion} = TOKENS, px = v => tv._px(v);
         tv._u = tv._unit();
         const ink = TOKENS.materials.ink, ink3 = TOKENS.materials.ink_3;
-        this.actor.style = `min-height: ${px(t.min_height)}; padding: ${px(t.padding_y)} ${px(t.padding_end)} ${px(t.padding_y)} ${px(gicon ? t.padding_start : t.padding_end)};
-            spacing: ${px(VALUE_GAP)}; border-radius: ${px(t.radius)}; background-color: ${tv._material('toast')};
-            box-shadow: 0 ${px(18)} ${px(44)} ${px(-10)} rgba(0,0,0,.55); border: ${px(1.5)} solid rgba(0,0,0,.45); color: ${ink};`;
+        // St has no line-height: the half-leading of v70's 1.45 lines over Figtree's own 1.2 as padding.
+        const lead = size => `padding: ${px(size * 0.125)} 0;`;
+        // toast.js sizes the box border-box (min_height includes the padding) and sets its words on
+        // v70's 1.45 lines; its rim is a shadow outside the box, not a border.
+        this.actor.style = `min-height: ${px(t.min_height - 2 * t.padding_y)}; padding: ${px(t.padding_y)} ${px(t.padding_end)} ${px(t.padding_y)} ${px(gicon ? t.padding_start : t.padding_end)};
+            spacing: ${px(t.gap)}; border-radius: ${px(t.radius)}; background-color: ${tv._material('toast')};
+            box-shadow: 0 ${px(18)} ${px(44)} ${px(-10)} rgba(0,0,0,.55); color: ${ink};`;
         this._lead.visible = Boolean(gicon);
         if (gicon) {
             this._lead.gicon = gicon;
             this._lead.icon_size = Math.round(t.lead * tv._u);
         }
         this._title.text = title;
-        // The lead's gap is the toast's (gap); the value sits 14 from the words (toast.js). St wraps a
-        // negative margin, so the box spaces by the smaller and the words take the rest.
-        this._text.style = `margin-left: ${px(gicon ? t.gap - VALUE_GAP : 0)};`;
-        this._title.style = `${tv._font(t.title_size, t.title_weight)} color: ${ink};`;
+        this._title.style = `${tv._font(t.title_size, t.title_weight)} color: ${ink}; ${lead(t.title_size)}`;
         this._sub.visible = Boolean(sub);
         this._sub.text = sub ?? '';
-        this._sub.style = `${tv._font(t.sub_size, t.sub_weight)} color: ${ink3}; margin-top: ${px(2)};`;
+        this._sub.style = `${tv._font(t.sub_size, t.sub_weight)} color: ${ink3}; margin-top: ${px(2)}; ${lead(t.sub_size)}`;
         this._value.visible = Boolean(value);
         this._value.text = value ?? '';
-        this._value.style = `${tv._font(t.value_size, t.value_weight)} color: ${ink};`;
+        // toast.js: the value's own 14 on top of the gap.
+        this._value.style = `${tv._font(t.value_size, t.value_weight)} color: ${ink}; margin-left: ${px(VALUE_GAP)}; ${lead(t.value_size)}`;
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor) return;
         this.actor.show();
