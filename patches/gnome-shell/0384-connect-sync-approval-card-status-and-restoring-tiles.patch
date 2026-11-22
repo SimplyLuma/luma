@@ -37,7 +37,9 @@ device, "ThinkPad joined with your recovery key", with Remove… (Settings
 ['sync', 'remove', DEVICE]) and It was me; it stays until answered. On a TV
 these notices are the shared TV toast (the TV code routes every banner
 there); the recovery-key one says "Not you? Remove it from the quick panel.",
-where its actions are.
+where its actions are. A TV notice that informs goes through the toast,
+with its actions in the quick panel; one that asks for a decision is an
+offer card (0383).
 
 Restoring apps (GetRestore, RestoreChanged): an app's grid, dock and launcher
 drawer tile (lumaPresentation/appDrawer.js, in luma-shell-presentation) at
