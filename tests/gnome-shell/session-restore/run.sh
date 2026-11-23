@@ -121,6 +121,14 @@ phase save --virtual-monitor 1920x1080 --virtual-monitor 1920x1080
 phase restore --virtual-monitor 1920x1080 --virtual-monitor 1920x1080
 phase remap --virtual-monitor 2560x1600
 
+# Continue (Connect Sync, ADR-055 §5): the log-out snapshot goes through a
+# Hub from one device of an account to another, and opens there on one
+# 2560x1600 monitor, over the windows this "device" already has.
+if python3 -c 'import cryptography' 2>/dev/null; then
+  python3 "$here/continue-hop.py" "$out/snapshot.json" "$out/continued.json" >"$out/hop.jsonl" || :
+  phase continue --virtual-monitor 2560x1600
+fi
+
 python3 - "$out/result.json" <<'PY'
 import json, sys
 try:
@@ -128,6 +136,10 @@ try:
 except FileNotFoundError:
     print("no result")
     sys.exit(1)
+import os
+hop = os.path.join(os.path.dirname(sys.argv[1]), "hop.jsonl")
+if os.path.exists(hop):
+    result["results"] += [json.loads(line) for line in open(hop) if line.strip()]
 failed = [r for r in result["results"] if not r["ok"]]
 for r in result["results"]:
     print(("PASS " if r["ok"] else "FAIL ") + r["name"] + ("  -- " + r["detail"] if not r["ok"] else ""))

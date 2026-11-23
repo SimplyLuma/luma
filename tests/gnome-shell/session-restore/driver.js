@@ -260,16 +260,49 @@ async function remapPhase(session) {
     }
 }
 
+// The snapshot that came through the Hub, continued here: this device
+// already has a window, so the session opens on a new workspace and the
+// window here stays where it is.
+async function continuePhase(session) {
+    const snapshot = JSON.parse(new TextDecoder().decode(
+        GLib.file_get_contents(`${out}/continued.json`)[1]));
+    launch('org.projectluma.ContinueCounter.desktop');
+    const mine = await windowTitled('Counter 1');
+    await place(mine, {x: 200, y: 200, width: 600, height: 400});
+    const before = r(mine.get_frame_rect());
+    const workspaces = global.workspace_manager.get_n_workspaces();
+    session.restore(snapshot, 'continue');
+    const banner = session._banner?._notification;
+    check('restoring banner', banner?.title === `Continuing from ${snapshot.deviceName}`, banner?.title);
+    await waitRestore(session);
+    check('the window already here stays', same(r(mine.get_frame_rect()), before) &&
+        mine.get_workspace().index() === 0, show(mine.get_frame_rect()));
+    const placed = appWindows().filter(w => w !== mine);
+    check('every window continued', placed.length === snapshot.windows.length,
+        `${placed.length} of ${snapshot.windows.length}`);
+    check('on a new workspace', placed.every(w => w.is_on_all_workspaces() || w.get_workspace().index() >= workspaces - 1),
+        placed.map(w => w.get_workspace()?.index()).join(','));
+    const focus = snapshot.windows.find(w => w.focus)?.title;
+    check('focus continued', global.display.focus_window?.get_title() === focus,
+        `${global.display.focus_window?.get_title()} vs ${focus}`);
+}
+
 async function main() {
     trace(`started ${phase}`);
     await sleep(2000);
     try {
-        const {LumaSession} = await import(`file://${modulePath}`);
-        const session = new LumaSession();
+        // The Luma Shell runs its own; a stock Shell gets the module under test.
+        let session = Main.lumaSession;
+        if (!session) {
+            const {LumaSession} = await import(`file://${modulePath}`);
+            session = new LumaSession();
+        }
         if (phase === 'save')
             await savePhase(session);
         else if (phase === 'restore')
             await restorePhase(session);
+        else if (phase === 'continue')
+            await continuePhase(session);
         else
             await remapPhase(session);
     } catch (error) {
