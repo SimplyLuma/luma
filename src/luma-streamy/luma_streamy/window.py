@@ -2598,7 +2598,10 @@ class StreamyWindow(AppWindow):
             items.append(self.readouts["stream"])
             items.append(BarAction("square", "End stream", danger=True, primary=True, on_activate=self.ask_end_stream))
         elif self._streams_ready():
-            items.append(BarAction("radio-tower", "Go live", primary=True, on_activate=self.go_live))
+            # Recording's switch on: Go live records too, and says so (unless a recording already runs).
+            both = self.recording_since is None and self.dest_panel.record_with_live()
+            items.append(BarAction("radio-tower", "Go live & record" if both else "Go live", primary=True,
+                                   on_activate=self.go_live))
         self._sync_canvas_state()
         self._sync_output_title()
         if more is not None:
@@ -3560,6 +3563,7 @@ class StreamyWindow(AppWindow):
         self._refresh_bar()
 
     def stop_recording(self) -> None:
+        self._recording_with_live = False  # stopped on its own: End stream has no recording to end
         self.dest_panel.record(False)
         self._refresh_bar()
 
@@ -3597,6 +3601,9 @@ class StreamyWindow(AppWindow):
         if self.stream_state != "off":
             return
         if self._streams_ready():
+            # A recording Go live starts is part of going live: End stream ends it too. One already
+            # running (Record in the bar) is left alone, before and after.
+            self._recording_with_live = self.recording_since is None and self.dest_panel.record_with_live()
             self.dest_panel.go_live(record=None if self.dest_panel.record_with_live() else False)
             return
         self.add_destination()
@@ -3665,12 +3672,16 @@ class StreamyWindow(AppWindow):
         key_entry.grab_focus()
 
     def ask_end_stream(self) -> None:
+        with_recording = getattr(self, "_recording_with_live", False) and self.recording_since is not None
         DestructiveDialog.in_bar(self.center, title="End the stream?",
-                                 body="Viewers see the stream end. A recording keeps going.",
+                                 body="Viewers see the stream end. The recording stops and is saved." if with_recording
+                                 else "Viewers see the stream end. A recording keeps going.",
                                  action="End stream", on_confirm=self._end_stream)
 
     def _end_stream(self) -> None:
-        self.dest_panel.end()
+        with_recording = getattr(self, "_recording_with_live", False)
+        self._recording_with_live = False
+        self.dest_panel.end(recording=with_recording)
         self.engine.stop_stream()
 
     def _output_state(self, _engine, kind: str, state: str) -> None:
