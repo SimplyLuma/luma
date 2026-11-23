@@ -176,3 +176,7 @@ Depot (`depot-redesign`) against the Design Center mockup:
 - charlie-info-rows: v71's Information lists its people as plain rows; LumaUI's DetailsRow is one control each (name and address), for the keyboard and screen readers.
 - charlie-photo-clip: v71 rounds a lone photo with its grid's 18 px clip (the photo inside is square); GTK clips the grid the same at the same box, and the comparator gives that clip to the photo.
 - charlie-open-key-wrap: v71's phone bar wraps its items (.crphbar flex-wrap) and, with a file picked, the Open key's glyph lands over its word: that bar is 8 px taller and its keys sit 4 px higher. LumaUI keeps the key on one line, as every other bar key.
+
+## Translucent shell material
+
+- translucent-shell-material-continue-banner: in dark, a shell banner is drawn in the shared lip-card material (`luma-lip-surface`): smoked, about 88 % opaque and blurred over what is behind it. The design references paint it opaque (33, 37, 43). It is the shell's material, not a banner's own fill, so conform waives the surface fill for the Continue banner's dark captures and still judges the content. Light is opaque and matches.
