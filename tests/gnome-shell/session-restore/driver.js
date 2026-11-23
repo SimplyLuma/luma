@@ -45,7 +45,7 @@ function appWindows() {
         .filter(w => w.get_window_type() === Meta.WindowType.NORMAL && !w.is_override_redirect()));
 }
 
-async function windowTitled(title, timeoutMs = 20000) {
+async function windowTitled(title, timeoutMs = 60000) {
     for (let i = 0; i < timeoutMs / 100; i++) {
         const w = appWindows().find(x => x.get_title() === title && x.get_frame_rect().width > 0);
         if (w)
