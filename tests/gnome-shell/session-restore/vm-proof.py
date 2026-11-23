@@ -65,20 +65,29 @@ class ContinueProof(phase1.Proof):
         self.save()
         self.emit("local Hub answers", ok, state_dir)
 
-    def overlay(self, name: str) -> None:
-        """The Shell and Mutter under test, over the image (ostree hotfix), then a fresh session."""
-        self.ssh(name, "ostree admin unlock --hotfix >/dev/null 2>&1 || true", check=False, timeout=300)
-        for root in (self.mutter_root, self.shell_root):
-            subprocess.run(f"tar -C {shlex.quote(str(root))} -cf - . | {phase1.HERE}/vm.sh {self.work} ssh {name} 'tar -C / -xf -'",
-                           shell=True, check=True, timeout=600)
-        self.ssh(name, "glib-compile-schemas /usr/share/glib-2.0/schemas; ldconfig", check=False)
-        self.ssh(name, "systemctl restart gdm", check=False)
-        ok, seconds = self.wait("session", lambda: "lumaSession" in self.ssh(
-            name, "journalctl -b --no-pager -o cat -g 'luma-session|lumaSession' | tail -3; "
-                  "gresource list /usr/lib64/gnome-shell/libshell-18.so | grep -c lumaSession", check=False) and
-            self.user(name, "gdbus introspect --session -d org.projectluma.Session -o /org/projectluma/Session", check=False)
+    def overlay(self, name: str, copy: bool = True) -> None:
+        """The Shell and Mutter under test over the image's /usr (an overlay mount, as
+        `ostree admin unlock` makes; no deployment copy), then a fresh session. After a
+        reboot only the mount and the session restart are needed."""
+        stage = "/var/tmp/continue-root"
+        if copy:
+            self.ssh(name, f"rm -rf {stage} && mkdir -p {stage}")
+            for root in (self.mutter_root, self.shell_root):
+                subprocess.run(f"tar -C {shlex.quote(str(root))} -cf - usr | {phase1.HERE}/vm.sh {self.work} ssh {name} "
+                               f"'tar -C {stage} -xf -'", shell=True, check=True, timeout=900)
+        if copy:
+            schemas = f"{stage}/usr/share/glib-2.0/schemas"
+            self.ssh(name, f"cp -n /usr/share/glib-2.0/schemas/*.xml /usr/share/glib-2.0/schemas/*.override {schemas}/ 2>/dev/null; "
+                           f"glib-compile-schemas {schemas}", check=False)
+        self.ssh(name, f"systemctl stop gdm; grep -q ' /usr overlay ' /proc/mounts || "
+                       f"mount -t overlay continue -o lowerdir={stage}/usr:/usr /usr; systemctl start gdm",
+                 check=False, timeout=300)
+        ok, seconds = self.wait("session", lambda: self.user(
+            name, "gdbus introspect --session -d org.projectluma.Session -o /org/projectluma/Session", check=False)
             .count("SaveState") == 1, 300, 5)
         self.emit(f"{name}: Shell and Mutter under test running in the session", ok, f"{seconds:.0f} s")
+        if not copy:
+            return
         apps = HOME + "/.local/share/applications"
         self.ssh(name, f"install -d -o {USER} -g {USER} {apps} {HOME}/continue")
         for script in ("docs.py", "counter.py"):
@@ -148,6 +157,7 @@ class ContinueProof(phase1.Proof):
         # A starts again (a reboot): the session comes back at login (Phase A),
         # then A publishes it for both members and sleeps again.
         self.start("ca")
+        self.overlay("ca", copy=False)
         a = self.state["a_snapshot"]
         ok, seconds = self.wait("reopened", lambda: len(self.windows("ca")) >= len(a["windows"]), 180, 3)
         time.sleep(3)
@@ -164,6 +174,7 @@ class ContinueProof(phase1.Proof):
 
     def s_continue(self) -> None:
         self.start("cb")
+        self.overlay("cb", copy=False)
         self.user("cb", "systemctl --user restart luma-connect-syncd", check=False)
         self.user("cb", f"setsid python3 {HOME}/continue/counter.py >/dev/null 2>&1 &")
         self.wait("own window", lambda: len(self.windows("cb")) >= 1, 120, 3)
