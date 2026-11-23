@@ -250,6 +250,9 @@ def choose_encoders(codec: str) -> EncoderChoice | None:
 #: A capture that has sent no picture in this long says so ("waiting"). It is not a failure:
 #: a window cast sends nothing until the window redraws, so the stream stays open.
 FIRST_PICTURE_S = 8
+#: A camera whose GPU decoding stops after it showed pictures (its picture size changed) is opened on the
+#: GPU again at most this often; a second stop within it moves it to software decoding.
+GPU_REOPEN_S = 60
 #: A change no frame has shown after this long (its source sends nothing new) is applied directly.
 SETTLE_S = 2.0
 
@@ -613,6 +616,7 @@ class Engine(GObject.Object):
         self._supersede_probes: set = set()
         #: Cameras the GPU couldn't decode (VA failed to negotiate): decoded in software from then on.
         self._sw_decode: set[str] = set()
+        self._gpu_reopened: dict[str, float] = {}  # widget id: when its GPU decoding was last reopened
         #: Enum properties last set by nick, per (element name, property): a move never re-sets them.
         self._strings: dict[tuple[str, str], str] = {}
         self._teardown = Teardown()
@@ -1660,6 +1664,17 @@ class Engine(GObject.Object):
             GLib.idle_add(lambda: self.show_scene(self._scene, skip=self._skip, states=self._states) and False)
             return
         if branch is not None and reason in ("format", "stopped") and widget_id not in self._sw_decode and \
+                any(e.get_name().endswith("-vapp") for e in branch.elements) and branch.shown and \
+                time.monotonic() - self._gpu_reopened.get(widget_id, -GPU_REOPEN_S) >= GPU_REOPEN_S:
+            # GPU decoding worked until the camera changed its picture size (the decoder's pool keeps the old
+            # size): open it again on the GPU, once a minute at most, rather than move it to the CPU for good.
+            log(f"widget {widget_id}: GPU decoding stopped after it showed pictures ({detail[:160]}); "
+                f"opening it again on the GPU")
+            self._gpu_reopened[widget_id] = time.monotonic()
+            self._remove_branch(widget_id)
+            GLib.idle_add(lambda: self.show_scene(self._scene, skip=self._skip, states=self._states) and False)
+            return
+        if branch is not None and reason in ("format", "stopped") and widget_id not in self._sw_decode and \
                 any(e.get_name().endswith("-vapp") for e in branch.elements):
             log(f"widget {widget_id}: GPU decoding failed ({detail[:160]}); decoding in software")
             self._sw_decode.add(widget_id)
@@ -1963,12 +1978,33 @@ class Engine(GObject.Object):
                 self.fanout.push_sound(sample)
         else:
             fmt = key[1]
+            self._count_tap(fmt, sample)
             for output in list(self.outputs.values()):
                 if output.fmt == fmt:
                     output.push(output.video_src, sample)
             if self.fanout is not None:
                 self.fanout.push_video(fmt, sample)
         return Gst.FlowReturn.OK
+
+    def _count_tap(self, fmt: str, sample: Gst.Sample) -> None:
+        """Every 5 s, how many pictures canvas ``fmt``'s tap gave and how far their timestamps moved:
+        pictures per wall second and media seconds per wall second (1.0 when the timestamps keep time)."""
+        counts = self.__dict__.setdefault("_tap_counts", {})
+        now = time.monotonic()
+        pts = sample.get_buffer().pts
+        entry = counts.get(fmt)
+        if entry is None:
+            counts[fmt] = [now, pts, 0]
+            return
+        entry[2] += 1
+        span = now - entry[0]
+        if span >= 5:
+            media = (pts - entry[1]) / Gst.SECOND if pts != Gst.CLOCK_TIME_NONE else float("nan")
+            caps = sample.get_caps().get_structure(0)
+            ok, num, den = caps.get_fraction("framerate")
+            log(f"tap {fmt}: {entry[2] / span:.1f} pictures/s, timestamps {media / span:.2f} s per s, "
+                f"caps framerate {num}/{den if ok else '?'}")
+            counts[fmt] = [now, pts, 0]
 
     def start_output(self, kind: str, choice: EncoderChoice, sink: list[Element], *, video_kbps: int,
                      audio_kbps: int = 160, fmt: str | None = None) -> Output:
