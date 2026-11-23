@@ -49,7 +49,23 @@ class Docs(Gtk.Application):
                 titles = ["Untitled"]
         for title in titles:
             self.window(title)
+        # CONTINUE_STATES="Doc B=maximized,Doc C=minimized": states set by
+        # the app itself, for VMs where nothing else can place windows.
+        states = dict(item.split("=", 1) for item in os.environ.get("CONTINUE_STATES", "").split(",") if "=" in item)
+        if states:
+            GLib.timeout_add(1500, self.apply_states, states)
         self.save()
+
+    def apply_states(self, states):
+        for win in self.get_windows():
+            state = states.get(win.get_title())
+            if state == "maximized":
+                win.maximize()
+            elif state == "minimized":
+                win.minimize()
+            elif state == "fullscreen":
+                win.fullscreen()
+        return False
 
 
 sys.exit(Docs().run(sys.argv[:1]))
