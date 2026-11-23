@@ -387,6 +387,20 @@ leaves Sync off, three words gate Turn on Sync, SetCategory). Release
 `1.luma.77`; needs platform `1.luma.155` (Prairie cloud-off, cloud-alert,
 laptop).
 
+Re-review B3/S1/B2 (design-center f10cf9b): the joining device asks "Does
+your other device show the same code?" with It doesn't match and Same code
+(`ConfirmJoin`); Same code waits on "Choose Approve on your other device",
+It doesn't match stops at "Stopped: the codes didn't match" with Change
+password… and Start again. A `new_recovery_key` attention shows New
+recovery key in the hero and "Replaced … · not saved yet" on the recovery
+key row; Show new key… (`RevealRecoveryKey`, polkit) opens the new words,
+and Done waits for "I've saved my new recovery key and thrown away the old
+one" (`AcknowledgeRecoveryKey`). `join_requests_held` adds a line under
+Devices. `('users', ['sync', 'newkey'])` opens the new key. Fixture:
+`LUMA_SETTINGS_SYNC_SHEET=wait|tampered|newkey|newkey-ticked`,
+`LUMA_SETTINGS_SYNC_STATE=newkey`, `LUMA_SETTINGS_SYNC_HELD=N`; needs
+platform `1.luma.155` (Prairie loader-circle).
+
 Review 1 (design-center daccee5): the hero says Off / Waiting for approval
 with the switch off; a removed device shows Removed from Sync with Sign in
 again… (Luma Connect's sign-in, then the join sheet) and the rest of the page

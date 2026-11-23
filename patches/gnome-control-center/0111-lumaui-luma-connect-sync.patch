@@ -374,7 +374,7 @@ index 332b120..2e99b11 100644
    for (guint i = 0; parent && pages && i < json_array_get_length (pages); i++)
      {
 diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
-index 1855b8d..7eb0683 100644
+index 1855b8d..5174ac2 100644
 --- a/shell/cc-luma-shell.c
 +++ b/shell/cc-luma-shell.c
 @@ -53,6 +53,7 @@ static const struct { const char *page; const char *panel; } routes[] = {
@@ -394,7 +394,7 @@ index 1855b8d..7eb0683 100644
  };
  static const struct { const char *panel; const char *page; } panel_pages[] = {
    { "background", "appearance" }, { "appearance", "appearance" }, { "dash", "shelf" }, { "multitasking", "windows" },
-@@ -254,6 +255,38 @@ shell_set_active_panel_from_id (CcShell *shell, const char *id, GVariant *parame
+@@ -254,6 +255,39 @@ shell_set_active_panel_from_id (CcShell *shell, const char *id, GVariant *parame
    CcLumaShell *self = CC_LUMA_SHELL (shell);
    const char *page = cc_luma_shell_page_for_panel (id);
    gboolean has_parameters = parameters && g_variant_n_children (parameters) > 0;
@@ -418,6 +418,7 @@ index 1855b8d..7eb0683 100644
 +              if (g_variant_is_of_type (w, G_VARIANT_TYPE_STRING)) words[i] = g_intern_string (g_variant_get_string (w, NULL));
 +            }
 +          g_autofree char *request = g_strcmp0 (words[1], "join") == 0 ? g_strdup ("join")
++                                   : g_strcmp0 (words[1], "newkey") == 0 ? g_strdup ("newkey")
 +                                   : g_strcmp0 (words[1], "remove") == 0 && words[2] ? g_strconcat ("remove:", words[2], NULL)
 +                                   : g_strcmp0 (words[1], "versions") == 0 && words[2] ? g_strconcat ("versions:", words[2], NULL) : NULL;
 +          if (cc_luma_live_page_ready (self->model, "sync") && show_view (self, "sync"))
@@ -433,7 +434,7 @@ index 1855b8d..7eb0683 100644
    /* A panel asked for with parameters (a device, a subpage) is the panel's. */
    if (page && !has_parameters && cc_luma_live_page_ready (self->model, page) && show_view (self, page))
      return TRUE;
-@@ -368,7 +401,9 @@ model_changed (CcLumaShell *self)
+@@ -368,7 +402,9 @@ model_changed (CcLumaShell *self)
    if (cc_luma_live_page_ready (self->model, self->page))
      {
        g_autofree char *page = g_strdup (self->page);
@@ -512,10 +513,10 @@ index e8fb902..3e58e5d 100644
  void cc_luma_view_hardware_render (View *v);
 diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
 new file mode 100644
-index 0000000..f6d375f
+index 0000000..30940d6
 --- /dev/null
 +++ b/shell/cc-luma-view-sync.c
-@@ -0,0 +1,2182 @@
+@@ -0,0 +1,2405 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (ADR-054; design-center 38858a5, mockups/connect-sync:
 + * settings.html, sheet.html, cs.css, cs.js). The hero with the main switch
@@ -533,6 +534,7 @@ index 0000000..f6d375f
 +#define LOCK_LINE "Only your devices can read what syncs. Luma can’t."
 +#define KEEP_NOTE "Documents, Downloads and the desktop stay on each device."
 +#define KEY_WORDS_SHOW "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe."
++#define KEY_WORDS_NEW "A device was removed from Sync, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them."
 +#define KEY_WORDS "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them and can’t reset them."
 +
 +/* ── Small readers ─────────────────────────────────────────────────── */
@@ -936,7 +938,8 @@ index 0000000..f6d375f
 +  return strstr (cgroup, "/luma-connect-syncd.service") != NULL;
 +}
 +
-+static const char * const guarded[] = { "BeginSetup", "FinishSetup", "RequestJoin", "GetJoin", "JoinWithRecoveryKey", "RevealRecoveryKey", NULL };
++static const char * const guarded[] = { "BeginSetup", "FinishSetup", "RequestJoin", "GetJoin", "ConfirmJoin", "JoinWithRecoveryKey", "RevealRecoveryKey",
++                                        "AcknowledgeRecoveryKey", NULL };
 +
 +/* A call to luma-connect-syncd whose answer the page or a sheet waits for. */
 +static void
@@ -986,7 +989,7 @@ index 0000000..f6d375f
 +}
 +
 +/* ── Sheets ─────────────────────────────────────────────────────────── */
-+typedef enum { SHEET_KEY, SHEET_CHECK, SHEET_JOIN, SHEET_ENTER, SHEET_SHOW } Step;
++typedef enum { SHEET_KEY, SHEET_CHECK, SHEET_JOIN, SHEET_ENTER, SHEET_SHOW, SHEET_NEWKEY } Step;
 +
 +typedef struct {
 +  GtkWidget *root;          /* the window (strong) */
@@ -1208,6 +1211,36 @@ index 0000000..f6d375f
 +  if (s->cont) gtk_widget_set_sensitive (s->cont, s->ticked);
 +}
 +
++static void refresh_root (Sheet *s);
++static void sheet_close (Sheet *s);
++
++static void
++new_key_acknowledged (GObject *source, GAsyncResult *result, gpointer data)
++{
++  Sheet *s = data;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = finish (source, result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  if (!reply)
++    {
++      View *v = s->root ? g_object_get_data (G_OBJECT (s->root), "cf-view") : NULL;
++      if (v) cc_luma_view_report_error (v, error);
++      return;
++    }
++  refresh_root (s);
++  sheet_close (s);
++}
++
++/* Done: AcknowledgeRecoveryKey clears the notice everywhere (hero, row, island). */
++static void
++new_key_done_clicked (GtkButton *b, Sheet *s)
++{
++  if (!s->ticked) return;
++  if (s->capture) { sheet_close (s); return; }
++  gtk_widget_set_sensitive (GTK_WIDGET (b), FALSE);
++  sync_call ("AcknowledgeRecoveryKey", NULL, NULL, s->cancel, new_key_acknowledged, s);
++}
++
 +static void
 +continue_clicked (GtkButton *b, Sheet *s)
 +{
@@ -1288,8 +1321,11 @@ index 0000000..f6d375f
 +static void
 +draw_key (Sheet *s, gboolean phone)
 +{
-+  gboolean show = s->step == SHEET_SHOW;
-+  heading (s, show ? NULL : "STEP 1 OF 2", "key-round", show ? "Your recovery key" : "Save your recovery key", show ? KEY_WORDS_SHOW : KEY_WORDS);
++  gboolean show = s->step == SHEET_SHOW, fresh = s->step == SHEET_NEWKEY;
++  if (fresh)
++    heading (s, NULL, "key-round", "Your new recovery key", KEY_WORDS_NEW);
++  else
++    heading (s, show ? NULL : "STEP 1 OF 2", "key-round", show ? "Your recovery key" : "Save your recovery key", show ? KEY_WORDS_SHOW : KEY_WORDS);
 +  gtk_box_append (GTK_BOX (s->card), words_grid (s->words, phone));
 +  GtkWidget *tools = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, TVPX (6));
 +  gtk_widget_add_css_class (tools, "cs-tools");
@@ -1321,15 +1357,25 @@ index 0000000..f6d375f
 +  gtk_box_set_homogeneous (GTK_BOX (box), TRUE);
 +  gtk_box_append (GTK_BOX (box), glyph ("check", NULL));
 +  gtk_box_append (GTK_BOX (line), box);
-+  gtk_box_append (GTK_BOX (line), label ("I’ve saved my recovery key somewhere safe", NULL));
++  const char *tick = fresh ? "I’ve saved my new recovery key and thrown away the old one" : "I’ve saved my recovery key somewhere safe";
++  gtk_box_append (GTK_BOX (line), label (tick, NULL));
 +  gtk_button_set_child (GTK_BUTTON (check), line);
 +  gtk_widget_add_css_class (check, "cs-check");
 +  gtk_widget_set_halign (check, GTK_ALIGN_START);
-+  gtk_accessible_update_property (GTK_ACCESSIBLE (check), GTK_ACCESSIBLE_PROPERTY_LABEL, "I’ve saved my recovery key somewhere safe", -1);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (check), GTK_ACCESSIBLE_PROPERTY_LABEL, tick, -1);
 +  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (check), s->ticked);
 +  g_signal_connect (check, "toggled", G_CALLBACK (tick_toggled), s);
 +  gtk_box_append (GTK_BOX (s->card), check);
 +  row = actions (s);
++  if (fresh)
++    {
++      /* S1: Later keeps the notice; Done (after the tick) tells the service the new words are kept. */
++      act_left (row, sheet_button ("Later", "plain", "cs-cancel", G_CALLBACK (cancel_clicked), s));
++      s->cont = sheet_button ("Done", "key", NULL, G_CALLBACK (new_key_done_clicked), s);
++      gtk_widget_set_sensitive (s->cont, s->ticked);
++      gtk_box_append (GTK_BOX (row), s->cont);
++      return;
++    }
 +  act_left (row, sheet_button ("Cancel", "plain", "cs-cancel", G_CALLBACK (cancel_clicked), s));
 +  s->cont = sheet_button ("Continue", "key", NULL, G_CALLBACK (continue_clicked), s);
 +  gtk_widget_set_sensitive (s->cont, s->ticked);
@@ -1474,6 +1520,44 @@ index 0000000..f6d375f
 +  sync_call ("RequestJoin", NULL, "(s)", s->cancel, join_begun, s);
 +}
 +
++/* The heading's tile wears a state: cs-bad (red shield-x), cs-spin (the waiting loader). */
++static void
++mark_tile (Sheet *s, const char *cls)
++{
++  for (GtkWidget *w = gtk_widget_get_first_child (s->card); w; w = gtk_widget_get_next_sibling (w))
++    if (gtk_widget_has_css_class (w, "cs-ico")) { gtk_widget_add_css_class (w, cls); return; }
++}
++
++static void
++confirm_answered (GObject *source, GAsyncResult *result, gpointer data)
++{
++  join_read (source, result, data);
++}
++
++/* Same code / It doesn't match: ConfirmJoin(true) lets the other device's approval count; false ends the join (tampered). */
++static void
++confirm_join (Sheet *s, gboolean matched)
++{
++  if (s->capture)
++    {
++      g_free (s->join_state); s->join_state = g_strdup (matched ? "confirmed" : "tampered");
++      sheet_draw (s);
++      return;
++    }
++  sync_call ("ConfirmJoin", g_variant_new ("(b)", matched), "(s)", s->cancel, confirm_answered, s);
++}
++
++static void same_code_clicked (GtkButton *b, Sheet *s) { gtk_widget_set_sensitive (GTK_WIDGET (b), FALSE); confirm_join (s, TRUE); }
++static void no_match_clicked (GtkButton *b, Sheet *s) { gtk_widget_set_sensitive (GTK_WIDGET (b), FALSE); confirm_join (s, FALSE); }
++
++/* Change password…: the Luma Connect account page, where the password is changed. */
++static void
++change_password_clicked (GtkButton *b, Sheet *s)
++{
++  g_autoptr (GDesktopAppInfo) app = g_desktop_app_info_new ("org.projectluma.Connect.desktop");
++  if (app) g_app_info_launch (G_APP_INFO (app), NULL, NULL, NULL);
++}
++
 +static void
 +draw_join (Sheet *s)
 +{
@@ -1490,8 +1574,34 @@ index 0000000..f6d375f
 +      gtk_box_append (GTK_BOX (row), sheet_button ("Ask again", "key", NULL, G_CALLBACK (ask_again_clicked), s));
 +      return;
 +    }
++  if (g_strcmp0 (s->join_state, "tampered") == 0)
++    {
++      /* B3 (sheet.html?step=tampered): It doesn't match ended the join; nothing was shared. */
++      g_autofree char *words = g_strdup_printf ("Someone may be trying to join your devices. This %s wasn’t added and nothing was shared. "
++                                                "If you didn’t start this, change your Luma password.", s->name);
++      heading (s, NULL, "shield-x", "Stopped: the codes didn’t match", words);
++      mark_tile (s, "cs-bad");
++      GtkWidget *row = actions (s);
++      act_left (row, sheet_button ("Change password…", "plain", NULL, G_CALLBACK (change_password_clicked), s));
++      gtk_box_append (GTK_BOX (row), sheet_button ("Start again", "key", NULL, G_CALLBACK (ask_again_clicked), s));
++      return;
++    }
++  if (g_strcmp0 (s->join_state, "confirmed") == 0)
++    {
++      /* B3 (?step=wait): Same code was chosen; the approval on the other device finishes it. */
++      g_autofree char *words = g_strdup_printf ("This %s joins as soon as you approve it there. Keep this open.", s->name);
++      heading (s, NULL, "loader-circle", "Choose Approve on your other device", words);
++      mark_tile (s, "cs-spin");
++      s->code_box = code_wells (s->code, "cs-dim");
++      gtk_widget_set_halign (s->code_box, GTK_ALIGN_CENTER);
++      gtk_box_append (GTK_BOX (s->card), s->code_box);
++      GtkWidget *row = actions (s);
++      act_left (row, sheet_button ("Use recovery key instead", "plain", NULL, G_CALLBACK (recovery_clicked), s));
++      gtk_box_append (GTK_BOX (row), sheet_button ("Cancel", "fill", NULL, G_CALLBACK (cancel_clicked), s));
++      return;
++    }
 +  g_autofree char *title = g_strdup_printf ("Approve this %s", s->name);
-+  heading (s, NULL, "refresh-cw", title, "On one of your other devices, choose Approve when it shows this code.");
++  heading (s, NULL, "refresh-cw", title, "Open Luma Connect on one of your other devices. It shows a code there too.");
 +  s->code_box = code_wells (s->code, NULL);
 +  gtk_widget_set_halign (s->code_box, GTK_ALIGN_CENTER);
 +  gtk_box_append (GTK_BOX (s->card), s->code_box);
@@ -1508,6 +1618,23 @@ index 0000000..f6d375f
 +      gtk_box_append (GTK_BOX (devs), chip);
 +    }
 +  gtk_box_append (GTK_BOX (s->card), devs);
++  /* B3: the person compares the codes; an approval is only taken after Same code (ConfirmJoin). */
++  GtkWidget *q = wrap (label ("Does your other device show the same code?", "cs-q"));
++  gtk_label_set_xalign (GTK_LABEL (q), 0.5);
++  gtk_label_set_justify (GTK_LABEL (q), GTK_JUSTIFY_CENTER);
++  gtk_box_append (GTK_BOX (s->card), q);
++  GtkWidget *row = actions (s);
++  gtk_widget_add_css_class (row, "cs-eq");
++  gtk_box_set_homogeneous (GTK_BOX (row), TRUE);
++  GtkWidget *no = sheet_button ("It doesn’t match", "fill", NULL, G_CALLBACK (no_match_clicked), s);
++  GtkWidget *yes = sheet_button ("Same code", "key", NULL, G_CALLBACK (same_code_clicked), s);
++  for (GtkWidget *b = no; b; b = b == no ? yes : NULL)
++    {
++      gtk_widget_set_hexpand (b, TRUE);
++      gtk_widget_set_halign (b, GTK_ALIGN_FILL);
++      gtk_widget_set_sensitive (b, s->code != NULL || s->capture);
++      gtk_box_append (GTK_BOX (row), b);
++    }
 +  GtkWidget *link = gtk_button_new_with_label ("Use recovery key instead");
 +  gtk_widget_add_css_class (link, "cs-link");
 +  gtk_widget_set_halign (link, GTK_ALIGN_CENTER);
@@ -1641,7 +1768,7 @@ index 0000000..f6d375f
 +  if (luma_ui_tv_posture ()) gtk_widget_add_css_class (s->card, "tv");
 +  switch (s->step)
 +    {
-+    case SHEET_KEY: case SHEET_SHOW: draw_key (s, phone); break;
++    case SHEET_KEY: case SHEET_SHOW: case SHEET_NEWKEY: draw_key (s, phone); break;
 +    case SHEET_CHECK: draw_check (s, phone); break;
 +    case SHEET_JOIN: draw_join (s); break;
 +    case SHEET_ENTER: draw_enter (s); break;
@@ -1829,7 +1956,7 @@ index 0000000..f6d375f
 +fixture_sheet (JsonObject *sync, GtkWidget *root, Step step)
 +{
 +  Sheet *s = sheet_new (root, step, device_name (sync));
-+  JsonArray *words = arr (sync, "words"), *check = arr (sync, "check");
++  JsonArray *words = arr (sync, step == SHEET_NEWKEY && arr (sync, "words_new") ? "words_new" : "words"), *check = arr (sync, "check");
 +  s->words = g_new0 (char *, (words ? json_array_get_length (words) : 0) + 1);
 +  for (guint i = 0; words && i < json_array_get_length (words); i++) s->words[i] = g_strdup (json_array_get_string_element (words, i));
 +  for (guint i = 0; check && i < 3 && i < json_array_get_length (check); i++) s->check[i] = json_array_get_int_element (check, i);
@@ -1896,6 +2023,13 @@ index 0000000..f6d375f
 +typedef struct { const char *icon, *cls, *title; char *line; } Look;
 +
 +/* The state the hero (and the Luma account row) shows. */
++/* S1: the recovery key was replaced when the device that kept it was removed; shown until the new words are kept. */
++static gboolean
++new_key (JsonObject *st)
++{
++  return g_strcmp0 (str (obj (st, "attention"), "reason"), "new_recovery_key") == 0;
++}
++
 +static Look
 +look_for (JsonObject *sync, gint64 now)
 +{
@@ -1914,6 +2048,12 @@ index 0000000..f6d375f
 +                : who ? g_strdup_printf ("On %s. Sign in again to rejoin.", who)
 +                : when ? g_strdup_printf ("Removed %s%s. Sign in again to rejoin.", g_ascii_isdigit (*when) ? "on " : "", when)
 +                : g_strdup ("Sign in again to rejoin.");
++      return look;
++    }
++  if (new_key (st))
++    {
++      look.icon = "key-round"; look.cls = "cs-warn"; look.title = "New recovery key";
++      look.line = g_strdup ("A device was removed, so your old words stopped working");
 +      return look;
 +    }
 +  if (g_strcmp0 (state, "joining") == 0 && !member (st))
@@ -2004,6 +2144,8 @@ index 0000000..f6d375f
 +  g_object_set_data (G_OBJECT (v->root), "cs-after-sign-in", GINT_TO_POINTER (1));
 +}
 +
++static void show_new_key_clicked (GtkButton *button, View *v);
++
 +static GtkWidget *
 +hero (View *v, JsonObject *sync)
 +{
@@ -2035,7 +2177,17 @@ index 0000000..f6d375f
 +  gtk_grid_attach (GTK_GRID (grid), line, 1, 1, 1, 1);
 +  g_free (look.line);
 +  gboolean on = st && flag (st, "enabled", TRUE) && member (st) && g_strcmp0 (str (st, "state"), "off") != 0;
-+  if (removed (st))
++  if (new_key (st))
++    {
++      /* S1: Show new key… (polkit, RevealRecoveryKey) opens the new words; the switch waits until they're kept. */
++      GtkWidget *show = luma_text_button_new ("Show new key…", "key-round", "fill");
++      luma_text_button_set_small (GTK_BUTTON (show), TRUE);
++      gtk_widget_set_name (show, "cs-show-new-key");
++      gtk_widget_set_valign (show, GTK_ALIGN_CENTER);
++      cc_luma_view_bind_command (v, show, G_CALLBACK (show_new_key_clicked));
++      gtk_grid_attach (GTK_GRID (grid), show, 2, 0, 1, 2);
++    }
++  else if (removed (st))
 +    {
 +      /* review 1: a removed device signs in to Luma Connect again, then joins; no switch. */
 +      GtkWidget *again = luma_text_button_new ("Sign in again…", "log-in", "fill");
@@ -2056,7 +2208,7 @@ index 0000000..f6d375f
 +      gtk_grid_attach (GTK_GRID (grid), sw, 2, 0, 1, 2);
 +    }
 +  gint64 used = num (storage, "used", 0), quota = num (storage, "quota", 0);
-+  if (on && quota > 0)
++  if (on && quota > 0 && !new_key (st))
 +    {
 +      GtkWidget *quota_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
 +      gtk_widget_add_css_class (quota_box, "cs-quota");
@@ -2307,6 +2459,39 @@ index 0000000..f6d375f
 +}
 +
 +static void
++revealed_new (GObject *source, GAsyncResult *result, gpointer data)
++{
++  GtkWidget *root = data;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = finish (source, result, &error);
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  if (!reply)
++    {
++      if (v && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) cc_luma_view_report_error (v, error);
++      g_object_unref (root);
++      return;
++    }
++  Sheet *s = sheet_new (root, SHEET_NEWKEY, NULL);
++  g_variant_get (reply, "(^as)", &s->words);
++  sheet_present (s);
++  g_object_unref (root);
++}
++
++/* S1: Show new key… asks for the password (polkit, RevealRecoveryKey), then the new words with their tick and Done. */
++static void
++show_new_key_clicked (GtkButton *button, View *v)
++{
++  if (!live (v))
++    {
++      Sheet *s = fixture_sheet (sync_of (v), v->root, SHEET_NEWKEY);
++      s->capture = FALSE;
++      sheet_present (s);
++      return;
++    }
++  sync_call ("RevealRecoveryKey", NULL, "(as)", NULL, revealed_new, g_object_ref (v->root));
++}
++
++static void
 +lock_line (View *v)
 +{
 +  GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 7);
@@ -2348,7 +2533,8 @@ index 0000000..f6d375f
 +  cc_luma_view_bind_navigation (v, row, "sync-apps");
 +}
 +
-+/* Fixture capture of review 1's hero states (LUMA_SETTINGS_SYNC_STATE=off|waiting|removed): the fixture's own CFSYNC, changed once. */
++/* Fixture capture of the hero states (LUMA_SETTINGS_SYNC_STATE=on|off|waiting|removed|newkey, LUMA_SETTINGS_SYNC_HELD=N):
++ * the fixture's own CFSYNC, changed once. */
 +static void
 +fixture_state (View *v, JsonObject *sync)
 +{
@@ -2356,7 +2542,18 @@ index 0000000..f6d375f
 +  JsonObject *st = cc_luma_sync_state (sync);
 +  if (live (v) || !want || !st || json_object_has_member (sync, "cs-variant")) return;
 +  json_object_set_boolean_member (sync, "cs-variant", TRUE);
++  const char *held = g_getenv ("LUMA_SETTINGS_SYNC_HELD");
++  if (held) json_object_set_int_member (st, "join_requests_held", g_ascii_strtoll (held, NULL, 10));
 +  if (g_str_equal (want, "on")) return;
++  if (g_str_equal (want, "newkey"))
++    {
++      JsonObject *attention = json_object_new ();
++      json_object_set_string_member (attention, "reason", "new_recovery_key");
++      json_object_set_int_member (attention, "at", now_for (sync) - 3600);
++      json_object_set_string_member (st, "state", "attention");
++      json_object_set_object_member (st, "attention", attention);
++      return;
++    }
 +  json_object_set_int_member (st, "devices", 2);
 +  JsonObject *me = this_device (sync);
 +  if (me) json_object_set_string_member (me, "state", "pending");
@@ -2442,6 +2639,16 @@ index 0000000..f6d375f
 +          g_autofree char *row_name = g_strconcat ("cs-device-", str (d, "device") ? str (d, "device") : "", NULL);
 +          gtk_widget_set_name (row, row_name);
 +        }
++      /* B2: join requests past the cap wait their turn, without a code or a card; one quiet line says so. */
++      gint64 held = num (st, "join_requests_held", 0);
++      if (held > 0)
++        {
++          g_autofree char *words = g_strdup_printf ("%" G_GINT64_FORMAT " more request%s to join %s waiting. Each gets its code after you answer the one before.",
++                                                    held, held == 1 ? "" : "s", held == 1 ? "is" : "are");
++          GtkWidget *note = wrap (label (words, "cs-note"));
++          gtk_widget_add_css_class (note, "cs-held");
++          gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), note);
++        }
 +    }
 +  if (member (st))
 +    {
@@ -2454,9 +2661,17 @@ index 0000000..f6d375f
 +          g_autofree char *day = g_date_time_format (t, "%-d %b");
 +          line = g_strdup_printf ("Saved %s · the only way back if you lose every device", day);
 +        }
-+      GtkWidget *show = cf_button ("Show…", "fill", TRUE);
-+      gtk_widget_set_name (show, "cs-show-key");
-+      cc_luma_view_bind_command (v, show, G_CALLBACK (show_key_clicked));
++      if (new_key (st))
++        {
++          gint64 at = num (obj (st, "attention"), "at", 0);
++          g_autofree char *day = at > 0 ? cc_luma_sync_day (at, now) : NULL;
++          g_free (line);
++          line = day ? g_strdup_printf ("Replaced %s%s · not saved yet", g_ascii_isdigit (*day) ? "on " : "", day)
++                     : g_strdup ("Replaced · not saved yet");
++        }
++      GtkWidget *show = cf_button (new_key (st) ? "Show new key…" : "Show…", "fill", TRUE);
++      gtk_widget_set_name (show, new_key (st) ? "cs-show-new-key-row" : "cs-show-key");
++      cc_luma_view_bind_command (v, show, new_key (st) ? G_CALLBACK (show_new_key_clicked) : G_CALLBACK (show_key_clicked));
 +      cf_row (card, cf_lead_icon ("key-round"), "Recovery key", line ? line : "The only way back if you lose every device", show, FALSE);
 +    }
 +  if (!live (v) && g_getenv ("LUMA_SETTINGS_SCROLL"))
@@ -2496,6 +2711,11 @@ index 0000000..f6d375f
 +              remove_clicked (GTK_BUTTON (g_object_ref_sink (b)), v);
 +              g_object_unref (b);
 +            }
++        }
++      else if (g_str_equal (what, "newkey"))
++        {
++          /* The island's Show new key…: the password, then the new words. */
++          if (new_key (st)) show_new_key_clicked (NULL, v);
 +        }
 +      else if (!member (st) || !live (v)) turn_on (v);
 +    }
@@ -2676,20 +2896,24 @@ index 0000000..f6d375f
 +}
 +
 +/* Conform capture (fixture only): the sheet alone as the window,
-+ * LUMA_SETTINGS_SYNC_SHEET=show|ticked|confirm|join|enter|key. */
++ * LUMA_SETTINGS_SYNC_SHEET=show|ticked|confirm|join|wait|tampered|enter|key|denied|newkey|newkey-ticked. */
 +GtkWidget *
 +cc_luma_view_sync_capture (GtkApplication *app, CcLumaFixture *model, const char *step)
 +{
 +  JsonObject *sync = cc_luma_sync_data (cc_luma_fixture_get_data (model));
 +  if (!sync) return NULL;
-+  Step which = g_str_equal (step, "confirm") ? SHEET_CHECK : g_str_equal (step, "join") || g_str_equal (step, "denied") ? SHEET_JOIN
-+             : g_str_equal (step, "enter") ? SHEET_ENTER : g_str_equal (step, "key") ? SHEET_SHOW : SHEET_KEY;
++  gboolean joining = g_str_equal (step, "join") || g_str_equal (step, "denied") || g_str_equal (step, "wait") || g_str_equal (step, "tampered");
++  Step which = g_str_equal (step, "confirm") ? SHEET_CHECK : joining ? SHEET_JOIN
++             : g_str_equal (step, "enter") ? SHEET_ENTER : g_str_equal (step, "key") ? SHEET_SHOW
++             : g_str_has_prefix (step, "newkey") ? SHEET_NEWKEY : SHEET_KEY;
 +  GtkWidget *window = gtk_application_window_new (app);
 +  gtk_widget_add_css_class (window, "cs-capture");
 +  gtk_window_set_decorated (GTK_WINDOW (window), FALSE);
 +  Sheet *s = fixture_sheet (sync, NULL, which);
-+  s->ticked = g_str_equal (step, "ticked");
-+  if (g_str_equal (step, "denied")) { g_free (s->join_state); s->join_state = g_strdup ("denied"); }
++  s->ticked = g_str_equal (step, "ticked") || g_str_equal (step, "newkey-ticked");
++  const char *join_state = g_str_equal (step, "denied") ? "denied" : g_str_equal (step, "wait") ? "confirmed"
++                         : g_str_equal (step, "tampered") ? "tampered" : NULL;
++  if (join_state) { g_free (s->join_state); s->join_state = g_strdup (join_state); }
 +  JsonArray *typed = arr (sync, "typed");
 +  for (guint i = 0; typed && i < 3 && i < json_array_get_length (typed); i++) s->typed[i] = g_strdup (json_array_get_string_element (typed, i));
 +  if (which == SHEET_ENTER && str (sync, "entered")) s->entered = g_strdup (str (sync, "entered"));
@@ -2785,10 +3009,10 @@ index 92be09a..3577999 100644
 +{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","\u00a31,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 \u20ac","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1\u202f234\u202f567,89","1\u202f234,56 \u20ac","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","\u20b91,234.56","Metric","A4"],"JP":["\u65e5\u672c","2026\u5e749\u670824\u65e5\u6728\u66dc\u65e5","15:42","1,234,567.89","\uffe51,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Espa\u00f1ol"],["fr-FR","Fran\u00e7ais"],["hi-IN","\u0939\u093f\u0928\u094d\u0926\u0940"],["ja-JP","\u65e5\u672c\u8a9e"],["pt-BR","Portugu\u00eas (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = \u232b","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 \u00df \u00b4 \u232b","Tab q w e r t z u i o p \u00fc + #","Caps a s d f g h j k l \u00f6 \u00e4 Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Fran\u00e7ais":["\u00b2 & \u00e9 \" ' ( - \u00e8 _ \u00e7 \u00e0 ) = \u232b","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m \u00f9 Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"},{"id":"wifi","title":"Wi\u2011Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"}]}
 \ No newline at end of file
 diff --git a/shell/luma-settings-system.css b/shell/luma-settings-system.css
-index 6480a22..4738d07 100644
+index 6480a22..c34b60e 100644
 --- a/shell/luma-settings-system.css
 +++ b/shell/luma-settings-system.css
-@@ -33,3 +33,137 @@
+@@ -33,3 +33,146 @@
  
  /* Phone: the field keeps v70's intrinsic 170 px (padding included). */
  entry.cf-tx.cf-phone { min-width: 150px; }
@@ -2926,6 +3150,15 @@ index 6480a22..4738d07 100644
 +/* Sign in again… (cs.css .cs-hero > .bt: a small fill button, 14 px glyph, 6 px gap) */
 +button#cs-sign-in { padding: 0 9px; font-size: 12px; }
 +button#cs-sign-in image { -gtk-icon-size: 14px; }
++/* B3/S1/B2 (re-review, design-center f10cf9b): compare the codes, wait, tampered; the new recovery key; held requests. */
++.cs-sheet label.cs-q { margin-top: 18px; font-size: 13px; font-weight: 650; }
++.cs-sheet .cs-ico.cs-bad image { color: @cs_bad; }
++.cs-sheet .cs-code.cs-dim label.cs-well { opacity: 0.55; }
++@keyframes cs-spin { to { -gtk-icon-transform: rotate(1turn); } }
++.cs-sheet .cs-ico.cs-spin image { animation: cs-spin 1s linear infinite; }
++label.cs-note.cs-held { margin: 10px 6px 0; }
++.cs-sheet.tv label.cs-q { margin-top: 27px; font-size: 19.5px; }
++.cs-capture .cs-sheet .cs-ico.cs-spin image { animation: none; }
 diff --git a/shell/meson.build b/shell/meson.build
 index 4fe77e3..0897747 100644
 --- a/shell/meson.build
@@ -2964,10 +3197,10 @@ index 4fe77e3..0897747 100644
  test('luma-settings-live-bluetooth', live_bluetooth_test, timeout: 45,
 diff --git a/shell/test-luma-connect-sync.c b/shell/test-luma-connect-sync.c
 new file mode 100644
-index 0000000..5388cf2
+index 0000000..7786028
 --- /dev/null
 +++ b/shell/test-luma-connect-sync.c
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,388 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (0111).
 + * - words: sizes, relative times, an app's line, the paste field's count;
@@ -3039,6 +3272,7 @@ index 0000000..5388cf2
 +  "<method name='CancelSetup'/>"
 +  "<method name='RequestJoin'><arg type='s' direction='out'/></method>"
 +  "<method name='GetJoin'><arg type='s' direction='out'/></method>"
++  "<method name='ConfirmJoin'><arg type='b' direction='in'/><arg type='s' direction='out'/></method>"
 +  "<method name='CancelJoin'/>"
 +  "<signal name='StateChanged'/>"
 +  "</interface></node>";
@@ -3051,6 +3285,7 @@ index 0000000..5388cf2
 +  GDBusConnection *bus;
 +  GPtrArray *calls;
 +  gboolean enabled, set_up, wallpaper, member_off;
++  guint joins;
 +} Service;
 +
 +static void
@@ -3081,10 +3316,22 @@ index 0000000..5388cf2
 +                                             g_variant_new_fixed_array (G_VARIANT_TYPE_INT32, check, 3, sizeof (gint32))));
 +      return;
 +    }
++  /* The first join is turned down; the next one gets its code (B3: compared, then ConfirmJoin). */
++  if (g_str_equal (method, "RequestJoin")) s->joins++;
 +  if (g_str_equal (method, "RequestJoin") || g_str_equal (method, "GetJoin"))
 +    {
-+      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)",
-+        "{\"state\":\"denied\",\"code\":\"\",\"join\":\"j1\",\"approvers\":[]}"));
++      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", s->joins < 2
++        ? "{\"state\":\"denied\",\"code\":\"\",\"join\":\"j1\",\"approvers\":[]}"
++        : "{\"state\":\"code\",\"code\":\"418207\",\"join\":\"j2\",\"approvers\":[]}"));
++      return;
++    }
++  if (g_str_equal (method, "ConfirmJoin"))
++    {
++      gboolean matched;
++      g_variant_get (parameters, "(b)", &matched);
++      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", matched
++        ? "{\"state\":\"confirmed\",\"code\":\"418207\",\"join\":\"j2\",\"approvers\":[]}"
++        : "{\"state\":\"tampered\",\"code\":\"\",\"join\":\"j2\",\"approvers\":[]}"));
 +      return;
 +    }
 +  if (g_str_equal (method, "FinishSetup")) s->set_up = TRUE;
@@ -3318,6 +3565,15 @@ index 0000000..5388cf2
 +  g_ptr_array_set_size (s.calls, 0);
 +  click (button (card, "Ask again"));
 +  wait_call (&s, "RequestJoin");
++  /* The code came: Same code tells the service the codes match (ConfirmJoin), and the sheet waits for the approval. */
++  spin (300);
++  g_assert_nonnull (button (card, "It doesn’t match"));
++  g_ptr_array_set_size (s.calls, 0);
++  click (button (card, "Same code"));
++  wait_call (&s, "ConfirmJoin (true,)");
++  spin (300);
++  g_assert_nonnull (button (card, "Cancel"));
++  g_assert_null (button (card, "Same code"));
 +
 +  gtk_window_destroy (GTK_WINDOW (window));
 +  spin (100);
