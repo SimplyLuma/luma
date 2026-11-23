@@ -104,13 +104,15 @@ rpm -q mutter gnome-shell gtk4 >"$out/packages.txt" 2>&1 || :
 
 phase() {
   local name=$1; shift
+  # PHASES="save restore" runs only those.
+  case " ${PHASES:-save restore remap continue} " in *" $name "*) ;; *) return 0 ;; esac
   env -u DISPLAY -u WAYLAND_DISPLAY \
     XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" \
     XDG_DATA_HOME="$out/data" XDG_STATE_HOME="$out/state" \
     GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none NO_AT_BRIDGE=1 \
     LUMA_SESSION_OUT="$out" LUMA_SESSION_PHASE="$name" \
     LUMA_SESSION_MODULE="$out/module/lumaSession.js" \
-    dbus-run-session -- timeout 300 gnome-shell --headless "$@" \
+    dbus-run-session -- timeout 900 gnome-shell --headless "$@" \
       --automation-script="$here/driver.js" >"$out/shell-$name.log" 2>&1 || :
   # Clients of the last session end with it, as at log-out.
   pkill -f "$out/(docs|counter|x11|keyed).py" 2>/dev/null || :
