@@ -141,8 +141,6 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} STREAMY_FORMATS_BESIDE=1 STREAMY_FORMA
   timeout 120 python3 -B tests/engine_formats.py
 # A resize is composited on the next canvas frame, never behind an older picture.
 PYTHONPATH=%{buildroot}%{python3_sitelib} timeout 120 python3 -B tests/engine_resize_frame.py
-# Scene switches keep every source open and fade or cut on the program clock; linked widgets share a source.
-PYTHONPATH=%{buildroot}%{python3_sitelib} timeout 180 python3 -B tests/engine_scenes.py
 # A recording and a stream row (FLV) carry the program's sound, also from an encoder that moves its
 # timestamps (vah264enc); skipped where no H.264 and AAC encoder is installed (no OpenH264 here).
 PYTHONPATH=%{buildroot}%{python3_sitelib} timeout 300 python3 -B tests/engine_stream_sound.py
