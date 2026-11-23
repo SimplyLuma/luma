@@ -137,11 +137,19 @@ def publish(engine, local, target) -> None:
     entries = read(target.app)
     state = local.get(f"portal:{target.zone}", {})
     _version, record = engine.get(ZONE, target.keychain_name)
-    merged = {fingerprint([e]): e for e in ((record or {}).get("items") or []) + entries}
+    synced = ((record or {}).get("items") or []) if (record or {}).get("owner") == target.owner else []
+    merged = {fingerprint([e]): e for e in synced + entries}
     items = sorted(merged.values(), key=lambda e: sorted(dict(e["attributes"]).items()))[:MAX_ITEMS]
     if items and (record or {}).get("items") != items:
         engine.save(ZONE, target.keychain_name, {"items": items, "owner": target.owner})
         log.info("%s: %d sign-ins published", target.app, len(items))
+    # "applied" means in this device's keyring: synced items it doesn't have yet are stored now (the app is closed),
+    # e.g. when the app made a fresh keyring file before the synced ones arrived.
+    here = {fingerprint([e]) for e in entries}
+    missing = [e for e in items if fingerprint([e]) not in here]
+    if missing:
+        write(target.app, missing)
+        log.info("%s: %d sign-ins stored", target.app, len(missing))
     local.put(f"portal:{target.zone}", {**state, "stamp": _stamp(target.app), "applied": fingerprint(items)})
 
 

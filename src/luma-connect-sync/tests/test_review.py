@@ -396,6 +396,31 @@ class H5StoreRecords(unittest.TestCase):
         self.assertNotIn("evil", json.dumps(seen["record"]))
 
 
+class SignInsArrive(Members):
+    """Proof finding: an app that made a fresh, empty keyring before the synced sign-ins arrived still gets them."""
+
+    def test_publish_stores_what_this_keyring_lacks(self) -> None:
+        from luma_connect_sync import portal_secrets as ps
+        ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
+        keyrings = {self.a.hub.device: [{"label": "x", "attributes": {"account": "p"}, "content_type": "text/plain", "secret": "c2VjcmV0"}],
+                    self.b.hub.device: []}
+        stamps = {self.a.hub.device: [1, 1], self.b.hub.device: [0, 1]}
+        current = {"device": self.a.hub.device}
+        saved = (ps.read, ps.write, ps.uses_portal, ps._stamp)
+        ps.read = lambda app: list(keyrings[current["device"]])
+        ps.write = lambda app, items: keyrings[current["device"]].extend(items)
+        ps.uses_portal = lambda app: True
+        ps._stamp = lambda app: stamps[current["device"]]
+        try:
+            ps.publish(self.a.engine, self.a.local, ta)
+            current["device"] = self.b.hub.device
+            ps.publish(self.b.engine, self.b.local, tb)     # b's app made an empty keyring first
+            ps.restore(self.b.engine, self.b.local, tb)
+        finally:
+            ps.read, ps.write, ps.uses_portal, ps._stamp = saved
+        self.assertEqual(keyrings[self.b.hub.device], keyrings[self.a.hub.device])
+
+
 class M1Pieces(Members):
     """M1: fixed 1 MiB blocks, Padmé padding of the whole file, shuffled uploads, piece ids keyed per key generation."""
 
