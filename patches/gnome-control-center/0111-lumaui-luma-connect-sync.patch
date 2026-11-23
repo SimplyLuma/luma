@@ -513,10 +513,10 @@ index e8fb902..3e58e5d 100644
  void cc_luma_view_hardware_render (View *v);
 diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
 new file mode 100644
-index 0000000..30940d6
+index 0000000..168a3cd
 --- /dev/null
 +++ b/shell/cc-luma-view-sync.c
-@@ -0,0 +1,2405 @@
+@@ -0,0 +1,2409 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (ADR-054; design-center 38858a5, mockups/connect-sync:
 + * settings.html, sheet.html, cs.css, cs.js). The hero with the main switch
@@ -1358,7 +1358,11 @@ index 0000000..30940d6
 +  gtk_box_append (GTK_BOX (box), glyph ("check", NULL));
 +  gtk_box_append (GTK_BOX (line), box);
 +  const char *tick = fresh ? "I’ve saved my new recovery key and thrown away the old one" : "I’ve saved my recovery key somewhere safe";
-+  gtk_box_append (GTK_BOX (line), label (tick, NULL));
++  /* the new key's longer words wrap inside a phone's sheet (sheet.html ?posture=phone: two lines) */
++  GtkWidget *tick_label = label (tick, NULL);
++  gtk_label_set_wrap (GTK_LABEL (tick_label), TRUE);
++  gtk_label_set_wrap_mode (GTK_LABEL (tick_label), PANGO_WRAP_WORD_CHAR);
++  gtk_box_append (GTK_BOX (line), tick_label);
 +  gtk_button_set_child (GTK_BUTTON (check), line);
 +  gtk_widget_add_css_class (check, "cs-check");
 +  gtk_widget_set_halign (check, GTK_ALIGN_START);
@@ -1790,8 +1794,8 @@ index 0000000..30940d6
 +          {
 +            gtk_widget_set_halign (b, GTK_ALIGN_FILL);
 +            gtk_widget_set_hexpand (b, TRUE);
-+            /* the reference's stacked buttons keep their words at the start */
-+            for (GtkWidget *l = gtk_widget_get_first_child (b); l; l = gtk_widget_get_next_sibling (l))
++            /* the reference's stacked buttons keep their words at the start; a pair of equal answers centres them */
++            for (GtkWidget *l = gtk_widget_get_first_child (b); l && !gtk_widget_has_css_class (w, "cs-eq"); l = gtk_widget_get_next_sibling (l))
 +              if (GTK_IS_LABEL (l)) { gtk_widget_set_halign (l, GTK_ALIGN_START); gtk_label_set_xalign (GTK_LABEL (l), 0); }
 +          }
 +      }
