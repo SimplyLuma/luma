@@ -17,9 +17,10 @@ while the station was busy on its channel) also forces a roam.
 Use a policy that keeps a usable link:
 
  - The traffic counters of the association are sampled every 10 seconds
-   (a station query to the driver, no radio use). A link that moved at
-   least 20 packets or 16 KiB per second over the last 5-20 seconds is
-   busy.
+   (a station query to the driver, no radio use). A link on which the
+   station sent at least 10 packets per second, or that moved 16 KiB per
+   second, over the last 5-20 seconds is busy. Received packets are not
+   counted: on many drivers they include the AP's beacons.
  - While the current link is usable (SNR over 20 MHz of at least
    USABLE_SNR from the signal poll), do not roam while it is busy or in
    the first 120 seconds after an association, and otherwise only to a
@@ -39,9 +40,9 @@ keeps a link whose signal hovers near a threshold from switching back
 and forth.
 ---
  wpa_supplicant/events.c           |  97 ++++++++++++++++++++++++--
- wpa_supplicant/wpa_supplicant.c   | 110 ++++++++++++++++++++++++++++++
+ wpa_supplicant/wpa_supplicant.c   | 111 ++++++++++++++++++++++++++++++
  wpa_supplicant/wpa_supplicant_i.h |  12 ++++
- 3 files changed, 214 insertions(+), 5 deletions(-)
+ 3 files changed, 215 insertions(+), 5 deletions(-)
 
 diff --git a/wpa_supplicant/events.c b/wpa_supplicant/events.c
 index 0b81299..34a4508 100644
@@ -189,7 +190,7 @@ index 0b81299..34a4508 100644
  #ifndef CONFIG_NO_ROAMING
  	return wpa_supplicant_need_to_roam_within_ess(wpa_s, current_bss,
 diff --git a/wpa_supplicant/wpa_supplicant.c b/wpa_supplicant/wpa_supplicant.c
-index 8759073..6a5e415 100644
+index 8759073..cd48d22 100644
 --- a/wpa_supplicant/wpa_supplicant.c
 +++ b/wpa_supplicant/wpa_supplicant.c
 @@ -525,12 +525,15 @@ void wpas_clear_driver_signal_override(struct wpa_supplicant *wpa_s)
@@ -208,7 +209,7 @@ index 8759073..6a5e415 100644
  	scard_deinit(wpa_s->scard);
  	wpa_s->scard = NULL;
  	wpa_sm_set_scard_ctx(wpa_s->wpa, NULL);
-@@ -843,6 +846,111 @@ const char * wpa_supplicant_state_txt(enum wpa_states state)
+@@ -843,6 +846,112 @@ const char * wpa_supplicant_state_txt(enum wpa_states state)
  }
  
  
@@ -221,7 +222,8 @@ index 8759073..6a5e415 100644
 + */
 +#define WPA_LINK_SAMPLE_SECS 10
 +#define WPA_LINK_MIN_WINDOW_SECS 5
-+#define WPA_LINK_BUSY_PACKETS_PER_SEC 20
++/* Transmitted packets: received ones include the AP's beacons on many drivers. */
++#define WPA_LINK_BUSY_TX_PACKETS_PER_SEC 10
 +#define WPA_LINK_BUSY_BYTES_PER_SEC 16384
 +
 +static bool wpas_link_sample(struct wpa_supplicant *wpa_s,
@@ -235,7 +237,7 @@ index 8759073..6a5e415 100644
 +		return false;
 +	os_get_reltime(&s->time);
 +	s->bytes = data.rx_bytes + data.tx_bytes;
-+	s->packets = (u64) data.rx_packets + data.tx_packets;
++	s->tx_packets = data.tx_packets;
 +	s->valid = true;
 +	return true;
 +}
@@ -277,9 +279,9 @@ index 8759073..6a5e415 100644
 +/**
 + * wpas_link_busy - Whether the current association is carrying traffic
 + * @wpa_s: Pointer to wpa_supplicant data
-+ * Returns: true if the link moved at least WPA_LINK_BUSY_PACKETS_PER_SEC
-+ * packets or WPA_LINK_BUSY_BYTES_PER_SEC bytes per second over the last 5 to
-+ * 20 seconds; false when idle or unknown
++ * Returns: true if the station sent at least WPA_LINK_BUSY_TX_PACKETS_PER_SEC
++ * packets or the link moved WPA_LINK_BUSY_BYTES_PER_SEC bytes per second over
++ * the last 5 to 20 seconds; false when idle or unknown
 + */
 +bool wpas_link_busy(struct wpa_supplicant *wpa_s)
 +{
@@ -302,15 +304,15 @@ index 8759073..6a5e415 100644
 +			break;
 +		}
 +	}
-+	if (!ref || now.bytes < ref->bytes || now.packets < ref->packets)
++	if (!ref || now.bytes < ref->bytes || now.tx_packets < ref->tx_packets)
 +		return false;
 +	ms = (u64) age.sec * 1000 + age.usec / 1000;
-+	packets = (now.packets - ref->packets) * 1000 / ms;
++	packets = (now.tx_packets - ref->tx_packets) * 1000 / ms;
 +	bytes = (now.bytes - ref->bytes) * 1000 / ms;
-+	busy = packets >= WPA_LINK_BUSY_PACKETS_PER_SEC ||
++	busy = packets >= WPA_LINK_BUSY_TX_PACKETS_PER_SEC ||
 +		bytes >= WPA_LINK_BUSY_BYTES_PER_SEC;
 +	wpa_dbg(wpa_s, MSG_DEBUG,
-+		"Link activity: %llu packets/s %llu bytes/s over %u ms: %s",
++		"Link activity: %llu tx packets/s %llu bytes/s over %u ms: %s",
 +		(unsigned long long) packets, (unsigned long long) bytes,
 +		(unsigned int) ms, busy ? "busy" : "idle");
 +	return busy;
@@ -320,7 +322,7 @@ index 8759073..6a5e415 100644
  #ifdef CONFIG_BGSCAN
  
  static void wpa_supplicant_stop_bgscan(struct wpa_supplicant *wpa_s)
-@@ -1119,6 +1227,7 @@ void wpa_supplicant_set_state(struct wpa_supplicant *wpa_s,
+@@ -1119,6 +1228,7 @@ void wpa_supplicant_set_state(struct wpa_supplicant *wpa_s,
  #endif /* CONFIG_CTRL_IFACE || !CONFIG_NO_STDOUT_DEBUG */
  		wpas_clear_temp_disabled(wpa_s, ssid, 1);
  		wpas_bss_failure_clear(wpa_s, wpa_s->bssid);
@@ -328,7 +330,7 @@ index 8759073..6a5e415 100644
  		wpa_s->consecutive_conn_failures = 0;
  		wpa_s->new_connection = 0;
  		wpa_drv_set_operstate(wpa_s, 1);
-@@ -1142,6 +1251,7 @@ void wpa_supplicant_set_state(struct wpa_supplicant *wpa_s,
+@@ -1142,6 +1252,7 @@ void wpa_supplicant_set_state(struct wpa_supplicant *wpa_s,
  	} else if (state == WPA_DISCONNECTED || state == WPA_ASSOCIATING ||
  		   state == WPA_ASSOCIATED) {
  		wpa_s->new_connection = 1;
@@ -337,7 +339,7 @@ index 8759073..6a5e415 100644
  #ifndef IEEE8021X_EAPOL
  		wpa_drv_set_supp_port(wpa_s, 0);
 diff --git a/wpa_supplicant/wpa_supplicant_i.h b/wpa_supplicant/wpa_supplicant_i.h
-index c7463a0..ae35847 100644
+index c7463a0..4752b41 100644
 --- a/wpa_supplicant/wpa_supplicant_i.h
 +++ b/wpa_supplicant/wpa_supplicant_i.h
 @@ -687,6 +687,14 @@ struct ml_sta_link_info {
@@ -349,7 +351,7 @@ index c7463a0..ae35847 100644
 +	bool valid;
 +	struct os_reltime time;
 +	u64 bytes;
-+	u64 packets;
++	u64 tx_packets;
 +};
 +
  struct wpa_bss_failure {

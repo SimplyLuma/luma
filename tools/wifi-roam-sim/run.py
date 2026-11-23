@@ -84,6 +84,8 @@ def teardown():
         sh(f'pkill -f {name} >/dev/null 2>&1', check=False)
     time.sleep(1)
     sh('ip netns del ap >/dev/null 2>&1', check=False)
+    # Stop the Wi-Fi daemons before unloading the radios (setup restarts them).
+    sh('systemctl stop NetworkManager wpa_supplicant iwd >/dev/null 2>&1', check=False)
     sh('rmmod mac80211_hwsim >/dev/null 2>&1', check=False)
     time.sleep(1)
 
@@ -156,6 +158,14 @@ def setup(scenario, out, ctl):
     sh('ip -n ap link set lo up; ip -n ap link add br0 type bridge; '
        'ip -n ap addr add 10.77.0.1/24 dev br0; ip -n ap link set br0 up')
     sh('iw reg set CA')
+    # Fresh daemons for every scenario: they must not carry interfaces or state from
+    # the previous scenario's radios.
+    sh(f"systemctl restart {os.environ.get('WIFI_DAEMON', 'wpa_supplicant')} NetworkManager")
+    for _ in range(60):
+        r = sh('nmcli -t -f DEVICE,STATE dev', check=False, capture_output=True).stdout
+        if 'wlan4:disconnected' in r or 'wlan4:unavailable' in r:
+            break
+        time.sleep(1)
     ctl.step(0)
     env = dict(os.environ, WMEDIUMD_SNR_FILE='/run/snr')
     wm = subprocess.Popen(['/usr/local/bin/wmediumd', '-c', f'{H}/wmediumd.cfg', '-l', '3'],
@@ -182,7 +192,7 @@ def setup(scenario, out, ctl):
 def profile_args(kind):
     base = ('nmcli con add type wifi ifname wlan4 con-name test ssid LumaTest '
             'wifi.cloned-mac-address permanent ipv4.method auto ipv4.never-default yes '
-            'ipv6.method disabled connection.autoconnect no ')
+            'ipv6.method disabled connection.autoconnect yes ')
     if kind == 'psk':
         return base + 'wifi-sec.key-mgmt wpa-psk wifi-sec.psk lumatest123'
     if kind == 'wpa2only':
@@ -229,13 +239,16 @@ def main():
         if ap == 'x37bad' or (ap == 'x37' and sc['profile'] == 'wpa2only'):
             continue
         bssid = f'02:00:00:00:0{RADIO[ap]}:00'
-        sh(f'nmcli con modify test 802-11-wireless.bssid {bssid}')
+        sh(f'nmcli con modify test 802-11-wireless.bssid {bssid}', check=False)
         r = sh('nmcli -w 60 con up test', check=False, capture_output=True)
         with open(f'{out}/connect.log', 'a') as f:
             f.write(f'warmup {bssid} rc={r.returncode}\n')
         sh('nmcli -w 20 con down test >/dev/null 2>&1', check=False)
         time.sleep(5)
-    sh('nmcli con modify test 802-11-wireless.bssid ""')
+    for _ in range(5):
+        if sh('nmcli con modify test 802-11-wireless.bssid ""', check=False).returncode == 0:
+            break
+        time.sleep(2)
     time.sleep(3)
     connects = []
     for i in range(sc.get('reconnects', 1)):
@@ -263,7 +276,7 @@ def main():
         lv = ctl.step(t)
         levels.write(f'{time.time():.1f} {json.dumps(lv)}\n')
         if sc.get('traffic_stop') == t:
-            for p in traffic[1:]:
+            for p in traffic:
                 stop(p)
     with open(f'{out}/end', 'w') as f:
         f.write(f'{time.time()}\n')

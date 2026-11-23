@@ -84,14 +84,15 @@ def analyze(d):
             m = re.match(r'\[([\d.]+)\] \d+ bytes from', line)
             if m:
                 ts.append(float(m.group(1)))
-        ts = [t for t in ts if t0 <= t <= t1]
+        tend = t0 + (meta.get('traffic_stop') or dur)
+        ts = [t for t in ts if t0 <= t <= tend]
         stall = 0.0
         prev = t0
-        for t in ts + [t1]:
+        for t in ts + [tend]:
             if t - prev > 0.5:
                 stall += t - prev - 0.1
             prev = t
-        res['ping_replies_pct'] = round(100 * len(ts) / max(1, dur * 10), 1)
+        res['ping_replies_pct'] = round(100 * len(ts) / max(1, (tend - t0) * 10), 1)
         res['stall_secs'] = round(stall, 1)
         stop = meta.get('traffic_stop') or dur
         total = 0
