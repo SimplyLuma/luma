@@ -219,10 +219,21 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--work", required=True)
     parser.add_argument("--hub-tree", required=True)
-    parser.add_argument("--shell-root", required=True)
-    parser.add_argument("--mutter-root", required=True)
+    parser.add_argument("--shell-root", help="a DESTDIR install of the Shell under test")
+    parser.add_argument("--mutter-root", help="a DESTDIR install of the Mutter under test")
+    parser.add_argument("--rpms", nargs="*", default=[],
+                        help="or the built RPMs (gnome-shell, mutter, ...), unpacked into one root")
     parser.add_argument("steps", nargs="*", default=["hub", "a", "b", "continue"])
     args = parser.parse_args()
+    if args.rpms:
+        root = Path(args.work) / "rpm-root"
+        subprocess.run(["rm", "-rf", str(root)], check=True)
+        root.mkdir(parents=True)
+        for rpm in args.rpms:
+            subprocess.run(f"rpm2cpio {shlex.quote(rpm)} | cpio -idm --quiet -D {shlex.quote(str(root))}", shell=True, check=True)
+        empty = Path(args.work) / "empty-root" / "usr"
+        empty.mkdir(parents=True, exist_ok=True)
+        args.shell_root, args.mutter_root = str(root), str(empty.parent)
     run = ContinueProof(Path(args.work), Path(args.hub_tree), Path(args.shell_root), Path(args.mutter_root))
     for step in args.steps:
         run.step = step
