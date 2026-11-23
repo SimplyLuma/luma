@@ -1309,6 +1309,11 @@ class Engine(GObject.Object):
                     log(f"widget {branch.widget_id}: its layer does not link to its source on {fmt}")
                     return
                 layer.linked = True
+                queue = items[1].get_static_pad("sink")
+                if not self._negotiated(queue):
+                    # Drawn once as soon as its stream's events are in (the first picture through the tee
+                    # brings them, also past a closed valve): its shaders are built before it is shown.
+                    queue.add_probe(Gst.PadProbeType.EVENT_DOWNSTREAM, self._primed, (branch, layer))
             # Its source's newest picture at once: a layer of the shown scene draws it on the next frame,
             # one of another scene is ready (negotiated, its shaders built) for when that scene shows.
             GLib.idle_add(lambda: self._push_last(branch, layer) and False)
@@ -1342,6 +1347,14 @@ class Engine(GObject.Object):
         # A late mixer's next frames start at ``made``: due a lead after it, the picture lands on the frame
         # a switch starts on (_times), and the source's own, stamped by the clock, follow it in order.
         return made + LEAD_NS if made is not None and made + LEAD_NS < running else running
+
+    def _primed(self, _pad: Gst.Pad, info: Gst.PadProbeInfo, data) -> Gst.PadProbeReturn:
+        event = info.get_event()
+        if event is None or event.type != Gst.EventType.SEGMENT:
+            return Gst.PadProbeReturn.OK
+        branch, layer = data
+        GLib.idle_add(lambda: self._push_last(branch, layer) and False)
+        return Gst.PadProbeReturn.REMOVE
 
     @staticmethod
     def _negotiated(pad: Gst.Pad) -> bool:
@@ -2215,8 +2228,11 @@ class Engine(GObject.Object):
         picture is drawn through it first (a parked camera's next one, which it is woken for), and the
         change starts when each has come out of its lumaframe, at most SWITCH_WAIT_MS later. So the first
         frame of the change has every picture in it, also on a mixer that runs late."""
+        woken = set()
         for feed in self.feeds.values():
             if feed.parked and any(b.scene_id == active for b in self._branches_of(feed)):
+                if feed.waits:
+                    woken.add(feed.key)  # a parked camera's last picture is old: its next one is waited for
                 self._set_parked(feed, False)
         waiting: set = set()
         probes, told = [], set()
@@ -2248,8 +2264,8 @@ class Engine(GObject.Object):
                 waiting.add(key)
                 out = layer.frame.get_static_pad("src")
                 probes.append((out, out.add_probe(Gst.PadProbeType.BUFFER, arrived, key)))
-                if not branch.feed.waits:
-                    self._push_last(branch, layer)  # a woken camera's next picture is a new one
+                if branch.feed.key not in woken:
+                    self._push_last(branch, layer)
                 layer.valve.set_property("drop", False)
         if not waiting:
             for pad, probe in probes:
