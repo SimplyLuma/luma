@@ -1,7 +1,7 @@
 {
  "app": "connect-sync-approve",
  "title": "Connect Sync: the approval card (design-center 38858a5, mockups/connect-sync/approve.html)",
- "about": "The shell-owned approval card (gnome-shell 0384) in pixel mode. Phone: the bottom sheet with 44 px buttons.",
+ "about": "The shell-owned approval card (gnome-shell 0384) in pixel mode. Phone: the bottom sheet with 44 px buttons. Scored as the banners (ruling, design-center b118c1d): Lucide glyphs count as text, out of fill heat (Chromium and librsvg anti-alias a 1.5 px stroke differently), and the mean leaves out text.",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/approve.html",
@@ -57,6 +57,8 @@
   "max_mean": 4.0,
   "max_over10": 1.0,
   "fills": "fills",
-  "max_fill_over10": 0.005
+  "max_fill_over10": 0.005,
+  "glyphs_as_text": true,
+  "mean_without_text": true
  }
 }

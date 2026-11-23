@@ -179,6 +179,8 @@ Depot (`depot-redesign`) against the Design Center mockup:
 
 ## Connect Sync (connect-sync-*)
 
+The shell's banners, status popover and approval card (`connect-sync-banner*`, `connect-sync-status`, `connect-sync-approve*`, pixel mode) are scored as the app-perms offer (ruling, design-center b118c1d): Lucide glyphs count as text and stay out of fill heat, since Chromium and librsvg anti-alias a 1.5 px stroke differently, and the mean leaves out text.
+
 Luma account › Sync's sheets (`settings-connect-sync-sheet`) against design-center 38858a5 `mockups/connect-sync/sheet.html`:
 
 - `connect-sync-caret`: the reference draws the recovery key field's caret as a "|" character; GTK draws a real caret. The enter state's one "|" only.
