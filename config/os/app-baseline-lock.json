@@ -97,9 +97,9 @@
       "source_sha256": "0f0817a00a5587bd3889a145ce1b44cf7c940bde7f016e7ed4e5e524690be12d",
       "version": "0.1.7",
       "pending": {
-        "reason": "installer 1.luma.108 (#537); combined reseal to Depot 0.1.8 after #562",
+        "reason": "installer 1.luma.108 (#537) and the AppData1 broker (#562); combined reseal to Depot 0.1.8",
         "expires": "2026-11-24",
-        "source_sha256": "8238cf45dd8f0d9cad9ce0f24f4ea589aa2ab0e78b0c4e10d24cb0208737d840"
+        "source_sha256": "e57b8bbd7c8cb3fbabe8a2819933de0d3578b01e419a37a29df7852e8f45b213"
       }
     },
     "org.projectluma.Imager": {
