@@ -433,7 +433,7 @@ class DestinationsPanel(Gtk.Box):
                               summary=self._summary(row, "Stream keys are kept in your keyring"), fields=fields,
                               body=body, primary=BarAction("check", "Save" if row.id else "Add", on_activate=save))
         editor_box["editor"] = editor
-        self.editor_output = output
+        self.editor, self.editor_output = editor, output
         self.center.set_editor(editor)
         self.center.grow()
         if modes:
@@ -540,6 +540,7 @@ class DestinationsPanel(Gtk.Box):
         canvas = ModeSwitch([(k, canvas_label(k), CANVAS_ICONS[k]) for k in FORMATS], current=row.canvas,
                             label="Canvas", compact=True)
         codec = ModeSwitch(list(RECORD_CODECS), current=row.codec or "auto", label="Codec", compact=True)
+        self.editor_codec = codec
         editor_box: dict = {}
         output = OutputFields(row, on_change=lambda: self._live_note(row, editor_box.get("editor")))
         folder = {"path": row.folder or str(recordings_dir())}
@@ -578,7 +579,7 @@ class DestinationsPanel(Gtk.Box):
                               [("Folder", pick)],
                               body=Gtk.Box(visible=False), primary=BarAction("check", "Save", on_activate=save))
         editor_box["editor"] = editor
-        self.editor_output = output
+        self.editor, self.editor_output = editor, output
         self.center.set_editor(editor)
         self.center.grow()
 

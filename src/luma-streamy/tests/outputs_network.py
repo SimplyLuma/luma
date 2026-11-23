@@ -10,7 +10,9 @@ down and reconnected by Streamy within og.STALL_S (plus the socket's own buffer)
 
     python3 tests/outputs_network.py rtmp://127.0.0.1:1935/live/net
 
-The server address's host and port are proxied; the recovery waits are shortened (STEP_UP_AFTER_S 2 s,
+The server address's host and port are proxied. The server must wait longer than og.STALL_S for a
+silent publisher (mediamtx: readTimeout 60s), as the servers seen live did (~40 s). The recovery waits
+are shortened (STEP_UP_AFTER_S 2 s,
 UP_AFTER_DOWN_S 4 s) so the climb back takes seconds, not minutes. Needs an H.264 encoder whose bitrate
 changes while it runs (openh264enc, vah264enc) and an AAC encoder.
 """
@@ -62,7 +64,13 @@ class Throttle:
         while True:
             client, _addr = self.listener.accept()
             self.connections += 1
-            server = socket.create_connection(self.upstream)
+            try:
+                server = socket.create_connection(self.upstream, timeout=5)
+                server.settimeout(None)
+            except OSError as error:
+                print(f"proxy: the server didn't take the connection: {error}", flush=True)
+                client.close()
+                continue
             for a, b, up in ((client, server, True), (server, client, False)):
                 threading.Thread(target=self._pump, args=(a, b, up), daemon=True).start()
 
@@ -105,9 +113,9 @@ def main() -> int:
     target = f"rtmp://127.0.0.1:{proxy.port}{url.path}"
     loop = GLib.MainLoop()
     outputs = om.Outputs()
-    # Noise, so the encoder really spends its bitrate.
+    # Moving bars: the encoder spends about its bitrate on them (noise overshoots it tenfold).
     feed = Gst.parse_launch(
-        "videotestsrc is-live=true pattern=snow ! video/x-raw,format=NV12,width=640,height=360,framerate=30/1 ! "
+        "videotestsrc is-live=true pattern=smpte horizontal-speed=3 ! video/x-raw,format=NV12,width=640,height=360,framerate=30/1 ! "
         "appsink name=v emit-signals=true sync=true max-buffers=4 drop=true "
         "audiotestsrc is-live=true wave=ticks ! audio/x-raw,format=S16LE,layout=interleaved,rate=48000,channels=2 ! "
         "appsink name=a emit-signals=true sync=true max-buffers=16 drop=true")

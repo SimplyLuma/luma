@@ -855,6 +855,12 @@ class Encode:
         if not srcs:
             self._drained()
             return
+        # Its rows say Finishing now (the engine's tap follows the encodes left), not once a slow encoder
+        # has drained.
+        for row in list(self.rows.values()):
+            if not row.stopping and row.stats.state != "finishing":
+                row.stats.state = "finishing"
+                self.outputs.emit("row-state", row.id, "finishing", og.state_words(row.stats))
         for src in srcs:
             src.emit("end-of-stream")
         GLib.timeout_add_seconds(RECORD_FINISH_S, lambda: self._drained() and False)
