@@ -25,8 +25,9 @@ header, written for upstream hostap; drop them once upstream has equivalents.
   unusable BSS. Replaces the "5 Mbit/s higher estimate" roam trigger.
 - `0004-bgscan-simple-postpone-background-scans-while-a-good-link-is-busy.patch`:
   no long-interval background scan while the link is above the threshold and
-  busy; weak links are scanned on time.
+  busy; weak links are scanned on time. On 2.4 GHz with a 5/6 GHz BSS of the
+  network known, the long interval is at most 300 s.
 - `0000-luma-fedora-spec.patch`: adds the patches and the `luma.N` release.
 
 Measured with mac80211_hwsim, wmediumd, hostapd and NetworkManager 1.56.1 in a
-VM (tools in the pull request that added these patches).
+VM: `tools/wifi-roam-sim/`.
