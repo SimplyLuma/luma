@@ -50,6 +50,14 @@ STATS_LOG_S = 5
 MIN_FRAME_GAP = 3 * 10**9 // (4 * og.FPS)
 
 
+def counted(counts: dict, key: str, text: str) -> None:
+    """Log a dropped sample at the 1st, 10th, 100th and every 1000th time it happens for ``key``, so a
+    stream that loses its sound leaves a trace without flooding the journal."""
+    n = counts[key] = counts.get(key, 0) + 1
+    if n in (1, 10, 100) or n % 1000 == 0:
+        log(f"{text} ({n} so far)")
+
+
 def build(spec: Element) -> Gst.Element:
     element = Gst.ElementFactory.make(spec.factory, spec.name)
     if element is None:
@@ -125,6 +133,8 @@ class Row:
         self._last_tick = time.monotonic()
         self._lock = threading.Lock()
         self._bus_id = 0
+        self._drops: dict[str, int] = {}
+        self._sound_seen = False
 
     @property
     def is_stream(self) -> bool:
@@ -168,12 +178,30 @@ class Row:
 
     def push_sound(self, sample: Gst.Sample) -> None:
         with self._lock:
-            if self.stopping or self.sound_src is None or self.t0 is None:
+            if self.stopping:
                 return
+            if self.pipeline is None or self.t0 is None:
+                return  # not built yet (or reconnecting): it starts on a key frame with the sound after it
             buffer = sample.get_buffer()
-            if buffer.pts == Gst.CLOCK_TIME_NONE or buffer.pts < self.t0:
+            if self.sound_src is None:
+                counted(self._drops, "nopad", f"row {self.id}: sound dropped: the row was built without sound")
                 return
-            self.sound_src.emit("push-buffer", self._shift(buffer))
+            if buffer.pts == Gst.CLOCK_TIME_NONE:
+                counted(self._drops, "nopts", f"row {self.id}: sound dropped: no timestamp")
+                return
+            if buffer.pts < self.t0:
+                counted(self._drops, "early", f"row {self.id}: sound dropped: {(self.t0 - buffer.pts) / Gst.SECOND:.3f} s "
+                                              f"before the row's first picture")
+                return
+            src = self.sound_src
+            if src.get_property("current-level-buffers") >= src.get_property("max-buffers"):
+                counted(self._drops, "full", f"row {self.id}: sound dropped: the mux isn't taking it "
+                                             f"({src.get_property('current-level-buffers')} waiting)")
+                return
+            if not self._sound_seen:
+                self._sound_seen = True
+                log(f"row {self.id}: first sound {(buffer.pts - self.t0) / Gst.SECOND:+.3f} s from its first picture")
+            src.emit("push-buffer", self._shift(buffer))
 
     def _shift(self, buffer: Gst.Buffer) -> Gst.Buffer:
         out = fresh(buffer)
@@ -329,6 +357,7 @@ class Row:
             pipeline, self.pipeline = self.pipeline, None
             self.video_src = self.sound_src = None
             self.t0 = None
+            self._sound_seen = False
         if pipeline is None:
             return
         bus = pipeline.get_bus()
@@ -435,6 +464,8 @@ class Encode:
         self._lock = threading.Lock()
         self._encoder: Gst.Element | None = None
         self._vout: Gst.Element | None = None
+        self._drops: dict[str, int] = {}
+        self._sound_seen = False
 
     def _build(self, caps: Gst.Caps) -> None:
         pipeline = Gst.Pipeline.new(f"streamy-encode-{self.preset.key}")
@@ -515,13 +546,29 @@ class Encode:
     def push_sound(self, sample: Gst.Sample) -> None:
         buffer = sample.get_buffer()
         with self._lock:
-            if self.stopping or self.sound_src is None or self.t0 is None or buffer.pts == Gst.CLOCK_TIME_NONE:
+            if self.stopping or self.pipeline is None:
+                return  # the encode starts on its first picture; the sound before it isn't wanted
+            key = self.preset.key
+            if self.sound_src is None:
+                counted(self._drops, "nopad", f"encode {key}: sound dropped: no AAC encoder")
+                return
+            if buffer.pts == Gst.CLOCK_TIME_NONE:
+                counted(self._drops, "nopts", f"encode {key}: sound dropped: no timestamp")
                 return
             if buffer.pts < self.t0:
+                counted(self._drops, "early", f"encode {key}: sound dropped: {(self.t0 - buffer.pts) / Gst.SECOND:.3f} s "
+                                              f"before the first picture")
                 return
+            src = self.sound_src
+            if src.get_property("current-level-buffers") >= src.get_property("max-buffers"):
+                counted(self._drops, "full", f"encode {key}: sound dropped: the AAC encoder is behind")
+                return
+            if not self._sound_seen:
+                self._sound_seen = True
+                log(f"encode {key}: first sound {(buffer.pts - self.t0) / Gst.SECOND:+.3f} s from the first picture")
             out = fresh(buffer)
             out.pts, out.dts = buffer.pts - self.t0, Gst.CLOCK_TIME_NONE
-            self.sound_src.emit("push-buffer", out)
+            src.emit("push-buffer", out)
 
     # Encoded out (GStreamer threads)
 
