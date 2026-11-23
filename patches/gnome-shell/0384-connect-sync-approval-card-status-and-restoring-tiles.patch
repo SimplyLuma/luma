@@ -27,8 +27,9 @@ progress bar while syncing, one sentence and at most one action (Sync now,
 Show versions, Manage storage, Sign in again), and Sync settings (Settings
 launch-panel ('users', ['sync']); Show versions ['sync', 'versions', APP];
 Sign in again opens Luma Connect's sign-in). Phone: the
-cell in the status bar's right group, the pop a page in the Quick Options
-drawer (a QuickSettingsMenu studio page whose item never shows in the grid);
+cell in the status bar's right group, the pop a bottom drawer
+(status.html ?posture=phone: grab handle, 44 px tile, the action and Sync
+settings as 44 px buttons side by side);
 TV: the top bar's status group and a sheet at TV scale at the top right (the
 TV quick panel has no page model). Storage full and Removed from Sync post
 one banner each from "Luma Connect"; conflicts never do. A device that joins
@@ -74,15 +75,15 @@ status.html, restore.html; cs.css, cs.js).
  .../status/luma-sync-refresh-cw-symbolic.svg  |   7 +
  .../status/luma-sync-smartphone-symbolic.svg  |   5 +
  .../scalable/status/luma-sync-tv-symbolic.svg |   5 +
- data/theme/luma-shelf.css                     | 151 ++++
+ data/theme/luma-shelf.css                     | 160 ++++
  js/js-resources.gresource.xml                 |   3 +
  js/ui/appDisplay.js                           |  10 +
- js/ui/lumaConnectSync.js                      | 849 ++++++++++++++++++
+ js/ui/lumaConnectSync.js                      | 836 ++++++++++++++++++
  js/ui/lumaConnectSyncModel.js                 | 302 +++++++
  js/ui/lumaConnectSyncRestore.js               | 133 +++
  js/ui/main.js                                 |  13 +
  js/ui/panel.js                                |  31 +
- 18 files changed, 1548 insertions(+)
+ 18 files changed, 1544 insertions(+)
 
 diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
 index 21e3eec..5bac4ec 100644
@@ -206,10 +207,10 @@ index 0000000..8507164
 +  <rect width="20" height="15" x="2" y="7" rx="2" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 889936a..6239514 100644
+index 889936a..f151a82 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
-@@ -3281,3 +3281,154 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+@@ -3281,3 +3281,163 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
  .luma-dockf-applications .luma-dockf-cell-name { height: 34px; }
  
  .luma-dockf-applications .luma-dockf-grid { padding: 12px; spacing: 8px; }
@@ -278,8 +279,25 @@ index 889936a..6239514 100644
 +.luma-sync-tile-glyph.luma-sync-bad { color: #f66d67; }
 +/* Phone: a bottom drawer, full width. TV: a page at TV scale (x1.5), top right. */
 +.luma-sync-sheet-shade { background-color: rgba(0,0,0,.32); }
-+.luma-sync-sheet.luma-sync-phone { width: auto; border-radius: 28px 28px 0 0; padding: 22px 6px 30px 12px; }
-+.luma-sync-sheet.luma-sync-phone .luma-sync-action { height: 40px; padding: 0 18px; font-size: 14px; }
++/* Phone: a bottom drawer (status.html ?posture=phone, cs.css .cs-drawer): 400 px, radius 28 at the
++ * top, a grab handle, a 44 px tile, and the action and Sync settings as 44 px buttons side by side. */
++.luma-sync-pop.luma-sync-sheet.luma-sync-phone { width: auto; padding: 10px 20px 30px; border-radius: 28px 28px 0 0;
++  background-color: #1d2026; box-shadow: none; color: #eceef1; }
++.luma-sync-pop.luma-sync-sheet.luma-sync-phone.luma-surface-light { background-color: #f4f5f7; box-shadow: none; color: #1f2328; }
++.luma-sync-phone .luma-sync-grab { width: 36px; height: 4px; margin-bottom: 16px; border-radius: 2px; background-color: rgba(236,238,241,.25); }
++.luma-sync-phone.luma-surface-light .luma-sync-grab { background-color: rgba(31,35,40,.25); }
++.luma-sync-phone .luma-sync-dh { font-size: 17px; font-weight: 650; }
++.luma-sync-phone .luma-sync-line { margin: 16px 0 0; padding: 0; spacing: 14px; }
++.luma-sync-phone .luma-sync-tile { width: 44px; height: 44px; border-radius: 12px; background-color: rgba(127,127,127,.16); }
++.luma-sync-phone .luma-sync-words { spacing: 2px; }
++.luma-sync-phone .luma-sync-title { font-size: 15px; font-weight: 650; }
++.luma-sync-phone .luma-sync-sub { font-size: 13px; color: rgba(236,238,241,.62); }
++.luma-sync-phone.luma-surface-light .luma-sync-sub, .luma-sync-phone.luma-surface-light .luma-sync-msg { color: rgba(31,35,40,.62); }
++.luma-sync-phone .luma-sync-prog { margin: 16px 0 0; background-color: rgba(127,127,127,.2); }
++.luma-sync-phone .luma-sync-msg { margin: 14px 0 0; font-size: 14px; color: rgba(236,238,241,.62); }
++.luma-sync-dacts { margin-top: 20px; spacing: 10px; }
++.luma-sync-daction { height: 44px; border-radius: 14px; font-size: 15px; font-weight: 650; color: #eceef1; background-color: rgba(127,127,127,.2); }
++.luma-sync-phone.luma-surface-light .luma-sync-daction { color: #1f2328; }
 +.luma-sync-sheet.luma-sync-tv { width: 447px; margin: 72px 72px 0 0; padding: 21px 6px 18px 15px; border-radius: 39px; }
 +.luma-sync-tv .luma-sync-pop-head { height: 30px; margin-right: 18px; }
 +.luma-sync-tv .luma-sync-pop-title { font-size: 21.75px; }
@@ -355,14 +373,6 @@ index 889936a..6239514 100644
 +.luma-sync-restore-ring { color: -st-accent-color; }
 +.luma-sync-restore-caption { font-size: 11px; color: rgba(255,255,255,.6); }
 +
-+/* Phone: the pop is a page in the Quick Options drawer (its heading and back
-+ * are the drawer's); the rows keep the pop's measures, flush with the page. */
-+.luma-sync-page .luma-sync-line, .luma-sync-page .luma-sync-prog, .luma-sync-page .luma-sync-row { margin-left: 0; margin-right: 0; }
-+.luma-sync-page .luma-sync-line { margin-top: 4px; }
-+.luma-sync-page .luma-sync-msg { margin-left: 2px; }
-+.luma-sync-page .luma-sync-action { height: 40px; padding: 0 18px; font-size: 14px; }
-+/* St reads a negative margin as a huge width: the page then lays out at 0 px. */
-+.luma-sync-page .luma-sync-link { margin-left: 0; padding-left: 6px; }
 +
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
 index 03e1a30..0f0f1f3 100644
@@ -415,10 +425,10 @@ index ec720ed..32b5990 100644
          const isMiddleButton = button && button === Clutter.BUTTON_MIDDLE;
 diff --git a/js/ui/lumaConnectSync.js b/js/ui/lumaConnectSync.js
 new file mode 100644
-index 0000000..d238c14
+index 0000000..59b750e
 --- /dev/null
 +++ b/js/ui/lumaConnectSync.js
-@@ -0,0 +1,849 @@
+@@ -0,0 +1,836 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Luma Connect Sync in the Shell (ADR-054; design-center 38858a5,
 +// mockups/connect-sync: approve.html, status.html, cs.css, cs.js).
@@ -450,7 +460,6 @@ index 0000000..d238c14
 +import * as Main from './main.js';
 +import * as MessageTray from './messageTray.js';
 +import * as PopupMenu from './popupMenu.js';
-+import * as QuickSettings from './quickSettings.js';
 +import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
 +import * as Model from './lumaConnectSyncModel.js';
 +import * as Restore from './lumaConnectSyncRestore.js';
@@ -564,17 +573,21 @@ index 0000000..d238c14
 +
 +// The popover's content (cs.js pop()), the same in the desktop pop, the
 +// phone drawer and the TV page.
-+export function fillPopover(box, view, {onAction, onSettings, header = true}) {
++export function fillPopover(box, view, {onAction, onSettings, header = true, phone = false}) {
 +    box.destroy_all_children();
-+    // A Quick Options page has its own heading ("Luma Connect") and back.
-+    if (header) {
++    // Phone (status.html ?posture=phone): a bottom drawer with a grab handle, a larger tile and
++    // words, and the action and Sync settings side by side as 44 px buttons.
++    if (phone) {
++        box.add_child(new St.Widget({style_class: 'luma-sync-grab', x_align: Clutter.ActorAlign.CENTER}));
++        box.add_child(new St.Label({style_class: 'luma-sync-dh', text: Model.POPOVER_TITLE}));
++    } else if (header) {
 +        const head = new St.BoxLayout({style_class: 'luma-sync-pop-head'});
 +        head.add_child(new St.Label({style_class: 'luma-sync-pop-title', text: Model.POPOVER_TITLE, x_expand: true}));
 +        box.add_child(head);
 +    }
 +    const line = new St.BoxLayout({style_class: 'luma-sync-line'});
 +    const tile = new St.Bin({style_class: 'luma-sync-tile', y_align: Clutter.ActorAlign.CENTER});
-+    const glyph = icon(view.icon, 18, 'luma-sync-tile-glyph');
++    const glyph = icon(view.icon, phone ? 22 : 18, 'luma-sync-tile-glyph');
 +    if (view.tone)
 +        glyph.add_style_class_name(`luma-sync-${view.tone}`);
 +    tile.set_child(glyph);
@@ -595,8 +608,21 @@ index 0000000..d238c14
 +    }
 +    let focus = null;
 +    if (view.message) {
-+        const message = paragraph('luma-sync-msg', view.message, posture() === 'tv' ? 26.1 : 17.4);
++        const message = paragraph('luma-sync-msg', view.message, phone ? 20 : posture() === 'tv' ? 26.1 : 17.4);
 +        box.add_child(message);
++    }
++    if (phone) {
++        const row = new St.BoxLayout({style_class: 'luma-sync-dacts', x_expand: true});
++        row.layout_manager.homogeneous = true;
++        const labels = view.action ? [view.action, Model.SETTINGS_LINK] : [Model.SETTINGS_LINK];
++        for (const text of labels) {
++            const button = new St.Button({style_class: 'luma-sync-daction', label: text, can_focus: true, x_expand: true});
++            button.connect('clicked', () => text === view.action ? onAction(view.action, view.subject ?? null) : onSettings());
++            row.add_child(button);
++            focus ??= button;
++        }
++        box.add_child(row);
++        return focus;
 +    }
 +    if (view.action) {
 +        const row = new St.BoxLayout({style_class: 'luma-sync-row'});
@@ -614,7 +640,7 @@ index 0000000..d238c14
 +}
 +
 +// Desktop: a shelf surface from the island (lumaShelfSurface.js places it);
-+// phone: a bottom drawer; TV: a page at TV scale at the top right.
++// phone: a bottom drawer (status.html ?posture=phone); TV: a page at TV scale at the top right.
 +class StatusPopover {
 +    constructor(handlers) {
 +        this._handlers = handlers;
@@ -622,15 +648,13 @@ index 0000000..d238c14
 +    }
 +
 +    get isOpen() {
-+        return !!(this._menu?.isOpen || this._sheet?.visible || this._pageItem?.menu?.isOpen);
++        return !!(this._menu?.isOpen || this._sheet?.visible);
 +    }
 +
 +    setView(view) {
 +        this._view = view;
 +        if (!view)
 +            this.close();
-+        else if (this._pageItem?.menu?.isOpen)
-+            this._fill(this._pageItem.menu.box, false);
 +        else if (this.isOpen)
 +            this._fill(this._menu?.isOpen ? this._menu.box : this._sheetBox);
 +    }
@@ -638,6 +662,7 @@ index 0000000..d238c14
 +    _fill(box, header = true) {
 +        return fillPopover(box, this._view, {
 +            header,
++            phone: box === this._sheetBox && this._sheetBox?.has_style_class_name('luma-sync-phone'),
 +            onAction: (action, subject) => {
 +                this.close();
 +                this._handlers.onAction(action, subject);
@@ -659,34 +684,8 @@ index 0000000..d238c14
 +        const where = posture();
 +        if (where === 'desktop')
 +            this._openMenu(source);
-+        else if (where !== 'phone' || !this._openPage())
++        else
 +            this._openSheet(where);
-+    }
-+
-+    // Phone: a page in the Quick Options drawer, as a toggle's detail page is
-+    // (QuickSettingsMenu studio pages: the drawer's heading, back and scroll).
-+    // The page's item never shows in the grid; only the status cell opens it.
-+    _openPage() {
-+        const quick = Main.panel?.statusArea?.quickSettings;
-+        const drawer = Main.presentation?._handheldOptions;
-+        if (!quick?.menu?.addItem || !drawer)
-+            return false;
-+        if (!this._pageItem || this._pageItem._lumaGone) {
-+            const item = new QuickSettings.QuickSettingsItem({hasMenu: true, visible: false});
-+            item.menu._studioTitle = Model.POPOVER_TITLE;
-+            item.menu.box.add_style_class_name('luma-sync-page');
-+            item.connect('destroy', () => {
-+                item._lumaGone = true;
-+            });
-+            quick.menu.addItem(item);
-+            this._pageItem = item;
-+        }
-+        drawer.open();
-+        if (!quick.menu.isOpen)
-+            return false;
-+        this._fill(this._pageItem.menu.box, false);
-+        this._pageItem.menu.open(true);
-+        return true;
 +    }
 +
 +    _openMenu(source) {
@@ -751,10 +750,6 @@ index 0000000..d238c14
 +    }
 +
 +    close() {
-+        if (this._pageItem?.menu?.isOpen) {
-+            this._pageItem.menu.close(true);
-+            Main.presentation?._handheldOptions?.close();
-+        }
 +        if (this._menu?.isOpen)
 +            this._menu.close(true);
 +        if (this._sheet?.visible) {
@@ -911,6 +906,10 @@ index 0000000..d238c14
 +        Main.layoutManager.addTopChrome(this.actor);
 +        this.place();
 +        Main.layoutManager.connectObject('monitors-changed', () => this.place(), this);
++        // A phone's sheet sits on the screen's bottom edge at whatever height it lays out to
++        // (its words wrap at the screen's width only once it is allocated there).
++        if (this._where === 'phone')
++            this.actor.connectObject('notify::height', () => this.place(), this);
 +        // A TV's remote needs the focus; it starts on Not me.
 +        if (this._where === 'tv') {
 +            this._grab = Main.pushModal(this.actor);
@@ -927,7 +926,7 @@ index 0000000..d238c14
 +        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
 +        if (this._where === 'phone') {
 +            this.actor.set_width(monitor.width);
-+            this.actor.set_position(monitor.x, monitor.y + monitor.height - height);
++            this.actor.set_position(monitor.x, monitor.y + monitor.height - (this.actor.has_allocation() ? this.actor.height : height));
 +        } else {
 +            const top = (this._where === 'tv' ? 60 : 72) * scale;
 +            this.actor.set_position(Math.round(monitor.x + (monitor.width - width) / 2), monitor.y + top);
@@ -1215,8 +1214,6 @@ index 0000000..d238c14
 +        this._popover.setView(Model.popover(state, now()));
 +        const quick = Main.panel?.statusArea?.quickSettings;
 +        this._popover.toggle(this._cell.actor.visible || !quick ? this._cell.actor : quick);
-+        if (this._popover._pageItem?.menu?.isOpen)
-+            return this._popover._pageItem.menu.box;
 +        return posture() === 'desktop' ? this._popover._menu?.box : this._popover._sheetBox;
 +    }
 +

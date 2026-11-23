@@ -1,7 +1,7 @@
 {
  "app": "connect-sync-status",
  "title": "Connect Sync: the status popover (design-center 38858a5, mockups/connect-sync/status.html)",
- "about": "The island popover per state (cs.js STATES), measured in pixel mode against crops of the real Shell popover (gnome-shell 0384) in a VM. The popover's own surface is the shell's translucent material and is not a fill; the tile, the action and the progress bar are. Scored as the banners (ruling, design-center b118c1d): Lucide glyphs count as text, out of fill heat (Chromium and librsvg anti-alias a 1.5 px stroke differently), and the mean leaves out text.",
+ "about": "The island popover per state (cs.js STATES), measured in pixel mode against crops of the real Shell popover (gnome-shell 0384) in a VM. The popover's own surface is the shell's translucent material and is not a fill; the tile, the action and the progress bar are. Scored as the banners (ruling, design-center b118c1d): Lucide glyphs count as text, out of fill heat (Chromium and librsvg anti-alias a 1.5 px stroke differently), and the mean leaves out text. Phone (design-center 934d899): the popover as a bottom drawer, status.html ?posture=phone.",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/status.html",
@@ -11,7 +11,12 @@
    "width": 420,
    "height": 360
   },
-  "init_script": "if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'mode=light');"
+  "init_script": "if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'mode=light');",
+  "phone_url": "mockups/connect-sync/status.html?posture=phone",
+  "phone_viewport": {
+   "width": 400,
+   "height": 860
+  }
  },
  "states": [
   {
@@ -20,7 +25,7 @@
    "window": "#stage",
    "spec": [
     {
-     "eval": "document.getElementById('q').innerHTML = CS.pop('syncing');",
+     "eval": "(() => { if (POST === 'phone') document.getElementById('stage').innerHTML = CS.popPhone('syncing'); else document.getElementById('q').innerHTML = CS.pop('syncing'); })()",
      "wait": 600
     }
    ]
@@ -31,7 +36,7 @@
    "window": "#stage",
    "spec": [
     {
-     "eval": "document.getElementById('q').innerHTML = CS.pop('done');",
+     "eval": "(() => { if (POST === 'phone') document.getElementById('stage').innerHTML = CS.popPhone('done'); else document.getElementById('q').innerHTML = CS.pop('done'); })()",
      "wait": 600
     }
    ]
@@ -42,7 +47,7 @@
    "window": "#stage",
    "spec": [
     {
-     "eval": "document.getElementById('q').innerHTML = CS.pop('paused');",
+     "eval": "(() => { if (POST === 'phone') document.getElementById('stage').innerHTML = CS.popPhone('paused'); else document.getElementById('q').innerHTML = CS.pop('paused'); })()",
      "wait": 600
     }
    ]
@@ -53,7 +58,7 @@
    "window": "#stage",
    "spec": [
     {
-     "eval": "document.getElementById('q').innerHTML = CS.pop('conflict');",
+     "eval": "(() => { if (POST === 'phone') document.getElementById('stage').innerHTML = CS.popPhone('conflict'); else document.getElementById('q').innerHTML = CS.pop('conflict'); })()",
      "wait": 600
     }
    ]
@@ -64,7 +69,7 @@
    "window": "#stage",
    "spec": [
     {
-     "eval": "document.getElementById('q').innerHTML = CS.pop('quota');",
+     "eval": "(() => { if (POST === 'phone') document.getElementById('stage').innerHTML = CS.popPhone('quota'); else document.getElementById('q').innerHTML = CS.pop('quota'); })()",
      "wait": 600
     }
    ]
@@ -75,7 +80,7 @@
    "window": "#stage",
    "spec": [
     {
-     "eval": "document.getElementById('q').innerHTML = CS.pop('revoked');",
+     "eval": "(() => { if (POST === 'phone') document.getElementById('stage').innerHTML = CS.popPhone('revoked'); else document.getElementById('q').innerHTML = CS.pop('revoked'); })()",
      "wait": 600
     }
    ]
@@ -86,21 +91,29 @@
    "window": "#stage",
    "spec": [
     {
-     "eval": "document.getElementById('q').innerHTML = CS.pop('newkey');",
+     "eval": "(() => { if (POST === 'phone') document.getElementById('stage').innerHTML = CS.popPhone('newkey'); else document.getElementById('q').innerHTML = CS.pop('newkey'); })()",
      "wait": 600
     }
    ]
   }
  ],
- "phone_states": [],
+ "phone_states": [
+  "syncing",
+  "done",
+  "paused",
+  "conflict",
+  "quota",
+  "revoked",
+  "newkey"
+ ],
  "groups": [
   {
    "name": "fills",
-   "spec": "#stage .cs-line > span, #stage .cs-row button, #stage .cs-prog"
+   "spec": "#stage .cs-line > span, #stage .cs-row button, #stage .cs-prog, #stage .cs-dacts button"
   },
   {
    "name": "content",
-   "spec": "#stage .q2h b, #stage .cs-line b, #stage .cs-line small, #stage .cs-msg, #stage .q2more"
+   "spec": "#stage .q2h b, #stage .cs-line b, #stage .cs-line small, #stage .cs-msg, #stage .q2more, #stage .cs-dh, #stage .cs-dacts button"
   }
  ],
  "pairs": [],
