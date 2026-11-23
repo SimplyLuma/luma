@@ -182,7 +182,10 @@ class Sessions:
                     "name": names.get(record["device"]) or snapshot.get("deviceName", ""),
                     "taken": record["taken"], "expires": record["expires"],
                     "windows": len(snapshot.get("windows", [])), "apps": apps,
-                    "continuedFrom": snapshot.get("continuedFrom")}
+                    "continuedFrom": snapshot.get("continuedFrom"),
+                    # Each app's name and icon as the other device knew them.
+                    "appInfo": {a["app"]: {"name": a.get("name"), "icon": a.get("icon")}
+                                for a in snapshot.get("apps", []) if a.get("app")}}
         return None
 
     def take(self, offer_id: str) -> dict:

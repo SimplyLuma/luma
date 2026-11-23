@@ -13,7 +13,7 @@ out=$1
 rm -rf "$out"
 mkdir -p "$out/runtime" "$out/config/glib-2.0/settings" "$out/data"
 chmod 0700 "$out/runtime"
-for mode in dark light; do
+for mode in ${MODES:-dark light}; do
   scheme=$([ "$mode" = dark ] && echo prefer-dark || echo prefer-light)
   cat >"$out/config/glib-2.0/settings/keyfile" <<KEYFILE
 [org/gnome/shell]
@@ -22,6 +22,14 @@ welcome-dialog-last-shown-version='999'
 [org/gnome/desktop/interface]
 enable-animations=false
 color-scheme='$scheme'
+icon-theme='Prairie'
+
+[org/gnome/desktop/background]
+picture-uri=''
+picture-uri-dark=''
+picture-options='none'
+color-shading-type='solid'
+primary-color='#808080'
 KEYFILE
   env -u DISPLAY -u WAYLAND_DISPLAY \
     XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" XDG_DATA_HOME="$out/data" \

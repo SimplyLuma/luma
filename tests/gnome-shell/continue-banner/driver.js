@@ -19,14 +19,23 @@ const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAUL
     return GLib.SOURCE_REMOVE;
 }));
 
-const APPS = ['org.projectluma.ContinueDocs.desktop', 'org.projectluma.ContinueCounter.desktop',
-    'org.gnome.Settings.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.TextEditor.desktop',
-    'org.gnome.Calculator.desktop', 'kiln.desktop', 'recipe.desktop'].map(id => ({id, windows: 1}));
+// The design's snapshot: 11 windows of 8 apps on the ThinkPad, with the names
+// and icons the snapshot carries (some apps aren't installed here).
+const APPS = [
+    ['org.projectluma.Viola.desktop', 'Viola', 'luma-v3-browser'],
+    ['org.projectluma.Documents.desktop', 'Documents', 'luma-v3-documents'],
+    ['org.projectluma.Notes.desktop', 'Notes', 'org.projectluma.Notes'],
+    ['org.projectluma.Tide.desktop', 'Tide', 'org.projectluma.Tide'],
+    ['org.gnome.Nautilus.desktop', 'Filer', 'org.gnome.Nautilus'],
+    ['org.example.Kiln.desktop', 'Kiln', 'org.projectluma.Photos'],
+    ['org.example.RecipeBox.desktop', 'Recipe Box', 'luma-v3-documents'],
+    ['org.example.StudioMixer.desktop', 'Studio Mixer', 'luma-v3-music'],
+].map(([id, name, icon]) => ({id, windows: 1, name, icon}));
 const RESULT = {
-    windows: 11, placed: 8, missing: ['studio-mixer.desktop'], unplaced: ['kiln.desktop'],
-    installing: ['recipe.desktop'], progress: {'recipe.desktop': 62}, failed: [],
-    withoutDocuments: [{id: 'org.gnome.TextEditor.desktop', document: 'Packing list'}],
-    moved: [{id: 'org.projectluma.ContinueDocs.desktop', windows: 2}],
+    windows: 11, placed: 8, missing: ['org.example.StudioMixer.desktop'], unplaced: ['org.example.Kiln.desktop'],
+    installing: ['org.example.RecipeBox.desktop'], progress: {'org.example.RecipeBox.desktop': 62}, failed: [],
+    withoutDocuments: [{id: 'org.projectluma.Notes.desktop', document: 'Packing list'}],
+    moved: [{id: 'org.projectluma.Viola.desktop', windows: 2}],
 };
 
 function measure(actor, depth = 0, list = []) {
@@ -94,25 +103,30 @@ async function main() {
         banner.placed(APPS[0].id);
         banner.placed(APPS[1].id);
         await capture('restoring');
-        banner.result({result: RESULT, device: 'ThinkPad', at: Date.now() / 1000 - 240});
+        banner.result({result: RESULT, apps: APPS, device: 'ThinkPad', at: Date.now() / 1000 - 240});
         await capture('partial');
         banner._notification.lumaContent.actions.find(a => a.label === 'Show')?.callback();
         await capture('list');
         banner.close();
-        banner.result({result: {windows: 11, placed: 10, unplaced: ['kiln.desktop'], missing: [], failed: []},
-            local: true, device: '', at: Date.now() / 1000});
+        await sleep(1500);
+        banner.result({result: {windows: 11, placed: 10, unplaced: ['org.example.Kiln.desktop'], missing: [], failed: []},
+            apps: APPS, local: true, device: '', at: Date.now() / 1000});
         await capture('local');
         banner.close();
+        await sleep(1500);
         banner.continued({device: 'Surface', at: Date.now() / 1000 - 7200});
         await capture('continued');
         banner.close();
+        await sleep(1500);
         banner.offer({device: 'Surface', windows: 7, apps: APPS.slice(0, 5),
             continuedAt: Date.now() / 1000 - 600}, () => {}, () => {});
         await capture('reverse');
-        banner.offer({device: 'Fairphone', windows: 1, apps: [{id: 'org.gnome.Calculator.desktop', windows: 1}],
-            handheldApp: 'org.gnome.Calculator.desktop'}, () => {}, () => {});
+        banner.offer({device: 'Fairphone', windows: 1,
+            apps: [{id: 'org.projectluma.Messages.desktop', windows: 1, name: 'Messages', icon: 'org.projectluma.Notes'}],
+            handheldApp: 'org.projectluma.Messages.desktop'}, () => {}, () => {});
         await capture('handheld');
         banner.close();
+        await sleep(1500);
     } catch (e) {
         records.push({error: String(e.stack)});
     }
