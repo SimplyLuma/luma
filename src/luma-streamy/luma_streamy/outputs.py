@@ -199,7 +199,11 @@ class Row:
         if not link_to_mux((head + adapter)[-1], mux, video_caps if not adapter else
                            Gst.Caps.from_string(og.video_adapter(self.id, self.kind, codec)[-1].props["caps"])):
             raise OutputError(f"{codec} doesn't go to {mux.get_factory().get_name()}")
-        link_all(tail)
+        dump = os.environ.get("STREAMY_ROW_DUMP")
+        if dump and self.is_stream and len(tail) >= 2:
+            self._dump_branch(pipeline, tail, dump)
+        else:
+            link_all(tail)
         sound = None
         if self.group.sound_caps is not None:
             sound = [build(e) for e in og.row_head(self.id, "sound")]
@@ -220,6 +224,49 @@ class Row:
             raise OutputError("the destination could not start")
         log(f"row {self.id}: built {self.kind} {self.target.split('/')[2] if '://' in self.target else self.target} "
             f"on {video_caps.to_string()[:200]}")
+
+    def _dump_branch(self, pipeline: Gst.Pipeline, tail: list[Gst.Element], folder: str) -> None:
+        """STREAMY_ROW_DUMP=<dir>: the exact bytes the mux hands the stream's sink, also written to
+        <dir>/<row>-<time>.<flv|ts>, and every caps event there (rtmp2sink sends the caps'
+        streamheader, not the header buffers) to the same name + .caps."""
+        os.makedirs(folder, exist_ok=True)
+        base = os.path.join(folder, f"{self.id}-{time.strftime('%Y%m%d-%H%M%S')}")
+        path = base + (".flv" if self.kind == "rtmp" else ".ts" if self.kind == "srt" else ".bin")
+        tee = Gst.ElementFactory.make("tee", f"row-{self.id}-dumptee")
+        queue = Gst.ElementFactory.make("queue", f"row-{self.id}-dumpq")
+        for name, value in (("max-size-time", 0), ("max-size-buffers", 0), ("max-size-bytes", 0)):
+            queue.set_property(name, value)
+        sink = Gst.ElementFactory.make("filesink", f"row-{self.id}-dump")
+        for name, value in (("location", path), ("async", False), ("sync", False)):
+            sink.set_property(name, value)
+        for element in (tee, queue, sink):
+            pipeline.add(element)
+        link_all([tail[0], tee, tail[1]])
+        link_all([tee, queue, sink])
+        link_all(tail[1:])
+        started = time.monotonic()
+
+        def caps_event(_pad, info) -> Gst.PadProbeReturn:
+            event = info.get_event()
+            if event is not None and event.type == Gst.EventType.CAPS:
+                caps = event.parse_caps()
+                # The header buffers' sizes, from the caps string (GstValueArray isn't iterable in Python).
+                text = caps.to_string()
+                start = text.find("streamheader=(buffer)<")
+                sizes = []
+                if start >= 0:
+                    body = text[start + len("streamheader=(buffer)<"):text.find(">", start)]
+                    sizes = [len(part.strip()) // 2 for part in body.split(",")]
+                try:
+                    with open(base + ".caps", "a") as out:
+                        out.write(f"{time.monotonic() - started:.3f} s: streamheader {sizes} "
+                                  f"{caps.to_string()[:4000]}\n")
+                except OSError:
+                    pass
+            return Gst.PadProbeReturn.OK
+
+        tee.get_static_pad("sink").add_probe(Gst.PadProbeType.EVENT_DOWNSTREAM, caps_event)
+        log(f"row {self.id}: dumping what is sent to {path}")
 
     def _count(self, _pad, info) -> Gst.PadProbeReturn:
         if info.type & Gst.PadProbeType.BUFFER_LIST:
