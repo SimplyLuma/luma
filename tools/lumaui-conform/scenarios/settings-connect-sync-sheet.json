@@ -1,7 +1,7 @@
 {
  "app": "settings-connect-sync-sheet",
  "title": "Settings: Connect Sync sheets",
- "about": "The sheets of Luma account › Sync (gnome-control-center 0111) against design-center daccee5, mockups/connect-sync/sheet.html: the recovery key (show, ticked), its check (confirm), the new device's code (join) and the recovery entry (enter). The GTK side is the sheet card alone (LUMA_SETTINGS_SYNC_SHEET, fixture only), the reference's #stage the same card.",
+ "about": "The sheets of Luma account › Sync (gnome-control-center 0111) against design-center daccee5, mockups/connect-sync/sheet.html: the recovery key (show, ticked), its check (confirm), the new device's code (join) and the recovery entry (enter). The GTK side is the sheet card alone (LUMA_SETTINGS_SYNC_SHEET, fixture only), the reference's #stage the same card; B3/S1/B2 at f10cf9b: join compare, wait, tampered, the new recovery key.",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/sheet.html",
@@ -179,7 +179,8 @@
     "0105-global-shortcuts-without-a-dialog.patch",
     "0106-lumaui-sound-volume-mixer.patch",
     "0107-lumaui-apps-openh264-switch.patch",
-    "0111-lumaui-luma-connect-sync.patch"
+    "0111-lumaui-luma-connect-sync.patch",
+    "0112-lumaui-settings-list-first-at-phone-width.patch"
    ]
   },
   "exclude": []
@@ -308,6 +309,74 @@
      }
     }
    ]
+  },
+  {
+   "name": "wait",
+   "about": "sheet.html?step=wait (f10cf9b)",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').innerHTML = CS.joinWait(); })()",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_SYNC_SHEET": "wait"
+     }
+    }
+   ]
+  },
+  {
+   "name": "tampered",
+   "about": "sheet.html?step=tampered (f10cf9b)",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').innerHTML = CS.tampered(); })()",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_SYNC_SHEET": "tampered"
+     }
+    }
+   ]
+  },
+  {
+   "name": "newkey",
+   "about": "sheet.html?step=newkey (f10cf9b)",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').innerHTML = CS.newKey(false); })()",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_SYNC_SHEET": "newkey"
+     }
+    }
+   ]
+  },
+  {
+   "name": "newkey-ticked",
+   "about": "sheet.html?step=newkey-ticked (f10cf9b)",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').innerHTML = CS.newKey(true); })()",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_SYNC_SHEET": "newkey-ticked"
+     }
+    }
+   ]
   }
  ],
  "phone_states": [
@@ -317,6 +386,10 @@
   "join",
   "enter",
   "key",
-  "denied"
+  "denied",
+  "wait",
+  "tampered",
+  "newkey",
+  "newkey-ticked"
  ]
 }

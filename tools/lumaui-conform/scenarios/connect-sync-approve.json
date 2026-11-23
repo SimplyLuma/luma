@@ -24,10 +24,22 @@
    "about": "Approve ThinkPad?",
    "window": "#stage .cs-appr",
    "spec": []
+  },
+  {
+   "name": "early",
+   "about": "approve.html?early (f10cf9b): before its code exists, Approve waits",
+   "window": "#stage .cs-appr",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').innerHTML = CS.approve(MODE === 'light', POST === 'tv', true); })()",
+     "wait": 600
+    }
+   ]
   }
  ],
  "phone_states": [
-  "card"
+  "card",
+  "early"
  ],
  "groups": [
   {
