@@ -13,6 +13,7 @@ GLib main loop.
 """
 from __future__ import annotations
 
+import collections
 import os
 import threading
 import time
@@ -49,6 +50,10 @@ STATS_LOG_S = 5
 #: its own (vah264enc puts its output 1000 hours later); smaller differences are the encoder's own timing (an AAC
 #: encoder's priming) and stay.
 ENCODER_REBASE_MIN = 500_000_000
+
+#: An encode keeps this much of its encoded sound (ns): a row starts on a key frame that a slow encoder
+#: put out seconds after it went in, and takes the sound from that picture on, not from when it starts.
+SOUND_BACKLOG_NS = 5 * 1_000_000_000
 
 #: Pictures closer together than this (ns) are over the encode's rate: 3/4 of a frame at og.FPS, so a
 #: jittery 30 fps source keeps every picture and a 60 fps one keeps every other.
@@ -140,6 +145,7 @@ class Row:
         self._bus_id = 0
         self._drops: dict[str, int] = {}
         self._sound_seen = False
+        self._sound_last: int | None = None  # the newest sound pts pushed in
 
     @property
     def is_stream(self) -> bool:
@@ -168,6 +174,10 @@ class Row:
                     _on_main(self._failed, str(error))
                     return
                 self.t0 = buffer.pts
+                # The sound the encode put out since this picture went in: on a slow encoder (seconds behind
+                # on a busy machine) the row would otherwise start that much later on sound than on pictures.
+                for recent in self.group.recent_sound(self.t0):
+                    self._push_sound(recent)
             src = self.video_src
             if src.get_property("current-level-buffers") >= src.get_property("max-buffers"):
                 self.stats.dropped_network += 1
@@ -183,30 +193,37 @@ class Row:
 
     def push_sound(self, sample: Gst.Sample) -> None:
         with self._lock:
-            if self.stopping:
-                return
-            if self.pipeline is None or self.t0 is None:
-                return  # not built yet (or reconnecting): it starts on a key frame with the sound after it
-            buffer = sample.get_buffer()
-            if self.sound_src is None:
-                counted(self._drops, "nopad", f"row {self.id}: sound dropped: the row was built without sound")
-                return
-            if buffer.pts == Gst.CLOCK_TIME_NONE:
-                counted(self._drops, "nopts", f"row {self.id}: sound dropped: no timestamp")
-                return
-            if buffer.pts < self.t0:
-                counted(self._drops, "early", f"row {self.id}: sound dropped: {(self.t0 - buffer.pts) / Gst.SECOND:.3f} s "
-                                              f"before the row's first picture")
-                return
-            src = self.sound_src
-            if src.get_property("current-level-buffers") >= src.get_property("max-buffers"):
-                counted(self._drops, "full", f"row {self.id}: sound dropped: the mux isn't taking it "
-                                             f"({src.get_property('current-level-buffers')} waiting)")
-                return
-            if not self._sound_seen:
-                self._sound_seen = True
-                log(f"row {self.id}: first sound {(buffer.pts - self.t0) / Gst.SECOND:+.3f} s from its first picture")
-            src.emit("push-buffer", self._shift(buffer))
+            self._push_sound(sample)
+
+    def _push_sound(self, sample: Gst.Sample) -> None:
+        """One encoded sound sample into the row (its lock held)."""
+        if self.stopping:
+            return
+        if self.pipeline is None or self.t0 is None:
+            return  # not built yet (or reconnecting): it starts on a key frame, and takes the sound after it then
+        buffer = sample.get_buffer()
+        if self._sound_last is not None and buffer.pts != Gst.CLOCK_TIME_NONE and buffer.pts <= self._sound_last:
+            return  # already in (pushed as the row started, from the encode's recent sound)
+        if self.sound_src is None:
+            counted(self._drops, "nopad", f"row {self.id}: sound dropped: the row was built without sound")
+            return
+        if buffer.pts == Gst.CLOCK_TIME_NONE:
+            counted(self._drops, "nopts", f"row {self.id}: sound dropped: no timestamp")
+            return
+        if buffer.pts < self.t0:
+            counted(self._drops, "early", f"row {self.id}: sound dropped: {(self.t0 - buffer.pts) / Gst.SECOND:.3f} s "
+                                          f"before the row's first picture")
+            return
+        src = self.sound_src
+        if src.get_property("current-level-buffers") >= src.get_property("max-buffers"):
+            counted(self._drops, "full", f"row {self.id}: sound dropped: the mux isn't taking it "
+                                         f"({src.get_property('current-level-buffers')} waiting)")
+            return
+        if not self._sound_seen:
+            self._sound_seen = True
+            log(f"row {self.id}: first sound {(buffer.pts - self.t0) / Gst.SECOND:+.3f} s from its first picture")
+        self._sound_last = buffer.pts
+        src.emit("push-buffer", self._shift(buffer))
 
     def _shift(self, buffer: Gst.Buffer) -> Gst.Buffer:
         out = fresh(buffer)
@@ -363,6 +380,7 @@ class Row:
             self.video_src = self.sound_src = None
             self.t0 = None
             self._sound_seen = False
+            self._sound_last = None
         if pipeline is None:
             return
         bus = pipeline.get_bus()
@@ -475,6 +493,9 @@ class Encode:
         #: from the input's timeline (learned from the first encoded sample, then taken off every one).
         self._first_in: dict[str, int] = {}
         self._offset: dict[str, int] = {}
+        #: The last SOUND_BACKLOG_NS of encoded sound, for a row that starts on a picture encoded before it.
+        self._sound_backlog: collections.deque = collections.deque()
+        self._backlog_lock = threading.Lock()
 
     def _build(self, caps: Gst.Caps) -> None:
         pipeline = Gst.Pipeline.new(f"streamy-encode-{self.preset.key}")
@@ -598,12 +619,24 @@ class Encode:
         if media == "sound":
             if self.sound_caps is None:
                 self.sound_caps = sample.get_caps()
+            pts = sample.get_buffer().pts
+            with self._backlog_lock:
+                self._sound_backlog.append(sample)
+                while pts != Gst.CLOCK_TIME_NONE and self._sound_backlog[0].get_buffer().pts + SOUND_BACKLOG_NS < pts:
+                    self._sound_backlog.popleft()
+            # Rows after the backlog's lock (a row starting holds its own lock, then takes that one).
             for row in list(self.rows.values()):
                 row.push_sound(sample)
         else:
             for row in list(self.rows.values()):
                 row.push_video(sample)
         return Gst.FlowReturn.OK
+
+    def recent_sound(self, since: int) -> list[Gst.Sample]:
+        """The encoded sound at or after ``since`` (pts) still held, oldest first."""
+        with self._backlog_lock:
+            return [s for s in self._sound_backlog if s.get_buffer().pts != Gst.CLOCK_TIME_NONE and
+                    s.get_buffer().pts >= since]
 
     def _input_timeline(self, sample: Gst.Sample, media: str) -> Gst.Sample:
         """The encoded sample on the timeline its input was pushed on. Rows interleave video and sound by
