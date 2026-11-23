@@ -33,7 +33,12 @@ picture-options='none'
 color-shading-type='solid'
 primary-color='$backdrop'
 KEYFILE
-  env -u DISPLAY -u WAYLAND_DISPLAY \
+  # The reference's clock: about 16:20 local, so 14:20 today reads "2 h ago".
+  utc=$(date -u +%H:%M); off=$(( 16 * 60 + 20 - (10#${utc%:*} * 60 + 10#${utc#*:}) ))
+  (( off > 720 )) && off=$(( off - 1440 )); (( off <= -720 )) && off=$(( off + 1440 ))
+  sign=-; (( off < 0 )) && { sign=+; off=$(( -off )); }
+  tz=$(printf 'LUMA%s%02d:%02d' "$sign" $(( off / 60 )) $(( off % 60 )))
+  env -u DISPLAY -u WAYLAND_DISPLAY TZ="$tz" \
     XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" XDG_DATA_HOME="$out/data" \
     GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none NO_AT_BRIDGE=1 \
     LUMA_BANNER_OUT="$out" LUMA_BANNER_MODE="$mode" \

@@ -92,7 +92,12 @@ async function main() {
     await sleep(2000);
     const banner = new ContinueBanner();
     globalThis._lumaBanner = banner;
-    const offer = busy => banner.offer({device: 'ThinkPad', windows: 11, apps: APPS, busy}, () => {}, () => {});
+    // The reference's times: run.sh sets TZ so that it is about 16:20 here.
+    const now = Date.now() / 1000;
+    const [y, m, d] = GLib.DateTime.new_now_local().get_ymd();
+    const t1420 = GLib.DateTime.new_local(y, m, d, 14, 20, 0).to_unix();
+    const offer = busy => banner.offer({device: 'ThinkPad', windows: 11, apps: APPS, busy, taken: now - 240},
+        () => {}, () => {});
     try {
         offer(false);
         await capture('offer');
@@ -115,12 +120,12 @@ async function main() {
         await capture('local');
         banner.close();
         await sleep(1500);
-        banner.continued({device: 'Surface', at: Date.now() / 1000 - 7200});
+        banner.continued({device: 'Surface', at: t1420});
         await capture('continued');
         banner.close();
         await sleep(1500);
         banner.offer({device: 'Surface', windows: 7, apps: APPS.slice(0, 5),
-            continuedAt: Date.now() / 1000 - 600}, () => {}, () => {});
+            continuedAt: t1420, taken: Date.now() / 1000 - 600}, () => {}, () => {});
         await capture('reverse');
         banner.offer({device: 'Fairphone', windows: 1,
             apps: [{id: 'org.projectluma.Messages.desktop', windows: 1, name: 'Messages', icon: 'org.projectluma.Notes'}],

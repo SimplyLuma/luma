@@ -26,7 +26,10 @@ Not now declines it until a newer one. Snapshots record continuedFrom.
 messageList.js: a notification can draw content below its body
 (notification.lumaContent, built per message and rebuilt in place), with
 its own buttons that change the notification in place instead of marking it
-acted on and closing its card, equal-width or at the end of the row.
+acted on and closing its card, equal-width or at the end of the row (a
+closing row at the end sits 6 px under the content). The banner's time is
+when its subject happened: the snapshot's for an offer, the continue's on
+the device continued from.
 
 Snapshots carry each app's name and icon, so a device without the app
 still shows which app it is; for an app neither installed nor named, the
@@ -44,19 +47,6 @@ the focused window keeps the focus for 3 s against apps presenting late,
 until the person types or clicks; apps that reopen their own windows get
 3 s before being asked for more.
 ---
- data/gnome-shell-icons.gresource.xml          |   1 +
- data/gnome-shell-theme.gresource.xml          |   1 +
- .../status/luma-continue-layers-symbolic.svg  |   6 +
- data/theme/luma-continue.css                  |  51 ++
- js/js-resources.gresource.xml                 |   1 +
- js/ui/lumaContinue.js                         | 493 ++++++++++++++++++
- js/ui/lumaSession.js                          | 247 ++++++++-
- js/ui/messageList.js                          |  51 +-
- 8 files changed, 828 insertions(+), 23 deletions(-)
- create mode 100644 data/icons/scalable/status/luma-continue-layers-symbolic.svg
- create mode 100644 data/theme/luma-continue.css
- create mode 100644 js/ui/lumaContinue.js
-
 diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
 index 21e3eec..a259d13 100644
 --- a/data/gnome-shell-icons.gresource.xml
@@ -95,10 +85,10 @@ index 0000000..f7a95c3
 +</svg>
 diff --git a/data/theme/luma-continue.css b/data/theme/luma-continue.css
 new file mode 100644
-index 0000000..e8fc69f
+index 0000000..4be6d67
 --- /dev/null
 +++ b/data/theme/luma-continue.css
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,60 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Continue (ADR-055): what the banner adds below its body. Design:
 + * design-center mockups/continue/cn.css. Light values first; the banner's
@@ -127,12 +117,14 @@ index 0000000..e8fc69f
 +.luma-continue-progress-fill { height: 4px; border-radius: 3px; background-color: #3584e4; }
 +.luma-continue-progress-small .luma-continue-progress-fill { height: 3px; }
 +
-+/* The result list, grown in place: 28 px icon, name 12.5/650, reason 12/400. */
-+.luma-continue-list { margin-top: 12px; border-top: 1px solid rgba(127, 127, 127, 0.18); }
-+.luma-continue-row { spacing: 12px; padding: 9px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.14); }
-+.luma-continue-row:last-child { border-bottom-width: 0; }
-+.luma-continue-row-name { font-size: 12.5px; font-weight: 650; }
-+.luma-continue-row-reason { font-size: 12px; font-weight: 400; color: rgba(31, 35, 40, 0.66); }
++/* The result list, grown in place: 28 px icon, name 12.5/650, reason 12/400,
++ * each on a 16 px line; hairlines between rows. */
++/* 11 px: the content column already puts 1 px between the body and this box. */
++.luma-continue-list { margin-top: 11px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
++.luma-continue-row { spacing: 12px; padding: 9px 0; }
++.luma-continue-divider { height: 1px; background-color: rgba(0, 0, 0, 0.06); }
++.luma-continue-row-name { font-size: 12.5px; font-weight: 650; min-height: 16px; }
++.luma-continue-row-reason { font-size: 12px; font-weight: 400; min-height: 16px; color: rgba(31, 35, 40, 0.66); }
 +.luma-continue-open {
 +  height: 26px; padding: 0 12px; border-radius: 9px;
 +  background-color: #dfe1e4; font-size: 12px; font-weight: 650;
@@ -148,8 +140,15 @@ index 0000000..e8fc69f
 +.luma-surface-dark .luma-continue-row-reason,
 +.luma-surface-glass .luma-continue-note StLabel,
 +.luma-surface-glass .luma-continue-row-reason { color: rgba(231, 233, 232, 0.62); }
++.luma-surface-dark .luma-continue-list,
++.luma-surface-glass .luma-continue-list { border-top-color: rgba(255, 255, 255, 0.08); }
++.luma-surface-dark .luma-continue-divider,
++.luma-surface-glass .luma-continue-divider { background-color: rgba(255, 255, 255, 0.06); }
 +.luma-surface-dark .luma-continue-progress,
 +.luma-surface-glass .luma-continue-progress { background-color: rgba(255, 255, 255, 0.10); }
++
++/* Done, 6 px under the list. */
++.luma-notification-lip .notification-banner.luma-lip-card .message-action-bin.luma-notification-actions-end { padding-top: 6px; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
 index a771c23..3bf87c0 100644
 --- a/js/js-resources.gresource.xml
@@ -164,10 +163,10 @@ index a771c23..3bf87c0 100644
      <file>ui/lumaWellModel.js</file>
 diff --git a/js/ui/lumaContinue.js b/js/ui/lumaContinue.js
 new file mode 100644
-index 0000000..fb820c1
+index 0000000..96d6ecf
 --- /dev/null
 +++ b/js/ui/lumaContinue.js
-@@ -0,0 +1,493 @@
+@@ -0,0 +1,500 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// The Continue banner (ADR-055; design: design-center mockups/continue).
 +//
@@ -420,10 +419,13 @@ index 0000000..fb820c1
 +        });
 +    }
 +
-+    _set({title, body, actions = [], equal = false, state}) {
++    // when: what the banner is about happened then (a snapshot taken, a
++    // continue elsewhere); the source row shows its age. Otherwise now.
++    _set({title, body, actions = [], equal = false, state, when = null}) {
 +        const n = this._notification;
 +        this._state = state;
-+        n.set({title, body});
++        const datetime = when ? GLib.DateTime.new_from_unix_local(when) : GLib.DateTime.new_now_local();
++        n.set({title, body, datetime});
 +        n.clearActions();
 +        n.lumaContent.equalActions = equal;
 +        // In-place buttons: a Notification action would mark the banner acted
@@ -449,7 +451,7 @@ index 0000000..fb820c1
 +
 +    // 1, 2, 5 (reverse) and handheld: the question, with Continue and Not
 +    // now of equal weight.
-+    offer({device, windows, apps, busy = false, continuedAt = null, handheldApp = null},
++    offer({device, windows, apps, busy = false, continuedAt = null, handheldApp = null, taken = null},
 +        onContinue, onNotNow) {
 +        this._ensure('Luma Connect', CONNECT_ICON, MessageTray.Urgency.CRITICAL);
 +        rememberApps(apps);
@@ -463,7 +465,7 @@ index 0000000..fb820c1
 +        if (continuedAt && !handheldApp)
 +            body += ` · you continued there at ${clock(continuedAt)}`;
 +        this._set({
-+            title, body, equal: true, state: 'offer',
++            title, body, equal: true, state: 'offer', when: taken,
 +            actions: [['Continue', onContinue], ['Not now', onNotNow]],
 +        });
 +    }
@@ -541,7 +543,7 @@ index 0000000..fb820c1
 +        this._set({
 +            title: `Your windows continued on ${device}`,
 +            body: `At ${clock(at)}. Nothing here was closed.`,
-+            state: 'continued',
++            state: 'continued', when: at,
 +        });
 +    }
 +
@@ -632,6 +634,10 @@ index 0000000..fb820c1
 +            const list = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
 +                style_class: 'luma-continue-list', x_expand: true});
 +            for (const row of this._rows ?? []) {
++                // The hairline between rows is its own actor: a row's
++                // bottom border took its width but was not painted.
++                if (list.get_n_children())
++                    list.add_child(new St.Widget({style_class: 'luma-continue-divider', x_expand: true}));
 +                const line = new St.BoxLayout({style_class: 'luma-continue-row', x_expand: true});
 +                line.add_child(appIcon(row.id, 28));
 +                const text = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true,
@@ -662,7 +668,7 @@ index 0000000..fb820c1
 +    }
 +}
 diff --git a/js/ui/lumaSession.js b/js/ui/lumaSession.js
-index 502e3a9..f4ed014 100644
+index 502e3a9..e1f7dae 100644
 --- a/js/ui/lumaSession.js
 +++ b/js/ui/lumaSession.js
 @@ -12,6 +12,7 @@
@@ -906,7 +912,7 @@ index 502e3a9..f4ed014 100644
          log(`restored ${result.placed} of ${result.windows} windows in ${result.seconds.toFixed(1)} s` +
              (result.missing.length ? `; not installed: ${result.missing.join(', ')}` : '') +
              (result.unplaced.length ? `; didn't open in time: ${result.unplaced.join(', ')}` : ''));
-@@ -905,25 +988,145 @@ export class LumaSession {
+@@ -905,25 +988,146 @@ export class LumaSession {
                  return GLib.SOURCE_REMOVE;
              });
          }
@@ -1045,6 +1051,7 @@ index 502e3a9..f4ed014 100644
 +            apps: (offer.apps ?? []).map(id => ({id, ...(offer.appInfo?.[id] ?? {})})),
 +            busy: this._windows().length > 0,
 +            continuedAt,
++            taken: offer.taken,
 +        }, async () => {
 +            this._offering = null;
 +            try {
@@ -1066,7 +1073,7 @@ index 502e3a9..f4ed014 100644
  
      _appName(id) {
 diff --git a/js/ui/messageList.js b/js/ui/messageList.js
-index 9922cf5..7a84c0f 100644
+index 9922cf5..edcce3c 100644
 --- a/js/ui/messageList.js
 +++ b/js/ui/messageList.js
 @@ -628,6 +628,7 @@ export const Message = GObject.registerClass({
@@ -1112,7 +1119,7 @@ index 9922cf5..7a84c0f 100644
              button.visible = index < CARD_MAX_ACTIONS && !(this._inlineReply && this._allowInlineReply !== false);
              if (this._allowInlineReply !== undefined && isIncomingCallNotification(this.notification) && !button._lumaCallGlyph) {
                  const id = button._lumaAction.id;
-@@ -1139,6 +1159,35 @@ class NotificationMessage extends Message {
+@@ -1139,6 +1159,40 @@ class NotificationMessage extends Message {
          this._syncActionButtons();
      }
  
@@ -1123,6 +1130,11 @@ index 9922cf5..7a84c0f 100644
 +        for (const button of this._lumaButtons ?? [])
 +            button.destroy();
 +        this._lumaButtons = [];
++        // A closing row under grown content (a list) sits closer to it.
++        if (actions.some(action => action.end))
++            this._actionBin.add_style_class_name('luma-notification-actions-end');
++        else
++            this._actionBin.remove_style_class_name('luma-notification-actions-end');
 +        if (actions.length === 0)
 +            return;
 +        this._ensureActionBox();
