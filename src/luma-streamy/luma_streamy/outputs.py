@@ -531,6 +531,13 @@ class Encode:
                     _on_main(self.outputs._encode_failed, self, str(error))
                     return
                 self.t0 = buffer.pts
+            elif self._last_pts is not None and buffer.pts + Gst.SECOND < self._last_pts:
+                # The program was rebuilt (its clock starts again): carry on from the last picture sent, so
+                # the encoder and every row see time keep going instead of dropping everything as "before t0".
+                sent = self._last_pts - self.t0
+                self.t0 = buffer.pts - sent - Gst.SECOND // og.FPS
+                self._last_pts = None
+                log(f"encode {self.preset.key}: the program restarted; timestamps carry on from {sent / Gst.SECOND:.1f} s")
             if buffer.pts < self.t0:
                 return
             # The encode is FPS: a picture closer than ~3/4 of a frame to the last one kept is dropped here,
