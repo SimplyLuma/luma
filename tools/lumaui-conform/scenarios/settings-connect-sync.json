@@ -315,10 +315,10 @@
   },
   {
    "name": "newkey-lower",
-   "about": "The same page scrolled 600 px: the held-requests line under Devices, Replaced today · not saved yet",
+   "about": "The same page scrolled 560 px (the new-key page is shorter: no storage bar): the held-requests line under Devices, Replaced today · not saved yet",
    "spec": [
     {
-     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.settings('newkey', 2); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; page.style.marginTop = '-600px'; })()",
+     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.settings('newkey', 2); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; page.style.marginTop = '-560px'; })()",
      "wait": 500
     }
    ],
@@ -328,7 +328,7 @@
       "LUMA_SETTINGS_PAGE": "sync",
       "LUMA_SETTINGS_SYNC_STATE": "newkey",
       "LUMA_SETTINGS_SYNC_HELD": "2",
-      "LUMA_SETTINGS_SCROLL": "600"
+      "LUMA_SETTINGS_SCROLL": "560"
      }
     }
    ]
