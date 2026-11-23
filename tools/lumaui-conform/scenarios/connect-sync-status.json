@@ -79,6 +79,17 @@
      "wait": 600
     }
    ]
+  },
+  {
+   "name": "newkey",
+   "about": "status.html?state=newkey (f10cf9b): New recovery key, Show new key…",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "document.getElementById('q').innerHTML = CS.pop('newkey');",
+     "wait": 600
+    }
+   ]
   }
  ],
  "phone_states": [],
