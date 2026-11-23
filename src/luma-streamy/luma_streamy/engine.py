@@ -45,6 +45,8 @@ FADE_MS = 300
 #: picture in the mixer by then: the switch is frame-accurate on every canvas, the outputs' too.
 LEAD_NS = 2 * Gst.SECOND // 60
 LEAD_MS = 34
+#: A parked camera has this long to send its next picture before a change of scene starts without it.
+PARKED_WAIT_MS = 250
 #: Mixer pad stacking: each scene's widgets in their order, the shown scene above the one it replaces.
 ZSTEP = 10_000
 
@@ -340,6 +342,13 @@ class Feed:
     pad: Gst.Pad | None = None
     gate: "Animation | None" = None
     gate_on: bool = True
+    #: A camera's park valve (before decoding): closed while no shown scene uses it.
+    park: Gst.Element | None = None
+    parked: bool = False
+    #: A parked camera passes nothing (its next picture is waited for); a parked screen one picture a
+    #: second (it may send nothing new for long), so a switch shows a recent one at once.
+    waits: bool = False
+    passed: float = 0.0
     shown: bool = False
     watchdog: int = 0
     generation: int = 0
@@ -724,6 +733,9 @@ class Engine(GObject.Object):
         #: Each layer's lumaframe -> its widget's id; pads placed by a glide's controllers, not by _place.
         self._frames: dict[Gst.Element, str] = {}
         self._gliding: set[Gst.Pad] = set()
+        self._shown_ids: frozenset = frozenset()
+        #: A change of scene waiting for parked cameras' first pictures: (previous, active, timer, probes).
+        self._pending: tuple | None = None
         #: Picture widgets without a live picture show a card (graph.placeholder_chain) in their place.
         self.placeholders: dict[str, Branch] = {}
         #: ``widget`` as canvas ``fmt`` has it (its placement and Look there); the window's project knows.
@@ -1162,6 +1174,7 @@ class Engine(GObject.Object):
         if switching:
             self._ranks = {active: 2, previous: 1} if previous is not None else {active: 2}
         self._active_id = active
+        self._shown_ids = frozenset(w.id for w in (scene.widgets if scene else []))
         for widget_id, key in keys.items():
             sid, zorder, w = wanted[widget_id]
             branch = self.branches.get(widget_id)
@@ -1170,9 +1183,13 @@ class Engine(GObject.Object):
                 self.update_widget(w, zorder)
             else:
                 self._add_branch(w, zorder, sid, key)
+        pending = self._pending
+        if switching and pending is not None:
+            previous = pending[0]  # still on screen: the change waiting for its pictures never started
+            self._cancel_pending()
         if switching and previous is not None:
-            self._switch(previous, active)
-        else:
+            self._begin_switch(previous, active)
+        elif self._pending is None:
             self._sync_shown()
         # Placeholders: every shown picture widget of this scene whose source has no picture yet.
         cards = {}
@@ -1491,6 +1508,10 @@ class Engine(GObject.Object):
         feed = Feed(key, widget.link, elements, widget.has_picture, generation=self._generation, device=device,
                     started=time.monotonic())
         feed.still = graph.is_still(widget, self.fake)
+        feed.park = next((e for e in elements if e.get_name().endswith("-park")), None)
+        feed.waits = widget.kind == "camera"
+        if feed.park is not None and not feed.waits:
+            feed.park.get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, self._trickle, weakref.ref(feed))
         if not widget.has_picture:
             target = self.pipeline.get_by_name(chain.target)
             pad = target.request_pad_simple("sink_%u")
@@ -1877,8 +1898,8 @@ class Engine(GObject.Object):
             if applied != entry[0]:
                 for name, value in zip(self._GEOMETRY, entry[0]):
                     pad.set_property(name, value)
-            if widget_id is not None:
-                boxes[widget_id] = entry[1]
+            if widget_id is not None and widget_id in self._shown_ids:
+                boxes[widget_id] = entry[1]  # only the shown scene's: the window outlines those
         with self._geom_lock:
             program.composited.append((pts, boxes))
             del program.composited[:-16]
@@ -2044,6 +2065,7 @@ class Engine(GObject.Object):
             return False
 
         GLib.timeout_add(FADE_MS + LEAD_MS, done)
+        self._sync_parking()  # a camera only another scene shows parks once it has its first picture
         return False
 
 
@@ -2097,7 +2119,83 @@ class Engine(GObject.Object):
                     if on:
                         self._push_last(branch, layer)
         self._sync_gates(0)
+        self._sync_parking()
 
+
+    def _sync_parking(self) -> None:
+        """A camera no shown scene uses, once it has shown a picture, parks: open, its pictures dropped
+        before decoding. One a shown scene uses passes them."""
+        if self._pending is not None or self._switch_timer:
+            return  # a change of scene under way still draws the cameras it moves between
+        for feed in self.feeds.values():
+            if feed.park is not None and feed.shown:
+                self._set_parked(feed, not self._feed_on(feed))
+
+    @staticmethod
+    def _set_parked(feed: Feed, parked: bool) -> None:
+        if feed.parked == parked:
+            return
+        feed.parked = parked
+        if feed.waits:
+            feed.park.set_property("drop", parked)
+
+    @staticmethod
+    def _trickle(_pad, _info, ref) -> Gst.PadProbeReturn:
+        """A parked screen's pictures: one a second passes, the rest are dropped before the GPU."""
+        feed = ref()
+        if feed is None or not feed.parked:
+            return Gst.PadProbeReturn.OK
+        now = time.monotonic()
+        if now - feed.passed >= 1.0:
+            feed.passed = now
+            return Gst.PadProbeReturn.OK
+        return Gst.PadProbeReturn.DROP
+
+    def _begin_switch(self, previous: str, active: str | None) -> None:
+        """Change scene now, or, when a camera the new scene shows is parked, as soon as it has sent its
+        next picture (at most PARKED_WAIT_MS): the change starts on a frame that has every picture in it."""
+        incoming = [f for f in self.feeds.values() if f.parked and any(b.scene_id == active for b in self._branches_of(f))]
+        for feed in incoming:
+            if not feed.waits:
+                self._set_parked(feed, False)  # a screen: its picture of the last second shows at once
+        parked = [f for f in incoming if f.waits]
+        if not parked:
+            self._switch(previous, active)
+            return
+        waiting = {f.key for f in parked}
+        probes, told = [], set()
+
+        def arrived(_pad, _info, key):
+            # Removed with the change (_cancel_pending), never from here: one id, removed once.
+            if key not in told:
+                told.add(key)
+                GLib.idle_add(ready, key)
+            return Gst.PadProbeReturn.OK
+
+        def ready(key=None) -> bool:
+            pending = self._pending
+            if pending is None or pending[1] != active:
+                return False
+            waiting.discard(key)
+            if key is None or not waiting:
+                self._cancel_pending()
+                self._switch(previous, active)
+            return False
+
+        for feed in parked:
+            sink = feed.elements[-1].get_static_pad("sink")
+            probes.append((sink, sink.add_probe(Gst.PadProbeType.BUFFER, arrived, feed.key)))
+            self._set_parked(feed, False)
+        self._pending = (previous, active, GLib.timeout_add(PARKED_WAIT_MS, ready), probes)
+
+    def _cancel_pending(self) -> None:
+        pending, self._pending = self._pending, None
+        if pending is None:
+            return
+        _previous, _active, timer, probes = pending
+        GLib.source_remove(timer)  # (a timer that fired removed itself first: ready runs once)
+        for pad, probe in probes:
+            pad.remove_probe(probe)
 
     def _switch(self, previous: str, active: str | None) -> None:
         """From scene ``previous`` to ``active``, on every canvas at once: a cut, or a fade over
@@ -2174,6 +2272,7 @@ class Engine(GObject.Object):
                 if not self._on(branch):
                     for layer in branch.layers.values():
                         layer.valve.set_property("drop", True)
+            self._sync_parking()
             return False
 
         self._switch_timer = GLib.timeout_add(int(ms if duration else 0) + 2 * LEAD_MS, done)

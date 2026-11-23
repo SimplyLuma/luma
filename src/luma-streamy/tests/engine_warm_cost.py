@@ -18,8 +18,9 @@ import time
 os.environ.setdefault("STREAMY_FAKE_SOURCES", "1")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-CAMERAS = ("video/x-raw,format=YUY2,width=1280,height=720,framerate=30/1",
-           "image/jpeg,width=1920,height=1080,framerate=30/1")
+CAMERAS = tuple(c for i, c in enumerate(("video/x-raw,format=YUY2,width=1280,height=720,framerate=30/1",
+                                          "image/jpeg,width=1920,height=1080,framerate=30/1"))
+                if str(i) in os.environ.get("STREAMY_WARM_CAMERAS", "01"))
 DISPLAY = "video/x-raw,format=BGRx,width=1920,height=1080,framerate=30/1"
 
 
@@ -57,9 +58,11 @@ def child(mode: str, seconds: float) -> dict:
         loop.run()
 
     if mode == "sources":
-        parts = [f"videotestsrc is-live=true pattern=smpte100 ! {CAMERAS[0]} ! fakesink sync=false",
-                 f"videotestsrc is-live=true pattern=smpte100 ! {CAMERAS[1].replace('image/jpeg', 'video/x-raw,format=I420')}"
-                 f" ! jpegenc quality=60 ! fakesink sync=false"]
+        parts = [f"videotestsrc is-live=true pattern=smpte100 ! {caps.replace('image/jpeg', 'video/x-raw,format=I420')}"
+                 + (" ! jpegenc quality=60" if caps.startswith("image/jpeg") else "") + " ! fakesink sync=false"
+                 for caps in CAMERAS]
+        if not parts:
+            return {"cpu_percent": 0.0, "rss_mib": 0.0, "threads": 0}
         pipeline = Gst.parse_launch(" ".join(parts))
         pipeline.set_state(Gst.State.PLAYING)
         result = measure(seconds, run)
@@ -73,6 +76,9 @@ def child(mode: str, seconds: float) -> dict:
     other = project.add_scene("Cameras")
     display = project.add_widget(shown.id, "display", source={"fake-caps": DISPLAY})
     display.x, display.y, display.width, display.height = 0, 0, 1920, 1080
+    if os.environ.get("STREAMY_WARM_DISPLAY"):
+        # A second display in the other scene: displays are never parked (a still screen sends nothing new).
+        project.add_widget(other.id, "display", source={"fake-caps": DISPLAY})
     for i, caps in enumerate(CAMERAS):
         cam = project.add_widget(other.id, "camera", source={"camera": f"cam-{i}", "fake-caps": caps})
         cam.x, cam.y, cam.width, cam.height = 960 * i, 540, 960, 540
@@ -103,7 +109,7 @@ def main() -> int:
         results[mode] = json.loads(line)
         print(mode, results[mode])
     added = results["warm"]["cpu_percent"] - results["cold"]["cpu_percent"] - results["sources"]["cpu_percent"]
-    print(f"two warm cameras: +{results['warm']['cpu_percent'] - results['cold']['cpu_percent']:.1f}% CPU in all, "
+    print(f"{len(CAMERAS)} warm camera(s): +{results['warm']['cpu_percent'] - results['cold']['cpu_percent']:.1f}% CPU in all, "
           f"of which their stand-in picture making {results['sources']['cpu_percent']:.1f}%: Streamy adds "
           f"{added:.1f}% (one core = 100%); memory +{results['warm']['rss_mib'] - results['cold']['rss_mib']:.1f} MiB")
     return 0

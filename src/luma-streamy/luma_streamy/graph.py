@@ -312,6 +312,12 @@ def picture_chain(widget: Widget, zorder: int, *, fake: bool = False, fd: int | 
     ``hw_decode``)."""
     prefix = branch_prefix(widget, generation)
     elements = _capture_head(widget, prefix, fake, fd, node, hw_decode)
+    if widget.kind in ("camera", "display", "window"):
+        # Parked while no shown scene uses it: the source stays open, its pictures are dropped before
+        # they are decoded, uploaded or converted (its stream stays negotiated). A camera's all of them;
+        # a screen's but one a second (Engine._trickle), so it has a recent picture to show at once.
+        at = next((i for i, e in enumerate(elements) if e.factory == "decodebin"), len(elements))
+        elements.insert(at, Element("valve", f"{prefix}-park", {"drop": False, "drop-mode": "forward-sticky-events"}))
     elements += [
         Element("queue", f"{prefix}-queue", {"max-size-buffers": 2, "leaky": 2}),
         Element("glupload", f"{prefix}-upload"),

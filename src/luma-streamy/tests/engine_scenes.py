@@ -88,11 +88,14 @@ def main() -> int:
     camera.effects.stroke_width = 0
     display = project.add_widget(two.id, "display")
     display.x, display.y, display.width, display.height = 0, 0, 960, 540
+    side = project.add_widget(two.id, "camera", source={
+        "camera": "side-cam", "fake-caps": "image/jpeg,width=640,height=360,framerate=30/1"})
+    side.x, side.y, side.width, side.height = 0, 600, 640, 360  # in Two only: parked while One shows
     twin = project.paste_widget(two.id, camera)  # linked: the same camera, its own place
     twin.x, twin.y, twin.width, twin.height = 960, 540, 960, 540
     assert twin.link == camera.link
 
-    points = {"display": (480, 270), "camera-small": (1640, 835), "camera-big": (1100, 650)}
+    points = {"display": (480, 270), "camera-small": (1640, 835), "camera-big": (1100, 650), "side": (320, 780)}
     fanout = Fanout(points)
     engine = Engine(fake=True, preview=False)
     engine.scenes_of = lambda: project.scenes
@@ -108,18 +111,24 @@ def main() -> int:
     engine.start(project)
     engine.fanout = fanout
     engine.sync_taps()
-    assert until(lambda: all(f.shown for f in engine.feeds.values()) and len(engine.feeds) == 2, 15), \
+    assert until(lambda: all(f.shown for f in engine.feeds.values()) and len(engine.feeds) == 3, 15), \
         f"sources not warm: {[(k, f.shown) for k, f in engine.feeds.items()]}"
     print("warm:", sorted(engine.feeds), "opened", len(opened))
-    assert len(opened) == 2, opened  # the camera once for both scenes, the display once
+    assert len(opened) == 3, opened  # the camera once for both scenes, the display and the side camera once
+    parked = engine.branches[side.id].feed
+    assert until(lambda: parked.parked and parked.park.get_property("drop"), 3), "a camera no shown scene uses kept decoding"
     feed = engine.branches[camera.id].feed
     head = feed.elements[0]
     assert engine.branches[twin.id].feed is feed, "the linked camera has a capture of its own"
     run(1.5)
 
     # 1. A cut to the scene with the warm display: it shows on the first frame the outputs get.
+    engine.switched_at = {}
+    asked = time.monotonic()
     project.activate(two.id)
     engine.show_scene(two)
+    assert until(lambda: "landscape" in engine.switched_at, 1), "the cut never started"
+    print(f"cut started {(time.monotonic() - asked) * 1000:.0f} ms after it was asked (a parked camera's picture)")
     start = engine.switched_at["landscape"]
     assert until(lambda: len(fanout.after(start + 6 * FRAME)) > 0, 5), "no output pictures after the cut"
     first_pts, first = fanout.after(start)[0]
@@ -130,8 +139,10 @@ def main() -> int:
     assert first["display"] > BG + 40, f"the display wasn't on the first frame after the cut: {first}"
     assert first["camera-big"] > BG + 40, first  # the big box (the small one lies inside it)
     assert first_pts - start < 2 * FRAME, "the first frame after the cut came late"
+    assert first["side"] > BG + 40, f"the parked camera wasn't on the first frame after the cut: {first}"
+    assert not parked.park.get_property("drop")
     assert not engine.placeholders, f"a card showed on the switch: {list(engine.placeholders)}"
-    assert len(opened) == 2 and engine.branches[camera.id].feed is feed and feed.elements[0] is head, \
+    assert len(opened) == 3 and engine.branches[camera.id].feed is feed and feed.elements[0] is head, \
         "the camera was opened again"
     assert head.get_state(0)[1] == Gst.State.PLAYING
 
@@ -153,12 +164,16 @@ def main() -> int:
 
     pads.update(small=engine.branches[camera.id].layers["landscape"].pad, big=engine.branches[twin.id].layers["landscape"].pad)
     mixer.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, geometry)
+    engine.switched_at = {}
     project.activate(one.id)
     engine.show_scene(one)
+    assert until(lambda: "landscape" in engine.switched_at, 1)
     back = engine.switched_at["landscape"]
     run(0.8)
+    engine.switched_at = {}
     project.activate(two.id)
     engine.show_scene(two)
+    assert until(lambda: "landscape" in engine.switched_at, 1)
     fade = engine.switched_at["landscape"]
     assert until(lambda: len(fanout.after(fade + 400 * Gst.MSECOND)) > 3, 5), "no output pictures after the fade"
     seen = [(pts - fade, s["display"]) for pts, s in fanout.after(fade - 2 * FRAME)]
@@ -180,7 +195,7 @@ def main() -> int:
     assert xs[0] <= 970 and all(b >= a for a, b in zip(xs, xs[1:])) and xs[-1] >= 1390, xs
     settled = [g for t, g in track if t > back + 340 * Gst.MSECOND and t < fade]
     assert settled and settled[-1]["small"][:3] == (1400, 700, 480) and settled[-1]["big"][3] == 0.0, settled[-1:]
-    assert len(opened) == 2 and engine.branches[camera.id].feed is feed, "a scene change opened a source"
+    assert len(opened) == 3 and engine.branches[camera.id].feed is feed, "a scene change opened a source"
     engine.stop(wait=5.0)
     print("ok: switches open nothing; the cut shows on the first frame; the fade reaches full alpha in 300 ms; "
           "the camera glides")

@@ -397,8 +397,15 @@ class StreamyWindow(AppWindow):
         w = scene.widget(self.selected) if scene is not None and self.selected else None
         return w is not None and w.has_picture
 
+    def _on_stage(self, widget_id: str) -> bool:
+        """``widget_id`` is a widget of the scene shown (the previews hold only its boxes)."""
+        scene = self.project.active_scene
+        return scene is not None and scene.widget(widget_id) is not None
+
     def _sync_rect(self, w: Widget) -> None:
         """Every preview's box for ``w`` where its canvas has it (a linked placement follows)."""
+        if not self._on_stage(w.id):
+            return  # a linked widget of another scene: its box shows when its scene does
         for fmt, arrange in self.arranges.items():
             view = self.project.view_on(w, fmt)
             arrange.set_item_rect(w.id, view.x, view.y, view.width, view.height)
@@ -2862,7 +2869,7 @@ class StreamyWindow(AppWindow):
                      height: float) -> None:
         """The preview on screen now draws ``widget_id`` here: a dragged widget's outline stays on its picture."""
         if fmt != self.project.format or widget_id not in self._following or \
-                not hasattr(self.arrange, "set_item_shown_rect"):
+                not hasattr(self.arrange, "set_item_shown_rect") or not self._on_stage(widget_id):
             return
         self.arrange.set_item_shown_rect(widget_id, x, y, width, height)
         final = self._following[widget_id]
@@ -3423,6 +3430,11 @@ class StreamyWindow(AppWindow):
             self.switch_scene(scene_id)
 
     def switch_scene(self, scene_id: str) -> None:
+        # A drag's outline belongs to its scene's preview: the next scene's has none of its boxes.
+        for widget_id in list(self._following):
+            if self._on_stage(widget_id) and hasattr(self.arrange, "clear_item_shown_rect"):
+                self.arrange.clear_item_shown_rect(widget_id)
+        self._following.clear()
         self.project.activate(scene_id)
         self.select(None)  # a selection belongs to its scene
         self._show_scene()
@@ -3479,8 +3491,6 @@ class StreamyWindow(AppWindow):
 
     def _canvas_more(self, fmt: str) -> list:
         """A canvas panel's ⋯: turn it off, and the other canvas on or off ("· Off" while it is off)."""
-        from luma_appkit import MenuItem
-
         rows = []
         for key in sorted(FORMATS, key=lambda k: k != fmt):
             name = canvas_name(key)
