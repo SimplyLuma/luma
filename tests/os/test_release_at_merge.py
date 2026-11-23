@@ -286,7 +286,9 @@ class Range(unittest.TestCase):
         self.assertEqual(todo['gnome-shell']['to'], '1.luma.203%{?dist}')
         through = repo.git('rev-parse', 'HEAD')
         pr.apply(repo.root, {'gnome-shell': '1.luma.203%{?dist}'})
-        repo.commit(f'release: gnome-shell 1.luma.203\n\n{pr.THROUGH}: {through}')
+        repo.git('add', '-A')
+        subprocess.run(['git', '-C', str(repo.root), '-c', f'user.name={ram.BOT[0]}', '-c', f'user.email={ram.BOT[1]}',
+                        'commit', '-q', '-m', f'release: gnome-shell 1.luma.203\n\n{pr.THROUGH}: {through}'], check=True)
         self.assertEqual(ram.unreleased(repo.git('rev-parse', 'HEAD')), {})
         # A hand release after an unreleased change does not cover it.
         b = repo.commit('foo code (#2)', {'src/luma-foo/foo.py': 'two\n'})

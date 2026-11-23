@@ -182,7 +182,10 @@ def last_release(tip, root=None):
     """(release commit, Release-through) of the newest release commit on tip's
     first-parent history; before the first one, the main commit before
     release-at-merge started."""
-    out = git('log', '--first-parent', '-n', '2000', '--format=%H', f'--grep=^{pr.THROUGH}: ', tip, root=root).split()
+    # Only the release job's own commits count; a message quoting the trailer does not.
+    out = [line.split()[0] for line in git('log', '--first-parent', '-n', '2000', '--format=%H %ae',
+                                           f'--grep=^{pr.THROUGH}: ', tip, root=root).splitlines()
+           if line.split()[1:] == [BOT[1]]]
     if out:
         return out[0], trailers(out[0], root)[pr.THROUGH]
     intro = git('log', '--first-parent', '--diff-filter=A', '--format=%H', tip, '--',
@@ -206,7 +209,8 @@ def unreleased(tip, root=None):
     state = {}
     found = pr.packages(pr.Tree(root, tip))
     for commit in commits:
-        if pr.THROUGH in trailers(commit, root):
+        if pr.THROUGH in trailers(commit, root) and \
+                git('log', '-1', '--format=%ae', commit, root=root).strip() == BOT[1]:
             continue
         parent = rev(commit + '^1', root)
         base, head = pr.Tree(root, parent), pr.Tree(root, commit)
@@ -265,8 +269,8 @@ def pull_of(commit):
 
 
 def workflow_paths(root=None):
-    root = root or ROOT
     """{workflow file: [pull_request path globs]} for workflows that build RPMs."""
+    root = root or ROOT
     found = {}
     for path in sorted((root / '.github/workflows').glob('*.yml')):
         text = path.read_text()
@@ -369,9 +373,13 @@ def cmd_release(args):
     if not todo:
         print(f'{tip[:12]}: nothing to release')
         return 0
+    # A release this cannot count stays unreleased (preflight keeps refusing
+    # it) until a pull request sets it by hand; the rest go out now.
     stuck = sorted(name for name, row in todo.items() if not row['to'])
-    if stuck:
-        raise SystemExit(f'cannot count the next release of {", ".join(stuck)}; set it by hand in a pull request')
+    for name in stuck:
+        print(f"FAIL {name}: cannot count the release after {todo.pop(name)['from']}; set it by hand in a pull request")
+    if not todo:
+        return 1
     found = pr.packages(pr.Tree(ROOT, tip))
     flows = workflow_paths()
     assigned = {name: row['to'] for name, row in todo.items()}
@@ -464,7 +472,7 @@ def cmd_release(args):
             inputs = {k: v for k, v in inputs.items() if re.search(rf'^      {k}:$', text, re.M)}
             dispatch(workflow, tag, inputs)
             print(f'dispatched {workflow} on {tag} for {", ".join(names)}')
-    return 0
+    return 1 if stuck else 0
 
 
 def push(env):
