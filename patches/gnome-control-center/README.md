@@ -363,3 +363,9 @@ as before. Narrowing shows the page the window was on; a window opened narrow
 shows the list unless a page was asked for. A TV keeps its frame.
 `test-luma-window` covers open narrow, push/Back, widen, narrow again and a
 1180 px open.
+
+`0113-lumaui-windows-reopen-after-restart.patch`: Windows & Workspaces gets a
+Windows group with "Reopen windows after restart" (Lucide `rotate-ccw`),
+bound to `org.projectluma.session` `reopen-windows`, the shell's session
+restore (ADR-055, gnome-shell 0392). Without that schema the group is left
+out. Control center .77.
