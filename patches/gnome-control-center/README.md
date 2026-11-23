@@ -384,7 +384,7 @@ artwork; `LUMA_SETTINGS_SYNC_SHEET=show|ticked|confirm|join|enter|key` shows
 one sheet alone for conform. Test: luma-settings-connect-sync (words; a
 stand-in luma-connect-syncd on a private bus: the tick gates Continue, Cancel
 leaves Sync off, three words gate Turn on Sync, SetCategory). Release
-`1.luma.75`; needs platform `1.luma.155` (Prairie cloud-off, cloud-alert,
+`1.luma.77`; needs platform `1.luma.155` (Prairie cloud-off, cloud-alert,
 laptop).
 
 Review 1 (design-center daccee5): the hero says Off / Waiting for approval
