@@ -206,7 +206,7 @@ index 0000000..8507164
 +  <rect width="20" height="15" x="2" y="7" rx="2" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 889936a..b1c343a 100644
+index 889936a..6239514 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
 @@ -3281,3 +3281,154 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
@@ -348,7 +348,7 @@ index 889936a..b1c343a 100644
 +.luma-sync-appr-tv .luma-sync-appr-wait-icon { icon-size: 21px; }
 +.luma-sync-appr-tv .luma-sync-appr-wait-text { font-size: 18.75px; }
 +.luma-sync-appr-tv .luma-sync-appr-buttons { margin-top: 24px; spacing: 12px; }
-+.luma-sync-appr-tv .luma-sync-appr-button { height: 45px; border: 4.5px solid transparent; border-radius: 16.5px; font-size: 19.5px; }
++.luma-sync-appr-tv .luma-sync-appr-button { height: 44px; border: 5px solid transparent; border-radius: 16.5px; font-size: 19.5px; }
 +.luma-sync-appr-tv .luma-sync-appr-button:focus { border-color: #ffffff; }
 +
 +/* An app still restoring (restore.html .cs-tile): the ring in the accent. */
