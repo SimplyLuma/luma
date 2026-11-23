@@ -74,6 +74,10 @@ class Throttle:
             for a, b, up in ((client, server, True), (server, client, False)):
                 threading.Thread(target=self._pump, args=(a, b, up), daemon=True).start()
 
+    def _hold(self) -> None:
+        while self.mode == "stall":
+            time.sleep(0.02)
+
     def _pump(self, src: socket.socket, dst: socket.socket, up: bool) -> None:
         budget, last = 0.0, time.monotonic()
         try:
@@ -92,13 +96,17 @@ class Throttle:
                         continue
                     size = int(min(size, budget))
                 data = src.recv(size)
+                self._hold()  # a stall began while this waited: nothing (not even an end) gets through
                 if not data:
+                    why = "end"
                     break
                 if up and self.mode == "slow":
                     budget -= len(data)
                 dst.sendall(data)
-        except OSError:
-            pass
+        except OSError as error:
+            why = str(error)
+            self._hold()
+        print(f"proxy: {'to the server' if up else 'from the server'} closed ({why})", flush=True)
         for s in (src, dst):
             try:
                 s.close()
