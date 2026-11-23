@@ -44,12 +44,30 @@ function measure(actor, depth = 0, list = []) {
 
 async function capture(name) {
     await sleep(900);
+    // The card the notification is shown in: a desktop card in the message
+    // tray's banner bin, or the lip card on a handheld.
+    const find = actor => {
+        if (actor.notification && actor.notification === globalThis._lumaBanner?._notification && actor.visible)
+            return actor;
+        for (const child of actor.get_children()) {
+            const found = find(child);
+            if (found)
+                return found;
+        }
+        return null;
+    };
     const bin = Main.messageTray._bannerBin;
-    const banner = bin.get_first_child();
+    const message = find(global.stage);
+    const banner = message?.get_parent() ?? null;
     const [x, y] = banner ? banner.get_transformed_position() : [0, 0];
     const [w, h] = banner ? banner.get_transformed_size() : [0, 0];
     const parts = banner ? measure(banner) : [];
-    records.push({name, mode, banner: {x, y, width: w, height: h}, parts});
+    const tray = Main.messageTray;
+    const debug = {cards: tray._cards?.length, queue: tray._notificationQueue?.length, blocked: tray._bannerBlocked,
+        state: banner ? null : String(globalThis._lumaBanner?._notification?.lifecycleState),
+        presentation: Main.presentation?.mode ?? Main.sessionMode.currentMode, bin: bin.get_n_children(),
+        message: Boolean(message)};
+    records.push({name, mode, banner: {x, y, width: w, height: h}, parts, debug});
     if (banner && w > 0) {
         const pad = 30;
         const file = Gio.File.new_for_path(`${out}/${name}-${mode}.png`);
@@ -63,6 +81,7 @@ async function capture(name) {
 async function main() {
     await sleep(2000);
     const banner = new ContinueBanner();
+    globalThis._lumaBanner = banner;
     const offer = busy => banner.offer({device: 'ThinkPad', windows: 11, apps: APPS, busy}, () => {}, () => {});
     try {
         offer(false);
@@ -77,7 +96,7 @@ async function main() {
         await capture('restoring');
         banner.result({result: RESULT, device: 'ThinkPad', at: Date.now() / 1000 - 240});
         await capture('partial');
-        banner._notification.actions.find(a => a.label === 'Show')?.activate();
+        banner._notification.lumaContent.actions.find(a => a.label === 'Show')?.callback();
         await capture('list');
         banner.close();
         banner.result({result: {windows: 11, placed: 10, unplaced: ['kiln.desktop'], missing: [], failed: []},
