@@ -44,6 +44,8 @@ def main() -> int:
         a.account.join_requests()
         code = b.account.join_view().code
         a.account.approve(a.account.join_requests()[0]["id"], code)
+        if hasattr(b.account, "confirm_join"):
+            b.account.confirm_join(True)
         for d in devices:
             d.account.refresh()
             d.sessions = sessions.Sessions(d.engine, d.account, d.local, d.hub.device,
