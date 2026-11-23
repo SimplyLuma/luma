@@ -15,6 +15,8 @@ mkdir -p "$out/runtime" "$out/config/glib-2.0/settings" "$out/data"
 chmod 0700 "$out/runtime"
 for mode in ${MODES:-dark light}; do
   scheme=$([ "$mode" = dark ] && echo prefer-dark || echo prefer-light)
+  # The conform backdrops: #808080 for light, the reference's dark desktop for dark.
+  backdrop=$([ "$mode" = dark ] && echo '#0f1218' || echo '#808080')
   cat >"$out/config/glib-2.0/settings/keyfile" <<KEYFILE
 [org/gnome/shell]
 welcome-dialog-last-shown-version='999'
@@ -29,7 +31,7 @@ picture-uri=''
 picture-uri-dark=''
 picture-options='none'
 color-shading-type='solid'
-primary-color='#808080'
+primary-color='$backdrop'
 KEYFILE
   env -u DISPLAY -u WAYLAND_DISPLAY \
     XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" XDG_DATA_HOME="$out/data" \

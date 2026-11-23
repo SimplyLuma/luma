@@ -7,6 +7,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import {ContinueBanner} from 'resource:///org/gnome/shell/ui/lumaContinue.js';
 
 Gio._promisify(Shell.Screenshot.prototype, 'screenshot_area');
@@ -127,6 +128,28 @@ async function main() {
         await capture('handheld');
         banner.close();
         await sleep(1500);
+        // Other shell banners on the same component, with their references'
+        // copy (app-perms offer, Connect Sync restored and keyjoin), so a change
+        // to the shared banner can be checked against them too.
+        for (const [name, source, icon, title, body, actions] of [
+            ['appperms', 'Tide', 'org.projectluma.Tide', 'Music folder', 'Let Tide use your Music folder?', ['Allow', 'Not now']],
+            ['restored', 'Valet', 'io.luma.Valet', 'Your apps are ready', '6 apps from Dell XPS 14 are on this ThinkPad.', ['Show']],
+            ['keyjoin', 'Luma Connect', 'org.projectluma.Connect', 'ThinkPad joined with your recovery key',
+                'If this wasn’t you, remove it now.', ['Remove…', 'It was me']],
+        ]) {
+            const src = new MessageTray.Source({title: source, icon: new Gio.ThemedIcon({name: icon}),
+                policy: new MessageTray.NotificationGenericPolicy()});
+            Main.messageTray.add(src);
+            const n = new MessageTray.Notification({source: src, title, body, isTransient: false,
+                urgency: MessageTray.Urgency.HIGH});
+            for (const label of actions)
+                n.addAction(label, () => {});
+            globalThis._lumaBanner = {_notification: n};
+            src.addNotification(n);
+            await capture(name);
+            n.destroy();
+            await sleep(1500);
+        }
     } catch (e) {
         records.push({error: String(e.stack)});
     }
