@@ -721,6 +721,16 @@
       "max_delta": 230
     },
     {
+      "id": "connect-sync-newkey-rewrap",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet"],
+      "states": ["newkey", "newkey-ticked"],
+      "reason": "On a phone the new key's paragraph fills its second line in Chromium (356.5 of 360 px); with hinted Figtree advances (about 3% wider) its last word, can’t, moves to the third line, so the second line is about 11 px shorter. That paragraph's width only.",
+      "subject": "^text \"A device was removed from Sync",
+      "prop": "^width$",
+      "max_delta": 16
+    },
+    {
       "id": "connect-sync-whole-pixel-rows",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync"],

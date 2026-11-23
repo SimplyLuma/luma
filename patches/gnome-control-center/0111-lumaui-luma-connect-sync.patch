@@ -513,10 +513,10 @@ index e8fb902..3e58e5d 100644
  void cc_luma_view_hardware_render (View *v);
 diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
 new file mode 100644
-index 0000000..168a3cd
+index 0000000..606ae43
 --- /dev/null
 +++ b/shell/cc-luma-view-sync.c
-@@ -0,0 +1,2409 @@
+@@ -0,0 +1,2411 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (ADR-054; design-center 38858a5, mockups/connect-sync:
 + * settings.html, sheet.html, cs.css, cs.js). The hero with the main switch
@@ -1362,6 +1362,8 @@ index 0000000..168a3cd
 +  GtkWidget *tick_label = label (tick, NULL);
 +  gtk_label_set_wrap (GTK_LABEL (tick_label), TRUE);
 +  gtk_label_set_wrap_mode (GTK_LABEL (tick_label), PANGO_WRAP_WORD_CHAR);
++  /* a wrapping label's natural width is GTK's pleasant-shape guess; ask for the whole line so it wraps only at the sheet's edge */
++  gtk_label_set_max_width_chars (GTK_LABEL (tick_label), 120);
 +  gtk_box_append (GTK_BOX (line), tick_label);
 +  gtk_button_set_child (GTK_BUTTON (check), line);
 +  gtk_widget_add_css_class (check, "cs-check");
