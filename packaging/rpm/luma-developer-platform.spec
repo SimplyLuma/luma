@@ -383,7 +383,8 @@ done
 
 %changelog
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
-- Prairie: Lucide cloud-off, cloud-alert, laptop, log-in and shield-x (Connect Sync).
+- Prairie: Lucide cloud-off, cloud-alert, laptop, loader-circle, log-in and
+  shield-x (Connect Sync).
 
 * Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.152
 - luma_window_set_hidden_from_capture(), luma_window_get_hidden_from_capture()

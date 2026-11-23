@@ -1392,6 +1392,15 @@
       "gtk_symbolic_sha256": "3c31bf2d2a0612f5cd4aa3f1fd8d7edd7d24e07e47171f81865620576a7c5b61"
     },
     {
+      "lucide": "loader-circle",
+      "icon": "lumaui-loader-circle-symbolic",
+      "source": "upstream/lucide/lumaui/loader-circle.svg",
+      "sha256": "b221d6be9d402358c9e39d1f45cb4a09b9a501b2b9657baa3a5552b4e87d31a5",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "8c458e96be62b4743920bc54fbd2773b27ad8544bd0499ed2a363b06812a2574",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/loader-circle.svg"
+    },
+    {
       "lucide": "lock",
       "icon": "lumaui-lock-symbolic",
       "source": "upstream/lucide/lumaui/lock.svg",
