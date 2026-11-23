@@ -574,6 +574,7 @@ class StreamyWindow(AppWindow):
 
     def _row_state(self, _outputs, _row_id: str, _state: str, _words: str) -> None:
         """A destination row changed: taps open or close, chips show what is live, the bar follows."""
+        self._update_preview_running()  # a row ending with the window hidden lets the program rest; one starting runs it
         self.engine.sync_taps()
         self._sync_canvas_state()
         for r in self.dest_store.rows:
@@ -794,11 +795,17 @@ class StreamyWindow(AppWindow):
         from .engine import log
 
         visible = self._on_screen()
-        if not visible and not self.engine.outputs and self.engine.running:
+        # Sending = any destination row that is live, connecting or reconnecting (the outputs fan-out), or the
+        # engine's own outputs. While anything is sent the program never rests: a locked screen or a hidden
+        # window must not freeze a stream (it starved Restream, which closed the connection, and the
+        # reconnect then waited for a key frame that never came).
+        outputs = getattr(self, "outputs", None)
+        sending = bool(self.engine.outputs) or bool(outputs is not None and outputs.live())
+        if not visible and not sending and self.engine.running:
             log("the window is off screen and nothing is sent: the program rests")
             self.engine.stop()
-        elif visible and not self.engine.running and getattr(self, "_tick", 0):
-            log("the window is on screen: the program runs")
+        elif (visible or sending) and not self.engine.running and getattr(self, "_tick", 0):
+            log("the window is on screen: the program runs" if visible else "something is sent: the program runs")
             self._start_engine()  # shown again (the first start is _start_engine's own, at idle)
 
     def _fill_fake_sources(self) -> None:
