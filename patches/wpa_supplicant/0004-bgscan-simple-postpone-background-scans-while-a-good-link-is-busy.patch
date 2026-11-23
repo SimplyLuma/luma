@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <maintainers@projectluma.org>
+Date: Sun, 22 Nov 2026 23:30:00 +0000
+Subject: [PATCH] bgscan simple: Postpone background scans while a good link is
+ busy
+
+A background scan takes the radio off channel for several seconds on a
+full scan, which delays and drops traffic: a video call stutters, a live
+stream stalls. With the roaming policy, a link that is above the bgscan
+signal threshold and carrying traffic is not left anyway, so the scan
+only costs the user.
+
+When the long-interval timer fires, the signal is at or above the
+threshold and the link is busy, check again after the short interval
+instead of scanning. A link below the threshold (the short interval, or
+the long interval after the short-scan budget is used up) is still
+scanned on time, so recovery from a weakening link is unchanged.
+
+Applies on top of "Roaming: keep a usable link and roam only for a clear
+gain", which adds wpas_link_busy().
+---
+ wpa_supplicant/bgscan_simple.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/wpa_supplicant/bgscan_simple.c b/wpa_supplicant/bgscan_simple.c
+index a90cf86..4f1b50d 100644
+--- a/wpa_supplicant/bgscan_simple.c
++++ b/wpa_supplicant/bgscan_simple.c
+@@ -79,6 +79,26 @@ static void bgscan_simple_timeout(void *eloop_ctx, void *timeout_ctx)
+ 	struct bgscan_simple_data *data = eloop_ctx;
+ 	struct wpa_supplicant *wpa_s = data->wpa_s;
+ 	struct wpa_driver_scan_params params;
++	struct wpa_signal_info si;
++
++	/*
++	 * A background scan takes the radio off channel for a few seconds,
++	 * which delays and drops traffic, and a link that is above the signal
++	 * threshold and carrying traffic is not left anyway. Check again
++	 * after the short interval. A weak link is still scanned on time.
++	 */
++	if (data->signal_threshold &&
++	    data->scan_interval == data->long_interval &&
++	    wpa_drv_signal_poll(wpa_s, &si) == 0 &&
++	    si.data.signal != -WPA_INVALID_NOISE &&
++	    si.data.signal >= data->signal_threshold &&
++	    wpas_link_busy(wpa_s)) {
++		wpa_printf(MSG_DEBUG,
++			   "bgscan simple: Signal is good and the link is busy - postpone background scan");
++		eloop_register_timeout(data->short_interval, 0,
++				       bgscan_simple_timeout, data, NULL);
++		return;
++	}
+ 
+ 	if (bgscan_simple_btm_query(wpa_s, data))
+ 		goto scan_ok;

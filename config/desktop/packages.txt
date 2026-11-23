@@ -60,14 +60,15 @@ libcamera-0.7.2-2.luma.2.fc44.x86_64
 libcamera-ipa-0.7.2-2.luma.2.fc44.x86_64
 libcamera-gstreamer-0.7.2-2.luma.2.fc44.x86_64
 
-NetworkManager-1:1.56.1-2.luma.1.fc44.x86_64
-NetworkManager-adsl-1:1.56.1-2.luma.1.fc44.x86_64
-NetworkManager-bluetooth-1:1.56.1-2.luma.1.fc44.x86_64
-NetworkManager-libnm-1:1.56.1-2.luma.1.fc44.x86_64
-NetworkManager-ppp-1:1.56.1-2.luma.1.fc44.x86_64
-NetworkManager-wifi-1:1.56.1-2.luma.1.fc44.x86_64
-NetworkManager-wwan-1:1.56.1-2.luma.1.fc44.x86_64
-NetworkManager-config-connectivity-fedora-1:1.56.1-2.luma.1.fc44.noarch
+NetworkManager-1:1.56.1-2.luma.2.fc44.x86_64
+NetworkManager-adsl-1:1.56.1-2.luma.2.fc44.x86_64
+NetworkManager-bluetooth-1:1.56.1-2.luma.2.fc44.x86_64
+NetworkManager-libnm-1:1.56.1-2.luma.2.fc44.x86_64
+NetworkManager-ppp-1:1.56.1-2.luma.2.fc44.x86_64
+NetworkManager-wifi-1:1.56.1-2.luma.2.fc44.x86_64
+NetworkManager-wwan-1:1.56.1-2.luma.2.fc44.x86_64
+NetworkManager-config-connectivity-fedora-1:1.56.1-2.luma.2.fc44.noarch
+wpa_supplicant-1:2.11-9.luma.1.fc44.x86_64
 luma-keyring-0.3.0-1.luma.2.fc44.x86_64
 luma-logos-0.1.0-1.luma.2.fc44.noarch
 luma-setup-0.2.0-1.luma.5.fc44.noarch
