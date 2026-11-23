@@ -45,6 +45,11 @@ def log(text: str) -> None:
 STATS_LOG_S = 5
 
 
+#: An encoder whose first output is this far (ns) from its first input has moved its timestamps to a base of
+#: its own (vah264enc puts its output 1000 hours later); smaller differences are the encoder's own timing (an AAC
+#: encoder's priming) and stay.
+ENCODER_REBASE_MIN = 500_000_000
+
 #: Pictures closer together than this (ns) are over the encode's rate: 3/4 of a frame at og.FPS, so a
 #: jittery 30 fps source keeps every picture and a 60 fps one keeps every other.
 MIN_FRAME_GAP = 3 * 10**9 // (4 * og.FPS)
@@ -466,6 +471,10 @@ class Encode:
         self._vout: Gst.Element | None = None
         self._drops: dict[str, int] = {}
         self._sound_seen = False
+        #: Per medium: the first timestamp pushed into its encoder, and how far its encoder moved its output
+        #: from the input's timeline (learned from the first encoded sample, then taken off every one).
+        self._first_in: dict[str, int] = {}
+        self._offset: dict[str, int] = {}
 
     def _build(self, caps: Gst.Caps) -> None:
         pipeline = Gst.Pipeline.new(f"streamy-encode-{self.preset.key}")
@@ -541,6 +550,7 @@ class Encode:
                 return
             out = fresh(buffer)
             out.pts, out.dts = buffer.pts - self.t0, Gst.CLOCK_TIME_NONE
+            self._first_in.setdefault("video", out.pts)
             src.emit("push-buffer", out)
 
     def push_sound(self, sample: Gst.Sample) -> None:
@@ -568,6 +578,7 @@ class Encode:
                 log(f"encode {key}: first sound {(buffer.pts - self.t0) / Gst.SECOND:+.3f} s from the first picture")
             out = fresh(buffer)
             out.pts, out.dts = buffer.pts - self.t0, Gst.CLOCK_TIME_NONE
+            self._first_in.setdefault("sound", out.pts)
             src.emit("push-buffer", out)
 
     # Encoded out (GStreamer threads)
@@ -576,6 +587,7 @@ class Encode:
         sample = sink.emit("pull-sample")
         if sample is None:
             return Gst.FlowReturn.OK
+        sample = self._input_timeline(sample, media)
         if media == "sound":
             if self.sound_caps is None:
                 self.sound_caps = sample.get_caps()
@@ -585,6 +597,38 @@ class Encode:
             for row in list(self.rows.values()):
                 row.push_video(sample)
         return Gst.FlowReturn.OK
+
+    def _input_timeline(self, sample: Gst.Sample, media: str) -> Gst.Sample:
+        """The encoded sample on the timeline its input was pushed on. Rows interleave video and sound by
+        these times, and an encoder that moves its output to a base of its own (vah264enc adds 1000 hours,
+        keeping its DTS positive) put every picture 1000 hours after the sound: each row dropped all its
+        sound as "before the first picture". The offset is the first output's distance from the first
+        input (an encoder's first output is its first input), taken off every sample after it."""
+        buffer = sample.get_buffer()
+        offset = self._offset.get(media)
+        if offset is None:
+            first = self._first_in.get(media)
+            if first is None or buffer.pts == Gst.CLOCK_TIME_NONE:
+                return sample
+            offset = buffer.pts - first
+            if abs(offset) < ENCODER_REBASE_MIN:
+                offset = 0
+            else:
+                name = self.choice.video if media == "video" else self.choice.audio
+                log(f"encode {self.preset.key}: {name}'s timestamps are offset by {offset / Gst.SECOND:.3f} s; "
+                    f"mapped back")
+            self._offset[media] = offset
+        if not offset:
+            return sample
+        out = fresh(buffer)
+        for field in ("pts", "dts"):
+            value = getattr(buffer, field)
+            if value != Gst.CLOCK_TIME_NONE:
+                # A DTS before the first picture (an encoder's reorder priming) has no place on the input's
+                # timeline: it goes (the muxers take the PTS).
+                setattr(out, field, value - offset if value >= offset else
+                        (0 if field == "pts" else Gst.CLOCK_TIME_NONE))
+        return Gst.Sample.new(out, sample.get_caps(), sample.get_segment(), sample.get_info())
 
     def _encoded_eos(self, _sink, media: str) -> None:
         self._eos.add(media)
