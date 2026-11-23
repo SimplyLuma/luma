@@ -69,7 +69,7 @@ cat >"$out/data/applications/org.projectluma.ContinueX11.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Continue X11
-Exec=env GDK_BACKEND=x11 python3 $out/x11.py
+Exec=env GDK_BACKEND=x11 CONTINUE_X11_DELAY_FILE=$out/x11-late python3 $out/x11.py
 StartupWMClass=ContinueX11
 DESKTOP
 
@@ -105,7 +105,7 @@ rpm -q mutter gnome-shell gtk4 >"$out/packages.txt" 2>&1 || :
 phase() {
   local name=$1; shift
   # PHASES="save restore" runs only those.
-  case " ${PHASES:-save restore remap continue} " in *" $name "*) ;; *) return 0 ;; esac
+  case " ${PHASES:-save restore late remap continue} " in *" $name "*) ;; *) return 0 ;; esac
   env -u DISPLAY -u WAYLAND_DISPLAY \
     XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" \
     XDG_DATA_HOME="$out/data" XDG_STATE_HOME="$out/state" \
@@ -121,6 +121,16 @@ phase() {
 
 phase save --virtual-monitor 1920x1080 --virtual-monitor 1920x1080
 phase restore --virtual-monitor 1920x1080 --virtual-monitor 1920x1080
+# The same restore with the X11 app starting after the 20 s budget: its
+# window is placed when it arrives.
+if [ -n "${LATE:-}" ]; then
+  cp "$out/snapshot.json" "$out/state/luma/session/current.json"
+  touch "$out/x11-late"
+  phase late --virtual-monitor 1920x1080 --virtual-monitor 1920x1080
+  rm -f "$out/x11-late"
+fi
+# Another device: no session of its own to reopen at login.
+rm -rf "$out/state/luma/session"
 phase remap --virtual-monitor 2560x1600
 
 # Continue (Connect Sync, ADR-055 §5): the log-out snapshot goes through a
@@ -128,6 +138,7 @@ phase remap --virtual-monitor 2560x1600
 # 2560x1600 monitor, over the windows this "device" already has.
 if python3 -c 'import cryptography' 2>/dev/null; then
   python3 "$here/continue-hop.py" "$out/snapshot.json" "$out/continued.json" >"$out/hop.jsonl" || :
+  rm -rf "$out/state/luma/session"
   phase continue --virtual-monitor 2560x1600
 fi
 
