@@ -710,6 +710,17 @@
       "prop": "^extra$"
     },
     {
+      "id": "connect-sync-clipped-card",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "states": ["newkey-lower"],
+      "reason": "The new-key page has no storage bar, so at its deepest scroll the window's top edge still cuts What syncs. The reference measures that card whole (above the window too), Settings only where it shows, so its visible rows sit about 214 px apart from it in the two; their places on the page agree within the whole-pixel rows' drift.",
+      "group": "row groups",
+      "subject": "^text \"(Off: each device|Keyboard|Layouts and your|Wi-Fi networks|Networks and their|Passwords and sign-ins|Never your SSH|Browser|Viola’s bookmarks)",
+      "prop": "^position$",
+      "max_delta": 230
+    },
+    {
       "id": "connect-sync-whole-pixel-rows",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync"],
