@@ -10,7 +10,7 @@
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 out=$1
-rm -rf "$out"
+rm -rf "$out/runtime" "$out/config"
 mkdir -p "$out/runtime" "$out/config/glib-2.0/settings" "$out/data"
 chmod 0700 "$out/runtime"
 for mode in ${MODES:-dark light}; do
