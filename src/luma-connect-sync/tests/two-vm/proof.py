@@ -204,6 +204,13 @@ class Proof:
                 break
         self.emit(f"{name}: login keyring unlocked (disposable test keyring)", probe == "False", probe)
 
+    def s_keyrings(self) -> None:
+        """After a reboot: the disposable login keyring again (the session's apps need it unlocked)."""
+        for name in [n for n in ("a", "b", "c") if (self.work / f"{n}.port").exists()]:
+            if self.vm("ssh", name, "true", check=False, timeout=30).returncode == 0:
+                self.keyring(name)
+                self.user(name, "systemctl --user restart luma-connect-syncd", check=False, timeout=180)
+
     def enrol(self, name: str, device_id: str | None = None) -> None:
         self.keyring(name)
         answer = self.hub_post("/__test/devices", {"account": "owner", "name": NAMES[name], **({"device_id": device_id} if device_id else {})})
