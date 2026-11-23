@@ -45,6 +45,11 @@ def log(text: str) -> None:
 STATS_LOG_S = 5
 
 
+#: Pictures closer together than this (ns) are over the encode's rate: 3/4 of a frame at og.FPS, so a
+#: jittery 30 fps source keeps every picture and a 60 fps one keeps every other.
+MIN_FRAME_GAP = 3 * 10**9 // (4 * og.FPS)
+
+
 def build(spec: Element) -> Gst.Element:
     element = Gst.ElementFactory.make(spec.factory, spec.name)
     if element is None:
@@ -376,6 +381,8 @@ class Encode:
         self.sound_caps: Gst.Caps | None = None
         self.t0: int | None = None
         self.dropped = 0
+        self.paced = 0  # pictures over FPS, dropped by timestamp before the encoder
+        self._last_pts: int | None = None
         self.stopping = False
         self._eos: set[str] = set()
         self._lock = threading.Lock()
@@ -439,6 +446,15 @@ class Encode:
                 self.t0 = buffer.pts
             if buffer.pts < self.t0:
                 return
+            # The encode is FPS: a picture closer than ~3/4 of a frame to the last one kept is dropped here,
+            # by timestamp, whatever rate the program's tap hands over (it gave its 60 fps canvas rate
+            # through, which doubled every bitrate: CBR spends its budget per declared frame).
+            if self._last_pts is not None and buffer.pts - self._last_pts < MIN_FRAME_GAP:
+                self.paced += 1
+                if self.paced == 1:
+                    log(f"encode {self.preset.key}: pictures arrive faster than {og.FPS} fps; keeping {og.FPS}")
+                return
+            self._last_pts = buffer.pts
             src = self.video_src
             if src.get_property("current-level-buffers") >= src.get_property("max-buffers"):
                 self.dropped += 1  # the encoder is behind
