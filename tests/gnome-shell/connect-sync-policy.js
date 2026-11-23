@@ -118,6 +118,13 @@ check(M.tile({app: 'x', state: 'unavailable'}) === null, 'an unavailable app has
 check(M.openValet([], [{app: 'kiln', state: 'installing'}]), 'Valet opens when apps start arriving');
 check(!M.openValet([{app: 'kiln', state: 'installing'}], [{app: 'kiln', state: 'restoring'}]), 'only once');
 
+// St reads a negative margin as a huge width (the phone page laid out at 0 px): none in this patch's styles.
+const cssPath = path.replace(/js\/ui\/lumaConnectSyncModel\.js$/, 'data/theme/luma-shelf.css');
+const css = gjs ? new TextDecoder().decode((await import('gi://GLib')).default.file_get_contents(cssPath)[1])
+    : (await import('node:fs')).readFileSync(cssPath, 'utf8');
+const block = css.slice(css.indexOf('── Luma Connect Sync (design-center'));
+check(block.length > 100 && !/margin[^;{}]*:\s*[^;{}]*-\d/.test(block), 'no negative margins in the Connect Sync styles');
+
 // Words never used (HANDOFF-UI.md).
 const words = JSON.stringify([syncing, paused, c, q, r, card, M.popover(st('up_to_date'), NOW)]);
 for (const banned of ['ASK', 'envelope', 'zone', 'HPKE', 'end-to-end', 'seed phrase', 'mnemonic'])
