@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Continue banner in every state of its design (ADR-055; design-center
+# mockups/continue), captured from a headless Luma Shell (patches/
+# gnome-shell 0393) in dark and light mode: OUTDIR/<state>-<mode>.png and
+# banner-<mode>.json with each part's geometry.
+#
+#   run.sh OUTDIR
+set -euo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+out=$1
+rm -rf "$out"
+mkdir -p "$out/runtime" "$out/config/glib-2.0/settings" "$out/data"
+chmod 0700 "$out/runtime"
+for mode in dark light; do
+  scheme=$([ "$mode" = dark ] && echo prefer-dark || echo prefer-light)
+  cat >"$out/config/glib-2.0/settings/keyfile" <<KEYFILE
+[org/gnome/shell]
+welcome-dialog-last-shown-version='999'
+
+[org/gnome/desktop/interface]
+enable-animations=false
+color-scheme='$scheme'
+KEYFILE
+  env -u DISPLAY -u WAYLAND_DISPLAY \
+    XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" XDG_DATA_HOME="$out/data" \
+    GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none NO_AT_BRIDGE=1 \
+    LUMA_BANNER_OUT="$out" LUMA_BANNER_MODE="$mode" \
+    dbus-run-session -- timeout 180 gnome-shell --headless --virtual-monitor 1920x1080 \
+      --automation-script="$here/driver.js" >"$out/shell-$mode.log" 2>&1 || :
+done
+ls "$out"/*.png | wc -l

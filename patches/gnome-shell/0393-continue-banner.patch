@@ -1,0 +1,815 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Mon, 23 Nov 2026 06:00:00 -0600
+Subject: [PATCH] Continue: the offer, progress and result banner
+
+One standard banner that changes in place (ADR-055; design-center
+mockups/continue): "Continue from ThinkPad?" with the snapshot's apps
+(24 px icons, up to six, then +N) and Continue / Not now of equal weight;
+over windows already here, the line that it opens on a new desktop;
+restoring, with the apps still to open dimmed, a progress bar over the
+20 s placement budget and Stop; and the result, "Reopened 8 of 11
+windows" with one line about what is outstanding, which Show grows into
+the list in place: installing (with its progress), not available on this
+device, didn't open in time (Open), opened without a document, windows
+moved off a display that isn't here. A restore after restart on this
+device shows nothing unless something failed, then one banner from
+Desktop with Open <app> and Show. On the device continued from, "Your
+windows continued on Surface", or the offer back when there is something
+newer there.
+
+The offer comes after unlock, resume and login from Connect Sync's
+GetContinueOffer when another device's session is newer than this one's;
+Continue takes it (TakeContinue, after a sync cycle) and restores it;
+Not now declines it until a newer one. Snapshots record continuedFrom.
+
+messageList.js: a notification can draw content below its body
+(notification.lumaContent, built per message and rebuilt in place) and ask
+for equal-width actions.
+---
+ data/gnome-shell-icons.gresource.xml          |   1 +
+ data/gnome-shell-theme.gresource.xml          |   1 +
+ .../status/luma-continue-layers-symbolic.svg  |  17 +
+ data/theme/luma-continue.css                  |  52 +++
+ js/js-resources.gresource.xml                 |   1 +
+ js/ui/lumaContinue.js                         | 371 ++++++++++++++++++
+ js/ui/lumaSession.js                          | 148 ++++++-
+ js/ui/messageList.js                          |  21 +-
+ 8 files changed, 595 insertions(+), 17 deletions(-)
+ create mode 100644 data/icons/scalable/status/luma-continue-layers-symbolic.svg
+ create mode 100644 data/theme/luma-continue.css
+ create mode 100644 js/ui/lumaContinue.js
+
+diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
+index 21e3eec..a259d13 100644
+--- a/data/gnome-shell-icons.gresource.xml
++++ b/data/gnome-shell-icons.gresource.xml
+@@ -51,6 +51,7 @@
+     <file preprocess="xml-stripblanks">scalable/actions/shell-focus-windows-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/background-app-ghost-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/luma-grid-2x2-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-continue-layers-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/check-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/keyboard-brightness-high-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/keyboard-brightness-medium-symbolic.svg</file>
+diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
+index 151b88d..1406197 100644
+--- a/data/gnome-shell-theme.gresource.xml
++++ b/data/gnome-shell-theme.gresource.xml
+@@ -11,6 +11,7 @@
+     <file>luma-capture.css</file>
+     <file>luma-seal.css</file>
+     <file>luma-share.css</file>
++    <file>luma-continue.css</file>
+     <file>luma-cast.css</file>
+     <file>luma-shelf.css</file>
+     <file>luma-presentation.css</file>
+diff --git a/data/icons/scalable/status/luma-continue-layers-symbolic.svg b/data/icons/scalable/status/luma-continue-layers-symbolic.svg
+new file mode 100644
+index 0000000..6b24dbe
+--- /dev/null
++++ b/data/icons/scalable/status/luma-continue-layers-symbolic.svg
+@@ -0,0 +1,17 @@
++<!-- @license lucide-static v1.39.0 - ISC -->
++<svg
++  class="lucide lucide-layers"
++  xmlns="http://www.w3.org/2000/svg"
++  width="24"
++  height="24"
++  viewBox="0 0 24 24"
++  fill="none"
++  stroke="currentColor"
++  stroke-width="2"
++  stroke-linecap="round"
++  stroke-linejoin="round"
++>
++  <path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
++  <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
++  <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
++</svg>
+diff --git a/data/theme/luma-continue.css b/data/theme/luma-continue.css
+new file mode 100644
+index 0000000..a84600e
+--- /dev/null
++++ b/data/theme/luma-continue.css
+@@ -0,0 +1,52 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Continue (ADR-055): what the banner adds below its body. Design:
++ * design-center mockups/continue/cn.css. Light values first; the banner's
++ * dark, frost and glass surfaces override. */
++.luma-continue { spacing: 0; }
++
++/* App strip: 24 px icons, 6 px apart, then +N in a 24 px chip, 9 px under the body. */
++.luma-continue-apps { spacing: 6px; margin-top: 9px; }
++.luma-continue-app-waiting { opacity: 82; } /* 32 % */
++.luma-continue-more {
++  height: 24px; min-width: 24px; padding: 0 6px; border-radius: 7px;
++  background-color: #dfe1e4; font-size: 11px; font-weight: 650; text-align: center;
++}
++
++/* The line when this device already has windows: neutral ink, never a warning. */
++.luma-continue-note { spacing: 7px; margin-top: 9px; font-size: 12px; }
++.luma-continue-note StIcon { margin-top: 1px; }
++.luma-continue-note StLabel { color: rgba(31, 35, 40, 0.78); }
++
++/* LumaUI progress: 4 px under the strip; 3 px in a list row. */
++.luma-continue-progress {
++  height: 4px; margin-top: 10px; border-radius: 3px;
++  background-color: rgba(0, 0, 0, 0.10);
++}
++.luma-continue-progress-small { height: 3px; margin-top: 6px; }
++.luma-continue-progress-fill { border-radius: 3px; background-color: #3584e4; }
++
++/* The result list, grown in place: 28 px icon, name 12.5/650, reason 12/400. */
++.luma-continue-list { margin-top: 12px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
++.luma-continue-row { spacing: 12px; padding: 9px 0; border-bottom: 1px solid rgba(0, 0, 0, 0.06); }
++.luma-continue-row:last-child { border-bottom-width: 0; }
++.luma-continue-row-name { font-size: 12.5px; font-weight: 650; }
++.luma-continue-row-reason { font-size: 12px; font-weight: 400; color: rgba(31, 35, 40, 0.66); }
++.luma-continue-open {
++  height: 26px; padding: 0 12px; border-radius: 9px;
++  background-color: #dfe1e4; font-size: 12px; font-weight: 650;
++}
++
++.luma-surface-dark .luma-continue-more,
++.luma-surface-dark .luma-continue-open,
++.luma-surface-glass .luma-continue-more,
++.luma-surface-glass .luma-continue-open { background-color: #32363c; }
++.luma-surface-dark .luma-continue-note StLabel,
++.luma-surface-dark .luma-continue-row-reason,
++.luma-surface-glass .luma-continue-note StLabel,
++.luma-surface-glass .luma-continue-row-reason { color: rgba(231, 233, 232, 0.62); }
++.luma-surface-dark .luma-continue-progress,
++.luma-surface-glass .luma-continue-progress { background-color: rgba(255, 255, 255, 0.10); }
++.luma-surface-dark .luma-continue-list,
++.luma-surface-glass .luma-continue-list { border-top-color: rgba(255, 255, 255, 0.08); }
++.luma-surface-dark .luma-continue-row,
++.luma-surface-glass .luma-continue-row { border-bottom-color: rgba(255, 255, 255, 0.06); }
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index a771c23..3bf87c0 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -95,6 +95,7 @@
+     <file>ui/lumaWindowCorners.js</file>
+     <file>ui/lumaWindowWatch.js</file>
+     <file>ui/lumaSession.js</file>
++    <file>ui/lumaContinue.js</file>
+     <file>ui/lumaFocusVisible.js</file>
+     <file>ui/lumaWell.js</file>
+     <file>ui/lumaWellModel.js</file>
+diff --git a/js/ui/lumaContinue.js b/js/ui/lumaContinue.js
+new file mode 100644
+index 0000000..9fc7a37
+--- /dev/null
++++ b/js/ui/lumaContinue.js
+@@ -0,0 +1,371 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// The Continue banner (ADR-055; design: design-center mockups/continue).
++//
++// One standard shell banner that changes in place: the offer ("Continue
++// from ThinkPad?"), restoring (progress, Stop), and the result, which grows
++// into its list. The same banner reports a restore after restart on this
++// device that didn't reopen everything. It never times out while it offers
++// or restores; dismissed, it waits in the notification list.
++
++import Clutter from 'gi://Clutter';
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import Shell from 'gi://Shell';
++import St from 'gi://St';
++
++import * as Main from './main.js';
++import * as MessageTray from './messageTray.js';
++
++const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-continue.css';
++const CONNECT_ICON = 'org.projectluma.Connect';
++const DESKTOP_ICON = 'org.gnome.Settings';
++const STRIP_MAX = 6;
++const RESTORE_BUDGET_MS = 20 * 1000;
++
++let stylesheetLoaded = false;
++
++function loadStylesheet() {
++    if (stylesheetLoaded)
++        return;
++    const theme = St.ThemeContext.get_for_stage(global.stage).get_theme();
++    try {
++        theme.load_stylesheet(Gio.File.new_for_uri(STYLESHEET_URI));
++        stylesheetLoaded = true;
++    } catch (e) {
++        logError(e, '[luma-continue] stylesheet');
++    }
++}
++
++function plural(n, one, many) {
++    return n === 1 ? one : many;
++}
++
++export function windowsInApps(windows, apps) {
++    return `${windows} ${plural(windows, 'window', 'windows')} in ${apps} ${plural(apps, 'app', 'apps')}`;
++}
++
++function clock(seconds) {
++    return GLib.DateTime.new_from_unix_local(seconds).format('%R');
++}
++
++// The apps of a snapshot in stacking order (topmost first), each once.
++export function snapshotApps(snapshot) {
++    const seen = new Map();
++    for (const w of [...(snapshot.windows ?? [])].reverse()) {
++        const id = w.app ?? `${w.ids?.wmClass}.desktop`;
++        if (!seen.has(id))
++            seen.set(id, {id, windows: 0});
++        seen.get(id).windows++;
++    }
++    return [...seen.values()];
++}
++
++function appFor(id) {
++    return Shell.AppSystem.get_default().lookup_app(id);
++}
++
++export function appName(id) {
++    return appFor(id)?.get_name() ?? id.replace(/\.desktop$/, '').split('.').pop();
++}
++
++function appIcon(id, size) {
++    const app = appFor(id);
++    if (app)
++        return app.create_icon_texture(size);
++    return new St.Icon({gicon: new Gio.ThemedIcon({name: 'application-x-executable'}), icon_size: size});
++}
++
++// Rows of the result list, one per app that needs a word.
++export function resultRows(result) {
++    const rows = [];
++    for (const id of result.installing ?? [])
++        rows.push({id, reason: 'Installing · opens when it’s ready', progress: result.progress?.[id] ?? 0});
++    for (const id of result.missing ?? [])
++        rows.push({id, reason: 'Not available on this device'});
++    for (const id of [...(result.unplaced ?? []), ...(result.failed ?? [])])
++        rows.push({id, reason: 'Didn’t open in time', open: true});
++    for (const {id, document} of result.withoutDocuments ?? [])
++        rows.push({id, reason: `Opened without “${document}”. It hasn’t synced yet.`});
++    for (const {id, windows} of result.moved ?? [])
++        rows.push({id, reason: `${windows} ${plural(windows, 'window', 'windows')} on this screen. The other display isn’t here.`});
++    return rows;
++}
++
++// The line under "Reopened 8 of 11 windows".
++export function resultSummary(result) {
++    const installing = result.installing ?? [];
++    const failed = new Set([...(result.missing ?? []), ...(result.unplaced ?? []), ...(result.failed ?? [])]);
++    const parts = [];
++    if (installing.length)
++        parts.push(`${appName(installing[0])} is installing and opens when it’s ready.`);
++    if (failed.size === 1 && !installing.length)
++        parts.push(`${appName([...failed][0])} didn’t open${(result.unplaced ?? []).includes([...failed][0]) ? ' in time' : ''}.`);
++    else if (failed.size)
++        parts.push(`${failed.size} ${plural(failed.size, 'app', 'apps')} didn’t open.`);
++    return parts.join(' ');
++}
++
++export class ContinueBanner {
++    constructor() {
++        loadStylesheet();
++        this._notification = null;
++        this._state = null;
++    }
++
++    _ensure(sourceTitle, iconName, urgency) {
++        if (this._notification && this._sourceTitle !== sourceTitle)
++            this.close();
++        if (!this._notification) {
++            this._sourceTitle = sourceTitle;
++            const source = new MessageTray.Source({
++                title: sourceTitle,
++                icon: new Gio.ThemedIcon({name: iconName}),
++                policy: new MessageTray.NotificationGenericPolicy(),
++            });
++            Main.messageTray.add(source);
++            this._notification = new MessageTray.Notification({
++                source, title: '', body: '', isTransient: false, urgency,
++            });
++            this._notification.lumaContent = {
++                views: new Set(),
++                equalActions: false,
++                build: message => this._build(message),
++            };
++            this._notification.connect('destroy', () => {
++                this._notification = null;
++                this._stopTick();
++            });
++            this._source = source;
++        }
++        this._notification.urgency = urgency;
++        return this._notification;
++    }
++
++    _set({title, body, actions = [], equal = false, state}) {
++        const n = this._notification;
++        this._state = state;
++        n.set({title, body});
++        n.clearActions();
++        n.lumaContent.equalActions = equal;
++        for (const [label, callback] of actions)
++            n.addAction(label, callback);
++        for (const rebuild of n.lumaContent.views)
++            rebuild();
++        if (!this._shown) {
++            this._shown = true;
++            this._source.addNotification(n);
++        }
++    }
++
++    close() {
++        this._stopTick();
++        this._notification?.destroy(MessageTray.NotificationDestroyedReason.SOURCE_CLOSED);
++        this._notification = null;
++        this._shown = false;
++    }
++
++    // --- states ----------------------------------------------------------
++
++    // 1, 2, 5 (reverse) and handheld: the question, with Continue and Not
++    // now of equal weight.
++    offer({device, windows, apps, busy = false, continuedAt = null, handheldApp = null},
++        onContinue, onNotNow) {
++        this._ensure('Luma Connect', CONNECT_ICON, MessageTray.Urgency.CRITICAL);
++        this._apps = apps;
++        this._done = null;
++        this._busy = busy && !handheldApp;
++        const title = handheldApp
++            ? `Continue ${appName(handheldApp)} from ${device}?`
++            : `Continue from ${device}?`;
++        let body = handheldApp ? 'Opens beside what’s here.' : windowsInApps(windows, apps.length);
++        if (continuedAt && !handheldApp)
++            body += ` · you continued there at ${clock(continuedAt)}`;
++        this._set({
++            title, body, equal: true, state: 'offer',
++            actions: [['Continue', onContinue], ['Not now', onNotNow]],
++        });
++    }
++
++    // 3: the same banner, counting windows as they are placed.
++    restoring({device, total, apps = null, onStop}) {
++        this._ensure('Luma Connect', CONNECT_ICON, MessageTray.Urgency.CRITICAL);
++        if (apps)
++            this._apps = apps;
++        this._total = total;
++        this._placed = 0;
++        this._done = new Set();
++        this._busy = false;
++        this._started = GLib.get_monotonic_time();
++        this._set({
++            title: `Continuing from ${device}`,
++            body: `0 of ${total} windows`,
++            actions: [['Stop', onStop]],
++            state: 'restoring',
++        });
++        this._startTick();
++    }
++
++    placed(appId) {
++        if (this._state !== 'restoring')
++            return;
++        this._placed++;
++        this._done.add(appId);
++        this._notification?.set({body: `${this._placed} of ${this._total} windows`});
++        for (const rebuild of this._notification?.lumaContent.views ?? [])
++            rebuild();
++    }
++
++    // 4: the result, which grows into its list in place. When everything
++    // was placed the banner just closes.
++    result({result, device, at, local = false, onOpen}) {
++        this._stopTick();
++        const rows = resultRows(result);
++        if (rows.length === 0) {
++            this.close();
++            return;
++        }
++        if (local)
++            this._ensure('Desktop', DESKTOP_ICON, MessageTray.Urgency.HIGH);
++        else
++            this._ensure('Luma Connect', CONNECT_ICON, MessageTray.Urgency.CRITICAL);
++        this._rows = rows;
++        this._onOpen = onOpen;
++        const title = `Reopened ${result.placed} of ${result.windows} windows`;
++        const show = () => this._set({
++            title,
++            body: local ? 'After the restart' : `From ${device}, ${this._ago(at)}`,
++            actions: [['Done', () => this.close()]],
++            state: 'list',
++        });
++        const actions = [];
++        const openable = rows.filter(r => r.open);
++        if (local && openable.length === 1)
++            actions.push([`Open ${appName(openable[0].id)}`, () => onOpen?.(openable[0].id)]);
++        actions.push(['Show', show]);
++        this._set({title, body: resultSummary(result), actions, state: 'partial'});
++        // Show grows the banner: keep the notification alive after the click.
++        this._notification.resident = true;
++    }
++
++    // 5: on the source device, the next unlock.
++    continued({device, at}) {
++        this._ensure('Luma Connect', CONNECT_ICON, MessageTray.Urgency.NORMAL);
++        this._set({
++            title: `Your windows continued on ${device}`,
++            body: `At ${clock(at)}. Nothing here was closed.`,
++            state: 'continued',
++        });
++    }
++
++    _ago(at) {
++        const minutes = Math.max(0, Math.round((Date.now() / 1000 - at) / 60));
++        if (minutes < 1)
++            return 'just now';
++        if (minutes < 60)
++            return `${minutes} min ago`;
++        const hours = Math.round(minutes / 60);
++        return `${hours} h ago`;
++    }
++
++    _startTick() {
++        this._stopTick();
++        this._tickId = GLib.timeout_add(GLib.PRIORITY_LOW, 250, () => {
++            this._progressBars?.forEach(bar => this._sizeProgress(bar));
++            return GLib.SOURCE_CONTINUE;
++        });
++    }
++
++    _stopTick() {
++        if (this._tickId)
++            GLib.source_remove(this._tickId);
++        this._tickId = 0;
++    }
++
++    _sizeProgress(bar) {
++        if (!bar.get_parent())
++            return;
++        const elapsed = (GLib.get_monotonic_time() - this._started) / 1000;
++        const share = Math.min(1, Math.max(this._placed / Math.max(1, this._total), elapsed / RESTORE_BUDGET_MS));
++        bar._fill.width = Math.round(bar.width * share);
++    }
++
++    // --- content ---------------------------------------------------------
++
++    _strip() {
++        const box = new St.BoxLayout({style_class: 'luma-continue-apps'});
++        const shown = (this._apps ?? []).slice(0, STRIP_MAX);
++        for (const {id} of shown) {
++            const icon = appIcon(id, 24);
++            icon.add_style_class_name('luma-continue-app');
++            if (this._done && !this._done.has(id))
++                icon.add_style_class_name('luma-continue-app-waiting');
++            box.add_child(icon);
++        }
++        const more = (this._apps ?? []).length - shown.length;
++        if (more > 0)
++            box.add_child(new St.Label({style_class: 'luma-continue-more', text: `+${more}`}));
++        return box;
++    }
++
++    _progress(styleClass) {
++        const track = new St.Widget({style_class: styleClass, x_expand: true,
++            layout_manager: new Clutter.BinLayout()});
++        track._fill = new St.Widget({style_class: 'luma-continue-progress-fill',
++            x_align: Clutter.ActorAlign.START, y_expand: true});
++        track.add_child(track._fill);
++        return track;
++    }
++
++    _build(_message) {
++        const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
++            style_class: 'luma-continue', x_expand: true});
++        this._progressBars = [];
++        if (this._state === 'offer' || this._state === 'restoring')
++            box.add_child(this._strip());
++        if (this._state === 'offer' && this._busy) {
++            const note = new St.BoxLayout({style_class: 'luma-continue-note'});
++            note.add_child(new St.Icon({icon_name: 'luma-continue-layers-symbolic', icon_size: 14,
++                y_align: Clutter.ActorAlign.START}));
++            note.add_child(new St.Label({text: 'Opens on a new desktop. What’s open here stays.',
++                x_expand: true}));
++            box.add_child(note);
++        }
++        if (this._state === 'restoring') {
++            const bar = this._progress('luma-continue-progress');
++            bar.connect('notify::allocation', () => this._sizeProgress(bar));
++            this._progressBars.push(bar);
++            box.add_child(bar);
++        }
++        if (this._state === 'list') {
++            const list = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
++                style_class: 'luma-continue-list', x_expand: true});
++            for (const row of this._rows ?? []) {
++                const line = new St.BoxLayout({style_class: 'luma-continue-row', x_expand: true});
++                line.add_child(appIcon(row.id, 28));
++                const text = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true,
++                    y_align: Clutter.ActorAlign.CENTER});
++                text.add_child(new St.Label({style_class: 'luma-continue-row-name', text: appName(row.id)}));
++                const why = new St.Label({style_class: 'luma-continue-row-reason', text: row.reason});
++                why.clutter_text.line_wrap = true;
++                text.add_child(why);
++                if (row.progress !== undefined) {
++                    const bar = this._progress('luma-continue-progress luma-continue-progress-small');
++                    bar.connect('notify::allocation', () => {
++                        bar._fill.width = Math.round(bar.width * Math.min(1, row.progress / 100));
++                    });
++                    text.add_child(bar);
++                }
++                line.add_child(text);
++                if (row.open) {
++                    const open = new St.Button({style_class: 'luma-continue-open', label: 'Open',
++                        y_align: Clutter.ActorAlign.CENTER, can_focus: true});
++                    open.connect('clicked', () => this._onOpen?.(row.id));
++                    line.add_child(open);
++                }
++                list.add_child(line);
++            }
++            box.add_child(list);
++        }
++        return box.get_n_children() ? box : null;
++    }
++}
+diff --git a/js/ui/lumaSession.js b/js/ui/lumaSession.js
+index 502e3a9..c37b0d9 100644
+--- a/js/ui/lumaSession.js
++++ b/js/ui/lumaSession.js
+@@ -19,7 +19,7 @@ import Shell from 'gi://Shell';
+ 
+ import * as LoginManager from '../misc/loginManager.js';
+ import * as Main from './main.js';
+-import * as MessageTray from './messageTray.js';
++import {ContinueBanner, snapshotApps} from './lumaContinue.js';
+ 
+ export const FORMAT = 1;
+ const SCHEMA = 'org.projectluma.session';
+@@ -327,6 +327,7 @@ export class LumaSession {
+         this._answers = null;           // serial -> Map(bus -> state)
+         this._pendingRestore = new Map(); // app id (normalised) -> {reason, state}
+         this._restoring = null;
++        this._banner = null;
+ 
+         this._dbusImpl = Gio.DBusExportedObject.wrapJSObject(SessionIface, this);
+         this._dbusImpl.export(Gio.DBus.session, OBJECT_PATH);
+@@ -472,6 +473,7 @@ export class LumaSession {
+             monitors,
+             windows,
+             apps: [...apps.values()],
++            continuedFrom: this._continuedFrom ?? null,
+         };
+     }
+ 
+@@ -543,6 +545,8 @@ export class LumaSession {
+         Main.screenShield?.connectObject('locked-changed', () => {
+             if (Main.screenShield.locked)
+                 this.snapshot('lock').catch(logError);
++            else
++                this._checkOffer().catch(logError);
+         }, this);
+ 
+         const loginManager = LoginManager.getLoginManager();
+@@ -550,6 +554,8 @@ export class LumaSession {
+         loginManager.connectObject('prepare-for-sleep', (_lm, aboutToSuspend) => {
+             if (!aboutToSuspend) {
+                 this._takeSleepInhibitor();
++                if (!Main.sessionMode.isLocked)
++                    this._checkOffer().catch(logError);
+                 return;
+             }
+             const release = () => {
+@@ -602,6 +608,12 @@ export class LumaSession {
+     // --- restore ---------------------------------------------------------
+ 
+     _restoreAtLogin() {
++        // After the local restore (if any) has started, offer another
++        // device's newer session.
++        GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 8, () => {
++            this._checkOffer().catch(logError);
++            return GLib.SOURCE_REMOVE;
++        });
+         if (!this.reopenWindows)
+             return;
+         const path = GLib.build_filenamev([this._dir, 'current.json']);
+@@ -644,12 +656,29 @@ export class LumaSession {
+             wm.append_new_workspace(false, global.get_current_time());
+ 
+         const slots = (snapshot.windows ?? []).map((w, index) => ({...w, index, window: null}));
++        // Windows whose display isn't here: their monitor had no match by
++        // identity and shares a monitor with another saved one.
++        const identity = m => `${m.vendor}|${m.product}|${m.serial}`;
++        const here = new Set(current.map(identity));
++        const folded = new Set((snapshot.monitors ?? []).filter(m => !here.has(identity(m)) &&
++            (snapshot.monitors ?? []).length > current.length).map(m => m.index));
+         const restoring = {
+             snapshot, mode, base, monitorMap, current, slots,
+             started: GLib.get_monotonic_time(),
+             apps: new Map(),
+-            result: {mode, windows: slots.length, placed: 0, missing: [], late: [], failed: []},
++            result: {mode, windows: slots.length, placed: 0, missing: [], late: [], failed: [], moved: []},
+         };
++        const movedBy = new Map();
++        for (const slot of slots.filter(x => folded.has(x.monitor)))
++            movedBy.set(slot.app, (movedBy.get(slot.app) ?? 0) + 1);
++        restoring.result.moved = [...movedBy].map(([id, windows]) => ({id, windows}));
++        if (mode === 'continue') {
++            this._continuedFrom = {device: snapshot.device, taken: snapshot.taken,
++                at: Math.floor(Date.now() / 1000)};
++            this._banner ??= new ContinueBanner();
++            this._banner.restoring({device: snapshot.deviceName, total: slots.length,
++                apps: snapshotApps(snapshot), onStop: () => this.stopRestore()});
++        }
+         this._restoring = restoring;
+ 
+         const byApp = new Map();
+@@ -811,6 +840,8 @@ export class LumaSession {
+         if (late)
+             restoring.result.late.push(slot.app);
+         log(`${slot.app}: window ${slot.index} placed${target.exact ? ' exactly' : ''}`);
++        if (restoring.mode === 'continue')
++            this._banner?.placed(slot.app);
+         this._openMoreWindows(slot);
+         this._checkRestoreDone();
+     }
+@@ -889,7 +920,8 @@ export class LumaSession {
+             if (global.display.focus_window !== focus.window)
+                 log(`${focus.app}: window ${focus.index} could not take the focus`);
+         }
+-        const unplaced = slots.filter(s => !s.window && !s.missing);
++        const unplaced = slots.filter(s => !s.window && !s.missing && !s.stopped);
++        this._lastRestore = {snapshot, mode: restoring.mode};
+         result.unplaced = [...new Set(unplaced.map(s => s.app))];
+         result.seconds = (GLib.get_monotonic_time() - restoring.started) / 1e6;
+         log(`restored ${result.placed} of ${result.windows} windows in ${result.seconds.toFixed(1)} s` +
+@@ -905,25 +937,109 @@ export class LumaSession {
+                 return GLib.SOURCE_REMOVE;
+             });
+         }
+-        if (result.missing.length + result.unplaced.length + result.failed.length > 0)
++        if (result.missing.length + result.unplaced.length + result.failed.length +
++            result.moved.length > 0)
+             this._notifyPartial(result);
++        else if (restoring.mode === 'continue')
++            this._banner?.close();
+         this._markDirty();
+     }
+ 
+     _notifyPartial(result) {
+-        const open = result.placed;
+-        const source = MessageTray.getSystemSource();
+-        const reasons = [];
+-        if (result.missing.length)
+-            reasons.push(`Not on this device: ${result.missing.map(id => this._appName(id)).join(', ')}`);
+-        if (result.unplaced.length)
+-            reasons.push(`Didn't open: ${result.unplaced.map(id => this._appName(id)).join(', ')}`);
+-        const notification = new MessageTray.Notification({
+-            source,
+-            title: `Reopened ${open} of ${result.windows} windows`,
+-            body: reasons.join('\n'),
++        const {snapshot, mode} = this._lastRestore ?? {};
++        this._banner ??= new ContinueBanner();
++        this._banner.result({
++            result,
++            device: snapshot?.deviceName ?? '',
++            at: snapshot?.taken ?? Date.now() / 1000,
++            local: mode !== 'continue',
++            onOpen: id => {
++                try {
++                    Shell.AppSystem.get_default().lookup_app(id)?.activate();
++                } catch (e) {
++                    log(`could not open ${id}: ${e.message}`);
++                }
++            },
++        });
++    }
++
++    // Stop: nothing more starts; what is open stays.
++    stopRestore() {
++        const restoring = this._restoring;
++        if (!restoring)
++            return;
++        for (const slot of restoring.slots.filter(x => !x.window))
++            slot.stopped = true;
++        if (this._restoreTimer)
++            GLib.source_remove(this._restoreTimer);
++        this._restoreTimer = 0;
++        this._finishRestore();
++    }
++
++    // The offer (ADR-055 §5.3): after unlock, resume or login, the newest
++    // session of another device that is newer than this one's own last
++    // use. Nothing opens without Continue, and nothing shows while locked.
++    async _checkOffer() {
++        if (Main.sessionMode.isLocked || this._restoring || this._offering)
++            return;
++        if (!(this._settings?.get_boolean('continue-offer') ?? true))
++            return;
++        let offer;
++        try {
++            const [json] = (await Gio.DBus.session.call('org.projectluma.ConnectSync1',
++                '/org/projectluma/ConnectSync1', 'org.projectluma.ConnectSync1', 'GetContinueOffer',
++                null, new GLib.VariantType('(s)'), Gio.DBusCallFlags.NO_AUTO_START, 15000, null)).deepUnpack();
++            offer = JSON.parse(json);
++        } catch (e) {
++            return;
++        }
++        if (!offer || Main.sessionMode.isLocked)
++            return;
++        const own = readJson(GLib.build_filenamev([this._dir, 'current.json']));
++        const continuedHere = offer.continuedFrom?.device === this._device;
++        if (!continuedHere && own?.taken && offer.taken <= own.taken)
++            return;
++        // Continued from here and nothing new there yet: say so once. With
++        // newer windows there, offer them back instead (never both).
++        if (continuedHere && offer.taken - (offer.continuedFrom.at ?? 0) < 120) {
++            if (this._toldContinued !== offer.id) {
++                this._toldContinued = offer.id;
++                this._banner ??= new ContinueBanner();
++                this._banner.continued({device: offer.name, at: offer.continuedFrom.at});
++            }
++            return;
++        }
++        this.offerContinue(offer, continuedHere ? offer.continuedFrom.at ?? null : null);
++    }
++
++    offerContinue(offer, continuedAt = null) {
++        this._banner ??= new ContinueBanner();
++        this._offering = offer.id;
++        const call = (method, args, type = null) => Gio.DBus.session.call('org.projectluma.ConnectSync1',
++            '/org/projectluma/ConnectSync1', 'org.projectluma.ConnectSync1', method, args,
++            type ? new GLib.VariantType(type) : null, Gio.DBusCallFlags.NO_AUTO_START, 120000, null);
++        this._banner.offer({
++            device: offer.name,
++            windows: offer.windows,
++            apps: (offer.apps ?? []).map(id => ({id})),
++            busy: this._windows().length > 0,
++            continuedAt,
++        }, async () => {
++            this._offering = null;
++            try {
++                const [json] = (await call('TakeContinue', new GLib.Variant('(s)', [offer.id]), '(s)')).deepUnpack();
++                const snapshot = JSON.parse(json);
++                snapshot.deviceName = offer.name;
++                this.restore(snapshot, 'continue');
++            } catch (e) {
++                log(`could not continue from ${offer.name}: ${e.message}`);
++                this._banner.close();
++            }
++        }, () => {
++            this._offering = null;
++            this._banner.close();
++            call('DeclineContinue', new GLib.Variant('(s)', [offer.id])).catch(() => {});
+         });
+-        source.addNotification(notification);
+     }
+ 
+     _appName(id) {
+diff --git a/js/ui/messageList.js b/js/ui/messageList.js
+index 9922cf5..c1367ee 100644
+--- a/js/ui/messageList.js
++++ b/js/ui/messageList.js
+@@ -628,6 +628,7 @@ export const Message = GObject.registerClass({
+             child: this._bodyLabel,
+         });
+         contentBox.add_child(this._bodyBin);
++        this._contentBox = contentBox;
+ 
+         this._header.closeButton.connect('clicked', this.close.bind(this));
+         this._header.closeButton.visible = this.canClose();
+@@ -1052,6 +1053,23 @@ class NotificationMessage extends Message {
+             this._addAction(action);
+         });
+         this._syncInlineReply();
++
++        // Content a notification draws below its body (Continue's app strip,
++        // progress and result list): built per message, since the banner
++        // and the list each show the notification, and rebuilt in place
++        // when the notification asks.
++        if (notification.lumaContent) {
++            const rebuild = () => {
++                this._lumaContent?.destroy();
++                this._lumaContent = notification.lumaContent.build(this);
++                if (this._lumaContent)
++                    this._contentBox.add_child(this._lumaContent);
++                this._syncActionButtons();
++            };
++            notification.lumaContent.views.add(rebuild);
++            this.connect('destroy', () => notification.lumaContent?.views.delete(rebuild));
++            rebuild();
++        }
+     }
+ 
+     // The dismiss control throws a notification away, wherever the card is.
+@@ -1074,7 +1092,8 @@ class NotificationMessage extends Message {
+         if (!this._buttonBox || !this._cardLayout)
+             return;
+         this._buttonBox.get_children().forEach((button, index) => {
+-            button.x_expand = false;
++            // Choices of equal weight share the row equally (Continue / Not now).
++            button.x_expand = Boolean(this.notification?.lumaContent?.equalActions);
+             button.visible = index < CARD_MAX_ACTIONS && !(this._inlineReply && this._allowInlineReply !== false);
+             if (this._allowInlineReply !== undefined && isIncomingCallNotification(this.notification) && !button._lumaCallGlyph) {
+                 const id = button._lumaAction.id;
