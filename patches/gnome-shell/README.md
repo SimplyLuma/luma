@@ -888,7 +888,11 @@ app still restoring has a dimmed tile with an accent ring and opens its row in
 Valet (`luma-installer --restore APP`). Phone: status bar cell, drawers; TV:
 x1.5, focus on Not me; its notices are the shared TV toast (tv.js) with their
 actions in the quick panel's list. A TV notice that informs is the toast;
-one that asks for a decision is an offer card (0383). `%check`: `tests/gnome-shell/connect-sync-policy.js`;
+one that asks for a decision is an offer card (0383). Re-review B3/S1/B2 (design-center f10cf9b): the card comes as soon as a
+join is answered, before its code exists ("Waiting for its code", Approve
+off until it arrives); held requests get no card; a `new_recovery_key`
+attention shows New recovery key with Show new key… (`('users', ['sync',
+'newkey'])`). `%check`: `tests/gnome-shell/connect-sync-policy.js`;
 in a session: `tests/gnome-shell/connect-sync-session-probe.py`. Shell .202.
 
 `0385-notification-lip-ink-on-the-phone.patch`: the phone presentation

@@ -41,6 +41,15 @@ where its actions are. A TV notice that informs goes through the toast,
 with its actions in the quick panel; one that asks for a decision is an
 offer card (0383).
 
+Re-review B3/S1/B2 (design-center f10cf9b): a card comes as soon as this
+device answers a join, before its code exists ("··· ···", a turning loader,
+"Waiting for its code"; Approve waits, Not me works) and becomes the
+approval card in place when the code arrives (ListJoinRequests every 2 s
+meanwhile); held requests get no card. A replaced recovery key
+(attention new_recovery_key) shows a warn cell; its popover says "Your old
+words stopped working" and Show new key… opens Settings ('users', ['sync',
+'newkey']).
+
 Restoring apps (GetRestore, RestoreChanged): an app's grid, dock and launcher
 drawer tile (lumaPresentation/appDrawer.js, in luma-shell-presentation) at
 55% opacity and saturation 0.5 with a 3 px accent ring and "Restoring…";
@@ -55,29 +64,31 @@ by connect-sync-policy.js).
 Design: design-center 38858a5, mockups/connect-sync (approve.html,
 status.html, restore.html; cs.css, cs.js).
 ---
- data/gnome-shell-icons.gresource.xml          |   7 +
+ data/gnome-shell-icons.gresource.xml          |   9 +
  .../status/luma-sync-cloud-alert-symbolic.svg |   6 +
  .../status/luma-sync-cloud-off-symbolic.svg   |   6 +
  .../status/luma-sync-cloud-symbolic.svg       |   4 +
+ .../status/luma-sync-key-round-symbolic.svg   |   5 +
  .../status/luma-sync-laptop-symbolic.svg      |   5 +
+ .../luma-sync-loader-circle-symbolic.svg      |   4 +
  .../status/luma-sync-refresh-cw-symbolic.svg  |   7 +
  .../status/luma-sync-smartphone-symbolic.svg  |   5 +
  .../scalable/status/luma-sync-tv-symbolic.svg |   5 +
- data/theme/luma-shelf.css                     | 143 ++++
+ data/theme/luma-shelf.css                     | 150 ++++
  js/js-resources.gresource.xml                 |   3 +
  js/ui/appDisplay.js                           |  10 +
- js/ui/lumaConnectSync.js                      | 776 ++++++++++++++++++
- js/ui/lumaConnectSyncModel.js                 | 284 +++++++
+ js/ui/lumaConnectSync.js                      | 849 ++++++++++++++++++
+ js/ui/lumaConnectSyncModel.js                 | 302 +++++++
  js/ui/lumaConnectSyncRestore.js               | 133 +++
  js/ui/main.js                                 |  13 +
  js/ui/panel.js                                |  31 +
- 16 files changed, 1438 insertions(+)
+ 18 files changed, 1547 insertions(+)
 
 diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
-index 21e3eec..01ac411 100644
+index 21e3eec..5bac4ec 100644
 --- a/data/gnome-shell-icons.gresource.xml
 +++ b/data/gnome-shell-icons.gresource.xml
-@@ -51,6 +51,13 @@
+@@ -51,6 +51,15 @@
      <file preprocess="xml-stripblanks">scalable/actions/shell-focus-windows-symbolic.svg</file>
      <file preprocess="xml-stripblanks">scalable/status/background-app-ghost-symbolic.svg</file>
      <file preprocess="xml-stripblanks">scalable/status/luma-grid-2x2-symbolic.svg</file>
@@ -87,6 +98,8 @@ index 21e3eec..01ac411 100644
 +    <file preprocess="xml-stripblanks">scalable/status/luma-sync-refresh-cw-symbolic.svg</file>
 +    <file preprocess="xml-stripblanks">scalable/status/luma-sync-laptop-symbolic.svg</file>
 +    <file preprocess="xml-stripblanks">scalable/status/luma-sync-smartphone-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-sync-key-round-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-sync-loader-circle-symbolic.svg</file>
 +    <file preprocess="xml-stripblanks">scalable/status/luma-sync-tv-symbolic.svg</file>
      <file preprocess="xml-stripblanks">scalable/status/check-symbolic.svg</file>
      <file preprocess="xml-stripblanks">scalable/status/keyboard-brightness-high-symbolic.svg</file>
@@ -125,6 +138,17 @@ index 0000000..1989129
 +<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-cloud" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 +  <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
+diff --git a/data/icons/scalable/status/luma-sync-key-round-symbolic.svg b/data/icons/scalable/status/luma-sync-key-round-symbolic.svg
+new file mode 100644
+index 0000000..403c696
+--- /dev/null
++++ b/data/icons/scalable/status/luma-sync-key-round-symbolic.svg
+@@ -0,0 +1,5 @@
++<!-- Lucide geometry, ISC; at Lucide's own 2 px stroke, with GTK 4.20+ symbolic stroke classes. -->
++<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-key-round" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
++  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
++  <circle cx="16.5" cy="7.5" r=".5" class="foreground-fill foreground-stroke" stroke-width="2" />
++</svg>
 diff --git a/data/icons/scalable/status/luma-sync-laptop-symbolic.svg b/data/icons/scalable/status/luma-sync-laptop-symbolic.svg
 new file mode 100644
 index 0000000..ca69bf4
@@ -135,6 +159,16 @@ index 0000000..ca69bf4
 +<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-laptop" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 +  <path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +  <path d="M20.054 15.987H3.946" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
++</svg>
+diff --git a/data/icons/scalable/status/luma-sync-loader-circle-symbolic.svg b/data/icons/scalable/status/luma-sync-loader-circle-symbolic.svg
+new file mode 100644
+index 0000000..4131cf9
+--- /dev/null
++++ b/data/icons/scalable/status/luma-sync-loader-circle-symbolic.svg
+@@ -0,0 +1,4 @@
++<!-- Lucide geometry, ISC; at Lucide's own 2 px stroke, with GTK 4.20+ symbolic stroke classes. -->
++<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-loader-circle" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
++  <path d="M21 12a9 9 0 1 1-6.219-8.56" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/data/icons/scalable/status/luma-sync-refresh-cw-symbolic.svg b/data/icons/scalable/status/luma-sync-refresh-cw-symbolic.svg
 new file mode 100644
@@ -172,10 +206,10 @@ index 0000000..8507164
 +  <rect width="20" height="15" x="2" y="7" rx="2" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 889936a..403ccbd 100644
+index 889936a..74801be 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
-@@ -3281,3 +3281,146 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+@@ -3281,3 +3281,153 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
  .luma-dockf-applications .luma-dockf-cell-name { height: 34px; }
  
  .luma-dockf-applications .luma-dockf-grid { padding: 12px; spacing: 8px; }
@@ -306,6 +340,13 @@ index 889936a..403ccbd 100644
 +.luma-sync-appr-tv .luma-sync-appr-body { margin-top: 21px; font-size: 18.75px; }
 +.luma-sync-appr-tv .luma-sync-appr-code { margin-top: 18px; spacing: 12px; }
 +.luma-sync-appr-tv .luma-sync-appr-well { width: 83px; height: 64px; padding: 8px 18px 0; border-radius: 21px; font-size: 42px; }
++/* B3: a card before its code (approve.html?early): the halves as dots at 35%, a turning loader and words at 70%. */
++.luma-sync-appr-wait { spacing: 6px; margin-left: 6px; }
++.luma-sync-appr-wait-icon { icon-size: 14px; }
++.luma-sync-appr-wait-text { font-size: 12.5px; font-weight: 500; }
++.luma-sync-appr-tv .luma-sync-appr-wait { spacing: 9px; margin-left: 9px; }
++.luma-sync-appr-tv .luma-sync-appr-wait-icon { icon-size: 21px; }
++.luma-sync-appr-tv .luma-sync-appr-wait-text { font-size: 18.75px; }
 +.luma-sync-appr-tv .luma-sync-appr-buttons { margin-top: 24px; spacing: 12px; }
 +.luma-sync-appr-tv .luma-sync-appr-button { height: 45px; border: 4.5px solid transparent; border-radius: 16.5px; font-size: 19.5px; }
 +.luma-sync-appr-tv .luma-sync-appr-button:focus { border-color: #ffffff; }
@@ -373,10 +414,10 @@ index ec720ed..32b5990 100644
          const isMiddleButton = button && button === Clutter.BUTTON_MIDDLE;
 diff --git a/js/ui/lumaConnectSync.js b/js/ui/lumaConnectSync.js
 new file mode 100644
-index 0000000..f4d38b0
+index 0000000..d238c14
 --- /dev/null
 +++ b/js/ui/lumaConnectSync.js
-@@ -0,0 +1,776 @@
+@@ -0,0 +1,849 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Luma Connect Sync in the Shell (ADR-054; design-center 38858a5,
 +// mockups/connect-sync: approve.html, status.html, cs.css, cs.js).
@@ -420,6 +461,7 @@ index 0000000..f4d38b0
 +// While a card is up, the requests are read again this often, so a card
 +// answered on another device leaves even if its JoinCleared was missed.
 +const CARD_RECHECK_S = 20;
++const EARLY_RECHECK_S = 2;
 +
 +export function posture() {
 +    if (Main.presentation?._state?.posture?.effective === 'tv')
@@ -782,12 +824,11 @@ index 0000000..f4d38b0
 +        words.add_child(new St.Label({style_class: 'luma-sync-appr-sub', text: view.sub}));
 +        head.add_child(words);
 +        this.actor.add_child(head);
-+        const body = paragraph('luma-sync-appr-body', view.body, this._where === 'tv' ? 27.19 : 18.13);
-+        this.actor.add_child(body);
-+        const code = new St.BoxLayout({style_class: 'luma-sync-appr-code'});
-+        for (const group of view.code)
-+            code.add_child(spaced('luma-sync-appr-well', group, this._where === 'tv' ? 2.52 : 1.68));
-+        this.actor.add_child(code);
++        this._body = paragraph('luma-sync-appr-body', view.body, this._where === 'tv' ? 27.19 : 18.13);
++        this.actor.add_child(this._body);
++        this._code = new St.BoxLayout({style_class: 'luma-sync-appr-code'});
++        this._fillCode(view);
++        this.actor.add_child(this._code);
 +        // Not me and Approve at equal width: neither is the default.
 +        const buttons = new St.BoxLayout({style_class: 'luma-sync-appr-buttons'});
 +        buttons.layout_manager.homogeneous = true;
@@ -799,14 +840,70 @@ index 0000000..f4d38b0
 +            return button;
 +        });
 +        this.actor.add_child(buttons);
++        this._setEarly(view.early);
 +        this._focusIndex = view.focus;
 +        this.actor.connect('key-press-event', (_a, event) =>
 +            global.focus_manager.navigate_from_event(event) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE);
 +    }
 +
++    // The two halves of the code; before it exists (B3), "··· ···" at 35% and a turning loader.
++    _fillCode(view) {
++        this._code.destroy_all_children();
++        const spacing = this._where === 'tv' ? 2.52 : 1.68;
++        this._code.remove_style_class_name('luma-sync-appr-code-wait');
++        if (!view.early) {
++            for (const group of view.code)
++                this._code.add_child(spaced('luma-sync-appr-well', group, spacing));
++            return;
++        }
++        this._code.add_style_class_name('luma-sync-appr-code-wait');
++        for (let i = 0; i < 2; i++) {
++            const dots = spaced('luma-sync-appr-well', '···', spacing);
++            dots.opacity = Math.round(0.35 * 255);
++            this._code.add_child(dots);
++        }
++        const wait = new St.BoxLayout({style_class: 'luma-sync-appr-wait', y_align: Clutter.ActorAlign.CENTER,
++            opacity: Math.round(0.7 * 255)});
++        const loader = new St.Icon({icon_name: Model.ICON['loader-circle'], style_class: 'luma-sync-appr-wait-icon',
++            y_align: Clutter.ActorAlign.CENTER});
++        loader.set_pivot_point(0.5, 0.5);
++        if (St.Settings.get().enable_animations) {
++            loader.ease({rotation_angle_z: 360, duration: 1000, mode: Clutter.AnimationMode.LINEAR,
++                repeat_count: -1});
++        }
++        wait.add_child(loader);
++        wait.add_child(new St.Label({style_class: 'luma-sync-appr-wait-text', text: view.waiting,
++            y_align: Clutter.ActorAlign.CENTER}));
++        this._code.add_child(wait);
++    }
++
++    // Approve waits for the code; Not me works at once.
++    _setEarly(early) {
++        this._early = early;
++        const approve = this._buttons[1];
++        approve.reactive = !early;
++        approve.can_focus = !early;
++        approve.opacity = early ? Math.round(0.4 * 255) : 255;
++    }
++
++    // The code arrived: the same card becomes the approval card, in place.
++    update(request) {
++        const view = Model.card(request);
++        if (view.early === this._early)
++            return;
++        this.request = request;
++        this._body.clutter_text.set_markup(`<span line_height="${Math.round((this._where === 'tv' ? 27.19 : 18.13) * 1024)}">${
++            GLib.markup_escape_text(view.body, -1)}</span>`);
++        this._fillCode(view);
++        this._setEarly(view.early);
++        this.place();
++    }
++
 +    setBusy(busy) {
 +        for (const button of this._buttons)
 +            button.reactive = !busy;
++        if (!busy)
++            this._setEarly(this._early);
 +    }
 +
 +    show() {
@@ -1043,7 +1140,10 @@ index 0000000..f4d38b0
 +
 +    // ── approval cards
 +    _setRequests(requests) {
-+        this._requests = requests.filter(r => !r.tampered);
++        // Held requests (B2) wait their turn without a card; tampered ones never get one.
++        this._requests = requests.filter(r => !r.tampered && !r.held);
++        for (const r of this._requests)
++            this._cards.get(r.id)?.update(r);
 +        this._syncCards();
 +    }
 +
@@ -1061,6 +1161,17 @@ index 0000000..f4d38b0
 +            const card = new ApprovalCard(first, (c, approve) => this._answer(c, approve));
 +            this._cards.set(first.id, card);
 +            card.show();
++        }
++        // A card waiting for its code reads the requests again every 2 s until the code is there.
++        const early = [...this._cards.values()].some(c => c._early);
++        if (early && !this._earlyRecheck) {
++            this._earlyRecheck = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, EARLY_RECHECK_S, () => {
++                this._readRequests();
++                return GLib.SOURCE_CONTINUE;
++            });
++        } else if (!early && this._earlyRecheck) {
++            GLib.source_remove(this._earlyRecheck);
++            this._earlyRecheck = 0;
 +        }
 +        if (this._cards.size && !this._recheck) {
 +            this._recheck = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, CARD_RECHECK_S, () => {
@@ -1146,6 +1257,9 @@ index 0000000..f4d38b0
 +            GLib.source_remove(this._placeIdle);
 +        if (this._recheck)
 +            GLib.source_remove(this._recheck);
++        if (this._earlyRecheck)
++            GLib.source_remove(this._earlyRecheck);
++        this._earlyRecheck = 0;
 +        for (const card of this._cards.values())
 +            card.destroy();
 +        this._popover.destroy();
@@ -1155,10 +1269,10 @@ index 0000000..f4d38b0
 +}
 diff --git a/js/ui/lumaConnectSyncModel.js b/js/ui/lumaConnectSyncModel.js
 new file mode 100644
-index 0000000..a1b730c
+index 0000000..096bf90
 --- /dev/null
 +++ b/js/ui/lumaConnectSyncModel.js
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,302 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// What Luma Connect Sync shows in the Shell, without a Shell: the status
 +// cell and its popover, the banners, the approval card's words and the
@@ -1176,6 +1290,8 @@ index 0000000..a1b730c
 +    laptop: 'luma-sync-laptop-symbolic',
 +    smartphone: 'luma-sync-smartphone-symbolic',
 +    tv: 'luma-sync-tv-symbolic',
++    'key-round': 'luma-sync-key-round-symbolic',
++    'loader-circle': 'luma-sync-loader-circle-symbolic',
 +});
 +
 +// Tones: cs.css --cs-ok, --cs-warn, --cs-bad.
@@ -1189,6 +1305,7 @@ index 0000000..a1b730c
 +export const ROUTE = Object.freeze({
 +    settings: ['sync'],
 +    join: ['sync', 'join'],
++    newKey: ['sync', 'newkey'],
 +});
 +
 +// What each action does: a method on the service, a Settings route, or an
@@ -1198,6 +1315,8 @@ index 0000000..a1b730c
 +    'Show versions': {route: ['sync', 'versions']},
 +    'Manage storage': {route: ROUTE.settings},
 +    'Sign in again': {app: 'org.projectluma.Connect.desktop'},
++    // Settings asks for the password (polkit) and shows the new words, with their tick and Done.
++    'Show new key…': {route: ROUTE.newKey},
 +});
 +
 +// The route or app an action of a popover opens; `subject` is the app a
@@ -1276,6 +1395,8 @@ index 0000000..a1b730c
 +        return 'paused';
 +    case 'attention': {
 +        const reason = state.attention?.reason;
++        if (reason === 'new_recovery_key')
++            return 'newkey';
 +        return ['conflict', 'quota', 'revoked'].includes(reason) ? reason : null;
 +    }
 +    default:
@@ -1340,6 +1461,12 @@ index 0000000..a1b730c
 +            message: 'This device no longer syncs. Everything on it stays. Sign in to Luma Connect again to rejoin.',
 +            action: 'Sign in again'};
 +    }
++    case 'newkey':
++        // S1: never silent; shown until the person keeps the new words (AcknowledgeRecoveryKey).
++        return {kind: k, icon: ICON['key-round'], tone: TONE.warn, title: 'New recovery key',
++            sub: 'Your old words stopped working', progress: null,
++            message: 'A device was removed from Sync, so your recovery key was replaced. Write down the new words.',
++            action: 'Show new key…'};
 +    default:
 +        return null;
 +    }
@@ -1389,12 +1516,17 @@ index 0000000..a1b730c
 +export function card(request) {
 +    const c = deviceClass(request.class);
 +    const name = request.name || 'device';
++    const code = codeGroups(request.code);
++    // B3: the card comes as soon as this device answers, before the code exists; Approve waits for it.
++    const early = code.length === 0;
 +    return {
 +        id: request.id, icon: c.icon, source: SOURCE,
 +        title: `Approve ${name}?`,
 +        sub: `${c.word} · wants to sync with your devices`,
-+        body: `Only approve if the ${name} shows this code. It will get your passwords, apps and settings.`,
-+        code: codeGroups(request.code),
++        body: early
++            ? `Its code appears here in a moment. Only approve if the ${name} shows the same code.`
++            : `Only approve if the ${name} shows this code. It will get your passwords, apps and settings.`,
++        code, early, waiting: 'Waiting for its code',
 +        buttons: ['Not me', 'Approve'],
 +        // On a TV the remote's focus starts on Not me: an OK pressed by
 +        // habit never lets a device in.
@@ -1408,7 +1540,7 @@ index 0000000..a1b730c
 +    const ids = new Set(listed.map(r => r.id));
 +    const kept = current.filter(c => ids.has(c.id));
 +    for (const r of listed)
-+        if (!kept.some(c => c.id === r.id) && !r.tampered)
++        if (!kept.some(c => c.id === r.id) && !r.tampered && !r.held)
 +            kept.push(r);
 +    return kept;
 +}
