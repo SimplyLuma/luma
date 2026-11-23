@@ -430,7 +430,8 @@ def outputs(win) -> None:
     win.select(None)
     win._refresh_bar()
     assert "Add a destination" not in labels(), labels()
-    print("bar: outputs only, never a key for adding a destination")
+    assert "Add widget" not in labels(), labels()
+    print("bar: outputs only, never a key for adding a destination or a widget")
     # Turning a stream row on or off in Destinations changes the bar at once, with no other event.
     streams = [r for r in win.dest_store.rows if r.is_stream]
     row = streams[0] if streams else win.dest_store.add("restream")

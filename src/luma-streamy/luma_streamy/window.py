@@ -2582,8 +2582,7 @@ class StreamyWindow(AppWindow):
                     BarAction("copy", "Duplicate", on_activate=self.duplicate_selected),
                     BarAction("trash-2", "Delete", danger=True, on_activate=self.delete_selected)]
             items.append(SEPARATOR)
-        else:
-            items.append(BarAction("plus", "Add widget", menu=self._add_menu))
+        # Adding a widget lives on the Widgets panel (its + and right-click), not in the bar.
         self.readouts = {}
         if self.recording_since is not None:
             self.readouts["record"] = BarChip("Recording", meta=clock(time.monotonic() - self.recording_since),
