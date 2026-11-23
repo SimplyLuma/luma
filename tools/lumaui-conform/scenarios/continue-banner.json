@@ -1,7 +1,7 @@
 {
  "app": "continue-banner",
  "title": "Continue: the shell banner (desktop)",
- "about": "Continue banner (ADR-055) from the Luma Shell build against design-center mockups/continue/offer.html (22dbbaf). Pixel mode: 1x crops of the banner over #808080.",
+ "about": "Continue banner (ADR-055), Shell 0393-0395, against design-center mockups/continue (22047dd). Pixel mode, 1x crops: light over #808080, dark over #0f1218 (the reference pages paint the same backdrop and the lip material).",
  "spec": {
   "root": "design-center",
   "url": "mockups/continue/offer.html",
