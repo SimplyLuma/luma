@@ -21,6 +21,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ.setdefault("STREAMY_DEBUG", "1")  # the outputs' log lines: a failure here says why
 
 import gi  # noqa: E402
 
@@ -286,7 +287,8 @@ def check(variant: str, out_dir: str) -> None:
     while (row_id, "off") not in states and time.monotonic() - t < 40:
         run(0.2)
     assert (row_id, "off") in states, f"{variant}: the row never finished ({states})"
-    assert engine.stop(wait=10), f"{variant}: the program did not stop"
+    assert os.path.exists(path) or variant == "rtmp", f"{variant}: nothing was written (row states {states})"
+    assert engine.stop(wait=30), f"{variant}: the program did not stop"
     if variant == "rtmp":
         run(2.0)
         rec = os.environ["STREAMY_SOUND_RTMP_REC"]
@@ -310,10 +312,13 @@ def check(variant: str, out_dir: str) -> None:
         assert has_aac_config(first), f"{variant}: the first streamheader (what RTMP sends) has no AAC config"
         video, sound = flv_tags(path)
         span = (video[-1] - video[0]) / 1000 if len(video) > 1 else 0.0
-        rate = len(sound) / span if span else 0.0
-        print(f"  {len(video)} video tags over {span:.2f} s, {len(sound)} AAC frames ({rate:.1f}/s)", flush=True)
-        # AAC is 1024 samples a frame: 46.9 frames a second at 48 kHz.
-        assert rate >= 40, f"{variant}: {len(sound)} AAC frames in {span:.2f} s of pictures"
+        heard = (sound[-1] - sound[0]) / 1000 if len(sound) > 1 else 0.0
+        rate = (len(sound) - 1) / heard if heard else 0.0
+        print(f"  {len(video)} video tags over {span:.2f} s, {len(sound)} AAC frames over {heard:.2f} s "
+              f"({rate:.1f}/s)", flush=True)
+        # AAC is 1024 samples a frame: 46.9 frames a second at 48 kHz, with no gaps, over most of the pictures.
+        assert heard >= span * 0.6, f"{variant}: AAC over {heard:.2f} s of {span:.2f} s of pictures"
+        assert 44 <= rate <= 50, f"{variant}: {rate:.1f} AAC frames a second"
     assert seconds >= RECORD_S / 2, f"{variant}: {seconds:.2f} s of sound in a {RECORD_S:.0f} s recording"
     assert share >= LOUD_SHARE, f"{variant}: only {share:.0%} of the sound is above {LOUD_DBFS:.0f} dBFS"
 

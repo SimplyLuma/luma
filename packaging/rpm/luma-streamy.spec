@@ -193,6 +193,9 @@ gtk4-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1
   its input, and every stream row dropped all of the encode's sound as
   before its first picture. Encoded samples now go back on their input's
   timeline.
+- A row starts with the sound its encode put out since its first picture
+  went in: behind a slow encoder, recordings and streams began seconds
+  late on sound.
 - Dropped sound is logged (rate-limited), with each encode's and row's
   first sound offset; STREAMY_ROW_DUMP=<dir> writes what a stream row
   sends.
