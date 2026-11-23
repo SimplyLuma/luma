@@ -176,3 +176,25 @@ Depot (`depot-redesign`) against the Design Center mockup:
 - charlie-info-rows: v71's Information lists its people as plain rows; LumaUI's DetailsRow is one control each (name and address), for the keyboard and screen readers.
 - charlie-photo-clip: v71 rounds a lone photo with its grid's 18 px clip (the photo inside is square); GTK clips the grid the same at the same box, and the comparator gives that clip to the photo.
 - charlie-open-key-wrap: v71's phone bar wraps its items (.crphbar flex-wrap) and, with a file picked, the Open key's glyph lands over its word: that bar is 8 px taller and its keys sit 4 px higher. LumaUI keeps the key on one line, as every other bar key.
+
+## Connect Sync (connect-sync-*)
+
+The shell's banners, status popover and approval card (`connect-sync-banner*`, `connect-sync-status`, `connect-sync-approve*`, pixel mode) are scored as the app-perms offer (ruling, design-center b118c1d): Lucide glyphs count as text and stay out of fill heat, since Chromium and librsvg anti-alias a 1.5 px stroke differently, and the mean leaves out text.
+
+Luma account › Sync's sheets (`settings-connect-sync-sheet`) against design-center 38858a5 `mockups/connect-sync/sheet.html`:
+
+- `connect-sync-caret`: the reference draws the recovery key field's caret as a "|" character; GTK draws a real caret. The enter state's one "|" only.
+- `connect-sync-card-names`: the reference's rows are plain divs, so What syncs' and App data's cards are named after their first row, which in Settings is a switch with that name; the comparator pairs the card with the row. Size and place only, those cards (What syncs is named for its Off row when scrolled).
+- `connect-sync-restore-artwork`: Valet's restore list (`valet-restore`) draws Kiln's own artwork where the reference draws a placeholder tile, and a placeholder where the reference draws Recipe Box's app-window glyph; one app icon is reported missing and one extra.
+- `connect-sync-insensitive-key`: review 1 ruling: a key button that can't be pressed yet (Continue, Turn on Sync, Join, the new key's Done) uses LumaUI's insensitive style, which is canonical; the reference dims the key's fill and label. Fill and label colour only, those four buttons.
+- `connect-sync-lumaui-buttons`: review 1: LumaUI's controls are canonical. The sheet's buttons are LumaUI's key and fill buttons (12 px corners, LumaUI padding and fill) where the reference draws the kit's .bt (10 px corners); corners, up to 4 px of width, fill, and a right-aligned button's place by that width.
+- `connect-sync-sheet-material`: review 1: Settings' material is canonical. The sheet is LumaUI's dialog surface, lighter than the reference's in dark, so the step tiles and device chips on it are lighter by as much. Their fill colour only.
+- `connect-sync-page-material`: review 1: Settings' material is canonical; the reference draws the Sync pages flat with its own card fill. Card fill, and the tiles and tags on the cards, only.
+- `connect-sync-switch-rows`: the reference's switch and navigation rows are plain divs; in Settings they are switches and buttons named for the row. Those extra controls only.
+- `connect-sync-whole-pixel-rows`: the reference's two-line rows are 53.7 px; Settings' are 54, so rows drift 0.3 px each, at most 4.5 px.
+- `connect-sync-clipped-card`: on the new-key page's lower state the window's top edge cuts What syncs (that page has no storage bar to scroll past); the reference measures the card whole and Settings only its visible part, so the visible rows' offsets inside it differ by the hidden height. Those rows' places, newkey-lower only.
+- `connect-sync-newkey-rewrap`: on a phone the new key's paragraph just fills its second line in the reference (356.5 of 360 px); hinted Figtree carries its last word to a third line. That paragraph's width, the new-key states only.
+- `connect-sync-mono-code`: the join code in IBM Plex Mono is about 2 px narrower per half than in the reference's ui-monospace (`system-mono-face`); the wells' width and the second half's start, join and wait states only.
+- `banner-button-width-follows-label` (pixel): the 22 Nov ruling as layer permissions' TV offer: a banner button's width follows its label's advance (Pango against Chromium, ≤1 px). On the phone card Sign in again's edges come out a little over 5%; the edge limit is 7% there.
+- `connect-sync-tick-role`: the reference's tick is a span with no role; Settings' is a check box. That one extra check box (the recovery key and the new recovery key).
+- `connect-sync-mono-wrap`: the recovery key field's IBM Plex Mono is wider than the reference's ui-monospace (`system-mono-face`), so the 18 pasted words wrap differently: four lines instead of three on a phone, and a field up to 3 px taller with its text 3 px higher. That field and its text only.

@@ -637,6 +637,146 @@
       "prop": "^radius$",
       "spec_value": "^0$",
       "gtk_value": "^18$"
+    },
+    {
+      "id": "connect-sync-caret",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet"],
+      "states": ["enter"],
+      "reason": "sheet.html draws the recovery key field's caret as a literal '|' at half opacity; GTK's text view draws a real caret, which the comparator does not read as text.",
+      "subject": "^text \"\\|\"$",
+      "prop": "^missing$",
+      "max_count": 1
+    },
+    {
+      "id": "connect-sync-card-names",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "settings.html draws switch rows as plain divs, so a card takes its first row's words as its name; in Settings that row is a switch named the same, and the comparator pairs the card with it. The card itself is drawn at the reference's size.",
+      "subject": "^card \"(Apps installed|Kiln|Off: each device keeps its own)\"$",
+      "prop": "^(size|position)$",
+      "max_count": 4
+    },
+    {
+      "id": "connect-sync-restore-artwork",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["valet-restore"],
+      "reason": "restore.html draws Kiln as the kit's placeholder tile and Recipe Box with an app-window glyph; Valet draws Kiln's own artwork and a placeholder for an app it has no artwork for. One app icon each way, in the list's first column.",
+      "subject": "^icon app-icon$",
+      "prop": "^(missing|extra)$",
+      "max_count": 2
+    },
+    {
+      "id": "connect-sync-insensitive-key",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "states": ["show", "confirm", "enter", "newkey"],
+      "reason": "Review 1: a key button that can't be pressed yet (Continue, Turn on Sync, Join, the new key's Done) wears LumaUI's insensitive style, which is canonical; sheet.html dims the key's own fill and label instead. Fill and label colour only, those four buttons.",
+      "subject": "^(button|text) \"(Continue|Turn on Sync|Join|Done)\"$",
+      "prop": "^(surface colour|colour)$",
+      "max_count": 2
+    },
+    {
+      "id": "connect-sync-lumaui-buttons",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "reason": "Review 1: LumaUI's controls are canonical. sheet.html draws the kit's .bt (10 px corners, its own padding, fill-2); the sheet's buttons are LumaUI's key and fill buttons (12 px corners, LumaUI padding and fill), up to 4 px wider. Corners, width and fill, and the place of a right-aligned button by that width, only.",
+      "subject": "^button \"[^\"]+\"$",
+      "prop": "^(radius|size|surface colour|position)$",
+      "max_delta": 4
+    },
+    {
+      "id": "connect-sync-sheet-material",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "reason": "Review 1: Settings' material is canonical. The sheet is LumaUI's dialog surface, lighter than sheet.html's in dark, so the step tiles and device chips (fill-1 over it) are lighter by the same amount. Their fill colour only.",
+      "subject": "^box \"(icon:[a-z-]+|[^\"]+)\"$",
+      "prop": "^surface colour$"
+    },
+    {
+      "id": "connect-sync-page-material",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "Review 1: Settings' material is canonical. settings.html (daccee5) draws the Sync pages on a flat page with its own card fill; Settings has its page wash and LumaUI's group cards. The cards' fill, and the fill of the tiles and tags on them (fill-1 over that material), only.",
+      "subject": "^(card|box) \"[^\"]+\"$",
+      "prop": "^(background|surface colour)$"
+    },
+    {
+      "id": "connect-sync-switch-rows",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "settings.html draws switch rows and navigation rows as plain divs; in Settings a row with a switch is a switch and a row that opens a page or a confirm is a button, named for the row. Those controls only.",
+      "subject": "^(switch \"[^\"]+\"|button \"(All [0-9]+ apps|App data|Delete synced data)\")$",
+      "prop": "^extra$"
+    },
+    {
+      "id": "connect-sync-clipped-card",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "states": ["newkey-lower"],
+      "reason": "The new-key page has no storage bar, so at its deepest scroll the window's top edge still cuts What syncs. The reference measures that card whole (above the window too), Settings only where it shows, so its visible rows sit about 214 px apart from it in the two; their places on the page agree within the whole-pixel rows' drift.",
+      "group": "row groups",
+      "subject": "^text \"(Off: each device|Keyboard|Layouts and your|Wi-Fi networks|Networks and their|Passwords and sign-ins|Never your SSH|Browser|Viola’s bookmarks)",
+      "prop": "^position$",
+      "max_delta": 230
+    },
+    {
+      "id": "connect-sync-newkey-rewrap",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet"],
+      "states": ["newkey", "newkey-ticked"],
+      "reason": "On a phone the new key's paragraph fills its second line in Chromium (356.5 of 360 px); with hinted Figtree advances (about 3% wider) its last word, can’t, moves to the third line, so the second line is about 11 px shorter. That paragraph's width only.",
+      "subject": "^text \"A device was removed from Sync",
+      "prop": "^width$",
+      "max_delta": 16
+    },
+    {
+      "id": "connect-sync-whole-pixel-rows",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "settings.html's two-line rows are 53.7 px (fractional line boxes); Settings allocates whole pixels (54), so a card's rows drift by 0.3 px each, at most 4.5 px at the foot of What syncs.",
+      "group": "row groups",
+      "prop": "^(position|size)$",
+      "max_delta": 4.5
+    },
+    {
+      "id": "connect-sync-mono-code",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "states": ["join", "wait"],
+      "reason": "The join code's digits are IBM Plex Mono, a little narrower at 40 px than the reference's ui-monospace (system-mono-face): each half of the code and its well are about 2 px narrower and the second half starts 2 px further along.",
+      "subject": "^(card|text) \"[0-9]{3}\"$",
+      "prop": "^(size|width|position)$",
+      "max_delta": 4
+    },
+    {
+      "id": "banner-button-width-follows-label",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "reason": "The banner's actions are content-width: each button's width follows its label's advance, which differs between Pango and Chromium (the desktop ruling of 22 Nov, Not now about 1 px wider, an edge; layer permissions' banner-button-width-follows-label-tv). On the phone's 338 px card, Sign in again's 0.7 px narrower label and its anti-aliased corners put its edges a little over the 5% check.",
+      "mode": "pixel",
+      "apps": ["connect-sync-banner"],
+      "variants": ["dark-phone", "light-phone"],
+      "max_edge_over10": 0.07
+    },
+    {
+      "id": "connect-sync-tick-role",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "states": ["show", "ticked", "newkey", "newkey-ticked"],
+      "reason": "sheet.html draws the tick as a span (.cs-box) with no role; in Settings it is a check box a keyboard and a screen reader reach.",
+      "subject": "^checkbox \"I",
+      "prop": "^extra$",
+      "max_count": 1
+    },
+    {
+      "id": "connect-sync-mono-wrap",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet"],
+      "states": ["enter"],
+      "reason": "The recovery key field's words are IBM Plex Mono, wider than the reference's ui-monospace (system-mono-face), so the 18 pasted words wrap differently: a phone's 332 px field takes one more line, and the field is up to 3 px taller with its text 3 px higher.",
+      "subject": "^(text|card) \"orbit lantern",
+      "prop": "^(lines|size|position)$",
+      "max_count": 3
     }
   ]
 }

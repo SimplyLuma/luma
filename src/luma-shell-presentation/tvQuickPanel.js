@@ -235,6 +235,7 @@ export class TvQuickPanel {
                 if (note.useBodyMarkup) body = body.replace(/<[^>]*>/g, '');
                 return {id: note.sortSequence, native: note, title: note.title || note.source?.title || '',
                     body, gicon: note.gicon ?? note.source?.icon ?? null, age: noteAge(now - time(note)),
+                    actions: (note.actions ?? []).map(action => action.label),
                     clearable: note.urgency !== MessageTray.Urgency.CRITICAL};
             });
     }
@@ -527,6 +528,8 @@ export class TvQuickPanel {
             return this._line({title: row.output.name, height: q.sub_height, inset: q.sub_inset, size: q.sub_size,
                 endIcon: row.current ? 'lumaui-check-symbolic' : null});
         case 'note': return this._makeNote(row.note);
+        case 'note-action':
+            return this._line({title: row.label, height: q.sub_height, inset: q.sub_inset, size: q.sub_size});
         case 'clear': return this._line({icon: 'lumaui-x-symbolic', title: _('Clear all')});
         case 'leave': return this._line({icon: 'lumaui-log-out-symbolic', title: _('Leave TV Mode')});
         case 'settings':
@@ -841,9 +844,21 @@ export class TvQuickPanel {
         }
         case 'note': {
             const native = row.note.native;
-            // OK opens it: the notification's own default action, as a click
-            // on its card in the tray does.
+            // A notification with actions drops them under it, where a TV keeps
+            // them (its toast has none); OK on one without opens it: its own
+            // default action, as a click on its card in the tray does.
+            if (row.note.actions?.length) {
+                this._open = {...this._open, note: this._open.note === row.note.id ? null : row.note.id};
+                this._rebuild();
+                return true;
+            }
             this.close(() => native.activate());
+            return false;
+        }
+        case 'note-action': {
+            const action = row.note.native.actions?.[row.action];
+            this._open = {...this._open, note: null};
+            this.close(() => action?.activate());
             return false;
         }
         case 'clear':

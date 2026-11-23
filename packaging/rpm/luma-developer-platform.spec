@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.153%{?dist}
+Release:        1.luma.155%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -382,6 +382,10 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
+- Prairie: Lucide cloud-off, cloud-alert, laptop, loader-circle, log-in and
+  shield-x (Connect Sync).
+
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.153
 - LumaRestore (luma_restore_get_default, _restore, _get_reason,
   _add_document; signals save, save-window, restore, restore-window) and
