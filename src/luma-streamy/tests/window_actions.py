@@ -482,7 +482,9 @@ def output_editor(win) -> None:
     saved = win.dest_store.get(row.id)
     assert (saved.size, saved.fps, saved.video_kbps, saved.auto_bitrate, saved.audio_kbps) == (720, 60, 3500, False, 192), \
         saved
-    assert "3.5 Mb/s · 720p60" in panel.status(saved), panel.status(saved)
+    from luma_streamy.destinations_panel import quality_words
+
+    assert quality_words(saved) == "3.5 Mb/s · 720p60", quality_words(saved)
     from luma_streamy.destinations import DestinationStore
 
     again = DestinationStore.load(win.dest_store.path).get(row.id)
