@@ -115,7 +115,8 @@
    },
    {
     "group": "badge",
-    "ring": 2
+    "ring": 2,
+    "ring_radius": 5
    }
   ]
  }
