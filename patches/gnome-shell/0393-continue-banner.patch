@@ -24,18 +24,19 @@ Continue takes it (TakeContinue, after a sync cycle) and restores it;
 Not now declines it until a newer one. Snapshots record continuedFrom.
 
 messageList.js: a notification can draw content below its body
-(notification.lumaContent, built per message and rebuilt in place) and ask
-for equal-width actions.
+(notification.lumaContent, built per message and rebuilt in place), with
+its own buttons that change the notification in place instead of marking it
+acted on and closing its card, equal-width or at the end of the row.
 ---
  data/gnome-shell-icons.gresource.xml          |   1 +
  data/gnome-shell-theme.gresource.xml          |   1 +
  .../status/luma-continue-layers-symbolic.svg  |  17 +
- data/theme/luma-continue.css                  |  52 +++
+ data/theme/luma-continue.css                  |  51 +++
  js/js-resources.gresource.xml                 |   1 +
- js/ui/lumaContinue.js                         | 371 ++++++++++++++++++
+ js/ui/lumaContinue.js                         | 416 ++++++++++++++++++
  js/ui/lumaSession.js                          | 148 ++++++-
- js/ui/messageList.js                          |  21 +-
- 8 files changed, 595 insertions(+), 17 deletions(-)
+ js/ui/messageList.js                          |  51 ++-
+ 8 files changed, 669 insertions(+), 17 deletions(-)
  create mode 100644 data/icons/scalable/status/luma-continue-layers-symbolic.svg
  create mode 100644 data/theme/luma-continue.css
  create mode 100644 js/ui/lumaContinue.js
@@ -89,10 +90,10 @@ index 0000000..6b24dbe
 +</svg>
 diff --git a/data/theme/luma-continue.css b/data/theme/luma-continue.css
 new file mode 100644
-index 0000000..a84600e
+index 0000000..50a662a
 --- /dev/null
 +++ b/data/theme/luma-continue.css
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,51 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Continue (ADR-055): what the banner adds below its body. Design:
 + * design-center mockups/continue/cn.css. Light values first; the banner's
@@ -101,7 +102,6 @@ index 0000000..a84600e
 +
 +/* App strip: 24 px icons, 6 px apart, then +N in a 24 px chip, 9 px under the body. */
 +.luma-continue-apps { spacing: 6px; margin-top: 9px; }
-+.luma-continue-app-waiting { opacity: 82; } /* 32 % */
 +.luma-continue-more {
 +  height: 24px; min-width: 24px; padding: 0 6px; border-radius: 7px;
 +  background-color: #dfe1e4; font-size: 11px; font-weight: 650; text-align: center;
@@ -159,10 +159,10 @@ index a771c23..3bf87c0 100644
      <file>ui/lumaWellModel.js</file>
 diff --git a/js/ui/lumaContinue.js b/js/ui/lumaContinue.js
 new file mode 100644
-index 0000000..9fc7a37
+index 0000000..ee32a84
 --- /dev/null
 +++ b/js/ui/lumaContinue.js
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,416 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// The Continue banner (ADR-055; design: design-center mockups/continue).
 +//
@@ -174,20 +174,50 @@ index 0000000..9fc7a37
 +
 +import Clutter from 'gi://Clutter';
 +import Gio from 'gi://Gio';
++import GObject from 'gi://GObject';
 +import GLib from 'gi://GLib';
 +import Shell from 'gi://Shell';
 +import St from 'gi://St';
 +
 +import * as Main from './main.js';
 +import * as MessageTray from './messageTray.js';
++import {peekNotificationLip} from './lumaNotificationBeacon.js';
 +
 +const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-continue.css';
 +const CONNECT_ICON = 'org.projectluma.Connect';
 +const DESKTOP_ICON = 'org.gnome.Settings';
 +const STRIP_MAX = 6;
++const LIST_OUTDENT = 46;
 +const RESTORE_BUDGET_MS = 20 * 1000;
 +
 +let stylesheetLoaded = false;
++
++// Lays its child out from `outdent` px left of its own box: the result
++// list starts under the card's source icon, not under the text column.
++const OutdentBin = GObject.registerClass(
++class OutdentBin extends St.Widget {
++    _init(child, outdent) {
++        super._init({x_expand: true});
++        this._outdent = outdent;
++        this.add_child(child);
++    }
++
++    vfunc_get_preferred_width(_forHeight) {
++        return [0, 0];
++    }
++
++    vfunc_get_preferred_height(forWidth) {
++        return this.get_first_child().get_preferred_height(forWidth < 0 ? -1 : forWidth + this._outdent);
++    }
++
++    vfunc_allocate(box) {
++        this.set_allocation(box);
++        const child = this.get_first_child();
++        const width = box.get_width() + this._outdent;
++        const [, height] = child.get_preferred_height(width);
++        child.allocate(new Clutter.ActorBox({x1: -this._outdent, y1: 0, x2: width - this._outdent, y2: height}));
++    }
++});
 +
 +function loadStylesheet() {
 +    if (stylesheetLoaded)
@@ -293,6 +323,7 @@ index 0000000..9fc7a37
 +            });
 +            this._notification.lumaContent = {
 +                views: new Set(),
++                actions: [],
 +                equalActions: false,
 +                build: message => this._build(message),
 +            };
@@ -306,20 +337,31 @@ index 0000000..9fc7a37
 +        return this._notification;
 +    }
 +
++    // The tray measures a card when it places it: ask again after the
++    // content grew or shrank in place.
++    _relayout() {
++        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
++            peekNotificationLip()?._queuePlace?.();
++            return GLib.SOURCE_REMOVE;
++        });
++    }
++
 +    _set({title, body, actions = [], equal = false, state}) {
 +        const n = this._notification;
 +        this._state = state;
 +        n.set({title, body});
 +        n.clearActions();
 +        n.lumaContent.equalActions = equal;
-+        for (const [label, callback] of actions)
-+            n.addAction(label, callback);
++        // In-place buttons: a Notification action would mark the banner acted
++        // on and close it, and every state here changes the same banner.
++        n.lumaContent.actions = actions.map(([label, callback]) => ({label, callback, end: state === 'list'}));
 +        for (const rebuild of n.lumaContent.views)
 +            rebuild();
 +        if (!this._shown) {
 +            this._shown = true;
 +            this._source.addNotification(n);
 +        }
++        this._relayout();
 +    }
 +
 +    close() {
@@ -408,8 +450,6 @@ index 0000000..9fc7a37
 +            actions.push([`Open ${appName(openable[0].id)}`, () => onOpen?.(openable[0].id)]);
 +        actions.push(['Show', show]);
 +        this._set({title, body: resultSummary(result), actions, state: 'partial'});
-+        // Show grows the banner: keep the notification alive after the click.
-+        this._notification.resident = true;
 +    }
 +
 +    // 5: on the source device, the next unlock.
@@ -462,8 +502,11 @@ index 0000000..9fc7a37
 +        for (const {id} of shown) {
 +            const icon = appIcon(id, 24);
 +            icon.add_style_class_name('luma-continue-app');
-+            if (this._done && !this._done.has(id))
-+                icon.add_style_class_name('luma-continue-app-waiting');
++            // Not open yet: 32 % and without colour until its first window is placed.
++            if (this._done && !this._done.has(id)) {
++                icon.opacity = 82;
++                icon.add_effect(new Clutter.DesaturateEffect({factor: 1}));
++            }
 +            box.add_child(icon);
 +        }
 +        const more = (this._apps ?? []).length - shown.length;
@@ -474,9 +517,9 @@ index 0000000..9fc7a37
 +
 +    _progress(styleClass) {
 +        const track = new St.Widget({style_class: styleClass, x_expand: true,
-+            layout_manager: new Clutter.BinLayout()});
-+        track._fill = new St.Widget({style_class: 'luma-continue-progress-fill',
-+            x_align: Clutter.ActorAlign.START, y_expand: true});
++            layout_manager: new Clutter.FixedLayout()});
++        track._fill = new St.Widget({style_class: 'luma-continue-progress-fill', x: 0, y: 0, width: 0});
++        track.connect('notify::height', () => (track._fill.height = track.height));
 +        track.add_child(track._fill);
 +        return track;
 +    }
@@ -529,7 +572,9 @@ index 0000000..9fc7a37
 +                }
 +                list.add_child(line);
 +            }
-+            box.add_child(list);
++            // The list runs under the source icon too: its column starts
++            // where the card's content does (34 px tile + 12 px gap).
++            box.add_child(new OutdentBin(list, LIST_OUTDENT));
 +        }
 +        return box.get_n_children() ? box : null;
 +    }
@@ -768,7 +813,7 @@ index 502e3a9..c37b0d9 100644
  
      _appName(id) {
 diff --git a/js/ui/messageList.js b/js/ui/messageList.js
-index 9922cf5..c1367ee 100644
+index 9922cf5..7a84c0f 100644
 --- a/js/ui/messageList.js
 +++ b/js/ui/messageList.js
 @@ -628,6 +628,7 @@ export const Message = GObject.registerClass({
@@ -779,7 +824,7 @@ index 9922cf5..c1367ee 100644
  
          this._header.closeButton.connect('clicked', this.close.bind(this));
          this._header.closeButton.visible = this.canClose();
-@@ -1052,6 +1053,23 @@ class NotificationMessage extends Message {
+@@ -1052,6 +1053,24 @@ class NotificationMessage extends Message {
              this._addAction(action);
          });
          this._syncInlineReply();
@@ -794,6 +839,7 @@ index 9922cf5..c1367ee 100644
 +                this._lumaContent = notification.lumaContent.build(this);
 +                if (this._lumaContent)
 +                    this._contentBox.add_child(this._lumaContent);
++                this._setLumaActions(notification.lumaContent.actions ?? []);
 +                this._syncActionButtons();
 +            };
 +            notification.lumaContent.views.add(rebuild);
@@ -803,13 +849,49 @@ index 9922cf5..c1367ee 100644
      }
  
      // The dismiss control throws a notification away, wherever the card is.
-@@ -1074,7 +1092,8 @@ class NotificationMessage extends Message {
+@@ -1074,7 +1093,8 @@ class NotificationMessage extends Message {
          if (!this._buttonBox || !this._cardLayout)
              return;
          this._buttonBox.get_children().forEach((button, index) => {
 -            button.x_expand = false;
 +            // Choices of equal weight share the row equally (Continue / Not now).
-+            button.x_expand = Boolean(this.notification?.lumaContent?.equalActions);
++            button.x_expand = Boolean(this.notification?.lumaContent?.equalActions) || Boolean(button._lumaEnd);
              button.visible = index < CARD_MAX_ACTIONS && !(this._inlineReply && this._allowInlineReply !== false);
              if (this._allowInlineReply !== undefined && isIncomingCallNotification(this.notification) && !button._lumaCallGlyph) {
                  const id = button._lumaAction.id;
+@@ -1139,6 +1159,35 @@ class NotificationMessage extends Message {
+         this._syncActionButtons();
+     }
+ 
++    // Buttons that change the notification in place (Show grows a list,
++    // Continue turns into progress): not Notification actions, which mark
++    // the notification acted on and close its card.
++    _setLumaActions(actions) {
++        for (const button of this._lumaButtons ?? [])
++            button.destroy();
++        this._lumaButtons = [];
++        if (actions.length === 0)
++            return;
++        this._ensureActionBox();
++        if (!this._buttonBox) {
++            this._buttonBox = new St.BoxLayout({x_expand: true, style_class: 'notification-buttons-bin'});
++            this._actionBox.add_child(this._buttonBox);
++            global.focus_manager.add_group(this._buttonBox);
++        }
++        for (const {label, callback, end} of actions) {
++            const button = new St.Button({style_class: 'notification-button', x_expand: true, can_focus: true, label});
++            // A lone closing button (Done) sits at the end of the row.
++            if (end) {
++                button._lumaEnd = true;
++                button.x_align = Clutter.ActorAlign.END;
++            }
++            button._lumaAction = {id: label, label};
++            button.connect('clicked', () => callback());
++            this._lumaButtons.push(button);
++            this._buttonBox.add_child(button);
++        }
++    }
++
+     _removeAction(action) {
+         this._actions.get(action)?.destroy();
+         this._actions.delete(action);
