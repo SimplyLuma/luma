@@ -94,6 +94,19 @@ shown = M.cards(shown, [request]);
 check(shown.length === 1, 'it stays while unanswered');
 check(M.cards(shown, []).length === 0, 'answered on another device: it leaves');
 check(M.cards([], [{...request, tampered: true}]).length === 0, 'a tampered request raises no card');
+// B3: the card comes before its code; Approve waits for it. B2: a held request has no card.
+const early = M.card({...request, code: null});
+check(early.early && early.code.length === 0 && /appears here in a moment/.test(early.body) && early.waiting === 'Waiting for its code',
+    'before its code: the words say so and the code waits');
+check(!M.card(request).early, 'with its code: the approval card');
+check(M.cards([], [{...request, held: true}]).length === 0, 'a held request raises no card');
+// S1: a replaced recovery key is said in the island until the new words are kept.
+const fresh = {state: 'attention', enabled: true, attention: {reason: 'new_recovery_key', at: 1}};
+check(M.kind(fresh) === 'newkey' && M.cell(fresh).visible, 'a new recovery key shows the cell');
+const pop = M.popover(fresh, 1);
+check(pop.title === 'New recovery key' && pop.sub === 'Your old words stopped working' && pop.action === 'Show new key…' && pop.tone === M.TONE.warn,
+    'the new key popover');
+check(JSON.stringify(M.actionTarget('Show new key…')) === JSON.stringify({route: ['sync', 'newkey']}), 'Show new key… opens Settings');
 
 // Restoring.
 check(M.appIdForDesktop('org.gnome.TextEditor.desktop') === 'org.gnome.TextEditor', 'desktop id');
