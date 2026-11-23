@@ -133,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
                     print("When the other device shows the same code, run: luma-connect-sync join-confirm yes", flush=True)
                     if arguments.code_file:
                         Path(arguments.code_file).write_text(f"{view.join} {view.code}\n")
+                if view.state == "none" and sync.account.bundle() is not None:
+                    view.state = "approved"     # confirmed from another command, which took the approval
                 if view.state in {"approved", "denied", "expired", "tampered"}:
                     print({"approved": "Approved. This device now syncs.", "denied": "Not approved",
                            "expired": "The request lapsed. Ask again.",

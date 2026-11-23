@@ -206,3 +206,25 @@ class S2ChainNoOldWordsIntoTheNextEpoch(Members):
         with self.assertRaises(HubError) as refused:
             r2.account.join_with_recovery(self.pending.words)
         self.assertEqual(refused.exception.code, "rekey_pending")
+
+
+class ExcludedFilesSurviveAnUpdate(Members):
+    """Two-VM finding: files that never sync, nested in the folder (the app's keyring file, locks), survive an update."""
+
+    def test_nested_excluded_files_are_kept(self) -> None:
+        ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
+        (ta.folder / "data/documents").mkdir(parents=True)
+        (ta.folder / "data/documents/recipe.txt").write_text("v1")
+        self.assertEqual(self.a.appdata.sync_app(ta, quiet=True), "synced")
+        self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
+        (tb.folder / "data/keyrings").mkdir(parents=True)
+        (tb.folder / "data/keyrings/default.keyring").write_bytes(b"this device's sign-ins")
+        (tb.folder / "data/app.lock").write_text("1")
+        import time as _time
+        _time.sleep(0.01)
+        (ta.folder / "data/documents/recipe.txt").write_text("v2")
+        self.assertEqual(self.a.appdata.sync_app(ta, quiet=True), "synced")
+        self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
+        self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), "v2")
+        self.assertEqual((tb.folder / "data/keyrings/default.keyring").read_bytes(), b"this device's sign-ins")
+        self.assertTrue((tb.folder / "data/app.lock").exists())
