@@ -74,7 +74,7 @@ status.html, restore.html; cs.css, cs.js).
  .../status/luma-sync-refresh-cw-symbolic.svg  |   7 +
  .../status/luma-sync-smartphone-symbolic.svg  |   5 +
  .../scalable/status/luma-sync-tv-symbolic.svg |   5 +
- data/theme/luma-shelf.css                     | 150 ++++
+ data/theme/luma-shelf.css                     | 151 ++++
  js/js-resources.gresource.xml                 |   3 +
  js/ui/appDisplay.js                           |  10 +
  js/ui/lumaConnectSync.js                      | 849 ++++++++++++++++++
@@ -82,7 +82,7 @@ status.html, restore.html; cs.css, cs.js).
  js/ui/lumaConnectSyncRestore.js               | 133 +++
  js/ui/main.js                                 |  13 +
  js/ui/panel.js                                |  31 +
- 18 files changed, 1547 insertions(+)
+ 18 files changed, 1548 insertions(+)
 
 diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
 index 21e3eec..5bac4ec 100644
@@ -206,10 +206,10 @@ index 0000000..8507164
 +  <rect width="20" height="15" x="2" y="7" rx="2" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 889936a..74801be 100644
+index 889936a..b1c343a 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
-@@ -3281,3 +3281,153 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+@@ -3281,3 +3281,154 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
  .luma-dockf-applications .luma-dockf-cell-name { height: 34px; }
  
  .luma-dockf-applications .luma-dockf-grid { padding: 12px; spacing: 8px; }
@@ -361,7 +361,8 @@ index 889936a..74801be 100644
 +.luma-sync-page .luma-sync-line { margin-top: 4px; }
 +.luma-sync-page .luma-sync-msg { margin-left: 2px; }
 +.luma-sync-page .luma-sync-action { height: 40px; padding: 0 18px; font-size: 14px; }
-+.luma-sync-page .luma-sync-link { margin-left: -2px; }
++/* St reads a negative margin as a huge width: the page then lays out at 0 px. */
++.luma-sync-page .luma-sync-link { margin-left: 0; padding-left: 6px; }
 +
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
 index 03e1a30..0f0f1f3 100644
@@ -1796,4 +1797,3 @@ index 6f4052a..564e214 100644
      setStatusWell(well) {
 -- 
 2.47.0
-
