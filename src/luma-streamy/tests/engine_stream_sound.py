@@ -21,7 +21,6 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-os.environ.setdefault("STREAMY_DEBUG", "1")  # the outputs' log lines: a failure here says why
 
 import gi  # noqa: E402
 

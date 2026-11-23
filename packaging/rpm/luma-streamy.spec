@@ -199,6 +199,13 @@ gtk4-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1
 - Dropped sound is logged (rate-limited), with each encode's and row's
   first sound offset; STREAMY_ROW_DUMP=<dir> writes what a stream row
   sends.
+- A screen lock no longer stops the program while a destination is live
+  (the server closed the connection and the reconnect waited for good).
+- An encode's timestamps carry on across a program restart.
+- Encodes keep 30 fps whatever rate a canvas hands over (60 fps doubled
+  every bitrate).
+- The Recording row records whenever Go live starts; End stream ends that
+  recording. No Add widget in the action bar.
 
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.19
 - Every scene's sources stay open: a scene switch reopens nothing and shows
