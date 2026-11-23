@@ -98,6 +98,19 @@ class RetroidPocket6(unittest.TestCase):
         self.assertIn("luma-rp6-firmware", self.device["device_repo"]["install"])
         self.assertIn("Requires:       linux-firmware", spec)
 
+    def test_android_backup_reads_only(self):
+        # Step 1 runs as root on the device: it may read partitions, never write one.
+        text = (ROOT / "scripts" / "devices" / "collect-android-device.sh").read_text()
+        script = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        self.assertIn("collect-android-device.sh", self.guide)
+        self.assertNotRegex(script, r"of=\S*/dev/")
+        self.assertNotRegex(script, r"\b(fastboot|blockdev --setrw|mkfs|wipe|format)\b")
+        for line in re.findall(r"^\s*dd .*$", script, re.M):
+            self.assertRegex(line, r'if="\$blocks/\$name" of="\$out/partitions/')
+        # The guide puts the backup before the bootloader and the overlays back from it.
+        self.assertLess(self.guide.index("## 1. Back up from Android"), self.guide.index("fastboot "))
+        for slot in ("dtbo_a", "dtbo_b"):
+            self.assertIn(f"fastboot flash {slot} luma-device/<name>/partitions/{slot}.img", self.guide)
 
 if __name__ == "__main__":
     unittest.main()
