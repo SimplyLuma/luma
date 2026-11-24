@@ -364,8 +364,28 @@ shows the list unless a page was asked for. A TV keeps its frame.
 `test-luma-window` covers open narrow, push/Back, widen, narrow again and a
 1180 px open.
 
+`0109-lumaui-apps-display-over-other-apps.patch`: what apps may draw outside
+their windows (layer-shell surfaces; Mutter 0043–0045, gnome-shell 0393),
+read from the Shell's `org.projectluma.LayerShell1` (`Apps`, `Surfaces`,
+`OverlayApps`) by a new adapter, `layer`, as `CFLAYER`. An app's page gets an
+**On screen** group above Allowed to: Display over other apps, Add a panel,
+Desktop background and Take the keyboard, each with its usage ("Used today",
+"Never used"); usage and tile are violet (LumaUI token `overlay`) only while
+the capability is in use. **Apps › Display over other apps** lists the apps
+allowed to draw overlays and those that asked and were refused; apps that
+never asked are not listed; `launch-panel` `('applications', ['overlay-apps'])`
+and `gnome-control-center applications overlay-apps` open it. Every switch calls `SetCapability`, which stores
+the choice (permission store table `luma`, entry `display-over-apps`) and
+applies it at once. Desktop background replaces Change wallpaper and Take the
+keyboard replaces Keyboard shortcuts: the one switch also writes the portal's
+`wallpaper` entry (sandboxed apps) and GNOME Shell's `shortcuts-inhibitor`
+entry, and shows on when either allows it. Without the interface nothing is
+drawn and the old rows stay. The `layers-2` and `panel-top` glyphs are
+Prairie's (platform 1.luma.154). Test:
+`luma-settings-layer-shell`; conform: `settings-overlay-perms`.
+
 `0113-lumaui-windows-reopen-after-restart.patch`: Windows & Workspaces gets a
 Windows group with "Reopen windows after restart" (Lucide `rotate-ccw`),
 bound to `org.projectluma.session` `reopen-windows`, the shell's session
 restore (ADR-055, gnome-shell 0392). Without that schema the group is left
-out. Control center .77.
+out. Control center .78.

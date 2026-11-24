@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Fedora's NetworkManager with Luma's WoWLAN resume fix
-# (patches/NetworkManager). Rebuilt from the SRPM pinned in
+# Fedora's NetworkManager with Luma's WoWLAN resume fix and Wi-Fi
+# background-scan settings (patches/NetworkManager). Rebuilt from the SRPM pinned in
 # config/desktop/inputs.env.
 
 set -euo pipefail
@@ -75,6 +75,8 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     # The Luma patch is in the source package and the binaries were built.
     rpm -qpl "SRPMS/'"$nevr"'.src.rpm" |
       grep -qxF 0001-manager-keep-a-wowlan-wi-fi-connection-that-survived-suspend.patch
+    rpm -qpl "SRPMS/'"$nevr"'.src.rpm" |
+      grep -qxF 0002-supplicant-scan-less-on-a-good-multi-bss-link.patch
     test -f "RPMS/$architecture/'"$nevr"'.${architecture}.rpm"
     # The compiled daemon carries the resume path.
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
@@ -83,6 +85,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     daemon=$(find "$verify_dir/usr" -name NetworkManager -type f -perm -u+x -print -quit)
     test -n "$daemon"
     grep -qaF "still connected after wake, renewing" "$daemon"
+    grep -qaF "simple:30:-70:900" "$daemon"
     rm -rf "$verify_dir"
   '
 

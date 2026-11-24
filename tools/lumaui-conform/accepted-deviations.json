@@ -637,6 +637,93 @@
       "prop": "^radius$",
       "spec_value": "^0$",
       "gtk_value": "^18$"
+    },
+    {
+      "id": "overlay-perms-lone-row",
+      "doc": "lumaui-deviations.md: Settings Display over other apps (overlay-perms-*)",
+      "apps": ["settings-overlay-perms"],
+      "states": ["list"],
+      "reason": "Not allowed holds one row. GTK clips it with its group's 16 px corners and the comparator gives that clip, and the standard Settings group's filled well behind it, to the row; the reference row is transparent over a hairline card. The two-row Allowed group draws the same and is not reported.",
+      "subject": "^switch \"Playground\"$",
+      "prop": "^(radius|surface colour)$"
+    },
+    {
+      "id": "overlay-perms-hero-wash",
+      "doc": "lumaui-deviations.md: Settings Display over other apps (overlay-perms-*)",
+      "apps": ["settings-overlay-perms"],
+      "states": ["app"],
+      "reason": "The reference is the page alone, on a plain stage. Settings draws Apps' page wash (hue 300) behind the page, and in light the app hero's translucent well and its Open key take a little of it.",
+      "subject": "^(card \"Diskord\"|button \"Open\")$",
+      "prop": "^surface colour$",
+      "max_delta": 5
+    },
+    {
+      "id": "island-fill-shell-material",
+      "doc": "lumaui-deviations.md: Layer permissions status cell",
+      "reason": "Island fill = shell island material: the status island's fill is the Shell's own island material, and the reference's placeholder fill was never part of the design (layer permissions, review 1). The cell compare covers the cell's own pixels: the icons with their 1.5-2 px violet rings, the stack and the +N square. The 3 px separation ring outside them is rgba(0,0,0,.35) over the island, so it shows the island material and is masked with it.",
+      "mode": "pixel",
+      "apps": ["overlay-indicator", "overlay-indicator-tv"],
+      "states": "^cell-",
+      "scope": "cell",
+      "pad": 2
+    },
+    {
+      "id": "cell-text-aa",
+      "doc": "lumaui-deviations.md: Layer permissions status cell",
+      "reason": "Antialiasing of the 16 px icons, their whole-pixel rings and the 9 px +N on the cell; accepted only while the mean ΔE over the cell's own pixels stays at or under 3 (layer permissions, review 1).",
+      "mode": "pixel",
+      "apps": ["overlay-indicator", "overlay-indicator-tv"],
+      "states": "^cell-",
+      "max_mean": 3,
+      "waive_over10": true
+    },
+    {
+      "id": "translucent-shell-material",
+      "doc": "lumaui-deviations.md: Translucent shell material (layer permissions)",
+      "reason": "The Shell's translucent material is canonical (layer permissions, review 3 and the standard-banner ruling of 22 Nov): the banner's surface (over the home screen on a phone), its button fills (white at 10% over the banner) and the badge ring are translucent material, which the reference does not draw. The offer is compared over its content only, in every posture: the icon and badge art, the text and the button labels.",
+      "mode": "pixel",
+      "apps": ["overlay-offer-tv"],
+      "states": "^(overlay|panel|background|keyboard)$",
+      "scope": "content",
+      "pad": 1
+    },
+    {
+      "id": "shell-banner-art-and-controls",
+      "doc": "lumaui-deviations.md: Translucent shell material (layer permissions)",
+      "reason": "The offer is the Shell's standard banner (review 2): its tile and Settings badge are art (review 5) and its buttons are the banner's own controls, whose fills are material (22 Nov ruling); both are left out of the fill-heat check, the mean still counts them. Same rule as the app-permissions folder offer.",
+      "mode": "pixel",
+      "apps": ["overlay-offer-tv"],
+      "states": "^(overlay|panel|background|keyboard)$",
+      "fill_exclude": ["controls", "art"]
+    },
+    {
+      "id": "banner-button-width-follows-label-tv",
+      "doc": "lumaui-deviations.md: Translucent shell material (layer permissions)",
+      "reason": "The banner's actions are content-width: each button's width follows its label's advance, which differs between Pango and Chromium (the desktop ruling of 22 Nov, Not now about 1 px wider, an edge). At TV scale (x1.5) that difference puts the button edges a little over the 5% edge check.",
+      "mode": "pixel",
+      "apps": ["overlay-offer-tv"],
+      "states": "^(overlay|panel|background|keyboard)$",
+      "max_edge_over10": 0.07
+    },
+    {
+      "id": "translucent-shell-material-tv-popover",
+      "doc": "lumaui-deviations.md: Translucent shell material (layer permissions)",
+      "reason": "As translucent-shell-material: the TV popover is the Shell's translucent material over the wallpaper; compared over its content only.",
+      "mode": "pixel",
+      "apps": ["overlay-indicator-tv"],
+      "states": "^pop-[0-9]$",
+      "scope": "content",
+      "pad": 2
+    },
+    {
+      "id": "continue-banner-text-wrap",
+      "mode": "pixel",
+      "doc": "lumaui-deviations.md: Shell banner text",
+      "apps": ["continue-banner"],
+      "variants": ["light"],
+      "states": "^(partial|continued)$",
+      "max_fill_over10": 0.0075,
+      "reason": "Chromium and Pango break and antialias the banner's body differently: at the 314 px line Chromium carries \"2 apps\" of the partial result to its second line, where the shell keeps it on the first, and the continued notice's dark-on-light text differs by its antialiasing. Only these two light states' fill heat may reach 0.75 %; their mean and every other state are judged as built."
     }
   ]
 }

@@ -195,6 +195,7 @@ class NativeMatrix(unittest.TestCase):
                 ('XDG_DESKTOP_PORTAL_LUMA_RELEASE', {'xdg-desktop-portal'}),
                 ('LUMA_DESKTOP_LAUNCHER_POLICY_NEVRA', {'desktop-launcher-policy'}),
                 ('NETWORKMANAGER_LUMA_RELEASE', {'networkmanager'}),
+                ('WPA_SUPPLICANT_LUMA_RELEASE', {'wpa-supplicant'}),
                 ('LUMA_APPLICATION_INSTALLER_RELEASE', {'application-installer', 'ari'}),
                 ('LUMA_DEVELOPER_PLATFORM_RELEASE', {'application-installer', 'ari'})]:
             previous = {**values, key: 'prior'}
