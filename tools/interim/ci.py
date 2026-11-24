@@ -423,7 +423,13 @@ def cmd_run(args):
         reuse = {}
         if args.reuse_builds:
             first = sh('git', '-C', str(REPO), 'rev-parse', '--verify', f'{args.reuse_builds}^{{commit}}').strip()
+            # A build is stale when main's own changes since the first merge select that job too.
+            first_base = sh('git', '-C', str(REPO), 'rev-parse', f'{first}^1').strip()
+            moved = sh('git', '-C', str(src), 'diff', '--name-only', first_base, base).split()
+            stale = {job['name'] for job in package_jobs(src, first_base, moved, full=args.full)} if moved else set()
             for job in json.loads((ARTIFACTS / first / 'ci.json').read_text()).get('jobs', []):
+                if job['name'] in stale:
+                    continue
                 if job['kind'] == 'build' and job.get('result', {}).get('status') == 'pass':
                     reuse[job['name']] = (first, job)
         for job in jobs:
