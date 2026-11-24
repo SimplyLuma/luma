@@ -46,6 +46,7 @@ class ContinueProof(phase1.Proof):
     def __init__(self, work: Path, tree: Path, shell_root: Path, mutter_root: Path) -> None:
         super().__init__(work, tree)
         self.shell_root, self.mutter_root = shell_root, mutter_root
+        self.rpms: list[str] = []
 
     def s_hub(self) -> None:
         state_dir = "/var/tmp/continue-hub"
@@ -68,24 +69,44 @@ class ContinueProof(phase1.Proof):
         self.save()
         self.emit("local Hub answers", ok, state_dir)
 
+    def deploy(self, name: str) -> None:
+        """The RPMs under test as an image update (rpm-ostree override replace), then a
+        reboot into it: the way an update reaches a computer, and nothing under /usr
+        changes while a session runs."""
+        stage = "/var/tmp/continue-rpms"
+        self.ssh(name, f"rm -rf {stage} && mkdir -p {stage}")
+        for rpm in self.rpms:
+            subprocess.run(f"{phase1.HERE}/vm.sh {self.work} ssh {name} 'cat > {stage}/{Path(rpm).name}' < {shlex.quote(rpm)}",
+                           shell=True, check=True, timeout=900)
+        out = self.vm("ssh", name, f"rpm-ostree override replace {stage}/*.rpm", check=False, timeout=3600)
+        self.emit(f"{name}: the build under test is deployed as an image update", out.returncode == 0,
+                  (out.stdout + out.stderr).strip()[-300:])
+        self.ssh(name, "systemctl reboot", check=False, timeout=30)
+        time.sleep(20)
+        ok, seconds = self.wait("ssh", lambda: self.ssh(name, "true", check=False, timeout=20) == "", 1500, 10)
+        self.emit(f"{name}: boots into it", ok, f"{seconds:.0f} s")
+
     def overlay(self, name: str, copy: bool = True) -> None:
-        """The Shell and Mutter under test over the image's /usr (an overlay mount, as
-        `ostree admin unlock` makes; no deployment copy), then a fresh session. After a
-        reboot only the mount and the session restart are needed."""
+        """The build under test in the session: built RPMs deployed as an image update
+        (deploy), or DESTDIR installs over the image's /usr (an overlay mount, as
+        `ostree admin unlock` makes), then the test apps."""
         stage = "/var/tmp/continue-root"
-        if copy:
+        if self.rpms:
+            if copy:
+                self.deploy(name)
+        elif copy:
             self.ssh(name, f"rm -rf {stage} && mkdir -p {stage}")
             for root in (self.mutter_root, self.shell_root):
                 subprocess.run(f"tar -C {shlex.quote(str(root))} -cf - usr | {phase1.HERE}/vm.sh {self.work} ssh {name} "
                                f"'tar -C {stage} -xf -'", shell=True, check=True, timeout=900)
-        if copy:
+        if copy and not self.rpms:
             schemas = f"{stage}/usr/share/glib-2.0/schemas"
             self.ssh(name, f"cp -n /usr/share/glib-2.0/schemas/*.xml /usr/share/glib-2.0/schemas/*.override {schemas}/ 2>/dev/null; "
                            f"glib-compile-schemas {schemas}", check=False)
             # The overlay's directories and files show with their own labels: give them
             # /usr's, or confined services can't read through the merged /usr.
             self.ssh(name, f"setfiles -r {stage} /etc/selinux/targeted/contexts/files/file_contexts {stage}/usr", check=False, timeout=600)
-        if copy:
+        if copy and not self.rpms:
             # From the next boot on the overlay is up before the display manager, so the
             # session after a reboot is the one under test from its first frame (swapping
             # /usr under a running session takes its processes down with it).
@@ -274,6 +295,7 @@ def main() -> int:
         empty.chmod(0o755)
         args.shell_root, args.mutter_root = str(root), str(empty.parent)
     run = ContinueProof(Path(args.work), Path(args.hub_tree), Path(args.shell_root), Path(args.mutter_root))
+    run.rpms = [str(Path(rpm).resolve()) for rpm in args.rpms]
     for step in args.steps:
         run.step = step
         getattr(run, f"s_{step}")()
