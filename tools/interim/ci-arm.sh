@@ -37,11 +37,12 @@ vm bash -c 'test -d ~/interim/luma.git || git init -q --bare ~/interim/luma.git;
 GIT_SSH_COMMAND="ssh -F $HOME/.lima/$VM/ssh.config" git push -q -f "lima-$VM:interim/luma.git" "$commit:refs/heads/ci"
 # Tools and the offline gh cache (the aarch64 toolkit archive, not the x86 one).
 "${SSH[@]}" "tar -C $TOOLS -c ci.py gh" | vm bash -c 'tar -C ~/interim/tools -x'
-x86zip=$("${SSH[@]}" "python3 -c 'import json,sys,glob
-for f in glob.glob(\"/srv/dev-storage/projects/luma-interim/cache/gh/*_actions_artifacts_[0-9]*\"):
-    if f.endswith(\"_zip\"): continue
-    if json.load(open(f)).get(\"name\")==\"desktop-toolkit-x86_64\": print(f.rsplit(\"/\",1)[1]+\"_zip\")'")
-"${SSH[@]}" "cd /srv/dev-storage/projects/luma-interim/cache/gh && tar -c --exclude='$x86zip' ." | vm bash -c 'tar -C ~/interim/gh-cache -x'
+# Only what aarch64 jobs read: every snapshot except the x86_64 toolkit archives.
+"${SSH[@]}" "cd /srv/dev-storage/projects/luma-interim/cache/gh/ && python3 -c 'import json,glob,os
+skip=set()
+for f in glob.glob(\"*_actions_artifacts_[0-9]*\"):
+    if not f.endswith(\"_zip\") and json.load(open(f)).get(\"name\")==\"desktop-toolkit-x86_64\": skip.add(f+\"_zip\")
+print(\"\\n\".join(sorted(set(os.listdir(\".\"))-skip)))' | tar -c -T -" | vm bash -c 'tar -C ~/interim/gh-cache -x'
 printf '%s' "$record" | vm bash -c 'cat > ~/interim/ci.json'
 
 # The workflow's pinned aarch64 image (rootless podman in the VM).
