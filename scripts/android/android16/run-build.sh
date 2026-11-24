@@ -13,6 +13,7 @@ mkdir -p "$P/out-logs"
 # Terminal state for watchers: written on every exit, success or failure, by the trap.
 MARK=$P/out-logs/BUILD-STATUS
 echo "BUILD-QUEUED $(date -u +%FT%TZ)" > "$MARK"
+trap 'exit 143' TERM INT
 trap 'rc=$?; if [ $rc -eq 0 ]; then echo "BUILD-DONE $(date -u +%FT%TZ)" > "$MARK"; else echo "BUILD-FAILED rc=$rc $(date -u +%FT%TZ)" > "$MARK"; fi' EXIT
 avail=$(df --output=avail -B1G "$P" | tail -1 | tr -d ' ')
 [ "$avail" -ge 300 ] || { echo "need 300G free on $P, have ${avail}G"; exit 1; }
@@ -33,5 +34,12 @@ common=(--rm --network none --security-opt label=disable -e JOBS="${JOBS:-12}" -
   -v "$P/src:/src" "${keymount[@]}" -v "$CCACHE:/ccache" -v "$P/out:/out" -v "$P/luma:/luma:ro")
 # Preflight outside the heavy lock: integrate, lunch and dumpvars fail config errors in minutes.
 nice -n 10 podman run "${common[@]}" localhost/luma-android16-builder:1 bash /luma/scripts/android/android16/build.sh preflight
+# GO: hold here, outside the heavy lock, until this file exists (the coordinator creates it when a
+# multi-hour build won't block a nightly or the merge queue). luma-heavy's lock is not fair.
+if [ -n "${GO:-}" ]; then
+  echo "BUILD-WAITING-GO $(date -u +%FT%TZ)" > "$MARK"
+  until [ -e "$GO" ]; do sleep 300; done
+  echo "BUILD-QUEUED $(date -u +%FT%TZ)" > "$MARK"
+fi
 luma-heavy podman run "${common[@]}" --cgroup-parent luma-heavy.slice --memory 44g --cpus "${CPUS:-12}" \
   localhost/luma-android16-builder:1 bash /luma/scripts/android/android16/build.sh
