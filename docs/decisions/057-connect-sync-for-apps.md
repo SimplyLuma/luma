@@ -20,7 +20,8 @@ The API must be safe against the app that uses it. An app is untrusted code. It 
 
 - Apps never hold a key, a token, a Hub address, a device address or a path outside their own sandbox.
 - An app's identity comes from its sandbox and its signed origin, never from anything the app says.
-- The Hub sees ciphertext, sizes, times and opaque identifiers only. It may not learn which app a zone belongs to.
+- The Hub sees ciphertext, sizes, times and opaque identifiers only. It may not learn which app a zone belongs to, or which person uses which app.
+- No app syncs until Luma has approved it in the Hub (section 10). Luma can see every approved app's usage in detail and revoke it at any time.
 - Lightweight: no new server, no per-app server work, no query engine. Bytes between the person's own devices go device to device where they can.
 - Works on every device class (computer, handheld, TV) and both architectures, from one client library.
 - Nothing blocks an app waiting for an answer. With Sync off, no account, or permission not yet given, calls succeed locally and queue.
@@ -63,7 +64,7 @@ The API must be safe against the app that uses it. An app is untrusted code. It 
    - An **asset** belongs to a record under a name (at most 32 per record). *Inline* assets (at most 64 MiB each) are resident: kept on the Hub within the app's quota and fetched with the record. *On-demand* assets (at most 16 GB each) are device-held: metadata syncs everywhere, bytes move device to device when a device asks or pins (section 6).
    - A **lease** marks a record as in use on one device (`playing this game`), for at most an hour, renewable. It is advisory and never blocks.
 4. **Calls** (all take a zone label; all answer at once; writes are durable before they return):
-   - `GetStatus()`: `available`, `off` (Sync turned off), `no-account`, `not-allowed` (the person turned the app off), `offered` (waiting for the person's answer), `unverified` (no owner); the app's usage and limits; this device's class; this device's handle for this app (the same handle `FetchChanges`, leases and siblings use). The client library adds a seventh state, `unavailable`, when there is no portal (item 7); the enum carries all seven.
+   - `GetStatus()`: `available`, `off` (Sync turned off), `no-account`, `not-allowed` (the person turned the app off), `offered` (waiting for the person's answer), `unverified` (no owner), `not-approved` (Luma hasn't approved the app, or approved another publisher's build), `revoked` (Luma withdrew the approval); the app's usage and limits; this device's class; this device's handle for this app (the same handle `FetchChanges`, leases and siblings use). The client library adds a seventh state, `unavailable`, when there is no portal (item 7); the enum carries all seven.
    - `Subscribe(zones)`: start receiving `Changed(zone)` for those zones.
    - `Save(zone, records, options)`: each record is (name, value, base version). Answers saved, conflict (with the current value) or queued. `on_conflict` is `keep-both` (default) or `fail`.
    - `Delete(zone, names and base versions)`.
@@ -126,7 +127,7 @@ The API must be safe against the app that uses it. An app is untrusted code. It 
 ### 8. Billing hooks
 
 1. Every limit in section 5 comes from the account's **plan**, a Hub column that is `free` today. A plan names its resident, transit and relay allowances; the per-app limits are the same on every plan.
-2. The Hub meters per account per day: resident bytes at the peak, transit bytes, relay bytes. It never meters by app, so a paid tier can't need to know what someone runs.
+2. The Hub meters per account per day: resident bytes at the peak, transit bytes, relay bytes. It never meters an account by app, so a paid tier can't need to know what someone runs. Per-app analytics are separate and never linked to an account (section 10.4).
 3. `quota` errors say which allowance is full, so a later paid tier can offer more where it applies. Nothing is charged to app developers.
 
 ### 9. Revocation and removal
@@ -138,6 +139,22 @@ The API must be safe against the app that uses it. An app is untrusted code. It 
 4. **The app is on no device:** each device lists itself in the app's directory record while the app is installed there (section 1.5). When no device has listed the app for 30 days, the next device online deletes its zones. Settings lists it until then as "Removed from your devices", with **Delete synced data**.
 5. **A device is removed** from the account: the rekey covers app zones; the removed device drops every app mirror when it learns it was removed.
 6. **Deleting all synced data** or the account removes app zones with everything else (ADR-054 §6.6).
+
+### 10. Approval, revocation and analytics
+
+The API is gated. An app gets sync only after Luma approves it, Luma can withdraw that at any time, and Luma sees in detail how much of Luma Sync each approved app uses. None of this needs the Hub to learn which person uses which app.
+
+1. **Applying.** A developer registers the app in the Luma Connect developer program (`/connect/developer`, the existing program): app ID, publisher (the Flatpak remote URL and its signing-key fingerprints, from which the owner of section 1.2 is computed, or later the Depot publisher key), the zone labels it will use and what each holds, the expected size per person, and a contact. Each application is a row in the Hub's **app registry** with a state: `applied`, `approved`, `suspended`, `revoked`.
+2. **Approval in the Hub.** Luma staff review the application in the Hub admin (`admin.simplyluma.com`, a new *Sync apps* view): the publisher, the labels, the declared use, and a test install. Approval records who approved it and when, the exact owner (so a lookalike from another remote is not approved), the approved labels, and the app's limits (section 5's defaults, which the reviewer may lower, or raise up to the account-wide cap). Every change is kept in an audit log. Luma's own first-party apps go through the same registry, approved by the release process.
+3. **The signed registry on devices.** The Hub publishes the approved set as a **signed app registry** on `dl.simplyluma.com`, signed by a Luma registry key the way the update graph is signed, with a version and an expiry. The sync service refreshes it every 6 hours, and at once when the Hub's long-poll says it changed. An app syncs only while the current registry lists its exact (owner, app) pair as `approved`, and only for its approved labels; anything else answers `not-approved`. Without a valid registry (offline past its expiry), apps keep working locally and their writes wait in the outbox, as with Sync off. Nothing about who uses an app goes to the Hub to check approval: every device reads the same public list.
+4. **Revocation.** Moving an app to `suspended` or `revoked` in the Hub admin publishes a new registry. Within one refresh (at most 6 hours, usually seconds through the long-poll hint), every device stops sending and fetching that app's zones, drops its outbox, and answers `revoked`. Suspending keeps the data so it can be restored. Revoking also marks the app *purge*: each device deletes the app's zones from the Hub and its own mirror through the app directory (section 1.5) the next time it is online. The Hub can't find an app's zones by itself, by design. The person sees "Luma stopped sync for this app" in Settings with **Delete synced data**. Revocation is per app, never per person.
+5. **Analytics.** The sync service keeps per-app counters on the device and reports them once a day to the Hub's metrics endpoint, one report per approved app it ran:
+   - *Usage:* resident record bytes and asset bytes at the day's peak, records and assets held, bytes up and down to the Hub, peer-lane bytes, relay bytes, Hub transit bytes, writes sent after coalescing, API calls by method;
+   - *Health:* conflicts, siblings created and resolved, `too-many-siblings` and held writes, quota and rate-limit refusals by limit, typed errors by kind, outbox depth at the peak, time from a write to its arrival on another device (p50, p95);
+   - *Context:* device class, CPU architecture, app version, Luma version.
+   Reports carry no account, device or zone identifier. Each one is authorised with a single-use **anonymous token** (publicly verifiable RSA blind signatures, RFC 9474 and RFC 9578). A device gets its day's tokens while it authenticates for sync, but the Hub can't link a redeemed token to that device, so a report can't be tied to a person while forged or replayed reports are still refused. Counts are reported exactly. The Hub ingests reports only into per-app aggregates per day (sums, maxima, latency histograms, and a HyperLogLog of report tokens for active devices) and keeps no report rows.
+6. **Who sees what.** Luma staff see every app in the Hub admin: state, limits, active devices per day and month, resident storage, transfer up and down, peer, relay and transit bytes, calls, errors and limit hits, sync latency, broken down by device class, architecture and version over any date range, with exports. The developer sees the same views for their own app only, in the developer program. Any breakdown cell covering fewer than 10 devices is merged into "other" so no small group is singled out. The person sees their own per-app usage in Settings, computed on the device, never from the Hub.
+7. **Enforcement stays where it is.** Quotas and rate limits are still enforced on the device and on the Hub by app tag (section 5). Analytics only observe, and an app over its limits shows in both views.
 
 ## Alternatives rejected
 
@@ -168,9 +185,11 @@ The API must be safe against the app that uses it. An app is untrusted code. It 
    - The service side for Flatpak apps: identity, owners, zones, the app directory, records, inline assets, leases, keep-both, the outbox, quotas, rate limits, the permission row and offer, removal cleanup, status (`luma_connect_sync/apps_api/`).
    - xdg-desktop-portal patch 0006: the `org.projectluma.portal.Sync` forwarder.
    - `LumaSyncStore` in LumaUI.
-   - The Hub: app tags, per-app quotas, the plan column and daily meter.
+   - The Hub: app tags, per-app quotas, the plan column and daily meter; the app registry with apply, approve, suspend and revoke, the audit log and the signed registry (section 10); anonymous tokens, the metrics endpoint and per-app aggregates; the *Sync apps* admin view and the developer's own app view, designed by the Website session first.
+   - The device side of section 10: the registry check, revocation and purge, per-app counters and the daily anonymous report.
    - OpenLator: saves and the library through the API on every form factor.
-   - *Test:* unit tests with the fake Hub, including hostile apps (reading, overwriting or exhausting another app's zone, spoofing an ID, calling the implementation directly, flooding the quota and the rate limit, oversize and malformed calls, descriptor tricks); then two VMs with OpenLator.
-   - *Shown:* a save made on one device resumes on another, and OpenLator's library shows on both.
+   - *Test:* unit tests with the fake Hub, including an unapproved app, a lookalike owner, a revoked app mid-sync, an expired or forged registry, forged or replayed reports and a report linkable to its device; and hostile apps (reading, overwriting or exhausting another app's zone, spoofing an ID, calling the implementation directly, flooding the quota and the rate limit, oversize and malformed calls, descriptor tricks); then two VMs with OpenLator.
+   - *Shown:* OpenLator applies, is approved in the Hub, and then a save made on one device resumes on another and its library shows on both; its usage shows in the Hub admin; revoking it in the Hub stops sync on both devices.
+   - *Review:* an adversarial security review of section 10 and the API before it ships, as for Connect Sync.
 2. **Phase 2:** ADR-052 applications (the proxy in the app's SELinux level); class-limited zones; on-demand bytes over the peer lane; Depot `sync.*` fields and the install chip; Settings rows (#543); developer mode; developer docs.
 3. **Phase 3:** `Document` (Automerge), `sync.group`, publisher continuity, the Android and web libraries.
