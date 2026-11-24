@@ -128,7 +128,9 @@ class ContinueProof(phase1.Proof):
         ok, _ = self.wait("windows", lambda: len(self.windows("ca")) >= 4, 120, 3)
         time.sleep(3)
         # The lock snapshot, as when the lid closes; then Sync publishes it.
-        self.ssh("ca", "loginctl lock-sessions", check=False)
+        # As the Shell locks for the person (logind's Lock signal is not what locks here).
+        self.user("ca", "gdbus call --session -d org.gnome.ScreenSaver -o /org/gnome/ScreenSaver "
+                        "-m org.gnome.ScreenSaver.Lock", check=False)
         time.sleep(4)
         snapshot = self.unwrap(self.session_call("ca", "GetSnapshot"))
         self.state["a_snapshot"] = snapshot
@@ -146,7 +148,7 @@ class ContinueProof(phase1.Proof):
         self.start("cb")
         self.overlay("cb")
         self.enrol("cb")
-        self.user("cb", f"luma-connect-sync recover --words-file /dev/stdin", input=self.words, check=False, timeout=600)
+        self.vm("ssh", "cb", "/root/as-user.sh luma-connect-sync recover", input=self.words, check=False, timeout=600)
         standing = self.status("cb")["account"]["standing"]
         self.emit("cb: joined with the recovery key (no other device online)", standing == "member", standing)
         # A's record was sealed before B existed: A publishes again when it is next online. Until
