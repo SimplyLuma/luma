@@ -20,6 +20,11 @@ case "$fp" in google/*) echo "borrowed fingerprint"; exit 1;; esac
 if [ "${1:-}" = preflight ]; then echo PREFLIGHT-OK; exit 0; fi
 m -j"${JOBS:-12}" systemimage vendorimage
 out=$ANDROID_PRODUCT_OUT
+# get_build_var does not report BUILD_FINGERPRINT; check what the image really carries.
+if grep -h 'build.fingerprint=' "$out"/system/build.prop "$out"/vendor/build.prop | grep -q '=google/'; then
+  echo "borrowed fingerprint in build.prop"; exit 1
+fi
+grep -h 'build.fingerprint=' "$out"/system/build.prop "$out"/vendor/build.prop
 mkdir -p /out
 for i in system vendor; do
   if file "$out/$i.img" | grep -q 'Android sparse'; then simg2img "$out/$i.img" "/out/$i.img"; else cp "$out/$i.img" /out/; fi
