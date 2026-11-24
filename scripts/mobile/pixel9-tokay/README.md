@@ -103,3 +103,9 @@ it adds the shared OSTree boot resolver from main (`scripts/mobile/common/initra
 ostree's default deployment on every boot, so one boot image serves every nightly, `rpm-ostree upgrade` and rollback.
 The Pixel 9 files (hook 86) still come from the boot image, so the OS commit has nothing device-specific.
 `build-tokay-arm1-dev.sh` is the same with the lab SSH key, for testing only.
+
+## arm2
+
+`build-tokay-arm2.sh` / `-dev` = arm1 + `CHR_DEV_SG`. The UFS RPMB well-known LUN then gets a `/dev/sg*` node,
+which Trusty secure storage needs (`luma-trusty-storageproxy -t ufs -r /dev/sgN`, as stock's `storageproxyd -r /dev/sg1`).
+Trusty KeyMint keeps its state there (docs/design/keymint-broker.md on main). Same initramfs inputs as arm1.
