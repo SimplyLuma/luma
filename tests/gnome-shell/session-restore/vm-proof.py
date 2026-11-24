@@ -85,9 +85,20 @@ class ContinueProof(phase1.Proof):
             # The overlay's directories and files show with their own labels: give them
             # /usr's, or confined services can't read through the merged /usr.
             self.ssh(name, f"setfiles -r {stage} /etc/selinux/targeted/contexts/files/file_contexts {stage}/usr", check=False, timeout=600)
-        self.ssh(name, f"systemctl stop gdm; grep -q ' /usr overlay ' /proc/mounts || "
-                       f"mount -t overlay continue -o lowerdir={stage}/usr:/usr /usr; systemctl start gdm",
-                 check=False, timeout=300)
+        if copy:
+            # From the next boot on the overlay is up before the display manager, so the
+            # session after a reboot is the one under test from its first frame (swapping
+            # /usr under a running session takes its processes down with it).
+            unit = (f"[Unit]\nDescription=Shell and Mutter under test\nDefaultDependencies=no\n"
+                    f"After=local-fs.target\nBefore=gdm.service systemd-user-sessions.service\n"
+                    f"[Service]\nType=oneshot\nRemainAfterExit=yes\n"
+                    f"ExecStart=/usr/bin/mount -t overlay continue -o lowerdir={stage}/usr:/usr /usr\n"
+                    f"[Install]\nWantedBy=multi-user.target\n")
+            self.ssh(name, "cat > /etc/systemd/system/continue-usr-overlay.service && systemctl daemon-reload && "
+                           "systemctl enable continue-usr-overlay.service", input=unit, check=False)
+            self.ssh(name, f"systemctl stop gdm; grep -q ' /usr overlay ' /proc/mounts || "
+                           f"mount -t overlay continue -o lowerdir={stage}/usr:/usr /usr; systemctl start gdm",
+                     check=False, timeout=300)
         ok, seconds = self.wait("session", lambda: self.user(
             name, "gdbus introspect --session -d org.projectluma.Session -o /org/projectluma/Session", check=False)
             .count("SaveState") == 1, 300, 5)
