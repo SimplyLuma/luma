@@ -137,6 +137,13 @@ class ContinueProof(phase1.Proof):
             self.ssh(name, f"cat > {apps}/{app}.desktop", input=entry)
         self.ssh(name, f"chown -R {USER}:{USER} {HOME}/continue {apps}")
 
+    def poweroff(self, name: str) -> None:
+        """A clean shutdown, as a person's: the VM is only stopped once it is off."""
+        self.ssh(name, "systemctl poweroff", check=False, timeout=30)
+        self.wait("off", lambda: subprocess.run(["virsh", "-c", "qemu:///system", "domstate", f"connect-sync-{name}"],
+                                                capture_output=True, text=True).stdout.strip() != "running", 300, 5)
+        self.vm("stop", name, check=False)
+
     def session_call(self, name: str, method: str, args: str = "") -> str:
         return self.user(name, f"gdbus call --session -d org.projectluma.Session -o /org/projectluma/Session "
                                f"-m org.projectluma.Session1.{method} {args}", timeout=120)
@@ -183,8 +190,7 @@ class ContinueProof(phase1.Proof):
         self.emit("ca: session published to Connect Sync", published.get("result") in ("published", "current", "no_readers"),
                   json.dumps(published))
         self.words = self.ssh("ca", f"cat {HOME}/.recovery-words")
-        self.ssh("ca", "systemctl poweroff", check=False, timeout=30)
-        self.vm("stop", "ca", check=False)
+        self.poweroff("ca")
 
     def s_b(self) -> None:
         self.start("cb")
@@ -197,7 +203,7 @@ class ContinueProof(phase1.Proof):
         # then B has no key for it, which the offer must respect.
         offer = self.unwrap(self.sync_call("cb", "GetContinueOffer"))
         self.emit("cb: no offer for a session sealed before it joined", not offer, json.dumps(offer)[:200])
-        self.vm("stop", "cb", check=False)
+        self.poweroff("cb")
         # A starts again (a reboot): the session comes back at login (Phase A),
         # then A publishes it for both members and sleeps again.
         self.start("ca")
@@ -214,8 +220,7 @@ class ContinueProof(phase1.Proof):
         published = self.unwrap(self.sync_call("ca", "PublishContinue"))
         # The sync cycle publishes it too; either way B now holds a key for it (checked by B's offer).
         self.emit("ca: published again for the new member", published.get("result") in ("published", "current"), json.dumps(published))
-        self.ssh("ca", "systemctl poweroff", check=False, timeout=30)
-        self.vm("stop", "ca", check=False)
+        self.poweroff("ca")
 
     def s_continue(self) -> None:
         self.start("cb")
@@ -265,7 +270,7 @@ class ContinueProof(phase1.Proof):
         stored = subprocess.run(["grep", "-rlaE", "Doc A|Doc B|Counter 1|first note|second note|org.projectluma.Continue", self.state["hub_state"]],
                                 capture_output=True, text=True).stdout.strip()
         self.emit("Hub storage holds no window title or app ID", stored == "", stored)
-        self.vm("stop", "cb", check=False)
+        self.poweroff("cb")
 
 
 def main() -> int:
