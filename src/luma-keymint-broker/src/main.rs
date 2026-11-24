@@ -144,6 +144,13 @@ fn main() -> io::Result<()> {
             let broker = Arc::new(Mutex::new(Broker { backend: backend::open(&backend_spec)?, once: HashMap::new() }));
             let _ = std::fs::remove_file(&socket);
             let listener = UnixListener::bind(&socket)?;
+            // Access control is the peer-uid check below, not the file mode: the instance's HAL
+            // runs as an Android uid (nobody, 9999 on a non-userns container) that owns no host
+            // file, so the socket has to be connectable by any uid.
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o666))?;
+            }
             eprintln!("serving {} on {socket}", broker.lock().unwrap().backend.describe());
             for stream in listener.incoming() {
                 let stream = stream?;
