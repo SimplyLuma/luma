@@ -28,7 +28,9 @@ set -euo pipefail
 
 DEVICE_COMPATIBLE=microsoft,surface-pro-12in
 REPO_ID=luma-microsoft-sp12in
-REPO_URL=https://dl.simplyluma.com/os/devices/aarch64/microsoft-sp12in/
+# A mirror of the device repository may stand in (SP12IN_DEVICE_REPO_URL, for
+# tests); repomd.xml and every package are still checked against the release key.
+REPO_URL=${SP12IN_DEVICE_REPO_URL:-https://dl.simplyluma.com/os/devices/aarch64/microsoft-sp12in/}
 REPO_FILE=/etc/yum.repos.d/$REPO_ID.repo
 RPM_KEY=/etc/pki/rpm-gpg/RPM-GPG-KEY-luma-os-release
 OSTREE_KEY=/etc/pki/ostree/luma-release.gpg
