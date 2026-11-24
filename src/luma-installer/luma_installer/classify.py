@@ -215,8 +215,9 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
                                 "/etc/dbus-1/system.d/*")),
     ("PAM modules", ("/lib/*/security/*.so", "/usr/lib/*/security/*.so", "/usr/lib64/security/*.so",
                      "/lib/security/*.so", "/usr/lib/security/*.so", "/lib64/security/*.so")),
+    ("PAM configuration", ("/etc/pam.d/*", "/usr/lib/pam.d/*", "/usr/share/pam-configs/*")),
     ("NSS modules", ("/lib/*/libnss_*.so*", "/usr/lib/*/libnss_*.so*", "/usr/lib64/libnss_*.so*",
-                     "/lib64/libnss_*.so*")),
+                     "/lib64/libnss_*.so*")),  # the C library's own (files, dns, compat ...) are excluded below
     ("polkit rules", ("/usr/share/polkit-1/rules.d/*", "/etc/polkit-1/rules.d/*",
                       "/var/lib/polkit-1/localauthority/*", "/etc/polkit-1/localauthority*")),
     ("binfmt registrations", ("/usr/lib/binfmt.d/*", "/etc/binfmt.d/*", "/usr/share/binfmts/*")),
@@ -224,22 +225,53 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
                          "/etc/modprobe.d/*", "/usr/lib/modules-load.d/*", "/etc/modules-load.d/*")),
     ("sudoers rules", ("/etc/sudoers.d/*", "/etc/sudoers")),
     ("firmware", ("/lib/firmware/*", "/usr/lib/firmware/*")),
+    ("an init system", ("/sbin/init", "/usr/sbin/init", "/lib/systemd/systemd", "/usr/lib/systemd/systemd")),
+    ("system unit configuration", ("/usr/lib/systemd/system/*.d/*", "/lib/systemd/system/*.d/*",
+                                   "/etc/systemd/system/*.d/*", "/usr/lib/systemd/system-preset/*",
+                                   "/lib/systemd/system-preset/*", "/usr/lib/systemd/*.conf.d/*",
+                                   "/etc/systemd/*.conf.d/*")),
+    ("a NetworkManager plugin or configuration", ("/usr/lib/NetworkManager/*", "/usr/lib64/NetworkManager/*",
+                                                  "/usr/lib/*/NetworkManager/*", "/etc/NetworkManager/*")),
     ("boot chain hooks", ("/etc/grub.d/*", "/usr/share/initramfs-tools/*", "/etc/initramfs-tools/*",
                           "/etc/kernel/postinst.d/*", "/usr/lib/kernel/install.d/*", "/usr/lib/dracut/modules.d/*",
                           "/usr/lib/systemd/system-generators/*", "/lib/systemd/system-generators/*",
-                          "/usr/lib/systemd/system-sleep/*", "/lib/systemd/system-sleep/*")),
+                          "/usr/lib/systemd/system-sleep/*", "/lib/systemd/system-sleep/*",
+                          "/usr/share/plymouth/*", "/usr/lib/plymouth/*")),
     ("CUPS filters, backends or PPDs", ("/usr/lib/cups/filter/*", "/usr/lib/cups/backend/*", "/usr/share/ppd/*",
                                         "/usr/share/cups/model/*", "/usr/lib/cups/driver/*")),
 )
 
 DESKTOP_SESSIONS = ("/usr/share/xsessions/*.desktop", "/usr/share/wayland-sessions/*.desktop")
+# The programs that are a desktop: shells, compositors, window managers, session and settings daemons.
+DESKTOP_PROGRAMS = ("/usr/bin/gnome-shell", "/usr/bin/mutter", "/usr/libexec/gnome-session-binary",
+                    "/usr/libexec/gsd-power", "/usr/libexec/gsd-xsettings", "/usr/lib/gnome-settings-daemon/gsd-power", "/usr/bin/plasmashell",
+                    "/usr/bin/kwin_wayland", "/usr/bin/kwin_x11", "/usr/bin/sway", "/usr/bin/i3", "/usr/bin/xfwm4",
+                    "/usr/bin/xfce4-session", "/usr/bin/cinnamon", "/usr/bin/muffin", "/usr/bin/marco",
+                    "/usr/bin/mate-session", "/usr/bin/openbox", "/usr/bin/labwc", "/usr/bin/niri", "/usr/bin/Hyprland",
+                    "/usr/bin/weston", "/usr/bin/wayfire", "/usr/bin/river", "/usr/bin/cosmic-comp", "/usr/bin/budgie-wm",
+                    "/usr/bin/lxqt-session", "/usr/bin/lxsession", "/usr/bin/enlightenment", "/usr/bin/fluxbox",
+                    "/usr/bin/awesome", "/usr/bin/bspwm", "/usr/bin/dwm", "/usr/bin/xmonad")
 DISPLAY_MANAGER_UNITS = ("display-manager", "gdm", "gdm3", "lightdm", "sddm", "lxdm", "xdm", "slim", "greetd",
                          "ly", "nodm", "cosmic-greeter", "plasmalogin")
 LOGIN_SHELLS = ("bash", "zsh", "fish", "tcsh", "csh", "ksh", "ksh93", "mksh", "dash", "yash", "nushell", "nu",
                 "xonsh", "elvish", "rbash", "posh", "rc", "es")
 DEVICE_RULE_PATTERNS = ("/lib/udev/rules.d/*.rules", "/usr/lib/udev/rules.d/*.rules", "/etc/udev/rules.d/*.rules")
 SOURCE_PATTERNS = ("/etc/apt/sources.list.d/*", "/etc/apt/trusted.gpg.d/*", "/usr/share/keyrings/*",
-                   "/etc/apt/keyrings/*", "/etc/yum.repos.d/*", "/etc/pki/rpm-gpg/*", "/etc/distro.repos.d/*")
+                   "/usr/lib/fedora-third-party/*", "/etc/default/fedora-third-party", "/usr/share/dnf5/repos.d/*",
+                   "/usr/share/flatpak/*.filter",
+                   "/etc/apt/keyrings/*", "/etc/yum.repos.d/*", "/etc/pki/rpm-gpg/*", "/etc/distro.repos.d/*",
+                   "/usr/share/flatpak/remotes.d/*", "/etc/flatpak/remotes.d/*")
+# Cron jobs run as root: the system's job for a package that is only that; inert in an application's tree.
+CRON_PATTERNS = ("/etc/cron.d/*", "/etc/cron.hourly/*", "/etc/cron.daily/*", "/etc/cron.weekly/*",
+                 "/etc/cron.monthly/*")
+# Privileged helpers kept out of the command path (/usr/libexec, a package's own /usr/lib folder):
+# a helper the application can run without; named as not working instead of making a system tool.
+HELPER_PATTERNS = ("/usr/libexec/*", "/usr/lib/*/*", "/usr/lib64/*/*", "/lib/*/*")
+# Files that do not stop a package being an add-on when it has add-on files: its own libraries.
+ADD_ON_NEUTRAL = ("/usr/share/gstreamer-1.0/*", "/etc/xdg/autostart/*", "/usr/share/pkgconfig/*",
+                  "/usr/lib*/pkgconfig/*")
+FONT_FILES = ("*.ttf", "*.otf", "*.ttc", "*.otc", "*.woff", "*.woff2", "*.pfb", "*.pfa", "*.pcf", "*.pcf.gz",
+              "*.afm", "*.t1")
 POLICY_PATTERNS = ("/usr/share/polkit-1/actions/*.policy",)
 
 # Files that say nothing about what a package is: documentation, licences,
@@ -247,7 +279,7 @@ POLICY_PATTERNS = ("/usr/share/polkit-1/actions/*.policy",)
 NEUTRAL = ("/usr/share/doc/*", "/usr/share/doc-base/*", "/usr/share/man/*", "/usr/share/info/*",
            "/usr/share/locale/*", "/usr/share/lintian/*", "/usr/share/bug/*", "/usr/share/licenses/*",
            "/usr/share/metainfo/*", "/usr/share/appdata/*", "/usr/share/menu/*", "/usr/share/pixmaps/*",
-           "/usr/share/icons/hicolor/*", "/usr/share/glib-2.0/schemas/*", "/usr/share/help/*",
+           "/usr/share/icons/hicolor/[0-9s]*", "/usr/share/glib-2.0/schemas/*", "/usr/share/help/*",
            "/usr/share/gnome/help/*", "/usr/share/mime/packages/*", "/usr/share/applications/*",
            "/etc/logrotate.d/*", "/usr/share/bash-completion/*", "/usr/share/zsh/*", "/usr/share/fish/*",
            "/usr/lib/.build-id/*", "/usr/share/package-notes/*", "/usr/share/apport/*")
@@ -350,9 +382,21 @@ def _system_units(package: PackageInfo) -> tuple[list[str], list[str]]:
     return counted, inert
 
 
-def _system_markers(package: PackageInfo) -> list[str]:
-    """Rule 1 reasons for one package's own files."""
+GLIBC_NSS = re.compile(r"/libnss_(files|dns|compat|hesiod|db|nis|nisplus)[.-]")
+
+
+def _inert(path: str) -> bool:
+    return _matches(path, data_sections("inert-integration.txt")[""])
+
+
+def _system_markers(package: PackageInfo, facts: "_Facts | None" = None) -> list[str]:
+    """Rule 1 reasons for one package's own files (inert integration named in ``facts``)."""
     found = []
+    inert = [path for path in package.files if _inert(path)]
+    if inert and facts is not None:
+        facts.because(f"maintenance or boot-image hook {inert[0]} stays inert ({package.name})")
+    files = [path for path in package.files if path not in inert and not GLIBC_NSS.search(path)]
+    package = PackageInfo(package.name, package.version, package.family, files=tuple(files))
     units, _ = _system_units(package)
     if units:
         found.append(f"system service {Path(units[0]).name} ({package.name})")
@@ -364,11 +408,14 @@ def _system_markers(package: PackageInfo) -> list[str]:
               if path.startswith(BIN_DIRECTORIES) and Path(path).name in LOGIN_SHELLS]
     if shells:
         found.append(f"a login shell: {shells[0]} ({package.name})")
+    cron = _any(package.files, CRON_PATTERNS)
+    if cron:
+        found.append(f"a cron job: {cron[0]} ({package.name})")
     return found
 
 
 def _service_markers(reason: str) -> bool:
-    return reason.startswith(("system service", "an init script", "a D-Bus system service"))
+    return reason.startswith(("system service", "an init script", "a D-Bus system service", "a cron job"))
 
 
 def _desktop_environment(packages: Iterable[PackageInfo]) -> list[str]:
@@ -377,6 +424,9 @@ def _desktop_environment(packages: Iterable[PackageInfo]) -> list[str]:
         sessions = _any(package.files, DESKTOP_SESSIONS)
         if sessions:
             found.append(f"a desktop session: {sessions[0]} ({package.name})")
+        programs = _any(package.files, DESKTOP_PROGRAMS)
+        if programs:
+            found.append(f"a desktop shell, compositor or session daemon: {programs[0]} ({package.name})")
         units, _ = _system_units(package)
         for unit in units:
             if _UNIT_NAME.search(unit).group(1) in DISPLAY_MANAGER_UNITS:
@@ -385,39 +435,55 @@ def _desktop_environment(packages: Iterable[PackageInfo]) -> list[str]:
     return found
 
 
-def _privilege(packages: Iterable[PackageInfo], launcher_programs: list[str], facts: _Facts) -> list[str]:
-    """Rule 2 reasons: polkit exec.path, setuid/setgid/capabilities, pkexec launchers."""
+def _privilege(packages: Iterable[PackageInfo], launchers: list[tuple[str, bool]], facts: _Facts) -> list[str]:
+    """Rule 2 reasons: polkit exec.path, setuid/setgid/capabilities, pkexec launchers.
+
+    ``launchers`` are the visible launchers' (program, runs through pkexec). A privileged
+    file that is a helper (kept out of the command path), the application's own program
+    (an optional "as root" mode) or on the data file's dropped/optional lists is named as
+    not working instead; a pkexec launcher beside an ordinary one is an optional root mode."""
     tool = data_sections("system-tool.txt")
-    dropped, optional, wrappers = tool.get("dropped", ()), tool.get("optional", ()), tool.get("exec", ())
+    dropped, optional = tool.get("dropped", ()), tool.get("optional", ())
+    own_programs = {Path(program).name for program, through in launchers if not through}
     found = []
+
+    def judge(path: str, what: str, package: PackageInfo) -> None:
+        if _matches(path, dropped):
+            facts.flag(HELPER_DROPPED)
+            facts.because(f"{what} {path} is dropped in the tree; not needed under Luma's sandbox ({package.name})")
+        elif _matches(path, optional) or (_matches(path, HELPER_PATTERNS) and not path.startswith(BIN_DIRECTORIES)):
+            facts.flag(HELPER_DROPPED)
+            facts.because(f"privileged helper {path} ({what}) is not offered; the rest works ({package.name})")
+        elif Path(path).name in own_programs:
+            facts.flag(HELPER_DROPPED)
+            facts.because(f"its own program's optional root mode ({what} {path}) is not offered ({package.name})")
+        else:
+            found.append(f"{what} {path} ({package.name})")
+
     for package in packages:
         for policy in package.policies:
-            for path in policy.exec_paths or ():
-                if _matches(path, optional):
-                    facts.flag(HELPER_DROPPED)
-                    facts.because(f"privileged helper {path} is not offered; the rest works ({package.name})")
-                    continue
-                found.append(f"polkit exec.path {path} ({package.name})")
             if policy.exec_paths is None:
                 facts.because(f"polkit policy {Path(policy.path).name} not read ({package.name})")
-        for path in (*package.setuid, *package.capabilities):
-            what = "setuid/setgid" if path in package.setuid else "file capabilities"
-            if _matches(path, dropped):
-                facts.flag(HELPER_DROPPED)
-                facts.because(f"{what} {path} is dropped in the tree; not needed under Luma's sandbox ({package.name})")
-            elif _matches(path, optional):
-                facts.flag(HELPER_DROPPED)
-                facts.because(f"privileged helper {path} is not offered; the rest works ({package.name})")
-            else:
-                found.append(f"{what} {path} ({package.name})")
-    for program in launcher_programs:
-        if _matches(Path(program).name, wrappers):
-            found.append(f"launcher runs through pkexec ({Path(program).name})")
+            for path in policy.exec_paths or ():
+                judge(path, "polkit exec.path", package)
+        for path in package.setuid:
+            judge(path, "setuid/setgid", package)
+        for path in package.capabilities:
+            judge(path, "file capabilities", package)
+    through = [program for program, elevated in launchers if elevated]
+    if through and len(through) == len(launchers):
+        found.append(f"launcher runs through pkexec ({Path(through[0]).name})")
+    elif through:
+        facts.flag(HELPER_DROPPED)
+        facts.because(f"optional root launcher ({Path(through[0]).name}) is not offered")
     return found
 
 
-def _launchers(packages: tuple[PackageInfo, ...]) -> tuple[list[tuple[PackageInfo, DesktopEntry]], list[str], list[str]]:
-    """Visible launchers that run a program from the request, their programs, and console launchers."""
+def _launchers(packages: tuple[PackageInfo, ...]) -> tuple[list[tuple[PackageInfo, DesktopEntry]],
+                                                           list[tuple[str, bool]], list[str]]:
+    """Visible launchers that run a program from the request, their (program, through pkexec),
+    and console launchers."""
+    wrappers = data_sections("system-tool.txt").get("exec", ())
     files = set(_files(packages))
     names = {Path(path).name for path in files if path.startswith(BIN_DIRECTORIES)}
     ships_program = any(_matches(path, PROGRAM_PATTERNS) for path in files)
@@ -432,32 +498,47 @@ def _launchers(packages: tuple[PackageInfo, ...]) -> tuple[list[tuple[PackageInf
             if entry.exec is None:  # Exec not known (index metadata): any program the request ships
                 if ships_program:
                     visible.append((package, entry))
+                    programs.append(("", False))
                 continue
             program, arguments = _program(entry.exec)
-            if Path(program).name in ("pkexec",) and arguments:
-                programs.append(program)
-                program = arguments[0]
+            elevated = _matches(Path(program).name, wrappers)
+            if Path(program).name in ("pkexec", "gksu", "gksudo", "kdesu", "kdesudo", "beesu", "su-to-root"):
+                program = arguments[0] if arguments else ""
+            if not program:  # through pkexec, target not known
+                if ships_program:
+                    visible.append((package, entry))
+                    programs.append(("pkexec", True))
+                continue
             in_package = program in files or Path(program).name in names or (
                 not program.startswith("/") and any(path.endswith("/" + program) for path in files))
             if in_package:
                 visible.append((package, entry))
-                programs.append(program)
+                programs.append((program, elevated))
     return visible, programs, console
 
 
-def _add_on_scope(files: list[str]) -> tuple[str, list[str]]:
-    """('data'|'fonts'|'codecs'|'session'|'', non-neutral files) for a package's payload."""
+def _add_on_scope(files: list[str], meta: bool = False) -> tuple[str, list[str]]:
+    """('data'|'fonts'|'codecs'|'session'|'', non-neutral files) for a package's payload
+    (for a meta-package, its members' payload).
+
+    Data and fonts: every payload file lies under an add-on path (ADD_ON_NEUTRAL aside), and
+    fonts need a font file, which is a font wherever it lies. Codecs and session add-ons
+    carry their own libraries and tools: at least two thirds of the payload must be add-on
+    files."""
     sections = data_sections("addon-paths.txt")
-    payload = [path for path in files if not _neutral(path)]
-    if not payload:
-        return "", payload
-    scopes = []
+    payload = [path for path in files if not _neutral(path) and not _matches(path, ADD_ON_NEUTRAL)]
+    scopes, rest = [], []
     for path in payload:
-        scope = next((name for name in ("session", "codecs", "fonts", "data")
-                      if _matches(path, sections.get(name, ()))), "")
-        if not scope:
-            return "", payload
-        scopes.append(scope)
+        scope = "fonts" if _matches(path, FONT_FILES) else next(
+            (name for name in ("session", "codecs", "fonts", "data") if _matches(path, sections.get(name, ()))), "")
+        (scopes.append(scope) if scope else rest.append(path))
+    if not scopes:
+        return "", payload
+    native = [scope for scope in scopes if scope in ("codecs", "session")]
+    if rest and (not native or 3 * len(native) < 2 * len(payload)):
+        return "", payload
+    if set(scopes) == {"fonts"} and not any(_matches(path, FONT_FILES) for path in payload):
+        return "", payload
     for name in ("session", "codecs", "fonts", "data"):  # the strictest scope present decides
         if name in scopes:
             return name, payload
@@ -478,14 +559,84 @@ def _kernel_module(packages: tuple[PackageInfo, ...]) -> str:
                 "refuse")
 
 
+def _source(package: PackageInfo) -> str:
+    return (package.fields.get("Source") or package.name).split()[0]
+
+
+def _payload(package: PackageInfo) -> list[str]:
+    return [path for path in package.files if not _neutral(path)]
+
+
+def _own_parts(request: Request) -> tuple[list[PackageInfo], list[PackageInfo]]:
+    """(the request's own parts, the rest of its dependencies).
+
+    Own parts are the top-level package, the members a meta-package brings (through
+    meta-packages it brings) and the dependencies, reachable from the top-level package,
+    that are built from the same source as one of those. The rest are shared libraries
+    and other projects' packages: their daemons stay inert and their launchers do not
+    make the request an application."""
+    top = request.package
+    by_name = {package.name: package for package in request.dependencies}
+    reachable, queue = set(), list(top.depends)
+    while queue:
+        name = queue.pop()
+        if name in reachable or name not in by_name:
+            continue
+        reachable.add(name)
+        queue.extend(by_name[name].depends)
+    own, seen = [top], {top.name}
+    queue = list(top.depends) if not _payload(top) else []
+    while queue:
+        member = by_name.get(queue.pop(0))
+        if member is None or member.name in seen:
+            continue
+        seen.add(member.name)
+        own.append(member)
+        if not _payload(member):
+            queue.extend(member.depends)
+    sources = {_source(package) for package in own}
+    own += [by_name[name] for name in sorted(reachable)
+            if name not in seen and _source(by_name[name]) in sources]
+    names = {package.name for package in own}
+    return own, [package for package in request.dependencies if package.name not in names]
+
+
+ADD_ON_REASONS = {"data": "data-only add-on: for the person under ~/.local/share",
+                  "fonts": "fonts: for the person in ~/.local/share/fonts",
+                  "codecs": "codecs: add-ons in this release's trees and workspace",
+                  "session": "loads native code into the session: device-wide only as an image-signed "
+                             "system module after a yes, otherwise refused"}
+
+
 def classify(request: Request) -> Classification:
-    """The class of a request: see the module documentation and ADR-052 Amendment 1, section 2."""
+    """The class of a request: see the module documentation and ADR-052 Amendment 1, section 2.
+
+    A meta-package is a record of what it brought: its members are classified one by one
+    (``parts``) and the meta takes the kind most of them have, unless it is refused, a
+    kernel module or an application split."""
+    result = _classify(request)
+    if META_PACKAGE in result.flags and result.parts and not (result.refused or result.module) \
+            and APP_SERVICE_SPLIT not in result.flags:
+        counts: dict[str, int] = {}
+        for kind, names in result.parts:
+            counts[kind] = counts.get(kind, 0) + len(names)
+        majority = max(counts, key=lambda kind: (counts[kind], kind == result.kind))
+        if majority != result.kind:
+            reasons = result.reasons + (f"most members are {majority}: " + ", ".join(
+                f"{kind} {count}" for kind, count in counts.items()),)
+            return Classification(majority, reasons, result.flags, result.parts, result.module, result.add_on,
+                                  result.device_rules, result.refused, result.fallback)
+    return result
+
+
+def _classify(request: Request) -> Classification:
     if request.arrival not in ARRIVALS:
         raise ValueError(f"unknown arrival {request.arrival!r}")
     top = request.package
     packages = _all(request)
+    own, others = _own_parts(request)
     facts = _Facts(request)
-    files = _files(packages)
+    files = _files(own)
 
     if request.origin == "vendor":
         facts.flag(VENDOR_REPO_ONLY)
@@ -511,7 +662,7 @@ def classify(request: Request) -> Classification:
         facts.because("snap-transitional: installs the snap; offer snapd, Depot, Flathub or the vendor's repository")
         return result(APPLICATION, refused="snap-transitional package: never built")
 
-    own_payload = [path for path in top.files if not _neutral(path)]
+    own_payload = _payload(top)
 
     # A package that only adds a repository is a source of that release.
     if own_payload and all(_matches(path, SOURCE_PATTERNS) for path in own_payload):
@@ -521,6 +672,7 @@ def classify(request: Request) -> Classification:
 
     # Meta and transitional packages: no payload of their own.
     meta = not own_payload and bool(top.depends)
+    members: tuple = ()
     if meta:
         if len(top.depends) == 1:
             facts.flag(TRANSITIONAL)
@@ -528,9 +680,10 @@ def classify(request: Request) -> Classification:
         else:
             facts.flag(META_PACKAGE)
             facts.because(f"meta-package: no files of its own; members classified one by one ({len(top.depends)})")
+            members = _members(request)
 
     # Kernel modules: never built on the device; the kmod map names Luma's build.
-    kmod_files = _any(files, SYSTEM_MARKERS[0][1] + SYSTEM_MARKERS[1][1])
+    kmod_files = _any(_files(packages), SYSTEM_MARKERS[0][1] + SYSTEM_MARKERS[1][1])
     kmod_named = [package.name for package in packages if kmod_mapping(package.name) != "refuse"]
     if kmod_files or kmod_named:
         facts.flag(KERNEL_MODULE)
@@ -543,14 +696,44 @@ def classify(request: Request) -> Classification:
         facts.because(f"maps to Luma's build: {target}")
         return result(SYSTEM_MODULE, module=target)
 
-    desktop_environment = _desktop_environment(packages)
+    desktop_environment = _desktop_environment(own)
     if desktop_environment:
         facts.flag(DESKTOP_ENVIRONMENT)
         for reason in desktop_environment:
             facts.because(reason)
-        return result(SYSTEM_MODULE, refused="a desktop environment or display manager: a desktop is a Luma Mod (ADR-012)")
+        return result(SYSTEM_MODULE, refused="a desktop environment or display manager: a desktop is a Luma Mod (ADR-012)",
+                      parts=members)
 
-    visible, programs, console_launchers = _launchers(packages)
+    markers = {package.name: _system_markers(package, facts) for package in own}
+    other_services = [reason for package in others for reason in _system_markers(package)
+                      if _service_markers(reason)]
+    if other_services:
+        facts.flag(DEPENDENCY_DAEMON_INERT)
+        facts.because(f"dependency daemon stays inert; the host's is used: {other_services[0]}")
+    for package in own:
+        _, inert = _system_units(package)
+        if inert:
+            facts.flag(USER_SERVICE)
+            facts.because(f"system unit {Path(inert[0]).name} is the system copy of a user service; "
+                          f"start at sign-in is a permission ({package.name})")
+    if any(_USER_UNIT.match(path) for path in files) or _any(files, ("/etc/xdg/autostart/*",)):
+        facts.flag(USER_SERVICE)
+
+    # Rules 4 and 5 come before the application rule: an add-on's own files decide,
+    # whatever application its dependencies bring (a Files extension needs Files).
+    scope, payload = _add_on_scope(_files(own[1:]) if meta else top.files, meta)
+    if not scope and not meta and len(own) > 1:  # an add-on split over packages of one source
+        scope, payload = _add_on_scope(files)
+    if scope:
+        facts.because(f"{ADD_ON_REASONS[scope]} ({payload[0]})")
+        blocking = [reason for reason in markers.get(top.name, ()) if not reason.startswith("a cron job")]
+        if blocking:
+            for reason in blocking:
+                facts.because(reason)
+            return result(SYSTEM_MODULE, fallback="layering, labelled and asked")
+        return result(DEVICE_ADD_ON, add_on=scope, device_rules=tuple(_any(files, DEVICE_RULE_PATTERNS)), parts=members)
+
+    visible, programs, console_launchers = _launchers(tuple(own))
     application = bool(visible)
     if application:
         package, entry = visible[0]
@@ -561,85 +744,86 @@ def classify(request: Request) -> Classification:
     elif console_launchers:
         facts.because(f"launcher {Path(console_launchers[0]).name} opens a terminal: a console program")
 
-    # Rule 1, with the hard cases for applications: the application's own root
-    # service is split off; daemons of its dependencies stay inert.
-    own_markers = _system_markers(top)
-    dependency_markers = [reason for package in request.dependencies for reason in _system_markers(package)]
-    for package in packages:
-        _, inert = _system_units(package)
-        if inert:
-            facts.flag(USER_SERVICE)
-            facts.because(f"system unit {Path(inert[0]).name} is the system copy of a user service; "
-                          f"start at sign-in is a permission ({package.name})")
-    if any(_USER_UNIT.match(path) for path in files) or _any(files, ("/etc/xdg/autostart/*",)):
-        facts.flag(USER_SERVICE)
-    shell = [reason for reason in own_markers if reason.startswith("a login shell")]
+    shell = [reason for reason in markers.get(top.name, ()) if reason.startswith("a login shell")]
     if shell and not application:
         facts.flag(LOGIN_SHELL)
         facts.because(shell[0] + "; Debian's build is offered as a workspace command only")
         return result(SYSTEM_MODULE, fallback=WORKSPACE)
 
     if application:
-        dependency_services = [reason for reason in dependency_markers if _service_markers(reason)]
-        dependency_other = [reason for reason in dependency_markers if not _service_markers(reason)]
-        if dependency_services:
-            facts.flag(DEPENDENCY_DAEMON_INERT)
-            facts.because(f"dependency daemon stays inert; the host's is used: {dependency_services[0]}")
-        own_services = [reason for reason in own_markers if _service_markers(reason)]
-        own_other = [reason for reason in own_markers if not _service_markers(reason)] + dependency_other
-        own_other = [reason for reason in own_other if not reason.startswith("a login shell")]
-        if own_other:
-            for reason in own_other:
+        # Rule 1 for an application: its own root service is split off with the
+        # configuration that goes with it; anything else of its own makes a system module.
+        service_parts, blocking = [], []
+        for package in own:
+            found = [reason for reason in markers[package.name] if not reason.startswith(("a login shell", "a cron job"))]
+            for reason in markers[package.name]:
+                if reason.startswith("a cron job"):
+                    facts.because(reason.replace("a cron job", "cron job stays inert in the tree"))
+            if any(_service_markers(reason) for reason in found):
+                service_parts.append(package.name)
+                for reason in found:
+                    facts.because(reason)
+            else:
+                blocking += found
+        if blocking:
+            for reason in blocking:
                 facts.because(reason)
             return result(SYSTEM_MODULE, fallback="layering, labelled and asked")
-        privilege = _privilege(packages, programs, facts)
+        privilege = _privilege([package for package in own if package.name not in service_parts], programs, facts)
         if privilege:
             for reason in privilege:
                 facts.because(reason)
             return result(SYSTEM_TOOL)
-        if own_services:
+        if service_parts:
             facts.flag(APP_SERVICE_SPLIT)
-            for reason in own_services:
-                facts.because(reason)
             facts.because("split: the window is an application, the service a system module; one entry, one Remove")
+            window = tuple(package.name for package, _ in visible[:1]) or (top.name,)
             return _finish_application(request, facts, files, visible, result,
-                                       parts=((APPLICATION, (top.name,)), (SYSTEM_MODULE, (top.name,))))
-        return _finish_application(request, facts, files, visible, result)
+                                       parts=((APPLICATION, window), (SYSTEM_MODULE, tuple(service_parts))))
+        return _finish_application(request, facts, files, visible, result, parts=members)
 
-    markers = own_markers + dependency_markers
-    if markers:
-        for reason in markers:
+    found = [reason for package in own for reason in markers[package.name]]
+    if found:
+        for reason in found:
             facts.because(reason)
-        return result(SYSTEM_MODULE, fallback="layering, labelled and asked")
+        return result(SYSTEM_MODULE, fallback="layering, labelled and asked", parts=members)
 
-    privilege = _privilege(packages, programs, facts)
+    privilege = _privilege(own, programs, facts)
     if privilege:
         for reason in privilege:
             facts.because(reason)
-        return result(SYSTEM_TOOL)
+        return result(SYSTEM_TOOL, parts=members)
 
-    # Rule 3: udev rules are a device request; alone they are the whole request.
+    # Rule 3: udev rules are a device request; alone (with data files) they are the whole request.
     rules = tuple(_any(files, DEVICE_RULE_PATTERNS))
     if rules:
         facts.flag(DEVICE_RULES)
         facts.because(f"udev rules become a device request ({rules[0]})")
-        rest = [path for path in own_payload if path not in rules]
-        if not rest:
+        functional = [path for path in own_payload if path not in rules and _functional(path)]
+        if own_payload and not functional:
             return result(DEVICE_REQUEST, device_rules=rules)
 
-    # Rules 4 and 5: device add-ons, fonts and codecs.
-    scope, payload = _add_on_scope(top.files)
-    if scope:
-        reason = {"data": "data-only add-on: for the person under ~/.local/share",
-                  "fonts": "fonts: for the person in ~/.local/share/fonts",
-                  "codecs": "codecs: add-ons in this release's trees and workspace",
-                  "session": "loads native code into the session: device-wide only as an image-signed "
-                             "system module after a yes, otherwise refused"}[scope]
-        facts.because(f"{reason} ({payload[0]})")
-        return result(DEVICE_ADD_ON, add_on=scope, device_rules=rules)
-
     # Rule 7: workspace or sandboxed console application, by how it arrived.
-    return _console(request, facts, files, result, rules)
+    return _console(request, facts, files, result, rules, members)
+
+
+def _functional(path: str) -> bool:
+    """A program or library, as opposed to data that comes with udev rules."""
+    return _matches(path, PROGRAM_PATTERNS) or ".so" in Path(path).name
+
+
+def _members(request: Request) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """A meta-package's direct members, each classified on its own, grouped by kind."""
+    by_name = {package.name: package for package in request.dependencies}
+    grouped: dict[str, list[str]] = {}
+    for name in request.package.depends:
+        member = by_name.get(name)
+        if member is None:
+            continue
+        rest = tuple(package for package in request.dependencies if package.name != name)
+        kind = classify(Request(member, rest, request.arrival, request.release, request.origin)).kind
+        grouped.setdefault(kind, []).append(name)
+    return tuple((kind, tuple(names)) for kind, names in grouped.items())
 
 
 def _finish_application(request: Request, facts: _Facts, files: list[str], visible, result,
@@ -663,18 +847,19 @@ def _finish_application(request: Request, facts: _Facts, files: list[str], visib
     return result(APPLICATION, device_rules=rules, parts=parts)
 
 
-def _console(request: Request, facts: _Facts, files: list[str], result, rules: tuple[str, ...]) -> Classification:
+def _console(request: Request, facts: _Facts, files: list[str], result, rules: tuple[str, ...],
+             members: tuple = ()) -> Classification:
     top = request.package
     if _matches(top.name, IMAGE_INTERPRETERS.get(top.family, ())):
         facts.flag(INTERPRETER_MODULE)
     if request.arrival == FILE:
         facts.because("a package file from Files or Depot: a sandboxed console application")
-        return result(CONSOLE_APPLICATION, device_rules=rules)
+        return result(CONSOLE_APPLICATION, device_rules=rules, parts=members)
     facts.because({COMMAND: "a typed package command: the workspace",
                    COMMAND_FILE: "a typed package file: the default workspace when it resolves there",
                    SIGNED_LIST: "Luma's signed list: the workspace",
                    SHEET_FULL_ACCESS: "the sheet's full-access choice: the workspace"}[request.arrival])
     if request.arrival == COMMAND_FILE:
         facts.flag(WORKSPACE_IF_RESOLVES)
-        return result(WORKSPACE, device_rules=rules, fallback=CONSOLE_APPLICATION)
-    return result(WORKSPACE, device_rules=rules)
+        return result(WORKSPACE, device_rules=rules, fallback=CONSOLE_APPLICATION, parts=members)
+    return result(WORKSPACE, device_rules=rules, parts=members)

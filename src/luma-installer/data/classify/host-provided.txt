@@ -95,6 +95,28 @@ tracker-miner-fs
 localsearch
 tinysparql
 low-memory-monitor
+# The desktop shell, session and display manager Luma runs
+gnome-shell
+gnome-shell-common
+mutter
+mutter-common
+gnome-session
+gnome-session-bin
+gnome-session-common
+gnome-settings-daemon
+gnome-settings-daemon-common
+gdm3
+libinput-bin
+libinput10
+# Container tools the image carries
+podman
+crun
+conmon
+golang-github-containers-common
+golang-github-containers-image
+containernetworking-plugins
+netavark
+aardvark-dns
 # Setuid helpers and device rules the image carries
 fuse
 fuse3
@@ -175,3 +197,21 @@ libmtp
 libgphoto2
 usb_modeswitch
 usb_modeswitch-data
+pulseaudio
+gnome-shell
+gnome-shell-common
+mutter
+gnome-session
+gnome-session-wayland-session
+gnome-settings-daemon
+gdm
+libinput
+podman
+crun
+conmon
+containers-common
+containers-common-extra
+container-selinux
+containernetworking-plugins
+netavark
+aardvark-dns

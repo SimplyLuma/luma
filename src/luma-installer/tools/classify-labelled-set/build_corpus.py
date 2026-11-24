@@ -145,7 +145,7 @@ def read_contents(meta: Path, wanted: set[str]) -> dict[str, list[str]]:
 
 
 def read_dep11(meta: Path) -> dict[str, dict[str, list[str]]]:
-    """package -> {desktop-id: categories} for desktop-application components."""
+    """package -> {desktop-id: categories} for desktop-application components (all suites merged)."""
     found: dict[str, dict[str, list[str]]] = defaultdict(dict)
     for path in sorted((meta / "ubuntu").glob("*-Components.yml.gz")):
         text = gzip.open(path, "rt", encoding="utf-8", errors="replace").read()
@@ -211,15 +211,20 @@ def rpm_resolver(packages: dict[str, dict]):
         for path in fields["primary_files"]:
             providers[path].append(name)
     graph: dict[str, list[str]] = {}
+    preferred: set[str] = set()
 
     def depends(name: str) -> list[str]:
+        """dnf's choice, roughly: a provider already in the base, else the one named like
+        the requirement, else the one that brings least."""
         if name not in graph:
             out = []
             for requirement in packages[name]["requires"]:
                 if requirement in packages:
                     target = requirement
                 else:
-                    choices = sorted(set(providers.get(requirement, ())), key=lambda item: (len(item), item))
+                    choices = sorted(set(providers.get(requirement, ())),
+                                     key=lambda item: (item not in preferred, not item.startswith(requirement.split("(")[0]),
+                                                       len(packages[item]["requires"]), item))
                     if name in choices:
                         continue
                     target = choices[0] if choices else None
@@ -227,6 +232,7 @@ def rpm_resolver(packages: dict[str, dict]):
                     out.append(target)
             graph[name] = out
         return graph[name]
+    depends.preferred = preferred
     return depends
 
 
@@ -304,12 +310,23 @@ def desktop_basename(path: str) -> str:
     return name
 
 
+# Build-time directory variables in policy files, as distributions configure them.
+TEMPLATE_DIRECTORIES = ((r"(\{\{\s*|@|\$\{|\$\()(pkg)?libexecdir(\s*\}\}|@|\}|\))", "/usr/libexec"),
+                        (r"(\{\{\s*|@|\$\{|\$\()sbindir(\s*\}\}|@|\}|\))", "/usr/sbin"),
+                        (r"(\{\{\s*|@|\$\{|\$\()bindir(\s*\}\}|@|\}|\))", "/usr/bin"),
+                        (r"(\{\{\s*|@|\$\{|\$\()(pkg)?libdir(\s*\}\}|@|\}|\))", "/usr/lib"),
+                        (r"(\{\{\s*|@|\$\{|\$\()prefix(\s*\}\}|@|\}|\))", "/usr"))
+
+
 def code_facts(meta: Path) -> dict[str, object]:
     exec_paths: dict[str, set[str]] = defaultdict(set)
     for source, path, line in code_results(meta, "exec-path"):
         match = re.search(r">([^<]+)<", line)
         if match and "/test" not in path and "example" not in path:
-            value = re.sub(r"(\{\{[^}]*\}\}|@[A-Za-z_]+@|\$\{[^}]*\}|\$\([^)]*\))", "*", match.group(1).strip())
+            value = match.group(1).strip()
+            for pattern, real in TEMPLATE_DIRECTORIES:
+                value = re.sub(pattern, real, value, flags=re.I)
+            value = re.sub(r"(\{\{[^}]*\}\}|@[A-Za-z_]+@|\$\{[^}]*\}|\$\([^)]*\))", "*", value)
             exec_paths[desktop_basename(path)].add(value)
     facts: dict[str, object] = {
         "exec_paths": {key: sorted(value) for key, value in exec_paths.items()},
@@ -318,9 +335,15 @@ def code_facts(meta: Path) -> dict[str, object]:
         "nodisplay": sorted({desktop_basename(p) for name in ("nodisplay", "hidden") for _, p, line in code_results(meta, name)
                              if line.strip().lower().startswith(("nodisplay=true", "hidden=true"))}),
         "pkexec": sorted({desktop_basename(p) for name in ("exec-pkexec", "exec-sudo") for _, p, _ in code_results(meta, name)}),
+        "desktop_files": {desktop_basename(p) for _, p, _ in code_results(meta, "desktop-entries")
+                          if "/test" not in p and "example" not in p},
+        "exec": {desktop_basename(p): line.strip()[5:] for _, p, line in code_results(meta, "exec-lines")
+                 if line.strip().startswith("Exec=")},
     }
     privileged: dict[str, set[str]] = defaultdict(set)
     caps: dict[str, set[str]] = defaultdict(set)
+
+    acting = re.compile(r"^debian/([^/]*\.(postinst|lintian-overrides)|rules)$")
 
     def add(target: dict, source: str, raw: str) -> None:
         raw = raw.strip().strip("'\"[]),;")
@@ -332,32 +355,56 @@ def code_facts(meta: Path) -> dict[str, object]:
         target[source].add("/" + raw.lstrip("/"))
 
     for name in ("lintian-elevated", "lintian-setuid"):
-        for source, _, line in code_results(meta, name):
+        for source, path, line in code_results(meta, name):
+            if not acting.match(path):
+                continue
             for raw in re.findall(r"\[([^\]]+)\]", line) or re.findall(r"\s((?:usr|bin|sbin|lib|opt)/\S+)", line):
                 add(privileged, source, raw)
-    for source, _, line in code_results(meta, "rules-chmod"):
-        if re.search(r"chmod\s+(-\S+\s+)*(0?[2467][0-7]{3}|[ugoa]*\+[rwx]*s)", line):
+    for source, path, line in code_results(meta, "rules-chmod"):
+        if acting.match(path) and not line.lstrip().startswith("#") and re.search(r"chmod\s+(-\S+\s+)*(0?[2467][0-7]{3}|[ugoa]*\+[rwx]*s)", line):
             for raw in re.findall(r"((?:\$\(CURDIR\)/)?debian/[^\s;]+|/?(?:usr|bin|sbin)/[^\s;]+)", line):
                 add(privileged, source, raw)
-    for source, _, line in code_results(meta, "statoverride"):
-        match = re.search(r"--add\s+\S+\s+\S+\s+0?([2467][0-7]{3})\s+(\S+)", line)
+    for source, path, line in code_results(meta, "statoverride"):
+        match = acting.match(path) and re.search(r"--add\s+\S+\s+\S+\s+0?([2467][0-7]{3})\s+(\S+)", line)
         if match:
             add(privileged, source, match.group(2))
-    for source, _, line in code_results(meta, "setcap"):
-        match = re.search(r"setcap\s+(?:-q\s+)?\S+\s+(\S+)", line)
+    for source, path, line in code_results(meta, "setcap"):
+        match = acting.match(path) and not line.lstrip().startswith("#") and re.search(
+            r"setcap\s+(?:-q\s+)?(?!-r)\S+\s+(\S+)", line)
         if match:
             add(caps, source, match.group(1))
-    facts["setuid"] = {key: sorted(value) for key, value in privileged.items()}
-    facts["caps"] = {key: sorted(value) for key, value in caps.items()}
+    # Facts Code Search cannot show (a variable path, a spec file), each with its source.
+    for line in (HERE / "facts-overlay.txt").read_text().splitlines():
+        line = line.split("#", 1)[0].split()
+        if len(line) == 3:
+            (privileged if line[0] == "setuid" else caps)[line[1]].add(line[2])
+    facts["setuid"] = {key: sorted({usr_merged(path) for path in value}) for key, value in privileged.items()}
+    facts["caps"] = {key: sorted({usr_merged(path) for path in value}) for key, value in caps.items()}
     return facts
 
 
 # -- assembling PackageInfo dictionaries -------------------------------------------------
 
+def visibility(appstream: dict[str, dict[str, list[str]]]) -> dict[str, object]:
+    """AppStream's desktop applications by launcher file name (any package: ids outlive
+    package renames) and the packages that have one."""
+    by_id: dict[str, list[str]] = {}
+    for ids in appstream.values():
+        by_id.update(ids)
+    return {"ids": by_id, "packages": set(appstream)}
+
+
+def usr_merged(path: str) -> str:
+    return re.sub(r"^/(bin|sbin|lib|lib64)/", r"/usr/\1/", path)
+
+
 def package_info(name: str, fields: dict, family: str, files: list[str], depends: list[str],
-                 appstream: dict[str, dict[str, list[str]]], facts: dict, privileged_paths: set[str],
+                 appstream: dict[str, object], facts: dict, privileged_paths: set[str],
                  capability_paths: set[str]) -> dict:
-    listed = appstream.get(name, {})
+    """Launcher visibility: listed in AppStream (by file name) -> shown; NoDisplay/Hidden in
+    the source -> hidden; the package has an AppStream application whose id changed since
+    (stale index) -> shown; otherwise not known."""
+    listed, with_apps, known_sources = appstream["ids"], appstream["packages"], facts.get("desktop_files", set())
     terminal, nodisplay, pkexec = set(facts["terminal"]), set(facts["nodisplay"]), set(facts["pkexec"])
     desktop = []
     for path in files:
@@ -368,10 +415,17 @@ def package_info(name: str, fields: dict, family: str, files: list[str], depends
             no_display = False
         elif base in nodisplay:
             no_display = True
+        elif name in with_apps:
+            no_display = False
+        elif base in known_sources:
+            no_display = False  # Debian's copy of this launcher has no NoDisplay/Hidden line
         else:
             no_display = None
         categories = listed.get(base, [])
-        desktop.append({"path": path, "exec": f"pkexec {base}" if base in pkexec else None,
+        exec_line = facts["exec"].get(base) or ("pkexec" if base in pkexec else None)
+        if exec_line and "@" in exec_line:  # a build-time template: only its program is known
+            exec_line = re.sub(r"@[A-Za-z_]+@/?", "", exec_line)
+        desktop.append({"path": path, "exec": exec_line,
                         "no_display": no_display, "terminal": base in terminal, "categories": categories})
     policies = [{"path": path, "exec_paths": facts["exec_paths"].get(Path(path).name, [])}
                 for path in files if fnmatchcase(path, "/usr/share/polkit-1/actions/*.policy")]
@@ -381,8 +435,8 @@ def package_info(name: str, fields: dict, family: str, files: list[str], depends
         "fields": {key: fields[key].split("\n")[0] for key in ("Section", "Priority", "Source", "Description", "Group",
                                                                  "Component", "Essential") if fields.get(key)},
         "depends": depends, "files": files, "desktop": desktop, "policies": policies,
-        "setuid": sorted(path for path in files if path in privileged_paths),
-        "capabilities": sorted(path for path in files if path in capability_paths),
+        "setuid": sorted(path for path in files if usr_merged(path) in privileged_paths),
+        "capabilities": sorted(path for path in files if usr_merged(path) in capability_paths),
     }
 
 
@@ -413,6 +467,7 @@ def build_ubuntu(meta: Path, extra: list[str], facts: dict) -> list[dict]:
     source_of = {name: packages[name].get("Source", name).split()[0] for name in wanted}
     privileged = {path for name in wanted for path in facts["setuid"].get(source_of[name], ())}
     capabilities = {path for name in wanted for path in facts["caps"].get(source_of[name], ())}
+    appstream = visibility(appstream)
     rows = []
     for rank, name in enumerate(targets, 1):
         info = lambda n: package_info(n, packages[n], "deb", files.get(n, []), depends(n), appstream, facts,
@@ -429,7 +484,9 @@ def build_fedora(meta: Path, extra: list[str], facts: dict) -> list[dict]:
     packages = load_fedora(meta)
     depends = rpm_resolver(packages)
     host = [name for name in packages if classify.host_provided(name, "rpm")]
+    depends.preferred.update(name for name in (*FEDORA_BASE, *host) if name in packages)
     base = closure([name for name in (*FEDORA_BASE, *host) if name in packages], depends)
+    depends.preferred.update(base)
     ordered, groups = fedora_comps(meta)
     selected = [name for name in ordered if name in packages][:FEDORA_TARGET]
     group_requests = [name for name in extra if name.startswith("@")]
@@ -448,6 +505,7 @@ def build_fedora(meta: Path, extra: list[str], facts: dict) -> list[dict]:
     appstream = read_fedora_appstream(meta)
     all_setuid = {path for paths in facts["setuid"].values() for path in paths}
     all_caps = {path for paths in facts["caps"].values() for path in paths}
+    appstream = visibility(appstream)
     rows = []
     for name in targets:
         info = lambda n: package_info(n, packages[n], "rpm", files.get(n, []), depends(n), appstream, facts,

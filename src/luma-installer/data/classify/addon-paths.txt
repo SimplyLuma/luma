@@ -1,9 +1,10 @@
 # Device add-on paths (ADR-052 Amendment 1, section 2, "Classification",
 # rules 4 and 5). Read by luma_installer/classify.py.
 #
-# A package with no launcher whose own files (documentation, licences,
-# translations and metadata aside) all lie under these paths is a device
-# add-on, installed by the scope of its section:
+# A package whose own files (documentation, licences, translations and
+# metadata aside) all lie under these paths is a device add-on, installed by
+# the scope of its section; codecs and session add-ons may carry their own
+# libraries and tools beside them (at most a third of the files):
 #
 # [data]     data-only add-ons (icon, GTK and cursor themes, dictionaries,
 #            sounds, wallpapers): for the person, under ~/.local/share,
@@ -12,7 +13,10 @@
 # [codecs]   GStreamer and FFmpeg codecs: add-ons in that release's trees
 #            and workspace
 # [session]  native code loaded into the session (input-method engines,
-#            Files and Shell extensions, portal backends, toolkit modules):
+#            Files and Shell extensions, portal backends). Toolkit modules
+#            (GTK, GIO, pixbuf loaders, Qt plugins) are not: they load into
+#            applications, which have their own trees, so a typed request for
+#            one is a workspace package:
 #            device-wide only as an image-signed system module after an
 #            interactive yes, otherwise refused with the reason
 #
@@ -23,10 +27,12 @@
 /usr/share/icons/*
 /usr/share/themes/*
 /usr/share/hunspell/*
+/usr/share/hunspell-bdic/*
 /usr/share/myspell/*
 /usr/share/hyphen/*
 /usr/share/mythes/*
 /usr/share/dict/*
+/var/lib/dictionaries-common/*
 /usr/share/aspell/*
 /usr/lib*/aspell/*
 /var/lib/aspell/*
@@ -37,12 +43,12 @@
 /usr/share/gtksourceview-*/styles/*
 /usr/share/locale-langpack/*
 /usr/share/gnome/help-langpack/*
-/usr/share/plymouth/themes/*
 /usr/share/X11/xkb/*
 
 [fonts]
 /usr/share/fonts/*
 /usr/share/fontconfig/conf.avail/*
+/etc/fonts/conf.avail/*
 /etc/fonts/conf.d/*
 /usr/share/texmf/fonts/*
 /usr/share/texlive/texmf-dist/fonts/*
@@ -74,16 +80,5 @@
 /usr/share/gnome-shell/extensions/*
 /usr/share/xdg-desktop-portal/portals/*
 /usr/libexec/xdg-desktop-portal-*
-/usr/lib*/gtk-2.0/modules/*
-/usr/lib*/gtk-3.0/modules/*
-/usr/lib*/gtk-4.0/modules/*
-/usr/lib*/gio/modules/*
-/usr/lib*/gdk-pixbuf-2.0/*/loaders/*
-/usr/lib*/qt5/plugins/platformthemes/*
-/usr/lib*/qt5/plugins/styles/*
-/usr/lib*/qt6/plugins/platformthemes/*
-/usr/lib*/qt6/plugins/styles/*
-/usr/lib64/qt5/plugins/platformthemes/*
-/usr/lib*/gtk-3.0/*/immodules/*
-/usr/lib*/gtk-4.0/*/immodules/*
-/usr/lib*/gtk-2.0/*/immodules/*
+/usr/lib/systemd/user/xdg-desktop-portal-*
+/usr/share/dbus-1/services/org.freedesktop.impl.portal.*

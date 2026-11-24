@@ -32,8 +32,8 @@ class DataFiles(unittest.TestCase):
     def test_every_data_file_says_what_it_is_and_loads(self):
         folder = Path(c.__file__).resolve().parent.parent / "data/classify"
         names = sorted(path.name for path in folder.iterdir())
-        self.assertEqual(names, ["addon-paths.txt", "host-provided.txt", "kmod-map.txt", "snap-transitional.txt",
-                                 "system-tool.txt"])
+        self.assertEqual(names, ["addon-paths.txt", "host-provided.txt", "inert-integration.txt", "kmod-map.txt",
+                                 "snap-transitional.txt", "system-tool.txt"])
         for name in names:
             text = (folder / name).read_text()
             self.assertTrue(text.startswith("# "), name)
@@ -118,8 +118,9 @@ class Rules(unittest.TestCase):
         self.assertEqual(run(wrapped).kind, c.SYSTEM_TOOL)
 
     def test_rule2_wiresharks_dumpcap_in_a_dependency_makes_a_system_tool(self):
-        ui = app("wireshark", desktop=(launcher("org.wireshark.Wireshark", "wireshark %f"),))
-        common = package("wireshark-common", "/usr/bin/dumpcap", capabilities=("/usr/bin/dumpcap",))
+        ui = app("wireshark", desktop=(launcher("org.wireshark.Wireshark", "wireshark %f"),), depends=("wireshark-common",))
+        common = package("wireshark-common", "/usr/bin/dumpcap", capabilities=("/usr/bin/dumpcap",),
+                         fields={"Source": "wireshark"})
         result = run(ui, common)
         self.assertEqual(result.kind, c.SYSTEM_TOOL)
         self.assertIn("file capabilities /usr/bin/dumpcap (wireshark-common)", result.reasons)
@@ -225,6 +226,92 @@ class Rules(unittest.TestCase):
         self.assertIn(c.TERMINAL_EMULATOR, result.flags)
 
 
+class OwnParts(unittest.TestCase):
+    """What of a request is judged: its own parts (same source, meta members), not shared dependencies."""
+
+    def test_another_projects_launcher_does_not_make_a_command_line_tool_an_application(self):
+        unoconv = package("unoconv", "/usr/bin/unoconv", depends=("libreoffice-calc",))
+        calc = app("libreoffice-calc", fields={"Source": "libreoffice"})
+        self.assertEqual(run(unoconv, calc).kind, c.WORKSPACE)
+
+    def test_another_projects_daemon_stays_inert_for_a_tool(self):
+        share = package("gnome-user-share", "/usr/libexec/gnome-user-share-webdav", depends=("httpd",))
+        httpd = package("httpd", "/usr/sbin/httpd", "/usr/lib/systemd/system/httpd.service")
+        result = run(share, httpd)
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertIn(c.DEPENDENCY_DAEMON_INERT, result.flags)
+
+    def test_the_applications_own_daemon_from_the_same_source_is_split_off(self):
+        ui = app("input-remapper-gtk", fields={"Source": "input-remapper"}, depends=("python3-inputremapper",))
+        daemon = package("input-remapper-daemon", "/usr/bin/input-remapper-service",
+                         "/lib/systemd/system/input-remapper-daemon.service",
+                         "/usr/share/dbus-1/system.d/inputremapper.Control.conf", fields={"Source": "input-remapper"})
+        meta = package("input-remapper", depends=("input-remapper-gtk", "input-remapper-daemon"))
+        result = run(meta, ui, daemon)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertIn(c.APP_SERVICE_SPLIT, result.flags)
+        self.assertEqual(result.parts, ((c.APPLICATION, ("input-remapper-gtk",)),
+                                        (c.SYSTEM_MODULE, ("input-remapper-daemon",))))
+
+    def test_a_meta_package_lists_its_members_by_kind(self):
+        group = package("@development-tools", family="rpm", depends=("git", "subversion"))
+        git = package("git", "/usr/bin/git", family="rpm")
+        svn = package("subversion", "/usr/bin/svn", "/usr/lib/systemd/system/svnserve.service", family="rpm")
+        patch = package("patch", "/usr/bin/patch", family="rpm")
+        result = run(PackageInfo(group.name, family="rpm", depends=("git", "subversion", "patch")), git, svn, patch)
+        self.assertEqual(dict(result.parts), {c.WORKSPACE: ("git", "patch"), c.SYSTEM_MODULE: ("subversion",)})
+        self.assertEqual(result.kind, c.WORKSPACE)
+
+    def test_maintenance_units_and_boot_image_hooks_of_tools_stay_inert(self):
+        dpkg = package("dpkg", "/usr/bin/dpkg", "/usr/lib/systemd/system/dpkg-db-backup.timer",
+                       "/usr/lib/systemd/system/dpkg-db-backup.service", "/etc/cron.daily/dpkg")
+        result = run(dpkg)
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertTrue(any("stays inert" in reason for reason in result.reasons))
+        kbd = package("kbd", "/usr/bin/setfont", "/usr/share/initramfs-tools/hooks/kbd")
+        self.assertEqual(run(kbd).kind, c.WORKSPACE)
+        tools = package("initramfs-tools-core", "/usr/sbin/mkinitramfs", "/usr/share/initramfs-tools/init",
+                        "/usr/share/initramfs-tools/scripts/local")
+        self.assertEqual(run(tools).kind, c.SYSTEM_MODULE)
+
+    def test_the_c_librarys_own_nss_modules_are_not_nss_modules(self):
+        libc = package("libc6", "/usr/lib/x86_64-linux-gnu/libc.so.6", "/usr/lib/x86_64-linux-gnu/libnss_files.so.2",
+                       "/usr/lib/x86_64-linux-gnu/libnss_compat.so.2")
+        self.assertEqual(run(libc).kind, c.WORKSPACE)
+        mdns = package("libnss-mdns", "/usr/lib/x86_64-linux-gnu/libnss_mdns4_minimal.so.2")
+        self.assertEqual(run(mdns).kind, c.SYSTEM_MODULE)
+
+    def test_an_add_ons_own_files_decide_before_the_application_it_needs(self):
+        extension = package("nautilus-nextcloud", "/usr/share/nautilus-python/extensions/syncstate-Nextcloud.py",
+                            depends=("nautilus", "nextcloud-desktop"))
+        files = app("nautilus")
+        client = app("nextcloud-desktop", "/lib/systemd/system/fake.service")
+        result = run(extension, files, client)
+        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "session"))
+
+    def test_codec_plugins_with_their_own_libraries_are_codecs_a_core_library_is_not(self):
+        bad = package("gstreamer1-plugins-bad-free", *[f"/usr/lib64/gstreamer-1.0/libgst{n}.so" for n in range(6)],
+                      "/usr/lib64/libgstcodecs-1.0.so.0", "/usr/lib64/libgstphotography-1.0.so.0", family="rpm")
+        self.assertEqual(run(bad).add_on, "codecs")
+        core = package("libgstreamer1.0-0", "/usr/lib/x86_64-linux-gnu/libgstreamer-1.0.so.0",
+                       "/usr/lib/x86_64-linux-gnu/libgstbase-1.0.so.0", "/usr/lib/x86_64-linux-gnu/libgstnet-1.0.so.0",
+                       "/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstcoreelements.so")
+        self.assertEqual(run(core).kind, c.WORKSPACE)
+
+    def test_fonts_anywhere_and_never_fontconfig_alone(self):
+        fira = package("fonts-firacode", "/usr/share/fonts-firacode/woff2/FiraCode-Bold.woff2",
+                       "/usr/share/fonts/truetype/firacode/FiraCode-Bold.ttf")
+        self.assertEqual(run(fira).add_on, "fonts")
+        config = package("fontconfig-config", "/etc/fonts/conf.d/10-hinting.conf",
+                         "/usr/share/fontconfig/conf.avail/10-hinting.conf")
+        self.assertEqual(run(config).kind, c.WORKSPACE)
+
+    def test_udev_rules_with_only_data_beside_them_are_a_device_request(self):
+        sdk = package("android-sdk-platform-tools-common", "/lib/udev/rules.d/51-android.rules",
+                      "/usr/lib/android-sdk/platform-tools/package.xml")
+        self.assertEqual(run(sdk).kind, c.DEVICE_REQUEST)
+
+
 class HardCases(unittest.TestCase):
     """Every row of the amendment's hard-case table."""
 
@@ -277,13 +364,14 @@ class HardCases(unittest.TestCase):
         self.assertEqual(run(package("docker-ce", "/usr/bin/dockerd", "/lib/systemd/system/docker.socket")).kind,
                          c.SYSTEM_MODULE)
         # nginx: the binary package; the unit is in nginx-common, a dependency only nginx needs.
-        nginx = package("nginx", "/usr/sbin/nginx")
-        common = package("nginx-common", "/lib/systemd/system/nginx.service", "/etc/nginx/nginx.conf")
+        nginx = package("nginx", "/usr/sbin/nginx", depends=("nginx-common",))
+        common = package("nginx-common", "/lib/systemd/system/nginx.service", "/etc/nginx/nginx.conf",
+                         fields={"Source": "nginx"})
         result = run(nginx, common)
         self.assertEqual(result.kind, c.SYSTEM_MODULE)
         self.assertIn("system service nginx.service (nginx-common)", result.reasons)
         # postgresql: meta -> postgresql-16 -> postgresql-common (the units)
-        meta = package("postgresql", depends=("postgresql-16",))
+        meta = package("postgresql", depends=("postgresql-16",), fields={"Source": "postgresql-common"})
         server = package("postgresql-16", "/usr/lib/postgresql/16/bin/postgres", depends=("postgresql-common",))
         common = package("postgresql-common", "/lib/systemd/system/postgresql@.service")
         self.assertEqual(run(meta, server, common).kind, c.SYSTEM_MODULE)
