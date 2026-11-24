@@ -85,6 +85,36 @@ one Android instance use that TEE without letting it change what the TEE reports
    reporting `device_locked=false` and `verified_boot_state=unverified` (orange).
    That is the honest state of a Luma Pixel. The attestation probe checks it.
 
+## FP6 (QTEE)
+
+What already exists:
+- The upstream QCOMTEE driver (`/dev/teeN`) and Luma's QSEEComCompat work reach Qualcomm's signed `keymaster64` service. UID 151, selector 150 completed KeyMint client-version and shared-HMAC setup (`docs/research/fp6-fingerprint-backend.md`).
+- On 2026-08-28 a stock-vendor container ran exact stock `qseecomd`, Qualcomm KeyMint and `keystore2` to publication, using only the unprivileged `/dev/tee0`. It had no RPMB, modem, audio, GPU or block devices (`fp6-stock-android-container-plan.md`, gate C1).
+
+Qualcomm's KeyMint TA protocol is unpublished, and only Qualcomm's HAL speaks it. So the
+`qtee` backend does not implement the protocol. It runs the stock HAL in a confined
+**vendor enclave**:
+
+1. The enclave is a minimal FP6 stock-vendor container: servicemanager, `qseecomd` and
+   `android.hardware.security.keymint-service-qti`, with `/dev/tee0` only. This is the C1
+   gate's boundary.
+2. In the enclave, a `kmr-wire → AIDL` adapter listens on the broker's socket. It decodes
+   each `PerformOpReq` with `kmr_wire`, calls the matching `IKeyMintDevice`,
+   `IRemotelyProvisionedComponent`, `ISharedSecret` or `ISecureClock` method, and encodes
+   the result as a `PerformOpRsp`. `kmr_hal` already holds the AIDL↔wire type conversions
+   for the opposite direction.
+3. The broker treats the adapter's socket as its backend, with the same policy. The RCS
+   instance and its HAL are identical to the Pixel's.
+
+Constraints:
+- The FP6 vendor binaries are Qualcomm/Fairphone proprietary. They come from the phone's
+  own vendor partition at install time and are not redistributed in a Luma image.
+- `qseecomd` owns the RPMB and time listeners for every QSEE app, including the
+  fingerprint TA. The enclave must coordinate with `fp6-fingerprint-*` and can't run
+  beside another listener owner.
+- A successful global Gatekeeper reset retires `keymaster64` until the next boot (v94–v96).
+  The enclave never sends Gatekeeper resets.
+
 ## Not in scope
 
 - StrongBox (Titan M2 through `citadeld`). TEE attestation is enough for Basic
