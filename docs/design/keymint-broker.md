@@ -85,6 +85,24 @@ one Android instance use that TEE without letting it change what the TEE reports
    reporting `device_locked=false` and `verified_boot_state=unverified` (orange).
    That is the honest state of a Luma Pixel. The attestation probe checks it.
 
+## Result: Pixel 9 (2026-11-24)
+
+Pixel 9 (tokay), RAM-booted on luma-tokay-arm2 (`CHR_DEV_SG`, boot patch level from the build month), with
+`luma-trusty-storageproxyd` on the stock partitions and `luma-keymint-broker serve`, driven by
+`tests/keymint/attest-host`:
+
+- Google RKP provisioned an attestation key (4-certificate chain).
+- An attested EC key chained to `Key Attestation CA1, Google LLC` (verified with OpenSSL). Security level TEE;
+  root of trust `deviceLocked=false`, `verifiedBootState=unverified`; boot and vendor patch level 2026-11-01.
+- The trusty_persist, trusty_userdata and persist partitions were unchanged by these operations.
+
+What it took:
+- Secure storage needs the stock `/data/vendor/ss` layout: `0` is a symlink to trusty_userdata, `persist/0`
+  a symlink to trusty_persist, and `persist/nsp` an empty file (as on the stock persist partition).
+  Without it the proxy returns empty reads and the TA reports its filesystems corrupted.
+- The boot image has to carry a valid boot patch level. Without one the bootloader reports `20000000`, and
+  Google's RKP server rejects the CSR as an invalid date.
+
 ## FP6 (QTEE)
 
 What already exists:
