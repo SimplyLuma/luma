@@ -231,6 +231,11 @@ def main() -> int:
         root.mkdir(parents=True)
         for rpm in args.rpms:
             subprocess.run(f"rpm2cpio {shlex.quote(rpm)} | cpio -idm --quiet -D {shlex.quote(str(root))}", shell=True, check=True)
+        # Directories cpio creates take the work directory's mode and ACLs (a
+        # setgid, group-only scratch tree): as the image's /usr they'd lock
+        # every user out. RPM directories are 0755.
+        subprocess.run(["setfacl", "-R", "-b", str(root)], check=False)
+        subprocess.run(["find", str(root), "-type", "d", "-exec", "chmod", "0755", "{}", "+"], check=True)
         empty = Path(args.work) / "empty-root" / "usr"
         empty.mkdir(parents=True, exist_ok=True)
         args.shell_root, args.mutter_root = str(root), str(empty.parent)
