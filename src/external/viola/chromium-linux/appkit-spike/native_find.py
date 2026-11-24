@@ -34,6 +34,8 @@ from luma_appkit import lumaui_tokens
 QUERY_DELAY_MS = 120
 # HandleNativeFind rejects longer text.
 MAX_QUERY_BYTES = 4096
+# A match this close above the bar counts as under it.
+REVEAL_MARGIN = 8
 
 _MODIFIERS = (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK |
               Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.META_MASK)
@@ -228,6 +230,8 @@ class NativeFind:
             return GLib.SOURCE_REMOVE
         self.result = result
         self.view.render()
+        if hasattr(self.view, 'reveal'):
+            self.view.reveal(result)
         return GLib.SOURCE_REMOVE
 
     def _end(self):
@@ -352,6 +356,41 @@ class BarFindRow:
         (self.count.add_css_class if model.no_matches else self.count.remove_css_class)('none')
         for key in self.keys:
             key.set_sensitive(model.can_step)
+
+    # ── the active match clear of the bar ──────────────────────────────────
+
+    def covered(self):
+        """How much of the page view, from its bottom, the bar (and a TV keyboard) covers now."""
+        page = self.host.page
+        if self.tv and hasattr(self.center, 'tv_covered'):
+            return self.center.tv_covered()
+        bar = self.center.bar
+        if not bar.get_mapped():
+            return 0
+        valid, bounds = bar.compute_bounds(page)
+        return max(0, round(page.get_height() - bounds.get_y())) if valid else 0
+
+    def reveal(self, result):
+        """Scroll the active match clear of the bar, about a third of the way down what is left.
+
+        The engine scrolls a match into its view first; this moves it only when the
+        bar would hide it (on a TV, when it is outside the middle of the clear space)."""
+        rect = result.get('rect') if isinstance(result, dict) else None
+        page_input = getattr(self.host, 'page_input', None)
+        if not rect or not result.get('final', True) or page_input is None or not page_input.session:
+            return
+        clear = self.host.page.get_height() - self.covered()
+        if clear <= 0:
+            return
+        top, bottom = rect['y'], rect['y'] + rect['height']
+        low, high = (clear * 0.25, clear * 0.75) if self.tv else (0, clear - REVEAL_MARGIN)
+        if top >= low and bottom <= high:
+            return
+        zoom = (page_input.viewport or {}).get('input_zoom') or 1
+        delta = ((top + bottom) / 2 - clear / 3) / zoom
+        page_input.page_requests.call('Runtime.evaluate', {
+            'expression': f'window.scrollBy({{top: {delta:.1f}, behavior: "instant"}}); true',
+            'returnByValue': True}, page_input.session, lambda _result: None)
 
     # ── building the row ───────────────────────────────────────────────────
 
