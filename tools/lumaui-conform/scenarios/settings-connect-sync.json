@@ -207,10 +207,10 @@
   },
   {
    "name": "sync-lower",
-   "about": "The same page scrolled 600 px: App data, Devices, Recovery key",
+   "about": "The same page scrolled 480 px, inside its range now that What syncs lists six rows (design-center 49153a5; at 600 Settings stops at its end, about 495, where the reference keeps moving): App data, Devices, Recovery key",
    "spec": [
     {
-     "eval": "(() => { document.querySelector('#stage .cfpage').style.marginTop = '-600px'; })()",
+     "eval": "(() => { document.querySelector('#stage .cfpage').style.marginTop = '-480px'; })()",
      "wait": 300
     }
    ],
@@ -218,7 +218,7 @@
     {
      "env": {
       "LUMA_SETTINGS_PAGE": "sync",
-      "LUMA_SETTINGS_SCROLL": "600"
+      "LUMA_SETTINGS_SCROLL": "480"
      }
     }
    ]
