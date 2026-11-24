@@ -961,9 +961,10 @@ def _classify(request: Request) -> Classification:
     # Launchers count from the top-level package and a meta-package's members; from other
     # packages of its source only when the top-level package has programs (emacs and its
     # -common data), never for a font or data package (it is not its source's application).
-    top_programs = any(path.startswith(BIN_DIRECTORIES) for path in top.files)
-    launcher_parts = [top] + [package for package in own[1:]
-                              if package.name in _member_names(request) or top_programs]
+    members_named = _member_names(request)
+    top_programs = any(path.startswith(BIN_DIRECTORIES) for package in own
+                       if package is top or package.name in members_named for path in package.files)
+    launcher_parts = [top] + [package for package in own[1:] if package.name in members_named or top_programs]
     visible, programs, console_launchers = _launchers(tuple(own), tuple(launcher_parts))
     application = bool(visible)
     if application:
@@ -1011,7 +1012,8 @@ def _classify(request: Request) -> Classification:
         if commands or _policy_unread(own):
             facts.because("an application with a privileged command it may need: the person chooses")
             return result(CHOICE, choices=(APPLICATION, SYSTEM_TOOL))
-        if any("PackageManager" in entry.categories for _, entry in visible):
+        if any("PackageManager" in entry.categories and "System" in entry.categories and "Game" not in entry.categories
+               for _, entry in visible):
             facts.because("a package manager's window: it changes the system through the host's package service; "
                           "the person chooses")
             return result(CHOICE, choices=(APPLICATION, SYSTEM_TOOL))
@@ -1064,7 +1066,6 @@ def _classify(request: Request) -> Classification:
 
     # Command-line administration tools that need real root: a workspace's sudo is mapped
     # root, so parted or ethtool there would work worse than today.
-    members_named = _member_names(request)
     admin = _admin_commands([top] if own_payload else [package for package in own if package.name in members_named])
     if admin is not None:
         system, user = admin

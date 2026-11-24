@@ -465,6 +465,8 @@ class BlindRoundOne(unittest.TestCase):
                              files=("/usr/share/applications/emacs.desktop", "/usr/share/emacs/lisp/x.el"),
                              desktop=(launcher("emacs", "emacs %F"),))
         self.assertEqual(run(emacs, common).kind, c.APPLICATION)
+        transitional = package("emacs-meta", depends=("emacs",), family="rpm")
+        self.assertEqual(run(transitional, emacs, common).kind, c.APPLICATION)
 
     def test_e_gio_modules_with_a_user_service_are_not_a_desktop_component(self):
         networking = package("glib-networking", "/usr/lib64/gio/modules/libgiognutls.so",
@@ -535,6 +537,8 @@ class BlindRoundOne(unittest.TestCase):
         self.assertEqual(run(tex, base).kind, c.WORKSPACE)  # its source's launcher is not its own
         discover = app("plasma-discover", categories=("System", "PackageManager"))
         self.assertEqual(run(discover).choices, (c.APPLICATION, c.SYSTEM_TOOL))
+        steam = app("steam", categories=("Network", "Game", "PackageManager"))
+        self.assertEqual(run(steam).kind, c.APPLICATION)  # a game store, not the system's packages
 
 
 class HardCases(unittest.TestCase):
