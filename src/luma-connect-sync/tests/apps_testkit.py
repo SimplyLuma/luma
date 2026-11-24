@@ -19,7 +19,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 
-from luma_connect_sync import crypto  # noqa: E402
+
+
+def lp(*parts) -> bytes:
+    """crypto.lp (wire format 2), here so the kit runs without python-cryptography's HPKE (the proof host)."""
+    out = b""
+    for part in parts:
+        data = part if isinstance(part, bytes) else str(part).encode()
+        out += len(data).to_bytes(4, "big") + data
+    return out
 
 # A fixed, public test seed for the registry key (never a production key).
 REGISTRY_TEST_SEED = hashlib.sha256(b"luma-sync-apps-registry-TEST-ONLY-v1").digest()
@@ -53,7 +61,7 @@ def registry_body(version: int, apps: list[dict], token_keys: list[dict], *, iss
 
 def owner(remote_url: str, fingerprints: list[str]) -> str:
     fprs = sorted({f.upper() for f in fingerprints})
-    return "flatpak:" + hashlib.sha256(crypto.lp(remote_url.rstrip("/"), *fprs)).hexdigest()[:32]
+    return "flatpak:" + hashlib.sha256(lp(remote_url.rstrip("/"), *fprs)).hexdigest()[:32]
 
 
 # ---------------------------------------------------------------- OpenPGP via gpg in a throwaway home

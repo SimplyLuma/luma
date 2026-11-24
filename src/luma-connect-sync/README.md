@@ -101,6 +101,32 @@ delete-everything calls answer only a login session, the shell or Settings
 queued for. `JoinRequested` carries no code; callers read it with
 `ListJoinRequests`.
 
+## Sync for apps (ADR-057)
+
+`luma_connect_sync/apps_api/` serves `org.projectluma.impl.portal.Sync` at
+`/org/projectluma/ConnectSync1/Apps` (`data/org.projectluma.impl.portal.Sync.xml`),
+for xdg-desktop-portal's `org.projectluma.portal.Sync` forwarder (patch 0006)
+only. Apps use it through `LumaSyncStore` (luma-platform `sync/`).
+
+- `identity.py`: the caller from its pidfd and `/.flatpak-info`; the owner is
+  the registry entry whose keys verify the deployed commit's signature (gpgv),
+  never the local remote configuration.
+- `registry.py`: the signed app registry (minisign, version floor, expiry),
+  refreshed every 6 hours and on the Hub's wait hint; no registry, no
+  approval. The public key is `/usr/share/luma-connect-sync/registry.pub`.
+- `api.py`, `store.py`, `model.py`: one SQLite store per (owner, app); records
+  with up to four versions, keep-both by hybrid logical clock, a coalescing
+  outbox, leases, inline and on-demand assets (`assets.py`).
+- `cycle.py`: the apps part of each sync cycle: fetch, send within quotas and
+  rate limits, suspend, revoke and purge, the app directory (`directory.py`),
+  removal and the 30-day bin.
+- `metrics.py`, `tokens.py`: per-app counters and the daily anonymous report
+  with RFC 9578 tokens.
+
+The device–Hub contract is `docs/operations/connect-sync-apps-hub.md`; its
+shared vectors are `tests/vectors/` (`tests/make_apps_vectors.py`). Nothing
+reaches the network, the registry included, until Sync is turned on.
+
 ## Hardening
 
 - Incoming manifests: every path relative and normalised, owner and app
@@ -141,4 +167,7 @@ recover | revoke | apps | restore | app on|off|delete | sync | daemon`
 They run against `tests/fake_hub.py`, or against a real Hub with
 `LUMA_SYNC_TEST_HUB=http://127.0.0.1:PORT` (the website repo's
 `deploy/hub/connect-sync/dev-hub.mjs`). They need python-cryptography 50
-(the `hpke` module) and libsodium. The two-VM proof is `tests/two-vm/`.
+(the `hpke` module), libsodium, PyGObject and gpg. The apps API suites are
+`test_apps_api.py`, `test_apps_reports.py` and `test_apps_vectors.py`. The
+two-VM proofs are `tests/two-vm/proof.py` (ADR-054) and
+`tests/two-vm/apps_proof.py` (ADR-057).

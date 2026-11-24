@@ -120,6 +120,17 @@ class FakeHub:
                 if self.registry_files is None:
                     raise Refused(404, "no_registry")
                 return 200, self.registry_files[0 if path.endswith(".json") else 1]
+            if path == "/__test/registry" and method == "POST":
+                data = json.loads(body)
+                self.publish_registry(unb64(data["body"]), unb64(data["sig"]), int(data["version"]), {tuple(x) for x in data["apps"]})
+                return 200, {"version": self.registry_version}
+            if path == "/__test/apps" and method == "GET":
+                tags = sorted({z["owner"] for acct in self.accounts.values() for z in acct["zones"].values()
+                               if isinstance(z.get("owner"), str) and APP_TAG.fullmatch(z["owner"])})
+                return 200, {"app_zones": sum(1 for acct in self.accounts.values() for z in acct["zones"].values()
+                                              if isinstance(z.get("owner"), str) and APP_TAG.fullmatch(z["owner"])),
+                             "tags": len(tags), "issued": {f"{d}/{day}": n for (d, day), n in self.issued.items()},
+                             "aggregates": [{"cell": list(k), **v} for k, v in self.aggregates.items()], "spent": len(self.spent)}
             if path == "/api/sync-metrics/v1/report" and method == "POST":
                 return self.report((headers or {}).get("authorization", ""), body, headers or {})
             if path == "/__test/devices" and method == "POST":

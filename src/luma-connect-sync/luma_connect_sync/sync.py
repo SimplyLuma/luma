@@ -411,7 +411,11 @@ def make_apps():
     base = apps_state_directory()
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     klass = device_class()
+    from .apps_api.metrics import REPORT_URL
+    from .apps_api.registry import REGISTRY_URL
+    # The URLs may point at a test Hub (two-VM proof); what is accepted is still decided by the registry key on the image.
     api = AppsApi(engine=None, account=None, local=LocalState(base / "state.sqlite"), device="", device_name=socket.gethostname(),
-                  device_class=klass, folder=base / "stores", registry=Registry(base / "registry"),
-                  metrics=Metrics(base / "metrics.sqlite", klass))
+                  device_class=klass, folder=base / "stores",
+                  registry=Registry(base / "registry", url=os.environ.get("LUMA_SYNC_REGISTRY_URL") or REGISTRY_URL),
+                  metrics=Metrics(base / "metrics.sqlite", klass, report_url=os.environ.get("LUMA_SYNC_METRICS_URL") or REPORT_URL))
     return api, AppsCycle(api)
