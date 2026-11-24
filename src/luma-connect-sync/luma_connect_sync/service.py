@@ -133,6 +133,9 @@ class Service:
     def poller(self) -> None:
         attempt = 0
         while not self.stop.is_set():
+            if not self.sync.account.activated():
+                self.stop.wait(30)          # nothing to wait for on the Hub until Sync is turned on here
+                continue
             try:
                 seq = self.sync.hub.wait(self.seq, IDLE_WAIT)
                 attempt = 0

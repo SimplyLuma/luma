@@ -11,6 +11,11 @@ rpms/media. Fetched RPMs land in --out; their headers are verified when the
 pool admits them. Exit status 1 when a pin is still missing, naming the commit
 that set it.
 
+With --artifacts DIR (or LUMA_INTERIM_ARTIFACTS), a pin is first looked up in
+DIR/<commit>/<artifact>/, the layout tools/interim/ci.py writes for the main
+commit that set it, before GitHub is asked. Interim merges set pins in their
+merge commits, which GitHub has never seen.
+
 The installer media's Atlas pin (config/os/media.env) is checked too. No CI
 job builds Atlas, so it is never fetched: a missing one is reported with the
 revision and SHA-256 that nightly-media.sh will demand from incoming/.
@@ -22,7 +27,9 @@ import re
 import subprocess
 import sys
 import tarfile
+import shutil
 import tempfile
+import os
 from io import BytesIO
 from pathlib import Path
 
@@ -72,10 +79,12 @@ def setter(root, sha, nevra):
 def runs(root, commit):
     """CI runs of the pull request behind a main commit, its head first. Just
     after a merge GitHub may not link the commit yet; the squash title's
-    (#N) still names it."""
+    (#N) or the merge commit's "Merge pull request #N" still names it."""
     pulls = gh(f'repos/{REPO}/commits/{commit}/pulls')
     if not pulls:
-        number = re.search(r'\(#(\d+)\)$', run('git', '-C', str(root), 'log', '-1', '--format=%s', commit).strip())
+        # Squash titles end in "(#N)"; merge commits (toolkit PRs merge with --merge) start "Merge pull request #N".
+        title = run('git', '-C', str(root), 'log', '-1', '--format=%s', commit).strip()
+        number = re.search(r'\(#(\d+)\)$', title) or re.match(r'Merge pull request #(\d+) ', title)
         pulls = [gh(f'repos/{REPO}/pulls/{number.group(1)}')] if number else []
     found = []
     for pull in pulls[:1]:
@@ -106,12 +115,32 @@ def fetch(run_id, nevra, out, wanted):
     return None
 
 
+def interim_artifact(artifacts, commit, nevra, out, wanted):
+    """An interim CI artifact (tools/interim/ci.py) of the commit that set the pin."""
+    arch = nevra.rsplit('.', 1)[1]
+    base = artifacts / commit
+    if not base.is_dir():
+        return None
+    for directory in sorted(base.iterdir()):
+        if not directory.is_dir() or (arch != 'noarch' and not directory.name.endswith(arch)):
+            continue
+        hits = list(directory.rglob(f'{nevra}.rpm'))
+        if hits:
+            for rpm in directory.rglob('*.rpm'):
+                if rpm.name[:-4] in wanted and not (out / rpm.name).exists():
+                    shutil.copy2(rpm, out / rpm.name)
+            return directory.name
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--sha', required=True)
     parser.add_argument('--have', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--artifacts', type=Path, default=os.environ.get('LUMA_INTERIM_ARTIFACTS') or None,
+                        help='interim CI artifacts (tools/interim/ci.py), searched before GitHub')
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     have = {line.split()[0] for line in args.have.read_text().splitlines() if line.strip()}
@@ -123,11 +152,20 @@ def main():
             continue
         commit = setter(args.root, args.sha, nevra)
         source = None
-        for run_id in runs(args.root, commit) if commit else []:
-            source = fetch(run_id, nevra, args.out, set(missing))
+        if commit and args.artifacts:
+            source = interim_artifact(Path(args.artifacts), commit, nevra, args.out, set(missing))
             if source:
-                print(f'fetched {nevra} from run {run_id} ({source})')
-                break
+                print(f'fetched {nevra} from interim CI {commit[:8]} ({source})')
+        try:
+            for run_id in runs(args.root, commit) if commit and not source else []:
+                source = fetch(run_id, nevra, args.out, set(missing))
+                if source:
+                    print(f'fetched {nevra} from run {run_id} ({source})')
+                    break
+        except subprocess.CalledProcessError as error:
+            if not args.artifacts:
+                raise
+            print(f'GitHub lookup failed for {nevra} ({commit[:8]}): {error.cmd[:3]}')
         if not source:
             unresolved.append(f'{nevra} (pinned by {commit[:8] if commit else "unknown"})')
     atlas, digest, revision = media_pin(args.root, args.sha)

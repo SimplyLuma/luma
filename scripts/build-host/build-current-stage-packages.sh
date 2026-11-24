@@ -32,6 +32,7 @@ package_builders=(
   build-luma-android-runtime.sh
   build-luma-relay.sh
   build-luma-application-installer.sh
+  build-luma-connect-sync.sh
   build-wine-relay-integration.sh
   build-gnome-calculator.sh
   build-tiling.sh
