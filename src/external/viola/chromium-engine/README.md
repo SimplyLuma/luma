@@ -98,6 +98,15 @@ edits of the page's copy make the next state go out.
 `--vmodule=viola_message_handler=1` logs tab changes and sent or unchanged
 states.
 
+`0010-native-find-contract.patch` applies after `0009`. The overlay surface's
+find channels (`find:query` and `find:close` sent, `find:result` received)
+were in the generated contract's policy but not in its implemented set, so the
+bridge threw on `vela.send('find:query')` and `__violaHostReceive` threw on
+every `find:result` before any listener ran. The native host's find on page
+uses them, so they are now implemented. `ViolaUIBrowserTest.
+OverlayBridgeCarriesNativeFind` covers the send, a delivered result and the
+channel policy.
+
 Do not replace a released engine merely because these inputs build successfully;
 its native rendering, input, resize and window lifecycle checks must also pass.
 

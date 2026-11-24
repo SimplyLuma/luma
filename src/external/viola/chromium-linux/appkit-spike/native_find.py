@@ -292,10 +292,18 @@ class BarFindRow:
         self.row_keys = None
         self.width = 0
         self.composing = False
+        self.rule = None
+        self.stop_keyboard = None
+        self.keyboard = False
 
     @property
     def center(self):
         return self.host.responsive.center
+
+    @property
+    def tv(self):
+        """TV posture: the bar is LumaUI's bar on demand (TV-HANDOFF.md, "Find on page on TV")."""
+        return bool(getattr(self.center, 'tv_demand', False))
 
     # ── the view contract ──────────────────────────────────────────────────
 
@@ -312,6 +320,9 @@ class BarFindRow:
         center.close_search()
         responsive.panel = None
         self.build(focus=True)
+        if self.tv and not center.tv_opened:
+            # Find is a field the person asked for: the bar comes up on it, the keyboard with it.
+            center.tv_open(self.host.page, focus=self.field)
 
     def hide(self):
         if self.center.searching and self.item is not None:
@@ -385,6 +396,16 @@ class BarFindRow:
             self.keys.append(key)
         close.set_tooltip_text('Close (Esc)')
         close.update_property([Gtk.AccessibleProperty.LABEL], ['Close find'])
+        if self.tv:
+            # On a TV the bar's divider stands before ✕; the keyboard's action key reads Find.
+            from luma_appkit.action_center import RULE, make_control as control
+            self.rule = control(RULE)
+            self.rule.insert_before(row, close)
+            if self.field is not None:
+                from luma_appkit.tv_keyboard import set_keyboard_action, watch_tv_keyboard
+                set_keyboard_action(self.field, 'Find')
+                self.stop_keyboard = watch_tv_keyboard(self.keyboard_changed)
+            self.center.tv_refresh()
         self.row_keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         self.row_keys.connect('key-pressed', self.row_key)
         row.add_controller(self.row_keys)
@@ -412,21 +433,22 @@ class BarFindRow:
     # phone the field is flush with the bar's 6 padding and everything is 6
     # apart. The kit's entry row spaces its children 4 in a window and 2 on a
     # phone; these margins make up the rest.
-    FIELD_MARGINS = {False: (4, 4), True: (0, 4)}
-    KEY_MARGIN = {False: 0, True: 4}
+    FIELD_MARGINS = {False: (4, 4), True: (0, 4), 'tv': (0, 0)}
+    KEY_MARGIN = {False: 0, True: 4, 'tv': 0}
 
     def fit(self):
         """A desktop bar keeps its resting width while it finds; a phone bar spans the window."""
         if not self.model.active or not self.center.searching:
             return
         phone = getattr(self.host.responsive, 'phone', False)
+        form = 'tv' if self.tv else bool(phone)
         well = self.center.entry_row.get_first_child()
         if well is not None:
-            start, end = self.FIELD_MARGINS[bool(phone)]
+            start, end = self.FIELD_MARGINS[form]
             if (well.get_margin_start(), well.get_margin_end()) != (start, end):
                 well.set_margin_start(start)
                 well.set_margin_end(end)
-            gap = self.KEY_MARGIN[bool(phone)]
+            gap = self.KEY_MARGIN[form]
             later = list(self.keys[1:]) + [self.center.entry_row.get_last_child()]
             for key in later:
                 if key is not None and key.get_margin_start() != gap:
@@ -434,7 +456,9 @@ class BarFindRow:
         width = -1
         if not phone and self.width:
             host = self.center.get_parent()
-            room = host.get_width() - lumaui_tokens.ACTION_CENTER['bar_inset'] if host else 0
+            inset = (2 * lumaui_tokens.TV['layout']['safe_x'] * self.center._tv.unit() if self.tv
+                     else lumaui_tokens.ACTION_CENTER['bar_inset'])
+            room = host.get_width() - round(inset) if host else 0
             width = min(self.width, room) if room > 0 else self.width
         if self.center.get_size_request()[0] != width:
             self.center.set_size_request(width, -1)
@@ -460,6 +484,13 @@ class BarFindRow:
             self.build(focus=take)
 
     def _forget(self):
+        if self.stop_keyboard is not None:
+            self.stop_keyboard()
+            self.stop_keyboard = None
+        self.keyboard = False
+        if self.rule is not None and self.rule.get_parent() is not None:
+            self.rule.get_parent().remove(self.rule)
+        self.rule = None
         row = self.center.entry_row
         if self.row_keys is not None:
             row.remove_controller(self.row_keys)
@@ -475,6 +506,12 @@ class BarFindRow:
         if self.composing:
             return False
         focus = self.host.get_focus()
+        if self.tv and focus is not None and focus is self.field and keyval in (
+                Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
+            if self.keyboard:
+                return False   # the keyboard's Find key: it puts the keyboard away (keyboard_changed)
+            self.reopen_keyboard()   # OK on the field: the keyboard again, with the query
+            return True
         action = row_key(keyval, state, in_field=focus is not None and focus is self.field)
         if action == 'close':
             self.model.close()
@@ -483,6 +520,29 @@ class BarFindRow:
             self.model.step(action)
             return True
         return False
+
+    # ── the TV keyboard ────────────────────────────────────────────────────
+
+    def keyboard_changed(self, visible, _height):
+        was, self.keyboard = self.keyboard, bool(visible)
+        if not was or visible or not self.model.active or self.field is None or not self.field.has_focus():
+            return
+        # Find (the action key) or Back put the keyboard away: the remote goes to Next when
+        # there are matches, else stays on the field; an empty field closes find.
+        if not self.model.query:
+            self.model.close()
+        elif self.model.can_step and len(self.keys) > 1:
+            self.keys[1].grab_focus()
+            root = self.host
+            root.set_focus_visible(True)
+
+    def reopen_keyboard(self):
+        field = self.field
+        if field is None:
+            return
+        self.host.set_focus(None)
+        field.grab_focus()
+        field.set_position(-1)
 
     # ── conform and QA ─────────────────────────────────────────────────────
 
