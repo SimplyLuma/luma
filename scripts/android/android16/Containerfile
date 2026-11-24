@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# Builder for the Android 16 (LineageOS 23.2) Luma images.
-FROM docker.io/library/ubuntu:24.04
+# Builder for the Android 16 (LineageOS 23.2) Luma images. Ubuntu 22.04: host tools such as
+# llvm-min-tblgen link libncurses.so.5, which 24.04 no longer ships.
+FROM docker.io/library/ubuntu:22.04
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
       bc bison build-essential ca-certificates ccache curl flex fontconfig g++-multilib gcc-multilib \
       git git-lfs gnupg gperf imagemagick lib32readline-dev lib32z1-dev libc6-dev-i386 libelf-dev \
-      libgl1-mesa-dev liblz4-tool libncurses-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop \
+      libgl1-mesa-dev liblz4-tool libncurses-dev libncurses5 libtinfo5 libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop \
       openjdk-21-jdk-headless pngcrush python-is-python3 python3 python3-mako python3-protobuf rsync \
       schedtool squashfs-tools unzip x11proto-core-dev xsltproc zip zlib1g-dev meson glslang-tools \
       python3-yaml cpio kmod lz4 && rm -rf /var/lib/apt/lists/*
