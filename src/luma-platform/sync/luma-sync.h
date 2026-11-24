@@ -85,14 +85,14 @@ G_BEGIN_DECLS
  *
  * Whether the app's data leaves the device.
  *
- * - @LUMA_SYNC_STATUS_AVAILABLE: writes are answered %LUMA_SYNC_OUTCOME_SAVED
+ * - %LUMA_SYNC_STATUS_AVAILABLE: writes are answered %LUMA_SYNC_OUTCOME_SAVED
  *   (or kept-both, conflict…) and leave in the service's next sync cycle.
- * - @LUMA_SYNC_STATUS_OFF, @LUMA_SYNC_STATUS_NO_ACCOUNT,
- *   @LUMA_SYNC_STATUS_NOT_ALLOWED, @LUMA_SYNC_STATUS_OFFERED and
- *   @LUMA_SYNC_STATUS_NOT_APPROVED: calls work locally and writes are answered
+ * - %LUMA_SYNC_STATUS_OFF, %LUMA_SYNC_STATUS_NO_ACCOUNT,
+ *   %LUMA_SYNC_STATUS_NOT_ALLOWED, %LUMA_SYNC_STATUS_OFFERED and
+ *   %LUMA_SYNC_STATUS_NOT_APPROVED: calls work locally and writes are answered
  *   %LUMA_SYNC_OUTCOME_QUEUED; they leave if the state changes, within the
  *   app's outbox cap (64 MB).
- * - @LUMA_SYNC_STATUS_REVOKED and @LUMA_SYNC_STATUS_SUSPENDED: calls work
+ * - %LUMA_SYNC_STATUS_REVOKED and %LUMA_SYNC_STATUS_SUSPENDED: calls work
  *   locally and writes are answered %LUMA_SYNC_OUTCOME_LOCAL: kept on this
  *   device with %LUMA_SYNC_RECORD_LOCAL_ONLY. The outbox was dropped. If Luma
  *   approves the app again, the service offers the local-only versions by
@@ -101,13 +101,13 @@ G_BEGIN_DECLS
  *   exceeded, offering pauses and luma_sync_usage_get_limited_by() names it,
  *   and it resumes when there is room. The app does nothing. Leases taken
  *   in these states work on this device only and never leave it.
- * - @LUMA_SYNC_STATUS_UNVERIFIED: nothing is stored; every call but status
+ * - %LUMA_SYNC_STATUS_UNVERIFIED: nothing is stored; every call but status
  *   fails with %LUMA_SYNC_ERROR_REFUSED.
- * - @LUMA_SYNC_STATUS_UNAVAILABLE: no portal; data stays in the app's own
+ * - %LUMA_SYNC_STATUS_UNAVAILABLE: no portal; data stays in the app's own
  *   folder and writes are answered %LUMA_SYNC_OUTCOME_LOCAL.
  *
  * A store's status is the app's, except that a zone label Luma hasn't
- * approved for the app gives that store @LUMA_SYNC_STATUS_NOT_APPROVED with
+ * approved for the app gives that store %LUMA_SYNC_STATUS_NOT_APPROVED with
  * exactly the same behaviour as an app that isn't approved.
  *
  * When several apply, the first of these wins: REVOKED, SUSPENDED,

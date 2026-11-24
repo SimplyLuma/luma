@@ -5,6 +5,18 @@ semantics_test = executable(
 )
 test('semantics', semantics_test)
 
+if gio_unix_dep.found()
+  sync_test = executable('test-luma-sync', 'test-luma-sync.c', dependencies: sync_dep)
+  test('luma-sync', sync_test, env: ['G_DEBUG=fatal-criticals'], timeout: 60)
+  if build_introspection
+    test('luma-sync-gi', find_program('python3'),
+      args: [meson.current_source_dir() / 'test-luma-sync-gi.py'],
+      depends: [sync_lib, sync_gir[1]],
+      env: ['G_DEBUG=fatal-criticals', 'GI_TYPELIB_PATH=' + meson.project_build_root() / 'sync',
+            'LD_LIBRARY_PATH=' + meson.project_build_root() / 'sync'])
+  endif
+endif
+
 background_agent_test = executable(
   'test-luma-background-agent',
   'test-background-agent.c',

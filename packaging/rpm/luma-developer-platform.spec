@@ -347,6 +347,8 @@ done
 %{_libdir}/girepository-1.0/LumaAppearance-1.typelib
 %{_libdir}/libluma-semantics-1.so.0*
 %{_libdir}/libluma-ui-1.so.0*
+%{_libdir}/libluma-sync-1.so.0*
+%{_libdir}/girepository-1.0/LumaSync-1.typelib
 %{_libdir}/girepository-1.0/LumaSemantics-1.typelib
 %{_libdir}/girepository-1.0/LumaUI-1.typelib
 %{_datadir}/dbus-1/interfaces/org.projectluma.SemanticBroker1.xml
@@ -368,10 +370,13 @@ done
 %{_datadir}/gir-1.0/LumaAppearance-1.gir
 %{_libdir}/libluma-semantics-1.so
 %{_libdir}/libluma-ui-1.so
+%{_libdir}/libluma-sync-1.so
+%{_libdir}/pkgconfig/luma-sync-1.pc
 %{_libdir}/pkgconfig/luma-semantics-1.pc
 %{_libdir}/pkgconfig/luma-ui-1.pc
 %{_datadir}/gir-1.0/LumaSemantics-1.gir
 %{_datadir}/gir-1.0/LumaUI-1.gir
+%{_datadir}/gir-1.0/LumaSync-1.gir
 %{_datadir}/luma-platform/
 
 %files sdk
