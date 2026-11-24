@@ -238,6 +238,8 @@ def main() -> int:
         subprocess.run(["find", str(root), "-type", "d", "-exec", "chmod", "0755", "{}", "+"], check=True)
         empty = Path(args.work) / "empty-root" / "usr"
         empty.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["setfacl", "-b", str(empty)], check=False)
+        empty.chmod(0o755)
         args.shell_root, args.mutter_root = str(root), str(empty.parent)
     run = ContinueProof(Path(args.work), Path(args.hub_tree), Path(args.shell_root), Path(args.mutter_root))
     for step in args.steps:
