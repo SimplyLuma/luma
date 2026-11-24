@@ -49,6 +49,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable, Optional
@@ -167,8 +168,13 @@ def pinned(root: Path) -> set[str]:
 def repo_versions(url: str, package: str) -> list[str]:
     """Every Version-Release of PACKAGE an rpm-md repository serves."""
     base = url.rstrip("/") + "/"
-    with urllib.request.urlopen(base + "repodata/repomd.xml", timeout=30) as response:
-        repomd = response.read().decode()
+    try:
+        with urllib.request.urlopen(base + "repodata/repomd.xml", timeout=30) as response:
+            repomd = response.read().decode()
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return []  # not published yet: the repository serves nothing
+        raise
     href = re.search(r'<data type="primary">.*?<location href="([^"]+)"', repomd, re.S)
     if not href:
         raise ValueError("repomd.xml has no primary data")
