@@ -1009,13 +1009,18 @@ class Engine:
             do_not_retry = self._do_not_retry(graph, booted_version, now)
             wariness = load_wariness(self.paths.wariness_file)
             data = self.store.data
+            from .hardware import device_targets
+            targets = device_targets(self.paths, self.settings.hardware_target)
 
-            # A staged release that has since been pulled is removed before booting into it.
+            # A staged release that has since been pulled, paused or held for this
+            # device class is removed before booting into it.
             pending = data.get("pending") if isinstance(data.get("pending"), dict) else None
             if self._ours_staged(view) and not self._is_device(pending):
                 staged_release = graph.by_commit(view.staged.base_commit)
-                if staged_release is not None and (staged_release.deadend or staged_release.paused):
-                    log.warning("staged release %s was pulled or paused; removing it", staged_release.version)
+                if staged_release is not None and (staged_release.deadend or staged_release.paused
+                                                   or staged_release.held_for(targets) is not None):
+                    log.warning("staged release %s was pulled, paused or held for this device; removing it",
+                                staged_release.version)
                     self.backend.cleanup_pending()
                     with self.store.locked():
                         self.store.data["pending"] = None
@@ -1023,7 +1028,8 @@ class Engine:
                     pending = None
 
             if data.get("switch_now") and data.get("requested_channel"):
-                decision = graphmod.select_switch_now(graph, wariness=wariness, now=now, do_not_retry=do_not_retry)
+                decision = graphmod.select_switch_now(graph, wariness=wariness, now=now, do_not_retry=do_not_retry,
+                                                      device_targets=targets)
                 if decision.release is not None and booted_version < decision.release.version:
                     decision = graphmod.Decision("update", decision.release, "switch-now")
                 if decision.release is not None and decision.release.commit == view.booted.base_commit:
@@ -1031,7 +1037,7 @@ class Engine:
             else:
                 decision = graphmod.select_target(graph, booted_version=booted_version,
                                                   booted_commit=view.booted.base_commit, wariness=wariness,
-                                                  now=now, do_not_retry=do_not_retry)
+                                                  now=now, do_not_retry=do_not_retry, device_targets=targets)
             if decision.release is None and decision.action == "none" and view.origin is not None:
                 decision = self._device_decision(view, decision) or decision
             release = decision.release
@@ -1049,12 +1055,18 @@ class Engine:
             extras = {
                 "booted_deadend_reason": (booted_release.deadend_reason or "pulled")
                 if booted_release is not None and booted_release.deadend else "",
-                "waiting_version": str(decision.waiting.version) if decision.waiting else "",
+                # A device hold is not a rollout: never say a held release "will reach this computer soon".
+                "waiting_version": str(decision.waiting.version)
+                if decision.waiting and decision.reason != "device-held" else "",
                 "barrier_blocked": decision.reason == "barrier-blocked",
+                # Held for this device class until its own check passes (graph device_holds).
+                "device_held": (decision.waiting.held_for(targets).reason or "held for this device")
+                if decision.reason == "device-held" and decision.waiting is not None else "",
             }
             # Names ride along with the versions they belong to, never deciding anything.
             names_extras = {
-                "waiting_display_name": decision.waiting.display_name if decision.waiting else "",
+                "waiting_display_name": decision.waiting.display_name
+                if decision.waiting and decision.reason != "device-held" else "",
                 "booted_display_name": booted_release.display_name if booted_release is not None else "",
             }
             if available is not None:
