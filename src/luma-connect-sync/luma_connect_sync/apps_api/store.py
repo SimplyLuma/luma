@@ -116,7 +116,7 @@ class AppStore:
             self.db.execute("UPDATE zones SET token=? WHERE label=?", (token, label))
 
     def drop_zone(self, label: str) -> list[str]:
-        """Forget a zone here; returns the asset ids whose files went with it."""
+        """Forget a zone here, everything in it; returns the asset ids it referenced (the caller drops their files)."""
         with self.lock:
             assets = {a for row in self.db.execute("SELECT hub, pending, local FROM records WHERE label=?", (label,))
                       for a in _asset_ids(json.loads(row[0]), row[1], json.loads(row[2]))}
@@ -125,9 +125,37 @@ class AppStore:
             self.db.execute("DELETE FROM leases WHERE label=?", (label,))
             self.db.execute("DELETE FROM zones WHERE label=?", (label,))
             self.db.execute("COMMIT")
-        for asset in assets:
-            self.drop_file(asset)
         return sorted(assets)
+
+    def reset_zone(self, label: str, epoch: int) -> None:
+        """The zone moved to another epoch elsewhere (deleted, restored or purged): synced copies go, local-only writes stay."""
+        keep = []
+        with self.lock:
+            for (name,) in self.db.execute("SELECT name FROM records WHERE label=?", (label,)).fetchall():
+                row = self.row(label, name)
+                if row["pending"] and row["pending"].get("local"):
+                    keep.append(row)
+        kept_assets = {a for row in keep for v in row["pending"].get("vs", []) for a in (e["id"] for e in v.get("a", {}).values())}
+        for asset in self.drop_zone(label):
+            if asset not in kept_assets:
+                self.drop_file(asset)
+        self.zone(label, epoch=epoch)
+        for row in keep:
+            self.put_row(label, row["name"], hub=[], hub_version=0, hub_at=0, pending=row["pending"], flags=row["flags"],
+                         size=row["size"])
+
+    def purge_synced(self) -> None:
+        """Luma revoked and purged the app, or the person deleted its synced data: every synced copy here goes,
+        and every queued write; versions written while the app was stopped stay as the person's local data."""
+        for label in self.labels():
+            zone = self.zone(label, create=False)
+            self.reset_zone(label, zone["epoch"] + 1)
+        with self.lock:
+            rows = self.db.execute("SELECT label, name FROM records WHERE pending IS NOT NULL").fetchall()
+        for label, name in rows:
+            row = self.row(label, name)
+            if not row["pending"].get("local"):
+                self.put_row(label, name, pending=None, flags=0, size=0)
 
     # ------------------------------------------------------------ records
     def row(self, label: str, name: str) -> dict | None:

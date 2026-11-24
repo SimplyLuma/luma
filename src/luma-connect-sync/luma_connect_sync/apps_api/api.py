@@ -35,7 +35,7 @@ from .store import DELETE_DROPPED, DELETED, HELD, QUEUED, AppStore
 log = logging.getLogger("luma-connect-sync")
 
 # Record flags as the client library numbers them (luma-sync.h LumaSyncRecordFlags).
-F_DELETED, F_QUEUED, F_HELD, F_DELETE_DROPPED, F_SIBLING, F_MINE = 1, 2, 4, 8, 16, 32
+F_DELETED, F_QUEUED, F_HELD, F_DELETE_DROPPED, F_SIBLING, F_MINE, F_LOCAL_ONLY = 1, 2, 4, 8, 16, 32, 64
 A_ON_DEMAND, A_HERE, A_PINNED = 1, 2, 4
 PRECEDENCE = ("revoked", "suspended", "unverified", "unavailable", "not-approved", "no-account", "off", "not-allowed", "offered",
               "available")
@@ -300,11 +300,15 @@ class AppsApi:
         row_flags = row["flags"] if row else 0
         flags = (F_QUEUED if row_flags & QUEUED else 0) | (F_HELD if row_flags & HELD else 0) \
             | (F_DELETE_DROPPED if row_flags & DELETE_DROPPED else 0)
+        op = (row or {}).get("pending") or {}
+        local_ids = {v["i"] for v in op.get("vs", [])} if op.get("local") else set()
         if not view:
-            return {"name": name, "version": "", "value": b"", "flags": flags | F_DELETED, "time_ms": 0, "assets": [], "siblings": []}
+            return {"name": name, "version": "", "value": b"", "time_ms": 0, "assets": [], "siblings": [],
+                    "flags": flags | F_DELETED | (F_LOCAL_ONLY if op.get("local") else 0)}
         top = model.current(view)
-        out = self.version_out(ctx, name, top, flags)
-        out["siblings"] = [self.version_out(ctx, name, s, F_SIBLING) for s in model.siblings(view)]
+        out = self.version_out(ctx, name, top, flags | (F_LOCAL_ONLY if top["i"] in local_ids else 0))
+        out["siblings"] = [self.version_out(ctx, name, s, F_SIBLING | (F_LOCAL_ONLY if s["i"] in local_ids else 0))
+                           for s in model.siblings(view)]
         return out
 
     # ------------------------------------------------------------ helpers for writes
@@ -743,7 +747,8 @@ class AppsApi:
         store = ctx.store
         with store.lock:
             epoch = store.zone(label, create=False)["epoch"]
-            store.drop_zone(label)
+            for asset in store.drop_zone(label):
+                store.drop_file(asset)
             store.zone(label, epoch=epoch + 1)
             if mode != "local":
                 deletions = store.meta("zone_deletions", {})

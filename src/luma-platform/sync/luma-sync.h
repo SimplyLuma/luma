@@ -86,8 +86,10 @@ G_BEGIN_DECLS
  *   %LUMA_SYNC_OUTCOME_QUEUED; they leave if the state changes, within the
  *   app's outbox cap (64 MB).
  * - @LUMA_SYNC_STATUS_REVOKED and @LUMA_SYNC_STATUS_SUSPENDED: calls work
- *   locally and writes are answered %LUMA_SYNC_OUTCOME_LOCAL: saved on this
- *   device only, never queued and never synced. The outbox was dropped.
+ *   locally and writes are answered %LUMA_SYNC_OUTCOME_LOCAL: kept on this
+ *   device with %LUMA_SYNC_RECORD_LOCAL_ONLY. The outbox was dropped. If Luma
+ *   approves the app again, the service offers the local-only versions by
+ *   itself (keep-both); the app does nothing.
  * - @LUMA_SYNC_STATUS_UNVERIFIED: nothing is stored; every call but status
  *   fails with %LUMA_SYNC_ERROR_REFUSED.
  * - @LUMA_SYNC_STATUS_UNAVAILABLE: no portal; data stays in the app's own
@@ -186,6 +188,11 @@ typedef enum {
  *   another device and was dropped; the edit stays current.
  * @LUMA_SYNC_RECORD_SIBLING: this is a sibling, not the current version.
  * @LUMA_SYNC_RECORD_MINE: written by this device.
+ * @LUMA_SYNC_RECORD_LOCAL_ONLY: written while Luma had suspended or revoked
+ *   the app (answered %LUMA_SYNC_OUTCOME_LOCAL). It stays on this device,
+ *   never deleted by a purge; when Luma approves the app again the service
+ *   offers it through the outbox by itself, keep-both against the version it
+ *   was written over, and the flag clears as it is saved.
  */
 typedef enum /*< flags >*/ {
   LUMA_SYNC_RECORD_NONE = 0,
@@ -195,6 +202,7 @@ typedef enum /*< flags >*/ {
   LUMA_SYNC_RECORD_DELETE_DROPPED = 1 << 3,
   LUMA_SYNC_RECORD_SIBLING = 1 << 4,
   LUMA_SYNC_RECORD_MINE = 1 << 5,
+  LUMA_SYNC_RECORD_LOCAL_ONLY = 1 << 6,
 } LumaSyncRecordFlags;
 
 /**
@@ -576,8 +584,9 @@ LumaSyncWriteResult *luma_sync_store_resolve_siblings (LumaSyncStore *self, cons
                                                        GCancellable *cancellable, GError **error);
 
 /* The record's lease as this device knows it, without taking it: holder,
- * until_ms, active and mine. With no lease, or after a release, active is
- * FALSE and until_ms 0. Local read (§7.3: "paused on Living room TV"). */
+ * until_ms, active and mine. With no lease, after a release, or once a lease
+ * has expired, it answers the same: active FALSE, until_ms 0, no holder.
+ * Local read (§7.3: "paused on Living room TV"). */
 LumaSyncLease *luma_sync_store_get_lease (LumaSyncStore *self, const char *record, GCancellable *cancellable,
                                           GError **error);
 
