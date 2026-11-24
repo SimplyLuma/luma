@@ -171,6 +171,9 @@ class Watcher:
         self._waiting: set[str] = set()       # newer state waits until these are quiet
         self._loop = None
         self._kick = None
+        self._setting_schemas: set[str] = set()
+        self._watched: dict[str, object] = {}
+        self._setting_kick = None
 
     # -- what ran
     def _scan_flatpaks(self, now: float, live: set[str], ran: set[str]) -> None:
@@ -267,6 +270,41 @@ class Watcher:
         seen = self.last_running.get(app)
         return seen is None or time.monotonic() - seen >= QUIET_SECONDS
 
+    # -- synced settings (settings_sync): a change here wakes a cycle, like an install does
+    def watch_settings(self, schemas: set[str]) -> None:
+        self._setting_schemas = set(schemas)
+        if self._loop is not None:
+            from gi.repository import GLib
+            source = GLib.idle_source_new()
+            source.set_callback(lambda *_args: self._watch_settings_now() and False)
+            source.attach(self._loop.get_context())
+
+    def _watch_settings_now(self) -> bool:
+        from gi.repository import Gio
+        source = Gio.SettingsSchemaSource.get_default()
+        for schema in sorted(self._setting_schemas - set(self._watched)):
+            found = source.lookup(schema, True) if source else None
+            if found is None:
+                continue
+            settings = Gio.Settings.new_full(found, None, None)
+            settings.connect("changed", self._setting_changed)
+            self._watched[schema] = settings
+        return True
+
+    def _setting_changed(self, *_args) -> None:
+        from gi.repository import GLib
+        if self._setting_kick is None and self._loop is not None:
+            # A slider drag is one change, a second after it settles.
+            self._setting_kick = GLib.timeout_source_new(1000)
+            self._setting_kick.set_callback(self._settings_settled)
+            self._setting_kick.attach(self._loop.get_context())
+
+    def _settings_settled(self, *_args) -> bool:
+        self._setting_kick = None
+        if self.on_installed:
+            self.on_installed()
+        return False
+
     # -- the thread
     def _changed(self, _monitor, child, _other, event) -> None:
         from gi.repository import Gio, GLib
@@ -313,6 +351,10 @@ class Watcher:
                 monitor.connect("changed", self._changed)
                 monitors.append(monitor)
             self._loop = GLib.MainLoop.new(context, False)
+            try:
+                self._watch_settings_now()
+            except Exception:  # noqa: BLE001 - no GSettings: the 5-minute look still finds changes
+                pass
             ticker = GLib.timeout_source_new(int(self.interval * 1000))
             ticker.set_callback(self._tick)
             ticker.attach(context)

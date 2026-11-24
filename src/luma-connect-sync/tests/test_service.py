@@ -77,7 +77,8 @@ class ServiceTests(unittest.TestCase):
         self.buses.append(bus)
         env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home / ".local/share"), "XDG_STATE_HOME": str(home / ".local/state"),
                "XDG_RUNTIME_DIR": str(home / "run"), "DBUS_SESSION_BUS_ADDRESS": address, "LCS_SOURCE": str(HERE.parent),
-               "LUMA_CONNECT_SYNC_KEYSTORE": f"file:{home / 'keys'}", "PATH": "/usr/bin:/bin"}
+               "LUMA_CONNECT_SYNC_KEYSTORE": f"file:{home / 'keys'}", "PATH": "/usr/bin:/bin",
+               "GSETTINGS_BACKEND": "memory"}   # synced settings never reach the machine's own dconf
         (home / "run").mkdir(mode=0o700)
         child = subprocess.Popen([sys.executable, "-c", CHILD], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         self.children.append(child)
