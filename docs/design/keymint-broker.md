@@ -1,0 +1,92 @@
+# KeyMint broker: the device's TEE for an Android instance
+
+Status: in progress. Required by ADR-056 §3. Code: `src/luma-keymint-broker`, probe:
+`tests/android/attestation-probe`.
+
+## Problem
+
+Play Integrity grants `MEETS_BASIC_INTEGRITY` on Android 13 and later only when
+the key attestation root of trust is provided by Google. Luma's Android images
+run software KeyMint (`android.hardware.keymaster@4.0-service`).
+
+Measured on 2026-11-23 with the attestation probe in a Luma VM, x86_64 images
+(Lineage 20, SDK 33):
+- chain root: `Android Keystore Software Attestation Root`;
+- attestation and KeyMint security level: `software`; `FEATURE_HARDWARE_KEYSTORE`: false;
+- root of trust: all-zero boot key, unlocked, unverified.
+
+Phones already carry a Google-rooted attestation key in their TEE. The task is to let
+one Android instance use that TEE without letting it change what the TEE reports.
+
+## Design
+
+```
+ Android instance                          host (Luma)                       secure world
+ ┌──────────────────────────┐   socket    ┌───────────────────────┐  tipc   ┌────────────────┐
+ │ keystore2, rkpd          │  u32-BE     │ luma-keymint-broker   │  /dev/  │ KeyMint TA     │
+ │ KeyMint HAL (kmr_hal,    │──framed────▶│  policy (opcode)      │──trusty─▶ (kmr-ta)       │
+ │ MessageChannel)          │  kmr-wire   │  backend: trusty|qtee │  -ipc-  │ storage, RKP   │
+ └──────────────────────────┘             └───────────────────────┘  dev0   └────────────────┘
+```
+
+- **One wire protocol.** The broker and its instances use AOSP's KeyMint wire
+  format (`system/keymint/wire`): CBOR `PerformOpReq` and `PerformOpRsp`, length-framed
+  exactly as `kmr_hal::MessageChannel` frames them. Every IKeyMintDevice,
+  IRemotelyProvisionedComponent, ISharedSecret and ISecureClock call has a defined
+  encoding, so the broker routes on the opcode and never parses key material.
+- **One instance HAL.** AOSP's Cuttlefish guest KeyMint HAL
+  (`device/google/cuttlefish/guest/hals/keymint/rust`) already runs `kmr_hal` over
+  `MessageChannel` to a host. Luma's HAL is that HAL with a Unix socket in place of
+  `/dev/hvc11`. It registers the four AIDL services and has no TEE-specific code. It
+  is built into the RCS instance's vendor image instead of software KeyMint.
+- **Per-TEE backends in the broker.** A backend takes one request and returns one
+  complete response:
+  - `trusty`: Pixel 9 and Pixel 9 Pro Fold. Stock Android runs AOSP's
+    `android.hardware.security.keymint-service.rust.trusty` (KeyMint v5, RPC v3) against
+    the Rust KeyMint TA on port `com.android.trusty.keymint`, so the TA already speaks
+    kmr-wire. The backend is a passthrough over the kernel's tipc device, with the TA's
+    chunked responses reassembled. Luma's zumapro kernel has `drivers/tee/trusty`
+    (`CONFIG_TRUSTY=y`) and the DT node.
+  - `qtee`: FP6. Qualcomm's KeyMint TA speaks a proprietary protocol to Qualcomm's own
+    HAL. The backend runs that HAL from the FP6 vendor image in a contained Bionic
+    process over the upstream QCOMTEE driver, reusing the
+    `fp6-fingerprint-qsee-bridge` transport, and translates kmr-wire to its AIDL calls.
+  - `mtk`: Titan 2 Elite. Same shape as `qtee` (vendor HAL over the MediaTek TEE driver).
+    Not started.
+- **Policy** (`src/policy.rs`). The broker can't set what the TEE attests:
+  - `SetBootInfo`, `SetAttestationIds` and `SetAdditionalAttestationInfo` are refused,
+    because the bootloader and the factory set them;
+  - `DestroyAttestationIds` and `DeleteAllKeys` are refused, because the TEE is shared
+    and those changes are irreversible or device-wide;
+  - `SetHalInfo`, `SetHalVersion` and `EarlyBootEnded` reach the TA once per boot,
+    carrying the instance's own OS version and patch levels. Identical repeats are
+    answered locally, and different values are refused;
+  - everything else is forwarded unchanged.
+- **Access.** One socket per instance, with the peer UID checked. The RCS instance is
+  the only one given a socket.
+- **RKP.** IRemotelyProvisionedComponent passes through, so the instance's `rkpd`
+  provisions attestation keys from Google's RKP service as stock Android does. The CSR
+  carries the device's own DICE chain.
+
+## Pixel 9 / Fold: what must be true
+
+1. The tipc device appears (`/dev/trusty-ipc-dev0`), and `luma-keymint-broker probe`
+   gets `getHardwareInfo` from the TA. Read-only.
+2. Trusty secure storage is served. Stock runs
+   `storageproxyd -d /dev/trusty-ipc-dev0 -r /dev/sg1 -p /data/vendor/ss -t ufs
+   -f 0:<trusty_userdata> -f persist/0:<trusty_persist> -m <trusty_userdata>`.
+   The KeyMint TA keeps its state in that storage. The host needs AOSP's `storageproxyd`
+   (`system/core/trusty/storage/proxy`) built for Linux, and the UFS RPMB well-known LUN
+   exposed as an SG device.
+   **Before the first run, take a read-only backup of `trusty_persist` and
+   `trusty_userdata`.** Use the same partitions as stock and never point them at fresh
+   files, or the storage service can treat the mismatch as tampering.
+3. A generated key in the instance chains to a Google root, with the root of trust
+   reporting `device_locked=false` and `verified_boot_state=unverified` (orange).
+   That is the honest state of a Luma Pixel. The attestation probe checks it.
+
+## Not in scope
+
+- StrongBox (Titan M2 through `citadeld`). TEE attestation is enough for Basic
+  Integrity.
+- Gatekeeper, Weaver, Secretkeeper.

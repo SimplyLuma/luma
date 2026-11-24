@@ -1,0 +1,14 @@
+[package]
+name = "luma-keymint-broker"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+description = "Hands an Android instance the device's own TEE KeyMint over the AOSP KeyMint wire protocol"
+publish = false
+
+[[bin]]
+name = "luma-keymint-broker"
+path = "src/main.rs"
+
+[dependencies]
