@@ -96,7 +96,7 @@ rules() { # rules BASE MERGE: rules 1-3 in the pinned Fedora image the Source ch
           step "toolkit admission ($arch)" python3 scripts/os/admit-desktop-toolkit.py --architecture $arch --output /tmp/toolkit-$arch
         done
       fi
-      exit $fail' > "$W/rules.log" 2>&1
+      exit $fail' > "$W/rules.log" 2>&1 || true
   grep -E '^(==|PASS|FAIL)' "$W/rules.log" | grep -v '^PASS  ' || true
   grep -q '^FAIL' "$W/rules.log" && { tail -40 "$W/rules.log"; die "merge rules failed on ${merge:0:8}"; }
   say "merge rules pass on ${merge:0:8} (toolkit admission: $([ $toolkit = 1 ] && echo checked || echo 'not touched'))"
