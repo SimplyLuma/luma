@@ -6,7 +6,7 @@
 # rollback. /boot stays on LumaRoot; LumaBoot is left to luma-device-layer.
 cd /mnt/luma-secondary/luma-build/pixel9-fold
 export PROBE_W=/dev/shm/pixel9-tokay-arm2 PROBE_BRANCH=luma/tokay-aoc-xrun PROBE_DTB=zumapro-tokay
-export PROBE_BOOT_PATCH=2026-11-01
+export PROBE_BOOT_PATCH=auto
 export PROBE_VERSION=luma-tokay-arm2 PROBE_INITRAMFS_DIR=/mnt/luma-secondary/luma-build/pixel9-fold/inputs/tokay-luma-initramfs-arm1
 export PROBE_CMDLINE="$(sed -n "s/^CMDLINE=//p" candidates/luma-v60/manifest.env | sed -e "s/ luma.fold_debug=1//" -e "s|ostree=[^ ]*|ostree=/ostree/root.a|") luma.diag_restart=0 exynosdrm.pkt_go=1"
 export PROBE_MODULES="$(cat probe/luma-boot.modules) aoc-channel aoc-usf aoc-usf-iio aoc-gesture-wake touch_bus_negotiator s5xxx_modem gnss-kepler"

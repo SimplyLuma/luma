@@ -169,6 +169,12 @@ PY
 fdtget -t s "$W/build/luma/embedded.dtb" / model | grep -q '^Pixel 9$'
 
 mkdir -p "$W/pkg"
+# Boot patch level: the bootloader hands it to the TEE (Trusty KeyMint boot_patchlevel), and
+# Google's RKP server requires a valid YYYY-MM-DD. PROBE_BOOT_PATCH=auto (the arm2+ default) is the
+# first day of this build's month in UTC, so it follows every rebuild and can't drift. An explicit
+# YYYY-MM-DD overrides it; empty leaves the image without one (bootloader reports 20000000).
+if [ "${PROBE_BOOT_PATCH:-}" = auto ]; then PROBE_BOOT_PATCH=$(date -u +%Y-%m-01); fi
+case "${PROBE_BOOT_PATCH:-}" in ""|[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]) ;; *) echo "bad PROBE_BOOT_PATCH" >&2; exit 1;; esac
 lz4 -q -l -12 -f "$IMG" "$W/pkg/Image.lz4"
 python3 "$MKBOOTIMG" --header_version 4 --kernel "$W/pkg/Image.lz4" ${PROBE_BOOT_PATCH:+--os_patch_level ${PROBE_BOOT_PATCH%-*}} --output "$W/pkg/inner.img"
 cp "$W/pkg/inner.img" "$W/pkg/boot.img"
