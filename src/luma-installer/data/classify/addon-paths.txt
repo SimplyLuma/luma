@@ -3,8 +3,9 @@
 #
 # A package whose own files (documentation, licences, translations and
 # metadata aside) all lie under these paths is a device add-on, installed by
-# the scope of its section; codecs and session add-ons may carry their own
-# libraries and tools beside them (at most a third of the files):
+# the scope of its section; codecs, drivers and session add-ons may carry
+# their own libraries and tools beside them (at most half of the files).
+# TeX's fonts are not fonts here: they are TeX's data, in the workspace.
 #
 # [data]     data-only add-ons (icon, GTK and cursor themes, dictionaries,
 #            sounds, wallpapers): for the person, under ~/.local/share,
@@ -12,6 +13,8 @@
 # [fonts]    font files: for the person, in ~/.local/share/fonts
 # [codecs]   GStreamer and FFmpeg codecs: add-ons in that release's trees
 #            and workspace
+# [drivers]  scanner (SANE) backends: like codecs, add-ons in that release's
+#            trees and workspace, loaded by the applications' libsane
 # [session]  native code loaded into the session (input-method engines,
 #            Files and Shell extensions, portal backends). Toolkit modules
 #            (GTK, GIO, pixbuf loaders, Qt plugins) are not: they load into
@@ -50,8 +53,6 @@
 /usr/share/fontconfig/conf.avail/*
 /etc/fonts/conf.avail/*
 /etc/fonts/conf.d/*
-/usr/share/texmf/fonts/*
-/usr/share/texlive/texmf-dist/fonts/*
 /usr/share/X11/fonts/*
 
 [codecs]
@@ -63,7 +64,31 @@
 /usr/lib*/libfdk-aac.so*
 /usr/lib*/mozilla/plugins/*
 
+[drivers]
+/usr/lib*/sane/*
+/usr/lib/*/sane/*
+/etc/sane.d/*
+
 [session]
+# thumbnailers, panel plugins and file-manager plugins of the desktop
+/usr/share/thumbnailers/*
+/usr/lib*/xfce4/panel/plugins/*
+/usr/lib*/xfce4/panel-plugins/*
+/usr/lib/*/xfce4/panel/plugins/*
+/usr/share/xfce4/panel/plugins/*
+/usr/lib*/thunarx-*/*
+/usr/lib/*/thunarx-*/*
+/usr/lib*/qt*/plugins/kf*/kio/*
+/usr/lib*/qt*/plugins/kf*/kfileitemaction/*
+/usr/lib*/qt*/plugins/kf*/thumbcreator/*
+/usr/lib*/qt*/plugins/dolphin/*
+/usr/lib/*/qt*/plugins/kf*/kio/*
+/usr/lib/*/qt*/plugins/kf*/kfileitemaction/*
+/usr/lib/*/qt*/plugins/kf*/thumbcreator/*
+/usr/lib/*/qt*/plugins/dolphin/*
+# Secret Service providers
+/usr/share/dbus-1/services/org.freedesktop.secrets.service
+# input methods, Files and Shell extensions, portal backends
 /usr/lib*/ibus/*
 /usr/lib*/ibus-*
 /usr/libexec/ibus-engine-*

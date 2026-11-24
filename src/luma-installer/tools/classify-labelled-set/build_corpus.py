@@ -120,6 +120,18 @@ def deb_resolver(packages: dict[str, dict]):
     return depends, providers
 
 
+def same_source_dependents(targets, sources: dict[str, str], depends) -> dict[str, list[str]]:
+    """For each target, the packages of its source that depend on it directly."""
+    by_source: dict[str, list[str]] = defaultdict(list)
+    for name, source in sources.items():
+        by_source[source].append(name)
+    out = {}
+    for name in targets:
+        siblings = [other for other in by_source.get(sources.get(name, name), ()) if other != name]
+        out[name] = sorted(other for other in siblings if name in depends(other))
+    return out
+
+
 def closure(roots, depends) -> set[str]:
     seen, stack = set(), list(roots)
     while stack:
@@ -466,7 +478,9 @@ def build_ubuntu(meta: Path, extra: list[str], facts: dict, only: bool = False) 
     targets = [name for name in targets if name in packages]
     own = {name: classify.own_dependencies(name, {n: depends(n) for n in closure([name], depends)}, base, "deb")
            for name in targets}
-    wanted = set(targets) | {dep for deps in own.values() for dep in deps}
+    sources = {name: packages[name].get("Source", name).split()[0] for name in packages}
+    dependents = same_source_dependents(targets, sources, depends)
+    wanted = set(targets) | {dep for deps in own.values() for dep in deps} | {d for ds in dependents.values() for d in ds}
     files = read_contents(meta, wanted)
     appstream = read_dep11(meta)
     source_of = {name: packages[name].get("Source", name).split()[0] for name in wanted}
@@ -479,7 +493,8 @@ def build_ubuntu(meta: Path, extra: list[str], facts: dict, only: bool = False) 
                                       privileged, capabilities)
         rows.append({"id": f"ubuntu:{name}", "release": "ubuntu-24.04", "set": "popcon" if name in ranked else "extra",
                      "rank": rank if name in ranked else None, "package": info(name),
-                     "dependencies": [info(dep) for dep in own[name]]})
+                     "dependencies": [info(dep) for dep in own[name]],
+                     "dependents": [info(dep) for dep in dependents[name]]})
     for name in missing:
         rows.append({"id": f"ubuntu:{name}", "release": "ubuntu-24.04", "set": "extra", "missing": True})
     return rows
@@ -505,7 +520,9 @@ def build_fedora(meta: Path, extra: list[str], facts: dict, only: bool = False) 
         targets.append(group)
     own = {name: classify.own_dependencies(name, {n: depends(n) for n in closure([name], depends)}, base, "rpm")
            for name in targets}
-    wanted = set(targets) | {dep for deps in own.values() for dep in deps}
+    sources = {name: packages[name].get("Source") or name for name in packages}
+    dependents = same_source_dependents(targets, sources, depends)
+    wanted = set(targets) | {dep for deps in own.values() for dep in deps} | {d for ds in dependents.values() for d in ds}
     files = read_filelists(meta, wanted)
     appstream = read_fedora_appstream(meta)
     all_setuid = {path for paths in facts["setuid"].values() for path in paths}
@@ -516,7 +533,8 @@ def build_fedora(meta: Path, extra: list[str], facts: dict, only: bool = False) 
         info = lambda n: package_info(n, packages[n], "rpm", files.get(n, []), depends(n), appstream, facts,
                                       all_setuid, all_caps)
         rows.append({"id": f"fedora:{name}", "release": "fedora-45", "set": "workstation" if name in selected else "extra",
-                     "package": info(name), "dependencies": [info(dep) for dep in own[name]]})
+                     "package": info(name), "dependencies": [info(dep) for dep in own[name]],
+                     "dependents": [info(dep) for dep in dependents[name]]})
     for name in missing:
         rows.append({"id": f"fedora:{name}", "release": "fedora-45", "set": "extra", "missing": True})
     return rows

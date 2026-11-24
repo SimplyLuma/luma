@@ -14,8 +14,9 @@ counted separately.
 Writes OUT_DIRECTORY/results.tsv (every request: id, kind, label, flags, refusal,
 first reasons) and OUT_DIRECTORY/report.txt (agreement, the hard requirement
 "no application classified as a system module or system tool", every
-disagreement). Exits non-zero when the gate fails: agreement under 98 % or any
-application classified as a system module.
+disagreement). Exits non-zero when the gate fails: agreement under 98 %, any
+application classified as a system module or tool, or any other non-system package
+(label not system-module/system-tool) classified as one without a choice.
 """
 from __future__ import annotations
 
@@ -68,7 +69,8 @@ def main() -> int:
             missing.append(row["id"])
             continue
         request = c.Request(info(row["package"]), tuple(info(dep) for dep in row["dependencies"]),
-                            arrival=c.COMMAND, release=row["release"])
+                            arrival=c.COMMAND, release=row["release"],
+                            dependents=tuple(info(dep) for dep in row.get("dependents", ())))
         result = c.classify(request)
         label = expected.get(row["id"])
         if label is None:
@@ -96,6 +98,7 @@ def main() -> int:
     seen = {row["id"] for row, _, _ in rows}
     not_in_corpus = sorted(set(expected) - seen - set(missing))
     app_privileged = [item for item in judged if item[2][0] == c.APPLICATION and item[1].kind in PRIVILEGED]
+    silent = [item for item in judged if item[2][0] not in PRIVILEGED and item[1].kind in PRIVILEGED]
     adr_rows = [item for item in judged if item[2][1] not in ("", "-")]
     by_family = Counter(row["id"].split(":")[0] for row, _, _ in judged)
     agree_family = Counter(row["id"].split(":")[0] for row, _, _ in agree)
@@ -111,6 +114,8 @@ def main() -> int:
         f"Agreement: {len(agree)}/{len(judged)} = {rate:.2%} "
         f"({', '.join(f'{k} {agree_family[k]}/{v}' for k, v in sorted(by_family.items()))}). Gate: >= 98 %.",
         f"Applications classified as system modules or system tools: {len(app_privileged)} (gate: 0).",
+        f"Non-system packages silently classified as system modules or system tools: {len(silent)} (gate: 0)"
+        + (": " + ", ".join(row["id"] for row, _, _ in silent) if silent else "."),
         f"Choices (the person picks): {len(choices)}; agreeing (label among the candidates): "
         f"{sum(1 for item in choices if item in agree)}.",
         f"Agreement with ADR-052's literal rules (the ADR column where a label disputes them): "
@@ -134,8 +139,8 @@ def main() -> int:
     if not_in_corpus:
         report += ["", "Labelled but not in the corpus (not scored): " + ", ".join(not_in_corpus)]
     (out / "report.txt").write_text("\n".join(report) + "\n")
-    print("\n".join(report[:9]))
-    return 0 if rate >= 0.98 and not app_privileged else 1
+    print("\n".join(report[:10]))
+    return 0 if rate >= 0.98 and not app_privileged and not silent else 1
 
 
 if __name__ == "__main__":

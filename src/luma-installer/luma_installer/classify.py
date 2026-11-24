@@ -86,6 +86,10 @@ HELPER_DROPPED = "privileged-helper-dropped"
 OPTIONAL_SERVICE = "optional-service-inert"
 PRIVILEGE_DROPPED = "privilege-dropped"
 HOST_INTEGRATION = "host-integration"
+CLI_ADMIN = "cli-admin"
+DESKTOP_COMPONENT = "desktop-component"
+APPLICATION_ADD_ON = "application-add-on"
+SIGNED_SYSTEM_MODULE = "signed-system-module"
 WORKSPACE_IF_RESOLVES = "workspace-if-resolves"
 IDE = "ide"
 
@@ -138,6 +142,7 @@ class Request:
     origin: str = "distribution"  # "distribution", "vendor" (a vendor's repository), "file"
     image_has_name: bool = False
     in_depot: bool = False
+    dependents: tuple[PackageInfo, ...] = ()  # packages of the same source that depend on this one
 
 
 @dataclass(frozen=True)
@@ -227,7 +232,8 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
                                 "/etc/dbus-1/system.d/*")),
     ("PAM modules", ("/lib/*/security/*.so", "/usr/lib/*/security/*.so", "/usr/lib64/security/*.so",
                      "/lib/security/*.so", "/usr/lib/security/*.so", "/lib64/security/*.so")),
-    ("PAM configuration", ("/etc/pam.d/*", "/usr/lib/pam.d/*", "/usr/share/pam-configs/*")),
+    ("a PAM service configuration", ("/etc/pam.d/*", "/usr/lib/pam.d/*")),
+    ("PAM stack profiles", ("/usr/share/pam-configs/*",)),
     ("NSS modules", ("/lib/*/libnss_*.so*", "/usr/lib/*/libnss_*.so*", "/usr/lib64/libnss_*.so*",
                      "/lib64/libnss_*.so*")),  # the C library's own (files, dns, compat ...) are excluded below
     ("polkit rules", ("/usr/share/polkit-1/rules.d/*", "/etc/polkit-1/rules.d/*",
@@ -252,7 +258,17 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
                           "/usr/share/plymouth/*", "/usr/lib/plymouth/*")),
     ("CUPS filters, backends or PPDs", ("/usr/lib/cups/filter/*", "/usr/lib/cups/backend/*", "/usr/share/ppd/*",
                                         "/usr/share/cups/model/*", "/usr/lib/cups/driver/*")),
+    ("smart-card reader drivers", ("/usr/lib*/pcsc/drivers/*", "/usr/lib/*/pcsc/drivers/*")),
 )
+
+# How much a rule-1 marker decides on its own (see _decide):
+#   strong  the package exists for it: its own daemon's service, kernel and boot parts, firmware
+#   ask     PAM and NSS modules, PAM service configurations, FUSE filesystems: always a choice,
+#           unless the package is on Luma's signed list (data/classify/signed-list.txt)
+#   weak    everything else: decides when the package has nothing for a person beside it
+#           (no libraries, user commands or language modules), otherwise a choice
+STRONG_MARKERS = ("system service", "kernel modules", "DKMS", "firmware", "boot chain", "an init system")
+ASK_MARKERS = ("PAM modules", "a PAM service configuration", "NSS modules", "a FUSE filesystem")
 
 DESKTOP_SESSIONS = ("/usr/share/xsessions/*.desktop", "/usr/share/wayland-sessions/*.desktop")
 # The programs that are a desktop: shells, compositors, window managers, session and settings daemons.
@@ -292,7 +308,22 @@ HELPER_PATTERNS = ("/usr/libexec/*", "/usr/lib/*/*", "/usr/lib64/*/*", "/lib/*/*
 ADD_ON_NEUTRAL = ("/usr/share/gstreamer-1.0/*", "/etc/xdg/autostart/*", "/usr/share/pkgconfig/*",
                   "/usr/lib*/pkgconfig/*")
 FONT_FILES = ("*.ttf", "*.otf", "*.ttc", "*.otc", "*.woff", "*.woff2", "*.pfb", "*.pfa", "*.pcf", "*.pcf.gz",
-              "*.afm", "*.t1")
+              "*.afm", "*.t1", "*.otb", "*.bdf", "*.bdf.gz", "*.pfm", "*.fon")
+# TeX's fonts are TeX's data: they go with TeX into the workspace, not to the person's fonts.
+TEX_FONTS = ("/usr/share/texlive/*", "/usr/share/texmf/*", "/usr/share/texmf-dist/*", "/usr/share/texmf-*")
+# Files a person uses directly (rule 1's "user payload"): libraries, commands, language modules, headers.
+USER_PAYLOAD = ("/usr/lib*/lib*.so*", "/lib*/lib*.so*", "/usr/lib/*/lib*.so*", "/usr/include/*",
+                "/usr/lib/python3*", "/usr/lib*/python3*", "/usr/share/perl5/*", "/usr/lib/*/perl*", "/usr/lib*/perl5/*",
+                "/usr/share/php*", "/usr/lib*/php*/*", "/usr/share/ruby/*", "/usr/lib*/ruby/*", "/usr/share/R/*",
+                "/usr/lib/R/*", "/usr/share/gap*", "/usr/lib*/gap*", "/usr/share/java/*", "/usr/lib/node_modules/*",
+                "/usr/share/nodejs/*", "/usr/share/lua/*", "/usr/lib*/lua/*", "/usr/share/emacs/*")
+# The files of a desktop component: a session daemon that starts with every desktop session.
+SESSION_COMPONENT = ("/etc/xdg/autostart/*", "/usr/lib/systemd/user/graphical-session*", "/usr/share/dbus-1/services/*",
+                     "/usr/lib/systemd/user/*.service", "/usr/libexec/polkit-*agent*", "/usr/lib/*/polkit-*agent*",
+                     "/usr/lib*/libexec/polkit-*agent*")
+# Package managers' own configuration: a package that is only this changes the system's package tool.
+PACKAGE_MANAGER_CONFIG = ("/etc/apt/apt.conf.d/*", "/etc/apt/preferences.d/*", "/etc/dnf/*", "/etc/yum/*",
+                          "/usr/share/dnf5/libdnf.conf.d/*", "/etc/dnf/libdnf5.conf.d/*")
 
 # Files that say nothing about what a package is: documentation, licences,
 # translations, metadata, packaging notes, the package's own icons and schemas.
@@ -425,6 +456,11 @@ def _name(value: str) -> str:
     return value
 
 
+def _key(value: str) -> str:
+    """A name for comparing: reduced, without separators ("dm-event" and "dmeventd" match)."""
+    return re.sub(r"[^a-z0-9]", "", _name(value))
+
+
 def _first(value: str) -> str:
     return re.split(r"[-_.@]", _name(value))[0]
 
@@ -443,16 +479,20 @@ class _Owner:
 
     @staticmethod
     def of(top: PackageInfo, own: Iterable[PackageInfo]) -> "_Owner":
-        names = {_name(top.name), _name(_source(top))}
-        programs = {_name(path) for package in own for path in package.files if _daemon_program(path)
+        names = {_key(top.name), _key(_source(top))}
+        programs = {_key(path) for package in own for path in package.files if _daemon_program(path)
                     and _matches(path, PROGRAM_PATTERNS + ("/usr/lib/*", "/lib/*"))}
         return _Owner(frozenset(names), frozenset({_first(top.name), _first(_source(top))}), frozenset(programs))
 
-    def service(self, unit: str, in_top: bool) -> bool:
-        """A unit is the package's own service when it is named like the request (in the
-        top-level package: like its first word too), or runs the request's daemon program."""
-        name = _name(unit)
-        return name in self.names or name in self.programs or (in_top and _first(unit) in self.first)
+    def service(self, unit: str, in_top: bool) -> str:
+        """'strong' when a unit runs the request's daemon program, 'weak' when it is only named
+        like the request (in the top-level package: like its first word too), '' otherwise."""
+        name = _key(unit)
+        if name in self.programs:
+            return "strong"
+        if name in self.names or (in_top and _first(unit) in self.first):
+            return "weak"
+        return ""
 
 
 GLIBC_NSS = re.compile(r"/libnss_(files|dns|compat|hesiod|db|nis|nisplus)[.-]")
@@ -472,21 +512,32 @@ def _system_markers(package: PackageInfo, facts: "_Facts | None" = None, owner: 
     inert = [path for path in package.files if _inert(path)]
     if inert and facts is not None:
         facts.because(f"maintenance or boot-image hook {inert[0]} stays inert ({package.name})")
-    files = [path for path in package.files if path not in inert and not GLIBC_NSS.search(path)]
+    glibc = _source(package) in ("glibc", "eglibc") or package.name.startswith(("libc6", "libc-bin", "glibc"))
+    files = [path for path in package.files if path not in inert and not (glibc and GLIBC_NSS.search(path))]
+    strength = {}
     if owner is not None:
-        optional = [path for path in files if (_SYSTEM_UNIT.match(path) or _any([path], ("/etc/init.d/*",)))
-                    and not owner.service(Path(path).name, in_top)]
+        for path in files:
+            if _SYSTEM_UNIT.match(path) or _any([path], ("/etc/init.d/*", "/etc/rc.d/init.d/*")):
+                strength[path] = owner.service(Path(path).name, in_top)
+        optional = [path for path, value in strength.items() if not value]
         if optional and facts is not None:
             facts.flag(OPTIONAL_SERVICE)
             unit = Path(optional[0]).name
             facts.because(f"optional service {unit} ({package.name}) stays inert in the workspace; "
                           f"to run it, install {package.name} as a system module")
         files = [path for path in files if path not in optional]
-    package = PackageInfo(package.name, package.version, package.family, files=tuple(files))
+    package = PackageInfo(package.name, package.version, package.family, fields=package.fields,
+                          depends=package.depends, files=tuple(files))
     units, _ = _system_units(package)
-    if units:
-        found.append(f"system service {Path(units[0]).name} ({package.name})")
+    units += _any(package.files, ("/etc/init.d/*", "/etc/rc.d/init.d/*"))
+    strong = [path for path in units if strength.get(path, "strong") == "strong"]
+    if strong:
+        found.append(f"system service {Path(strong[0]).name} ({package.name})")
+    elif units:
+        found.append(f"a service named like the package: {Path(units[0]).name} ({package.name})")
     for label, patterns in SYSTEM_MARKERS:
+        if label == "an init script":
+            continue
         hits = _any(package.files, patterns)
         if hits:
             found.append(f"{label}: {hits[0]} ({package.name})")
@@ -497,11 +548,53 @@ def _system_markers(package: PackageInfo, facts: "_Facts | None" = None, owner: 
     cron = _any(package.files, CRON_PATTERNS)
     if cron:
         found.append(f"a cron job: {cron[0]} ({package.name})")
+    if any(name in ("fuse", "fuse3") for name in package.depends) and \
+            any(path.startswith(BIN_DIRECTORIES) for path in package.files):
+        found.append(f"a FUSE filesystem: {next(p for p in package.files if p.startswith(BIN_DIRECTORIES))} "
+                     f"({package.name})")
+    payload = [path for path in package.files if not _neutral(path)]
+    if payload and all(_matches(path, PACKAGE_MANAGER_CONFIG) for path in payload):
+        found.append(f"package manager configuration: {payload[0]} ({package.name})")
     return found
 
 
 def _service_markers(reason: str) -> bool:
-    return reason.startswith(("system service", "an init script", "a D-Bus system service", "a cron job"))
+    return reason.startswith(("system service", "a service named like", "an init script", "a D-Bus system service",
+                              "a cron job"))
+
+
+def _strength(reason: str) -> str:
+    if reason.startswith(STRONG_MARKERS):
+        return "strong"
+    if reason.startswith(ASK_MARKERS):
+        return "ask"
+    return "weak"
+
+
+def _user_payload(packages: Iterable[PackageInfo]) -> list[str]:
+    """Files a person uses directly: libraries, language modules, headers, user commands."""
+    found = []
+    for package in packages:
+        admin = _admin_pages(package)
+        for path in package.files:
+            if "/security/" in path or "/libnss_" in path:
+                continue
+            if _matches(path, USER_PAYLOAD):
+                found.append(path)
+            elif path.startswith(("/usr/bin/", "/bin/", "/usr/games/")) and not _daemon_program(path) \
+                    and Path(path).name not in admin:
+                found.append(path)
+    return found
+
+
+def _admin_pages(package: PackageInfo) -> set[str]:
+    """Commands documented in manual section 8 (system administration)."""
+    return {re.sub(r"\.8[a-z]*(\.gz|\.xz|\.bz2|\.zst)?$", "", Path(path).name)
+            for path in package.files if re.search(r"/man8/[^/]+\.8", path)}
+
+
+def _signed_system_module(package: PackageInfo) -> bool:
+    return _matches(package.name, data_sections("signed-list.txt").get("system-modules", ()))
 
 
 def _desktop_environment(packages: Iterable[PackageInfo]) -> list[str]:
@@ -584,16 +677,16 @@ def _policy_unread(packages: Iterable[PackageInfo]) -> bool:
     return any(policy.exec_paths is None for package in packages for policy in package.policies)
 
 
-def _launchers(packages: tuple[PackageInfo, ...]) -> tuple[list[tuple[PackageInfo, DesktopEntry]],
-                                                           list[tuple[str, bool]], list[str]]:
-    """Visible launchers that run a program from the request, their (program, through pkexec),
-    and console launchers."""
+def _launchers(packages: tuple[PackageInfo, ...], launcher_packages: tuple[PackageInfo, ...] | None = None
+               ) -> tuple[list[tuple[PackageInfo, DesktopEntry]], list[tuple[str, bool]], list[str]]:
+    """Visible launchers of ``launcher_packages`` that run a program from ``packages``, their
+    (program, through pkexec), and console launchers."""
     wrappers = data_sections("system-tool.txt").get("exec", ())
     files = set(_files(packages))
     names = {Path(path).name for path in files if path.startswith(BIN_DIRECTORIES)}
     ships_program = any(_matches(path, PROGRAM_PATTERNS) for path in files)
     visible, programs, console = [], [], []
-    for package in packages:
+    for package in launcher_packages if launcher_packages is not None else packages:
         for entry in package.desktop:
             if entry.no_display is not False:  # hidden, or not known to be shown
                 continue
@@ -628,23 +721,24 @@ def _add_on_scope(files: list[str]) -> tuple[str, list[str]]:
 
     Data and fonts: every payload file lies under an add-on path (ADD_ON_NEUTRAL aside), and
     fonts need a font file, which is a font wherever it lies. Codecs and session add-ons
-    carry their own libraries and tools: at least two thirds of the payload must be add-on
+    carry their own libraries and tools: at least half of the payload must be add-on
     files."""
     sections = data_sections("addon-paths.txt")
     payload = [path for path in files if not _neutral(path) and not _matches(path, ADD_ON_NEUTRAL)]
     scopes, rest = [], []
     for path in payload:
-        scope = "fonts" if _matches(path, FONT_FILES) else next(
-            (name for name in ("session", "codecs", "fonts", "data") if _matches(path, sections.get(name, ()))), "")
+        scope = "fonts" if _matches(path, FONT_FILES) and not _matches(path, TEX_FONTS) else next(
+            (name for name in ("session", "codecs", "drivers", "fonts", "data")
+             if _matches(path, sections.get(name, ()))), "")
         (scopes.append(scope) if scope else rest.append(path))
     if not scopes:
         return "", payload
-    native = [scope for scope in scopes if scope in ("codecs", "session")]
-    if rest and (not native or 3 * len(native) < 2 * len(payload)):
+    native = [scope for scope in scopes if scope in ("codecs", "drivers", "session")]
+    if rest and (not native or 2 * len(native) < len(payload)):
         return "", payload
     if set(scopes) == {"fonts"} and not any(_matches(path, FONT_FILES) for path in payload):
         return "", payload
-    for name in ("session", "codecs", "fonts", "data"):  # the strictest scope present decides
+    for name in ("session", "codecs", "drivers", "fonts", "data"):  # the strictest scope present decides
         if name in scopes:
             return name, payload
     return "", payload
@@ -709,6 +803,7 @@ def _own_parts(request: Request) -> tuple[list[PackageInfo], list[PackageInfo]]:
 ADD_ON_REASONS = {"data": "data-only add-on: for the person under ~/.local/share",
                   "fonts": "fonts: for the person in ~/.local/share/fonts",
                   "codecs": "codecs: add-ons in this release's trees and workspace",
+                  "drivers": "scanner backends: add-ons in this release's trees and workspace",
                   "session": "loads native code into the session: device-wide only as an image-signed "
                              "system module after a yes, otherwise refused"}
 
@@ -833,21 +928,40 @@ def _classify(request: Request) -> Classification:
                       "the workspace's applications")
         return _console(request, facts, files, result, (), members)
 
+    # An application's data or plugin package: no programs of its own, made for one application.
+    host_app = _application_served(request, own_payload)
+    if host_app is not None:
+        name, kind = host_app
+        if kind == "desktop":
+            facts.flag(DESKTOP_COMPONENT)
+            facts.because(f"data for the desktop component {name}: the device's desktop carries it")
+            facts.flag(IMAGE_HAS_NAME) if host_provided(name, top.family) else None
+            return result(WORKSPACE if host_provided(name, top.family) else SYSTEM_MODULE)
+        facts.flag(APPLICATION_ADD_ON)
+        facts.because(f"data or plugins for the application {name}: added to that application's tree")
+        return result(DEVICE_ADD_ON, add_on="application")
+
     # Rules 4 and 5 come before the application rule: an add-on's own files decide,
     # whatever application its dependencies bring (a Files extension needs Files).
     scope, payload = _add_on_scope(_files(own[1:]) if meta else top.files)
     if not scope and not meta and len(own) > 1:  # an add-on split over packages of one source
         scope, payload = _add_on_scope(files)
+    if not scope and meta and members and all(kind == DEVICE_ADD_ON for kind, _ in members):
+        scope, payload = "data", [f"members: {', '.join(name for _, names in members for name in names)}"]
     if scope:
         facts.because(f"{ADD_ON_REASONS[scope]} ({payload[0]})")
         blocking = [reason for reason in markers.get(top.name, ()) if not reason.startswith("a cron job")]
         if blocking:
             for reason in blocking:
                 facts.because(reason)
-            return result(SYSTEM_MODULE, fallback="layering, labelled and asked")
+            facts.because("an add-on with system parts of its own: the person chooses")
+            return result(CHOICE, choices=(DEVICE_ADD_ON, SYSTEM_MODULE), add_on=scope)
         return result(DEVICE_ADD_ON, add_on=scope, device_rules=tuple(_any(files, DEVICE_RULE_PATTERNS)), parts=members)
 
-    visible, programs, console_launchers = _launchers(tuple(own))
+    # Launchers count from the top-level package and a meta-package's members, not from
+    # other packages of its source (a font or data package is not its source's application).
+    launcher_parts = [top] + [package for package in own[1:] if package.name in _member_names(request)]
+    visible, programs, console_launchers = _launchers(tuple(own), tuple(launcher_parts))
     application = bool(visible)
     if application:
         package, entry = visible[0]
@@ -886,13 +1000,17 @@ def _classify(request: Request) -> Classification:
             for reason in blocking:
                 facts.because(reason)
             facts.because("an application with system parts: the person chooses")
-            return result(CHOICE, choices=(SYSTEM_MODULE, APPLICATION), fallback="layering, labelled and asked")
+            return result(CHOICE, choices=(APPLICATION, SYSTEM_MODULE), fallback="layering, labelled and asked")
         if privilege:
             for reason in privilege:
                 facts.because(reason)
             return result(SYSTEM_TOOL)
         if commands or _policy_unread(own):
             facts.because("an application with a privileged command it may need: the person chooses")
+            return result(CHOICE, choices=(APPLICATION, SYSTEM_TOOL))
+        if any("PackageManager" in entry.categories for _, entry in visible):
+            facts.because("a package manager's window: it changes the system through the host's package service; "
+                          "the person chooses")
             return result(CHOICE, choices=(APPLICATION, SYSTEM_TOOL))
         if service_parts:
             facts.flag(APP_SERVICE_SPLIT)
@@ -902,17 +1020,35 @@ def _classify(request: Request) -> Classification:
                                        parts=((APPLICATION, window), (SYSTEM_MODULE, tuple(service_parts))))
         return _finish_application(request, facts, files, visible, result, parts=members)
 
+    # Rule 1 without a window: how strongly the markers decide (see STRONG_MARKERS).
     found = [reason for package in own for reason in markers[package.name]]
     if found:
         for reason in found:
             facts.because(reason)
-        return result(SYSTEM_MODULE, fallback="layering, labelled and asked", parts=members)
+        decision = _decide(found, _user_payload(own), _signed_system_module(top))
+        if decision == SYSTEM_MODULE:
+            if any(_strength(reason) == "ask" for reason in found) and _signed_system_module(top):
+                facts.flag(SIGNED_SYSTEM_MODULE)
+            return result(SYSTEM_MODULE, fallback="layering, labelled and asked", parts=members)
+        facts.because("system parts beside what a person uses directly: the person chooses")
+        return result(CHOICE, choices=(WORKSPACE, SYSTEM_MODULE), parts=members)
 
     privilege, _ = _privilege(own, programs, facts, owner)
     if privilege:
         for reason in privilege:
             facts.because(reason)
         return result(SYSTEM_TOOL, parts=members)
+
+    # A desktop component: a session daemon that starts with every desktop, nothing a person runs.
+    component = _session_component(own, own_payload)
+    if component:
+        facts.flag(DESKTOP_COMPONENT)
+        facts.because(f"a desktop component ({component}): it changes the desktop for everyone")
+        if host_provided(top.name, top.family):
+            facts.flag(IMAGE_HAS_NAME)
+            facts.because("the image carries it; this copy serves the workspace")
+            return result(WORKSPACE)
+        return result(SYSTEM_MODULE, fallback="layering, labelled and asked")
 
     # Rule 3: udev rules are a device request; alone (with data files) they are the whole request.
     rules = tuple(_any(files, DEVICE_RULE_PATTERNS))
@@ -923,8 +1059,109 @@ def _classify(request: Request) -> Classification:
         if own_payload and not functional:
             return result(DEVICE_REQUEST, device_rules=rules)
 
+    # Command-line administration tools that need real root: a workspace's sudo is mapped
+    # root, so parted or ethtool there would work worse than today.
+    admin = _admin_commands(own)
+    if admin is not None:
+        system, user = admin
+        if system and not user and all(path.startswith(("/usr/sbin/", "/sbin/")) for path in system):
+            facts.flag(CLI_ADMIN)
+            facts.because(f"command-line administration tool ({Path(system[0]).name} in sbin): needs real root, "
+                          "which a workspace's sudo is not")
+            return result(SYSTEM_TOOL, parts=members)
+        if system:
+            facts.because(f"administration commands ({Path(system[0]).name}) beside "
+                          + (f"user commands ({Path(user[0]).name})" if user else "no sbin location")
+                          + ": the person chooses")
+            return result(CHOICE, choices=(WORKSPACE, SYSTEM_TOOL), device_rules=rules, parts=members)
+
     # Rule 7: workspace or sandboxed console application, by how it arrived.
     return _console(request, facts, files, result, rules, members)
+
+
+def _decide(reasons: list[str], user_payload: list[str], signed: bool) -> str:
+    """SYSTEM_MODULE or CHOICE for a request without a window and with rule-1 markers."""
+    strengths = {_strength(reason) for reason in reasons if not reason.startswith("a login shell")}
+    if "strong" in strengths:
+        return SYSTEM_MODULE
+    if "ask" in strengths and not signed:
+        weak_alone = "weak" in strengths and not user_payload
+        return SYSTEM_MODULE if weak_alone else CHOICE
+    return SYSTEM_MODULE if not user_payload else CHOICE
+
+
+def _admin_commands(packages: Iterable[PackageInfo]) -> tuple[list[str], list[str]] | None:
+    """(administration commands: in sbin or documented in section 8, user commands), or None."""
+    system, user = [], []
+    for package in packages:
+        pages = _admin_pages(package)
+        for path in package.files:
+            if not path.startswith(BIN_DIRECTORIES) or path.startswith("/usr/games/"):
+                continue
+            if path.startswith(("/usr/sbin/", "/sbin/")) or Path(path).name in pages:
+                system.append(path)
+            else:
+                user.append(path)
+    return (system, user) if system or user else None
+
+
+def _session_component(own: list[PackageInfo], payload: list[str]) -> str:
+    """The session-component file when a package is a desktop session daemon and nothing else."""
+    files = [path for package in own for path in package.files if not _neutral(path)]
+    session = _any(files, SESSION_COMPONENT)
+    if not session or not _any(files, ("/etc/xdg/autostart/*", "/usr/lib/systemd/user/*", "*polkit-*agent*")):
+        return ""
+    if any(path.startswith(("/usr/bin/", "/bin/")) for path in files):
+        return ""
+    if _any(files, ("/usr/include/*",)):
+        return ""
+    return session[0]
+
+
+def _member_names(request: Request) -> set[str]:
+    top = request.package
+    if _payload(top):
+        return set()
+    by_name = {package.name: package for package in request.dependencies}
+    names, queue = set(), list(top.depends)
+    while queue:
+        name = queue.pop()
+        if name in names or name not in by_name:
+            continue
+        names.add(name)
+        if not _payload(by_name[name]):
+            queue.extend(by_name[name].depends)
+    return names
+
+
+def _application_served(request: Request, payload: list[str]) -> tuple[str, str] | None:
+    """(application, 'application'|'desktop') when the top-level package is data or plugins
+    made for one application: no programs of its own, and either an application of its
+    source depends on it (gedit-common, emacs-common) or its files lie in the plugin folder
+    of a direct dependency that is an application (remmina's plugins)."""
+    top = request.package
+    if not payload or any(_matches(path, PROGRAM_PATTERNS) for path in payload):
+        return None
+    for dependent in request.dependents:
+        visible, _, _ = _launchers((dependent,), (dependent,))
+        if _desktop_environment([dependent]):
+            return dependent.name, "desktop"
+        if visible:
+            return dependent.name, "application"
+    by_name = {package.name: package for package in request.dependencies}
+    for name in top.depends:
+        dependency = by_name.get(name)
+        if dependency is None:
+            continue
+        visible, _, _ = _launchers((dependency,), (dependency,))
+        if not visible:
+            continue
+        roots = {name, _source(dependency)}
+        inside = [path for path in payload if any(f"/{root}/" in path for root in roots)
+                  and re.search(r"/(plugins?|extensions?|addons?|modules)/", path)]
+        if 2 * len(inside) > len(payload):
+            return name, "application"
+    return None
 
 
 def _functional(path: str) -> bool:

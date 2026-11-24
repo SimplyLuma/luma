@@ -33,7 +33,7 @@ class DataFiles(unittest.TestCase):
         folder = Path(c.__file__).resolve().parent.parent / "data/classify"
         names = sorted(path.name for path in folder.iterdir())
         self.assertEqual(names, ["addon-paths.txt", "host-provided.txt", "inert-integration.txt", "kmod-map.txt",
-                                 "snap-transitional.txt", "system-tool.txt"])
+                                 "signed-list.txt", "snap-transitional.txt", "system-tool.txt"])
         for name in names:
             text = (folder / name).read_text()
             self.assertTrue(text.startswith("# "), name)
@@ -71,11 +71,9 @@ class Rules(unittest.TestCase):
 
     def test_rule1_system_services_kernel_pam_nss_polkit_rules_and_the_rest(self):
         cases = {
-            "/usr/lib/systemd/system/foo.service": "system service",
-            "/lib/systemd/system/foo.socket": "system service",
-            "/etc/init.d/foo": "an init script",
-            "/usr/lib/x86_64-linux-gnu/security/pam_foo.so": "PAM modules",
-            "/usr/lib/x86_64-linux-gnu/libnss_foo.so.2": "NSS modules",
+            "/usr/lib/systemd/system/food.service": "system service",
+            "/lib/systemd/system/food.socket": "system service",
+            "/etc/init.d/foo": "system service",
             "/usr/share/polkit-1/rules.d/50-foo.rules": "polkit rules",
             "/usr/lib/binfmt.d/foo.conf": "binfmt",
             "/usr/lib/sysctl.d/50-foo.conf": "kernel settings",
@@ -85,9 +83,11 @@ class Rules(unittest.TestCase):
             "/usr/lib/cups/filter/foofilter": "CUPS",
             "/usr/share/ppd/foo/foo.ppd": "CUPS",
             "/usr/share/dbus-1/system-services/org.foo.service": "D-Bus system service",
+            "/usr/lib/x86_64-linux-gnu/pcsc/drivers/foo.bundle/Info.plist": "smart-card",
+            "/usr/share/pam-configs/foo": "PAM stack profiles",
         }
         for path, reason in cases.items():
-            result = run(package("foo", "/usr/bin/foo", path))
+            result = run(package("foo", "/usr/sbin/food", path))
             self.assertEqual(result.kind, c.SYSTEM_MODULE, path)
             self.assertTrue(any(reason in item for item in result.reasons), (path, result.reasons))
 
@@ -306,10 +306,14 @@ class OwnParts(unittest.TestCase):
         moby = package("moby-engine", "/usr/bin/dockerd", "/usr/lib/systemd/system/docker.service", family="rpm")
         self.assertEqual(run(moby).kind, c.SYSTEM_MODULE)
         tool = package("plocate", "/usr/bin/plocate", "/usr/lib/systemd/system/plocate-updatedb.timer")
-        self.assertEqual(run(tool).kind, c.SYSTEM_MODULE)
+        self.assertEqual(run(tool).kind, c.CHOICE)  # only named like it, beside a user command
+        events = package("dmeventd", "/usr/sbin/dmeventd", "/usr/lib/systemd/system/dm-event.service")
+        self.assertEqual(run(events).kind, c.SYSTEM_MODULE)
 
     def test_mount_helpers_are_system_modules(self):
-        self.assertEqual(run(package("cifs-utils", "/usr/sbin/mount.cifs", "/usr/bin/smbinfo")).kind, c.SYSTEM_MODULE)
+        self.assertEqual(run(package("nfs-client", "/usr/sbin/mount.nfs")).kind, c.SYSTEM_MODULE)
+        mixed = run(package("cifs-utils", "/usr/sbin/mount.cifs", "/usr/bin/smbinfo"))
+        self.assertEqual((mixed.kind, mixed.choices), (c.CHOICE, (c.WORKSPACE, c.SYSTEM_MODULE)))
 
     def test_backends_of_the_hosts_gvfs_are_host_integration(self):
         backends = package("gvfs-backends", "/usr/libexec/gvfsd-smb", "/usr/libexec/gvfsd-mtp",
@@ -326,7 +330,7 @@ class Choice(unittest.TestCase):
     def test_an_application_with_system_parts_of_its_own(self):
         settings = app("gnome-control-center", "/usr/share/polkit-1/rules.d/gnome-control-center.rules")
         result = run(settings)
-        self.assertEqual((result.kind, result.choices), (c.CHOICE, (c.SYSTEM_MODULE, c.APPLICATION)))
+        self.assertEqual((result.kind, result.choices), (c.CHOICE, (c.APPLICATION, c.SYSTEM_MODULE)))
 
     def test_an_application_whose_polkit_policy_was_not_read(self):
         viewer = app("viewer", "/usr/share/polkit-1/actions/org.viewer.policy",
@@ -400,6 +404,114 @@ class Choice(unittest.TestCase):
         sdk = package("android-sdk-platform-tools-common", "/lib/udev/rules.d/51-android.rules",
                       "/usr/lib/android-sdk/platform-tools/package.xml")
         self.assertEqual(run(sdk).kind, c.DEVICE_REQUEST)
+
+
+class BlindRoundOne(unittest.TestCase):
+    """Categories from blind set 1 (handoffs app-model-classify-blind/round1/ANALYSIS.md, B-H)."""
+
+    def test_b_command_line_admin_tools_in_sbin_are_system_tools(self):
+        parted = package("parted", "/usr/sbin/parted", "/usr/sbin/partprobe", "/usr/share/man/man8/parted.8.gz")
+        result = run(parted)
+        self.assertEqual(result.kind, c.SYSTEM_TOOL)
+        self.assertIn(c.CLI_ADMIN, result.flags)
+
+    def test_b_admin_and_user_commands_together_are_a_choice(self):
+        tools = package("e2fsprogs", "/usr/sbin/mke2fs", "/usr/bin/chattr", "/usr/share/man/man8/mke2fs.8.gz")
+        self.assertEqual(run(tools).choices, (c.WORKSPACE, c.SYSTEM_TOOL))
+        # Fedora merged sbin into bin: section 8 alone is a choice, never a silent system tool.
+        ethtool = package("ethtool", "/usr/bin/ethtool", "/usr/share/man/man8/ethtool.8.gz", family="rpm")
+        self.assertEqual(run(ethtool).kind, c.CHOICE)
+
+    def test_b_user_commands_stay_in_the_workspace(self):
+        self.assertEqual(run(package("ripgrep", "/usr/bin/rg", "/usr/share/man/man1/rg.1.gz")).kind, c.WORKSPACE)
+
+    def test_c_thumbnailers_panel_and_file_manager_plugins_scanner_backends(self):
+        thumbs = package("ffmpegthumbnailer", "/usr/share/thumbnailers/ffmpegthumbnailer.thumbnailer",
+                         "/usr/bin/ffmpegthumbnailer")
+        self.assertEqual(run(thumbs).add_on, "session")
+        panel = package("xfce4-weather-plugin", "/usr/lib/x86_64-linux-gnu/xfce4/panel/plugins/libweather.so",
+                        "/usr/share/xfce4/panel/plugins/weather.desktop")
+        self.assertEqual(run(panel).add_on, "session")
+        kio = package("kio-extras", "/usr/lib/x86_64-linux-gnu/qt6/plugins/kf6/kio/sftp.so")
+        self.assertEqual(run(kio).add_on, "session")
+        sane = package("libsane-hpaio", "/usr/lib/x86_64-linux-gnu/sane/libsane-hpaio.so.1", "/etc/sane.d/dll.d/hplip")
+        self.assertEqual(run(sane).add_on, "drivers")
+        keyring = package("keyring-daemon", "/usr/libexec/keyring-daemon",
+                          "/usr/share/dbus-1/services/org.freedesktop.secrets.service")
+        self.assertEqual(run(keyring).add_on, "session")
+        bitmap = package("bitmap-fonts", "/usr/share/fonts/bitmap/terminus.otb")
+        self.assertEqual(run(bitmap).add_on, "fonts")
+
+    def test_d_data_package_of_an_application_is_its_add_on(self):
+        common = package("gedit-common", "/usr/share/gedit/plugins/snippets.plugin", "/usr/share/gedit/styles/x.xml")
+        gedit = app("gedit", depends=("gedit-common",), fields={"Source": "gedit"})
+        result = c.classify(Request(common, dependents=(gedit,)))
+        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "application"))
+        self.assertIn(c.APPLICATION_ADD_ON, result.flags)
+
+    def test_d_plugin_in_an_applications_folder_is_its_add_on(self):
+        plugin = package("remmina-plugin-secret", "/usr/lib/x86_64-linux-gnu/remmina/plugins/remmina-plugin-secret.so",
+                         depends=("remmina",))
+        result = run(plugin, app("remmina"))
+        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "application"))
+
+    def test_d_data_of_a_desktop_component_goes_with_the_desktop(self):
+        data = package("mutter-common", "/usr/share/mutter/x.xml", "/usr/lib/udev/rules.d/61-mutter.rules")
+        result = c.classify(Request(data, dependents=(package("mutter", "/usr/bin/mutter"),)))
+        self.assertIn(c.DESKTOP_COMPONENT, result.flags)
+        self.assertNotEqual(result.kind, c.DEVICE_REQUEST)
+
+    def test_e_session_daemons_are_desktop_components_never_workspace(self):
+        agent = package("polkit-kde-agent-1", "/usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1",
+                        "/etc/xdg/autostart/polkit-kde-authentication-agent-1.desktop")
+        result = run(agent)
+        self.assertEqual(result.kind, c.SYSTEM_MODULE)
+        self.assertIn(c.DESKTOP_COMPONENT, result.flags)
+        provided = run(package("wireplumber", "/usr/bin/wireplumber-x", "/usr/libexec/wp",
+                               "/usr/lib/systemd/user/wireplumber.service", "/etc/xdg/autostart/x.desktop"))
+        self.assertNotEqual(provided.kind, c.SYSTEM_MODULE)  # has a user command: not only a session daemon
+        host = run(package("wireplumber", "/usr/libexec/wireplumber", "/usr/lib/systemd/user/wireplumber.service"))
+        self.assertEqual(host.kind, c.WORKSPACE)
+        self.assertIn(c.IMAGE_HAS_NAME, host.flags)
+
+    def test_f_nss_modules_outside_glibc_and_fuse_filesystems_are_choices(self):
+        nis = run(package("libnss-nis", "/usr/lib/x86_64-linux-gnu/libnss_nis.so.2"))
+        self.assertEqual((nis.kind, nis.choices), (c.CHOICE, (c.WORKSPACE, c.SYSTEM_MODULE)))
+        self.assertTrue(any(reason.startswith("NSS modules") for reason in nis.reasons))
+        s3fs = run(package("s3fs", "/usr/bin/s3fs", depends=("fuse3",)))
+        self.assertEqual(s3fs.kind, c.CHOICE)
+        self.assertTrue(any(reason.startswith("a FUSE filesystem") for reason in s3fs.reasons))
+
+    def test_f_package_manager_configuration_alone_is_a_system_module(self):
+        config = package("apt-config-auto-update", "/etc/apt/apt.conf.d/10periodic")
+        self.assertEqual(run(config).kind, c.SYSTEM_MODULE)
+
+    def test_g_pam_service_configs_and_pam_modules_are_choices_unless_signed(self):
+        screen = run(package("screen", "/usr/bin/screen", "/etc/pam.d/screen"))
+        self.assertEqual(screen.kind, c.CHOICE)
+        self.assertTrue(any(reason.startswith("a PAM service configuration") for reason in screen.reasons))
+        libcap = run(package("libcap", "/usr/lib64/libcap.so.2", "/usr/lib64/security/pam_cap.so", family="rpm"))
+        self.assertEqual(libcap.choices, (c.WORKSPACE, c.SYSTEM_MODULE))
+        unsigned = run(package("pam-extra", "/usr/lib/x86_64-linux-gnu/security/pam_extra.so"))
+        self.assertEqual(unsigned.kind, c.CHOICE)
+        signed = run(package("libpam-modules", "/usr/lib/x86_64-linux-gnu/security/pam_unix.so"))
+        self.assertEqual(signed.kind, c.SYSTEM_MODULE)
+        self.assertIn(c.SIGNED_SYSTEM_MODULE, signed.flags)
+
+    def test_g_a_language_module_with_a_unit_named_like_it_is_a_choice(self):
+        php = run(package("php-xml", "/usr/lib64/php/modules/xml.so", "/usr/lib/systemd/system/php-xml.service",
+                          family="rpm"))
+        self.assertEqual(php.kind, c.CHOICE)
+
+    def test_h_tex_fonts_are_workspace_data_and_package_manager_windows_a_choice(self):
+        tex = package("texlive-fonts-recommended", "/usr/share/texlive/texmf-dist/fonts/type1/urw/a.pfb")
+        self.assertEqual(run(tex).kind, c.WORKSPACE)
+        base = app("texlive-base", fields={"Source": "texlive"})
+        tex = PackageInfo("texlive-fonts-extra", files=("/usr/share/texlive/texmf-dist/fonts/x.pfb",),
+                          depends=("texlive-base",), fields={"Source": "texlive"})
+        self.assertEqual(run(tex, base).kind, c.WORKSPACE)  # its source's launcher is not its own
+        discover = app("plasma-discover", categories=("System", "PackageManager"))
+        self.assertEqual(run(discover).choices, (c.APPLICATION, c.SYSTEM_TOOL))
 
 
 class HardCases(unittest.TestCase):
