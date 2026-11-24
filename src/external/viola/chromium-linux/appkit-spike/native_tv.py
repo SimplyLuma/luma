@@ -46,9 +46,9 @@ def tv_sheet(opaque):
 {c} button.viola-tv-address label.viola-tv-host {{ font-size: 18tv; font-weight: 600; color: {m('ink_3')}; }}
 {c} button.viola-tv-address:focus-visible label.viola-tv-host {{ color: oklch(0.2 0.006 265 / 0.6); }}
 {c} button.viola-tv-address image.viola-tv-lock {{ -gtk-icon-size: 16tv; margin-right: 6tv; color: {m('ink_3')}; }}
-{c} button.viola-tv-tabs label.viola-tv-tab-count {{ min-width: 32tv; min-height: 32tv; padding: 0 6tv; border-radius: 10tv;
-  box-shadow: inset 0 0 0 2.5tv currentColor; font-size: 17tv; font-weight: 750; }}
-{c} box.lumaui-ac-row > label.viola-tv-zoom {{ min-width: 90tv; font-family: Figtree, sans-serif; font-size: 22tv; font-weight: 650; color: {m('ink')}; font-feature-settings: "tnum"; }}
+{c} button.viola-tv-tabs label.viola-tv-tab-count {{ min-height: 32tv; padding: 0 6tv; border-radius: 10tv;
+  box-shadow: inset 0 0 0 2.5tv currentColor; font-size: 17tv; font-weight: 750; font-feature-settings: "tnum"; }}
+{c} box.lumaui-ac-row > label.viola-tv-zoom {{ min-width: 90tv; font-family: Figtree, sans-serif; font-size: 22tv; line-height: 27tv; font-weight: 650; color: {m('ink')}; font-feature-settings: "tnum"; }}
 /* Find on page on a TV: the field fills the row; Previous and Next keep their words; a divider before ✕. */
 {c} box.lumaui-ac-row.viola-find entry.viola-find-field {{ min-height: 76tv; padding: 0 26tv; border-spacing: 16tv;
   border-radius: 22tv; margin: 0; }}

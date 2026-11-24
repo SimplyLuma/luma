@@ -295,6 +295,7 @@ class BarFindRow:
         self.rule = None
         self.stop_keyboard = None
         self.keyboard = False
+        self.typed_at = 0
 
     @property
     def center(self):
@@ -506,6 +507,15 @@ class BarFindRow:
         if self.composing:
             return False
         focus = self.host.get_focus()
+        if Gdk.keyval_to_unicode(keyval) >= 0x20:
+            self.typed_at = GLib.get_monotonic_time()
+            if self.tv and self.field is not None and focus is not self.field and not state & _MODIFIERS:
+                # A real keyboard's letters type straight into the field from anywhere in the row.
+                self.field.grab_focus()
+                self.field.set_position(-1)
+        if self.tv and self.keyboard and keyval in (Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_Left, Gdk.KEY_Right,
+                                                    Gdk.KEY_KP_Up, Gdk.KEY_KP_Down, Gdk.KEY_KP_Left, Gdk.KEY_KP_Right):
+            return True   # the remote is moving over the TV keyboard's keys, not stepping through matches
         if self.tv and focus is not None and focus is self.field and keyval in (
                 Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
             if self.keyboard:
@@ -527,14 +537,22 @@ class BarFindRow:
         was, self.keyboard = self.keyboard, bool(visible)
         if not was or visible or not self.model.active or self.field is None or not self.field.has_focus():
             return
+        if GLib.get_monotonic_time() - self.typed_at < 500_000:
+            return   # a real keyboard is typing (it put the on-screen one away): the field keeps the remote
         # Find (the action key) or Back put the keyboard away: the remote goes to Next when
         # there are matches, else stays on the field; an empty field closes find.
+        self.host.set_focus_visible(True)
         if not self.model.query:
             self.model.close()
         elif self.model.can_step and len(self.keys) > 1:
             self.keys[1].grab_focus()
-            root = self.host
-            root.set_focus_visible(True)
+        else:
+            self.field_stop().grab_focus()   # the field's well: the remote on it, the keyboard down
+
+    def field_stop(self):
+        """Where the remote rests on the field: its well (the text itself would bring the keyboard up)."""
+        well = self.center.entry_row.get_first_child()
+        return well if well is not None and well.get_focusable() else self.field
 
     def reopen_keyboard(self):
         field = self.field
@@ -579,7 +597,8 @@ class BarFindRow:
                 'tv': {'demand': self.tv, 'opened': bool(getattr(self.center, 'tv_opened', False)),
                        'covered': self.center.tv_covered() if hasattr(self.center, 'tv_covered') else 0,
                        'bar': rect(self.center.bar) if self.tv else None,
-                       'rows': [{'rect': rect(part), 'parts': [_part(child, rect, self.host.get_focus())
+                       'keyboard': self.keyboard,
+                       'rows': [{'rect': rect(part), 'parts': [_part(child, rect, None if self.keyboard else self.host.get_focus())
                                                                 for child in _children(part)]}
                                 for part in (self._panel_list(), self.center.bar_row, self.center.entry_row)
                                 if self.tv and part is not None and part.get_mapped()]},
@@ -606,7 +625,13 @@ def _part(widget, rect, focus):
         while label is not None and not isinstance(label, Gtk.Label):
             label = label.get_last_child() if isinstance(label, Gtk.Box) else None
         words = label.get_label() if label is not None else ''
-    return {'name': words or type(widget).__name__, 'classes': list(widget.get_css_classes()),
+    font = None
+    if isinstance(widget, Gtk.Label):
+        layout = widget.get_layout()
+        desc = layout.get_context().get_font_description() if layout is not None else None
+        font = desc.to_string() if desc is not None else None
+        font = (font, layout.get_pixel_size()[1] if layout is not None else None)
+    return {'name': words or type(widget).__name__, 'classes': list(widget.get_css_classes()), 'font': font,
             'rect': rect(widget), 'focus': bool(focus is not None and (focus is widget or focus.is_ancestor(widget))),
             'chip': widget.has_css_class('on'), 'off': not widget.is_sensitive()}
 

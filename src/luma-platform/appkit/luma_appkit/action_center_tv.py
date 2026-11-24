@@ -335,8 +335,8 @@ class TvDemand:
         else:
             part = center.entry_row if center.entry_row.get_visible() else center.bar_row
             items = _items(part)
-        # Landing in a field would bring the keyboard up before anyone asked to type.
-        return next((w for w in items if not isinstance(w, Gtk.Text)), None)
+        # The first item that can act, never a field: a field waits to be chosen.
+        return next((w for w in items if not w.has_css_class("lumaui-bar-search")), None)
 
     def move(self, step: int) -> bool:
         center = self.center
@@ -399,6 +399,12 @@ class TvDemand:
             if self._keyboard and isinstance(focus, Gtk.Editable):
                 return False
             return self.move(-1 if keyval in (Gdk.KEY_Left, Gdk.KEY_KP_Left) else 1)
+        if keyval in _OK_KEYS and focus.has_css_class("lumaui-bar-search"):
+            text = next((w for w in _walk(focus) if isinstance(w, Gtk.Text)), None)
+            if text is not None:
+                text.grab_focus()   # the field is chosen: the TV keyboard comes up into it
+                text.set_position(-1)
+            return True
         in_panel = center.grown is not None and focus.is_ancestor(center.panel)
         if center.searching and not in_panel:
             return False   # the field's row is the app's: Up/Down, Back and OK are its own
@@ -466,6 +472,11 @@ class TvDemand:
         center = self.center
         if center is None or not self.demand:
             return
+        for part in (center.bar_row, center.entry_row):
+            for well in _entries_in(part):
+                if not getattr(well, "_tv_stop", False):
+                    well._tv_stop = (well.get_focusable(),)
+                    well.set_focusable(True)
         for part in (center.bar_row, center.entry_row, center.panel):
             for button in _buttons_in(part):
                 if not getattr(button, "_tv_acted", False):
@@ -500,6 +511,12 @@ class TvDemand:
         center = self.center
         if center is None:
             return
+        for part in (center.bar_row, center.entry_row):
+            for well in _entries_in(part):
+                stop = getattr(well, "_tv_stop", None)
+                if stop is not None:
+                    well.set_focusable(stop[0])
+                    del well._tv_stop
         for part in (center.bar_row, center.entry_row, center.panel):
             for button in _buttons_in(part):
                 glyph = getattr(button, "_tv_glyph", None)
@@ -599,9 +616,9 @@ def _items(part: Gtk.Widget) -> list[Gtk.Widget]:
         if not _shown(widget):
             return
         if widget.has_css_class("lumaui-bar-search"):
-            text = next((w for w in _walk(widget) if isinstance(w, Gtk.Text)), None)
-            if text is not None and _shown(text):
-                found.append(text)
+            # The remote stops on the field's well; OK on it gives the text the focus
+            # (and the TV keyboard comes up), as the C kit's search field does.
+            found.append(widget)
             return
         if isinstance(widget, Gtk.Button):
             if widget.is_sensitive() and widget.get_focusable() and not widget.has_css_class("lumaui-bar-search-clear"):
