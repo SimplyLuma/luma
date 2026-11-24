@@ -149,8 +149,6 @@ class BarAction:
     badge_placement: str = "corner"
     #: A typographic glyph (Aa) occupying the same target as an icon.
     text_glyph: bool = False
-    #: On a TV the bar stays up after this acts: its result shows in the bar itself (zoom, Save).
-    stays: bool = False
 
     def __post_init__(self) -> None:
         if self.badge_placement not in ("corner", "inline") or (self.badge_placement == "inline" and not self.dropdown):
@@ -960,11 +958,7 @@ class ActionCenter(Gtk.Box):
     __gtype_name__ = "LumaUIActionCenter"
     __gsignals__ = {"state-changed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
                     # v71: the panel the bar has grown into ("" when it folds)
-                    "panel-changed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
-                    # TV: how much of the window, in px from its bottom, the bar (and keyboard) covers
-                    "tv-covered-changed": (GObject.SignalFlags.RUN_FIRST, None, (int,))}
-    #: TV posture: the bar on demand (C: luma_action_center_get_tv_demand); notify::tv-demand.
-    tv_demand = GObject.Property(type=bool, default=False, flags=GObject.ParamFlags.READWRITE)
+                    "panel-changed": (GObject.SignalFlags.RUN_FIRST, None, (str,))}
 
     def __init__(self, editor: ActionEditor | None = None, *, phone_grown_inset: int | None = None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.FILL, valign=Gtk.Align.FILL,
@@ -1007,9 +1001,6 @@ class ActionCenter(Gtk.Box):
         self._tab_bar = None
         #: Light dismiss: (window, press, keys) watched while the bar is rooted.
         self._dismiss: tuple[Gtk.Widget, Gtk.EventController, Gtk.EventController] | None = None
-        from .action_center_tv import TvDemand
-        #: TV posture: the bar on demand (action_center_tv).
-        self._tv = TvDemand(self)
 
         # The bar (and its double-height context line).
         self.bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, accessible_role=Gtk.AccessibleRole.TOOLBAR)
@@ -1084,11 +1075,8 @@ class ActionCenter(Gtk.Box):
         root.add_controller(press)
         root.add_controller(keys)
         self._dismiss = (root, press, keys)
-        if self._host is not None:
-            self._tv.start()
 
     def do_unroot(self) -> None:
-        self._tv.stop()
         if self._dismiss is not None:
             root, press, keys = self._dismiss
             root.remove_controller(press)
@@ -1117,8 +1105,8 @@ class ActionCenter(Gtk.Box):
         self._light_dismiss()
 
     def _outside_key(self, _controller, keyval: int, _code: int, _state) -> bool:
-        if keyval != Gdk.KEY_Escape or not self._is_open() or not self.get_mapped() or self._tv.demand:
-            return False  # (on a TV the remote's Back is the bar on demand's own)
+        if keyval != Gdk.KEY_Escape or not self._is_open() or not self.get_mapped():
+            return False
         focus = self.get_root().get_focus()
         if focus is not None and not focus.is_ancestor(self) and not self._outside(focus):
             return False  # Esc belongs to the layer that has focus
@@ -1182,8 +1170,6 @@ class ActionCenter(Gtk.Box):
         self._host = host
         if hasattr(host, "track_bar"):
             host.track_bar(self)
-        if self.get_root() is not None:
-            self._tv.start()
         # v71: on a phone every scroller behind the bar ends 20 above it (`attach_scroller` names more).
         self._safe_auto = safe_area
         lumaui.install(host.get_display())
@@ -1307,7 +1293,6 @@ class ActionCenter(Gtk.Box):
         self._sync_tabs()
         self._refit()
         self._morph(self.bar)
-        self._tv.dress()
 
     def show_split(self, first: Sequence[object], second: Sequence[object]) -> None:
         """Two bars side by side: what is selected, and what to do with it."""
@@ -1664,43 +1649,10 @@ class ActionCenter(Gtk.Box):
         self._apply_width()
         if item.on_close is not None:
             item.on_close()
-        self._tv.search_closed()
 
     @property
     def searching(self) -> bool:
         return self._search is not None
-
-    # ── TV: the bar on demand (action_center_tv; C: luma_action_center_tv_*) ──
-
-    def _tv_visibility(self) -> None:
-        self.set_visible(self._state != "hidden" and self._tv.shown())
-
-    @property
-    def tv_opened(self) -> bool:
-        """On a TV: whether the bar is up and holds the remote."""
-        return self._tv.opened
-
-    def tv_open(self, from_widget: Gtk.Widget | None = None, *, focus: Gtk.Widget | None = None) -> None:
-        """On a TV: bring the bar up with the remote on `focus` (or its first item that can act).
-
-        `from_widget` is where the remote returns when the bar goes away."""
-        self._tv.open(from_widget, focus=focus)
-
-    def tv_close(self) -> None:
-        """On a TV: put the bar away; the remote returns where it came from."""
-        self._tv.close()
-
-    def tv_peek(self, ms: int = 3000) -> None:
-        """On a TV: show the bar for `ms` without taking the remote (a page finished opening)."""
-        self._tv.peek(ms)
-
-    def tv_refresh(self) -> None:
-        """On a TV: draw items an app added to the row itself (a field's own keys) as the TV draws them."""
-        self._tv.dress()
-
-    def tv_covered(self) -> int:
-        """On a TV: the height, in px from the window's bottom, the bar (and keyboard) covers now; 0 away."""
-        return self._tv.covered()
 
     def sheet(self, widget: Gtk.Widget, title: str | None = None, *,
               on_cancel: Callable[[], None] | None = None):
@@ -1777,13 +1729,6 @@ class ActionCenter(Gtk.Box):
         self._lift_toast()
         self.emit("panel-changed", key)
         target = entry if entry is not None else _first_focusable(content)
-        if self._tv.demand:
-            self._tv.dress()
-            # On a TV a grown row takes the remote (the app growing its bar brings the bar up).
-            if not self._tv.opened:
-                root = self.get_root()
-                self._tv.open(root.get_focus() if root is not None else None, focus=target)
-                return
         if target is not None:
             GLib.idle_add(lambda: (target.grab_focus(), False)[1])
 
@@ -1842,7 +1787,6 @@ class ActionCenter(Gtk.Box):
             self._replaced = self.foot_row if self.foot_row.get_visible() else self.bar_row
             self._replaced.set_visible(False)
         self.entry_row.set_visible(True)
-        self._tv.dress()
 
     def _hide_entry_row(self) -> None:
         _clear(self.entry_row)
@@ -2190,7 +2134,7 @@ class ActionCenter(Gtk.Box):
         if state not in AC_STATES:
             raise ValueError(state)
         self._state = state
-        self.set_visible(state != "hidden" and self._tv.shown())
+        self.set_visible(state != "hidden")
         self.bar.set_visible(state in ("bar", "double"))
         self.card.set_visible(state == "editor")
         self.split.set_visible(state == "split")
@@ -2220,9 +2164,6 @@ class ActionCenter(Gtk.Box):
         """
         metrics = tokens.ACTION_CENTER
         width = self._host_size()[0] if host_width is None else host_width
-        if self._tv.demand:
-            # On a TV: as wide as its row, centred on the bottom safe line (or riding the keyboard).
-            return False, -1, 0, int(round(self._tv.bottom()))
         phone = 0 < width <= tokens.PHONE_MAX_WIDTH
         state, side = self._state, getattr(self, "_side", None) or metrics["side_margin"]
         top, bottom = metrics["editor_top"], metrics["bar_bottom_edge" if getattr(self, "_edge", False) else "bar_bottom"]
@@ -2321,13 +2262,11 @@ class ActionCenter(Gtk.Box):
         if wanted < 0:
             natural = self.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
             inset = tokens.ACTION_CENTER["bar_phone_inset" if phone else "bar_inset"]
-            if self._tv.demand:
-                inset = int(round(2 * self._tv.side()))  # the screen less its 96 safe margins
             wanted = min(natural, max(0, host_w - inset))  # v70 .fbar max-width: 100% - 24 (a phone too; Notes' scrolling bar is its own case)
         minimum_w = self.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
         width = max(minimum_w, wanted)
         from .compact_layout import compact_bar
-        dock = compact_bar(self) and self._state in ("bar", "double", "split") and not self._tv.demand
+        dock = compact_bar(self) and self._state in ("bar", "double", "split")
         if dock != self.has_css_class("pocket"):
             GLib.idle_add(self._set_compact_bar, dock)
         if dock:
@@ -2337,8 +2276,6 @@ class ActionCenter(Gtk.Box):
         allocation.x = int((host_w - width) / 2)
         allocation.y = int(host_h - bottom - height)
         allocation.width, allocation.height = int(width), int(height)
-        if self._tv.demand:
-            self._tv.placed(host_h, allocation.y)
         return True
 
     def _cap_text(self) -> None:

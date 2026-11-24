@@ -98,7 +98,7 @@ button.lumaui-bar-send.go {
   box-shadow: inset 0 1px 0 @luma_key_highlight, 0 0 0 1px @luma_key_ring, 0 1px 3px @luma_key_shadow;
 }
 button.lumaui-bar-send.go:hover { filter: brightness(1.08); }
-button.lumaui-bar-send:disabled { opacity: 0.35; filter: none; }
+button.lumaui-bar-send:disabled { opacity: 0.35; }
 button.lumaui-bar-send:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: 1px; }
 
 
@@ -319,7 +319,7 @@ button.lumaui-bar-pager-key, button.lumaui-bar-zoom-key {
 button.lumaui-bar-pager-key image { -gtk-icon-size: var(--lumaui-bar-readout-pager-icon); }
 button.lumaui-bar-zoom-key image { -gtk-icon-size: var(--lumaui-bar-zoom-key-icon); }
 button.lumaui-bar-pager-key:hover, button.lumaui-bar-zoom-key:hover { background: @luma_hover; color: @luma_ink; }
-button.lumaui-bar-pager-key:disabled, button.lumaui-bar-zoom-key:disabled { opacity: 0.35; filter: none; }
+button.lumaui-bar-pager-key:disabled, button.lumaui-bar-zoom-key:disabled { opacity: 0.35; }
 button.lumaui-bar-pager-key:focus-visible, button.lumaui-bar-zoom-key:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
 
 /* LumaUI: Split action and bar menu */
@@ -561,7 +561,7 @@ button.lumaui-panel-row image.lumaui-app-icon { -gtk-icon-size: 24px; }
 button.lumaui-panel-row:hover, button.lumaui-panel-row:active { background: @luma_hover; }
 button.lumaui-panel-row.on { background: @luma_control_fill; }
 button.lumaui-panel-row.danger, button.lumaui-panel-row.danger image { color: @luma_bar_panel_danger; }
-button.lumaui-panel-row:disabled { opacity: 0.4; filter: none; }
+button.lumaui-panel-row:disabled { opacity: 0.4; }
 button.lumaui-panel-row:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
 label.lumaui-panel-row-note { font-size: 12px; color: @luma_bar_muted; }
 box.lumaui-panel-rule { min-height: 1px; margin: 4px 10px; background: @luma_line; }
@@ -816,7 +816,7 @@ box.lumaui-ac-editor-content.edit button.lumaui-ac-mode.static.chip {
   box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow;
 }
 box.lumaui-ac-editor-content.edit box.lumaui-ac-footer button.lumaui-text-button.lumaui-ac-cancel { padding: 0 16px; }
-box.lumaui-ac-editor-content.edit box.lumaui-ac-footer button:disabled { opacity: 0.45; filter: none; }
+box.lumaui-ac-editor-content.edit box.lumaui-ac-footer button:disabled { opacity: 0.45; }
 /* On a phone (.phed): Cancel · Edit · Done over a hairline; the body; the modes, Auto and Revert as tiles. */
 box.lumaui-ac-editor-content.edit.phone { padding: 6px; }
 centerbox.lumaui-ac-edit-top { padding-bottom: 6px; border-bottom: 1px solid @luma_line; }
@@ -841,7 +841,7 @@ button.lumaui-ac-edit-tab.on {
   background: @luma_chip; color: @luma_ink;
   box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow;
 }
-button.lumaui-ac-edit-tab:disabled { opacity: 0.35; filter: none; }
+button.lumaui-ac-edit-tab:disabled { opacity: 0.35; }
 box.lumaui-ac-edit-sep { min-width: 1px; margin: 10px 2px; background: @luma_line; }
 /* A bar that is only a place switch is the app's tab bar on a phone (v71 .fbar.phtabs): 12 a side, 4 round the tabs. */
 .lumaui-action-center.phone box.lumaui-ac-bar.tabs { padding: 4px; }
