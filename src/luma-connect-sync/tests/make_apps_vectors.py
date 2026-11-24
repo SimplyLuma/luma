@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
 
 import apps_testkit as kit  # noqa: E402
+from luma_connect_sync.apps_api.registry import ACCOUNT_CAPS as REG_CAPS  # noqa: E402
 from luma_connect_sync.apps_api import tokens as tk  # noqa: E402
 
 ISSUED = 1795000000000
@@ -30,6 +31,10 @@ DAY = 86_400_000
 REMOTE_A = "https://publisher-a.example.invalid/repo/"
 REMOTE_B = "https://publisher-b.example.invalid/repo"
 REMOTE_C = "https://publisher-c.example.invalid/flatpak"
+
+
+def reg_caps() -> dict:
+    return dict(REG_CAPS)
 
 
 def write(path: Path, data: bytes | str | dict | list) -> None:
@@ -40,10 +45,22 @@ def write(path: Path, data: bytes | str | dict | list) -> None:
 
 
 def main(out: Path) -> None:
-    gpg = kit.Gpg()
-    a = gpg.new_key("Publisher A", subkey=True)          # primary certifies, a subkey signs
-    b = gpg.new_key("Publisher B", subkey=False)         # the primary signs
-    c = gpg.new_key("Publisher C", subkey=True)
+    old = out / "apps-registry/expected.json"
+    if old.is_file():
+        # Keep the keys the Hub's tests already use: only what is derived from them is made again.
+        expected = json.loads(old.read_text())
+        entries = {e["app"]: e for e in json.loads((out / "apps-registry/registry.json").read_text())["apps"]}
+
+        def again(app: str) -> dict:
+            fprs = expected["fingerprints"][app]
+            return {"primary": fprs["primary"], "subkeys": fprs["subkeys"],
+                    "key": base64.urlsafe_b64decode(entries[app]["keys"][0] + "==")}
+        a, b, c = again("org.example.Game"), again("org.example.Notes"), again("org.example.Recipes")
+    else:
+        gpg = kit.Gpg()
+        a = gpg.new_key("Publisher A", subkey=True)          # primary certifies, a subkey signs
+        b = gpg.new_key("Publisher B", subkey=False)         # the primary signs
+        c = gpg.new_key("Publisher C", subkey=True)
 
     # ------------------------------------------------------------ owners
     owners = {"a": kit.owner(REMOTE_A, [a["primary"]]), "b": kit.owner(REMOTE_B, [b["primary"]]),
@@ -64,20 +81,24 @@ def main(out: Path) -> None:
                                      "cases": cases})
 
     # ------------------------------------------------------------ token key and the registry
-    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = out / "privacy-pass/TEST-ONLY-token-key.pem"
+    private = serialization.load_pem_private_key(pem.read_bytes(), None) if pem.is_file() else \
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
     numbers = private.public_key().public_numbers()
     spki = tk.spki_pss(numbers.n, numbers.e)
     kid = tk.key_id(spki)
     token_key = {"id": kid.hex(), "spki": kit.b64url(spki), "not_before": ISSUED - 30 * DAY, "not_after": ISSUED + 60 * DAY}
     limits = {"record_bytes": 100000000, "asset_bytes": 1000000000, "zones": 16, "records": 100000,
-              "transit_bytes": 2000000000, "relay_bytes_month": 10000000000}
+              "transit_bytes": 2000000000, "relay_bytes_month": 10000000000, "writes_per_hour": 120,
+              "upload_bytes_per_hour": 20000000}
     apps = [
         {"owner": owners["a"], "app": "org.example.Game", "keys": [kit.b64url(a["key"])], "state": "approved", "purge": False,
          "labels": ["library", "saves"], "limits": limits, "changed_at": ISSUED - DAY},
         {"owner": owners["b"], "app": "org.example.Notes", "keys": [kit.b64url(b["key"])], "state": "revoked", "purge": True,
          "labels": ["notes"], "limits": limits, "changed_at": ISSUED - 2 * DAY},
         {"owner": owners["c"], "app": "org.example.Recipes", "keys": [kit.b64url(c["key"])], "state": "suspended", "purge": False,
-         "labels": ["recipes"], "limits": {**limits, "record_bytes": 20000000}, "changed_at": ISSUED - 3 * DAY},
+         "labels": ["recipes"], "limits": {**limits, "record_bytes": 20000000, "writes_per_hour": 30, "upload_bytes_per_hour": 5000000},
+         "changed_at": ISSUED - 3 * DAY},
     ]
     reg = out / "apps-registry"
     write(reg / "registry.pub", kit.minisign_public())
@@ -100,6 +121,26 @@ def main(out: Path) -> None:
     write(bad / "wrong-key/registry.json.minisig", kit.minisign_sign(body, "registry:412", seed=other_seed))
     write(bad / "comment-mismatch/registry.json", body)
     write(bad / "comment-mismatch/registry.json.minisig", kit.minisign_sign(body, "registry:999"))
+    write(reg / "limits.json", {
+        "rule": "limits a reviewer sets; the Hub refuses to publish a value above its cap, a device clamps anything above "
+                "the cap to the cap and fills a missing field with the default",
+        "defaults": {k: v for k, v in limits.items()},
+        "caps": {**{k: v for k, v in reg_caps().items()}},
+        "cases": [
+            {"why": "lowered rate limits apply", "limits": {"writes_per_hour": 30, "upload_bytes_per_hour": 5000000},
+             "hub": "publish", "device": {**limits, "writes_per_hour": 30, "upload_bytes_per_hour": 5000000}},
+            {"why": "rate limits can't be raised", "limits": {"writes_per_hour": 121}, "hub": "refuse",
+             "device": dict(limits)},
+            {"why": "upload rate can't be raised", "limits": {"upload_bytes_per_hour": 20000001}, "hub": "refuse",
+             "device": dict(limits)},
+            {"why": "zero stops sending without stopping the app", "limits": {"writes_per_hour": 0}, "hub": "publish",
+             "device": {**limits, "writes_per_hour": 0}},
+            {"why": "storage may be raised up to the account-wide cap", "limits": {"record_bytes": 5000000000}, "hub": "publish",
+             "device": {**limits, "record_bytes": 5000000000}},
+            {"why": "storage above the account-wide cap", "limits": {"record_bytes": 5000000001}, "hub": "refuse",
+             "device": {**limits, "record_bytes": 5000000000}},
+            {"why": "negative", "limits": {"zones": -1}, "hub": "refuse", "device": dict(limits)},
+        ]})
     write(reg / "expected.json", {
         "version": 412, "now_for_checks": ISSUED + DAY,
         "fingerprints": {"org.example.Game": {"primary": a["primary"], "subkeys": a["subkeys"]},

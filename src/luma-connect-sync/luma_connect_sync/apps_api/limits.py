@@ -28,7 +28,9 @@ VERSION_ID = re.compile(r"[0-9a-f]{32}")
 
 # Per app per account (§5.1); the registry may lower them, or raise them up to the account-wide caps.
 DEFAULT_LIMITS = {"record_bytes": 100 * 1000 ** 2, "asset_bytes": 1000 ** 3, "zones": 16, "records": 100_000,
-                  "transit_bytes": 2 * 1000 ** 3, "relay_bytes_month": 10 * 1000 ** 3}
+                  "transit_bytes": 2 * 1000 ** 3, "relay_bytes_month": 10 * 1000 ** 3,
+                  "writes_per_hour": 120, "upload_bytes_per_hour": 20 * 1000 ** 2}
+RATE_LIMITS = ("writes_per_hour", "upload_bytes_per_hour")     # per app per device; a reviewer may only lower them
 APPS_TOTAL_BYTES = 5 * 1000 ** 3        # all apps together: half of the account's 10 GB
 
 # Rate limits (§5.2): (per hour, burst).
@@ -175,14 +177,24 @@ class SendBudget:
             key: (Bucket.restore(*APP_WRITES, value[0]), Bucket.restore(*APP_BYTES, value[1]))
             for key, value in (saved.get("apps") or {}).items()}
 
-    def _app(self, key: str) -> tuple[Bucket, Bucket]:
+    def _app(self, key: str, limits: dict | None = None) -> tuple[Bucket, Bucket]:
+        """The app's buckets, at the rates its registry entry allows (never above §5.2's): a lowered limit applies at once."""
         if key not in self.apps:
             self.apps[key] = (Bucket(*APP_WRITES), Bucket(*APP_BYTES))
+        if limits:
+            writes, size = self.apps[key]
+            w_rate = min(APP_WRITES[0], max(0, int(limits.get("writes_per_hour", APP_WRITES[0]))))
+            b_rate = min(APP_BYTES[0], max(0, int(limits.get("upload_bytes_per_hour", APP_BYTES[0]))))
+            for bucket, rate, (default_rate, default_burst) in ((writes, w_rate, APP_WRITES), (size, b_rate, APP_BYTES)):
+                bucket.available()
+                bucket.rate = rate
+                bucket.burst = default_burst * rate / default_rate
+                bucket.level = min(bucket.level, bucket.burst)
         return self.apps[key]
 
-    def share(self, key: str, busy: int) -> tuple[float, float]:
+    def share(self, key: str, busy: int, limits: dict | None = None) -> tuple[float, float]:
         """(writes, bytes) this app may send now, given ``busy`` apps with work."""
-        writes, size = self._app(key)
+        writes, size = self._app(key, limits)
         busy = max(1, busy)
         return (min(writes.available(), self.all_writes.available() / busy),
                 min(size.available(), self.all_bytes.available() / busy))

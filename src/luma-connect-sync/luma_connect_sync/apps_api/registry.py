@@ -37,7 +37,9 @@ OWNER = re.compile(r"flatpak:[0-9a-f]{32}")
 STATES = ("approved", "suspended", "revoked")
 LIMIT_FIELDS = tuple(DEFAULT_LIMITS)
 ACCOUNT_CAPS = {"record_bytes": 5 * 1000 ** 3, "asset_bytes": 5 * 1000 ** 3, "zones": 256, "records": 10_000_000,
-                "transit_bytes": 10 * 1000 ** 3, "relay_bytes_month": 50 * 1000 ** 3}
+                "transit_bytes": 10 * 1000 ** 3, "relay_bytes_month": 50 * 1000 ** 3,
+                # rate limits may only be lowered from §5.2's defaults
+                "writes_per_hour": DEFAULT_LIMITS["writes_per_hour"], "upload_bytes_per_hour": DEFAULT_LIMITS["upload_bytes_per_hour"]}
 
 
 class RegistryError(ValueError):

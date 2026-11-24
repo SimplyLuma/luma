@@ -94,7 +94,8 @@ proof of anything. They are user-writable text.
       "purge": false,
       "labels": ["saves", "library"],
       "limits": {"record_bytes": 100000000, "asset_bytes": 1000000000, "zones": 16, "records": 100000,
-                 "transit_bytes": 2000000000, "relay_bytes_month": 10000000000},
+                 "transit_bytes": 2000000000, "relay_bytes_month": 10000000000,
+                 "writes_per_hour": 120, "upload_bytes_per_hour": 20000000},
       "changed_at": 1794990000000
     }
   ],
@@ -115,7 +116,16 @@ proof of anything. They are user-writable text.
 - `keys` carry the full public key material of each approved primary key
   with its subkeys, so devices verify commits without any keyserver.
 - `limits` are the reviewed per-app limits (ADR-057 §5 defaults unless the
-  reviewer changed them; never above the account-wide caps).
+  reviewer changed them). Storage and transfer limits may be raised up to
+  the account-wide caps (`record_bytes` and `asset_bytes` 5 GB, `zones` 256,
+  `records` 10,000,000, `transit_bytes` 10 GB, `relay_bytes_month` 50 GB).
+  `writes_per_hour` (default 120) and `upload_bytes_per_hour` (default
+  20,000,000) are per app per device (ADR-057 §5.2) and may only be lowered;
+  the per-app bursts scale with them (600 writes and 256 MB at the
+  defaults). The Hub refuses to publish a value above its cap or below 0; a
+  device clamps anything above a cap to the cap and fills a missing field
+  with the default (`tests/vectors/apps-registry/limits.json`). A lowered
+  limit applies on a device at its next registry refresh.
 - At most one entry per (`owner`, `app`). An `app` may appear under several
   owners (only the approved one syncs).
 

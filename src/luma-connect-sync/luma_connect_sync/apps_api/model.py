@@ -178,12 +178,16 @@ def drain_put(hub: list[dict], new: dict) -> Decision:
     return Decision(outcome, after, new)
 
 
-def drain_delete(hub: list[dict], base: str) -> Decision:
-    """A queued delete leaving: dropped unless its base is still current."""
+def drain_delete(hub: list[dict], base: str, supersedes=()) -> Decision:
+    """A queued delete leaving: dropped unless what it deleted is still current on the Hub.
+
+    ``supersedes`` are the Hub versions this device's unsent writes had replaced before the delete, so a delete
+    of a version that never left still applies to the Hub version beneath it.
+    """
     top = current(hub)
     if top is None:
         return Decision("saved", [])
-    if top["i"] != base:
+    if top["i"] != base and top["i"] not in set(supersedes):
         return Decision("conflict", hub)
     return Decision("saved", [])
 

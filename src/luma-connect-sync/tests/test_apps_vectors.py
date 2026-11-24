@@ -65,6 +65,14 @@ class Registry(unittest.TestCase):
                 self.accept(V / "apps-registry/invalid" / name)
             self.assertEqual(self.registry.version, self.expected["version"])
 
+    def test_limit_cases(self):
+        cases = json.loads((V / "apps-registry/limits.json").read_text())
+        for case in cases["cases"]:
+            body = json.loads((V / "apps-registry/registry.json").read_text())
+            body["apps"][0]["limits"] = case["limits"]
+            with self.subTest(case["why"]):
+                self.assertEqual(reg.parse(json.dumps(body).encode()).apps[0]["limits"], case["device"])
+
     def test_expired_registry_is_not_current(self):
         snap = self.accept(V / "apps-registry")
         self.assertIsNone(self.registry.current(snap.expires_at + 1))
