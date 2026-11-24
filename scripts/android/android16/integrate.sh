@@ -8,7 +8,8 @@ cd /src
 # `apply-waydroid-patches` does: bionic, build/soong (Android.mk denylist, VNDK ABI), libhardware,
 # linkerconfig and others. The applier skips patches that are already in a project's history.
 TERM=${TERM:-dumb} bash vendor/extra/waydroid-patches/apply-patches.sh 2>&1 | grep -E "Applying|Already applied|Conflicts|ALERT|INFO" || true
-grep -q '"external/ffmpeg/"' build/soong/ui/build/androidmk_denylist.go 2>/dev/null && { echo "waydroid patches not applied"; exit 1; } || true
+# base-patches-36/build/soong/0002 drops "external/" from the Android.mk denylist (ffmpeg and friends).
+if grep -qx '	"external/",' build/soong/ui/build/androidmk_denylist.go; then echo "waydroid patches not applied"; exit 1; fi
 # Hardware KeyMint through luma-keymint-broker in place of software KeyMint.
 rm -rf vendor/luma/keymint && mkdir -p vendor/luma
 cp -a /luma/src/luma-android-keymint-hal vendor/luma/keymint
