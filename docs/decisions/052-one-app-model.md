@@ -440,11 +440,8 @@ Corpus:
 
 - The default release for a bare `apt install` is the newest Ubuntu LTS, taken only after its first point release. An existing apt workspace is never moved; it is upgraded in place on the person's word. Snap-transitional names follow the hard-case rule. Package files still choose their userland from their dependencies.
 - Luma's `os-release` is not changed for apt.
-
-**Open decisions for the owner**
-
-1. **Kernel modules beyond the image at launch.** Recommendation: NVIDIA (open, and proprietary as the second variant) and VirtualBox; others by request.
-2. **System modules Luma has not built** (a vendor's root service not on the signed list): a device-local verity key in root-owned state, or the layering fallback and refusal only. Recommendation: fallback and refusal only, because a device-local key protects nothing against root.
-3. **Store location.** Recommendation: per person for applications and workspaces, as shipped; system-wide for system modules. Revisit with a second person per device or with unprivileged verity mounts (`systemd-mountfsd`/`nsresourced`).
-4. **Scope of host-exec from workspaces.** Recommendation: every host command, matching the full-trust model. An allowlist would add no protection the workspace does not already lack.
-5. **Library callers** (PackageKit, `dnf5daemon`, Ansible). Recommendation: keep today's behaviour through step 5; the dispatcher's varlink API comes after.
+- Kernel modules beyond the image at launch: NVIDIA (open, and proprietary as the second variant) and VirtualBox; others by request.
+- A vendor's root service Luma has not built goes to the labelled layering fallback when interactive, or is refused; no device-local signing key, since it protects nothing against root.
+- The store stays per person for applications and workspaces and is system-wide for system modules. Revisit with a second person per device or with unprivileged verity mounts (`systemd-mountfsd`/`nsresourced`).
+- Host-exec from a workspace reaches every host command; an allowlist adds no protection under full trust.
+- Library callers (PackageKit, `dnf5daemon`, Ansible) keep today's behaviour through step 5; the dispatcher's varlink API comes after.
