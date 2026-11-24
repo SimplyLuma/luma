@@ -124,6 +124,9 @@ class Sync:
         started = time.time()
         if only_app is None and self.idle(remote_seq):
             return self.last
+        if not self.account.activated():
+            # Off until the person turns it on here: no Hub request, no network at all.
+            return self._record("new", "Sync is off on this device.")
         with self.exclusive():
             try:
                 standing = self.account.refresh()
@@ -288,7 +291,8 @@ class Sync:
         last = dict(self.local.get("last", {}))
         settings = self.settings()
         try:
-            hub = self.account.state(fresh=False) if self.account._state else self.account.state()
+            hub = {} if not self.account.activated() else \
+                self.account.state(fresh=False) if self.account._state else self.account.state()
         except (Offline, HubError):
             hub = {}
         usage = hub.get("usage") or {}
@@ -321,6 +325,8 @@ class Sync:
                 "join_requests_held": self.local.get("join_requests_held", 0)}
 
     def devices(self) -> list[dict]:
+        if not self.account.activated():
+            return []
         hub = self.account.state()
         return [{"device": d["device"], "name": d["name"], "class": d.get("class", "computer"), "state": d["state"],
                  "this_device": d["device"] == self.hub.device, "last_sync": (d.get("last_seen_at") or 0) // 1000 or None}
