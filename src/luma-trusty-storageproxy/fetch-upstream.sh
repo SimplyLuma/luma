@@ -4,7 +4,7 @@
 # sources (Apache-2.0) into ./upstream. Nothing here is copied into the tree.
 set -eu
 out=${1:-upstream}
-core=a3b721a32242006b59cb12bd62c9133632af3a2d   # platform/system/core
+core=e9d1fa3705d7fbd0ac1c942bc4c276161bfbfed1   # platform/system/core android16-qpr2-release
 tlib=f592a4e96a85b1912537df3674524a897bd29a64   # trusty/lib
 mkdir -p "$out/include/trusty" "$out/include/interface/storage"
 get() { curl -sfL "https://android.googlesource.com/$1/+/$2/$3?format=TEXT" | base64 -d > "$4"; }
