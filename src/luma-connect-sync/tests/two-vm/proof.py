@@ -207,9 +207,16 @@ class Proof:
     def s_keyrings(self) -> None:
         """After a reboot: the disposable login keyring again (the session's apps need it unlocked)."""
         for name in [n for n in ("a", "b", "c") if (self.work / f"{n}.port").exists()]:
-            if self.vm("ssh", name, "true", check=False, timeout=30).returncode == 0:
-                self.keyring(name)
-                self.user(name, "systemctl --user restart luma-connect-syncd", check=False, timeout=180)
+            # A loaded host can keep SSH slow for minutes: ask again rather than skip the VM without a word.
+            ok, _ = self.wait("ssh", lambda: self.vm("ssh", name, "true", check=False, timeout=60).returncode == 0, 600, 20)
+            if not ok:
+                if name != "c":
+                    self.emit(f"{name}: answers SSH for the keyring and the service", False, "no answer in 600 s")
+                continue
+            self.keyring(name)
+            self.user(name, "systemctl --user restart luma-connect-syncd", check=False, timeout=180)
+            active = self.user(name, "systemctl --user is-active luma-connect-syncd", check=False).strip()
+            self.emit(f"{name}: luma-connect-syncd running", active == "active", active)
 
     def enrol(self, name: str, device_id: str | None = None) -> None:
         self.keyring(name)
