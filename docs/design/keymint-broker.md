@@ -75,9 +75,9 @@ one Android instance use that TEE without letting it change what the TEE reports
 2. Trusty secure storage is served. Stock runs
    `storageproxyd -d /dev/trusty-ipc-dev0 -r /dev/sg1 -p /data/vendor/ss -t ufs
    -f 0:<trusty_userdata> -f persist/0:<trusty_persist> -m <trusty_userdata>`.
-   The KeyMint TA keeps its state in that storage. The host needs AOSP's `storageproxyd`
-   (`system/core/trusty/storage/proxy`) built for Linux, and the UFS RPMB well-known LUN
-   exposed as an SG device.
+   The KeyMint TA keeps its state in that storage. The host runs AOSP's `storageproxyd`, built for Linux as
+   `src/luma-trusty-storageproxy`, and needs the UFS RPMB well-known LUN exposed as an
+   SG device.
    **Before the first run, take a read-only backup of `trusty_persist` and
    `trusty_userdata`.** Use the same partitions as stock and never point them at fresh
    files, or the storage service can treat the mismatch as tampering.
