@@ -1,26 +1,24 @@
 Labelled set: 953 requests (fedora 308, ubuntu 645); 10 names missing from the release; 0 unlabelled.
-Agreement: 935/953 = 98.11% (fedora 299/308, ubuntu 636/645). Gate: >= 98 %.
+Agreement: 940/953 = 98.64% (fedora 303/308, ubuntu 637/645). Gate: >= 98 %.
 Applications classified as system modules or system tools: 0 (gate: 0).
-Choices (the person picks): 4; agreeing (label among the candidates): 3.
-Agreement with ADR-052's literal rules (the ADR column where a label disputes them): 923/953 = 96.85%.
-Rows where the label differs from ADR-052's literal rules: 34; the classifier follows the label in 23.
+Non-system packages silently classified as system modules or system tools: 0 (gate: 0).
+Choices (the person picks): 108; agreeing (label among the candidates): 104.
+Agreement with ADR-052's literal rules (the ADR column where a label disputes them): 926/953 = 97.17%.
+Rows where the label differs from ADR-052's literal rules: 34; the classifier follows the label in 14.
 
-Label distribution: workspace 618, system-module 141, application 128, device-add-on 48, system-tool 12, source 3, device-request 3
-Disagreements by (label -> classifier): system-module->workspace 6, workspace->system-module 4, system-tool->application 2, device-add-on->workspace 2, system-tool->system-module 1, workspace->application 1, system-module->system-tool 1, workspace->choice 1
+Label distribution: workspace 599, system-module 142, application 128, device-add-on 53, system-tool 25, source 3, device-request 3
+Disagreements by (label -> classifier): system-module->workspace 3, system-tool->application 2, device-add-on->workspace 2, system-module->choice 2, workspace->device-add-on 1, system-tool->choice 1, workspace->application 1, workspace->choice 1
 
 Disagreements:
-  ubuntu:util-linux: label workspace, classifier system-module [ADR rules: system-module] [label note: fstrim.timer is incidental; image has it]
-      - maintenance or boot-image hook /usr/lib/systemd/system/fstrim.service stays inert (util-linux)
-      - PAM configuration: /etc/pam.d/runuser (util-linux)
-  ubuntu:procps: label workspace, classifier system-module [ADR rules: system-module] [label note: sysctl.d defaults are incidental]
-      - an init script: /etc/init.d/procps (procps)
-      - kernel settings: /etc/sysctl.d/10-bufferbloat.conf (procps)
   ubuntu:init: label system-module, classifier workspace [ADR rules: workspace] [label note: a meta for the host's init; its member is host-provided, so nothing of its own is judged]
       - transitional: no files of its own, brings systemd-sysv
       - a typed package command: the workspace
-  ubuntu:fuse3: label system-tool, classifier system-module
+  ubuntu:librsvg2-common: label workspace, classifier device-add-on
+      - loads native code into the session: device-wide only as an image-signed system module after a yes, otherwise refused (/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-svg.so)
+  ubuntu:fuse3: label system-tool, classifier choice (workspace|system-module)
       - maintenance or boot-image hook /usr/share/initramfs-tools/hooks/fuse stays inert (fuse3)
       - a mount helper: /sbin/mount.fuse (fuse3)
+      - system parts beside what a person uses directly: the person chooses
   ubuntu:rpi-imager: label system-tool, classifier application [ADR rules: application] [label note: ADR names rpi-imager a system tool, but it has no exec.path, setuid or pkexec launcher; it uses udisks2]
       - launcher org.raspberrypi.rpi-imager.desktop runs a program from the package (rpi-imager)
       - its commands (rpi-imager) start in its sandbox
@@ -33,34 +31,24 @@ Disagreements:
   ubuntu:imagemagick: label workspace, classifier application [ADR rules: application] [label note: mainly command-line; the display viewer's launcher makes it an application by rule 6]
       - transitional: no files of its own, brings imagemagick-6.q16
       - launcher display-im6.q16.desktop runs a program from the package (imagemagick-6.q16)
-  ubuntu:wireguard-tools: label system-module, classifier workspace
+  ubuntu:wireguard-tools: label system-module, classifier choice (workspace|system-tool)
       - optional service wg-quick@.service (wireguard-tools) stays inert in the workspace; to run it, install wireguard-tools as a system module
-      - a typed package command: the workspace
+      - administration commands (wg) beside no sbin location: the person chooses
   fedora:xdg-desktop-portal: label system-module, classifier workspace [ADR rules: workspace] [label note: the portal frontend: session infrastructure with user units only]
-      - a typed package command: the workspace
-  fedora:cifs-utils: label system-module, classifier workspace [ADR rules: workspace] [label note: mount.cifs is a root-only mount helper with no rule-1 or rule-2 marker]
-      - a typed package command: the workspace
+      - a desktop component (/usr/lib/systemd/user/xdg-desktop-portal-rewrite-launchers.service): it changes the desktop for everyone
+      - the image carries it; this copy serves the workspace
   fedora:fedora-release-workstation: label system-module, classifier workspace [ADR rules: workspace] [label note: an empty variant package; its content is in base packages]
       - transitional: no files of its own, brings fedora-release-common
       - a typed package command: the workspace
   fedora:mediawriter: label system-tool, classifier application [ADR rules: application] [label note: ADR names disk writers (rpi-imager, Etcher) as system tools; they use udisks2, which rule 2 does not detect]
       - launcher org.fedoraproject.MediaWriter.desktop runs a program from the package (mediawriter)
       - its commands (mediawriter) start in its sandbox
-  fedora:ntfs-3g: label system-module, classifier system-tool
-      - setuid/setgid on its main binary /usr/bin/ntfs-3g (ntfs-3g)
-  fedora:wine: label workspace, classifier choice (system-module|application) [label note: class moot: substituted by Luma's Windows runtime]
+  fedora:wine: label workspace, classifier choice (application|system-module) [label note: class moot: substituted by Luma's Windows runtime]
       - the distribution's wine becomes Luma's Windows runtime, announced
       - meta-package: no files of its own; members classified one by one (15)
       - optional service winbind.service (samba-winbind) stays inert in the workspace; to run it, install samba-winbind as a system module
-  fedora:wireguard-tools: label system-module, classifier workspace
+  fedora:wireguard-tools: label system-module, classifier choice (workspace|system-tool)
       - optional service wg-quick@.service (wireguard-tools) stays inert in the workspace; to run it, install wireguard-tools as a system module
-      - a typed package command: the workspace
-  fedora:clamav: label workspace, classifier system-module [ADR rules: system-module] [label note: the main package ships clamonacc.service (on-access scanning daemon)]
-      - optional service clamonacc.service (clamav) stays inert in the workspace; to run it, install clamav as a system module
-      - system service clamav-clamonacc.service (clamav)
-  fedora:qemu-system-x86: label workspace, classifier system-module [ADR rules: system-module] [label note: members ship qemu-pr-helper and qemu-vmsr-helper services and kvm modprobe options]
-      - meta-package: no files of its own; members classified one by one (44)
-      - optional service qemu-pr-helper.service (qemu-pr-helper) stays inert in the workspace; to run it, install qemu-pr-helper as a system module
-      - optional service qemu-vmsr-helper.service (qemu-system-x86-core) stays inert in the workspace; to run it, install qemu-system-x86-core as a system module
+      - administration commands (wg) beside no sbin location: the person chooses
 
 Missing from the release: ubuntu:qmk, ubuntu:dolphin-emu, ubuntu:telegram-desktop, fedora:akmod-nvidia, fedora:epel-release, fedora:iotop, fedora:thunar, fedora:hexchat, fedora:pandoc, fedora:java-21-openjdk
