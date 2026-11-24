@@ -640,12 +640,12 @@ def applier(model: "Permissions"):
         records = installed_records()
         record = records.get(app)
         if record is not None and record.get("format") == "flatpak" or (record is None and not app.startswith(app_identity.PREFIX)):
-            # The override is what the next start gets even without a view;
-            # a running start's view (flatpak_view) changes now.
+            # A running start's view (flatpak_view) changes first; the override
+            # is what the next start gets even without a view.
             try:
-                flatpak_permissions.apply(app, model.level(app), model.named_folders(app))
-            finally:
                 permission_views.apply_running(app, model.granted_folders(app))
+            finally:
+                flatpak_permissions.apply(app, model.level(app), model.named_folders(app))
             return
         from . import sandbox_permissions
         permission_views.apply_running(app, sandbox_permissions.effective_folders(model, app))
