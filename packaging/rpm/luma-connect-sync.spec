@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.3%{?dist}
+Release:        1.luma.4%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -73,6 +73,17 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.4
+- Every run of an app is seen, however short: Flatpak instances are tracked
+  by instance id and store apps by their runtime folder, with a file monitor
+  so the look happens at once. A change made in a short run used to wait for
+  the five-minute look.
+- The sign-in helper's own runs are known by the instance id Flatpak reports
+  (--instance-id-fd), not by a 10-second window that also hid the person
+  closing the app.
+- Newer state that waited on an open app is applied once the app is quiet,
+  whether or not its close was seen.
+
 * Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.3
 - Continue (ADR-055): this device's session snapshot is kept for the
   account's other computers and handhelds in the continue zone, sealed again
