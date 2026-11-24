@@ -1,8 +1,8 @@
 diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
-index 606ae43..7588d74 100644
+index 424cdf1..8930a7a 100644
 --- a/shell/cc-luma-view-sync.c
 +++ b/shell/cc-luma-view-sync.c
-@@ -2020,6 +2020,146 @@ app_data_row (View *v, GtkBox *card, JsonObject *sync, JsonObject *cats)
+@@ -2054,6 +2054,146 @@ app_data_row (View *v, GtkBox *card, JsonObject *sync, JsonObject *cats)
    cc_luma_view_bind_navigation (v, row, "sync-apps");
  }
  
@@ -149,7 +149,7 @@ index 606ae43..7588d74 100644
  /* Fixture capture of the hero states (LUMA_SETTINGS_SYNC_STATE=on|off|waiting|removed|newkey, LUMA_SETTINGS_SYNC_HELD=N):
   * the fixture's own CFSYNC, changed once. */
  static void
-@@ -2092,6 +2232,8 @@ cc_luma_view_sync_render (View *v)
+@@ -2126,6 +2266,8 @@ cc_luma_view_sync_render (View *v)
        if (g_str_equal (categories[i].key, "app_data")) app_data_row (v, card, sync, cats);
        else category_row (card, cats, i);
      }

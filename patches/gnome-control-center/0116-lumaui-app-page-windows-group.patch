@@ -164,10 +164,10 @@ index 0000000..0353ad1
 +  gtk_box_append (card, button);
 +}
 diff --git a/shell/cc-luma-view-private.h b/shell/cc-luma-view-private.h
-index fb76249..585eabb 100644
+index 4bf57dd..00bbaeb 100644
 --- a/shell/cc-luma-view-private.h
 +++ b/shell/cc-luma-view-private.h
-@@ -173,6 +173,7 @@ gboolean cc_luma_view_sync_row (View *v);
+@@ -178,6 +178,7 @@ gboolean cc_luma_view_sync_row (View *v);
   * format (FALSE: the service doesn't report the app; the older page is drawn),
   * Apps' row to the all-files list, and the list. */
  gboolean cc_luma_view_app_permissions_render (View *v, const char *app, gint64 app_megabytes);
@@ -176,7 +176,7 @@ index fb76249..585eabb 100644
  void cc_luma_view_all_files_render (View *v);
  void cc_luma_view_navigate (View *v, const char *target);
 diff --git a/shell/meson.build b/shell/meson.build
-index 43097f1..c9f8eb8 100644
+index fed1a51..9a0d66d 100644
 --- a/shell/meson.build
 +++ b/shell/meson.build
 @@ -118,6 +118,7 @@ common_sources = files(
@@ -187,12 +187,12 @@ index 43097f1..c9f8eb8 100644
    'cc-luma-rows.c',
    'cc-luma-view-hardware.c',
    'cc-luma-view-people.c',
-@@ -390,7 +391,7 @@ applications_test = executable('test-luma-applications',
+@@ -392,7 +393,7 @@ applications_test = executable('test-luma-applications',
    ['test-luma-applications.c', 'cc-luma-applications.c'], dependencies: [gio_dep])
  test('luma-settings-applications', applications_test, env: ['G_DEBUG=fatal-warnings'])
  
 -fixture_view_sources = ['cc-luma-view.c', 'cc-luma-rows.c', 'cc-luma-view-hardware.c', 'cc-luma-view-people.c', 'cc-luma-view-system.c', 'cc-luma-view-image.c', 'cc-luma-view-bluetooth.c', 'cc-luma-view-windows.c', 'cc-luma-view-shelf.c', 'cc-luma-view-tv.c', 'cc-luma-view-appearance.c', 'cc-luma-view-discovery.c', 'cc-luma-view-displays.c', 'cc-luma-view-sound.c', 'cc-luma-view-mixer.c', 'cc-luma-view-nightlight.c', 'cc-luma-view-devices.c', 'cc-luma-view-privacy.c', 'cc-luma-view-keyboard.c', 'cc-luma-view-application-options.c', 'cc-luma-view-app-permissions.c', 'cc-luma-app-permissions.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'cc-luma-desktop.c', 'cc-luma-discovery.c', 'cc-luma-displays.c', 'cc-luma-sound.c', 'cc-luma-device-options.c', 'cc-luma-privacy.c', 'cc-luma-keyboard.c', 'cc-luma-application-options.c', 'cc-luma-search-locations.c', 'cc-luma-backup.c']
 +fixture_view_sources = ['cc-luma-view.c', 'cc-luma-rows.c', 'cc-luma-view-hardware.c', 'cc-luma-view-people.c', 'cc-luma-view-system.c', 'cc-luma-view-image.c', 'cc-luma-view-bluetooth.c', 'cc-luma-view-windows.c', 'cc-luma-view-shelf.c', 'cc-luma-view-tv.c', 'cc-luma-view-appearance.c', 'cc-luma-view-discovery.c', 'cc-luma-view-displays.c', 'cc-luma-view-sound.c', 'cc-luma-view-mixer.c', 'cc-luma-view-nightlight.c', 'cc-luma-view-devices.c', 'cc-luma-view-privacy.c', 'cc-luma-view-keyboard.c', 'cc-luma-view-application-options.c', 'cc-luma-view-app-permissions.c', 'cc-luma-view-app-windows.c', 'cc-luma-app-permissions.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'cc-luma-desktop.c', 'cc-luma-discovery.c', 'cc-luma-displays.c', 'cc-luma-sound.c', 'cc-luma-device-options.c', 'cc-luma-privacy.c', 'cc-luma-keyboard.c', 'cc-luma-application-options.c', 'cc-luma-search-locations.c', 'cc-luma-backup.c']
+ fixture_view_sources += ['cc-luma-view-layer-shell.c', 'cc-luma-layer-shell.c']
  fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c']
  fixture_view_sources += ['cc-luma-view-live-permission.c', 'cc-luma-permissions.c', 'cc-luma-applications.c']
- fixture_view_sources += ['../panels/privacy/screen/cc-screen-page.c']
