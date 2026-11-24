@@ -114,6 +114,7 @@ const ATTEMPTS = parseInt(GLib.getenv('DEPOT_GATE_ATTEMPTS') ?? '4', 10);
 const SPACING = parseInt(GLib.getenv('DEPOT_GATE_SPACING') ?? '20', 10) * 1000;
 const PLAN = GLib.getenv('LUMA_FIRST_BOOT_APPS') ?? '';
 const WAIT = 20000;
+const REPAIR = 'Keep your application data';
 const results = [];
 
 const sleep = ms => new Promise(r => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { r(); return GLib.SOURCE_REMOVE; }));
@@ -159,8 +160,13 @@ async function launch(name, activate) {
         return app && app.get_windows().length > 0 ? app.get_windows() : null;
     }, WAIT);
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    check(name, !!windows,
-        windows
+    // The data-repair screen is a window too, but a person who opened Depot
+    // and got it did not get Depot.
+    const repair = windows?.find(window => window.get_title() === REPAIR);
+    check(name, !!windows && !repair,
+        repair
+            ? `"${REPAIR}" instead of Depot ${seconds}s after the launch`
+            : windows
             ? `window "${windows[0].get_title()}" on screen ${seconds}s after the launch`
             : `no window ${seconds}s after the launch`);
 }
@@ -243,6 +249,19 @@ since=$(date '+%Y-%m-%d %H:%M:%S')
 # lingering user manager starts, the way a person's session gets one.
 for _ in $(seq 30); do [ -S "/run/user/$uid/bus" ] && break; sleep 1; done
 [ -S "/run/user/$uid/bus" ] || { emit gate-user fail "no session bus for $user"; exit 1; }
+# The first time an account runs an app commit, Flatpak builds that account's
+# ld.so cache for it (flatpak-run.c, regenerate_ld_cache: ldconfig over the
+# whole runtime) before any of the app's code runs. On a cold disk right after
+# boot that alone took 76-113 s in a gate VM, against 0.4 s once built. Build it
+# here and report its time on its own, so the launches below time Depot.
+ld_started=$(date +%s%N)
+if runuser -u "$user" -- env -C "/home/$user" HOME="/home/$user" XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    timeout 300 flatpak run --command=true org.projectluma.Depot >/dev/null 2>&1; then
+  emit flatpak-ld-cache pass "Flatpak's first run of Depot for a new account (its ld.so cache) took $(( ($(date +%s%N) - ld_started) / 1000000 )) ms"
+else
+  emit flatpak-ld-cache fail "Flatpak could not run Depot for a new account within 300 s"
+fi
 # No Xwayland: Depot is a Wayland client, and on-demand Xwayland can deadlock
 # a headless Shell at startup (its main thread blocked connecting to :0 while
 # Xwayland waited for the Shell to accept its Wayland connection; 20260917.15

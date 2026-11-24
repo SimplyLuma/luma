@@ -65,6 +65,27 @@ def require_device_target(paths, configured: str, arch: str) -> None:
         raise ValueError("this device requires a hardware-targeted update stream")
 
 
+def device_targets(paths, configured: str = "") -> frozenset[str]:
+    """The hardware targets this device verifiably is, for graph device holds.
+
+    Read from the kernel's device tree, whatever stream the device follows: a
+    Fairphone 6 on the shared ARM stream is still held as a Fairphone 6. A
+    machine without a device tree (UEFI x86 or ARM) matches no target. The
+    caller has already run require_device_target, so an unreadable or malformed
+    tree never reaches here as an empty set.
+    """
+    try:
+        raw = paths.device_tree_compatible.read_bytes()[:65536]
+    except FileNotFoundError:
+        raw = b""
+    compatible = set(raw.decode("ascii", "replace").split("\0")) - {""}
+    found = {target for target, (boards, _arch, _slug, _exclusive) in DEVICES.items()
+             if set(boards) & compatible}
+    if configured:
+        found.add(configured)
+    return frozenset(found)
+
+
 def require_commit_target(metadata: dict, configured: str, arch: str) -> None:
     """A graph label cannot authorize a commit built for another target.
 
