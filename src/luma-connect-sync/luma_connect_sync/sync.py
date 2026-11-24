@@ -18,7 +18,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, appdata, portal_secrets
+from . import apps, appdata, portal_secrets, sessions
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -68,6 +68,7 @@ class Sync:
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
+        self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device, self.devices)
         self.watcher = None
         self.events: list[tuple[str, tuple]] = []
         self.last: dict[str, object] = self.local.get("last", {})
@@ -151,6 +152,8 @@ class Sync:
                     self.sync_apps()
                 if settings["categories"]["app_data"]:
                     self.sync_appdata(only_app)
+                if only_app is None:
+                    self.sessions.publish()
             except Offline as error:
                 return self._record("offline", str(error))
             except HubError as error:
