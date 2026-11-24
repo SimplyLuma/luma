@@ -123,7 +123,7 @@ class ResponsiveChrome:
 
     def allocated(self, *_):
         if self.finding():
-            self.host.find.fit()
+            self.host.find.view.fit()
         if self.host.mini:
             # Keep the same retained bar/editor. Optional navigation and
             # downloads remain in the browser menu when the popup is narrow.
@@ -156,13 +156,13 @@ class ResponsiveChrome:
             finding = self.finding()
             if finding:
                 # The row is rebuilt for the new layout; find stays open.
-                self.host.find.hold()
+                self.host.find.view.hold()
             self.center.close_search()
             self.center.fold()
             self.panel = None
             self.render(force=True)
             if finding:
-                self.host.find.rebuilt()
+                self.host.find.view.rebuilt()
             elif edit is not None:
                 self.restore_address_edit(edit)
             elif focused is not None and not focused.get_mapped():
@@ -324,7 +324,7 @@ class ResponsiveChrome:
             BarAction('ellipsis', tooltip='More', on_activate=self.show_more),
         ], fill=True)
         if self.finding():
-            self.host.find.rebuilt()
+            self.host.find.view.rebuilt()
 
     def render_desktop(self, state):
         actions = [
@@ -372,7 +372,7 @@ class ResponsiveChrome:
                 self.host.mini_presentation.expand = self.expand
         self.share_anchor.set_sensitive(state.get('activeUrl', '').startswith(('https://', 'http://')))
         if self.finding():
-            self.host.find.rebuilt()
+            self.host.find.view.rebuilt()
 
     def toggle_pin(self):
         state = self.host.state or {}

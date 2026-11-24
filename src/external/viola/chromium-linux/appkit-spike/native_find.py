@@ -1,23 +1,31 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Find in page in the page bar, over Chromium's own find (FindTabHelper).
+"""Find on page over Chromium's own find (FindTabHelper), shown in the page bar.
 
-Ctrl+F, or Find on page… in the browser menu, turns the bar's row into the
-find row (design: handoffs viola-find-20261124): the field with the match
-count at its end, Previous, Next and ✕. It is the action center's search row,
-so it stays open while the page is clicked or scrolled, and on a desktop the
-bar keeps its resting width. Typing searches live; Return and Shift+Return,
-F3 and Shift+F3, Ctrl+G and Shift+Ctrl+G, or Down and Up (a TV remote) step
-through matches. Esc or ✕ closes it, clears the highlights and gives focus
-back to the page. Switching tab, navigating or reloading closes it; the query
-is kept for the window's next find.
+Ctrl+F, or Find on page in the browser menu (the phone's ⋯ panel), turns the
+bar's row into the find row (design: handoffs viola-find-20261124): the field
+with the match count at its end, Previous, Next and ✕. Typing searches live;
+Return and Shift+Return, F3 and Shift+F3, Ctrl+G and Shift+Ctrl+G, or Down and
+Up (a TV remote, anywhere in the row) step through matches, wrapping. Esc or ✕
+closes it, clears the highlights and gives focus back to the page. Clicking
+into the page leaves it open. Switching tab, navigating or reloading closes
+it; the query is kept for the window's next find.
+
+Two parts. `NativeFind` is the find itself: the query, the engine's count,
+stepping and closing, with no widgets. A view renders it: `BarFindRow` puts it
+in the ActionCenter's entry row. Another presentation (a TV bar) implements
+the same few methods (`show`, `hide`, `render`, `refocus`, `diagnostics`) over
+the same model.
 
 The engine (patch 0001, HandleNativeFind) accepts `find:query` only from the
 window's own overlay surface, only for its active page's DevTools target, and
 reports `find:result` there; the services adapter forwards that result here.
+An engine whose bridge does not carry those channels (before patch 0010)
+leaves find unavailable: the row says so, and the browser carries on.
 """
 from urllib.parse import urlsplit
 
 from gi.repository import Gdk, GLib, Gtk
+from browser_services import HostChannelUnavailable
 from luma_appkit import BarAction, BarSearch
 from luma_appkit.action_center import make_control
 from luma_appkit import lumaui_tokens
@@ -27,11 +35,15 @@ QUERY_DELAY_MS = 120
 # HandleNativeFind rejects longer text.
 MAX_QUERY_BYTES = 4096
 
+_MODIFIERS = (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK |
+              Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.META_MASK)
+
 
 def count_text(active, matches):
     if not matches:
         return 'No matches'
-    return f'{active} of {matches}'
+    # While the engine is still scanning it reports matches before an active one.
+    return f'{max(0, active)} of {matches}'
 
 
 def page_identity(state):
@@ -48,8 +60,7 @@ def page_identity(state):
 def step_key(keyval, state):
     """+1 or -1 for a key that steps through matches anywhere in the window."""
     shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
-    meaningful = state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK |
-                          Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.META_MASK)
+    meaningful = state & _MODIFIERS
     if keyval == Gdk.KEY_F3 and not meaningful:
         return -1 if shift else 1
     if keyval in (Gdk.KEY_g, Gdk.KEY_G) and meaningful == Gdk.ModifierType.CONTROL_MASK:
@@ -57,14 +68,17 @@ def step_key(keyval, state):
     return None
 
 
-def field_key(keyval, state):
-    """What a key does inside the find field: 'close', +1, -1 or None."""
+def row_key(keyval, state, *, in_field):
+    """What a key does in the find row: 'close', +1, -1 or None.
+
+    Esc closes from anywhere in the row; Up and Down step from anywhere in it
+    (a TV remote). Return and Shift+Return step from the field; on a button
+    Return is the button's own."""
     shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
-    plain = not state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK |
-                         Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.META_MASK)
-    if keyval == Gdk.KEY_Escape:
+    plain = not state & _MODIFIERS
+    if keyval == Gdk.KEY_Escape and plain:
         return 'close'
-    if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter) and plain:
+    if in_field and keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter) and plain:
         return -1 if shift else 1
     if keyval == Gdk.KEY_Down and plain and not shift:
         return 1
@@ -74,70 +88,276 @@ def field_key(keyval, state):
 
 
 class NativeFind:
-    def __init__(self, host):
+    """The window's find: query, count, step and close. A view renders it."""
+
+    def __init__(self, host, view=None):
         self.host = host
         self.query = ''
         self.active = False
         self.result = None
-        self.item = None
-        self.count = None
-        self.keys = ()
-        self.field = None
         self.page = None
         self.loading = False
-        self.width = 0
         self.timer = None
-        self.composing = False
-        # Every request and result is checked against this page and query.
-        self.generation = 0
+        self.failed = False
+        self.view = view or BarFindRow(self, host)
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect('key-pressed', self.window_key)
         host.add_controller(keys)
         self.window_keys = keys
 
-    # ── the bar ────────────────────────────────────────────────────────────
+    # ── what a view shows ──────────────────────────────────────────────────
+
+    @property
+    def available(self):
+        """False when this engine's bridge does not carry find (or refused it)."""
+        return bool(getattr(self.host.services, 'find_available', False)) and not self.failed
+
+    def found(self):
+        """The engine's result for the current query, or None."""
+        result = self.result
+        if self.query and result and result.get('text') == self.query:
+            return result
+        return None
+
+    @property
+    def matches(self):
+        found = self.found()
+        return int(found.get('matches') or 0) if found else 0
+
+    @property
+    def count(self):
+        """'' (no query, or no answer yet), '2 of 4', 'No matches' or 'Unavailable'."""
+        if not self.available:
+            return 'Unavailable'
+        found = self.found()
+        if not found:
+            return ''
+        return count_text(int(found.get('active') or 0), self.matches)
+
+    @property
+    def no_matches(self):
+        """The count's stronger ink: nothing matches, or find is unavailable."""
+        return not self.available or (bool(self.found()) and not self.matches)
+
+    @property
+    def can_step(self):
+        return self.available and self.matches > 0
+
+    # ── actions ────────────────────────────────────────────────────────────
+
+    def open(self):
+        """Ctrl+F: show the row (or focus its field again) with the last query selected."""
+        if not self.host.services or not (self.host.state or {}).get('activeTabId'):
+            return
+        if self.active:
+            self.view.refocus()
+            return
+        self.page = page_identity(self.host.state)
+        self.loading = bool((self.host.state or {}).get('loading'))
+        self.active = True
+        self.result = None
+        self.view.show()
+        if self.query:
+            self.search(forward=True)
+
+    def set_query(self, text):
+        """The field changed: search live, once typing pauses."""
+        if text == self.query:
+            return
+        self.query = text
+        self._cancel_timer()
+
+        def run():
+            self.timer = None
+            if self.active:
+                self.search(forward=True)
+            return GLib.SOURCE_REMOVE
+        self.timer = GLib.timeout_add(QUERY_DELAY_MS, run)
+        self.view.render()
+
+    def step(self, direction):
+        if not self.active:
+            self.open()
+            return
+        if not self.query:
+            return
+        self._cancel_timer()
+        self.search(forward=direction > 0)
+
+    def close(self, *, refocus=True):
+        """Esc or ✕: end the find, clear the highlights, give the bar its row back."""
+        if not self.active:
+            return
+        self.active = False
+        self._end()
+        self.view.hide()
+        if refocus:
+            self.host.page.grab_focus()
+
+    def closed_by_view(self):
+        """The view's row went away on its own (the bar's ✕, the bar tucked)."""
+        self.close()
+
+    def state_changed(self, state):
+        if not self.active:
+            return
+        loading = bool((state or {}).get('loading'))
+        started, self.loading = loading and not self.loading, loading
+        # Another tab, another document, or a load (a reload too) ends the find.
+        if page_identity(state) != self.page or started:
+            self.close(refocus=False)
+
+    # ── the engine ─────────────────────────────────────────────────────────
+
+    def search(self, *, forward):
+        """One find request; the same text again steps to the next match (Chromium wraps)."""
+        target = getattr(self.host.page_input, 'target', None)
+        text = self.query if len(self.query.encode('utf-8')) <= MAX_QUERY_BYTES else ''
+        if not self.available or not target:
+            return
+        self._send('find:query', {'text': text, 'targetId': target, 'forward': bool(forward)})
+        if not text:
+            self.result = None
+            self.view.render()
+
+    def receive(self, result):
+        """find:result from the engine, on the GTK thread."""
+        if (not self.active or not isinstance(result, dict)
+                or result.get('targetId') != getattr(self.host.page_input, 'target', None)
+                or result.get('text') != self.query):
+            return GLib.SOURCE_REMOVE
+        self.result = result
+        self.view.render()
+        return GLib.SOURCE_REMOVE
+
+    def _end(self):
+        self._cancel_timer()
+        self.result = None
+        if self.available:
+            self._send('find:close')
+
+    def _send(self, channel, payload=None):
+        services = self.host.services
+
+        def work():
+            try:
+                services.send('overlay', channel, payload)
+            except HostChannelUnavailable:
+                GLib.idle_add(self._refused)
+        self.host.submit(work)
+
+    def _refused(self):
+        """The bridge refused find after all: say so in the row; nothing else stops."""
+        self.failed = True
+        self.result = None
+        self.view.render()
+        return GLib.SOURCE_REMOVE
+
+    def _cancel_timer(self):
+        if self.timer is not None:
+            GLib.source_remove(self.timer)
+            self.timer = None
+
+    # ── keys anywhere in the window ────────────────────────────────────────
+
+    def window_key(self, _controller, keyval, _code, state):
+        direction = step_key(keyval, state)
+        if direction is None:
+            return False
+        if self.active and self.query:
+            self.step(direction)
+        else:
+            self.open()
+        return True
+
+    def diagnostics(self):
+        return {'active': self.active, 'query': self.query, 'count': self.count,
+                **self.view.diagnostics()}
+
+
+class BarFindRow:
+    """The find row in Viola's page bar (the LumaUI ActionCenter's entry row).
+
+    The bar keeps its size, place and material; its row becomes the field
+    (search glyph, query, count at its end), Previous, Next and ✕. On a
+    desktop the row fills the bar's resting width rather than shrinking it."""
+
+    def __init__(self, model, host):
+        self.model = model
+        self.host = host
+        self.item = None
+        self.count = None
+        self.keys = ()
+        self.field = None
+        self.row_keys = None
+        self.width = 0
+        self.composing = False
 
     @property
     def center(self):
         return self.host.responsive.center
 
-    def open(self):
-        """Ctrl+F: show the field (or focus it again) with the last query selected."""
+    # ── the view contract ──────────────────────────────────────────────────
+
+    def show(self):
         responsive = self.host.responsive
-        if not self.host.services or not (self.host.state or {}).get('activeTabId'):
-            return
         if self.host.open_popover:
             self.host.open_popover.popdown()
         self.host.address_suggestions.close()
         responsive.reveal_bar()
-        if self.active and self.center.searching and self.field is not None:
-            self.focus_field(select=True)
-            return
-        # The bar's resting width, before its row is swapped (desktop keeps it).
+        # The bar's resting width, before its row is swapped (a desktop keeps it).
         center = self.center
         self.width = max(center.get_width() if center.get_mapped() else 0,
                          center.measure(Gtk.Orientation.HORIZONTAL, -1)[1])
-        responsive.center.close_search()
+        center.close_search()
         responsive.panel = None
-        self.page = page_identity(self.host.state)
-        self.loading = bool((self.host.state or {}).get('loading'))
-        self.active = True
-        self.result = None
-        self.show()
-        if self.query:
-            self.search(forward=True)
+        self.build(focus=True)
 
-    def show(self, *, focus=True):
-        """Put the find row in the bar (again, after the bar is rebuilt)."""
-        self.item = BarSearch('Find on page', label='Find on page', text=self.query,
-                              on_change=self.changed, on_close=self.closed_by_bar)
+    def hide(self):
+        if self.center.searching and self.item is not None:
+            item, self.item = self.item, None
+            item.on_close = None
+            self.center.close_search()
+        self._forget()
+        self.center.set_size_request(-1, -1)
+
+    def refocus(self):
+        self.host.responsive.reveal_bar()
+        if not self.center.searching:
+            self._forget()
+            self.build(focus=True)
+        else:
+            self.focus_field(select=True)
+
+    def render(self):
+        if self.count is None:
+            return
+        model = self.model
+        text = model.count
+        if self.count.get_label() != text:
+            self.count.set_label(text)
+            self.count.update_property([Gtk.AccessibleProperty.LABEL], [text])
+        self.count.set_visible(bool(text))
+        (self.count.add_css_class if model.no_matches else self.count.remove_css_class)('none')
+        for key in self.keys:
+            key.set_sensitive(model.can_step)
+
+    # ── building the row ───────────────────────────────────────────────────
+
+    def build(self, *, focus):
+        """Put the find row in the bar (again, after the bar's row is rebuilt)."""
+        model = self.model
+        self.item = BarSearch('Find on page', label='Find on page', text=model.query,
+                              on_change=model.set_query, on_close=self.closed_by_bar)
         self.center.open_search(self.item)
         live = getattr(self.center, '_search', None)
         if live is not None:
             # Clicking into the page leaves find open, even with an empty field.
             live[1].on_empty_leave = None
         row = self.center.entry_row
+        row.add_css_class('viola-find')
         well = row.get_first_child()
+        well.add_css_class('viola-find-field')
         self.field = _descendant_text(well)
         # The count is the field's own end: after the query, in place of its clear key.
         self.count = Gtk.Label(visible=False, accessible_role=Gtk.AccessibleRole.STATUS)
@@ -145,8 +365,10 @@ class NativeFind:
         self.count.add_css_class('numeric')
         clear = live[1].clear_button if live is not None else None
         if clear is not None:
-            clear.set_visible(False)
+            # The field's clear key never shows in find: the count holds its place.
             clear.set_child_visible(False)
+            clear.set_visible(False)
+            clear.connect('notify::visible', lambda b, _p: b.get_visible() and b.set_visible(False))
             self.count.insert_before(well, clear)
         else:
             well.append(self.count)
@@ -157,22 +379,22 @@ class NativeFind:
                 ('chevron-up', 'Previous (Shift+Enter)', 'Previous match', -1),
                 ('chevron-down', 'Next (Enter)', 'Next match', 1)):
             key = make_control(BarAction(icon, tooltip=tooltip,
-                                         on_activate=lambda d=direction: self.step(d)))
+                                         on_activate=lambda d=direction: model.step(d)))
             key.update_property([Gtk.AccessibleProperty.LABEL], [name])
             key.insert_before(row, close)
             self.keys.append(key)
         close.set_tooltip_text('Close (Esc)')
         close.update_property([Gtk.AccessibleProperty.LABEL], ['Close find'])
-        self.fit()
+        self.row_keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        self.row_keys.connect('key-pressed', self.row_key)
+        row.add_controller(self.row_keys)
         if self.field is not None:
-            keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-            keys.connect('key-pressed', self.field_key)
-            self.field.add_controller(keys)
             # Return belongs to an input method while it composes.
             self.field.connect('preedit-changed', self.preedit)
-        self.render_count()
+        self.fit()
+        self.render()
         if focus:
-            GLib.idle_add(lambda: (self.active and self.focus_field(select=True), False)[1])
+            GLib.idle_add(lambda: (model.active and self.focus_field(select=True), False)[1])
 
     def focus_field(self, *, select):
         if self.field is None or not self.field.get_mapped():
@@ -185,25 +407,30 @@ class NativeFind:
     def preedit(self, _text, preedit):
         self.composing = bool(preedit)
 
-    def render_count(self):
-        if self.count is None:
-            return
-        found = self.result if self.result and self.result.get('text') == self.query else None
-        matches = int(found.get('matches') or 0) if found else 0
-        text = count_text(int(found.get('active') or 0), matches) if self.query and found else ''
-        if self.count.get_label() != text:
-            self.count.set_label(text)
-            self.count.update_property([Gtk.AccessibleProperty.LABEL], [text])
-        self.count.set_visible(bool(text))
-        (self.count.add_css_class if found and not matches else self.count.remove_css_class)('none')
-        for key in self.keys:
-            key.set_sensitive(matches > 0)
+    # Design: in a window the field sits 8 in from the bar's edge (the bar's 4
+    # padding and 4 more) and 8 before Previous, and the keys are 4 apart; on a
+    # phone the field is flush with the bar's 6 padding and everything is 6
+    # apart. The kit's entry row spaces its children 4 in a window and 2 on a
+    # phone; these margins make up the rest.
+    FIELD_MARGINS = {False: (4, 4), True: (0, 4)}
+    KEY_MARGIN = {False: 0, True: 4}
 
     def fit(self):
         """A desktop bar keeps its resting width while it finds; a phone bar spans the window."""
-        if not self.active or not self.center.searching:
+        if not self.model.active or not self.center.searching:
             return
         phone = getattr(self.host.responsive, 'phone', False)
+        well = self.center.entry_row.get_first_child()
+        if well is not None:
+            start, end = self.FIELD_MARGINS[bool(phone)]
+            if (well.get_margin_start(), well.get_margin_end()) != (start, end):
+                well.set_margin_start(start)
+                well.set_margin_end(end)
+            gap = self.KEY_MARGIN[bool(phone)]
+            later = list(self.keys[1:]) + [self.center.entry_row.get_last_child()]
+            for key in later:
+                if key is not None and key.get_margin_start() != gap:
+                    key.set_margin_start(gap)
         width = -1
         if not phone and self.width:
             host = self.center.get_parent()
@@ -212,40 +439,10 @@ class NativeFind:
         if self.center.get_size_request()[0] != width:
             self.center.set_size_request(width, -1)
 
-    def close(self, *, refocus=True):
-        if not self.active:
-            return
-        self.active = False
-        self.finish()
-        if self.center.searching and self.item is not None:
-            item, self.item = self.item, None
-            item.on_close = None
-            self.center.close_search()
-        self.item = self.count = self.field = None
-        self.keys = ()
-        self.center.set_size_request(-1, -1)
-        if refocus:
-            self.host.page.grab_focus()
-
     def closed_by_bar(self):
-        # ✕: the bar has already given its row back.
-        if self.active:
-            self.active = False
-            self.item = self.count = self.field = None
-            self.keys = ()
-            self.center.set_size_request(-1, -1)
-            self.finish()
-            self.host.page.grab_focus()
-
-    def finish(self):
-        self.generation += 1
-        if self.timer is not None:
-            GLib.source_remove(self.timer)
-            self.timer = None
-        self.result = None
-        services = self.host.services
-        if services:
-            self.host.submit(lambda: services.send('overlay', 'find:close'))
+        # ✕, or the bar gave its row back (tucked away): the bar already closed the row.
+        self.item = None
+        self.model.closed_by_view()
 
     def hold(self):
         """The bar is about to give its row back for a rebuild; that is not a close."""
@@ -254,115 +451,65 @@ class NativeFind:
 
     def rebuilt(self):
         """The bar's row was rebuilt (layout, extensions): bring the find row back."""
-        if self.active and not self.center.searching:
+        if self.model.active and not self.center.searching:
             focus = self.host.get_focus()
             # Focus returns to the field only if the rebuild took it from there.
-            self.show(focus=focus is None or not focus.get_mapped()
-                      or focus is self.field or focus.is_ancestor(self.center))
+            take = (focus is None or not focus.get_mapped()
+                    or focus is self.field or focus.is_ancestor(self.center))
+            self._forget()
+            self.build(focus=take)
 
-    def state_changed(self, state):
-        if not self.active:
-            return
-        loading = bool((state or {}).get('loading'))
-        started, self.loading = loading and not self.loading, loading
-        # Another tab, another document, or a load (a reload too) ends the find.
-        if page_identity(state) != self.page or started:
-            self.close(refocus=False)
+    def _forget(self):
+        row = self.center.entry_row
+        if self.row_keys is not None:
+            row.remove_controller(self.row_keys)
+            self.row_keys = None
+        row.remove_css_class('viola-find')
+        self.item = self.count = self.field = None
+        self.keys = ()
+        self.composing = False
+
+    # ── keys in the row ────────────────────────────────────────────────────
+
+    def row_key(self, _controller, keyval, _code, state):
+        if self.composing:
+            return False
+        focus = self.host.get_focus()
+        action = row_key(keyval, state, in_field=focus is not None and focus is self.field)
+        if action == 'close':
+            self.model.close()
+            return True
+        if action is not None:
+            self.model.step(action)
+            return True
+        return False
+
+    # ── conform and QA ─────────────────────────────────────────────────────
 
     def diagnostics(self):
-        """The find row's geometry in window pixels, for conform and QA."""
+        """The find row's geometry in window pixels."""
         def rect(widget):
             if widget is None or not widget.get_mapped():
                 return None
             valid, bounds = widget.compute_bounds(self.host)
             return [round(bounds.get_x(), 1), round(bounds.get_y(), 1),
                     round(bounds.get_width(), 1), round(bounds.get_height(), 1)] if valid else None
-        row = self.center.entry_row if self.active else None
+        active = self.model.active and self.center.searching
+        row = self.center.entry_row if active else None
         children = []
         child = row.get_first_child() if row is not None else None
         while child is not None:
             children.append(child)
             child = child.get_next_sibling()
-        return {'active': self.active, 'query': self.query,
-                'count': self.count.get_label() if self.count is not None and self.count.get_visible() else '',
-                'bar': rect(self.center.bar) if self.active else None,
+        return {'bar': rect(self.center.bar) if active else None,
+                'resting_bar': None if active else rect(self.center.bar),
+                'window': [self.host.get_width(), self.host.get_height()],
+                'phone': bool(getattr(self.host.responsive, 'phone', False)),
                 'field': rect(children[0]) if children else None,
+                'count_rect': rect(self.count) if active else None,
                 'buttons': [rect(button) for button in children[1:]],
                 'focus_in_field': bool(self.field is not None and self.field.has_focus()),
                 'scale': self.host.get_scale_factor()}
-
-    # ── searching ──────────────────────────────────────────────────────────
-
-    def changed(self, text):
-        self.query = text
-        self.generation += 1
-        if self.timer is not None:
-            GLib.source_remove(self.timer)
-        def run():
-            self.timer = None
-            if self.active:
-                self.search(forward=True)
-            return GLib.SOURCE_REMOVE
-        self.timer = GLib.timeout_add(QUERY_DELAY_MS, run)
-        self.render_count()
-
-    def step(self, direction):
-        if not self.active:
-            self.open()
-            return
-        if self.timer is not None:
-            GLib.source_remove(self.timer)
-            self.timer = None
-        self.search(forward=direction > 0)
-
-    def search(self, *, forward):
-        """One find request; the same text again steps to the next match (Chromium)."""
-        services = self.host.services
-        target = getattr(self.host.page_input, 'target', None)
-        text = self.query if len(self.query.encode('utf-8')) <= MAX_QUERY_BYTES else ''
-        if not services or not target:
-            return
-        self.generation += 1
-        payload = {'text': text, 'targetId': target, 'forward': bool(forward)}
-        self.host.submit(lambda: services.send('overlay', 'find:query', payload))
-        if not text:
-            self.result = None
-            self.render_count()
-
-    def receive(self, result):
-        """find:result from the engine, on the GTK thread."""
-        if (not self.active or not isinstance(result, dict)
-                or result.get('targetId') != getattr(self.host.page_input, 'target', None)
-                or result.get('text') != self.query):
-            return GLib.SOURCE_REMOVE
-        self.result = result
-        self.render_count()
-        return GLib.SOURCE_REMOVE
-
-    # ── keys ───────────────────────────────────────────────────────────────
-
-    def field_key(self, _controller, keyval, _code, state):
-        if self.composing:
-            return False
-        action = field_key(keyval, state)
-        if action == 'close':
-            self.close()
-            return True
-        if action is not None:
-            if self.query:
-                self.step(action)
-            return True
-        return False
-
-    def window_key(self, _controller, keyval, _code, state):
-        direction = step_key(keyval, state)
-        if direction is None:
-            return False
-        if self.active and self.query:
-            self.step(direction)
-        else:
-            self.open()
-        return True
 
 
 def _descendant_text(widget):

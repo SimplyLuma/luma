@@ -624,6 +624,12 @@ def main():
     def command_failed(exception):
         if timeout_policy.handle(exception):
             return GLib.SOURCE_REMOVE
+        from browser_services import recoverable
+        if recoverable(exception):
+            # One channel this engine's bridge does not carry: that feature is
+            # unavailable, the browser is not.
+            print('VIOLA_CHANNEL_UNAVAILABLE ' + str(exception), flush=True)
+            return GLib.SOURCE_REMOVE
         return error(str(exception))
     def submit(work, done=None):
         future = pool.submit(work)
