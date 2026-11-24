@@ -30,6 +30,14 @@
 // scenario.pixel.material: [{group, edge}] translucent material inside those boxes is left out of
 // every score, except where text is (a shell button's fill). Its edge ring (edge px) is material too,
 // so it is judged by geometry alone: at most pixel.max_edge_over10 (default 5%) over ΔE 10.
+// An accepted deviation's max_edge_over10 raises that limit for its states (a control whose
+// width follows its label's advance).
+// {group, edge, keep}: a group named by keep (art on that surface, a tile) stays scored inside it.
+// With a surface material (keep set), an edge pixel is judged by what it is in each image: which
+// material it shows (the nearest of that image's commonest colours in each material, the surface or
+// a button's fill, within ΔE 20) or none. An edge pixel that differs by ΔE 10 is hot unless both images show the
+// same material there; so a translucent material's own colour never reads as a misplaced edge. Inside kept art, a pixel that
+// is the surface in both images (a tile's round corners) is material too.
 // scenario.pixel.fill_rim (default 2): the rim at each fill box's edge the fill check leaves to edges.
 // scenario.pixel.mean_without_text: the verdict's mean leaves out text (and glyphs, with the above);
 // the report gives both means.
@@ -84,32 +92,59 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
       const A = xa.getImageData(0, 0, W, H).data, Bd = xb.getImageData(0, 0, W, H).data;
       const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }, g = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
       const LAB = (r, gg, bb) => { const R = lin(r), G = lin(gg), Bb = lin(bb); const X = (R * 0.4124 + G * 0.3576 + Bb * 0.1805) / 0.95047, Y = R * 0.2126 + G * 0.7152 + Bb * 0.0722, Z = (R * 0.0193 + G * 0.1192 + Bb * 0.9505) / 1.08883; return [116 * g(Y) - 16, 500 * (g(X) - g(Y)), 200 * (g(Y) - g(Z))]; };
+      // The material colours of each image: the commonest colour inside each material group's boxes
+      // (a surface, a button's fill). With a keep-surface, edge pixels are judged by which of them they are.
+      const surf = material.find(mt => mt.keep && !mt.ring);
+      const modalOf = (D, name) => { const n = new Map(); let best = -1, most = 0;
+        for (const gr of groups.filter(g => g.name === name)) for (const bx of gr.boxes)
+          for (let y = Math.max(0, Math.floor(bx.y)); y < Math.min(H, bx.y + bx.h); y++) for (let x = Math.max(0, Math.floor(bx.x)); x < Math.min(W, bx.x + bx.w); x++) {
+            const i = (y * W + x) * 4, key = (D[i] >> 2) << 12 | (D[i + 1] >> 2) << 6 | (D[i + 2] >> 2), c = (n.get(key) || 0) + 1; n.set(key, c); if (c > most) { most = c; best = i; } }
+        return best < 0 ? null : LAB(D[best], D[best + 1], D[best + 2]); };
+      const near = (l, s) => Math.hypot(l[0] - s[0], l[1] - s[1], l[2] - s[2]) <= 8;
+      const sa = surf ? modalOf(A, surf.group) : null, sb = surf ? modalOf(Bd, surf.group) : null;
+      const kinds = surf ? material.filter(mt => !mt.ring).map(mt => [modalOf(A, mt.group), modalOf(Bd, mt.group)]).filter(([x, y]) => x && y) : [];
+      // The nearest material (a pixel on an anti-aliased border between two takes the nearer one), none past ΔE 20.
+      const kindOf = (l, side) => { let best = -1, d = 20; kinds.forEach((pair, n) => { const e = Math.hypot(l[0] - pair[side][0], l[1] - pair[side][1], l[2] - pair[side][2]); if (e <= d) { d = e; best = n; } }); return best; };
       const skip = new Uint8Array(W * H);
       for (const gr of groups.filter(gr => excludeGroups.includes(gr.name))) for (const bx of gr.boxes)
         // 1 px beyond the box: the image's own edge pixels are resampled too.
         for (let y = Math.max(0, Math.floor(bx.y) - 1); y < Math.min(H, Math.ceil(bx.y + bx.h) + 1); y++)
           for (let x = Math.max(0, Math.floor(bx.x) - 1); x < Math.min(W, Math.ceil(bx.x + bx.w) + 1); x++) skip[y * W + x] = 1;
       const edge = new Uint8Array(W * H);
-      // A ring ({group, ring}): the material just outside those boxes (a badge's dark ring) is left out.
+      // A ring ({group, ring}): the material just outside those boxes (a badge's dark ring) is left out,
+      // and with ring_radius (the box's own corner) so is the ring that shows inside its rounded corners.
+      const outsideCorner = (bx, x, y, r) => { const cx = Math.min(Math.max(x + 0.5, bx.x + r), bx.x + bx.w - r), cy = Math.min(Math.max(y + 0.5, bx.y + r), bx.y + bx.h - r);
+        return Math.hypot(x + 0.5 - cx, y + 0.5 - cy) > r - 0.5; };
       for (const mt of material.filter(mt => mt.ring)) for (const gr of groups.filter(gr => gr.name === mt.group)) for (const bx of gr.boxes)
         for (let y = Math.max(0, Math.floor(bx.y - mt.ring)); y < Math.min(H, bx.y + bx.h + mt.ring); y++)
           for (let x = Math.max(0, Math.floor(bx.x - mt.ring)); x < Math.min(W, bx.x + bx.w + mt.ring); x++)
             // the ring's anti-aliased inner pixel (1 px, at the scale) belongs to the ring too
-            if (!(y >= bx.y + mt.inner && y < bx.y + bx.h - mt.inner && x >= bx.x + mt.inner && x < bx.x + bx.w - mt.inner)) skip[y * W + x] = 1;
-      for (const mt of material.filter(mt => !mt.ring)) for (const gr of groups.filter(gr => gr.name === mt.group)) for (const bx of gr.boxes)
+            if (!(y >= bx.y + mt.inner && y < bx.y + bx.h - mt.inner && x >= bx.x + mt.inner && x < bx.x + bx.w - mt.inner) || (mt.ringRadius && outsideCorner(bx, x, y, mt.ringRadius))) skip[y * W + x] = 1;
+      for (const mt of material.filter(mt => !mt.ring)) for (const gr of groups.filter(gr => gr.name === mt.group)) for (const bx of gr.boxes) {
+        const kept = mt.keep ? groups.filter(g => g.name === mt.keep).flatMap(g => g.boxes) : [];
         for (let y = Math.max(0, Math.floor(bx.y - mt.edge)); y < Math.min(H, bx.y + bx.h + mt.edge); y++)
           for (let x = Math.max(0, Math.floor(bx.x - mt.edge)); x < Math.min(W, bx.x + bx.w + mt.edge); x++) {
             if (texts.some(t => x >= t.x - m && x < t.x + t.w + m && y >= t.y - m && y < t.y + t.h + m)) continue;
+            if (kept.some(k => x >= k.x && x < k.x + k.w && y >= k.y && y < k.y + k.h)) {
+              // Art stays scored, except where both images show the surface through it (a tile's round corners).
+              const i = (y * W + x) * 4;
+              if (!(sa && sb && near(LAB(A[i], A[i + 1], A[i + 2]), sa) && near(LAB(Bd[i], Bd[i + 1], Bd[i + 2]), sb))) continue;
+            }
             const inner = y >= bx.y + mt.edge && y < bx.y + bx.h - mt.edge && x >= bx.x + mt.edge && x < bx.x + bx.w - mt.edge;
             if (!inner) edge[y * W + x] = 1;
             skip[y * W + x] = 1;
           }
+      }
       const dE = new Float32Array(W * H); let over10 = 0, sum = 0, counted = 0;
       for (let k = 0; k < W * H; k++) { if (skip[k]) continue; const i = k * 4, p = LAB(A[i], A[i + 1], A[i + 2]), q = LAB(Bd[i], Bd[i + 1], Bd[i + 2]);
         const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); dE[k] = d; sum += d; counted++; if (d > 10) over10++; }
       let edgePx = 0, edgeHot = 0;
       for (let k = 0; k < W * H; k++) { if (!edge[k]) continue; const i = k * 4, p = LAB(A[i], A[i + 1], A[i + 2]), q = LAB(Bd[i], Bd[i + 1], Bd[i + 2]);
-        edgePx++; if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 10) edgeHot++; }
+        edgePx++;
+        if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) <= 10) continue;
+        // A colour difference on a translucent material is no edge when both images show the same material there.
+        if (kinds.length) { const ka = kindOf(p, 0), kb = kindOf(q, 1); if (ka >= 0 && ka === kb) continue; }
+        edgeHot++; }
       const ch = cv(W, H), xh = ch.getContext('2d'), H2 = xh.createImageData(W, H);
       for (let k = 0; k < W * H; k++) { const i = k * 4, l = (A[i] * 0.3 + A[i + 1] * 0.59 + A[i + 2] * 0.11) * 0.35, t = Math.min(1, Math.max(0, (dE[k] - 3) / 27));
         if (skip[k]) { H2.data[i] = H2.data[i + 1] = H2.data[i + 2] = 96; H2.data[i + 3] = 255; continue; }
@@ -144,7 +179,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
           return { mean_without_text: c2 ? s2 / c2 : 0 }; })(),
         heat: ch.toDataURL('image/png'), side: side.toDataURL('image/png') };
     }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups, m: (scenario.pixel?.text_pad ?? 2) * k, rim: (scenario.pixel?.fill_rim ?? 2) * k, noFill,
-      material: (scenario.pixel?.material || []).map(mt => ({ group: mt.group, edge: (mt.edge ?? 2) * k, ring: (mt.ring || 0) * k, inner: (mt.ring ? (mt.inner ?? 1) : 0) * k })) });
+      material: (scenario.pixel?.material || []).map(mt => ({ group: mt.group, edge: (mt.edge ?? 2) * k, ring: (mt.ring || 0) * k, inner: (mt.ring ? (mt.inner ?? 1) : 0) * k, ringRadius: (mt.ring_radius || 0) * k, keep: mt.keep || null })) });
     fs.writeFileSync(path.join(dir, `heat-${st}.png`), Buffer.from(r.heat.split(',')[1], 'base64'));
     fs.writeFileSync(path.join(dir, `pixel-${st}.png`), Buffer.from(r.side.split(',')[1], 'base64'));
     delete r.heat; delete r.side;

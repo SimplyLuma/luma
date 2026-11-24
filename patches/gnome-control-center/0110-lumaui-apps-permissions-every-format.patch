@@ -42,6 +42,29 @@ spec_artwork), as 0109 does; the same hunk.
 Settings carries the Lucide file-search and cable glyphs in its resources
 (/org/gnome/Settings/icons) until the platform's icon set has them.
 ---
+ shell/cc-luma-app-permissions.c             | 101 ++
+ shell/cc-luma-app-permissions.h             |  34 +
+ shell/cc-luma-live-app-permissions.c        | 544 +++++++++++
+ shell/cc-luma-live.c                        |   5 +-
+ shell/cc-luma-rows.c                        |   2 +-
+ shell/cc-luma-shell.c                       |   1 +
+ shell/cc-luma-view-app-permissions.c        | 978 ++++++++++++++++++++
+ shell/cc-luma-view-application-options.c    |   3 +
+ shell/cc-luma-view-private.h                |   6 +
+ shell/cc-luma-view.c                        |   6 +-
+ shell/gnome-control-center.gresource.xml.in |   6 +
+ shell/icons/lumaui-cable-symbolic.svg       |  10 +
+ shell/icons/lumaui-file-search-symbolic.svg |   7 +
+ shell/luma-settings-you.css                 |  48 +
+ shell/meson.build                           |   5 +-
+ 15 files changed, 1751 insertions(+), 5 deletions(-)
+ create mode 100644 shell/cc-luma-app-permissions.c
+ create mode 100644 shell/cc-luma-app-permissions.h
+ create mode 100644 shell/cc-luma-live-app-permissions.c
+ create mode 100644 shell/cc-luma-view-app-permissions.c
+ create mode 100644 shell/icons/lumaui-cable-symbolic.svg
+ create mode 100644 shell/icons/lumaui-file-search-symbolic.svg
+
 diff --git a/shell/cc-luma-app-permissions.c b/shell/cc-luma-app-permissions.c
 new file mode 100644
 index 0000000..4f58318
@@ -189,26 +212,6 @@ index 0000000..8b7ef9d
 +const char *cc_luma_app_perm_settings_app (JsonObject *data, const char *key);
 +JsonObject *cc_luma_app_perm_entry (JsonObject *perm, const char *member, const char *key);
 +G_END_DECLS
-diff --git a/shell/cc-luma-fixture.c b/shell/cc-luma-fixture.c
-index d158874..c5c3821 100644
---- a/shell/cc-luma-fixture.c
-+++ b/shell/cc-luma-fixture.c
-@@ -570,6 +570,15 @@ char *cc_luma_fixture_asset_path (CcLumaFixture *self, const char *id, GError **
-         }
-   if (self->resource_dir && (g_strcmp0 (id, "luma-favicon") == 0 || g_strcmp0 (id, "priya") == 0))
-     return g_build_filename (self->resource_dir, g_strcmp0 (id, "priya") == 0 ? "priya.png" : "luma-favicon.svg", NULL);
-+  /* Any other fixture app names its artwork file beside the fixture (CFAPPINFO spec_artwork). */
-+  JsonObject *info = self->resource_dir && id && member_type (cc_luma_fixture_get_data (self), "CFAPPINFO", JSON_NODE_OBJECT)
-+                     ? json_object_get_object_member (cc_luma_fixture_get_data (self), "CFAPPINFO") : NULL;
-+  if (info && member_type (info, id, JSON_NODE_OBJECT))
-+    {
-+      const char *artwork = json_object_get_string_member_with_default (json_object_get_object_member (info, id), "spec_artwork", NULL);
-+      if (artwork && !g_strrstr (artwork, "/") && g_str_has_prefix (artwork, "luma-v4-"))
-+        return g_build_filename (self->resource_dir, artwork, NULL);
-+    }
-   if (self->resource_dir && g_strcmp0 (id, "tasks") == 0)
-     return g_build_filename (self->resource_dir, "org.projectluma.Tasks.svg", NULL);
-   if (self->resource_dir && g_strcmp0 (id, "memos") == 0)
 diff --git a/shell/cc-luma-live-app-permissions.c b/shell/cc-luma-live-app-permissions.c
 new file mode 100644
 index 0000000..76fd4f0
@@ -760,22 +763,23 @@ index 0000000..76fd4f0
 +  ADAPTER, (const char * const[]) { "all-files", "app:", NULL }, perm_start, perm_write, perm_stop
 +};
 diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
-index 3f4a66d..af65472 100644
+index bf2a987..3483e06 100644
 --- a/shell/cc-luma-live.c
 +++ b/shell/cc-luma-live.c
-@@ -15,7 +15,7 @@ extern const CcLumaAdapter cc_luma_adapter_users, cc_luma_adapter_about, cc_luma
+@@ -15,7 +15,8 @@ extern const CcLumaAdapter cc_luma_adapter_users, cc_luma_adapter_about, cc_luma
    cc_luma_adapter_sharing, cc_luma_adapter_region, cc_luma_adapter_privacy, cc_luma_adapter_accounts,
    cc_luma_adapter_wellbeing, cc_luma_adapter_security;
  extern const CcLumaAdapter cc_luma_adapter_apps, cc_luma_adapter_appoptions, cc_luma_adapter_tv, cc_luma_adapter_tv_account,
--  cc_luma_adapter_openh264;
-+  cc_luma_adapter_openh264, cc_luma_adapter_app_permissions;
+-  cc_luma_adapter_openh264, cc_luma_adapter_layer;
++  cc_luma_adapter_openh264, cc_luma_adapter_layer,
++  cc_luma_adapter_app_permissions;
  static const CcLumaAdapter *adapters[] = {
    &cc_luma_adapter_network, &cc_luma_adapter_airplane, &cc_luma_adapter_proxy,
    /* Bluetooth reads BlueZ over D-Bus: no second BluetoothClient beside the panel's. */
-@@ -39,6 +39,8 @@ static const CcLumaAdapter *adapters[] = {
-   &cc_luma_adapter_apps, &cc_luma_adapter_appoptions,
-   /* Cisco's OpenH264 on or off (luma-openh264): one switch in Apps. */
+@@ -41,6 +42,8 @@ static const CcLumaAdapter *adapters[] = {
    &cc_luma_adapter_openh264,
+   /* What apps may draw outside their windows (Shell 0380, org.projectluma.LayerShell1). */
+   &cc_luma_adapter_layer,
 +  /* What each app may use, for every format (ADR-052 step 3, org.projectluma.AppPermissions1). */
 +  &cc_luma_adapter_app_permissions,
    &cc_luma_adapter_tv, &cc_luma_adapter_tv_account,
@@ -795,13 +799,13 @@ index 332b120..46da52f 100644
    for (guint i = 0; parent && pages && i < json_array_get_length (pages); i++)
      {
 diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
-index 1855b8d..90a4e23 100644
+index b458091..796c0bc 100644
 --- a/shell/cc-luma-shell.c
 +++ b/shell/cc-luma-shell.c
-@@ -45,6 +45,7 @@ static const struct { const char *page; const char *panel; } routes[] = {
-   { "sound", "sound" }, { "sound-levels", "sound" }, { "sound-alert", "sound" }, { "sound-mixer", "sound" },
+@@ -46,6 +46,7 @@ static const struct { const char *page; const char *panel; } routes[] = {
    { "power", "power" }, { "mouse", "mouse" }, { "keyboard", "keyboard" }, { "shortcuts", "keyboard" },
    { "printers", "printers" }, { "apps", "applications" }, { "defaults", "applications" }, { "media", "applications" },
+   { "overlay-apps", "applications" },
 +  { "all-files", "applications" },
    { "accounts", "online-accounts" }, { "acct-fm", "online-accounts" }, { "acct-nc", "online-accounts" },
    { "privacy", "privacy" }, { "p-lock", "privacy" }, { "p-loc", "privacy" }, { "p-cam", "privacy" },
@@ -1791,18 +1795,18 @@ index 0000000..be49100
 +  gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), note);
 +}
 diff --git a/shell/cc-luma-view-application-options.c b/shell/cc-luma-view-application-options.c
-index f93bb71..dd6f612 100644
+index 56118ac..a9e2ae7 100644
 --- a/shell/cc-luma-view-application-options.c
 +++ b/shell/cc-luma-view-application-options.c
-@@ -548,6 +548,7 @@ static void apps_render (View *v)
-   GtkBox *rows = cf_group (v, NULL, NULL);
+@@ -549,6 +549,7 @@ static void apps_render (View *v)
    cf_nv (v, rows, "defaults", "Default apps", "Which app opens links, mail, music and photos", NULL, cf_lead_icon ("app-window"));
    cf_nv (v, rows, "media", "Removable media", "What happens when you plug in a drive or phone", NULL, cf_lead_icon ("usb"));
+   cc_luma_view_overlay_apps_row (v, rows);
 +  cc_luma_view_all_files_row (v, rows);
    openh264_rows (v);
    JsonNode *category_node = json_object_get_member (data, "CFAPPCATS");
    JsonObject *categories = category_node && JSON_NODE_HOLDS_OBJECT (category_node) ? json_node_get_object (category_node) : NULL;
-@@ -758,6 +759,8 @@ void cc_luma_view_app_render (View *v)
+@@ -759,6 +760,8 @@ void cc_luma_view_app_render (View *v)
    JsonObject *data = cc_luma_fixture_get_data (v->model);
    gboolean live = cc_luma_fixture_is_live (v->model);
    gint64 total = app_total (v, app);
@@ -1810,15 +1814,15 @@ index f93bb71..dd6f612 100644
 +  if (cc_luma_view_app_permissions_render (v, app, total)) return;
    g_autofree char *size = total >= 0 ? cc_luma_fixture_format_size (total) : NULL;
    /* Live: version and source have no owner; the size when it is known. */
-   g_autofree char *meta = !live ? g_strdup_printf ("Version 1.0 · from Depot · %s", size) : g_strdup (size ? size : "");
+   JsonNode *infos = json_object_get_member (data, "CFAPPINFO");
 diff --git a/shell/cc-luma-view-private.h b/shell/cc-luma-view-private.h
-index e8fb902..666ae01 100644
+index 4fb271c..1959af5 100644
 --- a/shell/cc-luma-view-private.h
 +++ b/shell/cc-luma-view-private.h
-@@ -162,6 +162,12 @@ void cc_luma_view_defaults_render (View *v);
- void cc_luma_view_media_render (View *v);
- void cc_luma_view_apps_render (View *v);
- void cc_luma_view_app_render (View *v);
+@@ -167,6 +167,12 @@ void cc_luma_view_app_render (View *v);
+ gboolean cc_luma_view_on_screen_render (View *v, const char *settings_app);
+ gboolean cc_luma_view_overlay_apps_row (View *v, GtkBox *card);
+ void cc_luma_view_overlay_apps_render (View *v);
 +/* cc-luma-view-app-permissions.c (ADR-052 step 3): an app's page for every
 + * format (FALSE: the service doesn't report the app; the older page is drawn),
 + * Apps' row to the all-files list, and the list. */
@@ -1829,15 +1833,15 @@ index e8fb902..666ae01 100644
  gboolean cc_luma_view_hardware_page (const char *page);
  void cc_luma_view_hardware_render (View *v);
 diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
-index b40dc46..6d3f2d5 100644
+index 2b1b3fa..4d79c1b 100644
 --- a/shell/cc-luma-view.c
 +++ b/shell/cc-luma-view.c
 @@ -101,7 +101,7 @@ static gboolean page_supported (const char *page)
    if (cc_luma_view_hardware_page (page) || cc_luma_view_people_page (page) || cc_luma_view_system_page (page)) return TRUE;
    if (cc_luma_view_tv_page (page)) return TRUE;
    const char *pages[] = { "wifi", "wifi-net", "wifi-known", "hotspot", "network",
--    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom" };
-+    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "all-files", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom" };
+-    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "overlay-apps", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom" };
++    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "overlay-apps", "all-files", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom" };
    for (guint i = 0; i < G_N_ELEMENTS (pages); i++)
      if (g_strcmp0 (page, pages[i]) == 0) return TRUE;
    return FALSE;
@@ -1847,17 +1851,17 @@ index b40dc46..6d3f2d5 100644
    else if (g_str_equal (v->page, "media")) cc_luma_view_media_render (v);
 +  else if (g_str_equal (v->page, "all-files")) cc_luma_view_all_files_render (v);
    else if (g_str_equal (v->page, "apps")) cc_luma_view_apps_render (v);
+   else if (g_str_equal (v->page, "overlay-apps")) cc_luma_view_overlay_apps_render (v);
    else if (g_str_has_prefix (v->page, "app:")) cc_luma_view_app_render (v);
-   else if (cc_luma_view_hardware_page (v->page)) cc_luma_view_hardware_render (v);
-@@ -1574,6 +1575,7 @@ static gboolean page_valid (CcLumaFixture *model, const char *page)
-   if (cc_luma_view_hardware_page (page) || cc_luma_view_people_page (page) || cc_luma_view_system_page (page)) return TRUE;
+@@ -1576,6 +1577,7 @@ static gboolean page_valid (CcLumaFixture *model, const char *page)
    if (cc_luma_view_tv_page (page)) return TRUE;
    if (g_str_equal (page, "apps")) return cc_luma_fixture_apps_validate (model);
+   if (g_str_equal (page, "overlay-apps")) return TRUE; /* drawn from whatever CFLAYER holds, or none */
 +  if (g_str_equal (page, "all-files")) return TRUE;
    if (g_str_has_prefix (page, "app:")) return cc_luma_fixture_prepare_app (model, page + 4, NULL);
    if (g_str_equal (page, "power")) return cc_luma_power_fixture_validate (model);
    if (cc_luma_privacy_page (page)) return cc_luma_privacy_validate (model);
-@@ -1616,7 +1618,7 @@ static int page_hue (View *v)
+@@ -1618,7 +1620,7 @@ static int page_hue (View *v)
      { "ssh", 160 }, { "about", 250 } };
    const char *root = v->page;
    JsonArray *pages = v->model ? cc_luma_fixture_get_pages (v->model) : NULL;
@@ -1913,7 +1917,7 @@ index 0000000..c5f5083
 +  <path d="M13.3 16.3 15 18" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/shell/luma-settings-you.css b/shell/luma-settings-you.css
-index c6528d3..aaf035f 100644
+index 5e548d9..a9d0b09 100644
 --- a/shell/luma-settings-you.css
 +++ b/shell/luma-settings-you.css
 @@ -1,5 +1,53 @@
@@ -1971,7 +1975,7 @@ index c6528d3..aaf035f 100644
  .cf-fact { padding: 4px 6px; }
  .cf-fact > image { -gtk-icon-size: 20px; margin-bottom: 8px; color: @luma_good; }
 diff --git a/shell/meson.build b/shell/meson.build
-index 4fe77e3..51c6723 100644
+index f1c2f0d..b5a3d44 100644
 --- a/shell/meson.build
 +++ b/shell/meson.build
 @@ -115,6 +115,9 @@ common_sources = files(
@@ -1984,12 +1988,12 @@ index 4fe77e3..51c6723 100644
    'cc-luma-rows.c',
    'cc-luma-view-hardware.c',
    'cc-luma-view-people.c',
-@@ -376,7 +379,7 @@ applications_test = executable('test-luma-applications',
+@@ -379,7 +382,7 @@ applications_test = executable('test-luma-applications',
    ['test-luma-applications.c', 'cc-luma-applications.c'], dependencies: [gio_dep])
  test('luma-settings-applications', applications_test, env: ['G_DEBUG=fatal-warnings'])
  
 -fixture_view_sources = ['cc-luma-view.c', 'cc-luma-rows.c', 'cc-luma-view-hardware.c', 'cc-luma-view-people.c', 'cc-luma-view-system.c', 'cc-luma-view-image.c', 'cc-luma-view-bluetooth.c', 'cc-luma-view-windows.c', 'cc-luma-view-shelf.c', 'cc-luma-view-tv.c', 'cc-luma-view-appearance.c', 'cc-luma-view-discovery.c', 'cc-luma-view-displays.c', 'cc-luma-view-sound.c', 'cc-luma-view-mixer.c', 'cc-luma-view-nightlight.c', 'cc-luma-view-devices.c', 'cc-luma-view-privacy.c', 'cc-luma-view-keyboard.c', 'cc-luma-view-application-options.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'cc-luma-desktop.c', 'cc-luma-discovery.c', 'cc-luma-displays.c', 'cc-luma-sound.c', 'cc-luma-device-options.c', 'cc-luma-privacy.c', 'cc-luma-keyboard.c', 'cc-luma-application-options.c', 'cc-luma-search-locations.c', 'cc-luma-backup.c']
 +fixture_view_sources = ['cc-luma-view.c', 'cc-luma-rows.c', 'cc-luma-view-hardware.c', 'cc-luma-view-people.c', 'cc-luma-view-system.c', 'cc-luma-view-image.c', 'cc-luma-view-bluetooth.c', 'cc-luma-view-windows.c', 'cc-luma-view-shelf.c', 'cc-luma-view-tv.c', 'cc-luma-view-appearance.c', 'cc-luma-view-discovery.c', 'cc-luma-view-displays.c', 'cc-luma-view-sound.c', 'cc-luma-view-mixer.c', 'cc-luma-view-nightlight.c', 'cc-luma-view-devices.c', 'cc-luma-view-privacy.c', 'cc-luma-view-keyboard.c', 'cc-luma-view-application-options.c', 'cc-luma-view-app-permissions.c', 'cc-luma-app-permissions.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'cc-luma-desktop.c', 'cc-luma-discovery.c', 'cc-luma-displays.c', 'cc-luma-sound.c', 'cc-luma-device-options.c', 'cc-luma-privacy.c', 'cc-luma-keyboard.c', 'cc-luma-application-options.c', 'cc-luma-search-locations.c', 'cc-luma-backup.c']
+ fixture_view_sources += ['cc-luma-view-layer-shell.c', 'cc-luma-layer-shell.c']
  fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c']
  fixture_view_sources += ['cc-luma-view-live-permission.c', 'cc-luma-permissions.c', 'cc-luma-applications.c']
- fixture_view_sources += ['../panels/privacy/screen/cc-screen-page.c']
