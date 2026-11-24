@@ -1,11 +1,11 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,136 @@
+@@ -28,14 +28,139 @@
  
  Name:           gnome-control-center
  Version:        50.4
 -Release:        %autorelease
-+Release:        1.luma.77%{?dist}
++Release:        1.luma.78%{?dist}
  Summary:        Utilities to configure the GNOME desktop
  
  License:        GPL-2.0-or-later AND CC0-1.0
@@ -125,6 +125,9 @@
 +Patch1106:      0107-lumaui-apps-openh264-switch.patch
 +Patch1108:      0109-lumaui-apps-display-over-other-apps.patch
 +Patch1111:      0112-lumaui-settings-list-first-at-phone-width.patch
++Patch1113:      0114-lumaui-settings-reopens-its-page.patch
++Patch1114:      0115-lumaui-sync-continue-group.patch
++Patch1115:      0116-lumaui-app-page-windows-group.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.135
@@ -138,7 +141,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +203,13 @@
+@@ -85,6 +206,13 @@
  %endif
  
  # Versioned library deps
@@ -152,7 +155,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -170,16 +295,10 @@
+@@ -170,16 +298,10 @@
  
  %build
  %meson \
@@ -171,7 +174,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +319,54 @@
+@@ -200,6 +322,54 @@
  
  %find_lang %{name} --all-name --with-gnome
  
