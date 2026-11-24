@@ -369,6 +369,28 @@ done
         ok, seconds = self.wait("after close", lambda: "edited on a" in self.ssh("b", f"cat {path}"), 240, 3)
         self.emit("b: the edit is applied once the app closes", ok, f"{seconds:.0f} s after the check (app closed at ~75 s)")
 
+    def s_settings(self) -> None:
+        """Settings, Appearance and Keyboard (ADR-054 §3): a change on one computer reaches the other in a minute."""
+        get = lambda name, schema, key: self.user(name, f"gsettings get {schema} {key}", check=False).strip()  # noqa: E731
+        self.user("a", "gsettings set org.gnome.desktop.interface color-scheme prefer-dark; "
+                       "gsettings set org.gnome.desktop.interface accent-color teal; "
+                       "gsettings set org.gnome.desktop.wm.preferences button-layout 'close:appmenu'")
+        changed = time.monotonic()
+        def arrived() -> bool:
+            return (get("b", "org.gnome.desktop.interface", "color-scheme") == "'prefer-dark'"
+                    and get("b", "org.gnome.desktop.interface", "accent-color") == "'teal'"
+                    and get("b", "org.gnome.desktop.wm.preferences", "button-layout") == "'close:appmenu'")
+        ok, _ = self.wait("settings", arrived, 300, 3)
+        self.emit("b: dark mode, accent and a window setting from a", ok, f"{time.monotonic() - changed:.0f} s after the change")
+        self.user("b", "gsettings set org.gnome.desktop.input-sources sources \"[('xkb', 'us'), ('xkb', 'de')]\"")
+        changed = time.monotonic()
+        ok, _ = self.wait("keyboard", lambda: "('xkb', 'de')" in get("a", "org.gnome.desktop.input-sources", "sources"), 300, 3)
+        self.emit("a: a keyboard layout added on b", ok, f"{time.monotonic() - changed:.0f} s after the change")
+        categories = self.status("b").get("categories", {})
+        self.emit("b: Same wallpaper everywhere is off by default; Settings, Appearance and Keyboard on",
+                  categories.get("wallpaper") is False and all(categories.get(c) for c in ("settings", "appearance", "keyboard")),
+                  json.dumps(categories))
+
     def s_conflict(self) -> None:
         path = f"$XDG_DATA_HOME/org.gnome.TextEditor/drafts/proof-draft"
         for name in ("a", "b"):
