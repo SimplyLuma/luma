@@ -27,6 +27,10 @@ start of a store tree or capsule gets, and then runs bubblewrap:
   ``capsule_secrets.flatpak_bus_name(ID)`` instead. Here a broker answers to
   that name, for this application only, and a relay in front of its bus
   exchanges the two names, exactly as for capsules (``capsule_secrets``).
+* **Sound.** A bundle with ``--socket=pulseaudio`` gets its own PulseAudio
+  server's socket (``app_sound``) where flatpak puts the session's, so its
+  recording follows the microphone permission. When that server cannot start
+  the place stays an empty file, never the session's socket.
 
 What runs after the sandbox starts is one helper process per start, a child
 of bubblewrap's own process: it puts the grants on top, owns the broker and
@@ -51,6 +55,7 @@ from . import app_identity, capsule_secrets, flatpak_permissions, permission_vie
 
 NSENTER = "/usr/bin/nsenter"
 SANDBOX_BUS = "/run/flatpak/bus"
+SANDBOX_PULSE = "/run/flatpak/pulse/native"
 _BINDS = {"--bind", "--ro-bind", "--bind-try", "--ro-bind-try"}
 ADOPTION_SECONDS = 90 * 24 * 3600
 
@@ -251,6 +256,7 @@ class Start:
         self.secrets = ""
         self.relay: capsule_secrets.Relay | None = None
         self.server: socket.socket | None = None
+        self.sound = ""
 
     def plan_view(self) -> None:
         fixed = fixed_filesystems(self.app, self.info, self.data_home)
@@ -281,6 +287,18 @@ class Start:
                                            Path(upstream), capsule_secrets.SERVICE, self.secrets)
         self.server = self.relay.listen()
 
+    def plan_sound(self) -> None:
+        sockets = self.info.get("Context", "sockets", fallback="") if self.info.has_section("Context") else ""
+        if "pulseaudio" not in [item.strip() for item in sockets.split(";")]:
+            return
+        self.sound = "/dev/null"  # closed until its own server is there: never the session's socket
+        from . import app_sound
+        path = app_sound.start(self.app, self.runtime)
+        if path is None:
+            log(f"{self.app}: its sound server did not start; no PulseAudio for this start")
+            return
+        self.sound = str(path)
+
     def extra(self, block: int) -> list[str]:
         options: list[str] = []
         if self.view is not None:
@@ -289,6 +307,8 @@ class Start:
                 options += ["--bind", source, target]
         if self.relay is not None:
             options += ["--bind", str(self.relay.path), SANDBOX_BUS]
+        if self.sound:
+            options += ["--ro-bind", self.sound, SANDBOX_PULSE]
         if block >= 0:
             options += ["--block-fd", str(block)]
         return options
@@ -373,6 +393,10 @@ def helper(options: dict[str, str], arguments: list[str], parent: int, report: i
     except Exception as error:  # noqa: BLE001 - the Secret Service stays out of reach
         log(f"{app}: no keyring broker: {error}")
         start.relay = start.server = None
+    try:
+        start.plan_sound()
+    except Exception as error:  # noqa: BLE001 - closed (plan_sound set /dev/null first)
+        log(f"{app}: no sound for this start: {error}")
     plan = start.plan()
     with os.fdopen(report, "w") as stream:
         stream.write(json.dumps(plan))

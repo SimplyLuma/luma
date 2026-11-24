@@ -199,6 +199,40 @@ def _wrap_no_system(function):
     return call
 
 
+class Sound(unittest.TestCase):
+    def start(self, sockets):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        runtime = Path(directory.name)
+        (runtime / ".flatpak/4").mkdir(parents=True)
+        (runtime / ".flatpak/4/info").write_text(f"[Context]\nsockets={sockets}\n")
+        return flatpak_view.Start(APP, "4", [], home=runtime, runtime=runtime, data_home=runtime)
+
+    def test_own_server_in_place_of_the_sessions(self):
+        start = self.start("wayland;pulseaudio;")
+        with mock.patch("luma_installer.app_sound.start", return_value=Path("/run/user/1000/luma-sound/x/native")):
+            start.plan_sound()
+        self.assertEqual(start.extra(-1), ["--ro-bind", "/run/user/1000/luma-sound/x/native", flatpak_view.SANDBOX_PULSE])
+
+    def test_closed_when_its_server_cannot_start(self):
+        start = self.start("pulseaudio;")
+        with mock.patch("luma_installer.app_sound.start", return_value=None):
+            start.plan_sound()
+        self.assertEqual(start.extra(-1), ["--ro-bind", "/dev/null", flatpak_view.SANDBOX_PULSE])
+        start = self.start("pulseaudio;")
+        with mock.patch("luma_installer.app_sound.start", side_effect=OSError("boom")):
+            with self.assertRaises(OSError):
+                start.plan_sound()
+        self.assertEqual(start.sound, "/dev/null")
+
+    def test_nothing_without_the_pulseaudio_socket(self):
+        start = self.start("wayland;!pulseaudio;")
+        with mock.patch("luma_installer.app_sound.start") as begin:
+            start.plan_sound()
+        begin.assert_not_called()
+        self.assertEqual(start.extra(-1), [])
+
+
 class FailOpen(unittest.TestCase):
     def test_any_failure_runs_bubblewrap_as_flatpak_asked(self):
         command = ["/usr/bin/bwrap", "--args", "99", "--", "notes"]
