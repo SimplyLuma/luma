@@ -45,7 +45,9 @@ without a configure (mapped while Xwayland was starting) is placed when
 shown; a window that arrives after the restore doesn't take the focus;
 the focused window keeps the focus for 3 s against apps presenting late,
 until the person types or clicks; apps that reopen their own windows get
-3 s before being asked for more.
+3 s before being asked for more. The shield going up is the lock also for
+an account without a password, whose shield shows without locking: its
+session is saved then, and the offer comes when the shield goes down.
 ---
 diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
 index 21e3eec..a259d13 100644
@@ -660,7 +662,7 @@ index 0000000..96d6ecf
 +    }
 +}
 diff --git a/js/ui/lumaSession.js b/js/ui/lumaSession.js
-index 502e3a9..e1f7dae 100644
+index 502e3a9..22c5638 100644
 --- a/js/ui/lumaSession.js
 +++ b/js/ui/lumaSession.js
 @@ -12,6 +12,7 @@
@@ -718,16 +720,29 @@ index 502e3a9..e1f7dae 100644
          };
      }
  
-@@ -543,6 +550,8 @@ export class LumaSession {
-         Main.screenShield?.connectObject('locked-changed', () => {
-             if (Main.screenShield.locked)
+@@ -540,16 +547,27 @@ export class LumaSession {
+     }
+ 
+     _watchSession() {
+-        Main.screenShield?.connectObject('locked-changed', () => {
+-            if (Main.screenShield.locked)
++        // The shield going up is the lock, also for an account without a
++        // password, whose shield shows without locking (screenShield.js lock()).
++        const shield = () => {
++            const up = Main.screenShield.locked || Main.screenShield.active;
++            if (up === this._shieldUp)
++                return;
++            this._shieldUp = up;
++            if (up)
                  this.snapshot('lock').catch(logError);
+-        }, this);
 +            else
 +                this._checkOffer().catch(logError);
-         }, this);
++        };
++        Main.screenShield?.connectObject('locked-changed', shield, 'active-changed', shield, this);
  
          const loginManager = LoginManager.getLoginManager();
-@@ -550,6 +559,8 @@ export class LumaSession {
+         this._takeSleepInhibitor();
          loginManager.connectObject('prepare-for-sleep', (_lm, aboutToSuspend) => {
              if (!aboutToSuspend) {
                  this._takeSleepInhibitor();
@@ -736,7 +751,7 @@ index 502e3a9..e1f7dae 100644
                  return;
              }
              const release = () => {
-@@ -602,6 +613,12 @@ export class LumaSession {
+@@ -602,6 +620,12 @@ export class LumaSession {
      // --- restore ---------------------------------------------------------
  
      _restoreAtLogin() {
@@ -749,7 +764,7 @@ index 502e3a9..e1f7dae 100644
          if (!this.reopenWindows)
              return;
          const path = GLib.build_filenamev([this._dir, 'current.json']);
-@@ -644,12 +661,29 @@ export class LumaSession {
+@@ -644,12 +668,29 @@ export class LumaSession {
              wm.append_new_workspace(false, global.get_current_time());
  
          const slots = (snapshot.windows ?? []).map((w, index) => ({...w, index, window: null}));
@@ -780,7 +795,7 @@ index 502e3a9..e1f7dae 100644
          this._restoring = restoring;
  
          const byApp = new Map();
-@@ -704,6 +738,14 @@ export class LumaSession {
+@@ -704,6 +745,14 @@ export class LumaSession {
              if (config.get_is_initial())
                  this._configure(w, config);
          }, this);
@@ -795,7 +810,7 @@ index 502e3a9..e1f7dae 100644
      }
  
      _slotFor(window) {
-@@ -742,8 +784,12 @@ export class LumaSession {
+@@ -742,8 +791,12 @@ export class LumaSession {
          const savedMonitor = (restoring.snapshot.monitors ?? []).find(m => m.index === slot.monitor);
          const currentMonitor = restoring.current.find(m => m.index === monitor) ?? restoring.current[0];
          const area = currentMonitor.workArea;
@@ -810,7 +825,7 @@ index 502e3a9..e1f7dae 100644
          const floating = exact ? slot.floating : fit(unshare(slot.floatingShare, area), area);
          const frame = exact ? slot.frame : fit(unshare(slot.frameShare, area), area);
          return {monitor, area, floating, frame, exact};
-@@ -751,8 +797,11 @@ export class LumaSession {
+@@ -751,8 +804,11 @@ export class LumaSession {
  
      _configure(window, config) {
          const slot = this._slotFor(window);
@@ -823,7 +838,7 @@ index 502e3a9..e1f7dae 100644
          const restoring = this._restoring ?? this._late;
          slot.window = window;
          restoring.result.placed++;
-@@ -765,6 +814,11 @@ export class LumaSession {
+@@ -765,6 +821,11 @@ export class LumaSession {
              this._checkRestoreDone();
          };
          window.connectObject('shown', ready, this);
@@ -835,7 +850,7 @@ index 502e3a9..e1f7dae 100644
          if (slot.minimized) {
              GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
                  ready();
-@@ -779,6 +833,8 @@ export class LumaSession {
+@@ -779,6 +840,8 @@ export class LumaSession {
          slot.target = target;
          if (window.is_restored_from_session?.()) {
              log(`${slot.app}: restored by its client`);
@@ -844,7 +859,7 @@ index 502e3a9..e1f7dae 100644
          } else {
              const r = slot.state === 'floating' ? target.frame : target.floating;
              // set_rect() takes the rectangle by value, which GJS can't pass.
-@@ -808,13 +864,37 @@ export class LumaSession {
+@@ -808,13 +871,37 @@ export class LumaSession {
          if (slot.minimized)
              window.minimize();
          const late = restoring === this._late;
@@ -883,7 +898,7 @@ index 502e3a9..e1f7dae 100644
      // An app that doesn't reopen its own windows opens one; once no new
      // window of it has come for a moment, ask it for one more, until every
      // window of it in the snapshot is there.
-@@ -880,6 +960,7 @@ export class LumaSession {
+@@ -880,6 +967,7 @@ export class LumaSession {
              wm.get_workspace_by_index(active).activate(time);
          const focus = slots.find(s => s.focus && s.window && !s.window.minimized);
          if (focus) {
@@ -891,7 +906,7 @@ index 502e3a9..e1f7dae 100644
              Main.activateWindow(focus.window, time);
              // A client's own user time (an X11 client's, a startup token's)
              // can be ahead of the server time and turn the activation into
-@@ -889,9 +970,11 @@ export class LumaSession {
+@@ -889,9 +977,11 @@ export class LumaSession {
              if (global.display.focus_window !== focus.window)
                  log(`${focus.app}: window ${focus.index} could not take the focus`);
          }
@@ -904,7 +919,7 @@ index 502e3a9..e1f7dae 100644
          log(`restored ${result.placed} of ${result.windows} windows in ${result.seconds.toFixed(1)} s` +
              (result.missing.length ? `; not installed: ${result.missing.join(', ')}` : '') +
              (result.unplaced.length ? `; didn't open in time: ${result.unplaced.join(', ')}` : ''));
-@@ -905,25 +988,146 @@ export class LumaSession {
+@@ -905,25 +995,146 @@ export class LumaSession {
                  return GLib.SOURCE_REMOVE;
              });
          }
