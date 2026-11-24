@@ -3,7 +3,7 @@
 # the Hub module are live; it runs as a user-level preview until then.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -73,6 +73,11 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Mon Nov 23 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.2
+- Ships the S2 chain fix (#580): no device added during a pending removal
+  gets the next key when the recovery key is replaced.
+- Never-synced files nested in an app's folder (its keyring file, locks)
+  survive an update; join exits once join-confirm took the approval.
 * Mon Nov 23 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.1
 - Re-review fixes: approve checks and wraps from one request; capped, visible
   join answers; the joining device waits for the person's confirmation;
