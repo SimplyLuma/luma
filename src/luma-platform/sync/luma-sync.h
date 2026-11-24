@@ -22,6 +22,16 @@
  * Versions are opaque strings. A write names the version it was made over
  * (its base); NULL or "" means "this record should not exist yet".
  *
+ * Times are milliseconds since the Unix epoch, UTC, in every accessor that
+ * ends in _ms. Record and sibling times come from the hybrid logical clock
+ * that orders versions (§3.5), never from a writer's raw wall clock.
+ *
+ * Change tokens belong to the app. The store never advances one by itself:
+ * luma_sync_store_fetch_changes() takes the app's token and returns the
+ * records with the next token, and changes no state in the store. An app
+ * saves the next token only once it has applied the records, so a crash in
+ * between fetches the same records again (crash-safe, at-least-once).
+ *
  * Every async call has a _finish and a blocking variant. The blocking
  * variants never wait for the network; they are safe to call while an app
  * quits ("write and quit", §3.6).
@@ -42,7 +52,7 @@ G_BEGIN_DECLS
 #define LUMA_SYNC_MAX_ASSETS_PER_RECORD 32
 #define LUMA_SYNC_MAX_INLINE_ASSET_BYTES (G_GINT64_CONSTANT (64) * 1024 * 1024)
 #define LUMA_SYNC_MAX_ON_DEMAND_ASSET_BYTES (G_GINT64_CONSTANT (16) * 1000 * 1000 * 1000)
-#define LUMA_SYNC_MAX_SIBLINGS 4
+#define LUMA_SYNC_MAX_VERSIONS 4 /* the current version and up to three siblings */
 #define LUMA_SYNC_MAX_LEASE_SECONDS 3600
 
 /* ------------------------------------------------------------------ enums */
@@ -62,8 +72,26 @@ G_BEGIN_DECLS
  * @LUMA_SYNC_STATUS_UNAVAILABLE: there is no Sync portal; data stays in the
  *   app's own folder on this device.
  *
- * Whether the app's data leaves the device. In every state but
- * @LUMA_SYNC_STATUS_UNVERIFIED calls work locally and writes queue.
+ * Whether the app's data leaves the device.
+ *
+ * - @LUMA_SYNC_STATUS_AVAILABLE: writes are answered %LUMA_SYNC_OUTCOME_SAVED
+ *   (or kept-both, conflict…) and leave in the service's next sync cycle.
+ * - @LUMA_SYNC_STATUS_OFF, @LUMA_SYNC_STATUS_NO_ACCOUNT,
+ *   @LUMA_SYNC_STATUS_NOT_ALLOWED, @LUMA_SYNC_STATUS_OFFERED and
+ *   @LUMA_SYNC_STATUS_NOT_APPROVED: calls work locally and writes are answered
+ *   %LUMA_SYNC_OUTCOME_QUEUED; they leave if the state changes, within the
+ *   app's outbox cap (64 MB).
+ * - @LUMA_SYNC_STATUS_REVOKED (Luma suspended or revoked the app): calls work
+ *   locally and writes are answered %LUMA_SYNC_OUTCOME_LOCAL: saved on this
+ *   device only, never queued and never synced. The outbox was dropped.
+ * - @LUMA_SYNC_STATUS_UNVERIFIED: nothing is stored; every call but status
+ *   fails with %LUMA_SYNC_ERROR_REFUSED.
+ * - @LUMA_SYNC_STATUS_UNAVAILABLE: no portal; data stays in the app's own
+ *   folder and writes are answered %LUMA_SYNC_OUTCOME_LOCAL.
+ *
+ * A store's status is the app's, except that a zone label Luma hasn't
+ * approved for the app gives that store @LUMA_SYNC_STATUS_NOT_APPROVED with
+ * exactly the same behaviour as an app that isn't approved.
  */
 typedef enum {
   LUMA_SYNC_STATUS_AVAILABLE,
@@ -101,12 +129,18 @@ typedef enum {
  *   result carries the current record.
  * @LUMA_SYNC_OUTCOME_KEPT_BOTH: the base was stale; the write was kept and the
  *   other version became a sibling (or the other way round, by clock).
- * @LUMA_SYNC_OUTCOME_QUEUED: kept on the device and waiting to leave; when it
- *   does it always resolves as keep-both (§3.5) and %LumaSyncStore::changed
- *   reports the outcome.
+ * @LUMA_SYNC_OUTCOME_QUEUED: kept on the device and waiting to leave (Sync
+ *   can't send it now); when it does it always resolves as keep-both (§3.5)
+ *   and %LumaSyncStore::changed nudges the app to fetch the outcome. A queued
+ *   write that is already stale against the device's mirror answers
+ *   @LUMA_SYNC_OUTCOME_KEPT_BOTH instead, with %LUMA_SYNC_RECORD_QUEUED on the
+ *   record.
  * @LUMA_SYNC_OUTCOME_TOO_MANY_SIBLINGS: it would have made a fifth version;
  *   nothing changed and the result carries the current record and its
  *   siblings. Call luma_sync_store_resolve_siblings() first.
+ * @LUMA_SYNC_OUTCOME_LOCAL: saved on this device only and never synced: Luma
+ *   suspended or revoked the app (%LUMA_SYNC_STATUS_REVOKED), or there is no
+ *   portal (%LUMA_SYNC_STATUS_UNAVAILABLE).
  *
  * What a write did.
  */
@@ -116,6 +150,7 @@ typedef enum {
   LUMA_SYNC_OUTCOME_KEPT_BOTH,
   LUMA_SYNC_OUTCOME_QUEUED,
   LUMA_SYNC_OUTCOME_TOO_MANY_SIBLINGS,
+  LUMA_SYNC_OUTCOME_LOCAL,
 } LumaSyncOutcome;
 
 /**
@@ -174,10 +209,18 @@ typedef enum {
  *   record, at most 64 MiB.
  * @LUMA_SYNC_ASSET_FLAGS_ON_DEMAND: an on-demand asset: device-held, at most
  *   16 GB; its metadata syncs and the bytes move when a device asks or pins.
+ * @LUMA_SYNC_ASSET_FLAGS_HERE: the bytes are on this device now (without it,
+ *   not here: on another device, or still on their way).
+ * @LUMA_SYNC_ASSET_FLAGS_PINNED: the person or the app pinned it here.
+ *
+ * What an asset is and where its bytes are. luma_sync_store_put_asset()
+ * reads only %LUMA_SYNC_ASSET_FLAGS_ON_DEMAND.
  */
 typedef enum /*< flags >*/ {
   LUMA_SYNC_ASSET_FLAGS_NONE = 0,
   LUMA_SYNC_ASSET_FLAGS_ON_DEMAND = 1 << 0,
+  LUMA_SYNC_ASSET_FLAGS_HERE = 1 << 1,
+  LUMA_SYNC_ASSET_FLAGS_PINNED = 1 << 2,
 } LumaSyncAssetFlags;
 
 /**
@@ -189,7 +232,7 @@ typedef enum /*< flags >*/ {
  *   names the allowance.
  * @LUMA_SYNC_ERROR_RATE_LIMITED: too many calls (§5.2); try later.
  * @LUMA_SYNC_ERROR_REFUSED: the app's status doesn't allow it
- *   (%LUMA_SYNC_STATUS_UNVERIFIED, or a label Luma hasn't approved).
+ *   (%LUMA_SYNC_STATUS_UNVERIFIED: no publisher can be verified).
  * @LUMA_SYNC_ERROR_NOT_FOUND: no such record.
  * @LUMA_SYNC_ERROR_BAD_DESCRIPTOR: an asset descriptor that isn't a sealed
  *   memfd or a regular file outside FUSE, or that changed while copied.
@@ -265,7 +308,7 @@ const char *luma_sync_record_get_name (LumaSyncRecord *self);
 GBytes *luma_sync_record_get_value (LumaSyncRecord *self);
 const char *luma_sync_record_get_version (LumaSyncRecord *self);
 LumaSyncDevice *luma_sync_record_get_writer (LumaSyncRecord *self);
-gint64 luma_sync_record_get_time (LumaSyncRecord *self);
+gint64 luma_sync_record_get_time_ms (LumaSyncRecord *self);
 LumaSyncDevice *luma_sync_record_get_resolved_by (LumaSyncRecord *self);
 LumaSyncRecordFlags luma_sync_record_get_flags (LumaSyncRecord *self);
 gboolean luma_sync_record_get_mine (LumaSyncRecord *self);
@@ -273,6 +316,10 @@ gboolean luma_sync_record_get_held (LumaSyncRecord *self);
 gboolean luma_sync_record_get_deleted (LumaSyncRecord *self);
 gboolean luma_sync_record_get_delete_dropped (LumaSyncRecord *self);
 const char * const *luma_sync_record_get_asset_names (LumaSyncRecord *self);
+/* Asset metadata without opening it: size in bytes (-1 for no such asset)
+ * and flags (on-demand, here, pinned). */
+gint64 luma_sync_record_get_asset_size (LumaSyncRecord *self, const char *name);
+LumaSyncAssetFlags luma_sync_record_get_asset_flags (LumaSyncRecord *self, const char *name);
 GPtrArray *luma_sync_record_get_siblings (LumaSyncRecord *self);
 
 /* ------------------------------------------------------------------ write result */
@@ -298,7 +345,8 @@ LumaSyncRecord *luma_sync_write_result_get_record (LumaSyncWriteResult *self);
  * Records changed since a token, from the device's mirror: each with its
  * version, writer, time, asset names and siblings, plus the outcomes of this
  * device's queued writes (held, delete-dropped). Deleted records carry
- * %LUMA_SYNC_RECORD_DELETED and no value.
+ * %LUMA_SYNC_RECORD_DELETED and no value. The next token is the app's to
+ * keep: save it once the records are applied.
  */
 #define LUMA_TYPE_SYNC_CHANGES (luma_sync_changes_get_type ())
 G_DECLARE_FINAL_TYPE (LumaSyncChanges, luma_sync_changes, LUMA, SYNC_CHANGES, GObject)
@@ -320,9 +368,12 @@ G_DECLARE_FINAL_TYPE (LumaSyncLease, luma_sync_lease, LUMA, SYNC_LEASE, GObject)
 
 const char *luma_sync_lease_get_record (LumaSyncLease *self);
 LumaSyncDevice *luma_sync_lease_get_holder (LumaSyncLease *self);
-gint64 luma_sync_lease_get_until (LumaSyncLease *self);
+/* Milliseconds since the Unix epoch, UTC; 0 when no lease. */
+gint64 luma_sync_lease_get_until_ms (LumaSyncLease *self);
 gboolean luma_sync_lease_get_mine (LumaSyncLease *self);
-gboolean luma_sync_lease_get_held (LumaSyncLease *self);
+/* An unexpired lease exists until luma_sync_lease_get_until_ms(). Unrelated
+ * to %LUMA_SYNC_RECORD_HELD. */
+gboolean luma_sync_lease_get_active (LumaSyncLease *self);
 
 /* ------------------------------------------------------------------ asset */
 
@@ -377,28 +428,32 @@ const char *luma_sync_usage_get_limited_by (LumaSyncUsage *self);
  *
  * One zone of the app's synced data. Signals:
  *
- * - #LumaSyncStore::changed (records): records changed on another device,
- *   and the outcomes of this device's queued writes. Never fired for a
- *   write answered while the app waited.
- * - #LumaSyncStore::siblings (record): a record now has siblings, or they
- *   changed; the person may want to choose.
+ * - #LumaSyncStore::changed (no arguments): a nudge that something changed
+ *   on another device, or a queued write of this device has an outcome
+ *   (saved, kept-both, held, delete-dropped). The app calls
+ *   luma_sync_store_fetch_changes() with its token. Never fired for a write
+ *   answered while the app waited.
+ * - #LumaSyncStore::siblings (record name): a record gained or lost siblings
+ *   through a remote write or a queued write of this device; the person may
+ *   want to choose. Never fired for a %LUMA_SYNC_OUTCOME_KEPT_BOTH answered
+ *   while the app waited (the answer already carries the record).
  * - #LumaSyncStore::asset-changed (record, name, state, done, total).
  * - notify::status.
+ *
+ * Constructing a store never touches the network or blocks on the portal;
+ * the first call that needs the portal connects to it.
  */
 #define LUMA_TYPE_SYNC_STORE (luma_sync_store_get_type ())
 G_DECLARE_FINAL_TYPE (LumaSyncStore, luma_sync_store, LUMA, SYNC_STORE, GObject)
 
-LumaSyncStore *luma_sync_store_new (const char *zone);
+/* GInitable: NULL with LUMA_SYNC_ERROR_INVALID for a label that isn't
+ * [a-z0-9][a-z0-9._-]{0,31}. */
+LumaSyncStore *luma_sync_store_new (const char *zone, GError **error);
 const char *luma_sync_store_get_zone (LumaSyncStore *self);
 gboolean luma_sync_store_get_local_only (LumaSyncStore *self);
 
-/* The change token the next fetch starts from. An app that keeps its own
- * copy of the records saves it with them and sets it back at start; NULL
- * starts from the beginning. */
-const char *luma_sync_store_get_token (LumaSyncStore *self);
-void luma_sync_store_set_token (LumaSyncStore *self, const char *token);
-
-/* Status: the last known status, updated by notify::status. */
+/* Status: this store's last known status (the app's, or NOT_APPROVED for a
+ * label Luma hasn't approved), updated by notify::status. */
 LumaSyncStatus luma_sync_store_get_status (LumaSyncStore *self);
 LumaSyncDevice *luma_sync_store_get_device (LumaSyncStore *self);
 LumaSyncUsage *luma_sync_store_get_usage (LumaSyncStore *self);
@@ -407,8 +462,8 @@ void luma_sync_store_refresh_status (LumaSyncStore *self, GCancellable *cancella
 LumaSyncStatus luma_sync_store_refresh_status_finish (LumaSyncStore *self, GAsyncResult *result, GError **error);
 LumaSyncStatus luma_sync_store_refresh_status_sync (LumaSyncStore *self, GCancellable *cancellable, GError **error);
 
-/* Start delivering ::changed, ::siblings and ::asset-changed. Fetches what
- * changed since the token first. */
+/* Start delivering ::changed, ::siblings and ::asset-changed. One ::changed
+ * nudge follows at once, so an app fetches from its saved token. */
 void luma_sync_store_subscribe (LumaSyncStore *self, GCancellable *cancellable,
                                 GAsyncReadyCallback callback, gpointer user_data);
 gboolean luma_sync_store_subscribe_finish (LumaSyncStore *self, GAsyncResult *result, GError **error);
@@ -448,8 +503,9 @@ LumaSyncWriteResult *luma_sync_store_remove_finish (LumaSyncStore *self, GAsyncR
 LumaSyncWriteResult *luma_sync_store_remove_sync (LumaSyncStore *self, const char *name, const char *base,
                                                   GCancellable *cancellable, GError **error);
 
-/* FetchChanges: what changed since a token (NULL: everything). Also what
- * ::changed delivers; an app normally only listens. */
+/* FetchChanges: what changed since the app's token (NULL: everything), with
+ * the next token. Changes nothing in the store; call again while
+ * luma_sync_changes_get_more(). */
 LumaSyncChanges *luma_sync_store_fetch_changes (LumaSyncStore *self, const char *token, GCancellable *cancellable,
                                                 GError **error);
 
@@ -498,9 +554,11 @@ gboolean luma_sync_store_release (LumaSyncStore *self, const char *record, GCanc
 
 /* ResolveSiblings: the person chose a version (the current one or a
  * sibling). The kept content gets a new version with its original writer and
- * time, and resolved_by set to this device. */
-LumaSyncRecord *luma_sync_store_resolve_siblings (LumaSyncStore *self, const char *record, const char *keep,
-                                                  GCancellable *cancellable, GError **error);
+ * time, and resolved_by set to this device. SAVED, or CONFLICT (keep is no
+ * longer a live version) or TOO_MANY_SIBLINGS when a new version raced it;
+ * both carry the record as it now is. */
+LumaSyncWriteResult *luma_sync_store_resolve_siblings (LumaSyncStore *self, const char *record, const char *keep,
+                                                       GCancellable *cancellable, GError **error);
 
 /* DeleteZone: the app's own data in this zone, on every device. Kept for 30
  * days in Settings, where the person can restore it (§9.2). */
