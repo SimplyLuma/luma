@@ -117,41 +117,41 @@ verdict() { # verdict MERGE: refuse unless CI allows main to move; sets owed
   esac
 }
 
-# Phase A
-if [ -n "$resume" ]; then
-  merge=$(git rev-parse --verify -q "$resume^{commit}") || { git fetch -q origin "refs/interim/merge/$branch"; merge=$(git rev-parse FETCH_HEAD); }
-  [ "${merge:0:${#resume}}" = "$resume" ] || die "no merge commit $resume (refs/interim/merge/$branch is ${merge:0:8})"
-  [ "$(git rev-parse "$merge^2")" = "$head" ] || die "$branch moved since ${merge:0:8} was built; merge again"
-  git -c advice.detachedHead=false checkout -q --detach "$merge"
-  base=$(git rev-parse "$merge^1")
-else
-  base=$(git rev-parse origin/main)
-  merge_onto "$base"; merge=$(git rev-parse HEAD)
-fi
-say "main ${base:0:8}, $branch ${head:0:8}, merge commit ${merge:0:8} ($(git diff --name-only "$base" "$merge" | wc -l) files)"
-rules "$base" "$merge"
-LUMA_INTERIM_MERGE= git push -q -f origin "$merge:refs/interim/merge/$branch"
-ciargs=(--commit "$merge" --base "$base"); [ $checks_only = 1 ] && ciargs+=(--only-checks); [ $full = 1 ] && ciargs+=(--full)
-[ -f "$ART/$merge/ci.json" ] && ciargs+=(--continue)
-python3 -I "$HERE/ci.py" run "${ciargs[@]}" || true
-verdict "$merge"
-[ $checks_only = 1 ] && { say "CHECKS-ONLY: ${merge:0:8} passed; main not moved"; exit 0; }
-
-# Phase B
-exec 8> "$ROOT/locks/merge.lock"
-flock -w 7200 8 || die "main lock busy for 2 h"
-[ -e "$ROOT/FROZEN" ] && die "interim merges are frozen ($ROOT/FROZEN: GitHub re-sync)"
-git fetch -q origin main
-now=$(git rev-parse FETCH_HEAD)
-if [ "$now" != "$base" ]; then
-  say "main moved ${base:0:8} -> ${now:0:8}; merging again and reusing the builds of ${merge:0:8}"
-  first=$merge
-  merge_onto "$now"; merge=$(git rev-parse HEAD)
-  rules "$now" "$merge"
+# Phase A, then Phase B; when main moved meanwhile, Phase A again on the new main, reusing the
+# builds that main's own changes cannot have affected.
+first=
+while :; do
+  if [ -n "$resume" ]; then
+    merge=$(git rev-parse --verify -q "$resume^{commit}") || { git fetch -q origin "refs/interim/merge/$branch"; merge=$(git rev-parse FETCH_HEAD); }
+    [ "${merge:0:${#resume}}" = "$resume" ] || die "no merge commit $resume (refs/interim/merge/$branch is ${merge:0:8})"
+    [ "$(git rev-parse "$merge^2")" = "$head" ] || die "$branch moved since ${merge:0:8} was built; merge again"
+    git -c advice.detachedHead=false checkout -q --detach "$merge"
+    base=$(git rev-parse "$merge^1"); resume=
+  else
+    [ -n "${base:-}" ] || base=$(git rev-parse origin/main)
+    merge_onto "$base"; merge=$(git rev-parse HEAD)
+  fi
+  say "main ${base:0:8}, $branch ${head:0:8}, merge commit ${merge:0:8} ($(git diff --name-only "$base" "$merge" | wc -l) files)"
+  rules "$base" "$merge"
   LUMA_INTERIM_MERGE= git push -q -f origin "$merge:refs/interim/merge/$branch"
-  python3 -I "$HERE/ci.py" run --commit "$merge" --base "$now" --reuse-builds "$first" $([ $full = 1 ] && echo --full) || true
+  ciargs=(--commit "$merge" --base "$base"); [ $checks_only = 1 ] && ciargs+=(--only-checks); [ $full = 1 ] && ciargs+=(--full)
+  [ -f "$ART/$merge/ci.json" ] && ciargs+=(--continue)
+  [ -n "$first" ] && ciargs+=(--reuse-builds "$first")
+  python3 -I "$HERE/ci.py" run "${ciargs[@]}" || true
   verdict "$merge"
-fi
+  [ $checks_only = 1 ] && { say "CHECKS-ONLY: ${merge:0:8} passed; main not moved"; exit 0; }
+
+  # Phase B
+  exec 8> "$ROOT/locks/merge.lock"
+  flock -w 7200 8 || die "main lock busy for 2 h"
+  [ -e "$ROOT/FROZEN" ] && die "interim merges are frozen ($ROOT/FROZEN: GitHub re-sync)"
+  git fetch -q origin main
+  now=$(git rev-parse FETCH_HEAD)
+  [ "$now" = "$base" ] && break
+  exec 8>&-
+  say "main moved ${base:0:8} -> ${now:0:8}; merging again, reusing unaffected builds of ${merge:0:8}"
+  first=$merge base=$now
+done
 # Move main (the repo's hook accepts only this path, and only fast-forward).
 LUMA_INTERIM_MERGE=1 git push -q origin "$merge:refs/heads/main" || die "main push refused"
 printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$merge" "$branch" "$head" "${pr:--}" "${owed:-none}" >> "$ROOT/merged.tsv"
