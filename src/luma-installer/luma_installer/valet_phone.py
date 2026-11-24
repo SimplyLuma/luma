@@ -20,7 +20,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gtk, Pango
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
 from luma_appkit import (ActionCenter, AppIcon, BarAction, BarProgress, ScrollView, Switch, ToastHost,
                          apply_type, icons)
@@ -43,6 +43,9 @@ _STYLE = """
 /* v71 .vlp: 56 under the clock, the 16 gutter; the room above the bar is the kit's safe area. */
 .valet-phone { padding: 56px 16px 0; }
 .valet-phone-head { padding: 12px 0 18px; }
+/* app-perms sheetPhone (.vlp-hd): the hero's 6/18 margin (v71 .vlhero) and a 13.5 px byline. */
+.valet-phone-head.access .valet-phone-hero { margin: 6px 0 18px; }
+.valet-phone-head.access .valet-phone-sub { font-size: 13.5px; }
 .valet-phone-sub, .valet-phone-status { color: @luma_ink_secondary; }
 .valet-phone-mark { color: @luma_good; }
 .valet-phone-mark.warn, .valet-phone-sig.warn { color: @luma_warning_ink; }
@@ -77,8 +80,61 @@ _STYLE = """
 .valet-phone-total { margin: 12px 4px 0; }
 .valet-phone-home-icon { border-radius: 24px; min-width: 72px; min-height: 72px; color: @luma_ink_secondary; }
 .valet-phone-home-copy { color: @luma_muted; }
+/* ADR-052 step 3 (app-perms ap.js sheetPhone): the facts strip between hairlines, Files as
+   Settings' radio rows, Uses as switch rows, the Never line. */
+.valet-phone-strip { margin-top: 0; padding: 12px 0; box-shadow: inset 0 1px 0 @luma_border, inset 0 -1px 0 @luma_border; }
+.valet-phone-strip > box { padding: 0 4px; box-shadow: inset -1px 0 0 @luma_border; }
+.valet-phone-strip > box:last-child { box-shadow: none; }
+.valet-phone-strip-value { font-size: 14px; font-weight: 700; }
+.valet-phone-strip-key { font-size: 11.5px; color: @luma_muted; }
+.valet-phone-access-heading { margin: 22px 4px 0; font-size: 13px; font-weight: 650; color: @luma_ink_secondary; }
+button.valet-phone-row.choice { min-height: 42px; }
+.valet-radio { min-width: 18px; min-height: 18px; border-radius: 999px; box-shadow: inset 0 0 0 1.5px @luma_faint; }
+.valet-radio.on { background: @luma_check_on; box-shadow: none; }
+.valet-radio.on > box { margin: 5.5px; min-width: 7px; min-height: 7px; border-radius: 999px; background: #fff; }
+.valet-phone-never { margin: 16px 4px 0; border-spacing: 8px; }
+.valet-phone-folders { padding: 0 14px 12px 44px; }
+.valet-phone-never > image { -gtk-icon-size: 14px; color: @luma_good; margin-top: 1px; }
+.valet-phone-never > label { font-size: 12px; color: @luma_muted; }
+/* TV: the same column at TV scale (x1.5), remote focus an inset 3 px white ring */
+.valet-phone.tv { padding: 84px 24px 0; }
+.valet-phone.tv .valet-phone-strip { padding: 18px 0; }
+.valet-phone.tv .valet-phone-strip-value { font-size: 21px; }
+.valet-phone.tv .valet-phone-strip-key { font-size: 17.25px; }
+.valet-phone.tv .valet-phone-access-heading { margin: 33px 6px 0; font-size: 19.5px; }
+.valet-phone.tv .valet-phone-list { border-radius: 30px; margin-top: 15px; }
+.valet-phone.tv button.valet-phone-row { min-height: 63px; padding: 12px 21px; }
+.valet-phone.tv button.valet-phone-row:focus-visible { outline: none; border-radius: 18px; box-shadow: inset 0 0 0 4.5px #fff; }
+.valet-phone.tv .valet-radio { min-width: 27px; min-height: 27px; box-shadow: inset 0 0 0 2.25px @luma_faint; }
+.valet-phone.tv .valet-radio.on { box-shadow: none; }
+.valet-phone.tv .valet-radio.on > box { margin: 8.25px; min-width: 10.5px; min-height: 10.5px; }
+.valet-phone.tv .valet-phone-never { margin: 24px 6px 0; }
+.valet-phone.tv .valet-phone-never > label { font-size: 18px; }
+.valet-phone.tv .valet-phone-never > image { -gtk-icon-size: 21px; }
+/* The header and the rows' words at x1.5 too (.vlp-hd h1 26, .vtdev 13.5, .vlp-row b 14.5, small 12). */
+.valet-phone.tv .valet-phone-head label.lumaui-t-page-title { font-size: 39px; }
+.valet-phone.tv .valet-phone-head.access .valet-phone-sub { font-size: 20.25px; }
+.valet-phone.tv button.valet-phone-row label.lumaui-t-list-title { font-size: 21.75px; }
+.valet-phone.tv button.valet-phone-row label.valet-phone-row-sub { font-size: 18px; }
+.valet-phone.tv .valet-phone-head { padding: 18px 0 27px; }
+.valet-phone.tv .valet-phone-head.access .valet-phone-hero { margin: 9px 0 30px; }
+.valet-phone.tv .valet-phone-head label.lumaui-t-page-title { margin-top: 7px; }
+.valet-phone.tv .valet-phone-head.access > box { margin-top: 12px; }
+.valet-phone.tv button.valet-phone-row label.valet-phone-row-sub { margin-top: 4px; }
+.valet-phone.tv switch.lumaui-switch { --lumaui-switch-knob: 24px; --lumaui-switch-inset: 4.5px; }
+/* The bar (Cancel, Install) at TV scale too: the window's bar metrics x1.5. */
+.lumaui-action-center.valet-tv { --lumaui-ac-bar-radius: 24px; --lumaui-ac-bar-padding: 6px; --lumaui-ac-bar-gap: 6px;
+  --lumaui-ac-bar-bottom: 36px; --lumaui-ac-control-height: 54px; --lumaui-ac-control-radius: 18px;
+  --lumaui-ac-control-padding-x: 18px; --lumaui-ac-icon: 24px; }
+.lumaui-action-center.valet-tv button.lumaui-bar-button { font-size: 19.5px; }
+.lumaui-action-center.valet-tv box.lumaui-ac-row.word-pair button.lumaui-bar-button.text { min-width: 81px; }
 """
 _style_loaded: set[int] = set()
+
+
+def _tristate(on) -> int:
+    """CHECKED reads a GtkAccessibleTristate as an int; a bool or the enum warns (G_VALUE_HOLDS_INT) and is dropped."""
+    return int(Gtk.AccessibleTristate.TRUE if on else Gtk.AccessibleTristate.FALSE)
 
 
 def install_phone_style() -> None:
@@ -128,6 +184,7 @@ class ValetPhone(Gtk.Box):
         self._width_watch = WidthWatch(self, lambda _width: self._place_home())
         self._page_key: object = None
         self._bar_key: object = None
+        self._tv_focused = False
 
     # ── drawing ─────────────────────────────────────────────────────────────
 
@@ -187,6 +244,15 @@ class ValetPhone(Gtk.Box):
             self._draw_home()
             return
         self._draw_head()
+        if t.access is not None and not t.removing:
+            # app-perms sheetPhone: header, facts, Files, Uses, Never; the decision in the bar.
+            self._draw_access()
+            if t.access_locked():
+                child = self.column.get_first_child()
+                while child is not None:
+                    child.set_sensitive(child.get_name() == "vl-phone-head")
+                    child = child.get_next_sibling()
+            return
         if t.removing and t.keep_choices.get_visible():
             self._draw_keep_choice()
         facts = t.phone_facts()
@@ -247,10 +313,12 @@ class ValetPhone(Gtk.Box):
         art = Gtk.Overlay(halign=Gtk.Align.CENTER)
         art.set_name("vl-phone-hero")
         art.add_css_class("valet-phone-hero")
-        icon = AppIcon(app_id=app_id, picture=picture, name=name, size=HERO_SIZE)
+        # The permission sheet's header (app-perms sheetPhone) draws the 88 px icon; on TV the largest app icon size, 108 (x1.5 would be 132).
+        size = (108 if self.tv else 88) if t.access is not None and not t.removing else HERO_SIZE
+        icon = AppIcon(app_id=app_id, picture=picture, name=name, size=size)
         art.set_child(icon)
         if t.hero_glyph.get_visible():
-            glyph = Gtk.Image(icon_name=t.hero_glyph.get_icon_name(), pixel_size=round(HERO_SIZE * .46),
+            glyph = Gtk.Image(icon_name=t.hero_glyph.get_icon_name(), pixel_size=round(size * .46),
                               halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
             glyph.add_css_class("valet-phone-glyph")
             art.add_overlay(glyph)
@@ -267,6 +335,8 @@ class ValetPhone(Gtk.Box):
         head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         head.set_name("vl-phone-head")
         head.add_css_class("valet-phone-head")
+        if t.access is not None and not t.removing:
+            head.add_css_class("access")
         head.append(self._hero())
         name = _label(t.name.get_label(), "page-title", weight=750, xalign=0.5)
         name.set_ellipsize(Pango.EllipsizeMode.END)
@@ -389,12 +459,12 @@ class ValetPhone(Gtk.Box):
                 line.append(switch)
                 item.set_child(line)
                 item.update_property([Gtk.AccessibleProperty.LABEL], [row["label"]])
-                item.update_state([Gtk.AccessibleState.CHECKED], [allowed])
+                item.update_state([Gtk.AccessibleState.CHECKED], [_tristate(allowed)])
 
                 def toggled(_button, c=control, s=switch):
                     c.set_active(not c.get_active())
                     s.set_active(c.get_active())
-                    _button.update_state([Gtk.AccessibleState.CHECKED], [c.get_active()])
+                    _button.update_state([Gtk.AccessibleState.CHECKED], [_tristate(c.get_active())])
 
                 item.connect("clicked", toggled)
             else:
@@ -405,6 +475,144 @@ class ValetPhone(Gtk.Box):
                     line.append(_label("Allowed" if allowed else "Not allowed", "meta", css="valet-phone-row-state"))
             item.add_css_class("valet-phone-row")
             listing.append(item)
+
+    # ── the permission sheet (ADR-052 step 3) ──────────────────────────────────
+
+    @property
+    def tv(self) -> bool:
+        return self.column.has_css_class("tv")
+
+    def set_tv(self, tv: bool) -> None:
+        """TV posture: the same column at TV scale (840 px), centred; focus starts on the file level."""
+        (self.column.add_css_class if tv else self.column.remove_css_class)("tv")
+        (self.bar.add_css_class if tv else self.bar.remove_css_class)("valet-tv")
+        self.column.set_size_request(840 if tv else -1, -1)
+        self.column.set_halign(Gtk.Align.CENTER if tv else Gtk.Align.FILL)
+        self._page_key = None
+
+    def _access_heading(self, text: str) -> None:
+        self.column.append(_label(text, "body", weight=650, css="valet-phone-access-heading"))
+
+    def _draw_facts_strip(self, facts) -> None:
+        strip = Gtk.Box(homogeneous=True)
+        strip.set_name("vl-phone-strip")
+        strip.add_css_class("valet-phone-strip")
+        strip.set_margin_top(0)
+        for key, value, *_ in [fact for fact in facts if fact[0] != "Signed by"][:4]:
+            cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            value_label = Gtk.Label(label=value, xalign=0.5)
+            value_label.add_css_class("valet-phone-strip-value")
+            value_label.set_ellipsize(Pango.EllipsizeMode.END)
+            value_label.set_max_width_chars(1)
+            value_label.set_tooltip_text(value)
+            cell.append(value_label)
+            key_label = Gtk.Label(label=key, xalign=0.5)
+            key_label.add_css_class("valet-phone-strip-key")
+            cell.append(key_label)
+            strip.append(cell)
+        self.column.append(strip)
+
+    def _choice_row(self, icon: str, title: str, subtitle: str, control: Gtk.Widget, *,
+                    role: Gtk.AccessibleRole, checked: bool, on_click) -> Gtk.Button:
+        row = Gtk.Button(accessible_role=role)
+        row.add_css_class("valet-phone-row")
+        row.add_css_class("choice")
+        line = Gtk.Box(spacing=12)
+        line.append(icons.image(icon, pixel_size=27 if self.tv else 18))
+        line.append(self._row_words(title, subtitle))
+        control.set_can_target(False)
+        control.set_can_focus(False)
+        control.set_valign(Gtk.Align.CENTER)
+        line.append(control)
+        row.set_child(line)
+        row.update_property([Gtk.AccessibleProperty.LABEL], [title])
+        row.update_state([Gtk.AccessibleState.CHECKED], [_tristate(checked)])
+        row.connect("clicked", lambda _b: on_click())
+        return row
+
+    @staticmethod
+    def _radio(on: bool) -> Gtk.Widget:
+        dot = Gtk.Box(halign=Gtk.Align.END, valign=Gtk.Align.CENTER, hexpand=False)
+        dot.add_css_class("valet-radio")
+        if on:
+            dot.add_css_class("on")
+            dot.append(Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER))
+        return dot
+
+    def _draw_access(self) -> None:
+        from .valet_access import LEVELS, NEVER, USES, DEVICE_PHONE_DETAIL
+        t = self.ticket
+        access = t.access
+        self._draw_facts_strip(t.phone_facts())
+        self._access_heading("Files")
+        levels = self._list("vl-phone-levels")
+        focus = None
+        for key, icon, title, _detail in LEVELS:
+            row = self._choice_row(icon, title, access.level_detail(key), self._radio(access.level == key),
+                                   role=Gtk.AccessibleRole.RADIO, checked=access.level == key,
+                                   on_click=lambda key=key: access.set_level(key))
+            row.set_name("vl-phone-level-" + key)
+            levels.append(row)
+            if access.level == key:
+                focus = row
+            if key == "folders" and access.chooser_open():
+                # These folders, when it wasn't suggested: the person's folders as chips under the row.
+                chips = Adw.WrapBox(child_spacing=6, line_spacing=6)
+                chips.set_name("vl-phone-folder-choice")
+                chips.add_css_class("valet-phone-folders")
+                for name in access.home_folders:
+                    chip = Gtk.ToggleButton(active=name in access.folders, label=name)
+                    chip.add_css_class("valet-use")
+                    chip.connect("toggled", lambda b, n=name: access.set_folder(n, b.get_active()))
+                    chips.append(chip)
+                levels.append(chips)
+        words = {key: (title, icon) for key, title, icon in USES}
+        if access.uses or access.device:
+            self._access_heading("Uses")
+            uses = self._list("vl-phone-uses")
+            for use in access.uses:
+                title, icon = words[use]
+                on = access.allowed.get(use, True)
+                switch = Switch(active=on)
+                switch.update_state([Gtk.AccessibleState.HIDDEN], [True])
+                row = self._choice_row(icon, title, "", switch, role=Gtk.AccessibleRole.SWITCH, checked=on,
+                                       on_click=lambda use=use: access.set_use(use, not access.allowed.get(use, True)))
+                row.set_name("vl-phone-use-" + use)
+                uses.append(row)
+            if access.device:
+                switch = Switch(active=access.device_granted)
+                switch.update_state([Gtk.AccessibleState.HIDDEN], [True])
+                row = self._choice_row(str(access.device.get("icon") or "usb"), str(access.device.get("name") or "Devices"),
+                                       DEVICE_PHONE_DETAIL, switch, role=Gtk.AccessibleRole.SWITCH,
+                                       checked=access.device_granted,
+                                       on_click=lambda: access.set_device(not access.device_granted))
+                row.set_name("vl-phone-device-request")
+                uses.append(row)
+        never = Gtk.Box(spacing=8)
+        never.set_name("vl-phone-never")
+        never.add_css_class("valet-phone-never")
+        lock = icons.image("lock", pixel_size=21 if self.tv else 14)
+        lock.set_valign(Gtk.Align.START)
+        never.append(lock)
+        line = _label(NEVER, "small", wrap=True)
+        line.set_hexpand(True)
+        # Wrap to the column instead of widening it: the TV column is centred at its natural width.
+        line.set_max_width_chars(1)
+        never.append(line)
+        self.column.append(never)
+        if self.tv and focus is not None and not self._tv_focused:
+            # Remote focus starts on the selected file level, once: a later change keeps it where it is.
+            self._tv_focused = True
+            focus.set_focus_on_click(False)
+
+            def grab() -> bool:
+                root = focus.get_root()
+                if root is not None:
+                    root.set_focus_visible(True)  # the remote's ring shows from the start
+                focus.grab_focus()
+                return GLib.SOURCE_REMOVE
+
+            GLib.idle_add(grab)
 
     def _draw_advanced_row(self) -> None:
         t = self.ticket
@@ -436,7 +644,7 @@ class ValetPhone(Gtk.Box):
             line.append(self._row_words(title, subtitle))
             row.set_child(line)
             row.update_property([Gtk.AccessibleProperty.LABEL], [title])
-            row.update_state([Gtk.AccessibleState.CHECKED], [chosen])
+            row.update_state([Gtk.AccessibleState.CHECKED], [_tristate(chosen)])
             row.connect("clicked", lambda _b, target=button: target.set_active(True))
             listing.append(row)
 

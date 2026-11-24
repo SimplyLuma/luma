@@ -18,7 +18,7 @@ from . import versions
 from .versions import Version
 
 __all__ = (
-    "Graph", "Release", "Rollout", "RollbackTarget", "GraphError", "StaleGraph",
+    "Graph", "Release", "Rollout", "RollbackTarget", "DeviceHold", "GraphError", "StaleGraph",
     "parse_graph", "check_freshness", "rollout_reach", "select_target", "select_switch_now",
     "Decision", "MAX_GRAPH_BYTES", "FRESHNESS_SECONDS", "FUTURE_TOLERANCE_SECONDS",
 )
@@ -36,6 +36,8 @@ CHANNELS = ("stable", "beta", "nightly")
 IMPORTANCE = ("normal", "security")
 
 _COMMIT = re.compile(r"[0-9a-f]{64}\Z")
+_TARGET = re.compile(r"[a-z0-9][a-z0-9,._-]{0,63}\Z")
+MAX_DEVICE_HOLDS = 64
 _ARCH = re.compile(r"[a-z0-9_]{1,16}\Z")
 
 
@@ -65,6 +67,16 @@ class RollbackTarget:
 
 
 @dataclass(frozen=True)
+class DeviceHold:
+    """One ARM image serves many devices. A release that one device class has
+    not yet passed its own check on is held for that class only: those devices
+    stay on their last good release while every other device updates."""
+
+    hardware_target: str
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class Release:
     version: Version
     commit: str
@@ -82,6 +94,11 @@ class Release:
     #: What people call the release ("Luma (Prairie, Beta 1)"). Optional and
     #: presentation only: selection never reads it, and a graph without it parses.
     display_name: str = ""
+    #: Device classes this release is not offered to yet (see DeviceHold).
+    device_holds: tuple[DeviceHold, ...] = ()
+
+    def held_for(self, targets) -> DeviceHold | None:
+        return next((hold for hold in self.device_holds if hold.hardware_target in targets), None)
 
 
 @dataclass(frozen=True)
@@ -156,6 +173,25 @@ def _rollout(value, where: str) -> Rollout | None:
     return Rollout(start, float(percentage), duration)
 
 
+def _device_holds(value, where: str) -> tuple[DeviceHold, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or len(value) > MAX_DEVICE_HOLDS:
+        raise GraphError(f"{where} must be a list of at most {MAX_DEVICE_HOLDS} holds")
+    holds = []
+    for index, item in enumerate(value):
+        at = f"{where}[{index}]"
+        if not isinstance(item, dict):
+            raise GraphError(f"{at} must be an object")
+        target = item.get("hardware_target")
+        if not isinstance(target, str) or not _TARGET.match(target):
+            raise GraphError(f"{at}.hardware_target is invalid")
+        if any(hold.hardware_target == target for hold in holds):
+            raise GraphError(f"{where} holds {target} twice")
+        holds.append(DeviceHold(target, _text(item.get("reason", ""), f"{at}.reason", 500) or ""))
+    return tuple(holds)
+
+
 def _release(value, index: int) -> Release:
     where = f"releases[{index}]"
     if not isinstance(value, dict):
@@ -199,6 +235,7 @@ def _release(value, index: int) -> Release:
         rollback_to=rollback_target,
         display_name=(_text(value.get("display_name"), f"{where}.display_name", MAX_DISPLAY_NAME,
                             allow_none=True) or "").strip(),
+        device_holds=_device_holds(value.get("device_holds"), f"{where}.device_holds"),
     )
 
 
@@ -307,8 +344,12 @@ def _barrier(graph: Graph, booted: Version) -> Release | None:
 
 
 def select_target(graph: Graph, *, booted_version: Version, booted_commit: str, wariness: float,
-                  now: float, do_not_retry=frozenset()) -> Decision:
+                  now: float, do_not_retry=frozenset(), device_targets=frozenset()) -> Decision:
     """Choose what to do. ``do_not_retry`` holds the commits not to offer now.
+
+    ``device_targets`` are the hardware targets this device verifiably is. A
+    release held for one of them is never offered; when only held releases are
+    newer, the decision is ``device-held`` with the newest as ``waiting``.
 
     A barrier in ``do_not_retry`` still bounds the path: nothing newer than it
     is offered, and when nothing older is left either the decision is
@@ -324,9 +365,11 @@ def select_target(graph: Graph, *, booted_version: Version, booted_commit: str, 
     def within_barrier(release: Release) -> bool:
         return limit is None or not limit < release.version
 
-    newer = [r for r in graph.releases
-             if booted_version < r.version and not r.deadend and not r.paused
-             and r.commit not in do_not_retry and within_barrier(r)]
+    newer_all = [r for r in graph.releases
+                 if booted_version < r.version and not r.deadend and not r.paused
+                 and r.commit not in do_not_retry and within_barrier(r)]
+    newer = [r for r in newer_all if r.held_for(device_targets) is None]
+    held = [r for r in newer_all if r.held_for(device_targets) is not None]
 
     if booted_release is not None and booted_release.deadend:
         # Pulled release: leave it as soon as anything newer has started,
@@ -337,7 +380,8 @@ def select_target(graph: Graph, *, booted_version: Version, booted_commit: str, 
         target = booted_release.rollback_to
         if target is not None and target.commit not in do_not_retry:
             listed = graph.by_commit(target.commit)
-            if listed is not None and not listed.deadend and listed.version < booted_version:
+            if (listed is not None and not listed.deadend and listed.version < booted_version
+                    and listed.held_for(device_targets) is None):
                 return Decision("rollback", listed, "booted-release-pulled-rollback", booted_release)
         if barrier_marked:
             return Decision("none", None, "barrier-blocked", booted_release, barrier)
@@ -354,10 +398,13 @@ def select_target(graph: Graph, *, booted_version: Version, booted_commit: str, 
         return Decision("none", None, "barrier-blocked", booted_release, barrier)
     if waiting is not None:
         return Decision("none", None, "rollout-not-reached", booted_release, waiting)
+    if held:
+        return Decision("none", None, "device-held", booted_release, held[-1])
     return Decision("none", None, "up-to-date", booted_release)
 
 
-def select_switch_now(graph: Graph, *, wariness: float, now: float, do_not_retry=frozenset()) -> Decision:
+def select_switch_now(graph: Graph, *, wariness: float, now: float, do_not_retry=frozenset(),
+                      device_targets=frozenset()) -> Decision:
     """The newest release a person may switch to immediately on a new channel.
 
     Used only when the person chooses "Switch now" onto a less advanced channel:
@@ -367,7 +414,7 @@ def select_switch_now(graph: Graph, *, wariness: float, now: float, do_not_retry
     """
     usable = [r for r in graph.releases
               if not r.deadend and not r.paused and r.commit not in do_not_retry
-              and wariness < rollout_reach(r, now)]
+              and r.held_for(device_targets) is None and wariness < rollout_reach(r, now)]
     if not usable:
         return Decision("none", None, "no-usable-release")
     return Decision("rollback", usable[-1], "switch-now")
