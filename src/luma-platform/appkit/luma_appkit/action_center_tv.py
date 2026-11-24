@@ -85,8 +85,10 @@ def _sheet(opaque: bool) -> str:
     chip = (f"background-color: {m('chip')}; background-image: none; color: {m('ink')};"
             f" box-shadow: inset 0 1.5tv 0 {m('chip_glint')}, 0 0 0 1.5tv {m('chip_rim')}, 0 2tv 5tv {m('chip_drop')};")
     return f"""
+/* GTK cannot blur the page behind a bar (the engine's view is another surface): the bar is the
+   opaque material of Reduce Transparency, never unblurred translucency (the C kit's bar_solid). */
 {c} box.lumaui-ac-bar {{ min-height: {ab['item_height']}tv; padding: {ab['padding']}tv; border-radius: {ab['radius']}tv; border-spacing: 0;
-  background-color: {m('bar')}; background-image: none; border: none;
+  background-color: {tv_material('bar', opaque=True)}; background-image: none; border: none;
   box-shadow: inset 0 1.5tv 0 {m('bar_glint')}, 0 0 0 1.5tv {m('bar_rim')}, 0 18tv 44tv -10tv {m('bar_drop')}; }}
 {c} box.lumaui-ac-row {{ border-spacing: {ab['gap']}tv; min-height: {ab['item_height']}tv; padding: 0; margin: 0; }}
 {c} button.lumaui-bar-button {{ min-height: {ab['item_height']}tv; min-width: {ab['item_min_width']}tv;

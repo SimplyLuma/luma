@@ -64,6 +64,19 @@ def tv_sheet(opaque):
 """
 
 
+def page_title(state):
+    """The active page's title: the page's own, else its tab's, else its host."""
+    state = state or {}
+    url = state.get('activeUrl', '')
+    tab = next((tab for key in ('favorites', 'pinned', 'today') for tab in state.get(key, [])
+                if tab.get('id') == state.get('activeTabId')), {})
+    title = state.get('activeTitle') or tab.get('title') or ''
+    # A tab names itself by its address until its page reports a title.
+    if title and title.rstrip('/') in (url.rstrip('/'), host_of(url)):
+        title = ''
+    return title or host_of(url) or 'New tab'
+
+
 def host_of(url):
     try:
         parts = urlsplit(url or '')
@@ -133,9 +146,7 @@ class TvAddress(Gtk.Button):
 
     def show_page(self, state, favicons):
         url = state.get('activeUrl', '')
-        tab = next((tab for key in ('favorites', 'pinned', 'today') for tab in state.get(key, [])
-                    if tab.get('id') == state.get('activeTabId')), {})
-        title = state.get('activeTitle') or tab.get('title') or host_of(url) or 'New tab'
+        title = page_title(state)
         self.title.set_label(title)
         self.host.set_label(host_of(url))
         self.lock.set_visible(url.startswith('https://'))
@@ -243,6 +254,9 @@ class TvChrome:
     def page(self, url):
         if self.host.services:
             self.host.submit(lambda: self.host.services.navigate(url, new_tab=True))
+
+    def title(self, state):
+        return page_title(state)
 
     def saved(self, state):
         return any(tab['id'] == state.get('activeTabId') for tab in state.get('favorites', []))

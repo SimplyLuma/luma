@@ -341,7 +341,7 @@ class ResponsiveChrome:
         signature = (self.phone, tv, state.get('canGoBack') if self.phone or tv else None,
                      state.get('canGoForward') if self.phone or tv else None,
                      len(tabs) if self.phone or tv else None,
-                     (url, state.get('activeTitle'), self.tv.saved(state)) if tv else None,
+                     (url, self.tv.title(state), self.tv.saved(state)) if tv else None,
                      rows_signature(extension_rows(state)))
         if not force and signature == self.signature:
             if self.phone and self.search and not self.center.searching:
