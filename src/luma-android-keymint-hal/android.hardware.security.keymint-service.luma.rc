@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+service vendor.keymint-luma /vendor/bin/hw/android.hardware.security.keymint-service.luma
+    class early_hal
+    user nobody
+    group system
+    # Like every KeyMint HAL: no restart; a failure needs a restart of the instance.
+    oneshot

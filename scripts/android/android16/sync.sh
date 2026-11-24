@@ -31,7 +31,7 @@ python3 /luma/scripts/android/android16/pin-manifest.py /tmp/resolved.xml \
   /luma/config/android/candidates/lineage-23.2-base-projects.json \
   /luma/config/android/candidates/lineage-23.2-intake.json > .repo/manifests/luma-pinned.xml
 rm -f .repo/local_manifests/*.xml
-repo init -q -m luma-pinned.xml --depth=1
+repo init -q -b lineage-23.2 -m luma-pinned.xml --depth=1 --no-clone-bundle --git-lfs
 repo sync -q -c -j8 --no-tags --no-clone-bundle --fail-fast --force-sync
 repo manifest -r -o /src/luma-synced-manifest.xml
 echo SYNC-OK
