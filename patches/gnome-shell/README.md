@@ -879,7 +879,7 @@ tile's accessible name; sharing that window still shows it. Screen tiles
 leave such windows out of their clones, so a screen preview shows what the
 screen share will. Tests: `tests/mutter/window-capture`. Shell .197.
 
-`0398-connect-sync-approval-card-status-and-restoring-tiles.patch` (ADR-054,
+`0399-connect-sync-approval-card-status-and-restoring-tiles.patch` (ADR-054,
 design-center 38858a5 `mockups/connect-sync`) reads
 `org.projectluma.ConnectSync1`. Another device asking to join raises a
 Shell-owned card at the top centre on every member ("Approve ThinkPad?", the
