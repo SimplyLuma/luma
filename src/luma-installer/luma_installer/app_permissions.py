@@ -204,6 +204,11 @@ def plan(*, categories: Iterable[str] = (), declared: dict[str, object] | None =
          devices: dict[str, object] | None = None, uses: Iterable[str] = ()) -> dict[str, object]:
     """The install transaction's permission part: what the sheet shows before Install."""
     files = {**suggest(categories, declared=declared, name=name), "chosen": False}
+    uses = list(uses)
+    from .app_sound import suggests_microphone
+    if "microphone" not in uses and suggests_microphone(categories):
+        # Calls, chat, recording, browsers: they record by what they are.
+        uses.append("microphone")
     return {"files": files, "uses": [use for use in uses if use in USES],
             "devices": devices or {"name": "", "icon": "", "kinds": [], "count": 0, "requests": [], "default": False},
             "never": True}
@@ -376,7 +381,13 @@ class Permissions:
                 self._set("folders", app, folders)
                 for folder in folders:
                     self._history(app, "+", folder, by)
-            self._set("uses", app, [use for use in chosen.get("uses") or [] if use in USES])  # type: ignore[union-attr]
+            uses = [use for use in chosen.get("uses") or [] if use in USES]  # type: ignore[union-attr]
+            self._set("uses", app, uses)
+            # The microphone it asks for is allowed unless the person said no
+            # (application-sound.lua reads this row for every format).
+            table, entry = PORTAL_DEVICES["microphone"]
+            if "microphone" in uses and not self._get(entry, app, table=table):
+                self._set(entry, app, ["yes"], table=table)
             devices = dict(chosen.get("devices") or {})  # type: ignore[arg-type]
             requests = list(dict.fromkeys(str(token) for token in devices.get("requests") or []))  # type: ignore[union-attr]
             if requests:

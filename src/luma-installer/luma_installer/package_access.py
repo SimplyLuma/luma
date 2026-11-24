@@ -19,7 +19,7 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-from . import app_identity, app_permissions, device_requests
+from . import app_identity, app_permissions, app_sound, device_requests
 
 LIMIT = 400 * 1024 * 1024
 
@@ -127,8 +127,13 @@ def flatpak_uses(details: dict[str, str]) -> list[str]:
     devices = {item.strip() for item in details.get("Context · devices", "").split(";")}
     talk = details.get("Session Bus Policy · org.freedesktop.Notifications", "")
     uses = ["network"] if "network" in shared else []
+    sockets = [item.strip() for item in details.get("Context · sockets", "").split(";")]
+    filesystems = [item.strip() for item in details.get("Context · filesystems", "").split(";")]
     if "all" in devices:
         uses.extend(("camera", "microphone"))
+    elif app_sound.flatpak_asks(sockets, filesystems):
+        # PulseAudio (or PipeWire's own socket) is how a Flatpak records.
+        uses.append("microphone")
     if talk:
         uses.append("notifications")
     return uses
@@ -198,9 +203,10 @@ def forget(app: str) -> None:
         app_permissions.Permissions(app_permissions.PortalStore()).forget(app)
     except Exception:  # noqa: BLE001
         pass
-    from . import flatpak_permissions, native_messaging
+    from . import app_sound, flatpak_permissions, native_messaging
     flatpak_permissions.forget(app)
     native_messaging.forget_app(app)
+    app_sound.disable(app)
 
 
 def key_for_record(application_id: str, record: dict[str, object]) -> str:
