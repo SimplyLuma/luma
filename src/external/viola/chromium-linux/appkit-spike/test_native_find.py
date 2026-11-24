@@ -177,6 +177,7 @@ class FindBar(unittest.TestCase):
         self.assertEqual(children[1:3], list(self.find.view.keys))
         self.assertEqual(children[3].get_tooltip_text(), 'Close (Esc)')
         self.assertEqual(self.find.view.field.get_placeholder_text(), 'Find on page')
+        self.assertTrue(self.find.view.field.get_input_hints() & Gtk.InputHints.LOWERCASE)
 
     def test_reload_closes(self):
         self.find.open()
