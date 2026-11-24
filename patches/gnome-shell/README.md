@@ -945,8 +945,9 @@ squircle (30%, CSS corner-shape: squircle) and lit as its
 white ring, 1 px dark bottom rim, each following the corner). An icon
 without a plate sits on the dock's own gradient plate; the show-apps
 glyph keeps its mask. `LumaIconMask` gains `squircle` and `lit` uniforms
-(0 by default). The plate helper follows group transforms (Prairie r42
-draws the r40 art 1.12 times about the centre: plate 963.2 of 1024), and a
-plated icon keeps the tile's size in layout so a clip that sizes to its
-child stays the tile. Tests: `icon-mask-policy.js`, `app-icon-plate.js`
+(0 by default). For the dock's tiles only (`syncAppIconPlate(..., dock)`)
+the plate helper follows group transforms (Prairie r42 draws the r40 art
+1.12 times about the centre: plate 963.2 of 1024), and a plated icon keeps
+the tile's size in layout so a clip that sizes to its child stays the tile;
+banners, offers and the overlay indicator draw icons as before. Tests: `icon-mask-policy.js`, `app-icon-plate.js`
 (in `%check`); conform `shelf-dock` (pixel mode, against shelf-2). Shell .206.
