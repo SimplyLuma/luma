@@ -23,4 +23,13 @@ s = s.replace(old, "    android.hardware.security.keymint-service.luma\n")
 s += "\n# Luma: vendor sepolicy for the hardware KeyMint HAL\nBOARD_VENDOR_SEPOLICY_DIRS += vendor/luma/keymint/sepolicy\n"
 p.write_text(s)
 PY
+# No borrowed identity: the upstream device.mk sets BUILD_FINGERPRINT to Google devices'
+# fingerprints ("Fingerprint spoof for GApps"). The image keeps its own build fingerprint.
+python3 - "$mk" <<'PY'
+import re, sys, pathlib
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+s2 = re.sub(r'(?m)^BUILD_FINGERPRINT := google/.*$', '# Luma: no borrowed fingerprint (upstream sets a Google device fingerprint here)', s)
+p.write_text(s2)
+PY
+! grep -q '^BUILD_FINGERPRINT := google/' "$mk"
 echo INTEGRATE-OK

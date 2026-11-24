@@ -7,10 +7,17 @@ cd /src
 bash /luma/scripts/android/android16/integrate.sh
 export USE_CCACHE=1 CCACHE_DIR=/ccache CCACHE_EXEC=/usr/bin/ccache
 ccache -M 80G >/dev/null
+# Play services and Google Messages are fetched on the device (ADR-056 section 7), never bundled.
+export ANDROID_USE_GAPPS=false
 set +u
 source build/envsetup.sh
 lunch "${LUMA_LUNCH:-lineage_waydroid_arm64_only-bp4a-userdebug}"
 set -u
+fp=$(get_build_var BUILD_FINGERPRINT)
+echo "PRODUCT=$(get_build_var TARGET_PRODUCT) ARCH=$(get_build_var TARGET_ARCH) RELEASE=$(get_build_var TARGET_RELEASE)"
+echo "FINGERPRINT=$fp"
+case "$fp" in google/*) echo "borrowed fingerprint"; exit 1;; esac
+if [ "${1:-}" = preflight ]; then echo PREFLIGHT-OK; exit 0; fi
 m -j"${JOBS:-12}" systemimage vendorimage
 out=$ANDROID_PRODUCT_OUT
 mkdir -p /out

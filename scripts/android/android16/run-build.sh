@@ -10,6 +10,10 @@ avail=$(df --output=avail -B1G "$P" | tail -1 | tr -d ' ')
 [ "$avail" -ge 300 ] || { echo "need 300G free on $P, have ${avail}G"; exit 1; }
 systemctl is-active -q luma-os-nightly.service luma-os-media.service && { echo "nightly running"; exit 1; }
 mkdir -p "$P/out" "$P/ccache"
+common=(--rm --network none --security-opt label=disable -e JOBS="${JOBS:-12}" ${LUMA_LUNCH:+-e LUMA_LUNCH=$LUMA_LUNCH}
+  -v "$P/src:/src" -v "$P/ccache:/ccache" -v "$P/out:/out" -v "$P/luma:/luma:ro")
+# Preflight outside the heavy lock: integrate, lunch and dumpvars fail config errors in minutes.
+nice -n 10 podman run "${common[@]}" localhost/luma-android16-builder:1 bash /luma/scripts/android/android16/build.sh preflight
 exec luma-heavy podman run --rm --network none --security-opt label=disable \
   --cgroup-parent luma-heavy.slice --memory 44g --cpus "${CPUS:-12}" -e JOBS="${JOBS:-12}" ${LUMA_LUNCH:+-e LUMA_LUNCH=$LUMA_LUNCH} \
   -v "$P/src:/src" -v "$P/ccache:/ccache" -v "$P/out:/out" -v "$P/luma:/luma:ro" \
