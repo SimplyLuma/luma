@@ -598,6 +598,27 @@ class AppData:
         if digest.hexdigest() != entry["h"]:
             raise SnapshotAborted("a file did not match its manifest")
 
+    def _carry_excluded(self, folder: Path, staging: Path, rel: str = "") -> None:
+        base = staging.resolve()
+        try:
+            entries = list(os.scandir(folder / rel if rel else folder))
+        except OSError:
+            return
+        for entry in entries:
+            path = f"{rel}/{entry.name}" if rel else entry.name
+            if is_excluded(path, self.patterns):
+                destination = staging / path
+                if os.path.lexists(destination):
+                    continue
+                destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                # Never into a link the manifest made: the parent must resolve inside the staging folder.
+                parent = destination.parent.resolve()
+                if parent != base and base not in parent.parents:
+                    continue
+                os.rename(entry.path, destination)
+            elif entry.is_dir(follow_symlinks=False):
+                self._carry_excluded(folder, staging, path)
+
     def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, progress=None) -> dict:
         """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied."""
         zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
@@ -649,11 +670,10 @@ class AppData:
             for rel, entry in entries:
                 if entry["t"] == "d":
                     os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
-            # What never syncs (caches, locks) stays as it was on this device.
+            # What never syncs (caches, locks, the app's own keyring file) stays as it was on this device, at any
+            # depth: data/keyrings/default.keyring holds this device's sign-ins under its own portal secret.
             if folder.is_dir():
-                for child in folder.iterdir():
-                    if is_excluded(child.name, self.patterns) and not (staging / child.name).exists():
-                        os.rename(child, staging / child.name)
+                self._carry_excluded(folder, staging)
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
             for path, dump in (manifest.get("dconf") or {}).items():

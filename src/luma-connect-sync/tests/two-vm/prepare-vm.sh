@@ -45,8 +45,8 @@ WantedBy=default.target
 UNIT
 printf '[D-BUS Service]\nName=org.projectluma.ConnectSync1\nExec=/usr/bin/false\nSystemdService=luma-connect-syncd.service\n' \
   > "$home/.local/share/dbus-1/services/org.projectluma.ConnectSync1.service"
-printf '#!/bin/sh\nPYTHONPATH=%s exec /usr/bin/python3 %s/bin/luma-connect-sync "$@"\n' "$lib" "$lib" > "$home/.local/bin/luma-connect-sync"
-chmod 0755 "$home/.local/bin/luma-connect-sync"
+printf '#!/bin/sh\nPYTHONPATH=%s exec /usr/bin/python3 %s/bin/luma-sync "$@"\n' "$lib" "$lib" > "$home/.local/bin/luma-sync"
+chmod 0755 "$home/.local/bin/luma-sync"
 chown -R "$user:$user" "$home/.config" "$home/.local"
 loginctl enable-linger "$user"
 systemctl restart gdm
