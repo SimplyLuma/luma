@@ -477,6 +477,51 @@ class TwoArchitectures(unittest.TestCase):
             self.assertFalse(inspectors.architecture_is_compatible(report))
             self.assertFalse(inspectors.needs_two_architectures(report))
 
+    def test_32_bit_arm_goes_to_the_store_only_where_the_processor_runs_it(self):
+        from luma_installer import inspectors
+        report = SimpleNamespace(kind="deb", architecture="armhf")
+        with patch.object(inspectors, "host_architecture", return_value="aarch64"), \
+                patch.object(store_install, "missing_tools", return_value=[]), \
+                patch.object(store_install, "enabled", return_value=True):
+            with patch.object(inspectors, "runs_32bit_arm", return_value=True):
+                self.assertTrue(inspectors.needs_two_architectures(report))
+                self.assertTrue(inspectors.architecture_is_compatible(report))
+            with patch.object(inspectors, "runs_32bit_arm", return_value=False):
+                self.assertFalse(inspectors.architecture_is_compatible(report))
+                self.assertEqual(inspectors.architecture_mismatch_message(report),
+                                 "This application is built for 32-bit ARM. This device's processor cannot run "
+                                 "32-bit ARM programs. Choose an ARM64 build.")
+        with patch.object(inspectors, "host_architecture", return_value="x86_64"):
+            self.assertFalse(inspectors.needs_two_architectures(report))
+        self.assertFalse(inspectors.needs_two_architectures(SimpleNamespace(kind="rpm", architecture="armhf")))
+
+    def test_the_32_bit_arm_probe_asks_the_kernel_once(self):
+        from luma_installer import inspectors
+        calls = []
+        def fake(arguments, timeout=20):
+            calls.append(arguments)
+            return SimpleNamespace(returncode=1, stdout="", stderr="setarch: failed to set personality to linux32: Invalid argument")
+        with patch.object(inspectors, "_RUNS_32BIT_ARM", []), patch.object(inspectors, "_run", fake):
+            self.assertFalse(inspectors.runs_32bit_arm())
+            self.assertFalse(inspectors.runs_32bit_arm())
+        self.assertEqual(calls, [["setarch", "linux32", "true"]])
+
+    def test_an_intel_build_on_arm_is_refused_with_the_reason(self):
+        from luma_installer import inspectors
+        with patch.object(inspectors, "host_architecture", return_value="aarch64"):
+            for value in ("amd64", "x86_64"):
+                report = SimpleNamespace(kind="deb", architecture=value)
+                self.assertFalse(inspectors.architecture_is_compatible(report))
+                self.assertEqual(inspectors.architecture_mismatch_message(report),
+                                 "This application is built for Intel/AMD 64-bit. This device uses ARM64, and Luma "
+                                 "cannot run Intel/AMD applications on ARM yet. Choose an ARM64 build if the "
+                                 "publisher offers one.")
+        with patch.object(inspectors, "host_architecture", return_value="x86_64"):
+            report = SimpleNamespace(kind="rpm", architecture="aarch64")
+            self.assertEqual(inspectors.architecture_mismatch_message(report),
+                             "This application is built for ARM64. This device uses Intel/AMD 64-bit. "
+                             "Choose an Intel/AMD 64-bit build.")
+
 
 class HiddenDisplay(unittest.TestCase):
     def test_the_hidden_x_server_is_read_from_what_the_compositor_reported(self):
