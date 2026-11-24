@@ -929,3 +929,18 @@ clipped, masked actor) and the app badge (a ring around a 16 px clip).
 Test: `tests/gnome-shell/app-icon-plate.js` (in `%check`). Shell .201.
 
 `0392-session-snapshots-and-restore.patch`: the session survives log-out, restarts and crashes (ADR-055). `lumaSession.js` snapshots every application window in stacking order (app, key, monitor with vendor/product/serial, workspace, frame and floating rectangles absolute and as a share of the work area, state, minimized, above, focus, LumaUI app state) on lock, suspend (sleep delay inhibitor, 2 s), lid close, log-out (the end-session dialog, after which nothing more is written), shutdown (logind `PrepareForShutdown`) and at most once a minute while windows change, into `$XDG_STATE_HOME/luma/session/current.json` (0600). At login the last snapshot is restored once (`org.projectluma.session` `reopen-windows`, `excluded-apps`): apps start, each window is placed in its first configure (Mutter 0048) by its LumaUI key, toplevel tag, title or order, apps that don't reopen their own windows get `open_new_window` until their count is reached, and once every window has drawn the stack is ordered bottom-up, the workspace switched and the saved window focused. Another monitor layout maps windows by monitor identity, then built-in, then position relative to the primary, keeping each window's share of the work area. `org.projectluma.Session1` (`org.projectluma.Session`): `TakeRestore`, `SetWindowKey`, `SaveState`/`SaveRequested` for apps (a caller's Flatpak or app scope must match the app it names), `Snapshot`, `GetSnapshot`, `Restore` for unsandboxed callers (Connect Sync's Continue). Tested by `tests/gnome-shell/session-restore/run.sh` (three headless Shell runs over one home: save, restore at login, remap to another monitor). Shell .202.
+
+`0395-dock-icon-tiles-as-shelf-2.patch`: the dock's icon tiles as the
+approved shelf-2: a 40 px tile (`DASH_TILE_SIZE`) with an 8 px gap
+(`DASH_TILE_GAP`), an app icon drawn through `syncAppIconPlate` with its
+icon bin as the masked clip, so its plate is the tile, cut as shelf-2's
+squircle (30%, CSS corner-shape: squircle) and lit as its
+`data-icon="lit"` (top sheen, bottom shade, 1 px white top rim, 0.5 px
+white ring, 1 px dark bottom rim, each following the corner). An icon
+without a plate sits on the dock's own gradient plate; the show-apps
+glyph keeps its mask. `LumaIconMask` gains `squircle` and `lit` uniforms
+(0 by default). The plate helper follows group transforms (Prairie r42
+draws the r40 art 1.12 times about the centre: plate 963.2 of 1024), and a
+plated icon keeps the tile's size in layout so a clip that sizes to its
+child stays the tile. Tests: `icon-mask-policy.js`, `app-icon-plate.js`
+(in `%check`); conform `shelf-dock` (pixel mode, against shelf-2). Shell .205.
