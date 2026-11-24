@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The LumaUI app-icon plate (0389, group transforms followed): a v4 icon's 860/1024 plate is found and
+// The LumaUI app-icon plate (0389; 0398: the dock follows group transforms): a v4 icon's 860/1024 plate is found and
 // scaled to fill its tile, an icon already cropped to its plate is drawn as
 // it is, and a legacy, raster or unreadable icon has no plate (the Shell
 // draws one behind it). Detection is read once per file and modification time.
@@ -35,9 +35,10 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
 assert(near(plateScaleFromSvg(V4), 1024 / 860), 'a v4 icon fills its tile at 1024/860');
 assert(near(plateScaleFromSvg(CROPPED), 1), 'an icon cropped to its plate is drawn as it is');
 assert(plateScaleFromSvg(LEGACY) === null, 'a legacy icon drawing art first has no plate');
-assert(near(plateScaleFromSvg(R42), 1024 / 963.2), 'an r42 icon follows its group scale to 1024/963.2');
-assert(near(plateScaleFromSvg(R42_CROPPED), 1), 'an r42 icon cropped to its plate is drawn as it is');
-assert(plateScaleFromSvg(ROTATED) === null, 'a rotated plate is not a plate');
+assert(near(plateScaleFromSvg(R42, true), 1024 / 963.2), 'for the dock an r42 icon follows its group scale to 1024/963.2');
+assert(near(plateScaleFromSvg(R42), 1024 / 860), 'banners and offers read an r42 icon as written, as before');
+assert(near(plateScaleFromSvg(R42_CROPPED, true), 1), 'an r42 icon cropped to its plate is drawn as it is');
+assert(plateScaleFromSvg(ROTATED, true) === null, 'for the dock a rotated plate is not a plate');
 assert(plateScaleFromSvg(OFF_CENTRE) === null, 'a square off the canvas centre is not a plate');
 assert(plateScaleFromSvg('not an svg') === null, 'unreadable text has no plate');
 
