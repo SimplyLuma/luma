@@ -6,17 +6,30 @@ set -euo pipefail
 cd /src
 bash /luma/scripts/android/android16/integrate.sh
 export USE_CCACHE=1 CCACHE_DIR=/ccache CCACHE_EXEC=/usr/bin/ccache
-ccache -M 80G >/dev/null
+ccache -M "${CCACHE_MAX:-80G}" >/dev/null
 # Play services and Google Messages are fetched on the device (ADR-056 section 7), never bundled.
 export ANDROID_USE_GAPPS=false
+# Release keys: Lineage's common.mk includes vendor/lineage-priv/keys/keys.mk. run-build.sh mounts the
+# Luma keys read-only at vendor/lineage-priv/luma-keys; platform, shared, media and the rest sit beside
+# releasekey, which is where the build looks for them. No keys mounted: test-keys, and the user
+# variant is refused below.
+rm -rf vendor/lineage-priv/keys
+if [ -f vendor/lineage-priv/luma-keys/releasekey.pk8 ]; then
+  mkdir -p vendor/lineage-priv/keys
+  printf 'PRODUCT_DEFAULT_DEV_CERTIFICATE := vendor/lineage-priv/luma-keys/releasekey\nPRODUCT_EXTRA_RECOVERY_KEYS :=\n' > vendor/lineage-priv/keys/keys.mk
+fi
 set +u
 source build/envsetup.sh
-lunch "${LUMA_LUNCH:-lineage_waydroid_arm64_only-bp4a-userdebug}"
+lunch "${LUMA_LUNCH:-lineage_waydroid_arm64_only-bp4a-user}"
 set -u
 fp=$(get_build_var BUILD_FINGERPRINT)
 echo "PRODUCT=$(get_build_var TARGET_PRODUCT) ARCH=$(get_build_var TARGET_ARCH) RELEASE=$(get_build_var TARGET_RELEASE)"
 echo "FINGERPRINT=$fp"
 case "$fp" in google/*) echo "borrowed fingerprint"; exit 1;; esac
+variant=$(get_build_var TARGET_BUILD_VARIANT)
+cert=$(get_build_var DEFAULT_SYSTEM_DEV_CERTIFICATE)
+echo "VARIANT=$variant CERT=$cert"
+if [ "$variant" = user ] && [ "$cert" != vendor/lineage-priv/luma-keys/releasekey ]; then echo "user build without release keys"; exit 1; fi
 if [ "${1:-}" = preflight ]; then echo PREFLIGHT-OK; exit 0; fi
 m -j"${JOBS:-12}" systemimage vendorimage
 out=$ANDROID_PRODUCT_OUT
@@ -25,10 +38,13 @@ if grep -h 'build.fingerprint=' "$out"/system/build.prop "$out"/vendor/build.pro
   echo "borrowed fingerprint in build.prop"; exit 1
 fi
 grep -h 'build.fingerprint=' "$out"/system/build.prop "$out"/vendor/build.prop
+if [ "$variant" = user ]; then
+  grep -Eq '^ro(\.system)?\.build\.tags=release-keys$' "$out"/system/build.prop || { echo "user build not tagged release-keys"; exit 1; }
+fi
 mkdir -p /out
 for i in system vendor; do
   if file "$out/$i.img" | grep -q 'Android sparse'; then simg2img "$out/$i.img" "/out/$i.img"; else cp "$out/$i.img" /out/; fi
 done
 (cd /out && sha256sum system.img vendor.img > SHA256SUMS)
-printf 'BASE=LineageOS 23.2 9776e518 + Waydroid-ATV dd850b3d (pinned, proprietary projects excluded)\nLUNCH=%s\nKEYMINT=android.hardware.security.keymint-service.luma\n' "${LUMA_LUNCH:-lineage_waydroid_arm64_only-bp4a-userdebug}" > /out/BUILD-INFO
+printf 'BASE=LineageOS 23.2 9776e518 + Waydroid-ATV dd850b3d (pinned, proprietary projects excluded)\nLUNCH=%s\nKEYMINT=android.hardware.security.keymint-service.luma\nSIGNED=%s\n' "${LUMA_LUNCH:-lineage_waydroid_arm64_only-bp4a-user}" "$cert" > /out/BUILD-INFO
 echo BUILD-OK

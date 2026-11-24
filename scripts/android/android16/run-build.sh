@@ -4,22 +4,34 @@
 # One-shot container (--rm, attached), so no conmon outlives luma-heavy's lock; it runs in
 # luma-heavy.slice so the thermal guard can freeze it.
 # P is the project directory with src/, ccache/, out/ and a Luma checkout in luma/.
+# CCACHE puts the compiler cache elsewhere (the SSD); the tree itself may stay on the HDD.
+# KEYS is the Luma Android release-key directory. It is mounted read-only inside the tree for the
+# build only; the keys never leave luma-build. Without it the build falls back to test-keys.
 set -euo pipefail
 P=${P:-/srv/dev-storage/projects/rcs-android16}
 mkdir -p "$P/out-logs"
 # Terminal state for watchers: written on every exit, success or failure, by the trap.
 MARK=$P/out-logs/BUILD-STATUS
-rm -f "$MARK"
+echo "BUILD-QUEUED $(date -u +%FT%TZ)" > "$MARK"
 trap 'rc=$?; if [ $rc -eq 0 ]; then echo "BUILD-DONE $(date -u +%FT%TZ)" > "$MARK"; else echo "BUILD-FAILED rc=$rc $(date -u +%FT%TZ)" > "$MARK"; fi' EXIT
 avail=$(df --output=avail -B1G "$P" | tail -1 | tr -d ' ')
 [ "$avail" -ge 300 ] || { echo "need 300G free on $P, have ${avail}G"; exit 1; }
+CCACHE=${CCACHE:-$P/ccache}
+CCACHE_MAX=${CCACHE_MAX:-80G}
+mkdir -p "$CCACHE"
+cavail=$(df --output=avail -B1G "$CCACHE" | tail -1 | tr -d ' ')
+[ "$cavail" -ge $(( 100 + ${CCACHE_MAX%G} )) ] || { echo "ccache cap ${CCACHE_MAX} would leave under 100G free on $CCACHE"; exit 1; }
+KEYS=${KEYS:-/srv/luma-build/android-release-keys}
+keymount=()
+if [ -f "$KEYS/releasekey.pk8" ]; then
+  mkdir -p "$P/src/vendor/lineage-priv/luma-keys"
+  keymount=(-v "$KEYS:/src/vendor/lineage-priv/luma-keys:ro")
+fi
 systemctl is-active -q luma-os-nightly.service luma-os-media.service && { echo "nightly running"; exit 1; }
-mkdir -p "$P/out" "$P/ccache" "$P/out-logs"
-common=(--rm --network none --security-opt label=disable -e JOBS="${JOBS:-12}" ${LUMA_LUNCH:+-e LUMA_LUNCH=$LUMA_LUNCH}
-  -v "$P/src:/src" -v "$P/ccache:/ccache" -v "$P/out:/out" -v "$P/luma:/luma:ro")
+mkdir -p "$P/out" "$P/out-logs"
+common=(--rm --network none --security-opt label=disable -e JOBS="${JOBS:-12}" -e CCACHE_MAX="$CCACHE_MAX" ${LUMA_LUNCH:+-e LUMA_LUNCH=$LUMA_LUNCH}
+  -v "$P/src:/src" "${keymount[@]}" -v "$CCACHE:/ccache" -v "$P/out:/out" -v "$P/luma:/luma:ro")
 # Preflight outside the heavy lock: integrate, lunch and dumpvars fail config errors in minutes.
 nice -n 10 podman run "${common[@]}" localhost/luma-android16-builder:1 bash /luma/scripts/android/android16/build.sh preflight
-luma-heavy podman run --rm --network none --security-opt label=disable \
-  --cgroup-parent luma-heavy.slice --memory 44g --cpus "${CPUS:-12}" -e JOBS="${JOBS:-12}" ${LUMA_LUNCH:+-e LUMA_LUNCH=$LUMA_LUNCH} \
-  -v "$P/src:/src" -v "$P/ccache:/ccache" -v "$P/out:/out" -v "$P/luma:/luma:ro" \
+luma-heavy podman run "${common[@]}" --cgroup-parent luma-heavy.slice --memory 44g --cpus "${CPUS:-12}" \
   localhost/luma-android16-builder:1 bash /luma/scripts/android/android16/build.sh
