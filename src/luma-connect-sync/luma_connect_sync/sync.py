@@ -18,7 +18,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, appdata, portal_secrets
+from . import apps, appdata, portal_secrets, sessions
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -68,6 +68,7 @@ class Sync:
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
+        self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device, self.devices)
         self.watcher = None
         self.events: list[tuple[str, tuple]] = []
         self.last: dict[str, object] = self.local.get("last", {})
@@ -124,6 +125,9 @@ class Sync:
         started = time.time()
         if only_app is None and self.idle(remote_seq):
             return self.last
+        if not self.account.activated():
+            # Off until the person turns it on here: no Hub request, no network at all.
+            return self._record("new", "Sync is off on this device.")
         with self.exclusive():
             try:
                 standing = self.account.refresh()
@@ -151,6 +155,8 @@ class Sync:
                     self.sync_apps()
                 if settings["categories"]["app_data"]:
                     self.sync_appdata(only_app)
+                if only_app is None:
+                    self.sessions.publish()
             except Offline as error:
                 return self._record("offline", str(error))
             except HubError as error:
@@ -288,7 +294,8 @@ class Sync:
         last = dict(self.local.get("last", {}))
         settings = self.settings()
         try:
-            hub = self.account.state(fresh=False) if self.account._state else self.account.state()
+            hub = {} if not self.account.activated() else \
+                self.account.state(fresh=False) if self.account._state else self.account.state()
         except (Offline, HubError):
             hub = {}
         usage = hub.get("usage") or {}
@@ -321,6 +328,8 @@ class Sync:
                 "join_requests_held": self.local.get("join_requests_held", 0)}
 
     def devices(self) -> list[dict]:
+        if not self.account.activated():
+            return []
         hub = self.account.state()
         return [{"device": d["device"], "name": d["name"], "class": d.get("class", "computer"), "state": d["state"],
                  "this_device": d["device"] == self.hub.device, "last_sync": (d.get("last_seen_at") or 0) // 1000 or None}
