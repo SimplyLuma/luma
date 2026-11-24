@@ -1,0 +1,246 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A Flatpak's start through luma-flatpak-view (patches/flatpak 0001, ADR-052)."""
+import configparser
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from luma_installer import app_identity, app_permissions, capsule_secrets, flatpak_view, permission_views, refusal_watch
+
+APP = "org.example.Notes"
+
+
+def info(text: str) -> configparser.ConfigParser:
+    parser = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    parser.optionxform = str
+    parser.read_string(text)
+    return parser
+
+
+def memfd(arguments: list[str]) -> int:
+    descriptor = os.memfd_create("args")
+    os.write(descriptor, b"".join(argument.encode() + b"\0" for argument in arguments))
+    return descriptor
+
+
+class CommandLine(unittest.TestCase):
+    def test_split_and_options_go_before_the_sandboxed_command(self):
+        options, command = flatpak_view.split(["--app", APP, "--instance", "7", "--", "/usr/bin/bwrap", "--args", "9",
+                                               "--", "notes", "--", "file"])
+        self.assertEqual(options, {"app": APP, "instance": "7"})
+        self.assertEqual(command[:3], ["/usr/bin/bwrap", "--args", "9"])
+        final = flatpak_view.with_options(command, ["--bind", "/a", "/b", "--block-fd", "4"])
+        self.assertEqual(final, ["/usr/bin/bwrap", "--args", "9", "--bind", "/a", "/b", "--block-fd", "4",
+                                 "--", "notes", "--", "file"])
+        with self.assertRaises(ValueError):
+            flatpak_view.split(["--app", APP])
+
+    def test_bundled_arguments_are_read_without_moving_the_offset(self):
+        descriptor = memfd(["--setenv", "FLATPAK_ID", APP, "--ro-bind", "/run/user/1000/.dbus-proxy/session-bus-proxy-AB12",
+                            "/run/flatpak/bus", "--ro-bind", "/run/user/1000/.flatpak/42/info", "/.flatpak-info"])
+        try:
+            os.lseek(descriptor, 0, os.SEEK_END)
+            end = os.lseek(descriptor, 0, os.SEEK_CUR)
+            arguments = flatpak_view.bundled(["/usr/bin/bwrap", "--args", str(descriptor), "--die-with-parent", "--", "x"])
+            self.assertEqual(os.lseek(descriptor, 0, os.SEEK_CUR), end)
+        finally:
+            os.close(descriptor)
+        self.assertEqual(arguments[-1], "--die-with-parent")
+        self.assertEqual(flatpak_view.discover(arguments), (APP, "42"))
+        self.assertEqual(flatpak_view.bus_upstream(arguments), "/run/user/1000/.dbus-proxy/session-bus-proxy-AB12")
+
+
+class Fixed(unittest.TestCase):
+    def test_metadata_and_the_persons_own_override_are_never_viewed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = root / "app/x86_64/stable/abc/files"
+            files.mkdir(parents=True)
+            (files.parent / "metadata").write_text("[Context]\nfilesystems=xdg-music;!xdg-documents;\n")
+            data = root / "data"
+            (data / "luma/installer/permission-backups").mkdir(parents=True)
+            (data / "luma/installer/permission-backups" / f"{APP}.json").write_text(json.dumps(
+                {"flatpak_id": APP, "original_override": "[Context]\nfilesystems=~/Projects;\n"}))
+            # Luma's own grant in the override is not the person's: it stays viewed (and revocable).
+            (data / "flatpak/overrides").mkdir(parents=True)
+            (data / "flatpak/overrides" / APP).write_text("[Context]\nfilesystems=xdg-pictures;\n")
+            parsed = info(f"[Instance]\napp-path={files}\n")
+            with mock.patch.object(Path, "read_text", autospec=True, side_effect=_no_system(Path.read_text)):
+                fixed = flatpak_view.fixed_filesystems(APP, parsed, data)
+            self.assertEqual(sorted(fixed), ["xdg-music", "~/Projects"])
+            # Without a backup, the current override is the person's own.
+            (data / "luma/installer/permission-backups" / f"{APP}.json").unlink()
+            with mock.patch.object(Path, "read_text", autospec=True, side_effect=_no_system(Path.read_text)):
+                self.assertIn("xdg-pictures", flatpak_view.fixed_filesystems(APP, parsed, data))
+
+
+def _no_system(original):
+    def read(path, *arguments, **keywords):
+        if str(path).startswith("/var/lib/flatpak"):
+            raise FileNotFoundError(path)
+        return original(path, *arguments, **keywords)
+    return read
+
+
+class Secrets(unittest.TestCase):
+    def test_broker_name_is_as_long_as_the_service_and_stable(self):
+        name = capsule_secrets.flatpak_bus_name(APP)
+        self.assertEqual(len(name), len(capsule_secrets.SERVICE))
+        self.assertTrue(name.startswith("io.luma.Secrets.f"))
+        self.assertEqual(name, capsule_secrets.flatpak_bus_name(APP))
+        self.assertNotEqual(name, capsule_secrets.flatpak_bus_name("org.example.Other"))
+        # The same digits flatpak's patch computes (luma_secrets_name in flatpak-run.c).
+        self.assertEqual(capsule_secrets.flatpak_bus_name("com.rhyme.viola"), "io.luma.Secrets.f" + _c_digits("com.rhyme.viola"))
+
+    def test_requested_only_when_the_patched_flatpak_gave_the_name(self):
+        name = capsule_secrets.flatpak_bus_name(APP)
+        self.assertEqual(flatpak_view.secrets_requested(APP, info(f"[Session Bus Policy]\n{name}=talk\n"
+                                                                  "org.freedesktop.secrets=none\n")), name)
+        self.assertEqual(flatpak_view.secrets_requested(APP, info("[Session Bus Policy]\norg.freedesktop.secrets=talk\n")), "")
+        self.assertEqual(flatpak_view.secrets_requested(APP, info("[Instance]\ninstance-id=1\n")), "")
+
+    def test_adoption_window_starts_at_the_first_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            self.assertTrue(flatpak_view.keyring_adoption(APP, data, now=1000))
+            self.assertTrue(flatpak_view.keyring_adoption(APP, data, now=1000 + flatpak_view.ADOPTION_SECONDS - 1))
+            self.assertFalse(flatpak_view.keyring_adoption(APP, data, now=1000 + flatpak_view.ADOPTION_SECONDS + 1))
+
+
+def _c_digits(app: str) -> str:
+    """luma_secrets_name: first 8 hex digits of the SHA-256, mod 36^6, six base-36 digits."""
+    import hashlib
+    value = int(hashlib.sha256(app.encode()).hexdigest()[:8], 16) % 36 ** 6
+    digits = ""
+    for _ in range(6):
+        digits = "0123456789abcdefghijklmnopqrstuvwxyz"[value % 36] + digits
+        value //= 36
+    return digits
+
+
+class Plan(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        self.home = self.root / "home"
+        for name in ("Documents", "Music", "Pictures", ".ssh"):
+            (self.home / name).mkdir(parents=True)
+        self.runtime = self.root / "run"
+        (self.runtime / ".flatpak/7").mkdir(parents=True)
+        files = self.root / "app/files"
+        files.mkdir(parents=True)
+        (files.parent / "metadata").write_text("[Context]\nfilesystems=xdg-music;\n")
+        (self.runtime / ".flatpak/7/info").write_text(f"[Instance]\napp-path={files}\n")
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def start(self, keeper=1234):
+        start = flatpak_view.Start(APP, "7", ["/usr/bin/bwrap", "--", "notes"], home=self.home, runtime=self.runtime,
+                                   data_home=self.root / "data")
+        permissions = app_permissions.Permissions(app_permissions.MemoryStore(), home=self.home)
+        permissions.set_folder(APP, "Pictures", True)
+
+        def prepare(view):
+            view.keeper = keeper
+            return bool(keeper)
+        with mock.patch("luma_installer.sandbox_permissions.model", return_value=permissions), \
+                mock.patch.object(permission_views.View, "prepare", prepare), \
+                mock.patch.object(permission_views, "stub", side_effect=lambda name: Path("/stub") / name), \
+                mock.patch.object(flatpak_view, "fixed_filesystems", wraps=_wrap_no_system(flatpak_view.fixed_filesystems)):
+            start.plan_view()
+            start.plan_secrets()
+        return start
+
+    def test_declared_folders_are_left_to_flatpak_the_rest_is_viewed(self):
+        start = self.start()
+        self.assertEqual(start.view.folders, ["Documents", "Pictures"])
+        self.assertEqual(start.view.granted, {"Pictures"})
+        extra = start.extra(5)
+        self.assertIn(str(self.home / "Documents"), extra)
+        self.assertNotIn(str(self.home / "Music"), extra)
+        self.assertNotIn(str(self.home / ".ssh"), extra)
+        self.assertEqual(extra[-2:], ["--block-fd", "5"])
+        self.assertEqual(start.prefix()[:2], [flatpak_view.NSENTER, "--target=1234"])
+        self.assertTrue(start.needs_helper())
+
+    def test_without_a_keeper_the_view_is_static(self):
+        start = self.start(keeper=0)
+        self.assertTrue(start.static)
+        with mock.patch.object(permission_views, "stub", side_effect=lambda name: Path("/stub") / name):
+            extra = start.extra(-1)
+        binds = dict(zip(extra[2::3], extra[1::3]))
+        self.assertEqual(binds[str(self.home / "Pictures")], str(self.home / "Pictures"))
+        self.assertEqual(binds[str(self.home / "Documents")], "/stub/Documents")
+        self.assertEqual(start.prefix(), [])
+        self.assertFalse(start.needs_helper())
+        self.assertNotIn("--block-fd", extra)
+
+    def test_home_level_gets_no_view(self):
+        (self.root / "app/metadata").write_text("[Context]\nfilesystems=home;\n")
+        start = self.start()
+        self.assertIsNone(start.view)
+        self.assertEqual(start.extra(-1), [])
+
+
+def _wrap_no_system(function):
+    def call(*arguments, **keywords):
+        with mock.patch.object(Path, "read_text", autospec=True, side_effect=_no_system(Path.read_text)):
+            return function(*arguments, **keywords)
+    return call
+
+
+class FailOpen(unittest.TestCase):
+    def test_any_failure_runs_bubblewrap_as_flatpak_asked(self):
+        command = ["/usr/bin/bwrap", "--args", "99", "--", "notes"]
+        with mock.patch.object(flatpak_view, "_session_environment", side_effect=OSError("no session")), \
+                mock.patch.object(os, "execve") as execve:
+            flatpak_view.main(["--app", APP, "--instance", "3", "--", *command])
+        execve.assert_called_once()
+        self.assertEqual(execve.call_args[0][1], command)
+
+
+class Refusal(unittest.TestCase):
+    AVC = ('audit(1795314309.311:2375): avc:  denied  { read } for  pid=8768 comm="notes" name="Documents" dev="tmpfs" '
+           'ino=337 scontext=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023 '
+           'tcontext=unconfined_u:object_r:luma_application.refused:s0 tclass=dir permissive=0')
+
+    def test_person_domain_refusal_is_a_flatpak_one(self):
+        self.assertEqual(refusal_watch.parse(self.AVC), {"pid": "8768", "folder": "Documents", "domain": "flatpak",
+                                                         "permissions": "read"})
+        self.assertIsNone(refusal_watch.parse(self.AVC.replace("unconfined_t", "init_t")))
+
+    def test_named_by_scope(self):
+        self.assertEqual(app_identity.flatpak_scope_id("app-flatpak-org.example.Notes-4521.scope"), APP)
+        self.assertEqual(app_identity.flatpak_scope_id("app-flatpak-org.example.my-app-9.scope"), "org.example.my-app")
+        for leaf in ("app-flatpak-Notes-4521.scope", "app-luma-deb-x-1.scope", "app-flatpak-org.example.Notes.scope",
+                     "session-2.scope", ""):
+            self.assertEqual(app_identity.flatpak_scope_id(leaf), "", leaf)
+        with mock.patch.object(refusal_watch, "scope_leaf", return_value="app-flatpak-org.example.Notes-4521.scope"):
+            self.assertEqual(refusal_watch.flatpak_app("8768"), APP)
+        with mock.patch.object(refusal_watch, "scope_leaf", return_value="app-gnome-org.gnome.Nautilus-9.scope"):
+            self.assertEqual(refusal_watch.flatpak_app("8768"), "")
+
+    def test_session_takes_the_flatpak_id_only_when_valid(self):
+        self.assertEqual(app_permissions._refused_app({"flatpak": APP, "folder": "Documents"}), APP)
+        self.assertEqual(app_permissions._refused_app({"flatpak": "../x", "folder": "Documents"}), "")
+        self.assertEqual(app_permissions._refused_app({"flatpak": "org.projectluma.Installed.deb-x", "folder": "D"}), "")
+
+
+class Live(unittest.TestCase):
+    def test_a_change_reaches_running_starts_and_the_next_one(self):
+        model = app_permissions.Permissions(app_permissions.MemoryStore())
+        with mock.patch.object(app_permissions, "installed_records", return_value={}), \
+                mock.patch("luma_installer.flatpak_permissions.apply") as override, \
+                mock.patch.object(permission_views, "apply_running") as running:
+            model.apply = app_permissions.applier(model)
+            model.set_folder(APP, "Documents", True)
+        override.assert_called_with(APP, "folders", ["Documents"])
+        running.assert_called_with(APP, {"Documents"})
+
+
+if __name__ == "__main__":
+    unittest.main()
