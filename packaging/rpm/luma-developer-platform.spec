@@ -386,6 +386,10 @@ done
 - Prairie: Lucide cloud-off, cloud-alert, laptop, loader-circle, log-in and
   shield-x (Connect Sync).
 
+* Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
+- Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'
+  On screen permissions.
+
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.153
 - LumaRestore (luma_restore_get_default, _restore, _get_reason,
   _add_document; signals save, save-window, restore, restore-window) and

@@ -86,13 +86,13 @@ status.html, restore.html; cs.css, cs.js).
  18 files changed, 1544 insertions(+)
 
 diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
-index 21e3eec..5bac4ec 100644
+index a259d13..167e1d2 100644
 --- a/data/gnome-shell-icons.gresource.xml
 +++ b/data/gnome-shell-icons.gresource.xml
-@@ -51,6 +51,15 @@
-     <file preprocess="xml-stripblanks">scalable/actions/shell-focus-windows-symbolic.svg</file>
+@@ -52,6 +52,15 @@
      <file preprocess="xml-stripblanks">scalable/status/background-app-ghost-symbolic.svg</file>
      <file preprocess="xml-stripblanks">scalable/status/luma-grid-2x2-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/luma-continue-layers-symbolic.svg</file>
 +    <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-symbolic.svg</file>
 +    <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-off-symbolic.svg</file>
 +    <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-alert-symbolic.svg</file>
@@ -207,13 +207,13 @@ index 0000000..8507164
 +  <rect width="20" height="15" x="2" y="7" rx="2" class="transparent-fill foreground-stroke" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 +</svg>
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 889936a..f151a82 100644
+index 68bf5b6..bd9463b 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
-@@ -3281,3 +3281,163 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
- .luma-dockf-applications .luma-dockf-cell-name { height: 34px; }
- 
- .luma-dockf-applications .luma-dockf-grid { padding: 12px; spacing: 8px; }
+@@ -3418,3 +3418,163 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+ .luma-surface-light .luma-ov-toast-button { color: #1f2328; background-color: #dfe1e4; }
+ /* The remote's focus is a white ring; the fill and ink stay as they are. */
+ .luma-ov-toast-tv .luma-ov-toast-actions .luma-ov-toast-button:focus { box-shadow: 0 0 0 4.5px #ffffff; }
 +
 +/* ── Luma Connect Sync (design-center 38858a5, mockups/connect-sync) ─────── */
 +/* Tones (cs.css): ok oklch(0.74 0.13 150) = #69c27e, warn oklch(0.8 0.14 75)
@@ -375,10 +375,10 @@ index 889936a..f151a82 100644
 +
 +
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index 03e1a30..0f0f1f3 100644
+index 37765b3..0062616 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
-@@ -123,6 +123,9 @@
+@@ -130,6 +130,9 @@
      <file>ui/lumaSealCopy.js</file>
      <file>ui/lumaSealGlyph.js</file>
      <file>ui/lumaShare.js</file>
@@ -1713,26 +1713,26 @@ index 0000000..f90fceb
 +    attachTile(appIcon, appIcon.app, base._iconBin, base.label && base._box ? base._box : null);
 +}
 diff --git a/js/ui/main.js b/js/ui/main.js
-index e74fd28..dd17b05 100644
+index ed3c614..f5ecfa3 100644
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
-@@ -38,6 +38,7 @@ import * as LumaSearch from './lumaSearch.js';
- import * as LumaWindowCorners from './lumaWindowCorners.js';
- import * as LumaWindowWatch from './lumaWindowWatch.js';
+@@ -40,6 +40,7 @@ import * as LumaWindowWatch from './lumaWindowWatch.js';
+ import * as LumaSession from './lumaSession.js';
  import * as LumaShare from './lumaShare.js';
+ import * as LumaLayerShell from './lumaLayerShell.js';
 +import * as LumaConnectSync from './lumaConnectSync.js';
  import * as NotificationDaemon from './notificationDaemon.js';
  import * as WindowAttentionHandler from './windowAttentionHandler.js';
  import * as Screenshot from './screenshot.js';
-@@ -73,6 +74,7 @@ export let lumaSearch = null;
- export let lumaWindowCorners = null;
+@@ -76,6 +77,7 @@ export let lumaWindowCorners = null;
  export let lumaWindowWatch = null;
+ export let lumaSession = null;
  export let lumaShare = null;
 +export let lumaConnectSync = null;
  export let runDialog = null;
  export let lookingGlass = null;
  export let welcomeDialog = null;
-@@ -365,6 +367,17 @@ async function _initializeUI() {
+@@ -380,6 +382,17 @@ async function _initializeUI() {
          }
      }
  
@@ -1751,10 +1751,10 @@ index e74fd28..dd17b05 100644
      // button, so a short press there did nothing. Give the greeter its own:
      // it blanks and wakes the display (nothing to lock before a login).
 diff --git a/js/ui/panel.js b/js/ui/panel.js
-index 6f4052a..564e214 100644
+index 7dfb0f1..be36276 100644
 --- a/js/ui/panel.js
 +++ b/js/ui/panel.js
-@@ -1672,6 +1672,37 @@ class QuickSettings extends PanelMenu.Button {
+@@ -1694,6 +1694,37 @@ class QuickSettings extends PanelMenu.Button {
              this._statusControls.set_width(naturalWidth);
      }
  
@@ -1792,5 +1792,3 @@ index 6f4052a..564e214 100644
      // The Well sits first in the cluster, with its own targets: a press on it
      // must never also open Quick Settings.
      setStatusWell(well) {
--- 
-2.47.0

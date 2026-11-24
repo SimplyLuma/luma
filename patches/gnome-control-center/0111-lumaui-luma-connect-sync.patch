@@ -57,7 +57,7 @@ index 2bdfcf1..853662e 100644
          {
            g_autoptr (GError) error = NULL;
 diff --git a/shell/cc-luma-fixture.c b/shell/cc-luma-fixture.c
-index d158874..ac6c181 100644
+index c5c3821..cec28f8 100644
 --- a/shell/cc-luma-fixture.c
 +++ b/shell/cc-luma-fixture.c
 @@ -2,6 +2,7 @@
@@ -68,10 +68,10 @@ index d158874..ac6c181 100644
  
  struct _CcLumaFixture
  {
-@@ -570,6 +571,12 @@ char *cc_luma_fixture_asset_path (CcLumaFixture *self, const char *id, GError **
-         }
-   if (self->resource_dir && (g_strcmp0 (id, "luma-favicon") == 0 || g_strcmp0 (id, "priya") == 0))
-     return g_build_filename (self->resource_dir, g_strcmp0 (id, "priya") == 0 ? "priya.png" : "luma-favicon.svg", NULL);
+@@ -579,6 +580,12 @@ char *cc_luma_fixture_asset_path (CcLumaFixture *self, const char *id, GError **
+       if (artwork && !g_strrstr (artwork, "/") && g_str_has_prefix (artwork, "luma-v4-"))
+         return g_build_filename (self->resource_dir, artwork, NULL);
+     }
 +  /* Version 4 app artwork beside the fixture (Connect Sync's App data rows). */
 +  if (self->resource_dir && id && g_str_has_prefix (id, "luma-v4-") && !strchr (id, '/'))
 +    {
@@ -326,31 +326,31 @@ index 0000000..f7051d3
 +  ADAPTER, (const char * const[]) { "sync", "sync-apps", "sync-versions", NULL }, sync_start, sync_write, sync_stop
 +};
 diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
-index 3f4a66d..fb0718f 100644
+index bf2a987..be99c55 100644
 --- a/shell/cc-luma-live.c
 +++ b/shell/cc-luma-live.c
 @@ -15,7 +15,7 @@ extern const CcLumaAdapter cc_luma_adapter_users, cc_luma_adapter_about, cc_luma
    cc_luma_adapter_sharing, cc_luma_adapter_region, cc_luma_adapter_privacy, cc_luma_adapter_accounts,
    cc_luma_adapter_wellbeing, cc_luma_adapter_security;
  extern const CcLumaAdapter cc_luma_adapter_apps, cc_luma_adapter_appoptions, cc_luma_adapter_tv, cc_luma_adapter_tv_account,
--  cc_luma_adapter_openh264;
-+  cc_luma_adapter_openh264, cc_luma_adapter_sync;
+-  cc_luma_adapter_openh264, cc_luma_adapter_layer;
++  cc_luma_adapter_openh264, cc_luma_adapter_layer, cc_luma_adapter_sync;
  static const CcLumaAdapter *adapters[] = {
    &cc_luma_adapter_network, &cc_luma_adapter_airplane, &cc_luma_adapter_proxy,
    /* Bluetooth reads BlueZ over D-Bus: no second BluetoothClient beside the panel's. */
-@@ -39,6 +39,8 @@ static const CcLumaAdapter *adapters[] = {
-   &cc_luma_adapter_apps, &cc_luma_adapter_appoptions,
-   /* Cisco's OpenH264 on or off (luma-openh264): one switch in Apps. */
+@@ -41,6 +41,8 @@ static const CcLumaAdapter *adapters[] = {
    &cc_luma_adapter_openh264,
+   /* What apps may draw outside their windows (Shell 0380, org.projectluma.LayerShell1). */
+   &cc_luma_adapter_layer,
 +  /* Luma Connect Sync (ADR-054, luma-connect-syncd): Luma account › Sync. */
 +  &cc_luma_adapter_sync,
    &cc_luma_adapter_tv, &cc_luma_adapter_tv_account,
    NULL
  };
-@@ -213,6 +215,12 @@ cc_luma_live_model_new (GError **error)
-    * 20261120T1537-openh264-settings, Settings in the session): Cisco's file
-    * removed and downloaded again, kept on reopening. */
-   cc_luma_fixture_verify_key (model, "h264");
+@@ -220,6 +222,12 @@ cc_luma_live_model_new (GError **error)
+    * on a private bus (switch → SetCapability → Apps → the switch read back);
+    * the VM run with the real Shell is still owed. */
+   cc_luma_fixture_verify_key (model, "layerCap");
 +  /* Connect Sync's switches: SetEnabled, SetCategory and SetAppEnabled on
 +   * luma-connect-syncd, read back by StateChanged/AppsChanged (two-VM run
 +   * connect-sync-ui, 2026-11-22). */
@@ -374,10 +374,10 @@ index 332b120..2e99b11 100644
    for (guint i = 0; parent && pages && i < json_array_get_length (pages); i++)
      {
 diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
-index 1855b8d..5174ac2 100644
+index b458091..89bcefd 100644
 --- a/shell/cc-luma-shell.c
 +++ b/shell/cc-luma-shell.c
-@@ -53,6 +53,7 @@ static const struct { const char *page; const char *panel; } routes[] = {
+@@ -54,6 +54,7 @@ static const struct { const char *page; const char *panel; } routes[] = {
    { "a-zoom", "universal-access" }, { "sharing", "sharing" },
    { "region", "system" }, { "datetime", "system" }, { "users", "system" }, { "user-priya", "system" },
    { "remote", "system" }, { "ssh", "system" }, { "about", "system" }, { "about-sys", "system" }, { "me", "system" },
@@ -385,7 +385,7 @@ index 1855b8d..5174ac2 100644
    /* TV posture's pages; their nearest GNOME panels, should the LumaUI page be unavailable. */
    { "tv-idle", "power" }, { "tv-remotes", "bluetooth" }, { "tv-account", "system" },
  };
-@@ -60,7 +61,7 @@ static const struct { const char *page; const char *panel; } routes[] = {
+@@ -61,7 +62,7 @@ static const struct { const char *page; const char *panel; } routes[] = {
  static const struct { const char *page; const char *sub; } system_pages[] = {
    { "region", "region" }, { "datetime", "datetime" }, { "users", "users" }, { "user-priya", "users" },
    { "remote", "remote-desktop" }, { "ssh", "remote-desktop" }, { "about", "about" }, { "about-sys", "about" }, { "me", "users" },
@@ -394,20 +394,24 @@ index 1855b8d..5174ac2 100644
  };
  static const struct { const char *panel; const char *page; } panel_pages[] = {
    { "background", "appearance" }, { "appearance", "appearance" }, { "dash", "shelf" }, { "multitasking", "windows" },
-@@ -254,6 +255,39 @@ shell_set_active_panel_from_id (CcShell *shell, const char *id, GVariant *parame
-   CcLumaShell *self = CC_LUMA_SHELL (shell);
+@@ -256,7 +257,11 @@ shell_set_active_panel_from_id (CcShell *shell, const char *id, GVariant *parame
    const char *page = cc_luma_shell_page_for_panel (id);
    gboolean has_parameters = parameters && g_variant_n_children (parameters) > 0;
-+  /* Luma Connect Sync, as the Shell's links ask for it: ('users', ['sync']) opens
+   /* A LumaUI page under the panel, named after it: ('applications', ['overlay-apps']),
+-   * as the Shell's links send it and `gnome-control-center applications overlay-apps`. */
++   * as the Shell's links send it and `gnome-control-center applications overlay-apps`.
++   * Luma Connect Sync, as the Shell's links ask for it: ('users', ['sync']) opens
 +   * Luma account › Sync; with 'join' its join sheet, 'remove' DEVICE that device's
 +   * Remove confirm, 'versions' APP the app's kept copies
 +   * (`gnome-control-center users sync [join | remove DEVICE | versions APP]`). */
-+  if (has_parameters && (g_str_equal (id, "users") || g_str_equal (id, "system")))
-+    {
-+      g_autoptr (GVariant) first = g_variant_get_child_value (parameters, 0);
-+      g_autoptr (GVariant) value = g_variant_is_of_type (first, G_VARIANT_TYPE_VARIANT) ? g_variant_get_variant (first) : g_variant_ref (first);
-+      const char *sub = g_variant_is_of_type (value, G_VARIANT_TYPE_STRING) ? g_variant_get_string (value, NULL) : NULL;
-+      if (g_strcmp0 (sub, "sync") == 0)
+   if (has_parameters)
+     {
+       g_autoptr (GVariant) first = g_variant_get_child_value (parameters, 0);
+@@ -268,6 +273,29 @@ shell_set_active_panel_from_id (CcShell *shell, const char *id, GVariant *parame
+             return TRUE;
+           return show_panel (self, id, sub, NULL, error);
+         }
++      if (g_strcmp0 (sub, "sync") == 0 && (g_str_equal (id, "users") || g_str_equal (id, "system")))
 +        {
 +          /* ('users', ['sync', 'join' | 'remove' DEVICE | 'versions' APP]) */
 +          const char *words[3] = { NULL, NULL, NULL };
@@ -430,11 +434,10 @@ index 1855b8d..5174ac2 100644
 +          g_object_set_data_full (G_OBJECT (self), "cs-request", g_steal_pointer (&request), g_free);
 +          return show_panel (self, "system", "sync", NULL, error);
 +        }
-+    }
+     }
    /* A panel asked for with parameters (a device, a subpage) is the panel's. */
    if (page && !has_parameters && cc_luma_live_page_ready (self->model, page) && show_view (self, page))
-     return TRUE;
-@@ -368,7 +402,9 @@ model_changed (CcLumaShell *self)
+@@ -383,7 +411,9 @@ model_changed (CcLumaShell *self)
    if (cc_luma_live_page_ready (self->model, self->page))
      {
        g_autofree char *page = g_strdup (self->page);
@@ -494,13 +497,13 @@ index 0000000..fe811fd
 +
 +G_END_DECLS
 diff --git a/shell/cc-luma-view-private.h b/shell/cc-luma-view-private.h
-index e8fb902..3e58e5d 100644
+index 4fb271c..c807d70 100644
 --- a/shell/cc-luma-view-private.h
 +++ b/shell/cc-luma-view-private.h
-@@ -162,6 +162,13 @@ void cc_luma_view_defaults_render (View *v);
- void cc_luma_view_media_render (View *v);
- void cc_luma_view_apps_render (View *v);
- void cc_luma_view_app_render (View *v);
+@@ -167,6 +167,13 @@ void cc_luma_view_app_render (View *v);
+ gboolean cc_luma_view_on_screen_render (View *v, const char *settings_app);
+ gboolean cc_luma_view_overlay_apps_row (View *v, GtkBox *card);
+ void cc_luma_view_overlay_apps_render (View *v);
 +/* cc-luma-view-sync.c: Luma account › Sync and its App data list (CFSYNC), the
 + * account page's row to it, a sheet asked for by the Shell, and the conform
 + * capture of a sheet alone. */
@@ -513,10 +516,10 @@ index e8fb902..3e58e5d 100644
  void cc_luma_view_hardware_render (View *v);
 diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
 new file mode 100644
-index 0000000..606ae43
+index 0000000..d4b25d7
 --- /dev/null
 +++ b/shell/cc-luma-view-sync.c
-@@ -0,0 +1,2411 @@
+@@ -0,0 +1,2445 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (ADR-054; design-center 38858a5, mockups/connect-sync:
 + * settings.html, sheet.html, cs.css, cs.js). The hero with the main switch
@@ -532,7 +535,7 @@ index 0000000..606ae43
 +/* TV posture draws the sheet at 1.5 times (sheet.html ?posture=tv). */
 +#define TVPX(n) ((int) ((n) * (luma_ui_tv_posture () ? 1.5 : 1)))
 +#define LOCK_LINE "Only your devices can read what syncs. Luma can’t."
-+#define KEEP_NOTE "Documents, Downloads and the desktop stay on each device."
++#define KEEP_NOTE "Wi-Fi networks, passwords and Viola’s browsing don’t sync yet. Documents, Downloads and the desktop stay on each device."
 +#define KEY_WORDS_SHOW "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Keep them somewhere safe."
 +#define KEY_WORDS_NEW "A device was removed from Sync, so your old words no longer work. Save these instead. Luma never sees them and can’t reset them."
 +#define KEY_WORDS "If you ever lose all your devices, these 24 words are the only way to get your synced things back. Luma never sees them and can’t reset them."
@@ -939,7 +942,7 @@ index 0000000..606ae43
 +}
 +
 +static const char * const guarded[] = { "BeginSetup", "FinishSetup", "RequestJoin", "GetJoin", "ConfirmJoin", "JoinWithRecoveryKey", "RevealRecoveryKey",
-+                                        "AcknowledgeRecoveryKey", NULL };
++                                        "AcknowledgeRecoveryKey", "ProbeAccount", NULL };
 +
 +/* A call to luma-connect-syncd whose answer the page or a sheet waits for. */
 +static void
@@ -1974,6 +1977,33 @@ index 0000000..606ae43
 +  return s;
 +}
 +
++/* ProbeAccount's answer: {"set_up": bool, "member": bool}. */
++static void
++account_probed (GObject *source, GAsyncResult *result, gpointer data)
++{
++  Sheet *s = data;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = finish (source, result, &error);
++  if (!reply)
++    {
++      View *v = s->root ? g_object_get_data (G_OBJECT (s->root), "cf-view") : NULL;
++      if (v && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) cc_luma_view_report_error (v, error);
++      sheet_free (s);
++      return;
++    }
++  const char *json = NULL;
++  g_variant_get (reply, "(&s)", &json);
++  g_autoptr (JsonNode) node = json_from_string (json, NULL);
++  JsonObject *answer = node && JSON_NODE_HOLDS_OBJECT (node) ? json_node_get_object (node) : NULL;
++  if (answer && flag (answer, "set_up", FALSE))
++    {
++      s->step = SHEET_JOIN;
++      sync_call ("RequestJoin", NULL, "(s)", s->cancel, join_begun, s);
++    }
++  else
++    sync_call ("BeginSetup", NULL, "(asai)", s->cancel, setup_begun, s);
++}
++
 +static void
 +turn_on (View *v)
 +{
@@ -1991,9 +2021,17 @@ index 0000000..606ae43
 +      write_key (v, "syncOn", on);
 +      return;
 +    }
-+  Sheet *s = sheet_new (v->root, set_up (st) ? SHEET_JOIN : SHEET_KEY, device_name (sync));
-+  if (set_up (st)) sync_call ("RequestJoin", NULL, "(s)", s->cancel, join_begun, s);
-+  else sync_call ("BeginSetup", NULL, "(asai)", s->cancel, setup_begun, s);
++  /* The service doesn't talk to the Hub until Sync is turned on here, so it can't yet say whether the
++   * account has Sync. Turning it on is the person's go-ahead: one look (ProbeAccount), then the join sheet
++   * or the recovery key. */
++  Sheet *s = sheet_new (v->root, SHEET_KEY, device_name (sync));
++  if (member (st) || g_strcmp0 (str (obj (st, "attention"), "reason"), "revoked") == 0)
++    {
++      s->step = SHEET_JOIN;
++      sync_call ("RequestJoin", NULL, "(s)", s->cancel, join_begun, s);
++      return;
++    }
++  sync_call ("ProbeAccount", NULL, "(s)", s->cancel, account_probed, s);
 +}
 +
 +static void
@@ -2263,9 +2301,8 @@ index 0000000..606ae43
 +  { "appearance", "palette", "Appearance", "Dark mode and accent" },
 +  { "wallpaper", "image", "Same wallpaper everywhere", "Off: each device keeps its own" },
 +  { "keyboard", "keyboard", "Keyboard", "Layouts and your dictionary" },
-+  { "wifi", "wifi", "Wi-Fi networks", "Networks and their passwords" },
-+  { "passwords", "key-round", "Passwords and sign-ins", "Never your SSH keys or this device’s own keys" },
-+  { "browser", "globe", "Browser", "Viola’s bookmarks, tabs, history and settings" },
++  /* Wi-Fi networks, Passwords and sign-ins and Browser come back here, in this order, once they sync
++   * (design-center 49153a5); until then KEEP_NOTE names them. */
 +};
 +
 +static GtkWidget *
@@ -2960,32 +2997,32 @@ index 99ad590..812fbda 100644
    cf_vl (v, g, "Nick’s ThinkPad", "This computer", NULL, FALSE, NULL, lead ("monitor"));
    cf_vl (v, g, "Studio desktop", "Yesterday", NULL, FALSE, NULL, lead ("monitor"));
 diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
-index b40dc46..54b2577 100644
+index 45dd243..81d4359 100644
 --- a/shell/cc-luma-view.c
 +++ b/shell/cc-luma-view.c
 @@ -101,7 +101,7 @@ static gboolean page_supported (const char *page)
    if (cc_luma_view_hardware_page (page) || cc_luma_view_people_page (page) || cc_luma_view_system_page (page)) return TRUE;
    if (cc_luma_view_tv_page (page)) return TRUE;
    const char *pages[] = { "wifi", "wifi-net", "wifi-known", "hotspot", "network",
--    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom" };
-+    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "sync", "sync-apps", "sync-versions", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom" };
+-    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "overlay-apps", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom" };
++    "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "overlay-apps", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom", "sync", "sync-apps", "sync-versions" };
    for (guint i = 0; i < G_N_ELEMENTS (pages); i++)
      if (g_strcmp0 (page, pages[i]) == 0) return TRUE;
    return FALSE;
-@@ -1360,6 +1360,9 @@ static void render_page (View *v)
-   else if (g_str_equal (v->page, "defaults")) cc_luma_view_defaults_render (v);
+@@ -1361,6 +1361,9 @@ static void render_page (View *v)
    else if (g_str_equal (v->page, "media")) cc_luma_view_media_render (v);
    else if (g_str_equal (v->page, "apps")) cc_luma_view_apps_render (v);
+   else if (g_str_equal (v->page, "overlay-apps")) cc_luma_view_overlay_apps_render (v);
 +  else if (g_str_equal (v->page, "sync")) cc_luma_view_sync_render (v);
 +  else if (g_str_equal (v->page, "sync-apps")) cc_luma_view_sync_apps_render (v);
 +  else if (g_str_equal (v->page, "sync-versions")) cc_luma_view_sync_versions_render (v);
    else if (g_str_has_prefix (v->page, "app:")) cc_luma_view_app_render (v);
    else if (cc_luma_view_hardware_page (v->page)) cc_luma_view_hardware_render (v);
    else if (cc_luma_view_people_page (v->page)) cc_luma_view_people_render (v);
-@@ -1574,6 +1577,7 @@ static gboolean page_valid (CcLumaFixture *model, const char *page)
-   if (cc_luma_view_hardware_page (page) || cc_luma_view_people_page (page) || cc_luma_view_system_page (page)) return TRUE;
+@@ -1576,6 +1579,7 @@ static gboolean page_valid (CcLumaFixture *model, const char *page)
    if (cc_luma_view_tv_page (page)) return TRUE;
    if (g_str_equal (page, "apps")) return cc_luma_fixture_apps_validate (model);
+   if (g_str_equal (page, "overlay-apps")) return TRUE; /* drawn from whatever CFLAYER holds, or none */
 +  if (g_str_equal (page, "sync") || g_str_equal (page, "sync-apps") || g_str_equal (page, "sync-versions")) return TRUE; /* drawn from whatever CFSYNC holds, or none */
    if (g_str_has_prefix (page, "app:")) return cc_luma_fixture_prepare_app (model, page + 4, NULL);
    if (g_str_equal (page, "power")) return cc_luma_power_fixture_validate (model);
@@ -3006,13 +3043,13 @@ index eef9324..e71df05 100644
  gboolean cc_luma_view_set_variant (GtkWidget *view, const char *variant, GError **error);
  typedef void (*CcLumaViewErrorFunc) (GtkWidget *view, const GError *error, gpointer data);
 diff --git a/shell/luma-settings-structure.json b/shell/luma-settings-structure.json
-index 92be09a..3577999 100644
+index c936ae0..25860b5 100644
 --- a/shell/luma-settings-structure.json
 +++ b/shell/luma-settings-structure.json
 @@ -1 +1 @@
--{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","\u00a31,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 \u20ac","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1\u202f234\u202f567,89","1\u202f234,56 \u20ac","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","\u20b91,234.56","Metric","A4"],"JP":["\u65e5\u672c","2026\u5e749\u670824\u65e5\u6728\u66dc\u65e5","15:42","1,234,567.89","\uffe51,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Espa\u00f1ol"],["fr-FR","Fran\u00e7ais"],["hi-IN","\u0939\u093f\u0928\u094d\u0926\u0940"],["ja-JP","\u65e5\u672c\u8a9e"],["pt-BR","Portugu\u00eas (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = \u232b","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 \u00df \u00b4 \u232b","Tab q w e r t z u i o p \u00fc + #","Caps a s d f g h j k l \u00f6 \u00e4 Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Fran\u00e7ais":["\u00b2 & \u00e9 \" ' ( - \u00e8 _ \u00e7 \u00e0 ) = \u232b","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m \u00f9 Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi\u2011Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"}]}
+-{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","\u00a31,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 \u20ac","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1\u202f234\u202f567,89","1\u202f234,56 \u20ac","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","\u20b91,234.56","Metric","A4"],"JP":["\u65e5\u672c","2026\u5e749\u670824\u65e5\u6728\u66dc\u65e5","15:42","1,234,567.89","\uffe51,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Espa\u00f1ol"],["fr-FR","Fran\u00e7ais"],["hi-IN","\u0939\u093f\u0928\u094d\u0926\u0940"],["ja-JP","\u65e5\u672c\u8a9e"],["pt-BR","Portugu\u00eas (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = \u232b","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 \u00df \u00b4 \u232b","Tab q w e r t z u i o p \u00fc + #","Caps a s d f g h j k l \u00f6 \u00e4 Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Fran\u00e7ais":["\u00b2 & \u00e9 \" ' ( - \u00e8 _ \u00e7 \u00e0 ) = \u232b","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m \u00f9 Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi\u2011Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"overlay-apps","title":"Display over other apps","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"}]}
 \ No newline at end of file
-+{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","\u00a31,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 \u20ac","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1\u202f234\u202f567,89","1\u202f234,56 \u20ac","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","\u20b91,234.56","Metric","A4"],"JP":["\u65e5\u672c","2026\u5e749\u670824\u65e5\u6728\u66dc\u65e5","15:42","1,234,567.89","\uffe51,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Espa\u00f1ol"],["fr-FR","Fran\u00e7ais"],["hi-IN","\u0939\u093f\u0928\u094d\u0926\u0940"],["ja-JP","\u65e5\u672c\u8a9e"],["pt-BR","Portugu\u00eas (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = \u232b","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 \u00df \u00b4 \u232b","Tab q w e r t z u i o p \u00fc + #","Caps a s d f g h j k l \u00f6 \u00e4 Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Fran\u00e7ais":["\u00b2 & \u00e9 \" ' ( - \u00e8 _ \u00e7 \u00e0 ) = \u232b","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m \u00f9 Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"},{"id":"wifi","title":"Wi\u2011Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"}]}
++{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","£1,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 €","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1 234 567,89","1 234,56 €","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","₹1,234.56","Metric","A4"],"JP":["日本","2026年9月24日木曜日","15:42","1,234,567.89","￥1,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Español"],["fr-FR","Français"],["hi-IN","हिन्दी"],["ja-JP","日本語"],["pt-BR","Português (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = ⌫","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 ß ´ ⌫","Tab q w e r t z u i o p ü + #","Caps a s d f g h j k l ö ä Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Français":["² & é \" ' ( - è _ ç à ) = ⌫","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m ù Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi‑Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"overlay-apps","title":"Display over other apps","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"}]}
 \ No newline at end of file
 diff --git a/shell/luma-settings-system.css b/shell/luma-settings-system.css
 index 6480a22..f908690 100644
@@ -3169,30 +3206,30 @@ index 6480a22..f908690 100644
 +.cs-sheet.tv label.cs-q { margin-top: 13.5px; font-size: 19.5px; line-height: 30px; }
 +.cs-capture .cs-sheet .cs-ico.cs-spin image { animation: none; }
 diff --git a/shell/meson.build b/shell/meson.build
-index 4fe77e3..0897747 100644
+index c68cd00..aaebfe1 100644
 --- a/shell/meson.build
 +++ b/shell/meson.build
-@@ -136,6 +136,8 @@ common_sources = files(
-   'cc-luma-view-live-permission.c',
-   'cc-luma-view-keyboard.c',
-   'cc-luma-view-application-options.c',
+@@ -139,6 +139,8 @@ common_sources = files(
+   'cc-luma-layer-shell.c',
+   'cc-luma-live-layer-shell.c',
+   'cc-luma-view-layer-shell.c',
 +  'cc-luma-live-sync.c',
 +  'cc-luma-view-sync.c',
  )
  
  
-@@ -377,6 +379,7 @@ applications_test = executable('test-luma-applications',
- test('luma-settings-applications', applications_test, env: ['G_DEBUG=fatal-warnings'])
+@@ -389,6 +391,7 @@ test('luma-settings-applications', applications_test, env: ['G_DEBUG=fatal-warni
  
  fixture_view_sources = ['cc-luma-view.c', 'cc-luma-rows.c', 'cc-luma-view-hardware.c', 'cc-luma-view-people.c', 'cc-luma-view-system.c', 'cc-luma-view-image.c', 'cc-luma-view-bluetooth.c', 'cc-luma-view-windows.c', 'cc-luma-view-shelf.c', 'cc-luma-view-tv.c', 'cc-luma-view-appearance.c', 'cc-luma-view-discovery.c', 'cc-luma-view-displays.c', 'cc-luma-view-sound.c', 'cc-luma-view-mixer.c', 'cc-luma-view-nightlight.c', 'cc-luma-view-devices.c', 'cc-luma-view-privacy.c', 'cc-luma-view-keyboard.c', 'cc-luma-view-application-options.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'cc-luma-desktop.c', 'cc-luma-discovery.c', 'cc-luma-displays.c', 'cc-luma-sound.c', 'cc-luma-device-options.c', 'cc-luma-privacy.c', 'cc-luma-keyboard.c', 'cc-luma-application-options.c', 'cc-luma-search-locations.c', 'cc-luma-backup.c']
+ fixture_view_sources += ['cc-luma-view-layer-shell.c', 'cc-luma-layer-shell.c']
 +fixture_view_sources += ['cc-luma-view-sync.c']
  fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c']
  fixture_view_sources += ['cc-luma-view-live-permission.c', 'cc-luma-permissions.c', 'cc-luma-applications.c']
  fixture_view_sources += ['../panels/privacy/screen/cc-screen-page.c']
-@@ -391,6 +394,14 @@ live_pointer_test = executable('test-luma-live-pointer',
+@@ -411,6 +414,14 @@ layer_shell_test = executable('test-luma-layer-shell',
    include_directories: top_inc, dependencies: fixture_view_deps)
- test('luma-settings-live-pointer', live_pointer_test, timeout: 45,
-   env: ['GTK_A11Y=none', 'GSK_RENDERER=cairo', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory'])
+ test('luma-settings-layer-shell', layer_shell_test, timeout: 45,
+   env: ['GTK_A11Y=none', 'GSK_RENDERER=cairo', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'TZ=UTC'])
 +# Connect Sync (0111): words, then Settings against a stand-in luma-connect-syncd on a
 +# private bus: Continue waits for the tick, Cancel leaves Sync off, three words gate
 +# Turn on Sync (FinishSetup, SetEnabled), a category switch calls SetCategory.
@@ -3206,10 +3243,10 @@ index 4fe77e3..0897747 100644
  test('luma-settings-live-bluetooth', live_bluetooth_test, timeout: 45,
 diff --git a/shell/test-luma-connect-sync.c b/shell/test-luma-connect-sync.c
 new file mode 100644
-index 0000000..7786028
+index 0000000..dff3dd9
 --- /dev/null
 +++ b/shell/test-luma-connect-sync.c
-@@ -0,0 +1,388 @@
+@@ -0,0 +1,400 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (0111).
 + * - words: sizes, relative times, an app's line, the paste field's count;
@@ -3276,6 +3313,7 @@ index 0000000..7786028
 +  "<method name='ListDevices'><arg type='s' direction='out'/></method>"
 +  "<method name='SetEnabled'><arg type='b' direction='in'/></method>"
 +  "<method name='SetCategory'><arg type='s' direction='in'/><arg type='b' direction='in'/></method>"
++  "<method name='ProbeAccount'><arg type='s' direction='out'/></method>"
 +  "<method name='BeginSetup'><arg type='as' direction='out'/><arg type='ai' direction='out'/></method>"
 +  "<method name='FinishSetup'><arg type='a{is}' direction='in'/></method>"
 +  "<method name='CancelSetup'/>"
@@ -3318,6 +3356,14 @@ index 0000000..7786028
 +    }
 +  g_autofree char *args = g_variant_print (parameters, FALSE);
 +  g_ptr_array_add (s->calls, g_strdup_printf ("%s %s", method, args));
++  if (g_str_equal (method, "ProbeAccount"))
++    {
++      /* The one Hub look Settings asks for when the person turns Sync on (the service is inert before). */
++      g_autofree char *json = g_strdup_printf ("{\"set_up\":%s,\"member\":%s}", s->set_up ? "true" : "false",
++                                               s->set_up && !s->member_off ? "true" : "false");
++      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", json));
++      return;
++    }
 +  if (g_str_equal (method, "BeginSetup"))
 +    {
 +      gint32 check[] = { 4, 13, 22 };
@@ -3501,8 +3547,10 @@ index 0000000..7786028
 +  spin (300);
 +  g_assert_false (main_on (view));
 +
-+  /* Turning on shows the key; Continue waits for the tick. */
++  /* Turning on asks the service for its one look at the account (ProbeAccount), then shows the key;
++   * Continue waits for the tick. */
 +  click (named (view, "cs-main"));
++  wait_call (&s, "ProbeAccount");
 +  wait_call (&s, "BeginSetup");
 +  GtkWidget *card = sheet (window);
 +  g_assert_nonnull (card);
@@ -3566,6 +3614,7 @@ index 0000000..7786028
 +  spin (600);
 +  g_ptr_array_set_size (s.calls, 0);
 +  click (named (view, "cs-main"));
++  wait_call (&s, "ProbeAccount");
 +  wait_call (&s, "RequestJoin");
 +  card = sheet (window);
 +  g_assert_nonnull (card);

@@ -11,6 +11,9 @@ REPO/luma/releases whose commit the repository still has, oldest first, each
 released to everyone at once (nightlies have no staged rollout) and none
 paused, dead-ended or a barrier. sign-update-graph.sh validates and signs it
 like a graph from Hub.
+
+A generic graph carries the per-device update holds (device_holds.py) from
+--device-holds, by default REPO/../device-holds/ARCH/CHANNEL.json when present.
 """
 
 import argparse
@@ -22,6 +25,7 @@ import sys
 
 from desktop_paths import architecture, releases_path, manifest_architecture
 import devices
+import device_holds
 
 
 def release_path(repo, arch, target=""):
@@ -99,9 +103,14 @@ def main(argv):
     parser.add_argument("channel", choices=("stable", "beta", "nightly"))
     parser.add_argument("arch", choices=("x86_64", "aarch64"))
     parser.add_argument("--hardware-target", choices=tuple(devices.load()), default="")
+    parser.add_argument("--device-holds", help="device-hold state (default: REPO/../device-holds/ARCH/CHANNEL.json)")
     args = parser.parse_args(argv[1:])
     repo, channel, arch = args.repo, args.channel, args.arch
     architecture(arch)
+    holds_path = args.device_holds or device_holds.default_path(repo, arch, channel)
+    if args.hardware_target and args.device_holds:
+        parser.error("device holds belong in the generic graph")
+    holds = device_holds.load(holds_path, arch, channel) if not args.hardware_target else {"holds": {}}
     root = release_path(repo, arch, args.hardware_target)
     releases = []
     for path in glob.glob(str(root / "*" / "manifest.json")):
@@ -137,6 +146,7 @@ def main(argv):
                 "summary": notes_of(repo, manifest)[1] or superseded_summary(repo, channel, releases, manifest),
                 "download_bytes_estimate": 0,
                 **({"display_name": name} if (name := display_name_of(repo, manifest)) else {}),
+                **({"device_holds": held} if (held := device_holds.release_holds(holds, manifest["version"])) else {}),
             }
             for manifest in releases
         ],

@@ -207,7 +207,28 @@ class Account:
             raise SyncStateError("check_failed", "Those words don't match your recovery key.")
         self.setup(pending.entropy)
 
+    def activate(self) -> None:
+        """The person turned Sync on here (set it up, asked to join, or used the recovery key). Until then this device
+        never talks to the Hub about Sync: shipping the service is inert."""
+        self.local.put("activated", True)
+
+    def activated(self) -> bool:
+        if self.local.get("activated"):
+            return True
+        # A device that used Sync before this flag existed (looked up once per process; all local).
+        if not getattr(self, "_looked_for_old_use", False):
+            self._looked_for_old_use = True
+            try:
+                used = bool(self.local.get("join") or self.keystore.get(self.device, "bundle"))
+            except KeystoreError:
+                used = False
+            if used:
+                self.activate()
+                return True
+        return False
+
     def setup(self, entropy: bytes) -> None:
+        self.activate()
         state = self.state()
         if state["epoch"]:
             raise SyncStateError("already_set_up", "Sync is already on for this account. Join it from another device instead.")
@@ -377,6 +398,7 @@ class Account:
 
     # ------------------------------------------------------------ joining (the new device)
     def request_join(self) -> JoinView:
+        self.activate()
         self.register()
         nonce = secrets.token_bytes(32)
         commitment = crypto.join_commitment(nonce)
@@ -481,6 +503,7 @@ class Account:
             self.local.delete("join")
 
     def join_with_recovery(self, words: list[str]) -> None:
+        self.activate()
         try:
             entropy = crypto.recovery_entropy(words)
         except CryptoError as error:

@@ -36,6 +36,7 @@ fi
 "$repo_root/scripts/packages/build-luma-apk-metadata.sh"
 "$repo_root/scripts/packages/build-luma-appimage-compat.sh"
 "$repo_root/scripts/packages/build-luma-application-installer.sh"
+"$repo_root/scripts/packages/build-luma-connect-sync.sh"
 "$repo_root/scripts/packages/build-wine-relay-integration.sh"
 "$repo_root/scripts/packages/build-luma-python-app.sh" luma-calculator
 "$repo_root/scripts/packages/build-tiling.sh"

@@ -111,11 +111,14 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
         for (let y = Math.max(0, Math.floor(bx.y) - 1); y < Math.min(H, Math.ceil(bx.y + bx.h) + 1); y++)
           for (let x = Math.max(0, Math.floor(bx.x) - 1); x < Math.min(W, Math.ceil(bx.x + bx.w) + 1); x++) skip[y * W + x] = 1;
       const edge = new Uint8Array(W * H);
-      // A ring ({group, ring}): the material just outside those boxes (a badge's dark ring) is left out.
+      // A ring ({group, ring}): the material just outside those boxes (a badge's dark ring) is left out,
+      // and with ring_radius (the box's own corner) so is the ring that shows inside its rounded corners.
+      const outsideCorner = (bx, x, y, r) => { const cx = Math.min(Math.max(x + 0.5, bx.x + r), bx.x + bx.w - r), cy = Math.min(Math.max(y + 0.5, bx.y + r), bx.y + bx.h - r);
+        return Math.hypot(x + 0.5 - cx, y + 0.5 - cy) > r - 0.5; };
       for (const mt of material.filter(mt => mt.ring)) for (const gr of groups.filter(gr => gr.name === mt.group)) for (const bx of gr.boxes)
         for (let y = Math.max(0, Math.floor(bx.y - mt.ring)); y < Math.min(H, bx.y + bx.h + mt.ring); y++)
           for (let x = Math.max(0, Math.floor(bx.x - mt.ring)); x < Math.min(W, bx.x + bx.w + mt.ring); x++)
-            if (!(y >= bx.y && y < bx.y + bx.h && x >= bx.x && x < bx.x + bx.w)) skip[y * W + x] = 1;
+            if (!(y >= bx.y && y < bx.y + bx.h && x >= bx.x && x < bx.x + bx.w) || (mt.ringRadius && outsideCorner(bx, x, y, mt.ringRadius))) skip[y * W + x] = 1;
       for (const mt of material.filter(mt => !mt.ring)) for (const gr of groups.filter(gr => gr.name === mt.group)) for (const bx of gr.boxes) {
         const kept = mt.keep ? groups.filter(g => g.name === mt.keep).flatMap(g => g.boxes) : [];
         for (let y = Math.max(0, Math.floor(bx.y - mt.edge)); y < Math.min(H, bx.y + bx.h + mt.edge); y++)
@@ -175,7 +178,7 @@ const data = f => 'data:image/png;base64,' + fs.readFileSync(f).toString('base64
           return { mean_without_text: c2 ? s2 / c2 : 0 }; })(),
         heat: ch.toDataURL('image/png'), side: side.toDataURL('image/png') };
     }, { a: data(sp), b: data(ap), groups: spec.groups || [], fills: fillGroup ? fillGroup.boxes : null, texts: textBoxes, scope: scopeBoxes, excludeGroups: limits.exclude_groups, m: (scenario.pixel?.text_pad ?? 2) * k, rim: (scenario.pixel?.fill_rim ?? 2) * k, noFill,
-      material: (scenario.pixel?.material || []).map(mt => ({ group: mt.group, edge: (mt.edge ?? 2) * k, ring: (mt.ring || 0) * k, keep: mt.keep || null })) });
+      material: (scenario.pixel?.material || []).map(mt => ({ group: mt.group, edge: (mt.edge ?? 2) * k, ring: (mt.ring || 0) * k, ringRadius: (mt.ring_radius || 0) * k, keep: mt.keep || null })) });
     fs.writeFileSync(path.join(dir, `heat-${st}.png`), Buffer.from(r.heat.split(',')[1], 'base64'));
     fs.writeFileSync(path.join(dir, `pixel-${st}.png`), Buffer.from(r.side.split(',')[1], 'base64'));
     delete r.heat; delete r.side;

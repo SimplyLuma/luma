@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# Phase 1 of ADR-054. Not composed into an image until the Settings UI and
-# the Hub module are live; it runs as a user-level preview until then.
+# Phase 1 of ADR-054. In the image from 0.2.1-1.luma.2, inert until the person
+# turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.2%{?dist}
+Release:        1.luma.6%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -46,7 +46,7 @@ It serves org.projectluma.ConnectSync1 on the session bus.
 %install
 install -d %{buildroot}%{python3_sitelib}/luma_connect_sync
 install -m 0644 luma_connect_sync/*.py luma_connect_sync/bip39-english.txt %{buildroot}%{python3_sitelib}/luma_connect_sync/
-install -D -m 0755 bin/luma-connect-sync %{buildroot}%{_bindir}/luma-connect-sync
+install -D -m 0755 bin/luma-sync %{buildroot}%{_bindir}/luma-sync
 install -D -m 0755 bin/luma-connect-syncd %{buildroot}%{_bindir}/luma-connect-syncd
 install -D -m 0644 data/luma-connect-syncd.service %{buildroot}%{_userunitdir}/luma-connect-syncd.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
@@ -55,6 +55,7 @@ install -D -m 0644 data/org.projectluma.connect-sync.policy %{buildroot}%{_datad
 install -D -m 0644 data/sync/exclude.d/00-luma.conf %{buildroot}%{_datadir}/luma/sync/exclude.d/00-luma.conf
 install -D -m 0644 data/sync/deny.d/00-self-syncing.txt %{buildroot}%{_datadir}/luma/sync/deny.d/00-self-syncing.txt
 install -D -m 0644 data/sync/deny.d/10-luma-connect-services.txt %{buildroot}%{_datadir}/luma/sync/deny.d/10-luma-connect-services.txt
+install -D -m 0644 data/sync/settings.d/00-luma.toml %{buildroot}%{_datadir}/luma/sync/settings.d/00-luma.toml
 
 %check
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli"
@@ -63,7 +64,7 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %files
 %license LICENSE.md
 %doc README.md
-%{_bindir}/luma-connect-sync
+%{_bindir}/luma-sync
 %{_bindir}/luma-connect-syncd
 %{python3_sitelib}/luma_connect_sync/
 %{_userunitdir}/luma-connect-syncd.service
@@ -73,12 +74,51 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
-* Mon Nov 23 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.2
+* Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.6
 - GetState says whether the account has Sync, whether this device is a member,
   its name and when the recovery key was saved; GetRestore rows name the device
   each app came from and, while its data comes over, its size.
 - A removed device's attention says when the removal was first seen.
+- ListConflicts lists the copies kept on this device; UseVersion puts one back.
 
+* Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.5
+- Settings, Appearance, Same wallpaper everywhere and Keyboard sync
+  (ADR-054 §3): only keys in /usr/share/luma/sync/settings.d/*.toml, one
+  record each, newest change wins (hybrid logical clock), checked against this
+  device's schema before writing. Language, region, clock, accessibility, dark
+  mode, accent and keyboard layouts go to every class; the rest only between
+  devices of the same class. A wallpaper from the home folder travels as an
+  encrypted blob; a joining device takes the account's settings.
+- A change to a synced setting wakes a cycle within a second.
+- Engine.save_many: one request for many records of a zone.
+- The first cycle after Sync is turned on says Syncing.
+
+* Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.4
+- Every run of an app is seen, however short: Flatpak instances are tracked
+  by instance id and store apps by their runtime folder, with a file monitor
+  so the look happens at once. A change made in a short run used to wait for
+  the five-minute look.
+- The sign-in helper's own runs are known by the instance id Flatpak reports
+  (--instance-id-fd), not by a 10-second window that also hid the person
+  closing the app.
+- Newer state that waited on an open app is applied once the app is quiet,
+  whether or not its close was seen.
+- An account the Hub doesn't admit yet (owner-only) gets "Sync isn't open
+  to this account yet." instead of a failed cycle.
+
+* Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.3
+- Continue (ADR-055): this device's session snapshot is kept for the
+  account's other computers and handhelds in the continue zone, sealed again
+  to each eligible member's key (never a TV); GetContinueOffer,
+  TakeContinue, DeclineContinue, PublishContinue, ClearContinue.
+
+* Mon Nov 23 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.2
+- Ships the S2 chain fix (#580): no device added during a pending removal
+  gets the next key when the recovery key is replaced.
+- Never-synced files nested in an app's folder (its keyring file, locks)
+  survive an update; join exits once join-confirm took the approval.
+- In the image: off until the person turns Sync on (no Hub contact before);
+  the command is luma-sync (luma-connect-sync is prairie-core's Connect sync).
 * Mon Nov 23 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.1
 - Re-review fixes: approve checks and wraps from one request; capped, visible
   join answers; the joining device waits for the person's confirmation;

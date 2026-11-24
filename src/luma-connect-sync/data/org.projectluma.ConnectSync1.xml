@@ -94,5 +94,11 @@
     <method name="GetRestore"><arg name="json" type="s" direction="out"/></method>
     <method name="GetAppState"><arg name="app" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <signal name="RestoreChanged"><arg name="app" type="s"/></signal>
+    <!-- Continue (ADR-055): sessions of the account's other devices. Only the shell, Settings or a terminal. -->
+    <method name="GetContinueOffer"><arg name="json" type="s" direction="out"/></method>
+    <method name="TakeContinue"><arg name="offer" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <method name="DeclineContinue"><arg name="offer" type="s" direction="in"/></method>
+    <method name="PublishContinue"><arg name="json" type="s" direction="out"/></method>
+    <method name="ClearContinue"/>
   </interface>
 </node>

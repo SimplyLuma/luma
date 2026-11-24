@@ -19,11 +19,11 @@ a = p.parse_args()
 # new successful matching toolkit cohort with refreshed run/archive receipts.
 # Whole-archive digests are GitHub's retained upload identities, not rebuild hashes.
 artifacts = {
-    'aarch64': (14798917787, '734ebae19877588e2ea000688dfdc01da74f67b5b5d5e3665aec8276a6c9520e'),
-    'x86_64': (14799877610, 'fb74d23adbd1ff3b88a3f14c4beda966737aad7546ce2bb5d0af02f0a4a365ff'),
+    'aarch64': (14801782469, 'aeb7bc1175f968dedf6d6f1f6ad4b03ac493ca530dfbed149e4761b38b2d0e5e'),
+    'x86_64': (14804375509, '171d00b9bca65bda901688014cd534ea2e90ff904f903f08f6bc97055bfb1fc7'),
 }
-run = 45130730888
-source = 'e6828e07b8c9b4460c6a0446d2a58d12b43bbfad'
+run = 45136152290
+source = '097cdec201b9acb0ed7450a54d57612cd996a984'
 merge = source
 repo = 'SimplyLuma/luma'
 # Apply the same verified source and consumed-pin checks to the pinned whole
