@@ -243,7 +243,7 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
                          "/etc/modprobe.d/*", "/usr/lib/modules-load.d/*", "/etc/modules-load.d/*")),
     ("sudoers rules", ("/etc/sudoers.d/*", "/etc/sudoers")),
     ("firmware", ("/lib/firmware/*", "/usr/lib/firmware/*")),
-    ("a mount helper", ("/sbin/mount.*", "/usr/sbin/mount.*")),
+    ("a mount helper", ("/sbin/mount.*", "/usr/sbin/mount.*", "/usr/bin/mount.*")),
     ("an init system", ("/sbin/init", "/usr/sbin/init", "/lib/systemd/systemd", "/usr/lib/systemd/systemd")),
     ("system unit configuration", ("/usr/lib/systemd/system/*.d/*", "/lib/systemd/system/*.d/*",
                                    "/etc/systemd/system/*.d/*", "/usr/lib/systemd/system-preset/*",
@@ -958,9 +958,12 @@ def _classify(request: Request) -> Classification:
             return result(CHOICE, choices=(DEVICE_ADD_ON, SYSTEM_MODULE), add_on=scope)
         return result(DEVICE_ADD_ON, add_on=scope, device_rules=tuple(_any(files, DEVICE_RULE_PATTERNS)), parts=members)
 
-    # Launchers count from the top-level package and a meta-package's members, not from
-    # other packages of its source (a font or data package is not its source's application).
-    launcher_parts = [top] + [package for package in own[1:] if package.name in _member_names(request)]
+    # Launchers count from the top-level package and a meta-package's members; from other
+    # packages of its source only when the top-level package has programs (emacs and its
+    # -common data), never for a font or data package (it is not its source's application).
+    top_programs = any(path.startswith(BIN_DIRECTORIES) for path in top.files)
+    launcher_parts = [top] + [package for package in own[1:]
+                              if package.name in _member_names(request) or top_programs]
     visible, programs, console_launchers = _launchers(tuple(own), tuple(launcher_parts))
     application = bool(visible)
     if application:
@@ -1061,7 +1064,8 @@ def _classify(request: Request) -> Classification:
 
     # Command-line administration tools that need real root: a workspace's sudo is mapped
     # root, so parted or ethtool there would work worse than today.
-    admin = _admin_commands(own)
+    members_named = _member_names(request)
+    admin = _admin_commands([top] if own_payload else [package for package in own if package.name in members_named])
     if admin is not None:
         system, user = admin
         if system and not user and all(path.startswith(("/usr/sbin/", "/sbin/")) for path in system):
@@ -1113,7 +1117,8 @@ def _session_component(own: list[PackageInfo], payload: list[str]) -> str:
         return ""
     if any(path.startswith(("/usr/bin/", "/bin/")) for path in files):
         return ""
-    if _any(files, ("/usr/include/*",)):
+    if _any(files, ("/usr/include/*", "/usr/lib*/gio/modules/*", "/usr/lib/*/gio/modules/*", "/usr/lib*/lib*.so*",
+                    "/usr/lib/*/lib*.so*")):
         return ""
     return session[0]
 
@@ -1142,7 +1147,8 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
     top = request.package
     if not payload or any(_matches(path, PROGRAM_PATTERNS) for path in payload):
         return None
-    for dependent in request.dependents:
+    data_only = not any(".so" in Path(path).name for path in payload)
+    for dependent in request.dependents if data_only else ():
         visible, _, _ = _launchers((dependent,), (dependent,))
         if _desktop_environment([dependent]):
             return dependent.name, "desktop"

@@ -449,6 +449,24 @@ class BlindRoundOne(unittest.TestCase):
         self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "application"))
         self.assertIn(c.APPLICATION_ADD_ON, result.flags)
 
+    def test_d_a_library_of_an_applications_source_is_not_its_add_on(self):
+        library = package("libavahi-client3", "/usr/lib/x86_64-linux-gnu/libavahi-client.so.3")
+        result = c.classify(Request(library, dependents=(app("avahi-discover", fields={"Source": "avahi"}),)))
+        self.assertEqual(result.kind, c.WORKSPACE)
+
+    def test_d_a_program_with_its_launcher_in_its_common_package_is_an_application(self):
+        emacs = package("emacs", "/usr/bin/emacs", depends=("emacs-common",), family="rpm")
+        common = PackageInfo("emacs-common", family="rpm", fields={"Source": "emacs"},
+                             files=("/usr/share/applications/emacs.desktop", "/usr/share/emacs/lisp/x.el"),
+                             desktop=(launcher("emacs", "emacs %F"),))
+        self.assertEqual(run(emacs, common).kind, c.APPLICATION)
+
+    def test_e_gio_modules_with_a_user_service_are_not_a_desktop_component(self):
+        networking = package("glib-networking", "/usr/lib64/gio/modules/libgiognutls.so",
+                             "/usr/libexec/glib-pacrunner", "/usr/lib/systemd/user/glib-pacrunner.service",
+                             "/usr/share/dbus-1/services/org.gtk.GLib.PACRunner.service", family="rpm")
+        self.assertEqual(run(networking).kind, c.WORKSPACE)
+
     def test_d_plugin_in_an_applications_folder_is_its_add_on(self):
         plugin = package("remmina-plugin-secret", "/usr/lib/x86_64-linux-gnu/remmina/plugins/remmina-plugin-secret.so",
                          depends=("remmina",))

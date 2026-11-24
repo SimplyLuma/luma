@@ -8,9 +8,9 @@
 id	expected	adr	note
 ubuntu:debconf	workspace	-	
 ubuntu:dpkg	workspace	system-module	dpkg-db-backup.timer is incidental
-ubuntu:adduser	workspace	-	
+ubuntu:adduser	system-tool	-	
 ubuntu:libacl1	workspace	-	
-ubuntu:base-passwd	workspace	-	
+ubuntu:base-passwd	system-tool	-	
 ubuntu:libbz2-1.0	workspace	-	
 ubuntu:libblkid1	workspace	-	
 ubuntu:apt	workspace	system-module	apt-daily timers are incidental
@@ -74,7 +74,7 @@ ubuntu:libk5crypto3	workspace	-
 ubuntu:libexpat1	workspace	-	
 ubuntu:tzdata	workspace	-	
 ubuntu:libkrb5-3	workspace	-	
-ubuntu:dmsetup	workspace	-	
+ubuntu:dmsetup	system-tool	-	
 ubuntu:less	workspace	-	
 ubuntu:libgssapi-krb5-2	workspace	-	
 ubuntu:udev	system-module	-	
@@ -88,21 +88,21 @@ ubuntu:openssl	workspace	-
 ubuntu:apt-utils	workspace	-	
 ubuntu:linux-base	workspace	-	
 ubuntu:liblzma5	workspace	-	
-ubuntu:locales	workspace	-	
+ubuntu:locales	system-tool	-	
 ubuntu:libmount1	workspace	-	
 ubuntu:libpam-modules-bin	system-module	-	ships pam_namespace.service besides the setgid unix_chkpwd; PAM infrastructure
 ubuntu:libsemanage-common	workspace	-	
 ubuntu:libklibc	workspace	-	
 ubuntu:klibc-utils	workspace	-	
 ubuntu:libdbus-1-3	workspace	-	
-ubuntu:dmidecode	workspace	-	
+ubuntu:dmidecode	system-tool	-	
 ubuntu:libkmod2	workspace	-	
 ubuntu:libpci3	workspace	-	
 ubuntu:libp11-kit0	workspace	-	
 ubuntu:libgmp10	workspace	-	
 ubuntu:debconf-i18n	workspace	-	
 ubuntu:kmod	system-module	-	
-ubuntu:ca-certificates	workspace	-	
+ubuntu:ca-certificates	system-tool	-	
 ubuntu:libwrap0	workspace	-	
 ubuntu:pciutils	workspace	-	
 ubuntu:vim-common	workspace	-	
@@ -137,7 +137,7 @@ ubuntu:nano	workspace	-
 ubuntu:systemd-sysv	system-module	-	
 ubuntu:keyboard-configuration	system-module	-	
 ubuntu:wget	workspace	-	
-ubuntu:libcap2-bin	workspace	-	pam_cap.so is in libpam-cap on noble, not here
+ubuntu:libcap2-bin	system-tool	-	pam_cap.so is in libpam-cap on noble, not here
 ubuntu:libsasl2-2	workspace	-	
 ubuntu:systemd	system-module	-	
 ubuntu:xz-utils	workspace	-	
@@ -202,7 +202,7 @@ ubuntu:man-db	workspace	system-module	man-db.timer is incidental
 ubuntu:python3-urllib3	workspace	-	
 ubuntu:shared-mime-info	workspace	-	
 ubuntu:libbrotli1	workspace	-	
-ubuntu:fdisk	workspace	-	
+ubuntu:fdisk	system-tool	-	
 ubuntu:python3-requests	workspace	-	
 ubuntu:libtirpc-common	workspace	-	
 ubuntu:libgcrypt20	workspace	-	
@@ -340,7 +340,7 @@ ubuntu:libxfixes3	workspace	-
 ubuntu:libxi6	workspace	-	
 ubuntu:libnl-genl-3-200	workspace	-	
 ubuntu:libisl23	workspace	-	
-ubuntu:ssl-cert	workspace	-	
+ubuntu:ssl-cert	system-tool	-	
 ubuntu:libwebp7	workspace	-	
 ubuntu:liblerc4	workspace	-	
 ubuntu:libgdk-pixbuf2.0-common	workspace	-	
@@ -367,7 +367,7 @@ ubuntu:librsvg2-2	workspace	-
 ubuntu:libnspr4	workspace	-	
 ubuntu:libaspell15	workspace	-	
 ubuntu:libxcomposite1	workspace	-	
-ubuntu:sgml-base	workspace	-	
+ubuntu:sgml-base	system-tool	-	
 ubuntu:libnss3	workspace	-	
 ubuntu:libpciaccess0	workspace	-	
 ubuntu:libxdamage1	workspace	-	
@@ -410,7 +410,7 @@ ubuntu:libnl-route-3-200	workspace	-
 ubuntu:libpolkit-agent-1-0	workspace	-	
 ubuntu:libxcb-randr0	workspace	-	
 ubuntu:libio-socket-ssl-perl	workspace	-	
-ubuntu:iucode-tool	workspace	-	
+ubuntu:iucode-tool	system-tool	-	
 ubuntu:libgdk-pixbuf-2.0-0	workspace	-	
 ubuntu:libwebpmux3	workspace	-	
 ubuntu:intel-microcode	system-module	-	
@@ -544,7 +544,7 @@ ubuntu:virt-manager	application	system-tool	ADR lists virt-manager with libvirtd
 ubuntu:rpi-imager	system-tool	application	ADR names rpi-imager a system tool, but it has no exec.path, setuid or pkexec launcher; it uses udisks2
 ubuntu:android-sdk-platform-tools-common	device-request	-	
 ubuntu:ubuntu-restricted-extras	device-add-on	-	
-ubuntu:iotop	workspace	-	
+ubuntu:iotop	system-tool	-	
 ubuntu:vlc	application	-	
 ubuntu:inkscape	application	-	
 ubuntu:krita	application	-	
@@ -624,7 +624,7 @@ ubuntu:strace	workspace	-
 ubuntu:nmap	workspace	-	
 ubuntu:sqlite3	workspace	-	
 ubuntu:ntfs-3g	system-module	-	
-ubuntu:exfatprogs	workspace	-	
+ubuntu:exfatprogs	system-tool	-	
 ubuntu:zfsutils-linux	system-module	-	
 ubuntu:zfs-dkms	system-module	-	
 ubuntu:wireguard-tools	system-module	-	
@@ -680,7 +680,7 @@ fedora:baobab	application	-
 fedora:decibels	application	-	
 fedora:fprintd-pam	system-module	-	
 fedora:glib-networking	workspace	-	
-fedora:glycin-thumbnailer	workspace	-	
+fedora:glycin-thumbnailer	device-add-on	-	
 fedora:gnome-backgrounds	device-add-on	-	
 fedora:gnome-bluetooth	workspace	-	
 fedora:gnome-boxes	application	-	
@@ -694,16 +694,16 @@ fedora:gnome-color-manager	application	-
 fedora:gnome-connections	application	-	
 fedora:gnome-contacts	application	-	
 fedora:gnome-disk-utility	application	-	
-fedora:gnome-epub-thumbnailer	workspace	-	
+fedora:gnome-epub-thumbnailer	device-add-on	-	
 fedora:gnome-font-viewer	application	-	
 fedora:gnome-logs	application	-	
 fedora:gnome-maps	application	-	
 fedora:gnome-remote-desktop	system-module	-	
 fedora:gnome-system-monitor	application	system-tool	exec.path helpers are optional
 fedora:gnome-user-docs	workspace	-	
-fedora:gnome-user-share	workspace	-	
+fedora:gnome-user-share	system-module	-	
 fedora:gnome-weather	application	-	
-fedora:gst-thumbnailers	workspace	-	
+fedora:gst-thumbnailers	device-add-on	-	
 fedora:gvfs-afc	workspace	-	
 fedora:gvfs-fuse	workspace	-	
 fedora:gvfs-goa	workspace	-	
@@ -711,7 +711,7 @@ fedora:gvfs-gphoto2	workspace	-
 fedora:gvfs-mtp	workspace	-	
 fedora:gvfs-smb	workspace	-	
 fedora:librsvg2	workspace	-	
-fedora:libsane-hpaio	workspace	-	scanner backend; host libsane loads drivers from its own image
+fedora:libsane-hpaio	device-add-on	-	scanner backend; host libsane loads drivers from its own image
 fedora:localsearch	workspace	-	
 fedora:loupe	application	-	
 fedora:mesa-dri-drivers	workspace	-	
@@ -719,7 +719,7 @@ fedora:mesa-libEGL	workspace	-
 fedora:papers	application	-	
 fedora:papers-nautilus	device-add-on	-	
 fedora:rygel	application	-	media server user service with a preferences window
-fedora:sane-backends-drivers-scanners	workspace	-	
+fedora:sane-backends-drivers-scanners	device-add-on	-	
 fedora:showtime	application	-	
 fedora:simple-scan	application	-	
 fedora:snapshot	application	-	
@@ -966,3 +966,23 @@ fedora:@development-tools	workspace	system-module	member subversion ships svnser
 # fedora:gamemode: workspace -> system-module. Fact found after the first run: ships polkit rules so its helper can set the CPU governor as root: its function needs the host.
 # fedora:policycoreutils-python-utils: workspace -> system-module. Fact found after the first run: ships a D-Bus system service for SELinux policy changes.
 # fedora:quota: system-module -> workspace. Fact found after the first run: Fedora's quota is the command-line tools; the netlink daemon is quota-nld.
+# CHANGES (round 2, policy changes decided by the coordinator after blind set 1; each row judged against the policy's definition, logsave left as workspace because it needs no root):
+# ubuntu:adduser: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:base-passwd: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:dmsetup: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:locales: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:dmidecode: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:ca-certificates: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:libcap2-bin: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:fdisk: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:ssl-cert: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:sgml-base: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:iucode-tool: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:iotop: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# ubuntu:exfatprogs: workspace -> system-tool. policy B (round 2): a command-line administration tool that needs real root is a system tool.
+# fedora:glycin-thumbnailer: workspace -> device-add-on. policy C (round 2): thumbnailers and scanner backends are device add-ons.
+# fedora:gnome-epub-thumbnailer: workspace -> device-add-on. policy C (round 2): thumbnailers and scanner backends are device add-ons.
+# fedora:gnome-user-share: workspace -> system-module. policy E (round 2): a desktop session component is never workspace.
+# fedora:gst-thumbnailers: workspace -> device-add-on. policy C (round 2): thumbnailers and scanner backends are device add-ons.
+# fedora:libsane-hpaio: workspace -> device-add-on. policy C (round 2): thumbnailers and scanner backends are device add-ons.
+# fedora:sane-backends-drivers-scanners: workspace -> device-add-on. policy C (round 2): thumbnailers and scanner backends are device add-ons.
