@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Builder for the Android 16 (LineageOS 23.2) Luma images.
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+      bc bison build-essential ca-certificates ccache curl flex fontconfig g++-multilib gcc-multilib \
+      git git-lfs gnupg gperf imagemagick lib32readline-dev lib32z1-dev libc6-dev-i386 libelf-dev \
+      libgl1-mesa-dev liblz4-tool libncurses-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop \
+      openjdk-21-jdk-headless pngcrush python-is-python3 python3 python3-mako python3-protobuf rsync \
+      schedtool squashfs-tools unzip x11proto-core-dev xsltproc zip zlib1g-dev meson glslang-tools \
+      python3-yaml cpio kmod lz4 && rm -rf /var/lib/apt/lists/*
+RUN curl -sfL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo && chmod 755 /usr/local/bin/repo
+RUN git config --system user.name "Luma builder" && git config --system user.email "builder@localhost" && \
+    git config --system color.ui false && git config --system --add safe.directory '*'
