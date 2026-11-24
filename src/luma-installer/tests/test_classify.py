@@ -91,6 +91,12 @@ class Rules(unittest.TestCase):
             self.assertEqual(result.kind, c.SYSTEM_MODULE, path)
             self.assertTrue(any(reason in item for item in result.reasons), (path, result.reasons))
 
+    def test_rule1_a_meta_package_that_brings_the_devices_desktop_is_refused(self):
+        desktop = package("ubuntu-desktop", depends=("gdm3", "gnome-shell", "firefox"))
+        result = run(desktop, package("firefox", "/usr/bin/firefox"))
+        self.assertIn(c.DESKTOP_ENVIRONMENT, result.flags)
+        self.assertTrue(result.refused)
+
     def test_rule1_a_desktop_environment_or_display_manager_is_refused(self):
         session = run(package("xfce4-session", "/usr/bin/xfce4-session", "/usr/share/xsessions/xfce.desktop"))
         self.assertEqual(session.kind, c.SYSTEM_MODULE)
@@ -260,7 +266,7 @@ class OwnParts(unittest.TestCase):
         patch = package("patch", "/usr/bin/patch", family="rpm")
         result = run(PackageInfo(group.name, family="rpm", depends=("git", "subversion", "patch")), git, svn, patch)
         self.assertEqual(dict(result.parts), {c.WORKSPACE: ("git", "patch"), c.SYSTEM_MODULE: ("subversion",)})
-        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertEqual(result.kind, c.SYSTEM_MODULE)
 
     def test_maintenance_units_and_boot_image_hooks_of_tools_stay_inert(self):
         dpkg = package("dpkg", "/usr/bin/dpkg", "/usr/lib/systemd/system/dpkg-db-backup.timer",

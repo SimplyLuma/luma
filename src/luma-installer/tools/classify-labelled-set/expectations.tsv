@@ -37,7 +37,7 @@ ubuntu:libc6	workspace	-
 ubuntu:util-linux	workspace	system-module	fstrim.timer is incidental; image has it
 ubuntu:netbase	workspace	-	
 ubuntu:bash	system-module	-	
-ubuntu:bsdutils	workspace	-	
+ubuntu:bsdutils	workspace	system-tool	wall is setgid tty; rule 2 makes it a system tool
 ubuntu:libselinux1	workspace	-	
 ubuntu:libedit2	workspace	-	
 ubuntu:readline-common	workspace	-	
@@ -90,7 +90,7 @@ ubuntu:linux-base	workspace	-
 ubuntu:liblzma5	workspace	-	
 ubuntu:locales	workspace	-	
 ubuntu:libmount1	workspace	-	
-ubuntu:libpam-modules-bin	system-tool	-	
+ubuntu:libpam-modules-bin	system-module	-	ships pam_namespace.service besides the setgid unix_chkpwd; PAM infrastructure
 ubuntu:libsemanage-common	workspace	-	
 ubuntu:libklibc	workspace	-	
 ubuntu:klibc-utils	workspace	-	
@@ -123,13 +123,13 @@ ubuntu:libsmartcols1	workspace	-
 ubuntu:grub-common	system-module	-	
 ubuntu:libdebconfclient0	workspace	-	
 ubuntu:libsystemd0	workspace	-	
-ubuntu:iproute2	workspace	-	
+ubuntu:iproute2	workspace	system-tool	Debian's postinst can give ip capabilities (a debconf question, default no); the harness counts it
 ubuntu:libtasn1-6	workspace	-	
 ubuntu:dbus	system-module	-	
 ubuntu:libc-bin	workspace	-	
 ubuntu:xkb-data	device-add-on	-	
 ubuntu:libmnl0	workspace	-	
-ubuntu:init	system-module	-	
+ubuntu:init	system-module	workspace	a meta for the host's init; its member is host-provided, so nothing of its own is judged
 ubuntu:tasksel-data	workspace	-	
 ubuntu:tasksel	workspace	-	
 ubuntu:grub2-common	system-module	-	
@@ -137,7 +137,7 @@ ubuntu:nano	workspace	-
 ubuntu:systemd-sysv	system-module	-	
 ubuntu:keyboard-configuration	system-module	-	
 ubuntu:wget	workspace	-	
-ubuntu:libcap2-bin	workspace	system-module	pam_cap.so is incidental to setcap/getcap
+ubuntu:libcap2-bin	workspace	-	pam_cap.so is in libpam-cap on noble, not here
 ubuntu:libsasl2-2	workspace	-	
 ubuntu:systemd	system-module	-	
 ubuntu:xz-utils	workspace	-	
@@ -481,7 +481,7 @@ ubuntu:libgdbm6t64	workspace	-
 ubuntu:libpng16-16t64	workspace	-	
 ubuntu:libhtml-form-perl	workspace	-	
 ubuntu:libgdbm-compat4t64	workspace	-	
-ubuntu:alsa-topology-conf	workspace	-	
+ubuntu:alsa-topology-conf	system-module	-	ships firmware (/lib/firmware/*-tplg.bin), not only configuration
 ubuntu:alsa-ucm-conf	workspace	-	
 ubuntu:fuse3	system-tool	-	
 ubuntu:initramfs-tools-bin	workspace	-	
@@ -534,14 +534,14 @@ ubuntu:wine	workspace	-	class moot: substituted by Luma's Windows runtime
 ubuntu:zsh	system-module	-	
 ubuntu:fish	system-module	-	
 ubuntu:syncthing	application	-	
-ubuntu:gvfs-backends	workspace	-	host provides it; ADR hard-case row lists it among applications' dependencies
+ubuntu:gvfs-backends	workspace	system-module	host provides it; ADR hard-case row lists it among applications' dependencies; ships polkit rules (admin:// backend); the image provides gvfs
 ubuntu:libreoffice	application	-	
 ubuntu:kitty	application	-	
 ubuntu:nvidia-driver-550	system-module	-	
 ubuntu:timeshift	system-tool	-	
 ubuntu:synaptic	system-tool	-	
 ubuntu:virt-manager	application	system-tool	ADR lists virt-manager with libvirtd as a system tool; it works on qemu:///session
-ubuntu:rpi-imager	system-tool	-	
+ubuntu:rpi-imager	system-tool	application	ADR names rpi-imager a system tool, but it has no exec.path, setuid or pkexec launcher; it uses udisks2
 ubuntu:android-sdk-platform-tools-common	device-request	-	
 ubuntu:ubuntu-restricted-extras	device-add-on	-	
 ubuntu:iotop	workspace	-	
@@ -642,7 +642,7 @@ ubuntu:cockpit	system-module	-
 ubuntu:distrobox	workspace	-	
 ubuntu:docker-compose	workspace	-	
 ubuntu:winetricks	application	-	
-ubuntu:gamemode	workspace	-	
+ubuntu:gamemode	system-module	-	gamemode-daemon ships polkit rules so its helper can set the CPU governor as root: its function needs the host
 ubuntu:mangohud	workspace	-	
 ubuntu:ubuntu-desktop	system-module	-	
 ubuntu:gdm3	system-module	-	
@@ -727,7 +727,7 @@ fedora:sushi	workspace	-
 fedora:systemd-oomd-defaults	system-module	-	
 fedora:tinysparql	workspace	-	
 fedora:vte-profile	workspace	-	
-fedora:xdg-desktop-portal	system-module	-	
+fedora:xdg-desktop-portal	system-module	workspace	the portal frontend: session infrastructure with user units only
 fedora:xdg-desktop-portal-gnome	device-add-on	-	
 fedora:xdg-desktop-portal-gtk	device-add-on	-	
 fedora:xdg-user-dirs-gtk	workspace	-	
@@ -751,7 +751,7 @@ fedora:bind-utils	workspace	-
 fedora:btrfs-progs	workspace	-	
 fedora:bzip2	workspace	-	
 fedora:chrony	system-module	-	
-fedora:cifs-utils	system-module	-	
+fedora:cifs-utils	system-module	workspace	mount.cifs is a root-only mount helper with no rule-1 or rule-2 marker
 fedora:compsize	workspace	-	
 fedora:cpio	workspace	-	
 fedora:cryptsetup	workspace	-	
@@ -766,12 +766,12 @@ fedora:ethtool	workspace	-
 fedora:exfatprogs	workspace	-	
 fedora:fedora-chromium-config	workspace	-	browser policy files under /etc
 fedora:fedora-flathub-remote	source	-	
-fedora:fedora-release-workstation	system-module	-	
+fedora:fedora-release-workstation	system-module	workspace	an empty variant package; its content is in base packages
 fedora:fedora-workstation-backgrounds	device-add-on	-	
 fedora:fedora-workstation-repositories	source	-	
 fedora:file	workspace	-	
 fedora:fpaste	workspace	-	
-fedora:gamemode	workspace	-	
+fedora:gamemode	system-module	-	ships polkit rules so its helper can set the CPU governor as root: its function needs the host
 fedora:git	workspace	-	
 fedora:glibc-all-langpacks	workspace	-	
 fedora:gnome-shell-extension-background-logo	device-add-on	-	
@@ -809,14 +809,14 @@ fedora:pinentry-gnome3	workspace	-
 fedora:pinfo	workspace	-	
 fedora:plocate	system-module	-	
 fedora:plymouth-system-theme	system-module	-	
-fedora:policycoreutils-python-utils	workspace	-	
+fedora:policycoreutils-python-utils	system-module	-	ships a D-Bus system service for SELinux policy changes
 fedora:psacct	system-module	-	
 fedora:psmisc	workspace	-	
 fedora:qt6-qtbase	workspace	-	
 fedora:qt6-qtbase-gui	workspace	-	
 fedora:qt6-qtdeclarative	workspace	-	
 fedora:qt6-qtwayland-adwaita-decoration	workspace	-	
-fedora:quota	system-module	-	
+fedora:quota	workspace	-	Fedora's quota is the command-line tools; the netlink daemon is quota-nld
 fedora:realmd	system-module	-	
 fedora:rsync	workspace	-	
 fedora:sos	workspace	-	
@@ -945,8 +945,8 @@ fedora:openvpn	system-module	-
 fedora:gutenprint	workspace	-	only the driver libraries; the CUPS driver is gutenprint-cups
 fedora:hplip	system-module	-	
 fedora:fail2ban	system-module	-	
-fedora:clamav	workspace	-	
-fedora:qemu-system-x86	workspace	-	
+fedora:clamav	workspace	system-module	the main package ships clamonacc.service (on-access scanning daemon)
+fedora:qemu-system-x86	workspace	system-module	members ship qemu-pr-helper and qemu-vmsr-helper services and kvm modprobe options
 fedora:qemu-user-static	system-module	-	
 fedora:libvirt-daemon	system-module	-	
 fedora:cockpit	system-module	-	
@@ -958,4 +958,11 @@ fedora:lightdm	system-module	-
 fedora:xfce4-session	system-module	-	
 fedora:i3	system-module	-	
 fedora:sway	system-module	-	
-fedora:@development-tools	workspace	-	
+fedora:@development-tools	workspace	system-module	member subversion ships svnserve.service
+# CHANGES (after the first classifier run; facts corrected, none to match the classifier):
+# ubuntu:libpam-modules-bin: system-tool -> system-module. Fact found after the first run: ships pam_namespace.service besides the setgid unix_chkpwd; PAM infrastructure.
+# ubuntu:alsa-topology-conf: workspace -> system-module. Fact found after the first run: ships firmware (/lib/firmware/*-tplg.bin), not only configuration.
+# ubuntu:gamemode: workspace -> system-module. Fact found after the first run: gamemode-daemon ships polkit rules so its helper can set the CPU governor as root: its function needs the host.
+# fedora:gamemode: workspace -> system-module. Fact found after the first run: ships polkit rules so its helper can set the CPU governor as root: its function needs the host.
+# fedora:policycoreutils-python-utils: workspace -> system-module. Fact found after the first run: ships a D-Bus system service for SELinux policy changes.
+# fedora:quota: system-module -> workspace. Fact found after the first run: Fedora's quota is the command-line tools; the netlink daemon is quota-nld.

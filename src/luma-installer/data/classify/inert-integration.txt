@@ -34,10 +34,12 @@
 /etc/cron.weekly/man-db
 /etc/cron.d/e2scrub_all
 # Rootful mirrors of a rootless tool's user units (podman's API socket,
-# auto-update, Quadlet generator) and per-user templates (tmux@)
+# auto-update, Quadlet generator), per-user templates (tmux@) and their companions
+# (syncthing-resume restarts syncthing@ units after suspend)
 */systemd/system/podman*
 */systemd/system-generators/podman-system-generator
 */systemd/system/tmux@.service
+*/systemd/system/syncthing-resume.service
 # Hooks that copy a tool into the initramfs or refresh boot links after a
 # kernel update; the boot chain itself (initramfs-tools, dracut, grub) is not here
 /usr/share/initramfs-tools/hooks/*

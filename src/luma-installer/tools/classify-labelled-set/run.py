@@ -79,12 +79,18 @@ def main() -> int:
     agree_family = Counter(row["id"].split(":")[0] for row, _, _ in agree)
     confusion = Counter((label[0], result.kind) for _, result, label in wrong)
     rate = len(agree) / len(judged) if judged else 0.0
+    # The same comparison with the ADR's literal kind where a label disputes it: how
+    # faithfully the classifier implements ADR-052 as written.
+    adr_agree = [item for item in judged
+                 if (item[2][1] if item[2][1] not in ("", "-") else item[2][0]) == item[1].kind]
     report = [
         f"Labelled set: {len(judged)} requests ({', '.join(f'{k} {v}' for k, v in sorted(by_family.items()))}); "
         f"{len(missing)} names missing from the release; {len(unlabelled)} unlabelled.",
         f"Agreement: {len(agree)}/{len(judged)} = {rate:.2%} "
         f"({', '.join(f'{k} {agree_family[k]}/{v}' for k, v in sorted(by_family.items()))}). Gate: >= 98 %.",
         f"Applications classified as system modules or system tools: {len(app_privileged)} (gate: 0).",
+        f"Agreement with ADR-052's literal rules (the ADR column where a label disputes them): "
+        f"{len(adr_agree)}/{len(judged)} = {len(adr_agree) / len(judged):.2%}.",
         f"Rows where the label differs from ADR-052's literal rules: {len(adr_rows)}; "
         f"the classifier follows the label in {sum(1 for _, r, l in adr_rows if r.kind == l[0])}.",
         "", "Label distribution: " + ", ".join(f"{k} {v}" for k, v in Counter(l[0] for _, _, l in judged).most_common()),
@@ -101,7 +107,7 @@ def main() -> int:
     if unlabelled:
         report += ["", "Unlabelled: " + ", ".join(unlabelled)]
     (out / "report.txt").write_text("\n".join(report) + "\n")
-    print("\n".join(report[:7]))
+    print("\n".join(report[:8]))
     return 0 if rate >= 0.98 and not app_privileged and not unlabelled else 1
 
 

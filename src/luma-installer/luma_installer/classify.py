@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """What a package is, from its metadata (ADR-052 Amendment 1, section 2, "Classification").
 
-``classify`` is a pure function. It reads the top-level package and its own
-dependencies (non-baseline packages in the request that nothing else needs;
-``own_dependencies`` computes them) and says which of Luma's classes the
-request becomes, why, and which hard cases it touches:
+``classify`` is a pure function. It reads the top-level package and the
+non-baseline dependencies the request brings (``own_dependencies`` computes
+them) and says which of Luma's classes the request becomes, why, and which
+hard cases it touches. Of those dependencies it judges the request's own parts:
+meta-package members and packages built from the same source. Other projects'
+packages count only for kernel modules; their daemons stay inert and their
+launchers do not make an application (over the labelled set the full closure
+pulled in httpd, podman, libvirt and LibreOffice for requests that are none of
+those):
 
   application          a launcher that runs a program from the package
   console-application  a command-line package opened from Files or Depot: sandboxed
@@ -251,6 +256,11 @@ DESKTOP_PROGRAMS = ("/usr/bin/gnome-shell", "/usr/bin/mutter", "/usr/libexec/gno
                     "/usr/bin/weston", "/usr/bin/wayfire", "/usr/bin/river", "/usr/bin/cosmic-comp", "/usr/bin/budgie-wm",
                     "/usr/bin/lxqt-session", "/usr/bin/lxsession", "/usr/bin/enlightenment", "/usr/bin/fluxbox",
                     "/usr/bin/awesome", "/usr/bin/bspwm", "/usr/bin/dwm", "/usr/bin/xmonad")
+# Packages that are a desktop or its login screen: a meta-package that brings one is a
+# desktop even when the device provides that member (it is then never an own dependency).
+DESKTOP_PACKAGES = ("gdm", "gdm3", "gnome-shell", "gnome-session", "gnome-session-bin", "sddm", "lightdm", "lxdm",
+                    "xfce4-session", "plasma-desktop", "plasma-workspace", "cinnamon", "mate-session-manager",
+                    "budgie-desktop", "lxqt-session", "sway", "i3-wm", "cosmic-session")
 DISPLAY_MANAGER_UNITS = ("display-manager", "gdm", "gdm3", "lightdm", "sddm", "lxdm", "xdm", "slim", "greetd",
                          "ly", "nodm", "cosmic-greeter", "plasmalogin")
 LOGIN_SHELLS = ("bash", "zsh", "fish", "tcsh", "csh", "ksh", "ksh93", "mksh", "dash", "yash", "nushell", "nu",
@@ -272,7 +282,6 @@ ADD_ON_NEUTRAL = ("/usr/share/gstreamer-1.0/*", "/etc/xdg/autostart/*", "/usr/sh
                   "/usr/lib*/pkgconfig/*")
 FONT_FILES = ("*.ttf", "*.otf", "*.ttc", "*.otc", "*.woff", "*.woff2", "*.pfb", "*.pfa", "*.pcf", "*.pcf.gz",
               "*.afm", "*.t1")
-POLICY_PATTERNS = ("/usr/share/polkit-1/actions/*.policy",)
 
 # Files that say nothing about what a package is: documentation, licences,
 # translations, metadata, packaging notes, the package's own icons and schemas.
@@ -517,7 +526,7 @@ def _launchers(packages: tuple[PackageInfo, ...]) -> tuple[list[tuple[PackageInf
     return visible, programs, console
 
 
-def _add_on_scope(files: list[str], meta: bool = False) -> tuple[str, list[str]]:
+def _add_on_scope(files: list[str]) -> tuple[str, list[str]]:
     """('data'|'fonts'|'codecs'|'session'|'', non-neutral files) for a package's payload
     (for a meta-package, its members' payload).
 
@@ -612,21 +621,9 @@ def classify(request: Request) -> Classification:
     """The class of a request: see the module documentation and ADR-052 Amendment 1, section 2.
 
     A meta-package is a record of what it brought: its members are classified one by one
-    (``parts``) and the meta takes the kind most of them have, unless it is refused, a
-    kernel module or an application split."""
-    result = _classify(request)
-    if META_PACKAGE in result.flags and result.parts and not (result.refused or result.module) \
-            and APP_SERVICE_SPLIT not in result.flags:
-        counts: dict[str, int] = {}
-        for kind, names in result.parts:
-            counts[kind] = counts.get(kind, 0) + len(names)
-        majority = max(counts, key=lambda kind: (counts[kind], kind == result.kind))
-        if majority != result.kind:
-            reasons = result.reasons + (f"most members are {majority}: " + ", ".join(
-                f"{kind} {count}" for kind, count in counts.items()),)
-            return Classification(majority, reasons, result.flags, result.parts, result.module, result.add_on,
-                                  result.device_rules, result.refused, result.fallback)
-    return result
+    (``parts``); the meta's own kind is judged over all of them together, so a meta that
+    brings a system module is one (the privileged member decides what needs asking)."""
+    return _classify(request)
 
 
 def _classify(request: Request) -> Classification:
@@ -665,7 +662,8 @@ def _classify(request: Request) -> Classification:
     own_payload = _payload(top)
 
     # A package that only adds a repository is a source of that release.
-    if own_payload and all(_matches(path, SOURCE_PATTERNS) for path in own_payload):
+    repository_files = _any(own_payload, SOURCE_PATTERNS)
+    if repository_files and all(path in repository_files or path.startswith("/etc/default/") for path in own_payload):
         facts.flag(REPOSITORY_PACKAGE)
         facts.because(f"only adds a repository and its key ({own_payload[0]})")
         return result(SOURCE)
@@ -697,6 +695,8 @@ def _classify(request: Request) -> Classification:
         return result(SYSTEM_MODULE, module=target)
 
     desktop_environment = _desktop_environment(own)
+    if meta:
+        desktop_environment += [f"brings a desktop: {name}" for name in top.depends if name in DESKTOP_PACKAGES]
     if desktop_environment:
         facts.flag(DESKTOP_ENVIRONMENT)
         for reason in desktop_environment:
@@ -721,7 +721,7 @@ def _classify(request: Request) -> Classification:
 
     # Rules 4 and 5 come before the application rule: an add-on's own files decide,
     # whatever application its dependencies bring (a Files extension needs Files).
-    scope, payload = _add_on_scope(_files(own[1:]) if meta else top.files, meta)
+    scope, payload = _add_on_scope(_files(own[1:]) if meta else top.files)
     if not scope and not meta and len(own) > 1:  # an add-on split over packages of one source
         scope, payload = _add_on_scope(files)
     if scope:
