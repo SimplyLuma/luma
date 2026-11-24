@@ -358,7 +358,7 @@ per app for every format from `org.projectluma.AppPermissions1` (adapter
 Network and background, On screen (drawn by 0109 when it is in the build,
 through a weak `cc_luma_view_on_screen_render`), Used recently, Remove with
 the stray-document sheet; and Apps › Apps that can use all your files.
-Without the service an app's page keeps its older rows. Release .78.
+Without the service an app's page keeps its older rows. Release .79.
 
 `0112-lumaui-settings-list-first-at-phone-width.patch`: the window chose its
 layout once, from the device identity, so a computer's window at phone width
@@ -391,3 +391,9 @@ entry, and shows on when either allows it. Without the interface nothing is
 drawn and the old rows stay. The `layers-2` and `panel-top` glyphs are
 Prairie's (platform 1.luma.154). Test:
 `luma-settings-layer-shell`; conform: `settings-overlay-perms`.
+
+`0113-lumaui-windows-reopen-after-restart.patch`: Windows & Workspaces gets a
+Windows group with "Reopen windows after restart" (Lucide `rotate-ccw`),
+bound to `org.projectluma.session` `reopen-windows`, the shell's session
+restore (ADR-055, gnome-shell 0392). Without that schema the group is left
+out. Control center .78.

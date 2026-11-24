@@ -888,7 +888,7 @@ same banner at x1.5, top right, focus on Not now. `ReviewRequested` becomes
 Valet's "Kiln installed" notification whose Review runs `luma-install
 --review`. `lumaPermissionOffer.showOffer()` is the offer surface the layer
 permission offer (0381) can share. Tests: `tests/gnome-shell/app-permissions-policy.js`.
-Shell .207.
+Shell .208.
 
 `0385-notification-lip-ink-on-the-phone.patch`: the phone presentation
 paints the notification lip in the Dock's dark palette in every appearance
@@ -961,3 +961,5 @@ draws the r40 art 1.12 times about the centre: plate 963.2 of 1024), and a
 plated icon keeps the tile's size in layout so a clip that sizes to its
 child stays the tile. Tests: `icon-mask-policy.js`, `app-icon-plate.js`
 (in `%check`); conform `shelf-dock` (pixel mode, against shelf-2). Shell .206.
+
+`0399-st-clamp-negative-margins-and-padding.patch`: StThemeNode stores margins and padding unsigned, so a negative value (`margin-left: -2px`) read back as 4294967294 px and the actor asked for a ~4.3e9 px width; its parent then laid out at 0 px (Connect Sync's phone page, #543). Clutter margins can't be negative, so St clamps a negative margin or padding to 0. `src/st/test-theme.c` covers both. Shell .207.
