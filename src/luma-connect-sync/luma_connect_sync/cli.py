@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""luma-connect-sync: Sync from a terminal, for tests and support.
+"""luma-sync: Sync from a terminal, for tests and support. (The Connect app sync is prairie-core's luma-connect-sync.)
 
   status | devices | apps | restore | conflicts      what Sync knows, as JSON
   setup [--words-file PATH]                        turn Sync on; shows the recovery key once
@@ -43,7 +43,7 @@ def _private_write(path: Path, text: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="luma-connect-sync")
+    parser = argparse.ArgumentParser(prog="luma-sync")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("status", "devices", "apps", "restore", "conflicts", "requests", "daemon"):
         commands.add_parser(name)
@@ -130,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
                     shown = view.code
                     print(f"Code: {view.code[:3]} {view.code[3:]}  (approve on: {', '.join(a['name'] for a in view.approvers)}; "
                           f"this device's key: {view.fingerprint})", flush=True)
-                    print("When the other device shows the same code, run: luma-connect-sync join-confirm yes", flush=True)
+                    print("When the other device shows the same code, run: luma-sync join-confirm yes", flush=True)
                     if arguments.code_file:
                         Path(arguments.code_file).write_text(f"{view.join} {view.code}\n")
                 if view.state == "none" and sync.account.bundle() is not None:

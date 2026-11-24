@@ -71,7 +71,7 @@ class Proof:
         return self.ssh(name, f"/root/as-user.sh sh -c {shlex.quote(command)}", **kw)
 
     def cli(self, name: str, args: str, **kw) -> str:
-        return self.user(name, f"luma-connect-sync {args}", **kw)
+        return self.user(name, f"luma-sync {args}", **kw)
 
     def status(self, name: str) -> dict:
         return json.loads(self.cli(name, "status"))
@@ -261,7 +261,7 @@ class Proof:
         self.emit(f"a: inside {app}'s sandbox neither the credentials service nor the sealed files are visible", inside == "", inside)
 
     def s_join(self) -> None:
-        self.user("b", f"rm -f /tmp/lcs-code; setsid nohup luma-connect-sync join --wait 600 --code-file /tmp/lcs-code > /tmp/lcs-join.log 2>&1 &")
+        self.user("b", f"rm -f /tmp/lcs-code; setsid nohup luma-sync join --wait 600 --code-file /tmp/lcs-code > /tmp/lcs-join.log 2>&1 &")
         ok, seconds = self.wait("code", lambda: self.user("b", "cat /tmp/lcs-code 2>/dev/null").strip() != "", 180, 2)
         if not self.emit("b: asked to join; a member posted its half; b shows a code", ok, f"{seconds:.0f} s"):
             return
@@ -400,7 +400,7 @@ done
         """The removed laptop signs in again (same installation, same device id) and still has the words: not enough.
         Its old keys never come back; approved by code, it joins with new ones."""
         self.enrol("b", self.state["devices"]["b"])
-        refused = self.vm("ssh", "b", "/root/as-user.sh luma-connect-sync recover", input=self.ssh("a", f"cat {HOME}/.recovery-words"), check=False)
+        refused = self.vm("ssh", "b", "/root/as-user.sh luma-sync recover", input=self.ssh("a", f"cat {HOME}/.recovery-words"), check=False)
         self.emit("b: the recovery key is refused for a removed device; another device must approve it",
                   refused.returncode != 0 and "Approve it on one of your devices" in refused.stderr, refused.stderr.strip()[-200:])
         self.s_join()
@@ -417,12 +417,12 @@ done
         self.start("c")
         self.enrol("c")
         words = self.ssh("a", f"cat {HOME}/.recovery-words")
-        wrong = self.vm("ssh", "c", "/root/as-user.sh luma-connect-sync recover", input="abandon " * 23 + "art\n", check=False)
+        wrong = self.vm("ssh", "c", "/root/as-user.sh luma-sync recover", input="abandon " * 23 + "art\n", check=False)
         self.emit("c: a wrong recovery key is refused", wrong.returncode != 0 and "doesn't match" in wrong.stderr, wrong.stderr.strip()[-200:])
         if self.ssh("a", f"test -f {HOME}/.recovery-words-old && echo yes", check=False).strip() == "yes":
-            old = self.vm("ssh", "c", "/root/as-user.sh luma-connect-sync recover", input=self.ssh("a", f"cat {HOME}/.recovery-words-old"), check=False)
+            old = self.vm("ssh", "c", "/root/as-user.sh luma-sync recover", input=self.ssh("a", f"cat {HOME}/.recovery-words-old"), check=False)
             self.emit("c: the replaced recovery key opens nothing", old.returncode != 0 and "doesn't match" in old.stderr, old.stderr.strip()[-200:])
-        right = self.vm("ssh", "c", "/root/as-user.sh luma-connect-sync recover", input=words, check=False)
+        right = self.vm("ssh", "c", "/root/as-user.sh luma-sync recover", input=words, check=False)
         del words
         self.emit("c: joins with the current recovery key", right.returncode == 0 and self.status("c")["account"]["standing"] == "member", right.stdout.strip())
         self.user("c", "systemctl --user restart luma-connect-syncd")

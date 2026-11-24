@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 
 from test_review import Members
+from test_sync import Base
 
 from luma_connect_sync import crypto
 from luma_connect_sync.account import SyncStateError
@@ -228,3 +229,42 @@ class ExcludedFilesSurviveAnUpdate(Members):
         self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), "v2")
         self.assertEqual((tb.folder / "data/keyrings/default.keyring").read_bytes(), b"this device's sign-ins")
         self.assertTrue((tb.folder / "data/app.lock").exists())
+
+
+class InertUntilTurnedOn(Base):
+    """Shipped in the image, Sync makes no Hub request (no network at all) until the person turns it on here."""
+
+    def test_no_request_before_sync_is_turned_on(self) -> None:
+        import json as _json
+        from luma_connect_sync import sync as sync_module
+        home = self.root / "home"
+        connect = home / ".local/share/luma/connect"
+        connect.mkdir(parents=True)
+        device, token = __import__("harness").enrol_fake(self.url, self.account, "Desktop")
+        (connect / "device.json").write_text(_json.dumps({"device_id": device, "token": token, "hub": self.url, "name": "Desktop"}))
+        os.chmod(connect / "device.json", 0o600)
+        os.chmod(connect, 0o700)
+        saved = {k: os.environ.get(k) for k in ("HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "LUMA_CONNECT_SYNC_KEYSTORE")}
+        os.environ.update(HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"), XDG_DATA_HOME=str(home / ".local/share"),
+                          LUMA_CONNECT_SYNC_KEYSTORE=f"file:{home / 'keys'}")
+        try:
+            s = sync_module.Sync()
+            before = self.fake.requests if self.fake else None
+            s.cycle()
+            s.state()
+            self.assertEqual(s.devices(), [])
+            self.assertEqual(s.account.join_requests(), [])
+            self.assertEqual(s.account.join_view().state, "none")
+            if self.fake:
+                self.assertEqual(self.fake.requests, before, "no Hub request while Sync is off here")
+            self.assertEqual(s.state()["state"], "off")
+            with self.assertRaises(HubError):              # the person turns it on: now it talks to the Hub
+                s.account.request_join()                   # (nobody has set Sync up in this account yet)
+            if self.fake:
+                self.assertGreater(self.fake.requests, before)
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
