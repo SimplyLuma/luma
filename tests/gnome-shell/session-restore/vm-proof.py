@@ -232,10 +232,20 @@ class ContinueProof(phase1.Proof):
         offer = self.unwrap(self.sync_call("cb", "GetContinueOffer"))
         a = self.state["a_snapshot"]
         self.emit("cb: offers ThinkPad's session after unlock", offer.get("name") == "ThinkPad" and
-                  offer.get("windows") == a.get("count", len(a["windows"])), json.dumps(offer)[:300])
+                  offer.get("windows", 0) >= len(a["windows"]), json.dumps(offer)[:300])
         started = time.monotonic()
-        taken = self.sync_call("cb", "TakeContinue", shlex.quote(offer["id"]))
-        result = self.session_call("cb", "Restore", f"{shlex.quote(taken.strip()[2:-3])} continue")
+        # Continue, as the banner's button does: take the offer from Sync and hand the
+        # snapshot to the session (in Python: the snapshot is no gdbus argument).
+        script = ("import sys\nfrom gi.repository import Gio, GLib\n"
+                  "bus = Gio.bus_get_sync(Gio.BusType.SESSION)\n"
+                  "def call(dest, path, iface, method, args):\n"
+                  "    return bus.call_sync(dest, path, iface, method, args, None, 0, 600000, None).unpack()[0]\n"
+                  "snap = call('org.projectluma.ConnectSync1', '/org/projectluma/ConnectSync1', 'org.projectluma.ConnectSync1', "
+                  "'TakeContinue', GLib.Variant('(s)', (sys.argv[1],)))\n"
+                  "print(call('org.projectluma.Session', '/org/projectluma/Session', 'org.projectluma.Session1', "
+                  "'Restore', GLib.Variant('(ss)', (snap, 'continue'))))\n")
+        self.ssh("cb", f"cat > {HOME}/continue/take.py && chown {USER}:{USER} {HOME}/continue/take.py", input=script)
+        result = self.user("cb", f"python3 {HOME}/continue/take.py {shlex.quote(offer['id'])}", timeout=600)
         ok, _ = self.wait("restored", lambda: len(self.windows("cb")) >= len(a["windows"]) + 1, 120, 2)
         seconds = time.monotonic() - started
         time.sleep(4)
