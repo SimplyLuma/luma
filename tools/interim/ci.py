@@ -351,9 +351,20 @@ def coverage(out, record):
 
 
 def save(out, record):
-    tmp = out / 'ci.json.tmp'
-    tmp.write_text(json.dumps(record, indent=2) + '\n')
-    tmp.replace(out / 'ci.json')
+    """Write ci.json, keeping results another writer (ci-arm.sh via `record`) stored meanwhile."""
+    import fcntl
+    with open(out / 'ci.json.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = out / 'ci.json'
+        if path.exists() and record.get('jobs'):
+            disk = {job['name']: job.get('result') for job in json.loads(path.read_text()).get('jobs', [])}
+            for job in record['jobs']:
+                mine, theirs = job.get('result'), disk.get(job['name'])
+                if theirs and theirs.get('status') not in (None, 'pending') and (not mine or mine.get('status') == 'pending'):
+                    job['result'] = theirs
+        tmp = out / 'ci.json.tmp'
+        tmp.write_text(json.dumps(record, indent=2) + '\n')
+        tmp.replace(path)
 
 
 def ensure_check_image():
@@ -399,9 +410,15 @@ def cmd_run(args):
             for job in jobs:
                 print(f'{job["kind"]:6} {job["name"]}' + (f'  -> {job["artifact"]}' if job.get('artifact') else ''))
             return 0
+        # Other-CPU jobs are listed as pending at once, so ci-arm.sh can run them meanwhile.
+        for job in jobs:
+            if job['kind'] != 'skip' and job['arch'] != os.uname().machine:
+                job['result'] = {'status': 'pending', 'reason': f'{job["arch"]} runs in the ARM VM (ci-arm.sh)'}
         save(out, record)
         ensure_check_image()
         for job in jobs:
+            if 'result' in job:
+                continue
             if job['kind'] == 'skip':
                 job['result'] = {'status': 'skip', 'reason': job['reason']}
             elif job['arch'] != os.uname().machine:
@@ -419,8 +436,9 @@ def cmd_run(args):
 
 
 def finish(out, record):
-    states = [job['result']['status'] for job in record['jobs'] if 'result' in job]
+    states = [job.get('result', {}).get('status', 'running') for job in record['jobs']]
     record['status'] = ('fail' if 'fail' in states or record.get('reason')
+                        else 'running' if 'running' in states
                         else 'pending' if 'pending' in states else 'pass')
     record['finished'] = now()
     coverage(out, record)
