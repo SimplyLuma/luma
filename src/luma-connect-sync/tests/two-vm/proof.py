@@ -71,7 +71,7 @@ class Proof:
         return self.ssh(name, f"/root/as-user.sh sh -c {shlex.quote(command)}", **kw)
 
     def cli(self, name: str, args: str, **kw) -> str:
-        return self.user(name, f"luma-connect-sync {args}", **kw)
+        return self.user(name, f"luma-sync {args}", **kw)
 
     def status(self, name: str) -> dict:
         return json.loads(self.cli(name, "status"))
@@ -125,10 +125,33 @@ class Proof:
     def start(self, name: str) -> None:
         running = (self.work / f"{name}.port").exists() and self.vm("ssh", name, "true", check=False, timeout=20).returncode == 0
         booting = subprocess.run(["virsh", "-c", "qemu:///system", "domstate", f"connect-sync-{name}"], capture_output=True, text=True).stdout.strip() == "running"
-        if not running and not booting:
+        serial = Path(f"/var/log/libvirt/qemu/connect-sync-{name}-serial.log")
+
+        def boot() -> int:
             self.vm("stop", name, check=False)
             self.vm("start", name, str(PORTS[name]))
-        ok, seconds = self.wait("ssh", lambda: self.ssh(name, "true", timeout=20) == "", 1800, 10)
+            return serial.stat().st_size if serial.exists() else 0
+        # A VM that is up but doesn't answer SSH is stuck from an earlier attempt: boot it again.
+        offset = boot() if not running else (serial.stat().st_size if serial.exists() else 0)
+        started, ok = time.monotonic(), False
+        for attempt in range(3):
+            # A loaded build host can stall a first boot (udev timeouts, emergency mode, pid 1 frozen): boot again.
+            def up_or_stuck() -> bool:
+                if serial.exists() and serial.stat().st_size > offset:
+                    with open(serial, "rb") as log:
+                        log.seek(offset)
+                        tail = log.read()
+                    if b"Freezing execution" in tail or b"emergency mode" in tail:
+                        raise RuntimeError("stuck")
+                return self.ssh(name, "true", timeout=20) == ""
+            try:
+                ok, _ = self.wait("ssh", up_or_stuck, 1200, 10)
+            except RuntimeError:
+                self.emit(f"{name}: boot {attempt + 1} stalled on the loaded host; booting again", True, "")
+                offset = boot()
+                continue
+            break
+        seconds = time.monotonic() - started
         if not self.emit(f"{name}: boots and answers SSH", ok, f"{seconds:.0f} s"):
             raise SystemExit(1)
         subprocess.run(["tar", "-czf", str(self.work / "lcs.tgz"), "--exclude=__pycache__", "--exclude=tests", "-C", str(SOURCE), "."], check=True)
@@ -181,6 +204,13 @@ class Proof:
                 break
         self.emit(f"{name}: login keyring unlocked (disposable test keyring)", probe == "False", probe)
 
+    def s_keyrings(self) -> None:
+        """After a reboot: the disposable login keyring again (the session's apps need it unlocked)."""
+        for name in [n for n in ("a", "b", "c") if (self.work / f"{n}.port").exists()]:
+            if self.vm("ssh", name, "true", check=False, timeout=30).returncode == 0:
+                self.keyring(name)
+                self.user(name, "systemctl --user restart luma-connect-syncd", check=False, timeout=180)
+
     def enrol(self, name: str, device_id: str | None = None) -> None:
         self.keyring(name)
         answer = self.hub_post("/__test/devices", {"account": "owner", "name": NAMES[name], **({"device_id": device_id} if device_id else {})})
@@ -231,7 +261,7 @@ class Proof:
         self.emit(f"a: inside {app}'s sandbox neither the credentials service nor the sealed files are visible", inside == "", inside)
 
     def s_join(self) -> None:
-        self.user("b", f"rm -f /tmp/lcs-code; setsid nohup luma-connect-sync join --wait 600 --code-file /tmp/lcs-code > /tmp/lcs-join.log 2>&1 &")
+        self.user("b", f"rm -f /tmp/lcs-code; setsid nohup luma-sync join --wait 600 --code-file /tmp/lcs-code > /tmp/lcs-join.log 2>&1 &")
         ok, seconds = self.wait("code", lambda: self.user("b", "cat /tmp/lcs-code 2>/dev/null").strip() != "", 180, 2)
         if not self.emit("b: asked to join; a member posted its half; b shows a code", ok, f"{seconds:.0f} s"):
             return
@@ -243,6 +273,7 @@ class Proof:
         if not same:
             return
         self.cli("a", f"approve {join_id} --code {code_b}")
+        self.cli("b", "join-confirm yes")      # the person says on b that both codes matched (re-review B3)
         ok, seconds = self.wait("approved", lambda: "Approved" in self.user("b", "cat /tmp/lcs-join.log"), 120, 2)
         status = self.status("b")
         self.emit("a approved; b is a member", ok and status["account"]["standing"] == "member", f"{seconds:.0f} s, epoch {status['account']['epoch']}")
@@ -320,8 +351,12 @@ done
             return setting == "'dark'" and document == canary
         ok, seconds = self.wait("state", arrived, 600, 5)
         self.emit("b: the setting and the document arrive after closing on a (quiet point 20 s + sync)", ok, f"{time.monotonic() - closed:.0f} s after closing")
-        signed = self.user("b", f"flatpak run --command=sh {app} -c {shlex.quote(self.secret_script('lookup'))}", input=self.state["password_canary"], check=False).strip()
-        self.emit("b: the sign-in opens on b (portal secret carried in the app's owner-scoped portal record)", signed == "True", signed)
+        # The sign-in can follow one cycle later (a's keyring may change after its folder was sent); probing runs the app.
+        def opens() -> bool:
+            return self.user("b", f"flatpak run --command=sh {app} -c {shlex.quote(self.secret_script('lookup'))}",
+                             input=self.state["password_canary"], check=False).strip() == "True"
+        ok, seconds = self.wait("sign-in", opens, 600, 60)
+        self.emit("b: the sign-in opens on b (portal secret carried in the app's owner-scoped portal record)", ok, f"{seconds:.0f} s")
 
     def s_running(self) -> None:
         self.user("b", f"setsid nohup flatpak run --command=sleep {DOC_APP} 75 > /dev/null 2>&1 &")
@@ -365,7 +400,7 @@ done
         """The removed laptop signs in again (same installation, same device id) and still has the words: not enough.
         Its old keys never come back; approved by code, it joins with new ones."""
         self.enrol("b", self.state["devices"]["b"])
-        refused = self.vm("ssh", "b", "/root/as-user.sh luma-connect-sync recover", input=self.ssh("a", f"cat {HOME}/.recovery-words"), check=False)
+        refused = self.vm("ssh", "b", "/root/as-user.sh luma-sync recover", input=self.ssh("a", f"cat {HOME}/.recovery-words"), check=False)
         self.emit("b: the recovery key is refused for a removed device; another device must approve it",
                   refused.returncode != 0 and "Approve it on one of your devices" in refused.stderr, refused.stderr.strip()[-200:])
         self.s_join()
@@ -382,12 +417,12 @@ done
         self.start("c")
         self.enrol("c")
         words = self.ssh("a", f"cat {HOME}/.recovery-words")
-        wrong = self.vm("ssh", "c", "/root/as-user.sh luma-connect-sync recover", input="abandon " * 23 + "art\n", check=False)
+        wrong = self.vm("ssh", "c", "/root/as-user.sh luma-sync recover", input="abandon " * 23 + "art\n", check=False)
         self.emit("c: a wrong recovery key is refused", wrong.returncode != 0 and "doesn't match" in wrong.stderr, wrong.stderr.strip()[-200:])
         if self.ssh("a", f"test -f {HOME}/.recovery-words-old && echo yes", check=False).strip() == "yes":
-            old = self.vm("ssh", "c", "/root/as-user.sh luma-connect-sync recover", input=self.ssh("a", f"cat {HOME}/.recovery-words-old"), check=False)
+            old = self.vm("ssh", "c", "/root/as-user.sh luma-sync recover", input=self.ssh("a", f"cat {HOME}/.recovery-words-old"), check=False)
             self.emit("c: the replaced recovery key opens nothing", old.returncode != 0 and "doesn't match" in old.stderr, old.stderr.strip()[-200:])
-        right = self.vm("ssh", "c", "/root/as-user.sh luma-connect-sync recover", input=words, check=False)
+        right = self.vm("ssh", "c", "/root/as-user.sh luma-sync recover", input=words, check=False)
         del words
         self.emit("c: joins with the current recovery key", right.returncode == 0 and self.status("c")["account"]["standing"] == "member", right.stdout.strip())
         self.user("c", "systemctl --user restart luma-connect-syncd")

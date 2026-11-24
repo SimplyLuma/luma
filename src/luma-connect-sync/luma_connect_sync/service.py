@@ -67,8 +67,8 @@ def sandboxed(pid: int, proc: Path = PROC) -> str:
 
 
 # Methods that hand out keys or take a recovery key answer only the shell, Settings and a person's terminal (review M4).
-TRUSTED_ONLY = {"ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
-                "DeleteAllSyncedData"}
+TRUSTED_ONLY = {"ConfirmJoin", "AcknowledgeRecoveryKey", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
+                "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
 TRUSTED_UNITS = ("org.gnome.Shell@", "gnome-shell", "org.gnome.Settings", "gnome-control-center", "org.projectluma.Settings",
                  "app-gnome-org.gnome.Settings", "luma-settings")
 
@@ -133,6 +133,9 @@ class Service:
     def poller(self) -> None:
         attempt = 0
         while not self.stop.is_set():
+            if not self.sync.account.activated():
+                self.stop.wait(30)          # nothing to wait for on the Hub until Sync is turned on here
+                continue
             try:
                 seq = self.sync.hub.wait(self.seq, IDLE_WAIT)
                 attempt = 0
@@ -262,6 +265,11 @@ class Service:
         self._require(sender, REVEAL_ACTION)
         return GLib.Variant("(as)", (self.sync.account.recovery_words(),))
 
+    def m_AcknowledgeRecoveryKey(self, _sender):
+        self.sync.local.delete("recovery_replaced")
+        self.sync.emit("StateChanged")
+        return None
+
     # Joining (this device)
     def _join_json(self, view) -> GLib.Variant:
         value = {"state": view.state, "code": view.code, "join": view.join, "approvers": view.approvers}
@@ -275,6 +283,12 @@ class Service:
     def m_GetJoin(self, _sender):
         with self.sync.exclusive():
             return self._join_json(self.sync.account.join_view())
+
+    def m_ConfirmJoin(self, _sender, matched):
+        with self.sync.exclusive():
+            view = self.sync.account.confirm_join(bool(matched))
+        self.wake.set()
+        return self._join_json(view)
 
     def m_CancelJoin(self, _sender):
         self.sync.account.cancel_join()
@@ -369,6 +383,27 @@ class Service:
         info = self.sync.appdata.info(app)
         return self._json(row or {"app": app, "state": "ready" if info.get("state") == "synced" else info.get("state", "none"),
                                   "progress": info.get("progress")})
+
+    # Continue (ADR-055 §5)
+    def m_GetContinueOffer(self, _sender):
+        """The newest unexpired session of another device shared with this one: {id, device, name, taken, expires, windows, apps}, or null."""
+        return self._json(self.sync.sessions.offer())
+
+    def m_TakeContinue(self, _sender, offer_id):
+        """The offer's whole snapshot, after one sync cycle so closed-app data is current."""
+        self.sync.cycle()
+        return self._json(self.sync.sessions.take(offer_id))
+
+    def m_DeclineContinue(self, _sender, offer_id):
+        self.sync.sessions.decline(offer_id)
+        return None
+
+    def m_PublishContinue(self, _sender):
+        return self._json({"result": self.sync.sessions.publish()})
+
+    def m_ClearContinue(self, _sender):
+        self.sync.sessions.clear()
+        return None
 
     def m_ListConflicts(self, _sender):
         """{recent: conflicts merged on this device, versions: {app: [labelled siblings kept in the app's zone]}}"""

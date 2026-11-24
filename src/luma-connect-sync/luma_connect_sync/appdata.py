@@ -38,6 +38,8 @@ import secrets
 import shutil
 import stat
 import subprocess
+import tempfile
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -66,6 +68,9 @@ DATA_DIRS = [Path("/usr/share/luma/sync"), Path(__file__).resolve().parent.paren
 
 class SnapshotAborted(Exception):
     """A file changed while it was read, the app opened, or a manifest broke a rule; nothing was changed."""
+
+
+log = logging.getLogger("luma-connect-sync")
 
 
 @dataclass
@@ -128,9 +133,13 @@ def unit_of(relative: str) -> str:
 # ---------------------------------------------------------------- owners (review H4)
 
 def _gpg_fingerprints(keyring: Path) -> list[str]:
+    if not keyring.is_file():
+        return []
     try:
-        out = subprocess.run(["gpg", "--batch", "--no-options", "--homedir", "/nonexistent", "--with-colons", "--show-keys", str(keyring)],
-                             capture_output=True, text=True, timeout=20, check=False).stdout
+        # A throwaway home: gpg refuses a missing one, and the person's own keyring is never touched.
+        with tempfile.TemporaryDirectory(prefix="luma-sync-gpg-") as home:
+            out = subprocess.run(["gpg", "--batch", "--no-options", "--no-autostart", "--homedir", home, "--with-colons",
+                                  "--show-keys", str(keyring)], capture_output=True, text=True, timeout=20, check=False).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     return sorted({line.split(":")[9] for line in out.splitlines() if line.startswith("fpr:") and len(line.split(":")) > 9})
@@ -371,6 +380,7 @@ class Uploads:
 
     def send(self) -> int:
         ids = list(self.pending)
+        random.SystemRandom().shuffle(ids)        # the check, too, doesn't show which pieces belong together (S6)
         missing = self.engine.missing(self.zone, ids)
         order = [blob for blob in ids if blob in missing]
         random.SystemRandom().shuffle(order)
@@ -588,6 +598,27 @@ class AppData:
         if digest.hexdigest() != entry["h"]:
             raise SnapshotAborted("a file did not match its manifest")
 
+    def _carry_excluded(self, folder: Path, staging: Path, rel: str = "") -> None:
+        base = staging.resolve()
+        try:
+            entries = list(os.scandir(folder / rel if rel else folder))
+        except OSError:
+            return
+        for entry in entries:
+            path = f"{rel}/{entry.name}" if rel else entry.name
+            if is_excluded(path, self.patterns):
+                destination = staging / path
+                if os.path.lexists(destination):
+                    continue
+                destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                # Never into a link the manifest made: the parent must resolve inside the staging folder.
+                parent = destination.parent.resolve()
+                if parent != base and base not in parent.parents:
+                    continue
+                os.rename(entry.path, destination)
+            elif entry.is_dir(follow_symlinks=False):
+                self._carry_excluded(folder, staging, path)
+
     def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, progress=None) -> dict:
         """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied."""
         zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
@@ -639,11 +670,10 @@ class AppData:
             for rel, entry in entries:
                 if entry["t"] == "d":
                     os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
-            # What never syncs (caches, locks) stays as it was on this device.
+            # What never syncs (caches, locks, the app's own keyring file) stays as it was on this device, at any
+            # depth: data/keyrings/default.keyring holds this device's sign-ins under its own portal secret.
             if folder.is_dir():
-                for child in folder.iterdir():
-                    if is_excluded(child.name, self.patterns) and not (staging / child.name).exists():
-                        os.rename(child, staging / child.name)
+                self._carry_excluded(folder, staging)
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
             for path, dump in (manifest.get("dconf") or {}).items():
@@ -752,6 +782,8 @@ class AppData:
         base_id = info.get("base") if info.get("owner") == target.owner else None
         remote_new = bool(head) and head["snapshot"] != base_id
         if not quiet:
+            if remote_new:
+                log.info("%s: newer state waits until the app closes", app)
             return self._state(app, "waiting" if remote_new else info.get("state", "synced"))
         if folder_bytes(target.folder, self.patterns) > BUDGET and not info.get("large_ok"):
             return self._state(app, "over_budget")
@@ -768,6 +800,7 @@ class AppData:
             self._set_progress(app, "restoring", 0.0)
             remote = self.remote_manifest(target, head)
             self.apply(target, remote, progress=lambda value: self._set_progress(app, "restoring", value))
+            log.info("%s: state from %s applied", app, head.get("device_name") or head.get("device"))
             if target.kind == "flatpak":
                 portal_secrets.restore(self.engine, self.local, target)
             return self._state(app, "synced", from_device=head.get("device_name") or head.get("device"))
