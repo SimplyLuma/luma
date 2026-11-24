@@ -371,6 +371,10 @@ class BarFindRow:
         well = row.get_first_child()
         well.add_css_class('viola-find-field')
         self.field = _descendant_text(well)
+        if self.field is not None:
+            # A search field: no capitals, no spelling marks, no emoji (an on-screen keyboard starts lowercase).
+            self.field.set_input_hints(Gtk.InputHints.LOWERCASE | Gtk.InputHints.NO_SPELLCHECK
+                                       | Gtk.InputHints.NO_EMOJI)
         # The count is the field's own end: after the query, in place of its clear key.
         self.count = Gtk.Label(visible=False, accessible_role=Gtk.AccessibleRole.STATUS)
         self.count.add_css_class('viola-find-count')
