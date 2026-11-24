@@ -714,6 +714,16 @@
       "states": "^pop-[0-9]$",
       "scope": "content",
       "pad": 2
+    },
+    {
+      "id": "continue-banner-text-wrap",
+      "mode": "pixel",
+      "doc": "lumaui-deviations.md: Shell banner text",
+      "apps": ["continue-banner"],
+      "variants": ["light"],
+      "states": "^(partial|continued)$",
+      "max_fill_over10": 0.0075,
+      "reason": "Chromium and Pango break and antialias the banner's body differently: at the 314 px line Chromium carries \"2 apps\" of the partial result to its second line, where the shell keeps it on the first, and the continued notice's dark-on-light text differs by its antialiasing. Only these two light states' fill heat may reach 0.75 %; their mean and every other state are judged as built."
     }
   ]
 }
