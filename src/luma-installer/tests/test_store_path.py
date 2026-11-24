@@ -108,6 +108,33 @@ class Install(Home):
                 self.assertNotIn("store", record)
                 self.assertEqual(discard.called, stage == "launch")
 
+    def test_a_first_build_that_fails_leaves_no_kept_package_behind(self):
+        spec = store_install.closure.Spec("x", "deb", "debian-13", sha256="cd" * 32)
+        failed = store_install.closure.InstallerError("E: No pkgdetails available")
+        for existed, stage in (("", "bootstrap"), ("", "libraries"), ("", "launch"), ("c0", "bootstrap")):
+            built = SimpleNamespace(root=self.home / "w/root", record=dict(TREE))
+            with self.subTest(existed=existed, stage=stage), \
+                    patch.dict(os.environ, {store_install.FAIL_VARIABLE: "" if stage == "bootstrap" else stage}), \
+                    patch.object(store_install, "missing_tools", return_value=[]), \
+                    patch.object(store_install.closure, "spec_for_file", return_value=(spec, ["debian-13"])), \
+                    patch.object(store_install.Store, "keep_package", return_value=Path("/kept.deb")), \
+                    patch.object(store_install.Store, "ensure"), patch.object(store_install.Store, "resolve", return_value=existed), \
+                    patch.object(store_install.closure, "build_first",
+                                 side_effect=failed if stage == "bootstrap" else None, return_value=built), \
+                    patch.object(store_install.closure, "remove_tree"), \
+                    patch.object(store_install.Store, "commit_tree", return_value="c1"), \
+                    patch.object(store_install.Store, "promote"), patch.object(store_install.Store, "delete_ref"), \
+                    patch.object(store_install.Store, "collect"), \
+                    patch.object(store_install.device_graphics, "ensure_layers", return_value={"route": "none"}), \
+                    patch.object(store_install.closure_launcher, "deployment", return_value=(self.home, TREE)), \
+                    patch.object(store_install.Store, "drop_package") as drop:
+                with self.assertRaises(store_install.Fallback):
+                    store_install.build_tree(store_install.Store(self.home / "store"), "x", "deb", package_file=Path("/x.deb"))
+                if existed:
+                    drop.assert_not_called()
+                else:
+                    self.assertIn(("cd" * 32,), [call.args for call in drop.call_args_list])
+
     def test_a_program_that_cannot_find_its_libraries_is_not_stored(self):
         tree = {**TREE, "unresolved": ["libnever.so.1"]}
         with patch.object(store_install, "missing_tools", return_value=[]), \
