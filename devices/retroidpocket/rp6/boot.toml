@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# Boot policy for the Retroid Pocket 6. Format, page size and offsets come from
+# socs/qcom/sm8550/soc.toml. Stock Android uses boot image header 4 with
+# vendor_boot and init_boot; Luma's header-2 image carries the kernel, the DTB
+# and the ramdisk itself, so vendor_boot and init_boot are left as shipped.
+schema = 1
+partition = "boot"
+partition_size = 100663296
+os_version = "99.87.36"
+os_patch_level = "2099-12-31"
+
+[cmdline]
+# Fixed arguments, in order.
+args = [
+  "quiet",
+  "splash",
+  "plymouth.ignore-serial-consoles",
+  "plymouth.prefer-fbcon",
+  "console=tty0",
+  "pmos_rootfsopts=defaults",
+  "rootwait",
+  "ro",
+  "init=/init",
+  "enforcing=1",
+]
+# Filled in per image and per deployment by the image builder and libostree.
+generated = ["pmos_root_uuid", "pmos_boot_uuid", "ostree"]
+# Release images must keep SELinux enforcing; these may never appear.
+forbidden = ["selinux=0", "enforcing=0", "lsm="]
+
+[avb]
+# An unsigned AVB hash footer (algorithm NONE): an integrity envelope for an
+# unlocked bootloader, not verified boot. vbmeta stays as Retroid ships it.
+footer = "hash"
+algorithm = "NONE"
+hash_algorithm = "sha256"
+rollback_index = 1783209600
+vbmeta = "untouched"
+
+[dtbo]
+# Luma ships its own complete DTB in the boot image. Stock overlays written
+# for Android must not apply to it, so both dtbo slots are flashed blank.
+policy = "blank"
+size = 12582912
+partitions = ["dtbo_a", "dtbo_b"]

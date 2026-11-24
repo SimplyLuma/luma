@@ -1,0 +1,12 @@
+H	6	-	-	-
+D	755	-	qcom	-
+D	755	-	qcom/sm8550	-
+D	755	-	qcom/sm8550/ayntec	-
+D	755	-	qcom/sm8550/retroidpocket	-
+D	755	-	qcom/sm8550/retroidpocket/rp6	-
+F	644	0e530c1fea0767c21b39bb1149fab01c17a7c736e78d84a63803f8f467784241	qcom/sm8550/AYN-Odin2-tplg.bin	-
+F	644	c8166bf798f3bab68defc2437a225a8e5fc7979faf1f5f3b3fc8b187b7f4cccf	qcom/sm8550/ayntec/cdsp.mbn	-
+F	644	aae496bed4987eebf69538ca21ec309c60c00ffa0e98ce743aee1531de6387d3	qcom/sm8550/ayntec/cdsp_dtb.mbn	-
+F	644	750d98172d9e780640fd02431dea2cb6827f11e34e8d2e71109be727bfc1d42d	qcom/sm8550/retroidpocket/rp6/adsp.mbn	-
+F	644	dde0327058b0b2b6cdbf8259937c76a6adf097664d0428e4c1b3f3f7e9398d08	qcom/sm8550/retroidpocket/rp6/adsp_dtb.mbn	-
+F	644	a73ecfe2239a56eb7ad1573fa35977fd57557cfa7c220ba5437f88d256c907ad	qcom/sm8550/retroidpocket/rp6/aw883xx_acf.bin	-

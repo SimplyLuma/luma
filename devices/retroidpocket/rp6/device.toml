@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = 1
+vendor = "retroidpocket"
+codename = "rp6"
+name = "Retroid Pocket 6"
+form_factor = "handheld"
+year = 2025
+soc = "qcom/sm8550"
+tier = "experimental"
+maintainers = ["@nmcmil"]
+
+[kernel]
+# SimplyLuma/linux luma-7.2 with the sm8550 family branch on top
+# (docs/kernel.md): mainline's Retroid Pocket 6 and AYN QCS8550 device trees
+# and the visionox-vtdr6130 RP6 panel (v7.4-rc1), backported, plus the RSInput
+# gamepad driver and the display, gamepad and back-paddle nodes mainline does
+# not have yet. config and config_fragments are paths in that tree.
+tag = "luma-kernel-7.2.15-luma-sm8550.1"
+release = "7.2.15-luma-sm8550.1"
+config = "arch/arm64/configs/defconfig"
+config_fragments = ["luma/config/sm8550.fragment"]
+dtb = "qcom/qcs8550-retroidpocket-rp6.dtb"
+# The package that brings this kernel to the device (its modules and boot
+# image; [boot_update]) and how it is built.
+package = "kernel-modules-luma-rp6"
+build = "scripts/devices/build-device-kernel-package.sh"
+
+[boot]
+config = "boot.toml"
+
+[initramfs]
+# The boot image's ramdisk is the phone initramfs of the Fairphone 6 Alpha 1
+# boot image (postmarketOS edge postmarketos-initramfs 3.12.0-r0 with the
+# Luma overlay: ostree-prepare-root and its Fedora 44 libraries, the boot
+# theme) with everything device-specific taken out (its kernel modules,
+# deviceinfo and firmware anchor), plus one archive written by
+# scripts/devices/build-abl-boot-image.py: this device's deviceinfo,
+# init_functions.sh and the shared OSTree boot resolver
+# (scripts/mobile/common/initramfs). The kernel has every root-path driver
+# built in, so the ramdisk carries no modules.
+ramdisk_sha256 = "944489269addf33f8cd5e8f305ccc368573396e26df03dc6ea63970242659a82"
+base = "postmarketos-initramfs 3.12.0-r0"
+init_functions = "scripts/mobile/fp6-native-init-functions.sh"
+init_functions_sha256 = "46bdcf79081c76d9619ca2fdb6d94ff9e829090d4817de15e3ad24b50ced00c1"
+ostree_package = "ostree-2026.5-1.luma.2.fc44"
+ostree_source = "config/mobile/fp6-ostree-source.json"
+
+[firmware]
+# Personal test inputs (ROCKNIX extra-firmware 55718b86, the files ROCKNIX
+# boots the Retroid Pocket 6 with), not a grant to publish the payloads. They
+# move to the files extracted from the device's own Android firmware.
+# Everything else (Adreno 740, WCN7850) is linux-firmware in the OS image.
+manifest = "firmware.manifest"
+manifest_sha256 = "5274fceafa0dc65b49339a8fe976f68c1a88179e314f3bd9e175b3cb2eee5407"
+files = 6
+store = "/usr/lib/firmware"
+
+[install]
+guide = "INSTALL.md"
+method = "fastboot"
+# Partitions the install must never erase or write: the bootloader chain,
+# verified-boot metadata, Android's own boot pieces and identity/settings.
+preserve = [
+  "abl_a", "abl_b", "xbl_a", "xbl_b", "xbl_config_a", "xbl_config_b",
+  "vbmeta_a", "vbmeta_b", "vbmeta_system_a", "vbmeta_system_b",
+  "vendor_boot_a", "vendor_boot_b", "init_boot_a", "init_boot_b",
+  "super", "persist", "misc", "frp", "devinfo",
+]
+
+[updates]
+# The one ARM OS commit; the device repository is a client-side layer.
+ostree_ref = "luma/1/aarch64/nightly"
+
+[device_repo]
+# Signed rpm-md repository (Luma OS Release key) with the Retroid Pocket 6
+# kernel modules (and its boot image), firmware and the A/B slot tool.
+id = "luma-retroidpocket-rp6"
+url = "https://dl.simplyluma.com/os/devices/aarch64/retroidpocket-rp6/"
+install = ["kernel-modules-luma-rp6", "luma-rp6-firmware", "qbootctl"]
+
+[boot_update]
+# kernel-modules-luma-rp6 carries the boot image of its own kernel build in
+# /usr/lib/luma/device-boot/retroidpocket-rp6/; luma-device-boot (luma-update)
+# writes it to the inactive slot, sets that slot active with qbootctl and
+# restarts once; the bootloader returns to the previous slot when it does not
+# boot. dtbo stays blank on both slots and is never written by updates.
+package = "kernel-modules-luma-rp6"
+slots = "qbootctl"
+partitions = ["boot_a", "boot_b"]
+
+[kit]
+compatible = ["retroidpocket,rp6"]
+# Both boot slots get the same image so the bootloader's A/B fallback lands
+# on Luma, not on an Android whose userdata is gone.
+flash = [
+  "flash userdata {userdata}",
+  "flash userdata {kit}",
+  "flash dtbo_a {dtbo}",
+  "flash dtbo_b {dtbo}",
+  "flash boot_a {boot}",
+  "flash boot_b {boot}",
+  "--set-active=a",
+  "reboot",
+]

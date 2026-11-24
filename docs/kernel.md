@@ -15,6 +15,7 @@ Luma base.
 | `sc7280` | Qualcomm SC7280/QCM6490 family patches. Empty. | `497791a0a96b` |
 | `zuma` | Google Tensor G3 (zuma) family patches. Empty. | `497791a0a96b` |
 | `msm8953` | Qualcomm MSM8953 (Snapdragon 625/450/632) family patches. Empty. | `497791a0a96b` |
+| `sm8550` | Qualcomm SM8550/QCS8550 (Snapdragon 8 Gen 2): mainline's Retroid Pocket 6 and AYN device trees and RP6 panel (v7.4-rc1) backported, the RSInput gamepad driver, the RP6 display, gamepad and paddle nodes, `luma/config/sm8550.fragment`. | `1f3bd402249d` |
 | `milos` | Qualcomm SM7635, on milos-mainline 7.1.2. Moves to `luma-7.2` first (see Transition). | `c098393e36c0` |
 | `intel-ipu` | Intel IPU6/IPU7 laptop cameras (sensor, ISYS and ipu-bridge fixes) for x86. Not built until x86 leaves the Fedora kernel (see below); every patch is written for upstream. | `9cd56a3b5e8f` |
 
@@ -26,7 +27,7 @@ Luma base.
   (`luma/config/luma.fragment`: SELinux, binder, DMA heaps and the rest every
   device needs).
 - **Family branches**, one per SoC family, named as the upstream kernel names
-  the chip, lower case (`milos`, `sm7250`, `sdm845`, `sc7280`, `zuma`, `msm8953`, …).
+  the chip, lower case (`milos`, `sm7250`, `sdm845`, `sc7280`, `zuma`, `msm8953`, `sm8550`, …).
   They carry only patches on top of the current base, plus the family's
   config fragment (`luma/config/<family>.fragment`) and its device trees.
   A family branch is never another project's tree and never an Android
