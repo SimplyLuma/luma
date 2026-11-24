@@ -175,6 +175,7 @@
     "0105-global-shortcuts-without-a-dialog.patch",
     "0106-lumaui-sound-volume-mixer.patch",
     "0107-lumaui-apps-openh264-switch.patch",
+    "0109-lumaui-apps-display-over-other-apps.patch",
     "0111-lumaui-luma-connect-sync.patch",
     "0112-lumaui-settings-list-first-at-phone-width.patch"
    ]
