@@ -39,6 +39,10 @@
 .viola-address button { min-width: 28px; min-height: 28px; padding: 0; border: 0; background: transparent; box-shadow: none; border-radius: 8px; }
 .viola-address button.lumaui-selected { color: @luma_accent; }
 .viola-address.secure entry image.left { color: @luma_green; }
+/* Find on page: the match count at the end of the bar's find field. */
+.viola-find-count { font-size: 12px; font-feature-settings: "tnum"; color: @luma_muted; }
+.viola-find-count.none { color: @luma_ink_secondary; }
+.lumaui-action-center.phone .viola-find-count { font-size: 13px; }
 /* A deliberate, narrow control at the frame edge leaves bottom web inputs
  * accessible without revealing the whole bar on ordinary pointer movement. */
 /* It is a notch of the window's bottom frame: the frame's own colour, no

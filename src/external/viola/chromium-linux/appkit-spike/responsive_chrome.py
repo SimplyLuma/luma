@@ -122,6 +122,8 @@ class ResponsiveChrome:
         host.add_controller(signin_keys)
 
     def allocated(self, *_):
+        if self.finding():
+            self.host.find.fit()
         if self.host.mini:
             # Keep the same retained bar/editor. Optional navigation and
             # downloads remain in the browser menu when the popup is narrow.
@@ -151,17 +153,29 @@ class ResponsiveChrome:
             layout.handle.set_visible(not compact and not layout.collapsed)
             layout.edge.set_visible(not compact and layout.collapsed)
             self.query_generation += 1
+            finding = self.finding()
+            if finding:
+                # The row is rebuilt for the new layout; find stays open.
+                self.host.find.hold()
             self.center.close_search()
             self.center.fold()
             self.panel = None
             self.render(force=True)
-            if edit is not None:
+            if finding:
+                self.host.find.rebuilt()
+            elif edit is not None:
                 self.restore_address_edit(edit)
             elif focused is not None and not focused.get_mapped():
                 self.host.page.grab_focus()
         return GLib.SOURCE_CONTINUE
 
+    def finding(self):
+        find = getattr(self.host, 'find', None)
+        return bool(find and find.active)
+
     def capture_address_edit(self):
+        if self.finding():
+            return None
         if self.center.searching:
             field = self.host.get_focus()
             if isinstance(field, Gtk.Editable) and field.is_ancestor(self.center.entry_row):
@@ -309,6 +323,8 @@ class ResponsiveChrome:
                       on_activate=self.show_tabs),
             BarAction('ellipsis', tooltip='More', on_activate=self.show_more),
         ], fill=True)
+        if self.finding():
+            self.host.find.rebuilt()
 
     def render_desktop(self, state):
         actions = [
@@ -355,6 +371,8 @@ class ResponsiveChrome:
             if hasattr(self.host, 'mini_presentation'):
                 self.host.mini_presentation.expand = self.expand
         self.share_anchor.set_sensitive(state.get('activeUrl', '').startswith(('https://', 'http://')))
+        if self.finding():
+            self.host.find.rebuilt()
 
     def toggle_pin(self):
         state = self.host.state or {}
@@ -531,6 +549,8 @@ class ResponsiveChrome:
 
     def focus_address(self):
         self.reveal_bar()
+        if self.finding():
+            self.host.find.close(refocus=False)
         self.center.open_search(self.search)
         # ActionCenter owns the live field; the BarSearch descriptor is the
         # resting well, not the hosted editor. Select after its focus idle.
@@ -617,6 +637,7 @@ class ResponsiveChrome:
                 PanelRow('Downloads', icon='download', on_activate=self.show_downloads),
                 PanelRow('Forward', icon='chevron-right', sensitive=bool(state.get('canGoForward')), on_activate=lambda: self.command('nav:forward')),
                 PanelRow('Reload', icon='rotate-cw', on_activate=lambda: self.command('nav:reload')),
+                PanelRow('Find on page', icon='search', on_activate=self.find_from_panel),
                 PanelRow('Unpin from top' if any(tab['id'] == state.get('activeTabId') for tab in state.get('favorites', [])) else 'Pin to top', icon='pin', on_activate=self.toggle_pin),
                 PanelRow('New private window', icon='eye-off', on_activate=self.host._new_private_window),
                 *([PanelRow('Extensions', icon='blocks', closes=False, on_activate=self.show_extensions)]
@@ -634,6 +655,10 @@ class ResponsiveChrome:
         self.center.grow('extensions', self.extensions.panel,
                          anchor=None if self.phone else getattr(self, 'extensions_anchor', None))
         self.panel = 'extensions'
+
+    def find_from_panel(self):
+        self.center.fold(); self.panel = None
+        self.host.find.open()
 
     def command(self, channel):
         self.center.fold(); self.panel = None

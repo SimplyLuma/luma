@@ -71,6 +71,7 @@ class IntegratedWindow(AppWindow):
             Command('browser.reload', 'Reload', lambda: self.send('nav:reload'), shortcut=('Ctrl', 'R')),
             Command('browser.back', 'Back', lambda: self.send('nav:back'), shortcut=('Alt', 'Left')),
             Command('browser.forward', 'Forward', lambda: self.send('nav:forward'), shortcut=('Alt', 'Right')),
+            Command('browser.find', 'Find on page', lambda: self.find.open(), shortcut=('Ctrl', 'F')),
 
         )),))
         super().__init__(application=application, app_id=APP_ID, title='Viola',
@@ -180,6 +181,8 @@ class IntegratedWindow(AppWindow):
         self.address_suggestions = NativeAddress(self)
         from responsive_chrome import ResponsiveChrome
         self.responsive = ResponsiveChrome(self)
+        from native_find import NativeFind
+        self.find = NativeFind(self)
         if mini:
             from native_mini import NativeMini
             self.mini_presentation = NativeMini(self)
@@ -242,6 +245,8 @@ class IntegratedWindow(AppWindow):
             self.address_suggestions.changed()
 
     def _focus_address(self):
+        if hasattr(self, 'find'):
+            self.find.close(refocus=False)
         if hasattr(self, 'responsive'):
             self.responsive.reveal_bar()
         if not self.mini and self.phone:
@@ -338,8 +343,16 @@ class IntegratedWindow(AppWindow):
     def show_menu(self, parent, description, x=None, y=None, local_activate=None, position=Gtk.PositionType.BOTTOM, hide_root_title=False):
         if self.open_popover:
             self.open_popover.popdown()
-        menu = NativeMenu(description, local_activate or (lambda nonce, path: self.submit(
-            lambda: self.services.activate_menu(nonce, path))),
+        def retained_activate(nonce, path):
+            # Chromium's own find bar would open on the hidden display; the
+            # page bar is this window's find.
+            row = next((row for row in description.get('items', []) if path == [row.get('index')]), None)
+            if row and row.get('label') == 'Find on page…' and row.get('enabled') and row.get('visible'):
+                self.submit(lambda: self.services.dismiss_menu(nonce))
+                GLib.idle_add(lambda: (self.find.open(), False)[1])
+                return
+            self.submit(lambda: self.services.activate_menu(nonce, path))
+        menu = NativeMenu(description, local_activate or retained_activate,
             repeat=self.repeat_menu_action, context=self.context,
             prefer_submenu_left=parent is self.menu_button, hide_root_title=hide_root_title)
         self.open_popover = menu
@@ -442,6 +455,8 @@ class IntegratedWindow(AppWindow):
                                   else state.get('nativePrettyUrl') or state.get('activeUrl', ''))
         blank_selected = (state.get('activeUrl') == 'about:blank' and
                           (not self.state or self.state.get('activeTabId') != state.get('activeTabId')))
+        if hasattr(self, 'find'):
+            self.find.state_changed(state)
         self.state = state
         self.present_selected_frame()
         self.toolbar.set_sensitive(True)
@@ -818,6 +833,9 @@ def main():
             displayed_frame={key: frame.get(key) for key in (
                 'id', 'transport', 'version', 'window_id', 'target_id', 'tab_id',
                 'width', 'height', 'content', 'fourcc')})
+        find = getattr(active_window, 'find', None)
+        if find is not None:
+            summary['find'] = find.diagnostics()
         temporary = args.work_root / 'presentation-live.tmp'
         temporary.write_text(json.dumps(summary) + '\n')
         temporary.replace(args.work_root / 'presentation-live.json')

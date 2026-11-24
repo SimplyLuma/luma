@@ -25,6 +25,7 @@ class BrowserServices:
         self.previous_event = engine.on_event
         self.on_native_event = lambda _name, _payload: None
         self.on_native_menu = lambda _description: None
+        self.on_native_find = lambda _result: None
         engine.on_event = self._event
 
     def connect(self, timeout=60, targets=None):
@@ -77,7 +78,21 @@ class BrowserServices:
         })()''')
         if self.native_media:
             self.enable_native_media()
+        self.enable_native_find()
         self.wait_state(lambda state: bool(state), timeout)
+
+    def enable_native_find(self):
+        # The engine answers find:query on this window's overlay surface.
+        session = self.sessions['overlay']
+        self.engine.call('Runtime.enable', session=session)
+        self.engine.call('Runtime.addBinding', {'name': 'violaNativeFindProbeJSON'}, session)
+        self.evaluate('overlay', '''(() => {
+          if (location.href !== 'chrome://viola/overlay.html') throw Error('Wrong surface');
+          globalThis.__violaNativeFindUnsubscribe?.();
+          globalThis.__violaNativeFindUnsubscribe = vela.on('find:result',
+            result => violaNativeFindProbeJSON(JSON.stringify(result)));
+          return true;
+        })()''')
 
     def enable_native_media(self):
         self.engine.call('Runtime.addBinding', {'name': 'violaNativeMediaProbeJSON'}, self.sessions['sidebar'])
@@ -126,6 +141,18 @@ class BrowserServices:
         return self.evaluate('sidebar', 'window.__violaNativeMediaHealth=' + json.dumps(health) + '; true')
 
     def _event(self, event):
+        if (event.get('method') == 'Runtime.bindingCalled'
+                and event.get('sessionId') == self.sessions.get('overlay')
+                and event.get('params', {}).get('name') == 'violaNativeFindProbeJSON'):
+            payload = event['params']['payload']
+            if len(payload) <= 16384:
+                self.on_native_find(json.loads(payload))
+            return
+        if (event.get('method') in ('Runtime.executionContextCreated', 'Runtime.executionContextDestroyed',
+                                    'Runtime.executionContextsCleared', 'Runtime.consoleAPICalled',
+                                    'Runtime.exceptionThrown')
+                and event.get('sessionId') == self.sessions.get('overlay')):
+            return
         if (self.native_media and event.get('method') == 'Runtime.bindingCalled'
                 and event.get('sessionId') == self.sessions.get('sidebar')
                 and event.get('params', {}).get('name') == 'violaNativeMediaProbeJSON'):
@@ -301,6 +328,10 @@ class BrowserServices:
                 if self.native_media:
                     self.evaluate('sidebar', 'window.__violaNativeMediaRestore?.(); true')
                     self.engine.call('Runtime.removeBinding', {'name': 'violaNativeMediaProbeJSON'}, self.sessions['sidebar'])
+                if 'overlay' in self.sessions:
+                    self.evaluate('overlay', 'globalThis.__violaNativeFindUnsubscribe?.(); true')
+                    self.engine.call('Runtime.removeBinding', {'name': 'violaNativeFindProbeJSON'},
+                                     self.sessions['overlay'])
                 self.evaluate('sidebar', 'globalThis.__violaNativeProbeUnsubscribe?.(); true')
                 self.evaluate('sidebar', 'globalThis.__violaNativeEventUnsubscribe?.forEach(stop => stop()); true')
                 self.engine.call('Runtime.removeBinding', {'name': 'violaNativeStateProbe'},
