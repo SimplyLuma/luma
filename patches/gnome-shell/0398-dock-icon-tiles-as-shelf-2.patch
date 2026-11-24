@@ -13,27 +13,31 @@ bottom shade, a 1 px white top rim, a 0.5 px white ring and a 1 px dark
 bottom rim, each following the corner). An icon without a plate sits on the
 dock's own gradient plate. The show-apps glyph keeps its mask.
 
-The plate helper now follows group transforms: Prairie r42 draws the r40
-art 1.12 times about the centre, so its plate is 963.2 of 1024, not the
-860 rect alone. A plated icon keeps the tile's size in layout (a fixed
-size), so a clip that sizes to its child stays the tile; St draws the
-larger texture into that box and the plate's scale shows it.
+For the dock's tiles only (syncAppIconPlate's dock argument), the plate
+helper follows group transforms: Prairie r42 draws the r40 art 1.12 times
+about the centre, so its plate is 963.2 of 1024, not the 860 rect alone,
+and a plated icon keeps the tile's size in layout (a fixed size), so a clip
+that sizes to its child stays the tile; St draws the larger texture into
+that box and the plate's scale shows it. Banners, offers and the overlay
+indicator read and draw icons as before.
 
-LumaIconMask gains squircle and lit uniforms (0 by default: unchanged for
-every other user).
+LumaIconMask gains squircle and lit uniforms, off unless an effect's
+squircle or lit field is set (the dock's). Every mask sets both on each
+paint: the GL program is shared by all of them, so a uniform one left unset
+would keep another icon's value.
 ---
- data/theme/luma-shelf.css |  4 +++
- js/ui/iconMask.js         | 58 +++++++++++++++++++++++--------
- js/ui/lumaAppIconPlate.js | 73 +++++++++++++++++++++++++++++++++------
- js/ui/shelf.js            | 37 +++++++++++++++++---
- js/ui/shelfMetrics.js     |  8 +++--
- 5 files changed, 149 insertions(+), 31 deletions(-)
+ data/theme/luma-shelf.css |  4 ++
+ js/ui/iconMask.js         | 78 +++++++++++++++++++++++---------
+ js/ui/lumaAppIconPlate.js | 94 ++++++++++++++++++++++++++++++++-------
+ js/ui/shelf.js            | 37 +++++++++++++--
+ js/ui/shelfMetrics.js     |  8 ++--
+ 5 files changed, 179 insertions(+), 42 deletions(-)
 
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index df3547f..34d2f23 100644
+index 68bf5b6..81d0162 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
-@@ -3412,3 +3412,7 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+@@ -3418,3 +3418,7 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
  .luma-surface-light .luma-ov-toast-button { color: #1f2328; background-color: #dfe1e4; }
  /* The remote's focus is a white ring; the fill and ink stay as they are. */
  .luma-ov-toast-tv .luma-ov-toast-actions .luma-ov-toast-button:focus { box-shadow: 0 0 0 4.5px #ffffff; }
@@ -42,7 +46,7 @@ index df3547f..34d2f23 100644
 + * shadow): an app icon without a plate of its own sits on that one. */
 +.luma-shelf-dock-island #dash .dash-item-container .overview-tile .overview-icon .luma-app-icon-plate { background-color: transparent; }
 diff --git a/js/ui/iconMask.js b/js/ui/iconMask.js
-index bdf60d0..1d99d81 100644
+index bdf60d0..eb91e35 100644
 --- a/js/ui/iconMask.js
 +++ b/js/ui/iconMask.js
 @@ -8,15 +8,30 @@ import St from 'gi://St';
@@ -107,7 +111,20 @@ index bdf60d0..1d99d81 100644
  // Clutter draws an offscreen effect with nearest-texel sampling at whole
  // display scales. Any sub-pixel position or scale on the way to the screen
  // then duplicated and dropped rows of the icon, which read as pixelation.
-@@ -64,11 +92,15 @@ export function appIconPlateScale(gicon) {
+@@ -55,20 +83,25 @@ function iconFile(gicon) {
+ }
+ 
+ // The scale at which an app icon's plate covers its tile (lumaAppIconPlate.js),
+-// or null for an icon without one.
+-export function appIconPlateScale(gicon) {
++// or null for an icon without one. followGroups: the dock's reading
++// (lumaAppIconPlate.js plateScaleFromSvg).
++export function appIconPlateScale(gicon, followGroups = false) {
+     try {
+-        return plateScaleForFile(iconFile(gicon));
++        return plateScaleForFile(iconFile(gicon), followGroups);
+     } catch {
+         return null;
      }
  }
  
@@ -128,26 +145,57 @@ index bdf60d0..1d99d81 100644
      icon.set_pivot_point(0.5, 0.5);
      if (icon.scale_x !== ratio || icon.scale_y !== ratio)
          icon.set_scale(ratio, ratio);
-@@ -91,9 +123,7 @@ export function syncAppIconPlate(icon, clip, size = null) {
+@@ -78,8 +111,10 @@ function setOverhang(icon, ratio) {
+ // an icon with a plate at the plate's scale (the clip takes the margin
+ // around it), any other at the clip's size on the plate the clip draws
+ // (luma-app-icon-plate). size is the tile's in logical pixels; without it the
+-// icon's own CSS icon-size is the tile's.
+-export function syncAppIconPlate(icon, clip, size = null) {
++// icon's own CSS icon-size is the tile's. dock: the dock's tiles only (shelf-2):
++// the plate scale follows group transforms and the icon keeps the tile's size
++// in layout; banners, offers and the indicator keep their earlier drawing.
++export function syncAppIconPlate(icon, clip, size = null, dock = false) {
+     let base = size;
+     if (base === null) {
+         if (!icon.get_stage())
+@@ -87,13 +122,11 @@ export function syncAppIconPlate(icon, clip, size = null) {
+         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+         base = Math.round(icon.get_theme_node().get_length('icon-size') / scale);
+     }
+-    const plate = icon.gicon ? appIconPlateScale(icon.gicon) : null;
++    const plate = icon.gicon ? appIconPlateScale(icon.gicon, dock) : null;
      const want = plate === null ? base : platedIconSize(base, plate);
      if (icon.icon_size !== want)
          icon.icon_size = want;
 -    // A layout gives a child no more than the clip; negative margins let the
 -    // icon take its full size, centred, for the clip to crop.
 -    setOverhang(icon, plate ?? 1);
-+    setOverhang(icon, plate ?? 1, base);
++    setOverhang(icon, plate ?? 1, dock ? base : -1);
      if (plate === null && icon.gicon)
          clip.add_style_class_name('luma-app-icon-plate');
      else
+@@ -142,6 +175,11 @@ class LumaIconMask extends Shell.GLSLEffect {
+ 
+     vfunc_paint_target(node, paintContext) {
+         setActorMapping(this, 'mask');
++        // Every mask states its corner shape and lighting on each paint: the GL
++        // program is shared by all of them, so a uniform one leaves unset keeps
++        // another icon's value (the dock's lit squircle on a banner tile).
++        this.set_uniform_float(this.get_uniform_location('squircle'), 1, [this.squircle ? 1 : 0]);
++        this.set_uniform_float(this.get_uniform_location('lit'), 1, [this.lit ? 1 : 0]);
+         smoothOffscreenSampling(this);
+         super.vfunc_paint_target(node, paintContext);
+     }
 diff --git a/js/ui/lumaAppIconPlate.js b/js/ui/lumaAppIconPlate.js
-index 114890d..814ea08 100644
+index 114890d..265888e 100644
 --- a/js/ui/lumaAppIconPlate.js
 +++ b/js/ui/lumaAppIconPlate.js
-@@ -12,17 +12,43 @@ import Gio from 'gi://Gio';
+@@ -12,18 +12,46 @@ import Gio from 'gi://Gio';
  
  // A plate smaller than this share of the canvas is art, not a plate.
  const MIN_PLATE_SHARE = 0.6;
 -const DRAWN = /<(rect|path|circle|ellipse|polygon|polyline|line|image|use|text)\b[^>]*>/;
++const LEGACY_DRAWN = /<(rect|path|circle|ellipse|polygon|polyline|line|image|use|text)\b[^>]*>/;
 +const DRAWN_NAMES = new Set(['rect', 'path', 'circle', 'ellipse', 'polygon', 'polyline', 'line', 'image', 'use', 'text']);
  
  function attr(tag, name) {
@@ -184,14 +232,17 @@ index 114890d..814ea08 100644
 -// icon on its full canvas, 1 for one already cropped to its plate), or null
 -// when the first thing it draws is not a rounded square centred on a square
 -// canvas.
+-export function plateScaleFromSvg(text) {
 +// icon on its full canvas, 1024/963.2 for one drawn at 1.12, 1 for one
 +// already cropped to its plate), or null when the first thing it draws is
-+// not a rounded square centred on a square canvas. Group transforms around
-+// it are followed.
- export function plateScaleFromSvg(text) {
++// not a rounded square centred on a square canvas. With followGroups (the
++// dock) group transforms around it are followed; without it the first drawn
++// element is read as written, as banners and offers always have.
++export function plateScaleFromSvg(text, followGroups = false) {
      const svg = text.match(/<svg\b[^>]*>/)?.[0];
      if (!svg)
-@@ -36,13 +62,40 @@ export function plateScaleFromSvg(text) {
+         return null;
+@@ -36,13 +64,48 @@ export function plateScaleFromSvg(text) {
      const body = text.slice(text.indexOf(svg) + svg.length)
          .replace(/<defs\b[\s\S]*?<\/defs>/g, '')
          .replace(/<(clipPath|mask|pattern|symbol)\b[\s\S]*?<\/\1>/g, '');
@@ -200,7 +251,15 @@ index 114890d..814ea08 100644
 +    // Walk the tags in order, keeping the transforms of the open groups.
 +    const stack = [[1, 1, 0, 0]];
 +    let rect = null;
++    if (!followGroups) {
++        const first = body.match(LEGACY_DRAWN);
++        if (!first || first[1] !== 'rect')
++            return null;
++        rect = {tag: first[0], m: [1, 1, 0, 0]};
++    }
 +    for (const [tag, close, name] of body.matchAll(/<(\/?)([a-zA-Z]+)\b[^>]*>/g)) {
++        if (rect)
++            break;
 +        if (name === 'g') {
 +            if (close) {
 +                if (stack.length > 1)
@@ -238,8 +297,41 @@ index 114890d..814ea08 100644
          return null;
      if (w < MIN_PLATE_SHARE * bw || w > bw + 0.5)
          return null;
+@@ -55,7 +118,7 @@ const cache = new Map();
+ 
+ // plateScaleFromSvg for an icon file, read once per path and modification
+ // time. Anything but a readable .svg has no plate.
+-export function plateScaleForFile(path) {
++export function plateScaleForFile(path, followGroups = false) {
+     if (!path)
+         return null;
+     const file = Gio.File.new_for_path(path);
+@@ -67,19 +130,20 @@ export function plateScaleForFile(path) {
+     } catch {
+         return null;
+     }
+-    const hit = cache.get(path);
++    const key = `${followGroups ? 1 : 0}:${path}`;
++    const hit = cache.get(key);
+     if (hit?.stamp === stamp)
+         return hit.scale;
+     let scale = null;
+     if (/\.svg$/i.test(path)) {
+         try {
+             const [, bytes] = file.load_contents(null);
+-            scale = plateScaleFromSvg(new TextDecoder().decode(bytes));
++            scale = plateScaleFromSvg(new TextDecoder().decode(bytes), followGroups);
+         } catch {
+             scale = null;
+         }
+     }
+-    cache.set(path, {stamp, scale});
++    cache.set(key, {stamp, scale});
+     return scale;
+ }
+ 
 diff --git a/js/ui/shelf.js b/js/ui/shelf.js
-index 5016a12..947751b 100644
+index 5016a12..410bcfa 100644
 --- a/js/ui/shelf.js
 +++ b/js/ui/shelf.js
 @@ -15,7 +15,7 @@ import {MediaIslandGuard} from './lumaMediaIslandGuard.js';
@@ -290,8 +382,8 @@ index 5016a12..947751b 100644
 +                effect.set_uniform_float(
 +                    effect.get_uniform_location('radius'), 1,
 +                    [DOCK_ICON_CORNER_RATIO]);
-+                effect.set_uniform_float(effect.get_uniform_location('squircle'), 1, [1]);
-+                effect.set_uniform_float(effect.get_uniform_location('lit'), 1, [1]);
++                effect.squircle = true;
++                effect.lit = true;
 +                bin.add_effect_with_name('luma-icon-mask', effect);
 +                bin.clip_to_allocation = true;
 +            } catch (error) {
@@ -300,7 +392,7 @@ index 5016a12..947751b 100644
 +            }
 +        }
 +        if (baseIcon.icon)
-+            syncAppIconPlate(baseIcon.icon, bin, baseIcon.iconSize);
++            syncAppIconPlate(baseIcon.icon, bin, baseIcon.iconSize, true);
 +        return true;
 +    }
 +

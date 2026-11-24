@@ -50,16 +50,23 @@ class DeviceIdentity(unittest.TestCase):
         self.paths = Paths(Path(self.tmp.name))
         self.paths.device_tree_compatible.parent.mkdir(parents=True)
 
-    def test_surface_requires_its_own_stream_and_exact_board(self):
+    def test_surface_requires_its_exact_board(self):
         self.paths.device_tree_compatible.write_bytes(b"microsoft,surface-pro-12in\0qcom,x1p42100\0")
         require_device_target(self.paths, SP12IN, "aarch64")
         self.assertEqual(graph_slug(SP12IN, "aarch64"), "microsoft-sp12in")
-        for target, arch in (("", "aarch64"), (SP12IN, "x86_64"), (FP6, "aarch64")):
+        for target, arch in ((SP12IN, "x86_64"), (FP6, "aarch64")):
             with self.subTest(target=target, arch=arch), self.assertRaises(ValueError):
                 require_device_target(self.paths, target, arch)
         self.paths.device_tree_compatible.write_bytes(b"microsoft,surface-pro-11\0")
         with self.assertRaises(ValueError):
             require_device_target(self.paths, SP12IN, "aarch64")
+
+    def test_surface_may_follow_the_generic_arm_image(self):
+        # The generic ARM commit plus the Surface device repository's kernel override.
+        self.paths.device_tree_compatible.write_bytes(b"microsoft,surface-pro-12in\0qcom,x1p42100\0")
+        require_device_target(self.paths, "", "aarch64")
+        require_commit_target({"org.projectluma.architecture": "aarch64"}, "", "aarch64")
+        self.assertEqual(graph_slug("", "aarch64"), "")
 
     def test_fp6_requires_target_and_actual_arm_architecture(self):
         self.paths.device_tree_compatible.write_bytes(b"fairphone,fp6\0qcom,milos\0")
