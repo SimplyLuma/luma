@@ -47,8 +47,9 @@ SYSTEM_TOOL = "system-tool"
 DEVICE_ADD_ON = "device-add-on"
 DEVICE_REQUEST = "device-request"
 SOURCE = "source"
+CHOICE = "choice"  # signals conflict or confidence is low: the person chooses among ``choices``
 KINDS = (APPLICATION, CONSOLE_APPLICATION, WORKSPACE, SYSTEM_MODULE, SYSTEM_TOOL, DEVICE_ADD_ON,
-         DEVICE_REQUEST, SOURCE)
+         DEVICE_REQUEST, SOURCE, CHOICE)
 
 # How the request arrived (section 2, rule 7).
 COMMAND = "command"            # apt/dnf typed or run by the person's own script
@@ -80,6 +81,9 @@ IN_DEPOT = "in-depot"
 DEVICE_RULES = "device-rules"
 DEPENDENCY_DAEMON_INERT = "dependency-daemon-inert"
 HELPER_DROPPED = "privileged-helper-dropped"
+OPTIONAL_SERVICE = "optional-service-inert"
+PRIVILEGE_DROPPED = "privilege-dropped"
+HOST_INTEGRATION = "host-integration"
 WORKSPACE_IF_RESOLVES = "workspace-if-resolves"
 IDE = "ide"
 
@@ -145,10 +149,11 @@ class Classification:
     device_rules: tuple[str, ...] = ()
     refused: str = ""         # non-empty: refused, with the reason
     fallback: str = ""        # the alternative when the kind cannot be completed
+    choices: tuple[str, ...] = ()  # kind "choice": the candidate kinds, most likely first
 
     def to_json(self) -> dict[str, object]:
         out: dict[str, object] = {"kind": self.kind, "reasons": list(self.reasons)}
-        for name in ("flags", "module", "add_on", "device_rules", "refused", "fallback"):
+        for name in ("flags", "module", "add_on", "device_rules", "refused", "fallback", "choices"):
             value = getattr(self, name)
             if value:
                 out[name] = list(value) if isinstance(value, tuple) else value
@@ -230,6 +235,7 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
                          "/etc/modprobe.d/*", "/usr/lib/modules-load.d/*", "/etc/modules-load.d/*")),
     ("sudoers rules", ("/etc/sudoers.d/*", "/etc/sudoers")),
     ("firmware", ("/lib/firmware/*", "/usr/lib/firmware/*")),
+    ("a mount helper", ("/sbin/mount.*", "/usr/sbin/mount.*")),
     ("an init system", ("/sbin/init", "/usr/sbin/init", "/lib/systemd/systemd", "/usr/lib/systemd/systemd")),
     ("system unit configuration", ("/usr/lib/systemd/system/*.d/*", "/lib/systemd/system/*.d/*",
                                    "/etc/systemd/system/*.d/*", "/usr/lib/systemd/system-preset/*",
@@ -272,6 +278,9 @@ SOURCE_PATTERNS = ("/etc/apt/sources.list.d/*", "/etc/apt/trusted.gpg.d/*", "/us
                    "/etc/apt/keyrings/*", "/etc/yum.repos.d/*", "/etc/pki/rpm-gpg/*", "/etc/distro.repos.d/*",
                    "/usr/share/flatpak/remotes.d/*", "/etc/flatpak/remotes.d/*")
 # Cron jobs run as root: the system's job for a package that is only that; inert in an application's tree.
+# Backends that load into a service the image runs.
+HOST_INTEGRATION_PATTERNS = ("/usr/libexec/gvfs*", "/usr/lib/gvfs/*", "/usr/share/gvfs/*", "/usr/lib/*/gvfs/*",
+                             "/usr/lib64/gvfs/*")
 CRON_PATTERNS = ("/etc/cron.d/*", "/etc/cron.hourly/*", "/etc/cron.daily/*", "/etc/cron.weekly/*",
                  "/etc/cron.monthly/*")
 # Privileged helpers kept out of the command path (/usr/libexec, a package's own /usr/lib folder):
@@ -391,6 +400,59 @@ def _system_units(package: PackageInfo) -> tuple[list[str], list[str]]:
     return counted, inert
 
 
+# Name suffixes that do not change what a unit or program is: "redis-server" runs redis,
+# "dockerd" is docker, "gpartedbin" is gparted, "gufw-pkexec" is gufw.
+_NAME_SUFFIXES = ("-server", "-daemon", "-common", "-core", "-engine", "-system", "-utils", "-tools", "-bin",
+                  "-pkexec", "-service", ".io", "bin")
+
+
+def _name(value: str) -> str:
+    """A package, source, unit or program name reduced to what it names."""
+    value = value.lower().split("/")[-1]
+    value = re.sub(r"\.(service|socket|timer|sh)$", "", value).split("@")[0]
+    if value.startswith("lib") and len(value) > 5:
+        value = value[3:]
+    changed = True
+    while changed:
+        changed = False
+        for suffix in _NAME_SUFFIXES:
+            if value.endswith(suffix) and len(value) > len(suffix) + 2:
+                value, changed = value[:-len(suffix)], True
+    if value.endswith("d") and len(value) > 3:
+        value = value[:-1]
+    return value
+
+
+def _first(value: str) -> str:
+    return re.split(r"[-_.@]", _name(value))[0]
+
+
+def _daemon_program(path: str) -> bool:
+    name = Path(path).name
+    return path.startswith(("/usr/sbin/", "/sbin/")) or name.endswith("d") or "daemon" in name or "server" in name
+
+
+@dataclass(frozen=True)
+class _Owner:
+    """Who a request is for: the top-level package's names and daemon programs."""
+    names: frozenset
+    first: frozenset
+    programs: frozenset
+
+    @staticmethod
+    def of(top: PackageInfo, own: Iterable[PackageInfo]) -> "_Owner":
+        names = {_name(top.name), _name(_source(top))}
+        programs = {_name(path) for package in own for path in package.files if _daemon_program(path)
+                    and _matches(path, PROGRAM_PATTERNS + ("/usr/lib/*", "/lib/*"))}
+        return _Owner(frozenset(names), frozenset({_first(top.name), _first(_source(top))}), frozenset(programs))
+
+    def service(self, unit: str, in_top: bool) -> bool:
+        """A unit is the package's own service when it is named like the request (in the
+        top-level package: like its first word too), or runs the request's daemon program."""
+        name = _name(unit)
+        return name in self.names or name in self.programs or (in_top and _first(unit) in self.first)
+
+
 GLIBC_NSS = re.compile(r"/libnss_(files|dns|compat|hesiod|db|nis|nisplus)[.-]")
 
 
@@ -398,13 +460,26 @@ def _inert(path: str) -> bool:
     return _matches(path, data_sections("inert-integration.txt")[""])
 
 
-def _system_markers(package: PackageInfo, facts: "_Facts | None" = None) -> list[str]:
-    """Rule 1 reasons for one package's own files (inert integration named in ``facts``)."""
+def _system_markers(package: PackageInfo, facts: "_Facts | None" = None, owner: "_Owner | None" = None,
+                    in_top: bool = True) -> list[str]:
+    """Rule 1 reasons for one package's own files (inert integration named in ``facts``).
+
+    With ``owner``, a system unit or init script counts only when it is the request's own
+    service; an optional daemon shipped beside client tools stays inert and is named."""
     found = []
     inert = [path for path in package.files if _inert(path)]
     if inert and facts is not None:
         facts.because(f"maintenance or boot-image hook {inert[0]} stays inert ({package.name})")
     files = [path for path in package.files if path not in inert and not GLIBC_NSS.search(path)]
+    if owner is not None:
+        optional = [path for path in files if (_SYSTEM_UNIT.match(path) or _any([path], ("/etc/init.d/*",)))
+                    and not owner.service(Path(path).name, in_top)]
+        if optional and facts is not None:
+            facts.flag(OPTIONAL_SERVICE)
+            unit = Path(optional[0]).name
+            facts.because(f"optional service {unit} ({package.name}) stays inert in the workspace; "
+                          f"to run it, install {package.name} as a system module")
+        files = [path for path in files if path not in optional]
     package = PackageInfo(package.name, package.version, package.family, files=tuple(files))
     units, _ = _system_units(package)
     if units:
@@ -444,17 +519,20 @@ def _desktop_environment(packages: Iterable[PackageInfo]) -> list[str]:
     return found
 
 
-def _privilege(packages: Iterable[PackageInfo], launchers: list[tuple[str, bool]], facts: _Facts) -> list[str]:
-    """Rule 2 reasons: polkit exec.path, setuid/setgid/capabilities, pkexec launchers.
+def _privilege(packages: Iterable[PackageInfo], launchers: list[tuple[str, bool]], facts: _Facts,
+               owner: "_Owner") -> tuple[list[str], list[str]]:
+    """Rule 2: (reasons for a system tool, privileged commands that are not the main one).
 
-    ``launchers`` are the visible launchers' (program, runs through pkexec). A privileged
-    file that is a helper (kept out of the command path), the application's own program
-    (an optional "as root" mode) or on the data file's dropped/optional lists is named as
-    not working instead; a pkexec launcher beside an ordinary one is an optional root mode."""
+    A system tool is one whose main function needs root: a launcher that runs only through
+    pkexec, a polkit exec.path for its main binary, or a setuid/setgid/capability main binary
+    (named like the request). A helper kept out of the command path, the application's own
+    program (an optional "as root" mode) or a file on the dropped/optional lists is named as
+    not offered. Any other privileged command keeps working without its privilege, with a
+    line saying what will not work."""
     tool = data_sections("system-tool.txt")
     dropped, optional = tool.get("dropped", ()), tool.get("optional", ())
     own_programs = {Path(program).name for program, through in launchers if not through}
-    found = []
+    found, commands = [], []
 
     def judge(path: str, what: str, package: PackageInfo) -> None:
         if _matches(path, dropped):
@@ -466,8 +544,12 @@ def _privilege(packages: Iterable[PackageInfo], launchers: list[tuple[str, bool]
         elif Path(path).name in own_programs:
             facts.flag(HELPER_DROPPED)
             facts.because(f"its own program's optional root mode ({what} {path}) is not offered ({package.name})")
+        elif _name(path) in owner.names:
+            found.append(f"{what} on its main binary {path} ({package.name})")
         else:
-            found.append(f"{what} {path} ({package.name})")
+            commands.append(path)
+            facts.flag(PRIVILEGE_DROPPED)
+            facts.because(f"{Path(path).name} runs without its {what}: {_privilege_hint(path)} ({package.name})")
 
     for package in packages:
         for policy in package.policies:
@@ -485,7 +567,19 @@ def _privilege(packages: Iterable[PackageInfo], launchers: list[tuple[str, bool]
     elif through:
         facts.flag(HELPER_DROPPED)
         facts.because(f"optional root launcher ({Path(through[0]).name}) is not offered")
-    return found
+    return found, commands
+
+
+def _privilege_hint(path: str) -> str:
+    for line in data_sections("system-tool.txt").get("hints", ()):
+        pattern, _, text = line.partition(" ")
+        if fnmatch.fnmatchcase(path, pattern):
+            return text.strip()
+    return "what needs that privilege will not work"
+
+
+def _policy_unread(packages: Iterable[PackageInfo]) -> bool:
+    return any(policy.exec_paths is None for package in packages for policy in package.policies)
 
 
 def _launchers(packages: tuple[PackageInfo, ...]) -> tuple[list[tuple[PackageInfo, DesktopEntry]],
@@ -623,7 +717,14 @@ def classify(request: Request) -> Classification:
     A meta-package is a record of what it brought: its members are classified one by one
     (``parts``); the meta's own kind is judged over all of them together, so a meta that
     brings a system module is one (the privileged member decides what needs asking)."""
-    return _classify(request)
+    result = _classify(request)
+    kinds = {kind for kind, _ in result.parts}
+    if result.kind in (SYSTEM_MODULE, SYSTEM_TOOL) and not (result.refused or result.module) \
+            and APP_SERVICE_SPLIT not in result.flags and APPLICATION in kinds:
+        return Classification(CHOICE, result.reasons + ("a meta-package that brings applications and system "
+                                                        "parts: the person chooses",), result.flags, result.parts,
+                              fallback=result.fallback, choices=(result.kind, APPLICATION))
+    return result
 
 
 def _classify(request: Request) -> Classification:
@@ -704,7 +805,8 @@ def _classify(request: Request) -> Classification:
         return result(SYSTEM_MODULE, refused="a desktop environment or display manager: a desktop is a Luma Mod (ADR-012)",
                       parts=members)
 
-    markers = {package.name: _system_markers(package, facts) for package in own}
+    owner = _Owner.of(top, own)
+    markers = {package.name: _system_markers(package, facts, owner, package is top) for package in own}
     other_services = [reason for package in others for reason in _system_markers(package)
                       if _service_markers(reason)]
     if other_services:
@@ -718,6 +820,16 @@ def _classify(request: Request) -> Classification:
                           f"start at sign-in is a permission ({package.name})")
     if any(_USER_UNIT.match(path) for path in files) or _any(files, ("/etc/xdg/autostart/*",)):
         facts.flag(USER_SERVICE)
+
+    # Host integration: backends that load into a service the image runs (gvfs). The image
+    # carries its own; the package goes to the workspace for workspace applications.
+    hosted = _any(own_payload, HOST_INTEGRATION_PATTERNS)
+    if own_payload and 3 * len(hosted) >= 2 * len(own_payload):
+        facts.flag(HOST_INTEGRATION)
+        facts.flag(IMAGE_HAS_NAME)
+        facts.because(f"loads into the host's own service ({hosted[0]}); the image carries it, so this copy serves "
+                      "the workspace's applications")
+        return _console(request, facts, files, result, (), members)
 
     # Rules 4 and 5 come before the application rule: an add-on's own files decide,
     # whatever application its dependencies bring (a Files extension needs Files).
@@ -752,7 +864,8 @@ def _classify(request: Request) -> Classification:
 
     if application:
         # Rule 1 for an application: its own root service is split off with the
-        # configuration that goes with it; anything else of its own makes a system module.
+        # configuration that goes with it. Anything else of its own that rule 1 or 2 would
+        # make privileged conflicts with the window: the person chooses.
         service_parts, blocking = [], []
         for package in own:
             found = [reason for reason in markers[package.name] if not reason.startswith(("a login shell", "a cron job"))]
@@ -765,15 +878,20 @@ def _classify(request: Request) -> Classification:
                     facts.because(reason)
             else:
                 blocking += found
+        privilege, commands = _privilege([package for package in own if package.name not in service_parts],
+                                         programs, facts, owner)
         if blocking:
             for reason in blocking:
                 facts.because(reason)
-            return result(SYSTEM_MODULE, fallback="layering, labelled and asked")
-        privilege = _privilege([package for package in own if package.name not in service_parts], programs, facts)
+            facts.because("an application with system parts: the person chooses")
+            return result(CHOICE, choices=(SYSTEM_MODULE, APPLICATION), fallback="layering, labelled and asked")
         if privilege:
             for reason in privilege:
                 facts.because(reason)
             return result(SYSTEM_TOOL)
+        if commands or _policy_unread(own):
+            facts.because("an application with a privileged command it may need: the person chooses")
+            return result(CHOICE, choices=(APPLICATION, SYSTEM_TOOL))
         if service_parts:
             facts.flag(APP_SERVICE_SPLIT)
             facts.because("split: the window is an application, the service a system module; one entry, one Remove")
@@ -788,7 +906,7 @@ def _classify(request: Request) -> Classification:
             facts.because(reason)
         return result(SYSTEM_MODULE, fallback="layering, labelled and asked", parts=members)
 
-    privilege = _privilege(own, programs, facts)
+    privilege, _ = _privilege(own, programs, facts, owner)
     if privilege:
         for reason in privilege:
             facts.because(reason)

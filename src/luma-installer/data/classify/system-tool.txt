@@ -4,7 +4,9 @@
 # A package is a system tool when a polkit .policy names an
 # org.freedesktop.policykit.exec.path, when a file is setuid, setgid or
 # carries file capabilities, or when its launcher's Exec runs pkexec. A system
-# tool is a system module labelled "full control of this computer".
+# tool is a system module labelled "full control of this computer". Only
+# privilege on the package's main binary (named like the package) or a
+# launcher that runs only through pkexec counts; see [hints].
 #
 # [exec]      fnmatch patterns for a launcher's program (the first word of
 #             Exec, base name) that mean "runs itself through pkexec":
@@ -16,8 +18,13 @@
 # [optional]  privileged helpers (exec.path or setuid) of an application that
 #             are named as not working instead of making it a system tool;
 #             the application's main purpose does not need them
+# [hints]     "pattern text": the line shown when a command that is not the
+#             package's main binary loses its setuid bit or capabilities in
+#             the workspace (rule 2 narrowed: only a main binary that needs root
+#             makes a system tool)
 #
-# One fnmatch pattern per line; [dropped] and [optional] match absolute paths.
+# One fnmatch pattern per line; [dropped], [optional] and [hints] match
+# absolute paths.
 
 [exec]
 pkexec
@@ -50,3 +57,15 @@ gparted
 /usr/libexec/gnome-system-monitor/gsm-*
 /usr/lib/gnome-system-monitor/gsm-*
 /usr/lib/*/gnome-system-monitor/gsm-*
+
+[hints]
+*/ping ping works unprivileged through net.ipv4.ping_group_range (systemd's 50-default.conf)
+*/ping6 ping works unprivileged through net.ipv4.ping_group_range (systemd's 50-default.conf)
+*/mtr-packet mtr needs raw sockets for TCP, UDP and MTU probes; ICMP works through ping sockets
+*/dumpcap live capture needs dumpcap's capabilities; reading capture files works
+*/fusermount* FUSE mounts from the workspace need the host's fusermount
+*/wall writing to other people's terminals needs the tty group
+*/dotlockfile locking the system mail spool needs the mail group
+*/ip ip changes to the host's network need root, as without the capability
+*/ssh-keysign host-based SSH authentication needs ssh-keysign's setuid bit
+*/unix_chkpwd checking passwords needs the host's PAM

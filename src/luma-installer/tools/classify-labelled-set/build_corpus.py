@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build the classifier's labelled-set corpus from package metadata only.
 
-    build_corpus.py META OUT.json
+    build_corpus.py META OUT.json [--ids LABELS.tsv]
+
+With --ids, the requests are the ids in the first column of LABELS.tsv
+(ubuntu:NAME, fedora:NAME, fedora:@GROUP) instead of the default set.
 
 META is what fetch.sh and codesearch.sh wrote. For each request in the set
 (Debian popcon's top 500 that Ubuntu 24.04 has, the Fedora 45 Workstation
@@ -440,7 +443,7 @@ def package_info(name: str, fields: dict, family: str, files: list[str], depends
     }
 
 
-def build_ubuntu(meta: Path, extra: list[str], facts: dict) -> list[dict]:
+def build_ubuntu(meta: Path, extra: list[str], facts: dict, only: bool = False) -> list[dict]:
     packages = load_ubuntu(meta)
     depends, providers = deb_resolver(packages)
     required = [name for name, fields in packages.items() if fields.get("Priority") == "required"]
@@ -456,6 +459,8 @@ def build_ubuntu(meta: Path, extra: list[str], facts: dict) -> list[dict]:
                 ranked.append(parts[1])
             if len(ranked) >= UBUNTU_TARGET:
                 break
+    if only:
+        ranked = []
     targets = ranked + [name for name in extra if name not in ranked]
     missing = [name for name in targets if name not in packages]
     targets = [name for name in targets if name in packages]
@@ -480,7 +485,7 @@ def build_ubuntu(meta: Path, extra: list[str], facts: dict) -> list[dict]:
     return rows
 
 
-def build_fedora(meta: Path, extra: list[str], facts: dict) -> list[dict]:
+def build_fedora(meta: Path, extra: list[str], facts: dict, only: bool = False) -> list[dict]:
     packages = load_fedora(meta)
     depends = rpm_resolver(packages)
     host = [name for name in packages if classify.host_provided(name, "rpm")]
@@ -488,7 +493,7 @@ def build_fedora(meta: Path, extra: list[str], facts: dict) -> list[dict]:
     base = closure([name for name in (*FEDORA_BASE, *host) if name in packages], depends)
     depends.preferred.update(base)
     ordered, groups = fedora_comps(meta)
-    selected = [name for name in ordered if name in packages][:FEDORA_TARGET]
+    selected = [] if only else [name for name in ordered if name in packages][:FEDORA_TARGET]
     group_requests = [name for name in extra if name.startswith("@")]
     targets = selected + [name for name in extra if name not in selected and not name.startswith("@")]
     missing = [name for name in targets if name not in packages]
@@ -518,17 +523,32 @@ def build_fedora(meta: Path, extra: list[str], facts: dict) -> list[dict]:
 
 
 def main() -> None:
-    meta, out = Path(sys.argv[1]), Path(sys.argv[2])
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("meta", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--ids", type=Path)
+    arguments = parser.parse_args()
+    meta, out = arguments.meta, arguments.out
     extra = {"ubuntu": [], "fedora": []}
-    section = ""
-    for line in (HERE / "corpus-extra.txt").read_text().splitlines():
-        line = line.split("#", 1)[0].strip()
-        if line.startswith("["):
-            section = line.strip("[]")
-        elif line:
-            extra[section].append(line)
+    if arguments.ids:
+        for line in arguments.ids.read_text().splitlines():
+            ident = line.split("\t", 1)[0].strip()
+            if ":" in ident and not ident.startswith("#"):
+                family, name = ident.split(":", 1)
+                if family in extra and name not in extra[family]:
+                    extra[family].append(name)
+    else:
+        section = ""
+        for line in (HERE / "corpus-extra.txt").read_text().splitlines():
+            line = line.split("#", 1)[0].strip()
+            if line.startswith("["):
+                section = line.strip("[]")
+            elif line:
+                extra[section].append(line)
     facts = code_facts(meta)
-    rows = build_ubuntu(meta, extra["ubuntu"], facts) + build_fedora(meta, extra["fedora"], facts)
+    only = bool(arguments.ids)
+    rows = build_ubuntu(meta, extra["ubuntu"], facts, only) + build_fedora(meta, extra["fedora"], facts, only)
     out.write_text(json.dumps({"rows": rows}, indent=None))
     print(f"{len(rows)} requests -> {out}")
 

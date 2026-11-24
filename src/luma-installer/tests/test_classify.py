@@ -123,13 +123,30 @@ class Rules(unittest.TestCase):
         wrapped = app("tool", desktop=(launcher("tool", "pkexec /usr/bin/tool"),))
         self.assertEqual(run(wrapped).kind, c.SYSTEM_TOOL)
 
-    def test_rule2_wiresharks_dumpcap_in_a_dependency_makes_a_system_tool(self):
+    def test_rule2_an_application_with_a_privileged_command_is_a_choice(self):
         ui = app("wireshark", desktop=(launcher("org.wireshark.Wireshark", "wireshark %f"),), depends=("wireshark-common",))
         common = package("wireshark-common", "/usr/bin/dumpcap", capabilities=("/usr/bin/dumpcap",),
                          fields={"Source": "wireshark"})
         result = run(ui, common)
-        self.assertEqual(result.kind, c.SYSTEM_TOOL)
-        self.assertIn("file capabilities /usr/bin/dumpcap (wireshark-common)", result.reasons)
+        self.assertEqual((result.kind, result.choices), (c.CHOICE, (c.APPLICATION, c.SYSTEM_TOOL)))
+        self.assertTrue(any(reason.startswith("dumpcap runs without its file capabilities: live capture")
+                            for reason in result.reasons), result.reasons)
+
+    def test_rule2_privilege_on_an_ordinary_command_is_dropped_with_a_line(self):
+        for name, path, hint in (("iputils-ping", "/usr/bin/ping", "ping_group_range"),
+                                 ("mtr", "/usr/bin/mtr-packet", "mtr needs raw sockets"),
+                                 ("bsdutils", "/usr/bin/wall", "tty group")):
+            result = run(package(name, path, "/usr/bin/other", capabilities=(path,)))
+            self.assertEqual(result.kind, c.WORKSPACE, name)
+            self.assertIn(c.PRIVILEGE_DROPPED, result.flags)
+            self.assertTrue(any(hint in reason for reason in result.reasons), result.reasons)
+
+    def test_rule2_privilege_on_the_main_binary_is_a_system_tool(self):
+        self.assertEqual(run(package("mount", "/usr/bin/mount", setuid=("/usr/bin/mount",))).kind, c.SYSTEM_TOOL)
+        gufw = package("gufw", "/usr/bin/gufw-pkexec", "/usr/share/polkit-1/actions/com.ubuntu.pkexec.gufw.policy",
+                       policies=(Policy("/usr/share/polkit-1/actions/com.ubuntu.pkexec.gufw.policy",
+                                        ("/usr/bin/gufw-pkexec",)),))
+        self.assertEqual(run(gufw).kind, c.SYSTEM_TOOL)
 
     def test_rule2_chromiums_setuid_sandbox_is_dropped_not_a_system_tool(self):
         chrome = app("google-chrome-stable", "/opt/google/chrome/chrome", "/opt/google/chrome/chrome-sandbox",
@@ -264,9 +281,76 @@ class OwnParts(unittest.TestCase):
         git = package("git", "/usr/bin/git", family="rpm")
         svn = package("subversion", "/usr/bin/svn", "/usr/lib/systemd/system/svnserve.service", family="rpm")
         patch = package("patch", "/usr/bin/patch", family="rpm")
-        result = run(PackageInfo(group.name, family="rpm", depends=("git", "subversion", "patch")), git, svn, patch)
-        self.assertEqual(dict(result.parts), {c.WORKSPACE: ("git", "patch"), c.SYSTEM_MODULE: ("subversion",)})
+        server = package("valkey", "/usr/bin/valkey-server", "/usr/lib/systemd/system/valkey.service", family="rpm")
+        result = run(PackageInfo(group.name, family="rpm", depends=("git", "subversion", "patch", "valkey")),
+                     git, svn, patch, server)
+        self.assertEqual(dict(result.parts), {c.WORKSPACE: ("git", "subversion", "patch"), c.SYSTEM_MODULE: ("valkey",)})
         self.assertEqual(result.kind, c.SYSTEM_MODULE)
+
+    def test_an_optional_daemon_beside_client_tools_stays_inert_and_is_named(self):
+        svn = package("subversion", "/usr/bin/svn", "/usr/bin/svnserve", "/usr/lib/systemd/system/svnserve.service",
+                      family="rpm")
+        result = run(svn)
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertIn(c.OPTIONAL_SERVICE, result.flags)
+        self.assertIn("optional service svnserve.service (subversion) stays inert in the workspace; "
+                      "to run it, install subversion as a system module", result.reasons)
+        clamav = package("clamav", "/usr/bin/clamscan", depends=("clamav-freshclam",))
+        freshclam = package("clamav-freshclam", "/usr/bin/freshclam", "/lib/systemd/system/clamav-freshclam.service",
+                            fields={"Source": "clamav"})
+        self.assertEqual(run(clamav, freshclam).kind, c.WORKSPACE)
+
+    def test_a_service_named_by_its_daemon_program_is_the_packages_own(self):
+        sshd = package("openssh-server", "/usr/sbin/sshd", "/lib/systemd/system/ssh.service")
+        self.assertEqual(run(sshd).kind, c.SYSTEM_MODULE)
+        moby = package("moby-engine", "/usr/bin/dockerd", "/usr/lib/systemd/system/docker.service", family="rpm")
+        self.assertEqual(run(moby).kind, c.SYSTEM_MODULE)
+        tool = package("plocate", "/usr/bin/plocate", "/usr/lib/systemd/system/plocate-updatedb.timer")
+        self.assertEqual(run(tool).kind, c.SYSTEM_MODULE)
+
+    def test_mount_helpers_are_system_modules(self):
+        self.assertEqual(run(package("cifs-utils", "/usr/sbin/mount.cifs", "/usr/bin/smbinfo")).kind, c.SYSTEM_MODULE)
+
+    def test_backends_of_the_hosts_gvfs_are_host_integration(self):
+        backends = package("gvfs-backends", "/usr/libexec/gvfsd-smb", "/usr/libexec/gvfsd-mtp",
+                           "/usr/share/gvfs/mounts/smb.mount", "/usr/share/polkit-1/rules.d/org.gtk.vfs.file-operations.rules")
+        result = run(backends)
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertIn(c.HOST_INTEGRATION, result.flags)
+        self.assertIn(c.IMAGE_HAS_NAME, result.flags)
+
+
+class Choice(unittest.TestCase):
+    """Conflicting signals or low confidence: kind "choice", never a silent system module or tool."""
+
+    def test_an_application_with_system_parts_of_its_own(self):
+        settings = app("gnome-control-center", "/usr/share/polkit-1/rules.d/gnome-control-center.rules")
+        result = run(settings)
+        self.assertEqual((result.kind, result.choices), (c.CHOICE, (c.SYSTEM_MODULE, c.APPLICATION)))
+
+    def test_an_application_whose_polkit_policy_was_not_read(self):
+        viewer = app("viewer", "/usr/share/polkit-1/actions/org.viewer.policy",
+                     policies=(Policy("/usr/share/polkit-1/actions/org.viewer.policy", None),))
+        result = run(viewer)
+        self.assertEqual(result.choices, (c.APPLICATION, c.SYSTEM_TOOL))
+
+    def test_a_meta_package_bringing_an_application_and_system_parts(self):
+        meta = package("suite", depends=("suite-gui", "suite-server", "suite-auth"))
+        gui = app("suite-gui")
+        server = package("suite-server", "/usr/sbin/suite-serverd", "/usr/lib/systemd/system/suite-server.service")
+        self.assertIn(c.APP_SERVICE_SPLIT, run(PackageInfo("suite", depends=("suite-gui", "suite-server")),
+                                                gui, server).flags)  # its own service: a clear split
+        auth = package("suite-auth", "/usr/lib/x86_64-linux-gnu/security/pam_suite.so")
+        result = run(meta, gui, server, auth)
+        self.assertEqual(result.kind, c.CHOICE)
+        self.assertEqual(set(result.choices), {c.SYSTEM_MODULE, c.APPLICATION})
+
+    def test_clear_cases_are_never_a_choice(self):
+        self.assertEqual(run(package("tailscale", "/usr/sbin/tailscaled", "/lib/systemd/system/tailscaled.service")).kind,
+                         c.SYSTEM_MODULE)
+        self.assertEqual(run(app("gimp")).kind, c.APPLICATION)
+        mullvad = app("mullvad-vpn", "/usr/bin/mullvad-daemon", "/usr/lib/systemd/system/mullvad-daemon.service")
+        self.assertEqual(run(mullvad).kind, c.APPLICATION)
 
     def test_maintenance_units_and_boot_image_hooks_of_tools_stay_inert(self):
         dpkg = package("dpkg", "/usr/bin/dpkg", "/usr/lib/systemd/system/dpkg-db-backup.timer",

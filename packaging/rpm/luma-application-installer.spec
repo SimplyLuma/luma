@@ -202,6 +202,8 @@ install -D -m 0755 bin/luma-app-closure %{buildroot}%{_bindir}/luma-app-closure
 install -D -m 0755 bin/luma-app-migrate %{buildroot}%{_bindir}/luma-app-migrate
 install -D -m 0644 data/userland-baseline.json %{buildroot}%{_datadir}/luma/installer/userland-baseline.json
 install -D -m 0644 data/graphics-layers.json %{buildroot}%{_datadir}/luma/installer/graphics-layers.json
+install -d %{buildroot}%{_datadir}/luma/installer/classify
+install -m 0644 data/classify/*.txt %{buildroot}%{_datadir}/luma/installer/classify/
 install -D -m 0644 data/luma-app-migrate.service %{buildroot}%{_userunitdir}/luma-app-migrate.service
 install -D -m 0644 data/luma-app-migrate.timer %{buildroot}%{_userunitdir}/luma-app-migrate.timer
 ln -s ../luma-app-migrate.timer \
@@ -355,6 +357,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_bindir}/luma-app-migrate
 %{_datadir}/luma/installer/userland-baseline.json
 %{_datadir}/luma/installer/graphics-layers.json
+%{_datadir}/luma/installer/classify/
 %{_userunitdir}/luma-app-migrate.service
 %{_userunitdir}/luma-app-migrate.timer
 %{_userunitdir}/graphical-session.target.wants/luma-app-migrate.timer
