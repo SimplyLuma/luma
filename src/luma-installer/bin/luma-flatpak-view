@@ -1,5 +1,17 @@
 #!/usr/bin/python3 -I
 # Started by Luma's flatpak in place of bubblewrap (luma_installer.flatpak_view).
-from luma_installer.flatpak_view import main
+# Whatever goes wrong here, the application starts as flatpak asked.
+import os
+import sys
+
+try:
+    from luma_installer.flatpak_view import main
+except Exception as error:  # noqa: BLE001
+    arguments = sys.argv[1:]
+    command = arguments[arguments.index("--") + 1:] if "--" in arguments else []
+    print(f"luma-flatpak-view: {error}", file=sys.stderr)
+    if not command:
+        raise SystemExit(127)
+    os.execve(command[0], command, dict(os.environ))
 
 raise SystemExit(main())
