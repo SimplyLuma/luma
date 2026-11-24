@@ -350,7 +350,7 @@ def coverage(out, record):
                       for nevra in record.get('new_pins', [])}
 
 
-def save(out, record):
+def save(out, record, keep=()):
     """Write ci.json, keeping results another writer (ci-arm.sh via `record`) stored meanwhile."""
     import fcntl
     with open(out / 'ci.json.lock', 'w') as lock:
@@ -360,6 +360,8 @@ def save(out, record):
             disk = {job['name']: job.get('result') for job in json.loads(path.read_text()).get('jobs', [])}
             for job in record['jobs']:
                 mine, theirs = job.get('result'), disk.get(job['name'])
+                if job['name'] in keep:
+                    continue
                 if theirs and theirs.get('status') not in (None, 'pending') and (not mine or mine.get('status') == 'pending'):
                     job['result'] = theirs
         tmp = out / 'ci.json.tmp'
@@ -435,14 +437,14 @@ def cmd_run(args):
         shutil.rmtree(workdir, ignore_errors=True)
 
 
-def finish(out, record):
+def finish(out, record, keep=()):
     states = [job.get('result', {}).get('status', 'running') for job in record['jobs']]
     record['status'] = ('fail' if 'fail' in states or record.get('reason')
                         else 'running' if 'running' in states
                         else 'pending' if 'pending' in states else 'pass')
     record['finished'] = now()
     coverage(out, record)
-    save(out, record)
+    save(out, record, keep)
     for nevra, where in record.get('pins', {}).items():
         print(f'pin      {nevra}: {where}')
     for job in record['jobs']:
@@ -466,7 +468,7 @@ def cmd_record(args):
     if result['status'] == 'pass' and hit[0]['kind'] == 'build':
         if not list((out / hit[0]['artifact']).rglob('*.rpm')):
             raise SystemExit(f'refused: {out / hit[0]["artifact"]} holds no RPMs')
-    return finish(out, record)
+    return finish(out, record, keep={args.job})
 
 
 def cmd_show(args):
@@ -507,7 +509,7 @@ def main():
     record = sub.add_parser('record')
     record.add_argument('--commit', required=True)
     record.add_argument('--job', required=True)
-    record.add_argument('--status', choices=['pass', 'fail'])
+    record.add_argument('--status', choices=['pass', 'fail', 'pending'])
     record.add_argument('--result', help='result.json written by exec-job')
     record.add_argument('--by', default='ci-arm.sh')
     ex = sub.add_parser('exec-job')

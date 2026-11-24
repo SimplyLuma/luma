@@ -36,7 +36,7 @@ git fetch -q interim "$commit"
 vm bash -c 'test -d ~/interim/luma.git || git init -q --bare ~/interim/luma.git; mkdir -p ~/interim/tools ~/interim/gh-cache ~/interim/work ~/interim/out'
 GIT_SSH_COMMAND="ssh -F $HOME/.lima/$VM/ssh.config" git push -q -f "lima-$VM:interim/luma.git" "$commit:refs/heads/ci"
 # Tools and the offline gh cache (the aarch64 toolkit archive, not the x86 one).
-"${SSH[@]}" "tar -C $TOOLS -c ci.py gh" | vm bash -c 'tar -C ~/interim/tools -x'
+"${SSH[@]}" "tar -C $TOOLS -c ci.py gh sync-noop" | vm bash -c 'tar -C ~/interim/tools -x'
 # Only what aarch64 jobs read: every snapshot except the x86_64 toolkit archives.
 "${SSH[@]}" "cd /srv/dev-storage/projects/luma-interim/cache/gh/ && python3 -c 'import json,glob,os
 skip=set()
@@ -57,8 +57,12 @@ for job in "${jobs[@]}"; do
     python3 -I ~/interim/tools/ci.py exec-job --record ~/interim/ci.json --job '$job' \
     --origin ~/interim/luma.git --work ~/interim/work --out ~/interim/out" || rc=1
   vm bash -c 'tar -C ~/interim/out -c .' | "${SSH[@]}" "mkdir -p $ART/$commit/.arm-in && tar -C $ART/$commit/.arm-in -x"
+  joblog=$(printf '%s' "$job" | tr -c 'A-Za-z0-9_.-' '_').log
+  # A job whose script never started (podman or VM trouble) stays pending instead of failing CI.
   "${SSH[@]}" "cd $ART/$commit && mv .arm-in/result.json .arm-result.json && cp -a .arm-in/. . && rm -rf .arm-in && \
-    python3 -I $TOOLS/ci.py record --commit $commit --job '$job' --result .arm-result.json --by 'ci-arm.sh ($VM)' | tail -1; rm -f .arm-result.json"
+    if grep -q '^::step' logs/$joblog; then \
+      python3 -I $TOOLS/ci.py record --commit $commit --job '$job' --result .arm-result.json --by 'ci-arm.sh ($VM)' | tail -1; \
+    else echo 'INFRA: job script never started; left pending'; tail -3 logs/$joblog; fi; rm -f .arm-result.json"
   vm bash -c 'podman unshare rm -rf ~/interim/out/* ~/interim/work/*'
   say "$job done"
 done
