@@ -2339,6 +2339,7 @@ class ActionCenter(Gtk.Box):
         allocation.width, allocation.height = int(width), int(height)
         if self._tv.demand:
             self._tv.placed(host_h, allocation.y)
+            GLib.idle_add(lambda: (self._tv._sync_unit(), False)[1])  # the sheet follows the screen's unit
         return True
 
     def _cap_text(self) -> None:
