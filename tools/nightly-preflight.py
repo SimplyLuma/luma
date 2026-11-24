@@ -115,7 +115,7 @@ def fetch(run_id, nevra, out, wanted):
     return None
 
 
-def local(artifacts, commit, nevra, out, wanted):
+def interim_artifact(artifacts, commit, nevra, out, wanted):
     """An interim CI artifact (tools/interim/ci.py) of the commit that set the pin."""
     arch = nevra.rsplit('.', 1)[1]
     base = artifacts / commit
@@ -153,7 +153,7 @@ def main():
         commit = setter(args.root, args.sha, nevra)
         source = None
         if commit and args.artifacts:
-            source = local(Path(args.artifacts), commit, nevra, args.out, set(missing))
+            source = interim_artifact(Path(args.artifacts), commit, nevra, args.out, set(missing))
             if source:
                 print(f'fetched {nevra} from interim CI {commit[:8]} ({source})')
         try:

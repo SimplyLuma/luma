@@ -412,8 +412,31 @@ def cmd_run(args):
             for job in jobs:
                 print(f'{job["kind"]:6} {job["name"]}' + (f'  -> {job["artifact"]}' if job.get('artifact') else ''))
             return 0
+        # --continue keeps what an earlier run of this commit settled (native failures rerun);
+        # --reuse-builds takes passed package builds of an earlier merge of the same branch.
+        prior = {}
+        if args.resume_run and (out / 'ci.json').exists():
+            for job in json.loads((out / 'ci.json').read_text()).get('jobs', []):
+                result = job.get('result') or {}
+                if result.get('status') in ('pass', 'skip') or (job['arch'] != os.uname().machine and result.get('status') == 'fail'):
+                    prior[job['name']] = result
+        reuse = {}
+        if args.reuse_builds:
+            first = sh('git', '-C', str(REPO), 'rev-parse', '--verify', f'{args.reuse_builds}^{{commit}}').strip()
+            for job in json.loads((ARTIFACTS / first / 'ci.json').read_text()).get('jobs', []):
+                if job['kind'] == 'build' and job.get('result', {}).get('status') == 'pass':
+                    reuse[job['name']] = (first, job)
+        for job in jobs:
+            if job['name'] in prior:
+                job['result'] = prior[job['name']]
+            elif job['name'] in reuse and reuse[job['name']][1]['artifact'] == job.get('artifact'):
+                first, old = reuse[job['name']]
+                shutil.copytree(ARTIFACTS / first / old['artifact'], out / job['artifact'], dirs_exist_ok=True)
+                job['result'] = dict(old['result'], reused_from=first)
         # Other-CPU jobs are listed as pending at once, so ci-arm.sh can run them meanwhile.
         for job in jobs:
+            if 'result' in job:
+                continue
             if job['kind'] != 'skip' and job['arch'] != os.uname().machine:
                 job['result'] = {'status': 'pending', 'reason': f'{job["arch"]} runs in the ARM VM (ci-arm.sh)'}
         save(out, record)
@@ -504,6 +527,10 @@ def main():
     run.add_argument('--commit', required=True)
     run.add_argument('--base')
     run.add_argument('--only-checks', action='store_true', help='source checks only; builds stay pending')
+    run.add_argument('--continue', dest='resume_run', action='store_true',
+                     help='keep passed results of an earlier run of this commit; rerun the rest')
+    run.add_argument('--reuse-builds', metavar='COMMIT',
+                     help='take passed package builds from the CI of an earlier merge of the same branch')
     run.add_argument('--full', action='store_true', help="GitHub's complete selection (inputs.env rebuilds all)")
     run.add_argument('--plan', action='store_true', help='print the jobs the change selects; run nothing')
     record = sub.add_parser('record')
