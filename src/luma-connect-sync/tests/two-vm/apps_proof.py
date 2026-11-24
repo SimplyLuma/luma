@@ -172,7 +172,11 @@ class AppsProof(base_proof.Proof):
                        f"printf '[Service]\\nExecStart=\\nExecStart=/usr/local/libexec/xdg-desktop-portal-0006\\n' "
                        f"> {home}/.config/systemd/user/xdg-desktop-portal.service.d/0006.conf && "
                        f"chown -R {u}:{u} {home}/.config/systemd && cp /root/publisher.gpg {home}/publisher.gpg && chown {u}:{u} {home}/publisher.gpg")
-        self.user(name, "systemctl --user daemon-reload; systemctl --user restart xdg-desktop-portal", check=False, timeout=120)
+        self.user(name, "systemctl --user daemon-reload; systemctl --user restart xdg-desktop-portal luma-connect-syncd", check=False,
+                  timeout=120)
+        unit = self.user(name, "systemctl --user show -p MainPID --value xdg-desktop-portal.service | xargs -I{} cat /proc/{}/cgroup",
+                         check=False).strip()
+        self.emit(f"{name}: the patched portal runs in xdg-desktop-portal.service", unit.endswith("xdg-desktop-portal.service"), unit[-120:])
         version = self.user(name, "gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop "
                                   "--method org.freedesktop.DBus.Properties.Get org.projectluma.portal.Sync version", check=False).strip()
         self.emit(f"{name}: patched portal answers org.projectluma.portal.Sync", version == "(<uint32 1>,)", version)
