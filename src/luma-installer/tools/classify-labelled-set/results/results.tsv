@@ -30,7 +30,7 @@ ubuntu:libc6	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:util-linux	system-module	workspace	system-module	no			maintenance or boot-image hook /usr/lib/systemd/system/fstrim.service stays inert (util-linux) | PAM configuration: /etc/pam.d/runuser (util-linux)
 ubuntu:netbase	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:bash	system-module	system-module	-	yes	login-shell		a login shell: /usr/bin/bash (bash); Debian's build is offered as a workspace command only
-ubuntu:bsdutils	system-tool	workspace	system-tool	no			setuid/setgid /usr/bin/wall (bsdutils)
+ubuntu:bsdutils	workspace	workspace	system-tool	yes	privilege-dropped		wall runs without its setuid/setgid: writing to other people's terminals needs the tty group (bsdutils) | a typed package command: the workspace
 ubuntu:libselinux1	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libedit2	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:readline-common	workspace	workspace	-	yes			a typed package command: the workspace
@@ -45,7 +45,7 @@ ubuntu:login	system-module	system-module	-	yes			PAM configuration: /etc/pam.d/l
 ubuntu:popularity-contest	system-module	system-module	workspace	yes			a cron job: /etc/cron.daily/popularity-contest (popularity-contest)
 ubuntu:logrotate	system-module	system-module	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service cron.service (cron) | system service logrotate.service (logrotate) | a cron job: /etc/cron.daily/logrotate (logrotate)
 ubuntu:libss2	workspace	workspace	-	yes			a typed package command: the workspace
-ubuntu:mount	system-tool	system-tool	-	yes			setuid/setgid /usr/bin/mount (mount) | setuid/setgid /usr/bin/umount (mount)
+ubuntu:mount	system-tool	system-tool	-	yes	privilege-dropped		umount runs without its setuid/setgid: what needs that privilege will not work (mount) | setuid/setgid on its main binary /usr/bin/mount (mount)
 ubuntu:libslang2	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:dash	system-module	system-module	-	yes	login-shell		a login shell: /usr/bin/dash (dash); Debian's build is offered as a workspace command only
 ubuntu:diffutils	workspace	workspace	-	yes			a typed package command: the workspace
@@ -60,7 +60,7 @@ ubuntu:liblocale-gettext-perl	workspace	workspace	-	yes	interpreter-module		a ty
 ubuntu:e2fsprogs	workspace	workspace	system-module	yes	device-rules		maintenance or boot-image hook /etc/cron.d/e2scrub_all stays inert (e2fsprogs) | udev rules become a device request (/usr/lib/udev/rules.d/96-e2scrub.rules) | a typed package command: the workspace
 ubuntu:libtext-wrapi18n-perl	workspace	workspace	-	yes	interpreter-module		a typed package command: the workspace
 ubuntu:libtext-charwidth-perl	workspace	workspace	-	yes	interpreter-module		a typed package command: the workspace
-ubuntu:iputils-ping	system-tool	workspace	system-tool	no			setuid/setgid /usr/bin/ping (iputils-ping) | setuid/setgid /usr/bin/ping6 (iputils-ping)
+ubuntu:iputils-ping	workspace	workspace	system-tool	yes	privilege-dropped		ping runs without its setuid/setgid: ping works unprivileged through net.ipv4.ping_group_range (systemd's 50-default.conf) (iputils-ping) | ping6 runs without its setuid/setgid: ping works unprivileged through net.ipv4.ping_group_range (systemd's 50-default.conf) (iputils-ping) | a typed package command: the workspace
 ubuntu:libnewt0.52	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libkrb5support0	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libk5crypto3	workspace	workspace	-	yes			a typed package command: the workspace
@@ -70,7 +70,7 @@ ubuntu:libkrb5-3	workspace	workspace	-	yes			a typed package command: the worksp
 ubuntu:dmsetup	workspace	workspace	-	yes	device-rules		maintenance or boot-image hook /usr/share/initramfs-tools/hooks/dmsetup stays inert (dmsetup) | udev rules become a device request (/usr/lib/udev/rules.d/55-dm.rules) | a typed package command: the workspace
 ubuntu:less	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libgssapi-krb5-2	workspace	workspace	-	yes			a typed package command: the workspace
-ubuntu:udev	system-module	system-module	-	yes			maintenance or boot-image hook /usr/share/initramfs-tools/hooks/udev stays inert (udev) | system service systemd-hwdb-update.service (udev) | kernel settings: /usr/lib/modprobe.d/fbdev-blacklist.conf (udev) | system unit configuration: /usr/lib/systemd/system/systemd-udevd.service.d/syscall-architecture.conf (udev)
+ubuntu:udev	system-module	system-module	-	yes	optional-service-inert		maintenance or boot-image hook /usr/share/initramfs-tools/hooks/udev stays inert (udev) | optional service systemd-hwdb-update.service (udev) stays inert in the workspace; to run it, install udev as a system module | system service systemd-udevd.service (udev) | kernel settings: /usr/lib/modprobe.d/fbdev-blacklist.conf (udev)
 ubuntu:openssh-client	workspace	workspace	system-tool	yes	user-service,privileged-helper-dropped		privileged helper /usr/lib/openssh/ssh-keysign (setuid/setgid) is not offered; the rest works (openssh-client) | a typed package command: the workspace
 ubuntu:debianutils	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:cron	system-module	system-module	-	yes			system service cron.service (cron) | an init script: /etc/init.d/cron (cron) | PAM configuration: /etc/pam.d/cron (cron) | a cron job: /etc/cron.d/.placeholder (cron-daemon-common)
@@ -116,7 +116,7 @@ ubuntu:libsmartcols1	workspace	workspace	-	yes			a typed package command: the wo
 ubuntu:grub-common	system-module	system-module	-	yes			system service grub-initrd-fallback.service (grub-common) | an init script: /etc/init.d/grub-common (grub-common) | boot chain hooks: /etc/grub.d/00_header (grub-common)
 ubuntu:libdebconfclient0	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libsystemd0	workspace	workspace	-	yes			a typed package command: the workspace
-ubuntu:iproute2	system-tool	workspace	system-tool	no			file capabilities /bin/ip (iproute2)
+ubuntu:iproute2	workspace	workspace	system-tool	yes	privilege-dropped		ip runs without its file capabilities: ip changes to the host's network need root, as without the capability (iproute2) | a typed package command: the workspace
 ubuntu:libtasn1-6	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:dbus	system-module	system-module	-	yes			system service dbus.service (dbus) | an init script: /etc/init.d/dbus (dbus)
 ubuntu:libc-bin	workspace	workspace	-	yes			a typed package command: the workspace
@@ -125,14 +125,14 @@ ubuntu:libmnl0	workspace	workspace	-	yes			a typed package command: the workspac
 ubuntu:init	workspace	system-module	workspace	no	transitional		transitional: no files of its own, brings systemd-sysv | a typed package command: the workspace
 ubuntu:tasksel-data	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:tasksel	workspace	workspace	-	yes			a typed package command: the workspace
-ubuntu:grub2-common	system-module	system-module	-	yes			maintenance or boot-image hook /etc/kernel/postinst.d/zz-update-grub stays inert (grub2-common) | system service grub-initrd-fallback.service (grub-common) | an init script: /etc/init.d/grub-common (grub-common) | boot chain hooks: /etc/grub.d/00_header (grub-common)
+ubuntu:grub2-common	system-module	system-module	-	yes	optional-service-inert		maintenance or boot-image hook /etc/kernel/postinst.d/zz-update-grub stays inert (grub2-common) | optional service grub-common (grub-common) stays inert in the workspace; to run it, install grub-common as a system module | boot chain hooks: /etc/grub.d/00_header (grub-common)
 ubuntu:nano	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:systemd-sysv	system-module	system-module	-	yes			an init system: /usr/sbin/init (systemd-sysv)
 ubuntu:keyboard-configuration	system-module	system-module	-	yes			maintenance or boot-image hook /usr/share/initramfs-tools/hooks/console_setup stays inert (keyboard-configuration) | boot chain hooks: /usr/share/initramfs-tools/scripts/init-top/console_setup (keyboard-configuration)
 ubuntu:wget	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libcap2-bin	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libsasl2-2	workspace	workspace	-	yes			a typed package command: the workspace
-ubuntu:systemd	system-module	system-module	-	yes	user-service		system unit systemd-exit.service is the system copy of a user service; start at sign-in is a permission (systemd) | system service autovt@.service (systemd) | a D-Bus system service: /usr/share/dbus-1/system-services/org.freedesktop.hostname1.service (systemd) | PAM configuration: /usr/lib/pam.d/systemd-user (systemd)
+ubuntu:systemd	system-module	system-module	-	yes	optional-service-inert,user-service		optional service autovt@.service (systemd) stays inert in the workspace; to run it, install systemd as a system module | system unit systemd-exit.service is the system copy of a user service; start at sign-in is a permission (systemd) | system service system-update-cleanup.service (systemd) | a D-Bus system service: /usr/share/dbus-1/system-services/org.freedesktop.hostname1.service (systemd)
 ubuntu:xz-utils	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:kbd	workspace	workspace	-	yes	dependency-daemon-inert		maintenance or boot-image hook /usr/share/initramfs-tools/hooks/kbd stays inert (kbd) | dependency daemon stays inert; the host's is used: system service console-setup.service (console-setup-linux) | a typed package command: the workspace
 ubuntu:busybox	workspace	workspace	-	yes			a typed package command: the workspace
@@ -141,7 +141,7 @@ ubuntu:vim-tiny	workspace	workspace	-	yes			launcher vim.desktop opens a termina
 ubuntu:libapparmor1	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libxmuu1	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:python3-minimal	workspace	workspace	-	yes	interpreter-module		a typed package command: the workspace
-ubuntu:console-setup	system-module	system-module	-	yes			maintenance or boot-image hook /usr/share/initramfs-tools/hooks/console_setup stays inert (keyboard-configuration) | system service console-setup.service (console-setup-linux) | an init script: /etc/init.d/console-setup.sh (console-setup-linux) | boot chain hooks: /usr/share/initramfs-tools/scripts/init-top/console_setup (keyboard-configuration)
+ubuntu:console-setup	system-module	system-module	-	yes	optional-service-inert		optional service keyboard-setup.sh (console-setup-linux) stays inert in the workspace; to run it, install console-setup-linux as a system module | maintenance or boot-image hook /usr/share/initramfs-tools/hooks/console_setup stays inert (keyboard-configuration) | system service console-setup.service (console-setup-linux) | an init script: /etc/init.d/console-setup.sh (console-setup-linux)
 ubuntu:python3	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libpython3-stdlib	workspace	workspace	-	yes	transitional		transitional: no files of its own, brings libpython3.12-stdlib | a typed package command: the workspace
 ubuntu:libseccomp2	workspace	workspace	-	yes			a typed package command: the workspace
@@ -152,8 +152,8 @@ ubuntu:libidn2-0	workspace	workspace	-	yes			a typed package command: the worksp
 ubuntu:lsb-release	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libxtables12	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:xauth	workspace	workspace	-	yes			a typed package command: the workspace
-ubuntu:console-setup-linux	system-module	system-module	-	yes			maintenance or boot-image hook /usr/share/initramfs-tools/hooks/console_setup stays inert (keyboard-configuration) | system service console-setup.service (console-setup-linux) | an init script: /etc/init.d/console-setup.sh (console-setup-linux) | boot chain hooks: /usr/share/initramfs-tools/scripts/init-top/console_setup (keyboard-configuration)
-ubuntu:ifupdown	system-module	system-module	-	yes			system service ifup@.service (ifupdown) | an init script: /etc/init.d/networking (ifupdown)
+ubuntu:console-setup-linux	system-module	system-module	-	yes	optional-service-inert		optional service keyboard-setup.sh (console-setup-linux) stays inert in the workspace; to run it, install console-setup-linux as a system module | maintenance or boot-image hook /usr/share/initramfs-tools/hooks/console_setup stays inert (keyboard-configuration) | system service console-setup.service (console-setup-linux) | an init script: /etc/init.d/console-setup.sh (console-setup-linux)
+ubuntu:ifupdown	system-module	system-module	-	yes	optional-service-inert		optional service networking (ifupdown) stays inert in the workspace; to run it, install ifupdown as a system module | system service ifup@.service (ifupdown)
 ubuntu:bzip2	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:laptop-detect	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libpam-systemd	system-module	system-module	-	yes			PAM modules: /usr/lib/x86_64-linux-gnu/security/pam_systemd.so (libpam-systemd) | PAM configuration: /usr/share/pam-configs/systemd (libpam-systemd)
@@ -190,7 +190,7 @@ ubuntu:dictionaries-common	workspace	workspace	-	yes			a typed package command: 
 ubuntu:bind9-host	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:python3-chardet	workspace	workspace	-	yes	interpreter-module		a typed package command: the workspace
 ubuntu:emacsen-common	workspace	workspace	-	yes			a typed package command: the workspace
-ubuntu:liblockfile-bin	system-tool	workspace	system-tool	no			setuid/setgid /usr/bin/dotlockfile (liblockfile-bin)
+ubuntu:liblockfile-bin	workspace	workspace	system-tool	yes	privilege-dropped		dotlockfile runs without its setuid/setgid: locking the system mail spool needs the mail group (liblockfile-bin) | a typed package command: the workspace
 ubuntu:man-db	workspace	workspace	system-module	yes			maintenance or boot-image hook /etc/cron.daily/man-db stays inert (man-db) | a typed package command: the workspace
 ubuntu:python3-urllib3	workspace	workspace	-	yes	interpreter-module		a typed package command: the workspace
 ubuntu:shared-mime-info	workspace	workspace	-	yes			a typed package command: the workspace
@@ -476,7 +476,7 @@ ubuntu:libhtml-form-perl	workspace	workspace	-	yes	interpreter-module		a typed p
 ubuntu:libgdbm-compat4t64	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:alsa-topology-conf	system-module	system-module	-	yes			firmware: /lib/firmware/skl_hda_dsp_generic-tplg.bin (alsa-topology-conf)
 ubuntu:alsa-ucm-conf	workspace	workspace	-	yes			a typed package command: the workspace
-ubuntu:fuse3	system-tool	system-tool	-	yes			maintenance or boot-image hook /usr/share/initramfs-tools/hooks/fuse stays inert (fuse3) | setuid/setgid /bin/fusermount3 (fuse3)
+ubuntu:fuse3	system-module	system-tool	-	no			maintenance or boot-image hook /usr/share/initramfs-tools/hooks/fuse stays inert (fuse3) | a mount helper: /sbin/mount.fuse (fuse3)
 ubuntu:initramfs-tools-bin	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:libxaw7	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:binutils-x86-64-linux-gnu	workspace	workspace	-	yes			a typed package command: the workspace
@@ -512,12 +512,12 @@ ubuntu:mousepad	application	application	-	yes	privileged-helper-dropped		launche
 ubuntu:featherpad	application	application	-	yes			launcher featherpad.desktop runs a program from the package (featherpad) | its commands (featherpad) start in its sandbox
 ubuntu:steam-installer	application	application	-	yes	steam		Steam: i386 graphics layers, and the steamdeps list resolved at build | launcher steam.desktop runs a program from the package (steam-installer) | its commands (steam) start in its sandbox
 ubuntu:steam-devices	device-request	device-request	-	yes	device-rules		udev rules become a device request (/usr/lib/udev/rules.d/60-steam-input.rules)
-ubuntu:postgresql	system-module	system-module	-	yes	transitional		transitional: no files of its own, brings postgresql-16 | system service pg_basebackup@.service (postgresql-common) | an init script: /etc/init.d/postgresql (postgresql-common) | boot chain hooks: /usr/lib/systemd/system-generators/postgresql-generator (postgresql-common)
+ubuntu:postgresql	system-module	system-module	-	yes	transitional,optional-service-inert		transitional: no files of its own, brings postgresql-16 | optional service pg_basebackup@.service (postgresql-common) stays inert in the workspace; to run it, install postgresql-common as a system module | system service postgresql.service (postgresql-common) | an init script: /etc/init.d/postgresql (postgresql-common)
 ubuntu:redis-server	system-module	system-module	-	yes			system service redis-server.service (redis-server) | an init script: /etc/init.d/redis-server (redis-server)
 ubuntu:nginx	system-module	system-module	-	yes			system service nginx.service (nginx-common) | an init script: /etc/init.d/nginx (nginx-common)
 ubuntu:docker.io	system-module	system-module	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service containerd.service (containerd) | system service docker.service (docker.io)
-ubuntu:gparted	system-tool	system-tool	-	yes			launcher gparted.desktop runs a program from the package (gparted) | polkit exec.path /usr/bin/gparted (gparted-common) | launcher runs through pkexec (gparted)
-ubuntu:wireshark	system-tool	system-tool	-	yes			launcher org.wireshark.Wireshark.desktop runs a program from the package (wireshark) | file capabilities /usr/bin/dumpcap (wireshark-common)
+ubuntu:gparted	system-tool	system-tool	-	yes			launcher gparted.desktop runs a program from the package (gparted) | polkit exec.path on its main binary /usr/bin/gparted (gparted-common) | launcher runs through pkexec (gparted)
+ubuntu:wireshark	choice:application|system-tool	system-tool	-	yes	privilege-dropped		launcher org.wireshark.Wireshark.desktop runs a program from the package (wireshark) | dumpcap runs without its file capabilities: live capture needs dumpcap's capabilities; reading capture files works (wireshark-common) | an application with a privileged command it may need: the person chooses
 ubuntu:virtualbox	system-module	system-module	-	yes	kernel-module		kernel module (/usr/src/virtualbox-7.0.16/dkms.conf) | maps to Luma's build: module:virtualbox
 ubuntu:v4l2loopback-dkms	system-module	system-module	-	yes	kernel-module		kernel module (/usr/src/v4l2loopback-0.12.7/dkms.conf) | maps to Luma's build: image:v4l2loopback
 ubuntu:firefox	application	application	-	yes	snap-transitional	snap-transitional package: never built	snap-transitional: installs the snap; offer snapd, Depot, Flathub or the vendor's repository
@@ -527,12 +527,12 @@ ubuntu:wine	workspace	workspace	-	yes	windows-runtime		the distribution's wine b
 ubuntu:zsh	system-module	system-module	-	yes	login-shell		a login shell: /bin/zsh (zsh); Debian's build is offered as a workspace command only
 ubuntu:fish	system-module	system-module	-	yes	login-shell		launcher fish.desktop opens a terminal: a console program | a login shell: /usr/bin/fish (fish); Debian's build is offered as a workspace command only
 ubuntu:syncthing	application	application	-	yes	user-service		maintenance or boot-image hook /lib/systemd/system/syncthing-resume.service stays inert (syncthing) | system unit syncthing@.service is the system copy of a user service; start at sign-in is a permission (syncthing) | launcher syncthing-start.desktop runs a program from the package (syncthing) | its commands (syncthing) start in its sandbox
-ubuntu:gvfs-backends	system-module	workspace	system-module	no	user-service		polkit rules: /usr/share/polkit-1/rules.d/org.gtk.vfs.file-operations.rules (gvfs-backends)
+ubuntu:gvfs-backends	workspace	workspace	system-module	yes	user-service,host-integration,image-has-name		loads into the host's own service (/usr/lib/gvfs/gvfs-afc-volume-monitor); the image carries it, so this copy serves the workspace's applications | a typed package command: the workspace
 ubuntu:libreoffice	application	application	-	yes	meta-package		meta-package: no files of its own; members classified one by one (9) | launcher libreoffice-base.desktop runs a program from the package (libreoffice-base)
 ubuntu:kitty	application	application	-	yes	terminal-emulator		launcher kitty.desktop runs a program from the package (kitty) | terminal emulator: runs on the host; its shells start through host-exec (full control) | its commands (kitten) start in its sandbox
 ubuntu:nvidia-driver-550	system-module	system-module	-	yes	transitional,kernel-module		transitional: no files of its own, brings nvidia-driver-580 | kernel module (/usr/src/nvidia-580.178.04/dkms.conf) | maps to Luma's build: module:nvidia
-ubuntu:timeshift	system-tool	system-tool	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service cron.service (cron) | launcher timeshift-gtk.desktop runs a program from the package (timeshift) | polkit exec.path /usr/bin/timeshift (timeshift) | polkit exec.path /usr/bin/timeshift-gtk (timeshift)
-ubuntu:synaptic	system-tool	system-tool	-	yes			launcher synaptic.desktop runs a program from the package (synaptic) | polkit exec.path /usr/bin/synaptic (synaptic) | launcher runs through pkexec (synaptic-pkexec)
+ubuntu:timeshift	system-tool	system-tool	-	yes	dependency-daemon-inert,privilege-dropped		dependency daemon stays inert; the host's is used: system service cron.service (cron) | launcher timeshift-gtk.desktop runs a program from the package (timeshift) | timeshift-gtk runs without its polkit exec.path: what needs that privilege will not work (timeshift) | polkit exec.path on its main binary /usr/bin/timeshift (timeshift)
+ubuntu:synaptic	system-tool	system-tool	-	yes			launcher synaptic.desktop runs a program from the package (synaptic) | polkit exec.path on its main binary /usr/bin/synaptic (synaptic) | launcher runs through pkexec (synaptic-pkexec)
 ubuntu:virt-manager	application	application	system-tool	yes			launcher virt-manager.desktop runs a program from the package (virt-manager) | its commands (virt-manager) start in its sandbox
 ubuntu:rpi-imager	application	system-tool	application	no			launcher org.raspberrypi.rpi-imager.desktop runs a program from the package (rpi-imager) | its commands (rpi-imager) start in its sandbox
 ubuntu:android-sdk-platform-tools-common	device-request	device-request	-	yes	device-rules		udev rules become a device request (/lib/udev/rules.d/51-android.rules)
@@ -578,7 +578,7 @@ ubuntu:simple-scan	application	application	-	yes			launcher simple-scan.desktop 
 ubuntu:geary	application	application	-	yes			launcher org.gnome.Geary.desktop runs a program from the package (geary) | its commands (geary) start in its sandbox
 ubuntu:hexchat	application	application	-	yes			launcher io.github.Hexchat.desktop runs a program from the package (hexchat) | its commands (hexchat) start in its sandbox
 ubuntu:nextcloud-desktop	application	application	-	yes			launcher com.nextcloud.desktopclient.nextcloud.desktop runs a program from the package (nextcloud-desktop) | its commands (nextcloud) start in its sandbox
-ubuntu:gufw	system-tool	system-tool	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service ufw.service (ufw) | launcher gufw.desktop runs a program from the package (gufw) | polkit exec.path /usr/bin/gufw-pkexec (gufw)
+ubuntu:gufw	system-tool	system-tool	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service ufw.service (ufw) | launcher gufw.desktop runs a program from the package (gufw) | polkit exec.path on its main binary /usr/bin/gufw-pkexec (gufw)
 ubuntu:solaar	application	application	-	yes	user-service,device-rules		launcher solaar.desktop runs a program from the package (solaar) | its commands (solaar) start in its sandbox | udev rules become a device request (/usr/lib/udev/rules.d/60-solaar.rules)
 ubuntu:input-remapper	application	application	-	yes	transitional,user-service,app-service-split,device-rules		transitional: no files of its own, brings input-remapper-gtk | launcher input-remapper-gtk.desktop runs a program from the package (input-remapper-gtk) | system service input-remapper-daemon.service (input-remapper-daemon) | a D-Bus system service: /etc/dbus-1/system.d/inputremapper.Control.conf (input-remapper-daemon)
 ubuntu:fonts-noto-color-emoji	device-add-on	device-add-on	-	yes			fonts: for the person in ~/.local/share/fonts (/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf)
@@ -597,7 +597,7 @@ ubuntu:nautilus-nextcloud	device-add-on	device-add-on	-	yes			loads native code 
 ubuntu:podman	workspace	workspace	-	yes	user-service		maintenance or boot-image hook /lib/systemd/system-generators/podman-system-generator stays inert (podman) | system unit podman-auto-update.service is the system copy of a user service; start at sign-in is a permission (podman) | a typed package command: the workspace
 ubuntu:flatpak	system-module	system-module	-	yes	user-service		system service flatpak-system-helper.service (flatpak) | a D-Bus system service: /usr/share/dbus-1/system-services/org.freedesktop.Flatpak.SystemHelper.service (flatpak) | polkit rules: /usr/share/polkit-1/rules.d/org.freedesktop.Flatpak.rules (flatpak)
 ubuntu:mariadb-server	system-module	system-module	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service rsync.service (rsync) | system service mariadb-extra.socket (mariadb-server) | an init script: /etc/init.d/mariadb (mariadb-server) | PAM modules: /usr/lib/x86_64-linux-gnu/security/pam_user_map.so (mariadb-server)
-ubuntu:apache2	system-module	system-module	-	yes			system service apache-htcacheclean.service (apache2) | an init script: /etc/init.d/apache-htcacheclean (apache2) | a cron job: /etc/cron.daily/apache2 (apache2)
+ubuntu:apache2	system-module	system-module	-	yes	optional-service-inert		optional service apache-htcacheclean (apache2) stays inert in the workspace; to run it, install apache2 as a system module | system service apache2.service (apache2) | an init script: /etc/init.d/apache2 (apache2) | a cron job: /etc/cron.daily/apache2 (apache2)
 ubuntu:tmux	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:neovim	workspace	workspace	-	yes			launcher nvim.desktop opens a terminal: a console program | a typed package command: the workspace
 ubuntu:emacs	application	application	-	yes	transitional,user-service		transitional: no files of its own, brings emacs-gtk | launcher emacs.desktop runs a program from the package (emacs-gtk)
@@ -616,22 +616,22 @@ ubuntu:gdb	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:strace	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:nmap	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:sqlite3	workspace	workspace	-	yes			a typed package command: the workspace
-ubuntu:ntfs-3g	system-module	system-module	-	yes			maintenance or boot-image hook /usr/share/initramfs-tools/hooks/ntfs_3g stays inert (ntfs-3g) | boot chain hooks: /usr/share/initramfs-tools/scripts/local-bottom/ntfs_3g (ntfs-3g)
+ubuntu:ntfs-3g	system-module	system-module	-	yes			maintenance or boot-image hook /usr/share/initramfs-tools/hooks/ntfs_3g stays inert (ntfs-3g) | a mount helper: /sbin/mount.lowntfs-3g (ntfs-3g) | boot chain hooks: /usr/share/initramfs-tools/scripts/local-bottom/ntfs_3g (ntfs-3g)
 ubuntu:exfatprogs	workspace	workspace	-	yes			a typed package command: the workspace
-ubuntu:zfsutils-linux	system-module	system-module	-	yes			system service zfs-import-cache.service (zfsutils-linux) | an init script: /etc/init.d/zfs-import (zfsutils-linux) | sudoers rules: /etc/sudoers.d/zfs (zfsutils-linux) | system unit configuration: /lib/systemd/system-preset/50-zfs.preset (zfsutils-linux)
+ubuntu:zfsutils-linux	system-module	system-module	-	yes			system service zfs-import-cache.service (zfsutils-linux) | an init script: /etc/init.d/zfs-import (zfsutils-linux) | sudoers rules: /etc/sudoers.d/zfs (zfsutils-linux) | a mount helper: /sbin/mount.zfs (zfsutils-linux)
 ubuntu:zfs-dkms	system-module	system-module	-	yes	kernel-module	kernel module not on Luma's list: modules are not built on the device, break at the next kernel and cannot be signed	kernel module (/usr/src/zfs-2.2.2/dkms.conf)
-ubuntu:wireguard-tools	system-module	system-module	-	yes			system service wg-quick@.service (wireguard-tools)
+ubuntu:wireguard-tools	workspace	system-module	-	no	optional-service-inert		optional service wg-quick@.service (wireguard-tools) stays inert in the workspace; to run it, install wireguard-tools as a system module | a typed package command: the workspace
 ubuntu:openvpn	system-module	system-module	-	yes			system service openvpn-client@.service (openvpn) | an init script: /etc/init.d/openvpn (openvpn) | boot chain hooks: /usr/lib/systemd/system-generators/openvpn-generator (openvpn)
 ubuntu:network-manager-openvpn-gnome	system-module	system-module	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service openvpn-client@.service (openvpn) | a NetworkManager plugin or configuration: /usr/lib/x86_64-linux-gnu/NetworkManager/libnm-gtk4-vpn-plugin-openvpn-editor.so (network-manager-openvpn-gnome) | a D-Bus system service: /usr/share/dbus-1/system.d/nm-openvpn-service.conf (network-manager-openvpn) | a NetworkManager plugin or configuration: /usr/lib/NetworkManager/VPN/nm-openvpn-service.name (network-manager-openvpn)
 ubuntu:printer-driver-gutenprint	system-module	system-module	-	yes			CUPS filters, backends or PPDs: /usr/lib/cups/backend/gutenprint53+usb (printer-driver-gutenprint)
 ubuntu:hplip	system-module	system-module	-	yes			a D-Bus system service: /etc/dbus-1/system.d/com.hp.hplip.conf (hplip) | CUPS filters, backends or PPDs: /usr/lib/cups/backend/hp (hplip) | CUPS filters, backends or PPDs: /usr/lib/cups/filter/hpcdmfax (printer-driver-hpcups)
 ubuntu:ufw	system-module	system-module	-	yes			system service ufw.service (ufw) | an init script: /etc/init.d/ufw (ufw)
 ubuntu:fail2ban	system-module	system-module	-	yes			system service fail2ban.service (fail2ban) | an init script: /etc/init.d/fail2ban (fail2ban)
-ubuntu:clamav	system-module	workspace	system-module	no	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service cron.service (cron) | system service clamav-freshclam.service (clamav-freshclam) | an init script: /etc/init.d/clamav-freshclam (clamav-freshclam)
-ubuntu:qemu-system-x86	system-module	workspace	system-module	no			system service qemu-kvm.service (qemu-system-common)
+ubuntu:clamav	workspace	workspace	system-module	yes	optional-service-inert,dependency-daemon-inert		optional service clamav-freshclam (clamav-freshclam) stays inert in the workspace; to run it, install clamav-freshclam as a system module | dependency daemon stays inert; the host's is used: system service cron.service (cron) | a typed package command: the workspace
+ubuntu:qemu-system-x86	workspace	workspace	system-module	yes	optional-service-inert		optional service qemu-kvm.service (qemu-system-common) stays inert in the workspace; to run it, install qemu-system-common as a system module | a typed package command: the workspace
 ubuntu:qemu-user-static	system-module	system-module	-	yes			binfmt registrations: /usr/lib/binfmt.d/qemu-aarch64.conf (qemu-user-static)
-ubuntu:libvirt-daemon-system	system-module	system-module	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service cron.service (cron) | system service libvirt-guests.service (libvirt-daemon-system) | polkit rules: /usr/share/polkit-1/rules.d/60-libvirt.rules (libvirt-daemon-system) | kernel settings: /etc/modules-load.d/libvirt-msr.conf (libvirt-daemon-system)
-ubuntu:cockpit	system-module	system-module	-	yes	meta-package		meta-package: no files of its own; members classified one by one (3) | system service cockpit-motd.service (cockpit-ws) | PAM modules: /usr/lib/x86_64-linux-gnu/security/pam_cockpit_cert.so (cockpit-ws) | PAM configuration: /etc/pam.d/cockpit (cockpit-ws)
+ubuntu:libvirt-daemon-system	system-module	system-module	-	yes	optional-service-inert,dependency-daemon-inert		optional service libvirtd-admin.socket (libvirt-daemon-system) stays inert in the workspace; to run it, install libvirt-daemon-system as a system module | dependency daemon stays inert; the host's is used: system service cron.service (cron) | system service libvirt-guests.service (libvirt-daemon-system) | polkit rules: /usr/share/polkit-1/rules.d/60-libvirt.rules (libvirt-daemon-system)
+ubuntu:cockpit	system-module	system-module	-	yes	meta-package,optional-service-inert		meta-package: no files of its own; members classified one by one (3) | optional service cockpit-motd.service (cockpit-ws) stays inert in the workspace; to run it, install cockpit-ws as a system module | system service cockpit.service (cockpit-ws) | PAM modules: /usr/lib/x86_64-linux-gnu/security/pam_cockpit_cert.so (cockpit-ws)
 ubuntu:distrobox	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:docker-compose	workspace	workspace	-	yes			a typed package command: the workspace
 ubuntu:winetricks	application	application	-	yes			launcher winetricks.desktop runs a program from the package (winetricks) | its commands (winetricks) start in its sandbox
@@ -646,7 +646,7 @@ ubuntu:i3	system-module	system-module	-	yes	transitional,desktop-environment	a d
 ubuntu:sway	system-module	system-module	-	yes	desktop-environment	a desktop environment or display manager: a desktop is a Luma Mod (ADR-012)	a desktop session: /usr/share/wayland-sessions/sway.desktop (sway) | a desktop shell, compositor or session daemon: /usr/bin/sway (sway)
 fedora:dconf	workspace	workspace	-	yes	user-service		a typed package command: the workspace
 fedora:gdm	system-module	system-module	-	yes	desktop-environment	a desktop environment or display manager: a desktop is a Luma Mod (ADR-012)	a display manager: /usr/lib/systemd/system/gdm.service (gdm)
-fedora:gnome-control-center	system-module	system-module	-	yes			launcher org.gnome.Settings.desktop runs a program from the package (gnome-control-center) | polkit rules: /usr/share/polkit-1/rules.d/gnome-control-center.rules (gnome-control-center)
+fedora:gnome-control-center	choice:system-module|application	system-module	-	yes			launcher org.gnome.Settings.desktop runs a program from the package (gnome-control-center) | polkit rules: /usr/share/polkit-1/rules.d/gnome-control-center.rules (gnome-control-center) | an application with system parts: the person chooses
 fedora:gnome-initial-setup	system-module	system-module	-	yes	user-service		polkit rules: /usr/share/polkit-1/rules.d/20-gnome-initial-setup.rules (gnome-initial-setup)
 fedora:gnome-session-wayland-session	system-module	system-module	-	yes	desktop-environment	a desktop environment or display manager: a desktop is a Luma Mod (ADR-012)	a desktop session: /usr/share/wayland-sessions/gnome.desktop (gnome-session-wayland-session)
 fedora:gnome-settings-daemon	system-module	system-module	-	yes	desktop-environment	a desktop environment or display manager: a desktop is a Luma Mod (ADR-012)	a desktop shell, compositor or session daemon: /usr/libexec/gsd-power (gnome-settings-daemon)
@@ -697,12 +697,12 @@ fedora:gnome-user-docs	workspace	workspace	-	yes			a typed package command: the 
 fedora:gnome-user-share	workspace	workspace	-	yes	dependency-daemon-inert,user-service		dependency daemon stays inert; the host's is used: system service htcacheclean.service (httpd) | a typed package command: the workspace
 fedora:gnome-weather	application	application	-	yes			launcher org.gnome.Weather.desktop runs a program from the package (gnome-weather) | its commands (gnome-weather) start in its sandbox
 fedora:gst-thumbnailers	workspace	workspace	-	yes			a typed package command: the workspace
-fedora:gvfs-afc	workspace	workspace	-	yes	dependency-daemon-inert,user-service		dependency daemon stays inert; the host's is used: system service usbmuxd.service (usbmuxd) | a typed package command: the workspace
+fedora:gvfs-afc	workspace	workspace	-	yes	dependency-daemon-inert,user-service,host-integration,image-has-name		dependency daemon stays inert; the host's is used: system service usbmuxd.service (usbmuxd) | loads into the host's own service (/usr/libexec/gvfs-afc-volume-monitor); the image carries it, so this copy serves the workspace's applications | a typed package command: the workspace
 fedora:gvfs-fuse	workspace	workspace	-	yes			a typed package command: the workspace
-fedora:gvfs-goa	workspace	workspace	-	yes	user-service		a typed package command: the workspace
-fedora:gvfs-gphoto2	workspace	workspace	-	yes	user-service		a typed package command: the workspace
-fedora:gvfs-mtp	workspace	workspace	-	yes	user-service		a typed package command: the workspace
-fedora:gvfs-smb	workspace	workspace	-	yes			a typed package command: the workspace
+fedora:gvfs-goa	workspace	workspace	-	yes	user-service,host-integration,image-has-name		loads into the host's own service (/usr/libexec/gvfs-goa-volume-monitor); the image carries it, so this copy serves the workspace's applications | a typed package command: the workspace
+fedora:gvfs-gphoto2	workspace	workspace	-	yes	user-service,host-integration,image-has-name		loads into the host's own service (/usr/libexec/gvfs-gphoto2-volume-monitor); the image carries it, so this copy serves the workspace's applications | a typed package command: the workspace
+fedora:gvfs-mtp	workspace	workspace	-	yes	user-service,host-integration,image-has-name		loads into the host's own service (/usr/libexec/gvfs-mtp-volume-monitor); the image carries it, so this copy serves the workspace's applications | a typed package command: the workspace
+fedora:gvfs-smb	workspace	workspace	-	yes	host-integration,image-has-name		loads into the host's own service (/usr/libexec/gvfsd-smb); the image carries it, so this copy serves the workspace's applications | a typed package command: the workspace
 fedora:librsvg2	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:libsane-hpaio	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:localsearch	workspace	workspace	-	yes	user-service		a typed package command: the workspace
@@ -732,7 +732,7 @@ fedora:linux-firmware	system-module	system-module	-	yes			firmware: /usr/lib/fir
 fedora:microcode_ctl	system-module	system-module	-	yes			firmware: /lib/firmware/intel-ucode/06-03-02 (microcode_ctl)
 fedora:nvidia-gpu-firmware	system-module	system-module	-	yes			firmware: /usr/lib/firmware/nvidia/ad102/gsp/booter_load-535.113.01.bin.xz (nvidia-gpu-firmware)
 fedora:sudo	system-module	system-module	-	yes			PAM configuration: /etc/pam.d/sudo (sudo) | sudoers rules: /etc/sudoers (sudo)
-fedora:systemd-udev	system-module	system-module	-	yes			system service breakpoint-pre-udev.service (systemd-udev) | a D-Bus system service: /usr/share/dbus-1/system-services/org.freedesktop.home1.service (systemd-udev) | kernel settings: /etc/sysctl.d/99-sysctl.conf (systemd-udev) | system unit configuration: /usr/lib/systemd/system/systemd-udev-trigger.service.d/systemd-udev-trigger-no-reload.conf (systemd-udev)
+fedora:systemd-udev	system-module	system-module	-	yes	optional-service-inert		optional service breakpoint-pre-udev.service (systemd-udev) stays inert in the workspace; to run it, install systemd-udev as a system module | system service systemd-backlight@.service (systemd-udev) | a D-Bus system service: /usr/share/dbus-1/system-services/org.freedesktop.home1.service (systemd-udev) | kernel settings: /etc/sysctl.d/99-sysctl.conf (systemd-udev)
 fedora:tar	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:NetworkManager-config-connectivity-fedora	system-module	system-module	-	yes			a NetworkManager plugin or configuration: /usr/lib/NetworkManager/conf.d/20-connectivity-fedora.conf (NetworkManager-config-connectivity-fedora)
 fedora:acl	workspace	workspace	-	yes			a typed package command: the workspace
@@ -743,7 +743,7 @@ fedora:bc	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:bind-utils	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:btrfs-progs	workspace	workspace	-	yes	device-rules		udev rules become a device request (/usr/lib/udev/rules.d/64-btrfs-dm.rules) | a typed package command: the workspace
 fedora:bzip2	workspace	workspace	-	yes			a typed package command: the workspace
-fedora:chrony	system-module	system-module	-	yes			system service chrony-wait.service (chrony) | a NetworkManager plugin or configuration: /usr/lib/NetworkManager/dispatcher.d/20-chrony-dhcp (chrony)
+fedora:chrony	system-module	system-module	-	yes	optional-service-inert		optional service chronyd-restricted.service (chrony) stays inert in the workspace; to run it, install chrony as a system module | system service chrony-wait.service (chrony) | a NetworkManager plugin or configuration: /usr/lib/NetworkManager/dispatcher.d/20-chrony-dhcp (chrony)
 fedora:cifs-utils	workspace	system-module	workspace	no			a typed package command: the workspace
 fedora:compsize	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:cpio	workspace	workspace	-	yes			a typed package command: the workspace
@@ -785,14 +785,14 @@ fedora:lsof	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:mailcap	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:man-pages	workspace	workspace	-	yes	meta-package		meta-package: no files of its own; members classified one by one (2) | a typed package command: the workspace
 fedora:mcelog	system-module	system-module	-	yes			system service mcelog.service (mcelog)
-fedora:mdadm	system-module	system-module	-	yes			system service mdadm-grow-continue@.service (mdadm)
+fedora:mdadm	system-module	system-module	-	yes	optional-service-inert		optional service mdcheck_continue.service (mdadm) stays inert in the workspace; to run it, install mdadm as a system module | system service mdadm-grow-continue@.service (mdadm)
 fedora:mediawriter	application	system-tool	application	no			launcher org.fedoraproject.MediaWriter.desktop runs a program from the package (mediawriter) | its commands (mediawriter) start in its sandbox
-fedora:mtr	system-tool	workspace	system-tool	no			setuid/setgid /usr/bin/mtr-packet (mtr) | file capabilities /usr/bin/mtr-packet (mtr)
+fedora:mtr	workspace	workspace	system-tool	yes	privilege-dropped		mtr-packet runs without its setuid/setgid: mtr needs raw sockets for TCP, UDP and MTU probes; ICMP works through ping sockets (mtr) | mtr-packet runs without its file capabilities: mtr needs raw sockets for TCP, UDP and MTU probes; ICMP works through ping sockets (mtr) | a typed package command: the workspace
 fedora:net-tools	workspace	workspace	-	yes			maintenance or boot-image hook /usr/lib/systemd/system/arp-ethers.service stays inert (net-tools) | a typed package command: the workspace
-fedora:nfs-utils	system-module	system-module	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service gssproxy.service (gssproxy) | system service fsidd.service (nfs-utils) | kernel settings: /etc/modprobe.d/lockd.conf (nfs-utils) | boot chain hooks: /usr/lib/systemd/system-generators/nfs-server-generator (nfs-utils)
+fedora:nfs-utils	system-module	system-module	-	yes	optional-service-inert,dependency-daemon-inert		optional service auth-rpcgss-module.service (nfs-common-utils) stays inert in the workspace; to run it, install nfs-common-utils as a system module | optional service rpc-statd.service (nfsv3-client-utils) stays inert in the workspace; to run it, install nfsv3-client-utils as a system module | dependency daemon stays inert; the host's is used: system service gssproxy.service (gssproxy) | system service fsidd.service (nfs-utils)
 fedora:nmap-ncat	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:nss-mdns	system-module	system-module	-	yes			NSS modules: /usr/lib64/libnss_mdns.so.2 (nss-mdns)
-fedora:ntfs-3g	system-tool	system-module	-	no			setuid/setgid /usr/bin/ntfs-3g (ntfs-3g)
+fedora:ntfs-3g	system-tool	system-module	-	no			setuid/setgid on its main binary /usr/bin/ntfs-3g (ntfs-3g)
 fedora:ntfsprogs	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:opensc	workspace	workspace	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service pcscd.service (pcsc-lite) | a typed package command: the workspace
 fedora:pam_afs_session	system-module	system-module	-	yes			PAM modules: /lib64/security/pam_afs_session.so (pam_afs_session)
@@ -801,7 +801,7 @@ fedora:pciutils	workspace	workspace	-	yes			a typed package command: the workspa
 fedora:pinentry-gnome3	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:pinfo	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:plocate	system-module	system-module	-	yes			system service plocate-updatedb.service (plocate)
-fedora:plymouth-system-theme	system-module	system-module	-	yes	transitional		transitional: no files of its own, brings plymouth-theme-spinner | boot chain hooks: /usr/share/plymouth/themes/bgrt/bgrt.plymouth (plymouth-theme-spinner) | system service plymouth-halt.service (plymouth) | boot chain hooks: /usr/share/plymouth/plymouthd.defaults (plymouth)
+fedora:plymouth-system-theme	system-module	system-module	-	yes	transitional,optional-service-inert		transitional: no files of its own, brings plymouth-theme-spinner | optional service plymouth-halt.service (plymouth) stays inert in the workspace; to run it, install plymouth as a system module | boot chain hooks: /usr/share/plymouth/themes/bgrt/bgrt.plymouth (plymouth-theme-spinner) | boot chain hooks: /usr/share/plymouth/plymouthd.defaults (plymouth)
 fedora:policycoreutils-python-utils	system-module	system-module	-	yes			a D-Bus system service: /etc/dbus-1/system.d/org.selinux.conf (policycoreutils-python-utils)
 fedora:psacct	system-module	system-module	-	yes			system service psacct.service (psacct)
 fedora:psmisc	workspace	workspace	-	yes			a typed package command: the workspace
@@ -858,15 +858,15 @@ fedora:postgresql-server	system-module	system-module	-	yes			system service post
 fedora:valkey	system-module	system-module	-	yes			system service valkey-sentinel.service (valkey)
 fedora:nginx	system-module	system-module	-	yes			system service nginx.service (nginx)
 fedora:moby-engine	system-module	system-module	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service containerd.service (containerd) | system service docker.service (moby-engine)
-fedora:gparted	system-tool	system-tool	-	yes			launcher gparted.desktop runs a program from the package (gparted) | polkit exec.path /usr/bin/gparted (gparted) | launcher runs through pkexec (gparted)
-fedora:wireshark	system-tool	system-tool	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service zvbid.service (zvbi) | launcher org.wireshark.Wireshark.desktop runs a program from the package (wireshark) | file capabilities /usr/bin/dumpcap (wireshark-cli)
-fedora:wine	system-module	workspace	-	no	windows-runtime,meta-package,dependency-daemon-inert		the distribution's wine becomes Luma's Windows runtime, announced | meta-package: no files of its own; members classified one by one (15) | dependency daemon stays inert; the host's is used: system service epmd.service (erlang-erts) | launcher wine-mime-msi.desktop runs a program from the package (wine-desktop)
+fedora:gparted	system-tool	system-tool	-	yes			launcher gparted.desktop runs a program from the package (gparted) | polkit exec.path on its main binary /usr/bin/gparted (gparted) | launcher runs through pkexec (gparted)
+fedora:wireshark	choice:application|system-tool	system-tool	-	yes	dependency-daemon-inert,privilege-dropped		dependency daemon stays inert; the host's is used: system service zvbid.service (zvbi) | launcher org.wireshark.Wireshark.desktop runs a program from the package (wireshark) | dumpcap runs without its file capabilities: live capture needs dumpcap's capabilities; reading capture files works (wireshark-cli) | an application with a privileged command it may need: the person chooses
+fedora:wine	choice:system-module|application	workspace	-	no	windows-runtime,meta-package,optional-service-inert,dependency-daemon-inert		the distribution's wine becomes Luma's Windows runtime, announced | meta-package: no files of its own; members classified one by one (15) | optional service winbind.service (samba-winbind) stays inert in the workspace; to run it, install samba-winbind as a system module | dependency daemon stays inert; the host's is used: system service epmd.service (erlang-erts)
 fedora:zsh	system-module	system-module	-	yes	login-shell		a login shell: /usr/bin/zsh (zsh); Debian's build is offered as a workspace command only
 fedora:fish	system-module	system-module	-	yes	login-shell		a login shell: /usr/bin/fish (fish); Debian's build is offered as a workspace command only
 fedora:syncthing	application	application	-	yes	user-service		system unit syncthing@.service is the system copy of a user service; start at sign-in is a permission (syncthing) | launcher syncthing-start.desktop runs a program from the package (syncthing) | its commands (syncthing) start in its sandbox
 fedora:libreoffice	application	application	-	yes	meta-package,dependency-daemon-inert		meta-package: no files of its own; members classified one by one (7) | dependency daemon stays inert; the host's is used: system service firebird.service (firebird) | launcher libreoffice-base.desktop runs a program from the package (libreoffice-base)
 fedora:kitty	application	application	-	yes	terminal-emulator		launcher kitty-open.desktop runs a program from the package (kitty) | terminal emulator: runs on the host; its shells start through host-exec (full control) | its commands (kitty) start in its sandbox
-fedora:timeshift	system-tool	system-tool	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service crond.service (cronie) | launcher timeshift-gtk.desktop runs a program from the package (timeshift) | polkit exec.path /usr/bin/timeshift (timeshift) | polkit exec.path /usr/bin/timeshift-gtk (timeshift)
+fedora:timeshift	system-tool	system-tool	-	yes	dependency-daemon-inert,privilege-dropped		dependency daemon stays inert; the host's is used: system service crond.service (cronie) | launcher timeshift-gtk.desktop runs a program from the package (timeshift) | timeshift-gtk runs without its polkit exec.path: what needs that privilege will not work (timeshift) | polkit exec.path on its main binary /usr/bin/timeshift (timeshift)
 fedora:virt-manager	application	application	system-tool	yes			launcher virt-manager.desktop runs a program from the package (virt-manager) | its commands (virt-manager) start in its sandbox
 fedora:android-tools	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:inkscape	application	application	-	yes			launcher org.inkscape.Inkscape.desktop runs a program from the package (inkscape) | its commands (inkscape) start in its sandbox
@@ -914,9 +914,9 @@ fedora:papirus-icon-theme	device-add-on	device-add-on	-	yes			data-only add-on: 
 fedora:nextcloud-client-nautilus	device-add-on	device-add-on	-	yes	user-service		loads native code into the session: device-wide only as an image-signed system module after a yes, otherwise refused (/usr/share/nautilus-python/extensions/syncstate-Nextcloud.py)
 fedora:podman	workspace	workspace	-	yes	user-service		maintenance or boot-image hook /usr/lib/systemd/system-generators/podman-system-generator stays inert (podman) | system unit podman-auto-update.service is the system copy of a user service; start at sign-in is a permission (podman) | a typed package command: the workspace
 fedora:flatpak	system-module	system-module	-	yes	dependency-daemon-inert,user-service		dependency daemon stays inert; the host's is used: a D-Bus system service: /etc/dbus-1/system.d/org.selinux.conf (policycoreutils-python-utils) | system service flatpak-add-fedora-repos.service (flatpak) | a D-Bus system service: /usr/share/dbus-1/system-services/org.freedesktop.Flatpak.SystemHelper.service (flatpak) | polkit rules: /usr/share/polkit-1/rules.d/org.freedesktop.Flatpak.rules (flatpak)
-fedora:openssh-server	system-module	system-module	-	yes			system service ssh-host-keys-migration.service (openssh-server) | PAM configuration: /etc/pam.d/sshd (openssh-server)
+fedora:openssh-server	system-module	system-module	-	yes	optional-service-inert		optional service ssh-host-keys-migration.service (openssh-server) stays inert in the workspace; to run it, install openssh-server as a system module | system service sshd.service (openssh-server) | PAM configuration: /etc/pam.d/sshd (openssh-server)
 fedora:mariadb-server	system-module	system-module	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: a D-Bus system service: /etc/dbus-1/system.d/org.selinux.conf (policycoreutils-python-utils) | system service mariadb-extra.socket (mariadb-server) | system unit configuration: /usr/lib/systemd/system/mariadb@bootstrap.service.d/use_galera_new_cluster.conf (mariadb-server)
-fedora:httpd	system-module	system-module	-	yes			system service htcacheclean.service (httpd)
+fedora:httpd	system-module	system-module	-	yes	optional-service-inert		optional service htcacheclean.service (httpd) stays inert in the workspace; to run it, install httpd as a system module | system service httpd.service (httpd)
 fedora:tmux	workspace	workspace	-	yes			maintenance or boot-image hook /usr/lib/systemd/system/tmux@.service stays inert (tmux) | a typed package command: the workspace
 fedora:neovim	workspace	workspace	-	yes			launcher nvim.desktop opens a terminal: a console program | a typed package command: the workspace
 fedora:emacs	application	application	-	yes	transitional,user-service		transitional: no files of its own, brings emacs-pgtk | launcher emacs.desktop runs a program from the package (emacs-common)
@@ -933,16 +933,16 @@ fedora:gdb	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:strace	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:nmap	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:sqlite	workspace	workspace	-	yes			a typed package command: the workspace
-fedora:wireguard-tools	system-module	system-module	-	yes			system service wg-quick@.service (wireguard-tools)
+fedora:wireguard-tools	workspace	system-module	-	no	optional-service-inert		optional service wg-quick@.service (wireguard-tools) stays inert in the workspace; to run it, install wireguard-tools as a system module | a typed package command: the workspace
 fedora:openvpn	system-module	system-module	-	yes			system service openvpn-client@.service (openvpn)
 fedora:gutenprint	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:hplip	system-module	system-module	-	yes			CUPS filters, backends or PPDs: /usr/lib/cups/backend/hp (hplip)
 fedora:fail2ban	system-module	system-module	-	yes	meta-package,dependency-daemon-inert		meta-package: no files of its own; members classified one by one (3) | dependency daemon stays inert; the host's is used: system service firewalld.service (firewalld) | system service fail2ban.service (fail2ban-server)
-fedora:clamav	system-module	workspace	system-module	no			system service clamav-clamonacc.service (clamav)
-fedora:qemu-system-x86	system-module	workspace	system-module	no	meta-package		meta-package: no files of its own; members classified one by one (44) | system service qemu-pr-helper.service (qemu-pr-helper) | system service qemu-vmsr-helper.service (qemu-system-x86-core) | kernel settings: /etc/modprobe.d/kvm.conf (qemu-common)
+fedora:clamav	system-module	workspace	system-module	no	optional-service-inert		optional service clamonacc.service (clamav) stays inert in the workspace; to run it, install clamav as a system module | system service clamav-clamonacc.service (clamav)
+fedora:qemu-system-x86	system-module	workspace	system-module	no	meta-package,optional-service-inert		meta-package: no files of its own; members classified one by one (44) | optional service qemu-pr-helper.service (qemu-pr-helper) stays inert in the workspace; to run it, install qemu-pr-helper as a system module | optional service qemu-vmsr-helper.service (qemu-system-x86-core) stays inert in the workspace; to run it, install qemu-system-x86-core as a system module | kernel settings: /etc/modprobe.d/kvm.conf (qemu-common)
 fedora:qemu-user-static	system-module	system-module	-	yes	meta-package		meta-package: no files of its own; members classified one by one (18) | binfmt registrations: /usr/lib/binfmt.d/qemu-alpha-static.conf (qemu-user-static-alpha) | binfmt registrations: /usr/lib/binfmt.d/qemu-hexagon-static.conf (qemu-user-static-hexagon) | binfmt registrations: /usr/lib/binfmt.d/qemu-hppa-static.conf (qemu-user-static-hppa)
-fedora:libvirt-daemon	system-module	system-module	-	yes			system service libvirtd-admin.socket (libvirt-daemon) | kernel settings: /usr/lib/sysctl.d/60-libvirtd.conf (libvirt-daemon) | system service libvirt-guests.service (libvirt-daemon-common) | polkit rules: /usr/share/polkit-1/rules.d/50-libvirt.rules (libvirt-daemon-common)
-fedora:cockpit	system-module	system-module	-	yes	meta-package		meta-package: no files of its own; members classified one by one (3) | system service cockpit-issue.service (cockpit-ws) | PAM modules: /usr/lib64/security/pam_ssh_add.so (cockpit-ws) | PAM configuration: /etc/pam.d/cockpit (cockpit-ws)
+fedora:libvirt-daemon	system-module	system-module	-	yes	optional-service-inert		optional service libvirtd-admin.socket (libvirt-daemon) stays inert in the workspace; to run it, install libvirt-daemon as a system module | optional service libvirt-guests.service (libvirt-daemon-common) stays inert in the workspace; to run it, install libvirt-daemon-common as a system module | optional service virtlockd-admin.socket (libvirt-daemon-lock) stays inert in the workspace; to run it, install libvirt-daemon-lock as a system module | optional service virtlogd-admin.socket (libvirt-daemon-log) stays inert in the workspace; to run it, install libvirt-daemon-log as a system module
+fedora:cockpit	system-module	system-module	-	yes	meta-package,optional-service-inert		meta-package: no files of its own; members classified one by one (3) | optional service cockpit-issue.service (cockpit-ws) stays inert in the workspace; to run it, install cockpit-ws as a system module | system service cockpit.service (cockpit-ws) | PAM modules: /usr/lib64/security/pam_ssh_add.so (cockpit-ws)
 fedora:distrobox	workspace	workspace	-	yes			a typed package command: the workspace
 fedora:winetricks	application	application	-	yes	dependency-daemon-inert		dependency daemon stays inert; the host's is used: system service epmd.service (erlang-erts) | launcher winetricks.desktop runs a program from the package (winetricks) | its commands (winetricks) start in its sandbox
 fedora:mangohud	workspace	workspace	-	yes			a typed package command: the workspace
@@ -951,4 +951,4 @@ fedora:lightdm	system-module	system-module	-	yes	desktop-environment	a desktop e
 fedora:xfce4-session	system-module	system-module	-	yes	desktop-environment	a desktop environment or display manager: a desktop is a Luma Mod (ADR-012)	a desktop session: /usr/share/xsessions/xfce.desktop (xfce4-session) | a desktop shell, compositor or session daemon: /usr/bin/xfce4-session (xfce4-session)
 fedora:i3	system-module	system-module	-	yes	desktop-environment	a desktop environment or display manager: a desktop is a Luma Mod (ADR-012)	a desktop session: /usr/share/xsessions/i3-with-shmlog.desktop (i3) | a desktop shell, compositor or session daemon: /usr/bin/i3 (i3)
 fedora:sway	system-module	system-module	-	yes	desktop-environment	a desktop environment or display manager: a desktop is a Luma Mod (ADR-012)	a desktop shell, compositor or session daemon: /usr/bin/sway (sway)
-fedora:@development-tools	system-module	workspace	system-module	no	meta-package		meta-package: no files of its own; members classified one by one (8) | system service svnserve.service (subversion)
+fedora:@development-tools	workspace	workspace	system-module	yes	meta-package,optional-service-inert,privilege-dropped		meta-package: no files of its own; members classified one by one (8) | optional service svnserve.service (subversion) stays inert in the workspace; to run it, install subversion as a system module | staprun runs without its setuid/setgid: what needs that privilege will not work (systemtap-runtime) | a typed package command: the workspace

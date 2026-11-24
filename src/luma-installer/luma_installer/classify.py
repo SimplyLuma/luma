@@ -23,6 +23,8 @@ those):
                        native session add-ons (image-signed module or refused)
   device-request       udev rules only: written to the device on a grant
   source               a package that only adds a repository and its key
+  choice               signals conflict or a fact could not be read: ``choices`` lists the
+                       candidate kinds and the person picks (never a silent system module)
 
 Categories never grant workspace entry, and daemons the device provides
 (data/classify/host-provided.txt) are never judged. Nothing here runs package
