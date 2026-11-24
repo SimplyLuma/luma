@@ -32,7 +32,12 @@ RELEASE_REQUIRED = {
 }
 # display_name (ADR-040): the release's name as people see it. luma-update
 # never rejected unknown release keys, so every installed client accepts it.
-RELEASE_OPTIONAL = {"rollback_to", "display_name"}
+# device_holds: [{"hardware_target", "reason"}], device classes (devices.tsv)
+# this release is not offered to until their own check passes. Generic graphs
+# only. luma-update before the hold-aware client ignores the key, so it parses
+# everywhere, but only clients with graph.DeviceHold honor it.
+RELEASE_OPTIONAL = {"rollback_to", "display_name", "device_holds"}
+TARGET = re.compile(r"^[a-z0-9][a-z0-9,._-]{0,63}$")
 ROLLOUT_REQUIRED = {"start_at", "start_percentage", "duration_minutes"}
 
 
@@ -52,6 +57,35 @@ def version_key(version):
     from versions import compare  # noqa: E402
     import functools
     return functools.cmp_to_key(compare)(version)
+
+
+def known_targets():
+    sys.path.insert(0, __file__.rsplit("/", 1)[0])
+    import devices  # noqa: E402
+    return set(devices.load())
+
+
+def device_hold_problems(holds, where, hardware_target=None):
+    problems = []
+    if hardware_target is not None:
+        return [f"{where}.device_holds belong in the generic graph, not a device graph"]
+    if not isinstance(holds, list) or not holds or len(holds) > 64:
+        return [f"{where}.device_holds must be a non-empty list of at most 64 holds"]
+    seen = set()
+    for index, hold in enumerate(holds):
+        at = f"{where}.device_holds[{index}]"
+        if not isinstance(hold, dict) or set(hold) - {"hardware_target", "reason"} or "hardware_target" not in hold:
+            problems.append(f"{at} must be {{\"hardware_target\", \"reason\"}}")
+            continue
+        target, reason = hold["hardware_target"], hold.get("reason", "")
+        if not isinstance(target, str) or not TARGET.match(target) or target not in known_targets():
+            problems.append(f"{at}.hardware_target is not a device in devices.tsv")
+        elif target in seen:
+            problems.append(f"{at} holds {target} twice")
+        seen.add(target)
+        if not isinstance(reason, str) or len(reason) > 500 or any(ord(c) < 32 for c in reason):
+            problems.append(f"{at}.reason must be one line of at most 500 characters")
+    return problems
 
 
 def validate(graph, channel, arch, releases=None, previous=None, max_age_days=14, now=None,
@@ -167,6 +201,8 @@ def validate(graph, channel, arch, releases=None, previous=None, max_age_days=14
         size = release.get("download_bytes_estimate")
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
             problems.append(f"{where}.download_bytes_estimate must be a non-negative integer")
+        if "device_holds" in release:
+            problems.extend(device_hold_problems(release["device_holds"], where, hardware_target))
         rollback = release.get("rollback_to")
         if rollback is not None:
             # {"version", "commit"} naming an older release in this graph
