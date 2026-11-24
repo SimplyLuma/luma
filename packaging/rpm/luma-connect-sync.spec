@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.2%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -73,6 +73,12 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.3
+- Continue (ADR-055): this device's session snapshot is kept for the
+  account's other computers and handhelds in the continue zone, sealed again
+  to each eligible member's key (never a TV); GetContinueOffer,
+  TakeContinue, DeclineContinue, PublishContinue, ClearContinue.
+
 * Mon Nov 23 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.2
 - Ships the S2 chain fix (#580): no device added during a pending removal
   gets the next key when the recovery key is replaced.
@@ -85,6 +91,7 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
   join answers; the joining device waits for the person's confirmation;
   replaced recovery keys are shown; late recovery joins are dropped; the
   zone generation floor covers every zone; signed requests.
+
 * Sun Nov 22 2026 Project Luma <dev@projectluma.org> - 0.2.0-1.luma.1
 - Security review fixes, wire format 2: signed membership, approvals bound to
   the joining device's keys, signed bundles with removed devices, zone key
