@@ -572,8 +572,8 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
       # marked on their own; the shelf washes the whole island (0161).
       grep -q "controls\.remove_style_pseudo_class(.checked.)" \
         usr/lib64/gnome-shell/libshell-18.so
-      grep -Fq "export const DASH_TILE_SIZE = 45;" shelfMetrics.js
-      grep -Fq "export const DASH_TILE_GAP = 11;" shelfMetrics.js
+      grep -Fq "export const DASH_TILE_SIZE = 40;" shelfMetrics.js
+      grep -Fq "export const DASH_TILE_GAP = 8;" shelfMetrics.js
       grep -Fq "runningIndicatorGeometry" shelfMetrics.js
       grep -Fq "shelf-span-full" luma-dash.js
       grep -Fq "shelf-float-ends" luma-dash.js
