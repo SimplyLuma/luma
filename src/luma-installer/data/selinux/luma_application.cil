@@ -112,6 +112,14 @@
     ; Container domains may search every folder; on this type a search would
     ; turn a path into the folder into "no such file" instead of a refusal.
     (deny process refused (dir (search)))
+    ; Flatpaks run in the person's own domain, which may otherwise do anything
+    ; to any file. The same stub refuses them (luma_installer.flatpak_view), and
+    ; luma-refusal-watch names the Flatpak by its scope. What the person's
+    ; session keeps: getattr (the stub is seen), mounton (a grant goes on top
+    ; of it in the keeper) and relabelling (a stub is made by labelling an
+    ; empty folder). Stubs exist only under $XDG_RUNTIME_DIR/luma-refused and
+    ; inside sandboxes, so nothing of the person's own is affected.
+    (deny unconfined_t refused (dir (read open search ioctl lock watch watch_reads write add_name remove_name rmdir reparent rename)))
     ;
     ; -- Devices a granted device request names (ADR-052, Permissions 5) ----
     ; The sandbox's /dev holds only the graphics nodes and the nodes of a

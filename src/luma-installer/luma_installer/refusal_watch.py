@@ -4,8 +4,10 @@
 A folder an application may not use is covered by an empty folder of type
 ``luma_application.refused`` (``permission_views``). The kernel refuses every
 read, entry or write there with EACCES at once, in SELinux, and logs an AVC
-naming the folder (``name="Documents"``) and the application (the category
-pair in ``scontext``). Nothing waits for an answer: the refusal is complete
+naming the folder (``name="Documents"``) and the application: the category
+pair in ``scontext`` for Luma's own launchers; for a Flatpak, which runs in
+the person's own domain (``unconfined_t``), the ``app-flatpak-ID-PID.scope``
+of the refused process. Nothing waits for an answer: the refusal is complete
 before anyone hears of it.
 
 This service (``luma-refusal-watch.service``, root, CAP_AUDIT_READ only)
@@ -26,6 +28,8 @@ import sys
 import time
 from pathlib import Path
 
+from .app_identity import flatpak_scope_id, scope_leaf
+
 NETLINK_AUDIT = 9
 AUDIT_NLGRP_READLOG = 1
 AUDIT_AVC = 1400
@@ -35,22 +39,43 @@ _FIELD = re.compile(r'(\w+)=("([^"]*)"|\S+)')
 
 
 def parse(text: str) -> dict[str, str] | None:
-    """An AVC on a refusal stub as {pid, folder, level, permissions}; None for anything else."""
+    """An AVC on a refusal stub as {pid, folder, level | domain, permissions}; None for anything else.
+
+    ``level`` for Luma's application domain; ``domain: "flatpak"`` for the
+    person's domain, which only a Flatpak sandbox shows a stub to (it is named
+    by ``flatpak_app``)."""
     if "avc:" not in text or "denied" not in text or f":{STUB_TYPE}:" not in text:
         return None
     fields = {match.group(1): (match.group(3) if match.group(3) is not None else match.group(2))
               for match in _FIELD.finditer(text)}
     scontext, tcontext = fields.get("scontext", ""), fields.get("tcontext", "")
-    if ":luma_application.process:" not in scontext or f":{STUB_TYPE}:" not in tcontext:
+    if f":{STUB_TYPE}:" not in tcontext:
+        return None
+    flatpak = ":unconfined_t:" in scontext
+    if ":luma_application.process:" not in scontext and not flatpak:
         return None
     if fields.get("tclass") != "dir":
         return None
     name = fields.get("name", "")
     if not name or name.startswith(".") or "/" in name:
         return None
-    permissions = text.split("{", 1)[1].split("}", 1)[0].split() if "{" in text else []
+    permissions = " ".join(text.split("{", 1)[1].split("}", 1)[0].split() if "{" in text else [])
+    if flatpak:
+        return {"pid": fields.get("pid", ""), "folder": name, "domain": "flatpak", "permissions": permissions}
     return {"pid": fields.get("pid", ""), "folder": name, "level": scontext.split(":luma_application.process:", 1)[1],
-            "permissions": " ".join(permissions)}
+            "permissions": permissions}
+
+
+def flatpak_app(pid: str) -> str:
+    """The Flatpak a refused process belongs to, by its scope; "" for anything else.
+
+    The kernel logs the AVC during the refused call, so the process is still
+    there to be named. A host process of the person that walks into a stub
+    under ``$XDG_RUNTIME_DIR`` has no Flatpak scope and is ignored."""
+    try:
+        return flatpak_scope_id(scope_leaf(int(pid)))
+    except ValueError:
+        return ""
 
 
 def owner(pid: str) -> int | None:
@@ -103,7 +128,11 @@ def main(argv: list[str] | None = None) -> int:
         event = parse(text)
         if event is None:
             continue
-        key = (event["level"], event["folder"])
+        if event.get("domain") == "flatpak":
+            event = {**event, "flatpak": flatpak_app(event["pid"])}
+            if not event["flatpak"]:
+                continue
+        key = (event.get("level") or "flatpak:" + event["flatpak"], event["folder"])
         now = time.monotonic()
         # The session offers once; this only keeps a burst of probes from
         # becoming a burst of messages.

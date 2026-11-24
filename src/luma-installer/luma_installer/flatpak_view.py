@@ -1,0 +1,421 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A Flatpak's start under Luma's permissions (ADR-052, "What each format becomes").
+
+Luma's flatpak (patch ``0001-run-luma-application-view``) starts an
+application's sandbox through ``/usr/libexec/luma-flatpak-view``::
+
+    luma-flatpak-view --app ID --instance N -- bwrap --args FD -- COMMAND...
+
+with the environment flatpak gives bubblewrap (empty: flatpak passes the
+sandbox's environment as ``--setenv`` arguments). This adds what the same
+start of a store tree or capsule gets, and then runs bubblewrap:
+
+* **Folders.** Every visible folder at the top of the home folder that the
+  bundle does not already have (``fixed``: what its own metadata and the
+  person's own overrides give it) appears at its real path, as the real
+  folder when it is granted and as the refusal stub when it is not
+  (``permission_views``). A refused read is an AVC that
+  ``luma-refusal-watch`` names by the Flatpak's scope, so the person is
+  offered the folder once, as for every other format. Bubblewrap runs inside
+  the keeper's mount namespace (``luma-app-views.service``) and waits
+  (``--block-fd``) until its binds exist and the grants are on top of them,
+  so a later grant or revocation reaches the running application. A bundle
+  that asks for the home folder gets no view: it is never narrowed (its
+  protected paths are excluded by ``flatpak_permissions``).
+* **Saved passwords.** The patched flatpak never lets an application's bus
+  reach ``org.freedesktop.secrets``; it lets it reach
+  ``capsule_secrets.flatpak_bus_name(ID)`` instead. Here a broker answers to
+  that name, for this application only, and a relay in front of its bus
+  exchanges the two names, exactly as for capsules (``capsule_secrets``).
+
+What runs after the sandbox starts is one helper process per start, a child
+of bubblewrap's own process: it puts the grants on top, owns the broker and
+the relay, records the start for ``AppPermissions1`` and takes it all down when
+bubblewrap exits. Anything that fails here starts the application as flatpak
+asked, without a view (the fallback rule); only the Secret Service stays out
+of reach when its broker cannot start.
+"""
+from __future__ import annotations
+
+import configparser
+import json
+import os
+import pwd
+import select
+import socket
+import sys
+import time
+from pathlib import Path
+
+from . import app_identity, capsule_secrets, flatpak_permissions, permission_views
+
+NSENTER = "/usr/bin/nsenter"
+SANDBOX_BUS = "/run/flatpak/bus"
+_BINDS = {"--bind", "--ro-bind", "--bind-try", "--ro-bind-try"}
+ADOPTION_SECONDS = 90 * 24 * 3600
+
+
+def log(text: str) -> None:
+    print(f"luma-flatpak-view: {text}", file=sys.stderr, flush=True)
+
+
+# -- reading what flatpak asked for ---------------------------------------------
+
+def split(argv: list[str]) -> tuple[dict[str, str], list[str]]:
+    """(options before ``--``, bubblewrap's command line)."""
+    if "--" not in argv:
+        raise ValueError("no -- before the bubblewrap command")
+    position = argv.index("--")
+    options: dict[str, str] = {}
+    head = argv[:position]
+    for index in range(0, len(head) - 1, 2):
+        if head[index].startswith("--"):
+            options[head[index][2:]] = head[index + 1]
+    command = argv[position + 1:]
+    if not command:
+        raise ValueError("no bubblewrap command")
+    return options, command
+
+
+def bundled(command: list[str]) -> list[str]:
+    """Every bubblewrap argument, those in ``--args FD`` included (read without moving the file offset)."""
+    found: list[str] = []
+    index = 1
+    while index < len(command):
+        argument = command[index]
+        if argument == "--":
+            break
+        if argument == "--args" and index + 1 < len(command):
+            data, offset = b"", 0
+            try:
+                descriptor = int(command[index + 1])
+                while chunk := os.pread(descriptor, 1 << 16, offset):
+                    data += chunk
+                    offset += len(chunk)
+            except (OSError, ValueError):
+                data = b""
+            found.extend(part.decode("utf-8", "surrogateescape") for part in data.split(b"\0") if part)
+            index += 2
+            continue
+        found.append(argument)
+        index += 1
+    return found
+
+
+def discover(arguments: list[str]) -> tuple[str, str]:
+    """(app ID, instance) from flatpak's own arguments, for a flatpak that does not pass them."""
+    app = instance = ""
+    for index, argument in enumerate(arguments[:-2]):
+        if argument == "--setenv" and arguments[index + 1] == "FLATPAK_ID":
+            app = arguments[index + 2]
+    for argument in arguments:
+        marker = "/.flatpak/"
+        if marker in argument and not instance:
+            rest = argument.split(marker, 1)[1].split("/", 1)[0]
+            if rest.isdigit():
+                instance = rest
+    return app, instance
+
+
+def bus_upstream(arguments: list[str]) -> str:
+    """The host socket flatpak binds at the sandbox's bus address."""
+    upstream = ""
+    for index, argument in enumerate(arguments[:-2]):
+        if argument in _BINDS and arguments[index + 2] == SANDBOX_BUS:
+            upstream = arguments[index + 1]
+    return upstream
+
+
+def instance_info(runtime: Path, instance: str) -> configparser.ConfigParser:
+    parser = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    parser.optionxform = str  # type: ignore[assignment]
+    try:
+        parser.read_string((runtime / ".flatpak" / instance / "info").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, configparser.Error):
+        pass
+    return parser
+
+
+def _override_filesystems(text: str | None) -> list[str]:
+    return flatpak_permissions.filesystems_from_metadata(text or "")
+
+
+def fixed_filesystems(app: str, info: configparser.ConfigParser, data_home: Path) -> list[str]:
+    """What the sandbox has without Luma: the bundle's metadata and the person's own overrides."""
+    found: list[str] = []
+    app_path = info.get("Instance", "app-path", fallback="")
+    if app_path:
+        try:
+            found += flatpak_permissions.filesystems_from_metadata(
+                (Path(app_path).parent / "metadata").read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            pass
+    backup = data_home / "luma/installer/permission-backups" / f"{app}.json"
+    try:
+        own = json.loads(backup.read_text(encoding="utf-8")).get("original_override")
+    except (OSError, ValueError, AttributeError):
+        try:
+            own = (data_home / "flatpak/overrides" / app).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            own = None
+    found += _override_filesystems(own)
+    for path in (data_home / "flatpak/overrides/global", Path("/var/lib/flatpak/overrides") / app,
+                 Path("/var/lib/flatpak/overrides/global")):
+        try:
+            found += _override_filesystems(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            pass
+    return found
+
+
+def secrets_requested(app: str, info: configparser.ConfigParser) -> str:
+    """The broker name the patched flatpak gave this application's bus, or ""."""
+    name = capsule_secrets.flatpak_bus_name(app)
+    policy = info.get("Session Bus Policy", name, fallback="") if info.has_section("Session Bus Policy") else ""
+    return name if policy in {"talk", "own"} else ""
+
+
+def with_options(command: list[str], extra: list[str]) -> list[str]:
+    """``extra`` after flatpak's own options (so its binds go on top), before the sandboxed command."""
+    end = command.index("--", 1) if "--" in command[1:] else len(command)
+    return [*command[:end], *extra, *command[end:]]
+
+
+# -- the per-start helper ----------------------------------------------------------
+
+def keyring_adoption(app: str, data_home: Path, now: float | None = None) -> bool:
+    """Ninety days from the first start under the broker to take over older, unmarked entries
+    (``capsule_identity.keyring_adoption``)."""
+    now = time.time() if now is None else now
+    path = data_home / "luma/installer/flatpak-keyring" / f"{app}.json"
+    try:
+        until = float(json.loads(path.read_text(encoding="utf-8"))["adopt_until"])
+    except (OSError, ValueError, KeyError, TypeError):
+        until = now + ADOPTION_SECONDS
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path.write_text(json.dumps({"adopt_until": int(until)}), encoding="utf-8")
+        except OSError:
+            pass
+    return now < until
+
+
+def same_app(app: str):
+    def check(pid: int) -> bool:
+        return app_identity.flatpak_id(pid) == app
+    return check
+
+
+def sandbox_child(parent: int, me: int, timeout: float = 5.0) -> int:
+    """Bubblewrap's sandbox process: the child of ``parent`` that is not this helper."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            children = Path(f"/proc/{parent}/task/{parent}/children").read_text().split()
+        except OSError:
+            return 0
+        for child in children:
+            if int(child) != me:
+                return int(child)
+        time.sleep(0.01)
+    return 0
+
+
+def _wait_for_exit(pid: int) -> None:
+    try:
+        descriptor = os.pidfd_open(pid)
+    except (OSError, AttributeError):
+        while True:
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                return
+            time.sleep(2)
+    try:
+        select.select([descriptor], [], [])
+    finally:
+        os.close(descriptor)
+
+
+class Start:
+    """One start of one Flatpak: what to add to bubblewrap, and the helper that keeps it."""
+
+    def __init__(self, app: str, instance: str, command: list[str], *, home: Path, runtime: Path,
+                 data_home: Path) -> None:
+        self.app, self.instance, self.command = app, instance, command
+        self.home, self.runtime, self.data_home = home, runtime, data_home
+        self.arguments = bundled(command)
+        self.info = instance_info(runtime, instance)
+        self.view: permission_views.View | None = None
+        self.static = False
+        self.secrets = ""
+        self.relay: capsule_secrets.Relay | None = None
+        self.server: socket.socket | None = None
+
+    def plan_view(self) -> None:
+        fixed = fixed_filesystems(self.app, self.info, self.data_home)
+        level, fixed_folders = flatpak_permissions.level(fixed)
+        if level == "all" or self.app.startswith(flatpak_permissions.FIRST_PARTY):
+            return  # never narrowed: no view
+        from . import sandbox_permissions
+        permissions = sandbox_permissions.model()
+        granted = permissions.granted_folders(self.app) if permissions is not None else set()
+        view = permission_views.View(self.app, self.instance, granted, backend="bwrap", root=self.home)
+        view.folders = [name for name in view.folders if name not in fixed_folders]
+        if not view.folders:
+            return
+        if view.prepare():
+            self.view = view
+        else:
+            self.view, self.static = view, True
+
+    def plan_secrets(self) -> None:
+        self.secrets = secrets_requested(self.app, self.info)
+        upstream = bus_upstream(self.arguments)
+        if not self.secrets or not upstream or "/.dbus-proxy/" not in upstream:
+            self.secrets = ""  # no filtered bus (or none asked for): nothing to stand in front of
+            return
+        root = self.runtime / "luma-permissions" / "flatpak"
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.relay = capsule_secrets.Relay(root / f"{permission_views._component(self.instance)}.bus",
+                                           Path(upstream), capsule_secrets.SERVICE, self.secrets)
+        self.server = self.relay.listen()
+
+    def extra(self, block: int) -> list[str]:
+        options: list[str] = []
+        if self.view is not None:
+            binds = self.view.static_binds() if self.static else self.view.binds()
+            for source, target in binds:
+                options += ["--bind", source, target]
+        if self.relay is not None:
+            options += ["--bind", str(self.relay.path), SANDBOX_BUS]
+        if block >= 0:
+            options += ["--block-fd", str(block)]
+        return options
+
+    def needs_helper(self) -> bool:
+        return self.relay is not None or (self.view is not None and not self.static)
+
+    def prefix(self) -> list[str]:
+        if self.view is not None and not self.static and self.view.keeper:
+            return [NSENTER, f"--target={self.view.keeper}", "--user", "--mount", "--preserve-credentials", "--"]
+        return []
+
+    # in the helper process
+    def helper(self, parent: int, block: int) -> None:
+        broker = None
+        try:
+            if self.relay is not None and self.server is not None:
+                broker = capsule_secrets.Broker(self.secrets, "flatpak:" + self.app,
+                                                keyring_adoption(self.app, self.data_home),
+                                                f"unix:path={self.runtime / 'bus'}", caller=same_app(self.app))
+                if not broker.start():
+                    log(f"{self.app}: no keyring to stand in front of")
+                    broker = None
+                self.relay.start(self.server)
+            if self.view is not None and not self.static:
+                child = sandbox_child(parent, os.getpid())
+                self.view.grant_now(child)
+                self.view.record()
+        except Exception as error:  # noqa: BLE001 - the application starts all the same
+            log(f"{self.app}: {error}")
+        finally:
+            try:
+                os.write(block, b"1")
+            except OSError:
+                pass
+            os.close(block)
+        _wait_for_exit(parent)
+        if self.view is not None and not self.static:
+            self.view.close()
+        if self.relay is not None:
+            self.relay.stop()
+        if broker is not None:
+            broker.stop()
+
+
+def _session_environment() -> tuple[Path, Path, Path]:
+    uid = os.getuid()
+    entry = pwd.getpwuid(uid)
+    home = Path(entry.pw_dir).resolve()
+    runtime = Path(f"/run/user/{uid}")
+    os.environ.setdefault("HOME", str(home))
+    os.environ.setdefault("XDG_RUNTIME_DIR", str(runtime))
+    os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime / 'bus'}")
+    os.environ.setdefault("PATH", "/usr/bin:/bin")
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")
+    return home, runtime, data_home
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        options, command = split(argv)
+    except ValueError as error:
+        log(str(error))
+        return 127
+    environment = dict(os.environ)  # what flatpak gave bubblewrap (empty), restored before exec
+    start = None
+    try:
+        home, runtime, data_home = _session_environment()
+        app, instance = options.get("app", ""), options.get("instance", "")
+        if not app or not instance:
+            app, instance = discover(bundled(command))
+        if not app_identity.valid_flatpak_id(app) or not instance.isdigit():
+            raise ValueError("no application or instance")
+        start = Start(app, instance, command, home=home, runtime=runtime, data_home=data_home)
+        try:
+            start.plan_view()
+        except Exception as error:  # noqa: BLE001 - started as flatpak asked
+            log(f"{app}: folders as flatpak gives them: {error}")
+            start.view = None
+        start.plan_secrets()
+    except Exception as error:  # noqa: BLE001 - the fallback rule
+        log(f"starting as flatpak asked: {error}")
+        start = None
+    final = command
+    if start is not None:
+        block_read = block_write = -1
+        if start.needs_helper():
+            block_read, block_write = os.pipe()
+            os.set_inheritable(block_read, True)
+        final = [*start.prefix(), *with_options(command, start.extra(block_read))]
+        if start.needs_helper():
+            parent = os.getpid()
+            pid = os.fork()
+            if pid == 0:
+                keep = {0, 1, 2, block_write}
+                if start.server is not None:
+                    keep.add(start.server.fileno())
+                for descriptor in _open_descriptors():
+                    if descriptor not in keep:
+                        try:
+                            os.close(descriptor)
+                        except OSError:
+                            pass
+                try:
+                    os.setsid()
+                except OSError:
+                    pass
+                start.helper(parent, block_write)
+                os._exit(0)
+            os.close(block_write)
+            if start.server is not None:
+                start.server.close()
+    try:
+        os.execve(final[0], final, environment)
+    except OSError as error:
+        log(f"{final[0]}: {error}")
+        os.execve(command[0], command, environment)
+    return 127
+
+
+def _open_descriptors() -> list[int]:
+    try:
+        return [int(name) for name in os.listdir("/proc/self/fd")]
+    except OSError:
+        return list(range(3, 1024))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -14,7 +14,9 @@ same ID:
   ``categories`` for trees built before that);
 * without a level, by the ``app-luma-NAME-PID.scope`` its launcher started it
   in, when exactly one installed application has that scope name;
-* a Flatpak by its ``/.flatpak-info``.
+* a Flatpak by its ``/.flatpak-info``, or, where that cannot be read (the
+  root refusal watch has no ptrace right), by the ``app-flatpak-ID-PID.scope``
+  ``flatpak run`` starts it in (``flatpak_scope_id``).
 
 Luma applications are named ``org.projectluma.Installed.ID``: the desktop-file
 ID of the launcher Luma wrote for them. That is the key of every permission.
@@ -129,6 +131,21 @@ def scope_leaf(pid: int) -> str:
         if line.startswith("0::"):
             return line[3:].rstrip("/").rsplit("/", 1)[-1]
     return ""
+
+
+_FLATPAK_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)+\Z")
+
+
+def valid_flatpak_id(value: str) -> bool:
+    return len(value) <= 255 and bool(_FLATPAK_ID.match(value))
+
+
+def flatpak_scope_id(scope_leaf: str) -> str:
+    """The Flatpak ID in ``app-flatpak-ID-PID.scope`` (flatpak-run.c), or ""."""
+    if not scope_leaf.startswith("app-flatpak-") or not scope_leaf.endswith(".scope"):
+        return ""
+    name, _, pid = scope_leaf[len("app-flatpak-"):-len(".scope")].rpartition("-")
+    return name if pid.isdigit() and valid_flatpak_id(name) else ""
 
 
 def flatpak_id(pid: int) -> str:

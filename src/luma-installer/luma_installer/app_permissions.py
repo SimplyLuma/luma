@@ -32,7 +32,8 @@ location / location        xdg-desktop-portal's own row
 ``org.projectluma.AppPermissions1`` (``AppPermissionsService``) is the one
 interface the install sheet, Settings and the Shell's folder offer use. A
 change reaches a running application at once: folders through
-``permission_views``, Flatpak overrides through ``flatpak_permissions``.
+``permission_views`` (for a Flatpak too: ``flatpak_view``), and Flatpak
+overrides through ``flatpak_permissions`` for its next start.
 """
 from __future__ import annotations
 
@@ -639,7 +640,12 @@ def applier(model: "Permissions"):
         records = installed_records()
         record = records.get(app)
         if record is not None and record.get("format") == "flatpak" or (record is None and not app.startswith(app_identity.PREFIX)):
-            flatpak_permissions.apply(app, model.level(app), model.named_folders(app))
+            # The override is what the next start gets even without a view;
+            # a running start's view (flatpak_view) changes now.
+            try:
+                flatpak_permissions.apply(app, model.level(app), model.named_folders(app))
+            finally:
+                permission_views.apply_running(app, model.granted_folders(app))
             return
         from . import sandbox_permissions
         permission_views.apply_running(app, sandbox_permissions.effective_folders(model, app))
@@ -896,6 +902,14 @@ def refusal_socket() -> Path:
     return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "luma-permissions" / "refusals.sock"
 
 
+def _refused_app(event: dict[str, object]) -> str:
+    """The permission key a refusal names: by level (Luma's launchers) or Flatpak ID."""
+    if event.get("level"):
+        return app_identity.resolve(str(event["level"]), None)
+    flatpak = str(event.get("flatpak") or "")
+    return flatpak if app_identity.valid_flatpak_id(flatpak) and not flatpak.startswith(app_identity.PREFIX) else ""
+
+
 def listen_for_refusals(service: AppPermissionsService) -> threading.Thread:
     """Refusals arrive from ``luma-refusal-watch`` (root) on a socket only it may write to."""
     from gi.repository import GLib
@@ -932,7 +946,7 @@ def listen_for_refusals(service: AppPermissionsService) -> threading.Thread:
                     event = json.loads(line)
                 except ValueError:
                     continue
-                app = app_identity.resolve(str(event.get("level") or ""), None) if event.get("level") else ""
+                app = _refused_app(event)
                 folder = str(event.get("folder") or "")
                 if app and folder:
                     GLib.idle_add(lambda a=app, f=folder: service.refused(a, f) and False)

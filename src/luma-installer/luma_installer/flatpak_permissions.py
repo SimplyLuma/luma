@@ -10,6 +10,10 @@ and the application's saves would vanish there. ``host`` becomes ``home`` plus
 the removable-drive roots, because ``host`` also shows the whole system under
 ``/run/host/root``, where an exclusion cannot reach.
 
+A running Flatpak sees a change at once through its folder view
+(``flatpak_view``, which Luma's flatpak starts every sandbox through); the
+override below is what its next start gets in any case, view or not.
+
 Widening (a folder, all files) and Luma's own exclusions are user overrides,
 made with ``flatpak override --user`` after the person's previous override is
 backed up once (``valet_permissions``). A change rebuilds the override from

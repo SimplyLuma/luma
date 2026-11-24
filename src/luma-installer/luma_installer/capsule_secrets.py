@@ -86,6 +86,25 @@ def bus_name(pair: tuple[int, int]) -> str:
     return name
 
 
+FLATPAK_PREFIX = "io.luma.Secrets.f"
+
+
+def flatpak_bus_name(app_id: str) -> str:
+    """The broker's name for a Flatpak, from its ID alone.
+
+    Luma's flatpak (patch 0001) gives the application's filtered bus this name
+    in place of the Secret Service's before the bus starts, so the name must
+    follow from the ID: six base-36 digits of its SHA-256. The broker still
+    answers only the application it was started for (``Broker.caller``).
+    """
+    import hashlib
+    value = int(hashlib.sha256(app_id.encode()).hexdigest()[:8], 16) % 36 ** 6
+    digits = "".join(_DIGITS[value // 36 ** power % 36] for power in range(5, -1, -1))
+    name = FLATPAK_PREFIX + digits
+    assert len(name) == len(SERVICE)
+    return name
+
+
 # -- The relay ---------------------------------------------------------------
 
 _MAX_DESCRIPTORS = 253
@@ -225,12 +244,18 @@ class Relay:
         self.inner, self.outer = inner.encode(), outer.encode()
         self._server: socket.socket | None = None
 
-    def start(self) -> None:
+    def listen(self) -> socket.socket:
+        """The relay's socket, listening, before anything serves it."""
         self.path.unlink(missing_ok=True)
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(str(self.path))
         os.chmod(self.path, 0o600)
         server.listen(32)
+        return server
+
+    def start(self, server: socket.socket | None = None) -> None:
+        """Serve; `server` is a socket made earlier by `listen` (in this or a parent process)."""
+        server = server if server is not None else self.listen()
         self._server = server
         threading.Thread(target=self._accept, args=(server,), daemon=True, name="luma-capsule-bus").start()
 
@@ -587,8 +612,12 @@ def _remote_error(error: Exception) -> tuple[str, str]:
 class Broker:
     """Owns the application's Secret Service name on the session bus."""
 
-    def __init__(self, name: str, tag: str, adopt: bool = False, address: str | None = None):
+    def __init__(self, name: str, tag: str, adopt: bool = False, address: str | None = None,
+                 caller: Callable[[int], bool] | None = None):
+        """`caller(pid)`: whether a peer may use this broker; None answers anyone that reaches the name."""
         self.name, self.tag, self.adopt = name, tag, adopt
+        self.caller = caller
+        self._callers: dict[str, bool] = {}
         self.address = address or os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")
         self._loop = None
         self._connection = None
@@ -621,9 +650,25 @@ class Broker:
 
             self.policy = policy = Policy(self.tag, call, self.adopt)
 
+            def allowed(sender: str) -> bool:
+                if self.caller is None:
+                    return True
+                if sender not in self._callers:
+                    try:
+                        pid = connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                   "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                                                   GLib.Variant("(s)", (sender,)), None, Gio.DBusCallFlags.NONE,
+                                                   5000, None).unpack()[0]
+                        self._callers[sender] = bool(self.caller(int(pid)))
+                    except Exception:
+                        self._callers[sender] = False
+                return self._callers[sender]
+
             def answer(message) -> bool:
                 try:
                     try:
+                        if not allowed(message.get_sender() or ""):
+                            raise Refused(ACCESS_DENIED, "This keyring belongs to another application.")
                         body = policy.handle(message.get_path() or "", message.get_interface() or "",
                                              message.get_member() or "", message.get_body())
                         reply = Gio.DBusMessage.new_method_reply(message)

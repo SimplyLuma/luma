@@ -115,16 +115,24 @@ def stub(folder: str) -> Path:
     if selinux_refusals():
         root = runtime_dir() / "luma-refused"
         path = root / folder
+        # Only the stub itself carries the type. The person's own domain may
+        # not read, enter or write it either (a Flatpak runs in that domain),
+        # and the keeper must still walk through the folder above it.
+        label = f"unconfined_u:object_r:{REFUSED_TYPE}:s0".encode()
         try:
             root.mkdir(mode=0o755, exist_ok=True)
+            if REFUSED_TYPE.encode() in os.getxattr(root, "security.selinux"):
+                os.setxattr(root, "security.selinux", os.getxattr(root.parent, "security.selinux"))
             path.mkdir(mode=0o755, exist_ok=True)
-            for item in (root, path):
-                label = f"unconfined_u:object_r:{REFUSED_TYPE}:s0".encode()
-                if os.getxattr(item, "security.selinux").rstrip(b"\0") != label:
-                    os.setxattr(item, "security.selinux", label)
             info = path.lstat()
-            if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not any(path.iterdir()):
-                return path
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                return CLOSED_STUB
+            if os.getxattr(path, "security.selinux").rstrip(b"\0") != label:
+                # Empty when it is labelled; once labelled, nothing can add to it.
+                if any(path.iterdir()):
+                    return CLOSED_STUB
+                os.setxattr(path, "security.selinux", label)
+            return path
         except OSError:
             pass
     return CLOSED_STUB

@@ -1,0 +1,5 @@
+#!/usr/bin/python3 -I
+# Started by Luma's flatpak in place of bubblewrap (luma_installer.flatpak_view).
+from luma_installer.flatpak_view import main
+
+raise SystemExit(main())
