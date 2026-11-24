@@ -146,6 +146,9 @@ class Sync:
             except HubError as error:
                 if error.status == 401:
                     return self._record("revoked", "This device was removed from Luma Connect.")
+                if error.code == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
+                    return self._record("attention", "Sync isn't open to this account yet. Everything on this device stays.",
+                                        code="not_enabled")
                 raise
             except SyncStateError as error:
                 return self._record("attention", str(error), code=error.code)
@@ -323,8 +326,8 @@ class Sync:
             attention = {"reason": "new_recovery_key", "at": replaced.get("at"),
                          "detail": "Your recovery key was replaced when the device that kept it was removed. "
                                    "Write down the new one; the old words no longer work."}
-        elif last.get("code") == "keys_unreadable":
-            attention = {"reason": "keys_unreadable", "detail": last.get("detail", "")}
+        elif last.get("code") in {"keys_unreadable", "not_enabled"}:
+            attention = {"reason": last["code"], "detail": last.get("detail", "")}
         elif last.get("code") == "quota":
             attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}
         conflicts = [c for c in self.local.get("conflicts", []) if time.time() - c["at"] < 86400]

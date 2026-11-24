@@ -83,6 +83,8 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
   closing the app.
 - Newer state that waited on an open app is applied once the app is quiet,
   whether or not its close was seen.
+- An account the Hub doesn't admit yet (owner-only) gets "Sync isn't open
+  to this account yet." instead of a failed cycle.
 
 * Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.3
 - Continue (ADR-055): this device's session snapshot is kept for the
