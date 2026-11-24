@@ -143,6 +143,7 @@ lumaui_part_tests = [
   'action-center', 'cards', 'file-card', 'selection-bubble', 'navigation-trail-bar',
   'menu-drawer', 'contact', 'text-field', 'place-search', 'message-bubble', 'type-label',
   'creative-workspace', 'creative-tools', 'creative-layers', 'creative-properties', 'arrange-view', 'color-picker', 'controls', 'progress-line', 'title-island', 'list-first', 'tab-bar',
+  'phone-sheet',
 ]
 foreach stem : lumaui_part_tests
   if fs.exists('test-lumaui-' + stem + '.c')

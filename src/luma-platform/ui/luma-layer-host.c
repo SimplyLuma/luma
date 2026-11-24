@@ -11,6 +11,7 @@
  * nudges a dialog and closes a drawer; dragging a drawer down closes it.
  */
 #include "luma-layer-host.h"
+#include "luma-sheet-private.h"
 #include "luma-ui-private.h"
 
 #include <adwaita.h>
@@ -32,6 +33,7 @@ struct _LumaModalHandle {
   GtkWidget *keys_root; /* weak */
   gboolean drawer;
   gboolean closed;
+  LumaSheetFrame *frame; /* a question in the bar's frame (luma-sheet-private.h) */
   guint nudge_source;
 };
 
@@ -45,6 +47,7 @@ static void luma_layer_host_modal_closed(LumaLayerHost *self, LumaModalHandle *h
 static void luma_modal_handle_dispose(GObject *object) {
   LumaModalHandle *self = LUMA_MODAL_HANDLE(object);
   g_clear_handle_id(&self->nudge_source, g_source_remove);
+  g_clear_pointer(&self->frame, luma_sheet_frame_free);
   g_clear_weak_pointer(&self->host);
   g_clear_weak_pointer(&self->card);
   g_clear_weak_pointer(&self->scrim);
@@ -420,6 +423,9 @@ LumaModalHandle *luma_layer_host_present_modal(LumaLayerHost *self, GtkWidget *c
   luma_ui_install();
   gboolean drawer = mode == LUMA_DRAWER_MODE_ALWAYS ||
                     (mode == LUMA_DRAWER_MODE_AUTO && luma_ui_is_phone_width(GTK_WIDGET(self)));
+  /* A question (the destructive confirm) is placed and moved by the window sheets' frame engine: the
+   * bar's place, the whole travel, the swipe; centred no wider than 560 on a tablet. */
+  gboolean question = drawer && luma_sheet_is_question(card);
 
   GtkWidget *scrim = g_object_new(GTK_TYPE_BOX, "hexpand", TRUE, "vexpand", TRUE, "can-focus", FALSE, NULL);
   gtk_widget_add_css_class(scrim, "lumaui-scrim");
@@ -449,10 +455,12 @@ LumaModalHandle *luma_layer_host_present_modal(LumaLayerHost *self, GtkWidget *c
    * while the card exists. */
   g_object_set_data_full(G_OBJECT(card), "luma-modal-handle", g_object_ref(handle), g_object_unref);
 
-  GtkGesture *click = gtk_gesture_click_new();
-  g_signal_connect(click, "released", G_CALLBACK(scrim_released), handle);
-  gtk_widget_add_controller(scrim, GTK_EVENT_CONTROLLER(click));
-  if (drawer) {
+  if (!question) { /* the frame takes a question's taps and swipes */
+    GtkGesture *click = gtk_gesture_click_new();
+    g_signal_connect(click, "released", G_CALLBACK(scrim_released), handle);
+    gtk_widget_add_controller(scrim, GTK_EVENT_CONTROLLER(click));
+  }
+  if (drawer && !question) {
     GtkGesture *drag = gtk_gesture_drag_new();
     g_signal_connect(drag, "drag-end", G_CALLBACK(drawer_drag_end), handle);
     gtk_widget_add_controller(card, GTK_EVENT_CONTROLLER(drag));
@@ -467,6 +475,13 @@ LumaModalHandle *luma_layer_host_present_modal(LumaLayerHost *self, GtkWidget *c
   }
   gtk_overlay_add_overlay(GTK_OVERLAY(self), scrim);
   gtk_overlay_add_overlay(GTK_OVERLAY(self), card);
+  if (question) {
+    gtk_widget_add_css_class(scrim, "luma-sheet-dim");
+    luma_sheet_frame_watch_overlay(GTK_OVERLAY(self));
+    handle->frame = luma_sheet_frame_new(GTK_OVERLAY(self), card, card, scrim, FALSE);
+    luma_sheet_frame_set_posture(handle->frame, luma_sheet_posture(GTK_WIDGET(self)));
+    luma_sheet_frame_enter(handle->frame);
+  }
 
   if (root != NULL) {
     GtkEventController *keys = gtk_event_controller_key_new();
@@ -488,10 +503,12 @@ typedef struct {
   LumaLayerHost *host; /* weak */
   GtkWidget *card;
   GtkWidget *scrim;
+  LumaSheetFrame *frame;
 } Removal;
 
 static gboolean modal_remove(gpointer user_data) {
   Removal *removal = user_data;
+  g_clear_pointer(&removal->frame, luma_sheet_frame_free);
   GtkWidget *widgets[] = {removal->card, removal->scrim};
   for (guint i = 0; i < G_N_ELEMENTS(widgets); i++) {
     if (widgets[i] != NULL && removal->host != NULL &&
@@ -547,6 +564,11 @@ static void luma_layer_host_modal_closed(LumaLayerHost *self, LumaModalHandle *h
   removal->card = handle->card != NULL ? g_object_ref(handle->card) : NULL;
   removal->scrim = handle->scrim != NULL ? g_object_ref(handle->scrim) : NULL;
   guint delay = quiet ? 0 : luma_ui_duration(LUMA_UI_MOTION_DIALOG_FADE_MS, FALSE);
+  /* A question leaves the way it came; it is taken off the layer once it is off screen. */
+  if (handle->frame != NULL) {
+    removal->frame = g_steal_pointer(&handle->frame);
+    delay = quiet ? 0 : luma_sheet_frame_leave(removal->frame, NULL, NULL);
+  }
   if (delay > 0)
     g_timeout_add(delay, modal_remove, removal);
   else
