@@ -256,10 +256,11 @@ def package_jobs(src, base, changed, full=False):
 
 def job_script(job):
     """The job as one bash script, run in the checkout inside its container."""
-    lines = ['#!/bin/bash', 'set -uo pipefail', 'export LANG=C.UTF-8', 'cd "$JOB_SRC"',
-             'git config --global --add safe.directory "*"', 'export PATH=/opt/interim-gh:$PATH']
+    lines = ['#!/bin/bash', 'set -uo pipefail', 'export LANG=C.UTF-8', 'cd "$JOB_SRC"']
     if job['kind'] == 'build':
+        # The pinned Fedora image has no git yet; the workflows install these tools first too.
         lines.append(f'dnf5 -y -q --setopt=keepcache=true install {TOOLS} >/dev/null || exit 90')
+    lines += ['git config --global --add safe.directory "*"', 'export PATH=/opt/interim-gh:$PATH']
     for i, step in enumerate(job['steps']):
         lines += [f'echo "::step {i} {step["name"]}"', '(set -e', step['run'], ')',
                   'rc=$?', f'echo "::result {i} $rc"', '[ $rc = 0 ] || exit $rc']
