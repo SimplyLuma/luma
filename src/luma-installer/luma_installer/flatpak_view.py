@@ -54,6 +54,7 @@ from pathlib import Path
 from . import app_identity, capsule_secrets, flatpak_permissions, permission_views
 
 NSENTER = "/usr/bin/nsenter"
+BWRAP = "/usr/bin/bwrap"
 SANDBOX_BUS = "/run/flatpak/bus"
 SANDBOX_PULSE = "/run/flatpak/pulse/native"
 _BINDS = {"--bind", "--ro-bind", "--bind-try", "--ro-bind-try"}
@@ -431,11 +432,15 @@ PLAN_TIMEOUT = 20.0
 def main(argv: list[str] | None = None) -> int:
     """Run bubblewrap with the view; on any failure, exactly as flatpak asked."""
     argv = list(sys.argv[1:] if argv is None else argv)
-    try:
-        options, command = split(argv)
-    except ValueError as error:
-        log(str(error))
-        return 127
+    if argv[:1] != ["--app"]:
+        # Started as FLATPAK_BWRAP (a stock flatpak, or its other sandboxes): bubblewrap's own arguments.
+        options, command = {}, [BWRAP, *argv]
+    else:
+        try:
+            options, command = split(argv)
+        except ValueError as error:
+            log(str(error))
+            return 127
     environment = dict(os.environ)  # what flatpak gave bubblewrap (empty)
     final = command
     try:
