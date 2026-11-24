@@ -183,7 +183,8 @@ function dump({ winSel, groups, exclude, pairSels }) {
   for (const st of states) {
     // A state may ask for its own viewport (a maximized window fills the desk, so the desk sets its size).
     const vp = st.viewport || (phone && scenario.spec.phone_viewport) || scenario.spec.viewport || { width: 1600, height: 1000 };
-    const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 1, colorScheme: theme, reducedMotion: 'reduce' });
+    // spec.scale: the PNG at that device scale (pixel mode against a 2x capture); boxes stay in CSS px.
+    const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: +(scenario.spec.scale || 1), colorScheme: theme, reducedMotion: 'reduce' });
     const page = await ctx.newPage();
     // Serve the Studio's files from disk when its root is known (the dev server drops bursts
     // of requests), and name every inline Lucide icon: v70 fetches icons/<name>.svg and inlines it.
