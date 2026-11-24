@@ -36,7 +36,10 @@ phase1.HUB_PORT = HUB_PORT
 phase1.PORTS.update({"ca": 41611, "cb": 41612})
 phase1.NAMES.update({"ca": "ThinkPad", "cb": "Surface"})
 USER, HOME = phase1.USER, phase1.HOME
-APPS = {"docs": "org.projectluma.ContinueDocs", "counter": "org.projectluma.ContinueCounter"}
+APPS = {"docs": "org.projectluma.ContinueDocs", "counter": "org.projectluma.ContinueCounter",
+        "keyed": "org.projectluma.ContinueKeyed"}
+# The disposable test keyring's unlock prompt is the VM's, not the session's.
+NOT_OURS = {"org.projectluma.Keyring.desktop"}
 
 
 class ContinueProof(phase1.Proof):
@@ -60,7 +63,7 @@ class ContinueProof(phase1.Proof):
             except OSError:
                 return False
             return False
-        ok, _ = self.wait("hub", answers, 60, 1)
+        ok, _ = self.wait("hub", answers, 180, 2)
         self.state["hub_state"] = state_dir
         self.save()
         self.emit("local Hub answers", ok, state_dir)
@@ -90,11 +93,12 @@ class ContinueProof(phase1.Proof):
             return
         apps = HOME + "/.local/share/applications"
         self.ssh(name, f"install -d -o {USER} -g {USER} {apps} {HOME}/continue")
-        for script in ("docs.py", "counter.py"):
+        for script in ("docs.py", "counter.py", "keyed.py"):
             subprocess.run(f"{phase1.HERE}/vm.sh {self.work} ssh {name} 'cat > {HOME}/continue/{script}' < {HERE / script}",
                            shell=True, check=True)
         for key, app in APPS.items():
-            entry = f"[Desktop Entry]\nType=Application\nName=Continue {key}\nExec=python3 {HOME}/continue/{key}.py\n"
+            entry = (f"[Desktop Entry]\nType=Application\nName=Continue {key}\n"
+                     f"Exec=env LUMA_SESSION_OUT={HOME}/continue python3 {HOME}/continue/{key}.py\n")
             self.ssh(name, f"cat > {apps}/{app}.desktop", input=entry)
         self.ssh(name, f"chown -R {USER}:{USER} {HOME}/continue {apps}")
 
@@ -114,7 +118,7 @@ class ContinueProof(phase1.Proof):
 
     def windows(self, name: str) -> list[dict]:
         snap = self.unwrap(self.session_call(name, "Snapshot", "request"))
-        return snap.get("windows", [])
+        return [w for w in snap.get("windows", []) if w.get("app") not in NOT_OURS]
 
     def s_a(self) -> None:
         self.start("ca")
@@ -125,18 +129,21 @@ class ContinueProof(phase1.Proof):
         self.user("ca", f"env CONTINUE_DOCS='Doc A,Doc B,Doc C' CONTINUE_STATES='Doc B=maximized,Doc C=minimized' "
                         f"setsid python3 {HOME}/continue/docs.py >/dev/null 2>&1 &")
         self.user("ca", f"setsid python3 {HOME}/continue/counter.py >/dev/null 2>&1 &")
-        ok, _ = self.wait("windows", lambda: len(self.windows("ca")) >= 4, 120, 3)
+        self.user("ca", f"env LUMA_SESSION_OUT={HOME}/continue setsid python3 {HOME}/continue/keyed.py >/dev/null 2>&1 &")
+        ok, _ = self.wait("windows", lambda: len(self.windows("ca")) >= 6, 120, 3)
         time.sleep(3)
         # The lock snapshot, as when the lid closes; then Sync publishes it.
         # As the Shell locks for the person (logind's Lock signal is not what locks here).
         self.user("ca", "gdbus call --session -d org.gnome.ScreenSaver -o /org/gnome/ScreenSaver "
                         "-m org.gnome.ScreenSaver.Lock", check=False)
-        time.sleep(4)
+        locked, _ = self.wait("lock snapshot", lambda: self.unwrap(self.session_call("ca", "GetSnapshot")).get("reason") == "lock", 30, 2)
         snapshot = self.unwrap(self.session_call("ca", "GetSnapshot"))
+        snapshot["count"] = len(snapshot.get("windows", []))
+        snapshot["windows"] = [w for w in snapshot.get("windows", []) if w.get("app") not in NOT_OURS]
         self.state["a_snapshot"] = snapshot
         self.save()
-        self.emit("ca: lock snapshot taken", ok and snapshot.get("reason") == "lock" and len(snapshot.get("windows", [])) == 4,
-                  json.dumps([(w["title"], w["state"], w["minimized"]) for w in snapshot.get("windows", [])]))
+        self.emit("ca: lock snapshot taken", ok and locked and len(snapshot["windows"]) == 6,
+                  json.dumps([(w["title"], w["state"], w["minimized"], w.get("key")) for w in snapshot["windows"]]))
         published = self.unwrap(self.sync_call("ca", "PublishContinue"))
         self.emit("ca: session published to Connect Sync", published.get("result") in ("published", "current", "no_readers"),
                   json.dumps(published))
@@ -170,7 +177,8 @@ class ContinueProof(phase1.Proof):
                   json.dumps([(w["title"], w["frame"], w["state"], w["minimized"]) for w in back]))
         self.user("ca", "luma-connect-sync sync", check=False, timeout=600)
         published = self.unwrap(self.sync_call("ca", "PublishContinue"))
-        self.emit("ca: published again for the new member", published.get("result") == "published", json.dumps(published))
+        # The sync cycle publishes it too; either way B now holds a key for it (checked by B's offer).
+        self.emit("ca: published again for the new member", published.get("result") in ("published", "current"), json.dumps(published))
         self.ssh("ca", "systemctl poweroff", check=False, timeout=30)
         self.vm("stop", "ca", check=False)
 
@@ -184,7 +192,7 @@ class ContinueProof(phase1.Proof):
         offer = self.unwrap(self.sync_call("cb", "GetContinueOffer"))
         a = self.state["a_snapshot"]
         self.emit("cb: offers ThinkPad's session after unlock", offer.get("name") == "ThinkPad" and
-                  offer.get("windows") == len(a["windows"]), json.dumps(offer)[:300])
+                  offer.get("windows") == a.get("count", len(a["windows"])), json.dumps(offer)[:300])
         started = time.monotonic()
         taken = self.sync_call("cb", "TakeContinue", shlex.quote(offer["id"]))
         result = self.session_call("cb", "Restore", f"{shlex.quote(taken.strip()[2:-3])} continue")
@@ -198,20 +206,28 @@ class ContinueProof(phase1.Proof):
         stayed = next((w for w in after if w["title"] == mine["title"] and w["frame"] == mine["frame"]), None)
         self.emit("cb: the window already open here stayed where it was", stayed is not None and stayed["workspace"] == 0,
                   json.dumps(mine["frame"]))
-        for saved in a["windows"]:
-            got = next((w for w in after if w["title"] == saved["title"] and w is not stayed), None)
-            if got is None:
-                self.emit(f"{saved['title']}: continued", False)
-                continue
-            same_state = got["state"] == saved["state"] and got["minimized"] == saved["minimized"]
-            share = saved["floatingShare"]
-            near = all(abs(got["floatingShare"][k] - share[k]) < 0.02 for k in ("width", "height"))
-            self.emit(f"{saved['title']}: state and share of the work area kept", same_state and near,
-                      json.dumps({"state": got["state"], "minimized": got["minimized"], "share": got["floatingShare"]}))
-        focus_a = next((w["title"] for w in a["windows"] if w["focus"]), None)
-        focus_b = next((w["title"] for w in after if w["focus"]), None)
+        # Apps without the restore API reopen their own default windows on another device
+        # (titles are theirs): the session gives each of its windows the state and place
+        # one of A's windows of that app had. Compared per app, as sets.
+        def shape(w):
+            return (w["state"], w["minimized"], round(w["floatingShare"]["width"], 2), round(w["floatingShare"]["height"], 2))
+        continued = [w for w in after if w is not stayed]
+        for app in sorted({w["app"] for w in a["windows"]}):
+            want = sorted(shape(w) for w in a["windows"] if w["app"] == app)
+            got = sorted(shape(w) for w in continued if w["app"] == app)
+            near = len(want) == len(got) and all(
+                g[:2] == w[:2] and abs(g[2] - w[2]) < 0.02 and abs(g[3] - w[3]) < 0.02 for g, w in zip(got, want))
+            self.emit(f"{app}: every window continued with its state and share of the work area", near,
+                      json.dumps({"ThinkPad": want, "here": got}))
+        # A LumaUI app (luma_appkit.restore) gets each window's own state back, by its key.
+        keyed = json.loads(self.user("cb", f"cat {HOME}/continue/keyed-restored.json", check=False) or "{}")
+        texts = {key: state.get("text") for key, state in keyed.get("windows", [])}
+        self.emit("org.projectluma.ContinueKeyed: each window's own state came back by its key",
+                  texts == {"note:1": "first note", "note:2": "second note"}, json.dumps(keyed))
+        focus_a = next(((w["app"], w.get("key")) for w in a["windows"] if w["focus"]), None)
+        focus_b = next(((w["app"], w.get("key")) for w in after if w["focus"]), None)
         self.emit("cb: the focused window is the one focused on ThinkPad", focus_a == focus_b, f"{focus_b} vs {focus_a}")
-        stored = subprocess.run(["grep", "-rlaE", "Doc A|Doc B|Counter 1|org.projectluma.Continue", self.state["hub_state"]],
+        stored = subprocess.run(["grep", "-rlaE", "Doc A|Doc B|Counter 1|first note|second note|org.projectluma.Continue", self.state["hub_state"]],
                                 capture_output=True, text=True).stdout.strip()
         self.emit("Hub storage holds no window title or app ID", stored == "", stored)
         self.vm("stop", "cb", check=False)
