@@ -84,6 +84,7 @@ rules() { # rules BASE MERGE: rules 1-3 in the pinned Fedora image the Source ch
   grep -qE '^(GTK4|LIBADWAITA|FIGTREE|LUMA_DEVELOPER_PLATFORM)_' <(git diff "$base" "$merge" -- config/desktop/inputs.env | sed -n 's/^[-+]//p') && toolkit=1
   podman run --rm --security-opt label=disable --pull=never -v "$W:$W" -w "$W/src" \
     -v "$HERE/gh:/opt/interim-gh/gh:ro" -v "$HERE/sync-noop:/opt/interim-gh/sync:ro" -v "$ROOT/cache/gh:/opt/interim-gh/cache:ro" \
+    -v "$ART:/opt/interim-artifacts:ro" -e LUMA_INTERIM_TOOLKIT=/opt/interim-artifacts \
     -e LUMA_INTERIM_GH_CACHE=/opt/interim-gh/cache -e PATH=/opt/interim-gh:/usr/bin:/bin -e TOOLKIT=$toolkit \
     -e BASE="$base" -e HEAD_REV="$merge" localhost/luma-interim-ci:2 bash -c '
       set -uo pipefail; git config --global --add safe.directory "*"; fail=0

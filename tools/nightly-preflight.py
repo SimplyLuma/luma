@@ -14,7 +14,8 @@ that set it.
 With --artifacts DIR (or LUMA_INTERIM_ARTIFACTS), a pin is first looked up in
 DIR/<commit>/<artifact>/, the layout tools/interim/ci.py writes for the main
 commit that set it, before GitHub is asked. Interim merges set pins in their
-merge commits, which GitHub has never seen.
+merge commits, which GitHub has never seen. Toolkit RPMs (the platform) are
+looked up in the interim toolkit cohort scripts/os/admit-desktop-toolkit.py pins.
 
 The installer media's Atlas pin (config/os/media.env) is checked too. No CI
 job builds Atlas, so it is never fetched: a missing one is reported with the
@@ -133,6 +134,20 @@ def interim_artifact(artifacts, commit, nevra, out, wanted):
     return None
 
 
+def interim_cohort(root, sha):
+    """The interim toolkit cohort (tools/interim/ci.py toolkit) scripts/os/admit-desktop-toolkit.py pins at sha."""
+    import ast
+    done = subprocess.run(['git', '-C', str(root), 'show', f'{sha}:scripts/os/admit-desktop-toolkit.py'],
+                          capture_output=True, text=True)
+    if done.returncode:
+        return None
+    for node in ast.parse(done.stdout).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, 'id', None) == 'interim' for t in node.targets):
+            value = ast.literal_eval(node.value)
+            return value['commit'] if value else None
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--sha', required=True)
@@ -156,6 +171,12 @@ def main():
             source = interim_artifact(Path(args.artifacts), commit, nevra, args.out, set(missing))
             if source:
                 print(f'fetched {nevra} from interim CI {commit[:8]} ({source})')
+            # The toolkit cohort's RPMs (the platform) live in the interim run that built it.
+            cohort = interim_cohort(args.root, args.sha)
+            if not source and cohort:
+                source = interim_artifact(Path(args.artifacts), cohort, nevra, args.out, set(missing))
+                if source:
+                    print(f'fetched {nevra} from the interim toolkit cohort {cohort[:8]} ({source})')
         try:
             for run_id in runs(args.root, commit) if commit and not source else []:
                 source = fetch(run_id, nevra, args.out, set(missing))
