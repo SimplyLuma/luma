@@ -944,8 +944,9 @@ squircle (30%, CSS corner-shape: squircle) and lit as its
 `data-icon="lit"` (top sheen, bottom shade, 1 px white top rim, 0.5 px
 white ring, 1 px dark bottom rim, each following the corner). An icon
 without a plate sits on the dock's own gradient plate; the show-apps
-glyph keeps its mask. `LumaIconMask` gains `squircle` and `lit` uniforms
-(0 by default). For the dock's tiles only (`syncAppIconPlate(..., dock)`)
+glyph keeps its mask. `LumaIconMask` gains `squircle` and `lit` uniforms,
+set on every paint from the effect's `squircle`/`lit` fields (off unless the
+dock sets them; the GL program is shared, so an unset uniform would leak). For the dock's tiles only (`syncAppIconPlate(..., dock)`)
 the plate helper follows group transforms (Prairie r42 draws the r40 art
 1.12 times about the centre: plate 963.2 of 1024), and a plated icon keeps
 the tile's size in layout so a clip that sizes to its child stays the tile;

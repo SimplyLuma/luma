@@ -21,15 +21,17 @@ that sizes to its child stays the tile; St draws the larger texture into
 that box and the plate's scale shows it. Banners, offers and the overlay
 indicator read and draw icons as before.
 
-LumaIconMask gains squircle and lit uniforms (0 by default: unchanged for
-every other user).
+LumaIconMask gains squircle and lit uniforms, off unless an effect's
+squircle or lit field is set (the dock's). Every mask sets both on each
+paint: the GL program is shared by all of them, so a uniform one left unset
+would keep another icon's value.
 ---
  data/theme/luma-shelf.css |  4 ++
- js/ui/iconMask.js         | 73 +++++++++++++++++++++---------
+ js/ui/iconMask.js         | 78 +++++++++++++++++++++++---------
  js/ui/lumaAppIconPlate.js | 94 ++++++++++++++++++++++++++++++++-------
  js/ui/shelf.js            | 37 +++++++++++++--
  js/ui/shelfMetrics.js     |  8 ++--
- 5 files changed, 174 insertions(+), 42 deletions(-)
+ 5 files changed, 179 insertions(+), 42 deletions(-)
 
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
 index 68bf5b6..81d0162 100644
@@ -44,7 +46,7 @@ index 68bf5b6..81d0162 100644
 + * shadow): an app icon without a plate of its own sits on that one. */
 +.luma-shelf-dock-island #dash .dash-item-container .overview-tile .overview-icon .luma-app-icon-plate { background-color: transparent; }
 diff --git a/js/ui/iconMask.js b/js/ui/iconMask.js
-index bdf60d0..33f78ef 100644
+index bdf60d0..eb91e35 100644
 --- a/js/ui/iconMask.js
 +++ b/js/ui/iconMask.js
 @@ -8,15 +8,30 @@ import St from 'gi://St';
@@ -172,6 +174,18 @@ index bdf60d0..33f78ef 100644
      if (plate === null && icon.gicon)
          clip.add_style_class_name('luma-app-icon-plate');
      else
+@@ -142,6 +175,11 @@ class LumaIconMask extends Shell.GLSLEffect {
+ 
+     vfunc_paint_target(node, paintContext) {
+         setActorMapping(this, 'mask');
++        // Every mask states its corner shape and lighting on each paint: the GL
++        // program is shared by all of them, so a uniform one leaves unset keeps
++        // another icon's value (the dock's lit squircle on a banner tile).
++        this.set_uniform_float(this.get_uniform_location('squircle'), 1, [this.squircle ? 1 : 0]);
++        this.set_uniform_float(this.get_uniform_location('lit'), 1, [this.lit ? 1 : 0]);
+         smoothOffscreenSampling(this);
+         super.vfunc_paint_target(node, paintContext);
+     }
 diff --git a/js/ui/lumaAppIconPlate.js b/js/ui/lumaAppIconPlate.js
 index 114890d..265888e 100644
 --- a/js/ui/lumaAppIconPlate.js
@@ -317,7 +331,7 @@ index 114890d..265888e 100644
  }
  
 diff --git a/js/ui/shelf.js b/js/ui/shelf.js
-index 5016a12..50463cc 100644
+index 5016a12..410bcfa 100644
 --- a/js/ui/shelf.js
 +++ b/js/ui/shelf.js
 @@ -15,7 +15,7 @@ import {MediaIslandGuard} from './lumaMediaIslandGuard.js';
@@ -368,8 +382,8 @@ index 5016a12..50463cc 100644
 +                effect.set_uniform_float(
 +                    effect.get_uniform_location('radius'), 1,
 +                    [DOCK_ICON_CORNER_RATIO]);
-+                effect.set_uniform_float(effect.get_uniform_location('squircle'), 1, [1]);
-+                effect.set_uniform_float(effect.get_uniform_location('lit'), 1, [1]);
++                effect.squircle = true;
++                effect.lit = true;
 +                bin.add_effect_with_name('luma-icon-mask', effect);
 +                bin.clip_to_allocation = true;
 +            } catch (error) {
