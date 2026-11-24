@@ -45,13 +45,16 @@ function appWindows() {
         .filter(w => w.get_window_type() === Meta.WindowType.NORMAL && !w.is_override_redirect()));
 }
 
-async function windowTitled(title, timeoutMs = 20000) {
+async function windowTitled(title, timeoutMs = 240000) {
     for (let i = 0; i < timeoutMs / 100; i++) {
         const w = appWindows().find(x => x.get_title() === title && x.get_frame_rect().width > 0);
-        if (w)
+        if (w) {
+            trace(`window ${title} after ${i * 100} ms`);
             return w;
+        }
         await sleep(100);
     }
+    trace(`window ${title} not seen in ${timeoutMs} ms`);
     return null;
 }
 
@@ -178,6 +181,18 @@ async function restorePhase(session) {
     const {expected, stacking, keyed} = JSON.parse(new TextDecoder().decode(
         GLib.file_get_contents(`${out}/expected.json`)[1]));
     await waitRestore(session);
+    // Every window, including one that comes after the restore's budget
+    // (Xwayland can take that long to start here), before measuring.
+    for (const e of expected)
+        await windowTitled(e.title, 90000);
+    await sleep(2000);
+    if (phase === 'late') {
+        check('the late X11 window is reported, then placed when it comes',
+            session._lastResult?.unplaced?.includes('org.projectluma.ContinueX11.desktop'),
+            JSON.stringify(session._lastResult?.unplaced));
+        await windowTitled('X11 window', 90000);
+        await sleep(2000);
+    }
     const now = appWindows();
     const measured = now.map(describe);
     records.push({measured, stacking: now.map(w => w.get_title())});
@@ -231,10 +246,16 @@ async function remapPhase(session) {
     snapshot.device = 'another-device';
     session.restore(snapshot, 'continue');
     await waitRestore(session);
-    const area = global.workspace_manager.get_active_workspace().get_work_area_for_monitor(0);
+    // Shares are of the work area the restore placed in; Luma's dock can
+    // reserve or release its space afterwards.
+    const area = session._lastResult?.workAreas?.[0] ??
+        global.workspace_manager.get_active_workspace().get_work_area_for_monitor(0);
     const measured = appWindows().map(describe);
     records.push({measured, area: r(area)});
     for (const saved of snapshot.windows) {
+        // Windows that share a title are told apart by key (restore phase).
+        if (snapshot.windows.filter(w => w.title === saved.title).length > 1)
+            continue;
         const m = measured.find(w => w.title === saved.title);
         if (!m) {
             check(`${saved.title}: reopened`, false);
@@ -260,16 +281,49 @@ async function remapPhase(session) {
     }
 }
 
+// The snapshot that came through the Hub, continued here: this device
+// already has a window, so the session opens on a new workspace and the
+// window here stays where it is.
+async function continuePhase(session) {
+    const snapshot = JSON.parse(new TextDecoder().decode(
+        GLib.file_get_contents(`${out}/continued.json`)[1]));
+    launch('org.projectluma.ContinueCounter.desktop');
+    const mine = await windowTitled('Counter 1');
+    await place(mine, {x: 200, y: 200, width: 600, height: 400});
+    const before = r(mine.get_frame_rect());
+    const workspaces = global.workspace_manager.get_n_workspaces();
+    session.restore(snapshot, 'continue');
+    const banner = session._banner?._notification;
+    check('restoring banner', banner?.title === `Continuing from ${snapshot.deviceName}`, banner?.title);
+    await waitRestore(session);
+    check('the window already here stays', same(r(mine.get_frame_rect()), before) &&
+        mine.get_workspace().index() === 0, show(mine.get_frame_rect()));
+    const placed = appWindows().filter(w => w !== mine);
+    check('every window continued', placed.length === snapshot.windows.length,
+        `${placed.length} of ${snapshot.windows.length}: ${placed.map(w => w.get_title()).join(', ')}`);
+    check('on a new workspace', placed.every(w => w.is_on_all_workspaces() || w.get_workspace().index() >= workspaces - 1),
+        placed.map(w => w.get_workspace()?.index()).join(','));
+    const focus = snapshot.windows.find(w => w.focus)?.title;
+    check('focus continued', global.display.focus_window?.get_title() === focus,
+        `${global.display.focus_window?.get_title()} vs ${focus}`);
+}
+
 async function main() {
     trace(`started ${phase}`);
     await sleep(2000);
     try {
-        const {LumaSession} = await import(`file://${modulePath}`);
-        const session = new LumaSession();
+        // The Luma Shell runs its own; a stock Shell gets the module under test.
+        let session = Main.lumaSession;
+        if (!session) {
+            const {LumaSession} = await import(`file://${modulePath}`);
+            session = new LumaSession();
+        }
         if (phase === 'save')
             await savePhase(session);
-        else if (phase === 'restore')
+        else if (phase === 'restore' || phase === 'late')
             await restorePhase(session);
+        else if (phase === 'continue')
+            await continuePhase(session);
         else
             await remapPhase(session);
     } catch (error) {

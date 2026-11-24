@@ -1261,6 +1261,15 @@
       "gtk_symbolic_sha256": "446c1b2660a24c90b46b339c0643c4cd9d0b5fe45edd9480f72e600d837b0156"
     },
     {
+      "lucide": "layers-2",
+      "icon": "lumaui-layers-2-symbolic",
+      "source": "upstream/lucide/lumaui/layers-2.svg",
+      "sha256": "6dfac4c20e568faf63b7794fdf70127e937dfdc781b56f901103d3b32581aab1",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "a08d8899d73333a4d0f3094072d0247c97e1800b47990fe638558cb376aa0603",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/layers-2.svg"
+    },
+    {
       "lucide": "layout-dashboard",
       "icon": "lumaui-layout-dashboard-symbolic",
       "source": "upstream/lucide/lumaui/layout-dashboard.svg",
@@ -1711,6 +1720,15 @@
       "sha256": "f99c0ca3045aafca1173a06e9b88e32e9170b91d1e78fc82661928c28eff993a",
       "upstream_version": "1.39.0",
       "gtk_symbolic_sha256": "b5b1de2134d15487909bbdfe1d5fd680d74b8524c6a724730d6c85a58d656727"
+    },
+    {
+      "lucide": "panel-top",
+      "icon": "lumaui-panel-top-symbolic",
+      "source": "upstream/lucide/lumaui/panel-top.svg",
+      "sha256": "dd2ae59737988f060d56eccd0e36c9db3149c8757b8cddf600cc981988bb98f4",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "d75a59c5641d2b3906cc87cc62bf8cba76f98ac43020e4ba632a2ad73924da80",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/panel-top.svg"
     },
     {
       "lucide": "paperclip",

@@ -5,6 +5,12 @@ import time
 
 from Xlib import X, display, Xatom
 
+# A slow start (run.sh's late-window run): map only after the restore's
+# 20 s budget, so the window is placed as a late arrival.
+_delay = __import__("os").environ.get("CONTINUE_X11_DELAY_FILE")
+if _delay and __import__("os").path.exists(_delay):
+    time.sleep(25)
+
 d = display.Display()
 screen = d.screen()
 win = screen.root.create_window(0, 0, 500, 400, 0, screen.root_depth, X.InputOutput, X.CopyFromParent,

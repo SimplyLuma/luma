@@ -1988,6 +1988,10 @@ class DepotWindow(UpdatesPage, AppWindow):
             return
         details = [f"From {app.source_title}" if app.source_title else "",
                    megabytes(app.download_bytes) if app.download_bytes else ""]
+        from luma_installer import depot_access
+        if depot_access.shows_sheet(app):
+            self._ask_with_sheet(app, " \u00b7 ".join(part for part in details if part))
+            return
         dialog = Adw.AlertDialog(
             heading=f"Install {app.name}?",
             body=" \u00b7 ".join(part for part in details if part) or None)
@@ -2021,6 +2025,54 @@ class DepotWindow(UpdatesPage, AppWindow):
         dialog.set_close_response("cancel")
         dialog.connect("response", lambda _d, name: self._install(app) if name == "install" else None)
         dialog.present(self)
+
+    def _ask_with_sheet(self, app: App, details: str) -> None:
+        """ADR-052 step 3: every route asks with Valet's sheet (Files, Uses, the Never line)."""
+        from luma_appkit import TextButton
+        from luma_appkit.structure_layers import LayerHost
+        from luma_installer import depot_access
+        from luma_installer.valet_access import Access, AccessSheet
+        access = Access(depot_access.plan_for_app(app), native=app.package_kind == "deb")
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        card.set_name("dp-install-sheet")
+        card.add_css_class("lumaui-dialog")
+        card.add_css_class("dp-install-sheet")
+        title = Gtk.Label(label=f"Install {app.name}?", xalign=0, wrap=True)
+        title.add_css_class("dp-install-sheet-title")
+        card.append(title)
+        if details:
+            line = Gtk.Label(label=details, xalign=0, wrap=True)
+            line.add_css_class("dp-acc-note")
+            card.append(line)
+        sheet = AccessSheet()
+        sheet.set_access(access)
+        room = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                  max_content_height=560, vexpand=True)
+        room.set_child(sheet)
+        card.append(room)
+        notes = [SIGN_IN[app.sign_in][0] if app.sign_in in SIGN_IN and app.sign_in != "none" else "",
+                 app.runtime_note or ""]
+        for note in filter(None, notes):
+            line = Gtk.Label(label=note, xalign=0, wrap=True)
+            line.add_css_class("dp-acc-note")
+            card.append(line)
+        actions = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        actions.add_css_class("dp-install-sheet-actions")
+        handle = None
+
+        def answer(install: bool) -> None:
+            if handle is not None:
+                handle.close(quiet=True)
+            if install:
+                depot_access.choose(app.app_id, access.chosen())
+                self._install(app)
+
+        cancel = TextButton("Cancel", style="quiet", on_click=lambda *_a: answer(False))
+        go = TextButton("Install", style="key", on_click=lambda *_a: answer(True))
+        actions.append(cancel)
+        actions.append(go)
+        card.append(actions)
+        handle = LayerHost.window_host(self).present_modal(card, on_cancel=lambda: None, initial_focus=go)
 
     # ── Installing (continued) ───────────────────────────────────────────
 
@@ -2129,7 +2181,14 @@ class DepotWindow(UpdatesPage, AppWindow):
             handler = getattr(listener, "install_finished", None)
             if handler is not None:
                 handler(app.app_id, result, job is not None and job.cancellable.is_cancelled())
+        from luma_installer import depot_access
+        chosen = depot_access.take(app.app_id)  # a Debian capsule's was taken by its install
         if result.ok:
+            if chosen and app.flatpak_id:
+                try:
+                    depot_access.record_flatpak(app.flatpak_id, chosen)
+                except Exception as error:  # noqa: BLE001 - installed; Settings can still change it
+                    print(f"depot: permissions not recorded for {app.flatpak_id}: {error}")
             self.jobs.pop(app.app_id, None)
             self.installer.installed(self._installed_loaded)
         elif job is not None:
