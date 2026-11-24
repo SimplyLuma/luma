@@ -383,3 +383,9 @@ entry, and shows on when either allows it. Without the interface nothing is
 drawn and the old rows stay. The `layers-2` and `panel-top` glyphs are
 Prairie's (platform 1.luma.154). Test:
 `luma-settings-layer-shell`; conform: `settings-overlay-perms`.
+
+`0113-lumaui-windows-reopen-after-restart.patch`: Windows & Workspaces gets a
+Windows group with "Reopen windows after restart" (Lucide `rotate-ccw`),
+bound to `org.projectluma.session` `reopen-windows`, the shell's session
+restore (ADR-055, gnome-shell 0392). Without that schema the group is left
+out. Control center .78.
