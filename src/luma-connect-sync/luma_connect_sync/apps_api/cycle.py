@@ -269,6 +269,10 @@ class AppsCycle:
         api = self.api
         owner, app = store.owner, store.app
         record = self._directory_record(store, entry)
+        # Labels another device of the account uses for this app are fetched here too, whether or not the app wrote them here.
+        for label in dirmod.Directory.live_labels(record):
+            if label in entry["labels"] and store.zone(label, create=False) is None:
+                store.zone(label, epoch=dirmod.Directory.epoch(record, label))
         self._apply_zone_epochs(store, record)
         labels = [label for label in store.labels() if label in entry["labels"]]
         total = sum(api.store(o, a).usage()["record_bytes"] + api.store(o, a).usage()["asset_bytes"]

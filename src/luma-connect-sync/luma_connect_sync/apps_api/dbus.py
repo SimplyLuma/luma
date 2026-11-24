@@ -25,8 +25,9 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
+from . import directory as dirmod  # noqa: E402
 from . import identity  # noqa: E402
-from .limits import CALL_DEADLINE, COPY_DEADLINE, IN_FLIGHT, ApiError  # noqa: E402
+from .limits import CALL_DEADLINE, COPY_DEADLINE, IN_FLIGHT, ApiError, check_label  # noqa: E402
 
 log = logging.getLogger("luma-connect-sync")
 OBJECT_PATH = "/org/projectluma/ConnectSync1/Apps"
@@ -113,8 +114,9 @@ def v_status(status: dict) -> dict:
 class AppsPortal:
     """The implementation object. ``api_provider()`` gives the current AppsApi (it changes when the person signs in)."""
 
-    def __init__(self, api_provider, wake=None, proc: Path = PROC, trust_any_portal: bool = False) -> None:
+    def __init__(self, api_provider, wake=None, proc: Path = PROC, trust_any_portal: bool = False, roots=None) -> None:
         self.api_provider = api_provider
+        self.roots = roots                            # tests only: Flatpak installations to accept
         self.wake = wake or (lambda: None)
         self.proc = proc
         self.trust_any_portal = trust_any_portal      # tests only: a session bus without a real portal service
@@ -127,6 +129,7 @@ class AppsPortal:
     # ------------------------------------------------------------ registration
     def register(self, connection: Gio.DBusConnection) -> None:
         self.connection = connection
+        self.main_context = GLib.MainContext.ref_thread_default()
         node = Gio.DBusNodeInfo.new_for_xml(introspection())
         connection.register_object(OBJECT_PATH, node.interfaces[0], self._call, None, None)
         connection.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus",
@@ -165,7 +168,14 @@ class AppsPortal:
         return unit_of(self._pid(sender), self.proc) == PORTAL_UNIT
 
     # ------------------------------------------------------------ calls
-    def _call(self, connection, sender, _path, _interface, method, parameters, invocation) -> None:
+    def _call(self, connection, sender, path, interface, method, parameters, invocation) -> None:
+        try:
+            self._dispatch_call(sender, method, parameters, invocation)
+        except Exception:  # noqa: BLE001 - every call gets an answer, whatever went wrong before its worker started
+            log.exception("%s failed before it ran", method)
+            invocation.return_dbus_error(f"{ERROR}.Failed", "The call couldn't be handled.")
+
+    def _dispatch_call(self, sender, method, parameters, invocation) -> None:
         if not self.portal_peer(sender):
             invocation.return_dbus_error(f"{ERROR}.Refused", "Only the Sync portal may call this.")
             return
@@ -179,24 +189,21 @@ class AppsPortal:
         extra_fd = -1
         if method == "PutAsset":
             try:
-                extra_fd = fds.get(args[2]) if fds is not None else -1
-            except GLib.Error:
+                extra_fd = fds.get(int(args[3])) if fds is not None else -1     # (zone, record, name, fd, base, options)
+            except (GLib.Error, TypeError, ValueError, IndexError):
                 extra_fd = -1
         try:
             caller = identity.resolve_caller(str(caller_info.get("app_id", "")), str(caller_info.get("kind", "")), pidfd,
-                                             str(caller_info.get("sender", "")), proc=self.proc)
+                                             str(caller_info.get("sender", "")), proc=self.proc, roots=self.roots)
         except ApiError as error:
-            for fd in (pidfd, extra_fd):
-                if fd >= 0:
-                    os.close(fd)
+            if extra_fd >= 0:
+                os.close(extra_fd)
             invocation.return_dbus_error(f"{ERROR}.{ApiError.KINDS[error.kind]}", str(error))
             return
         finally:
+            # The pidfd is needed only for the check above; each descriptor is closed exactly once.
             if pidfd >= 0:
-                try:
-                    os.close(pidfd)
-                except OSError:
-                    pass
+                os.close(pidfd)
         pool_key = (caller.app, str(caller.installation), caller.commit)
         with self.lock:
             pool = self.pools.get(pool_key)
@@ -206,12 +213,16 @@ class AppsPortal:
                         old.shutdown(wait=False)
                     self.pools = dict(list(self.pools.items())[16:])
                 pool = self.pools[pool_key] = ThreadPoolExecutor(max_workers=IN_FLIGHT, thread_name_prefix="app")
-        answered = threading.Event()
+        answered = threading.Lock()
+        done = [False]
 
         def reply(fn, *a) -> bool:
-            if not answered.is_set():
-                answered.set()
-                fn(*a)
+            # GDBus invocations may be answered from any thread; exactly one answer goes out.
+            with answered:
+                if done[0]:
+                    return False
+                done[0] = True
+            fn(*a)
             return False
 
         def timeout() -> bool:
@@ -219,7 +230,9 @@ class AppsPortal:
             return False
 
         deadline = COPY_DEADLINE + CALL_DEADLINE if method == "PutAsset" else CALL_DEADLINE
-        GLib.timeout_add(int(deadline * 1000), timeout)
+        source = GLib.timeout_source_new(int(deadline * 1000))
+        source.set_callback(lambda *_: timeout())
+        source.attach(self.main_context)
 
         def run() -> None:
             api = self.api_provider()
@@ -241,21 +254,21 @@ class AppsPortal:
                     for fd in out_fds:
                         fd_list.append(fd)
                         os.close(fd)
-                    GLib.idle_add(reply, invocation.return_value_with_unix_fd_list, variant, fd_list)
+                    reply(invocation.return_value_with_unix_fd_list, variant, fd_list)
                 else:
-                    GLib.idle_add(reply, invocation.return_value, variant)
+                    reply(invocation.return_value, variant)
             except ApiError as error:
                 if api is not None and ctx is not None and ctx.store is not None:
                     api.metrics.error(ctx.owner, ctx.app, error.kind)
                     if error.limit:
                         api.metrics.refusal(ctx.owner, ctx.app, error.limit)
                 message = f"{error.limit}: {error}" if error.limit else str(error)
-                GLib.idle_add(reply, invocation.return_dbus_error, f"{ERROR}.{ApiError.KINDS[error.kind]}", message)
+                reply(invocation.return_dbus_error, f"{ERROR}.{ApiError.KINDS[error.kind]}", message)
             except Exception as error:  # noqa: BLE001
                 log.exception("%s failed", method)
                 if api is not None and ctx is not None and ctx.store is not None:
                     api.metrics.error(ctx.owner, ctx.app, "failed")
-                GLib.idle_add(reply, invocation.return_dbus_error, f"{ERROR}.Failed", type(error).__name__)
+                reply(invocation.return_dbus_error, f"{ERROR}.Failed", type(error).__name__)
             finally:
                 if extra_fd >= 0:
                     try:
@@ -276,6 +289,10 @@ class AppsPortal:
             raise ApiError("refused", "This app's publisher can't be verified, so Sync keeps nothing for it.")
         if method == "Subscribe":
             zones = [str(z) for z in args[0]][:64]
+            for label in zones:
+                api.zone_status(ctx, check_label(label))      # a bad label is refused before it is remembered
+                if ctx.store.zone(label, create=False) is None:
+                    ctx.store.zone(label, epoch=dirmod.Directory.epoch(api.directory.get(ctx.owner, ctx.app), label))
             with self.lock:
                 entry = self.subs.setdefault(ctx.caller.sender, {"key": ctx.store.key, "caller": ctx.caller, "zones": set()})
                 entry["zones"] |= set(zones)
@@ -283,7 +300,8 @@ class AppsPortal:
             return None, []
         if method == "Save":
             zone, records, options = args
-            return GLib.Variant("(aa{sv})", ([v_result(r) for r in api.save(ctx, zone, [list(r) for r in records], dict(options))],)), []
+            records = [[name, bytes(value), base] for name, value, base in records]
+            return GLib.Variant("(aa{sv})", ([v_result(r) for r in api.save(ctx, zone, records, dict(options))],)), []
         if method == "Delete":
             zone, items, _options = args
             return GLib.Variant("(aa{sv})", ([v_result(r) for r in api.delete(ctx, zone, [list(i) for i in items])],)), []
