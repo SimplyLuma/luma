@@ -68,7 +68,11 @@ G_BEGIN_DECLS
  *   nothing is stored and every call but status is refused.
  * @LUMA_SYNC_STATUS_NOT_APPROVED: Luma hasn't approved this app (or approved
  *   another publisher's build of it).
- * @LUMA_SYNC_STATUS_REVOKED: Luma withdrew the app's approval.
+ * @LUMA_SYNC_STATUS_REVOKED: Luma withdrew the app's approval ("Stopped by
+ *   Luma"); its synced data is deleted from the Hub and every device.
+ * @LUMA_SYNC_STATUS_SUSPENDED: Luma paused the app's approval ("Paused by
+ *   Luma"); synced data stays, and sync resumes by itself once Luma approves
+ *   the app again.
  * @LUMA_SYNC_STATUS_UNAVAILABLE: there is no Sync portal; data stays in the
  *   app's own folder on this device.
  *
@@ -81,7 +85,7 @@ G_BEGIN_DECLS
  *   @LUMA_SYNC_STATUS_NOT_APPROVED: calls work locally and writes are answered
  *   %LUMA_SYNC_OUTCOME_QUEUED; they leave if the state changes, within the
  *   app's outbox cap (64 MB).
- * - @LUMA_SYNC_STATUS_REVOKED (Luma suspended or revoked the app): calls work
+ * - @LUMA_SYNC_STATUS_REVOKED and @LUMA_SYNC_STATUS_SUSPENDED: calls work
  *   locally and writes are answered %LUMA_SYNC_OUTCOME_LOCAL: saved on this
  *   device only, never queued and never synced. The outbox was dropped.
  * - @LUMA_SYNC_STATUS_UNVERIFIED: nothing is stored; every call but status
@@ -92,6 +96,10 @@ G_BEGIN_DECLS
  * A store's status is the app's, except that a zone label Luma hasn't
  * approved for the app gives that store @LUMA_SYNC_STATUS_NOT_APPROVED with
  * exactly the same behaviour as an app that isn't approved.
+ *
+ * When several apply, the first of these wins: REVOKED, SUSPENDED,
+ * UNVERIFIED, UNAVAILABLE, NOT_APPROVED (for the label or the whole app), NO_ACCOUNT,
+ * OFF, NOT_ALLOWED, OFFERED, AVAILABLE.
  */
 typedef enum {
   LUMA_SYNC_STATUS_AVAILABLE,
@@ -102,6 +110,7 @@ typedef enum {
   LUMA_SYNC_STATUS_UNVERIFIED,
   LUMA_SYNC_STATUS_NOT_APPROVED,
   LUMA_SYNC_STATUS_REVOKED,
+  LUMA_SYNC_STATUS_SUSPENDED,
   LUMA_SYNC_STATUS_UNAVAILABLE,
 } LumaSyncStatus;
 
@@ -139,8 +148,9 @@ typedef enum {
  *   nothing changed and the result carries the current record and its
  *   siblings. Call luma_sync_store_resolve_siblings() first.
  * @LUMA_SYNC_OUTCOME_LOCAL: saved on this device only and never synced: Luma
- *   suspended or revoked the app (%LUMA_SYNC_STATUS_REVOKED), or there is no
- *   portal (%LUMA_SYNC_STATUS_UNAVAILABLE).
+ *   revoked or suspended the app (%LUMA_SYNC_STATUS_REVOKED,
+ *   %LUMA_SYNC_STATUS_SUSPENDED), or there is no portal
+ *   (%LUMA_SYNC_STATUS_UNAVAILABLE).
  *
  * What a write did.
  */
@@ -554,11 +564,22 @@ gboolean luma_sync_store_release (LumaSyncStore *self, const char *record, GCanc
 
 /* ResolveSiblings: the person chose a version (the current one or a
  * sibling). The kept content gets a new version with its original writer and
- * time, and resolved_by set to this device. SAVED, or CONFLICT (keep is no
- * longer a live version) or TOO_MANY_SIBLINGS when a new version raced it;
- * both carry the record as it now is. */
+ * time, and resolved_by set to this device. It answers one of five
+ * outcomes, each carrying the record as it now is:
+ * - SAVED: resolved, and leaves in the next sync cycle;
+ * - QUEUED: resolved here, and leaves when Sync can send it;
+ * - LOCAL: resolved on this device only (the app is revoked or suspended,
+ *   or there is no portal);
+ * - CONFLICT: keep is no longer a live version (a new version raced it);
+ * - TOO_MANY_SIBLINGS: a new version raced it and the record is full. */
 LumaSyncWriteResult *luma_sync_store_resolve_siblings (LumaSyncStore *self, const char *record, const char *keep,
                                                        GCancellable *cancellable, GError **error);
+
+/* The record's lease as this device knows it, without taking it: holder,
+ * until_ms, active and mine. With no lease, or after a release, active is
+ * FALSE and until_ms 0. Local read (§7.3: "paused on Living room TV"). */
+LumaSyncLease *luma_sync_store_get_lease (LumaSyncStore *self, const char *record, GCancellable *cancellable,
+                                          GError **error);
 
 /* DeleteZone: the app's own data in this zone, on every device. Kept for 30
  * days in Settings, where the person can restore it (§9.2). */

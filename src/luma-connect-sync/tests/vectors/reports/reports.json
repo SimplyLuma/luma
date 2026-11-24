@@ -1,0 +1,1153 @@
+{
+ "invalid": [
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "device": "abc",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "unknown top-level field"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12,
+     "zone": 1
+    },
+    "v": 1
+   },
+   "why": "unknown usage field"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": -1
+    },
+    "v": 1
+   },
+   "why": "negative count"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 9007199254740992
+    },
+    "v": 1
+   },
+   "why": "count over 2^53-1"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 1.5
+    },
+    "v": 1
+   },
+   "why": "float count"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "OpenSocket": 1,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "unknown method in calls"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "cpu": 1,
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "unknown refusal"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2,
+      "oops": 1
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "unknown error kind"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "watch",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "bad class"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "riscv64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "bad arch"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.0 beta",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "bad app_version"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-16",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "day too old (today - 8)"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-26",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "day in the future"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "missing latency bucket"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 2
+   },
+   "why": "v is 2"
+  },
+  {
+   "answer": 404,
+   "body": {
+    "app": "org.example.Unknown",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "unknown app"
+  },
+  {
+   "answer": 404,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.20261124"
+    },
+    "day": "2026-11-23",
+    "health": {
+     "conflicts": 1,
+     "errors": {
+      "invalid": 2
+     },
+     "held_writes": 0,
+     "latency": {
+      "gt_86400s": 0,
+      "le_1s": 0,
+      "le_21600s": 0,
+      "le_300s": 0,
+      "le_30s": 0,
+      "le_3600s": 1,
+      "le_5s": 7,
+      "le_60s": 0,
+      "le_86400s": 0,
+      "le_900s": 0
+     },
+     "outbox_peak_bytes": 4096,
+     "refusals": {
+      "rate_calls": 1
+     },
+     "siblings_created": 1,
+     "siblings_resolved": 1,
+     "too_many_siblings": 0
+    },
+    "owner": "flatpak:2efcecd2766108699a0376bc5d77359b",
+    "usage": {
+     "asset_bytes_peak": 9437184,
+     "assets": 4,
+     "calls": {
+      "FetchChanges": 9,
+      "GetStatus": 3,
+      "Lease": 2,
+      "PutAsset": 1,
+      "Save": 12
+     },
+     "hub_down_bytes": 2097152,
+     "hub_up_bytes": 1310720,
+     "peer_bytes": 0,
+     "record_bytes_peak": 48128,
+     "records": 37,
+     "relay_bytes": 0,
+     "transit_bytes": 0,
+     "writes": 12
+    },
+    "v": 1
+   },
+   "why": "app under another owner"
+  }
+ ],
+ "today_for_checks": "2026-11-24",
+ "valid": [
+  {
+   "app": "org.example.Game",
+   "context": {
+    "app_version": "1.4.2",
+    "arch": "aarch64",
+    "class": "tv",
+    "luma_version": "44.20261124"
+   },
+   "day": "2026-11-23",
+   "health": {
+    "conflicts": 1,
+    "errors": {
+     "invalid": 2
+    },
+    "held_writes": 0,
+    "latency": {
+     "gt_86400s": 0,
+     "le_1s": 0,
+     "le_21600s": 0,
+     "le_300s": 0,
+     "le_30s": 0,
+     "le_3600s": 1,
+     "le_5s": 7,
+     "le_60s": 0,
+     "le_86400s": 0,
+     "le_900s": 0
+    },
+    "outbox_peak_bytes": 4096,
+    "refusals": {
+     "rate_calls": 1
+    },
+    "siblings_created": 1,
+    "siblings_resolved": 1,
+    "too_many_siblings": 0
+   },
+   "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+   "usage": {
+    "asset_bytes_peak": 9437184,
+    "assets": 4,
+    "calls": {
+     "FetchChanges": 9,
+     "GetStatus": 3,
+     "Lease": 2,
+     "PutAsset": 1,
+     "Save": 12
+    },
+    "hub_down_bytes": 2097152,
+    "hub_up_bytes": 1310720,
+    "peer_bytes": 0,
+    "record_bytes_peak": 48128,
+    "records": 37,
+    "relay_bytes": 0,
+    "transit_bytes": 0,
+    "writes": 12
+   },
+   "v": 1
+  },
+  {
+   "app": "org.example.Game",
+   "context": {
+    "app_version": "1.4.2",
+    "arch": "x86_64",
+    "class": "computer",
+    "luma_version": "44.20261124"
+   },
+   "day": "2026-11-23",
+   "health": {
+    "conflicts": 0,
+    "errors": {},
+    "held_writes": 0,
+    "latency": {
+     "gt_86400s": 0,
+     "le_1s": 0,
+     "le_21600s": 0,
+     "le_300s": 0,
+     "le_30s": 0,
+     "le_3600s": 0,
+     "le_5s": 0,
+     "le_60s": 0,
+     "le_86400s": 0,
+     "le_900s": 0
+    },
+    "outbox_peak_bytes": 0,
+    "refusals": {},
+    "siblings_created": 0,
+    "siblings_resolved": 0,
+    "too_many_siblings": 0
+   },
+   "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+   "usage": {
+    "asset_bytes_peak": 0,
+    "assets": 0,
+    "calls": {},
+    "hub_down_bytes": 0,
+    "hub_up_bytes": 0,
+    "peer_bytes": 0,
+    "record_bytes_peak": 0,
+    "records": 0,
+    "relay_bytes": 0,
+    "transit_bytes": 0,
+    "writes": 0
+   },
+   "v": 1
+  }
+ ],
+ "valid_for_revoked_or_suspended": "a report for org.example.Notes or org.example.Recipes is accepted (any state in the registry)"
+}

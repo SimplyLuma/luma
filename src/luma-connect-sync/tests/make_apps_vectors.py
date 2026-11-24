@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Writes tests/vectors/: the shared device–Hub vectors of connect-sync-apps-hub.md §8.
+
+    python3 tests/make_apps_vectors.py [out-folder]
+
+Needs gpg and python3-cryptography ≥ 50. Every key it makes is a throwaway
+TEST key; the registry key comes from a fixed public seed. Running it again
+makes new OpenPGP and RSA keys, so the committed vectors are the reference.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from cryptography.hazmat.primitives import serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
+
+import apps_testkit as kit  # noqa: E402
+from luma_connect_sync.apps_api import tokens as tk  # noqa: E402
+
+ISSUED = 1795000000000
+DAY = 86_400_000
+REMOTE_A = "https://publisher-a.example.invalid/repo/"
+REMOTE_B = "https://publisher-b.example.invalid/repo"
+REMOTE_C = "https://publisher-c.example.invalid/flatpak"
+
+
+def write(path: Path, data: bytes | str | dict | list) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, (dict, list)):
+        data = json.dumps(data, indent=1, sort_keys=True) + "\n"
+    path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+
+def main(out: Path) -> None:
+    gpg = kit.Gpg()
+    a = gpg.new_key("Publisher A", subkey=True)          # primary certifies, a subkey signs
+    b = gpg.new_key("Publisher B", subkey=False)         # the primary signs
+    c = gpg.new_key("Publisher C", subkey=True)
+
+    # ------------------------------------------------------------ owners
+    owners = {"a": kit.owner(REMOTE_A, [a["primary"]]), "b": kit.owner(REMOTE_B, [b["primary"]]),
+              "c": kit.owner(REMOTE_C, [c["primary"]])}
+    cases = [
+        {"why": "trailing slash removed", "remote_url": REMOTE_A, "fingerprints": [a["primary"]], "owner": owners["a"]},
+        {"why": "same without the slash", "remote_url": REMOTE_A.rstrip("/"), "fingerprints": [a["primary"]], "owner": owners["a"]},
+        {"why": "lowercase, duplicated and unsorted fingerprints normalise", "remote_url": REMOTE_C,
+         "fingerprints": [c["primary"].lower(), c["primary"]], "owner": owners["c"]},
+        {"why": "two primaries, sorted", "remote_url": REMOTE_B, "fingerprints": [b["primary"], a["primary"]],
+         "owner": kit.owner(REMOTE_B, [a["primary"], b["primary"]])},
+        {"why": "a subkey fingerprint is never part of the owner (this owner is NOT publisher A's)", "remote_url": REMOTE_A,
+         "fingerprints": [a["primary"], *a["subkeys"]], "owner": kit.owner(REMOTE_A, [a["primary"], *a["subkeys"]]),
+         "not_equal_to": owners["a"]},
+    ]
+    write(out / "owner/cases.json", {"construction": "flatpak: + first 32 hex of SHA-256(lp(remote_url.rstrip('/'), sorted unique "
+                                                     "uppercase primary fingerprints…)); lp = 4-byte big-endian length ‖ bytes",
+                                     "cases": cases})
+
+    # ------------------------------------------------------------ token key and the registry
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    numbers = private.public_key().public_numbers()
+    spki = tk.spki_pss(numbers.n, numbers.e)
+    kid = tk.key_id(spki)
+    token_key = {"id": kid.hex(), "spki": kit.b64url(spki), "not_before": ISSUED - 30 * DAY, "not_after": ISSUED + 60 * DAY}
+    limits = {"record_bytes": 100000000, "asset_bytes": 1000000000, "zones": 16, "records": 100000,
+              "transit_bytes": 2000000000, "relay_bytes_month": 10000000000}
+    apps = [
+        {"owner": owners["a"], "app": "org.example.Game", "keys": [kit.b64url(a["key"])], "state": "approved", "purge": False,
+         "labels": ["library", "saves"], "limits": limits, "changed_at": ISSUED - DAY},
+        {"owner": owners["b"], "app": "org.example.Notes", "keys": [kit.b64url(b["key"])], "state": "revoked", "purge": True,
+         "labels": ["notes"], "limits": limits, "changed_at": ISSUED - 2 * DAY},
+        {"owner": owners["c"], "app": "org.example.Recipes", "keys": [kit.b64url(c["key"])], "state": "suspended", "purge": False,
+         "labels": ["recipes"], "limits": {**limits, "record_bytes": 20000000}, "changed_at": ISSUED - 3 * DAY},
+    ]
+    reg = out / "apps-registry"
+    write(reg / "registry.pub", kit.minisign_public())
+    write(reg / "TEST-ONLY-registry-seed.hex", kit.REGISTRY_TEST_SEED.hex() + "\n")
+    body = kit.registry_body(412, apps, [token_key], issued_at=ISSUED, expires_at=ISSUED + 14 * DAY)
+    write(reg / "registry.json", body)
+    write(reg / "registry.json.minisig", kit.minisign_sign(body, "registry:412"))
+    bad = reg / "invalid"
+    older = kit.registry_body(411, apps, [token_key], issued_at=ISSUED - DAY, expires_at=ISSUED + 13 * DAY)
+    write(bad / "older/registry.json", older)
+    write(bad / "older/registry.json.minisig", kit.minisign_sign(older, "registry:411"))
+    expired = kit.registry_body(413, apps, [token_key], issued_at=ISSUED - 20 * DAY, expires_at=ISSUED - 6 * DAY)
+    write(bad / "expired/registry.json", expired)
+    write(bad / "expired/registry.json.minisig", kit.minisign_sign(expired, "registry:413"))
+    forged = body.replace(b'"state": "revoked"', b'"state": "approved"')
+    write(bad / "forged-body/registry.json", forged)
+    write(bad / "forged-body/registry.json.minisig", kit.minisign_sign(body, "registry:412"))
+    other_seed = hashlib.sha256(b"not the registry key, TEST ONLY").digest()
+    write(bad / "wrong-key/registry.json", body)
+    write(bad / "wrong-key/registry.json.minisig", kit.minisign_sign(body, "registry:412", seed=other_seed))
+    write(bad / "comment-mismatch/registry.json", body)
+    write(bad / "comment-mismatch/registry.json.minisig", kit.minisign_sign(body, "registry:999"))
+    write(reg / "expected.json", {
+        "version": 412, "now_for_checks": ISSUED + DAY,
+        "fingerprints": {"org.example.Game": {"primary": a["primary"], "subkeys": a["subkeys"]},
+                         "org.example.Notes": {"primary": b["primary"], "subkeys": b["subkeys"]},
+                         "org.example.Recipes": {"primary": c["primary"], "subkeys": c["subkeys"]}},
+        "remotes": {"org.example.Game": REMOTE_A, "org.example.Notes": REMOTE_B, "org.example.Recipes": REMOTE_C},
+        "invalid": {"older": "refused when 412 was accepted (lower version)", "expired": "refused (expires_at passed)",
+                    "forged-body": "refused (signature)", "wrong-key": "refused (key id)",
+                    "comment-mismatch": "refused (trusted comment version differs)"}})
+
+    # ------------------------------------------------------------ privacy pass
+    pp = out / "privacy-pass"
+    write(pp / "TEST-ONLY-token-key.pem", private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                                serialization.NoEncryption()))
+    key = tk.load_key(spki)
+    rounds = []
+    for _ in range(3):
+        request, pending = tk.blind(key, kid)
+        response = tk.blind_sign(private, request)
+        token = tk.finalize(key, pending, response)
+        rounds.append({"token_request": kit.b64url(request), "blind_sig": kit.b64url(response), "token": kit.b64url(token),
+                       "token_input": kit.b64url(pending.token_input)})
+    good = base64.urlsafe_b64decode(rounds[0]["token"] + "==")
+    flipped = bytearray(good)
+    flipped[-1] ^= 1
+    wrong_digest = good[:34] + hashlib.sha256(b"another challenge").digest() + good[66:]
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    onum = other.public_key().public_numbers()
+    ospki = tk.spki_pss(onum.n, onum.e)
+    okey = tk.load_key(ospki)
+    req, pend = tk.blind(okey, tk.key_id(ospki))
+    other_token = tk.finalize(okey, pend, tk.blind_sign(other, req))
+    write(pp / "vectors.json", {
+        "token_type": 2, "issuer_name": tk.ISSUER, "origin_info": tk.ORIGIN_INFO, "redemption_context": "",
+        "challenge": tk.challenge().hex(), "challenge_digest": tk.challenge_digest().hex(),
+        "key_id": kid.hex(), "spki": kit.b64url(spki), "spki_algorithm": "id-RSASSA-PSS, SHA-384, MGF1-SHA-384, salt 48",
+        "rounds": rounds,
+        "invalid_tokens": [
+            {"why": "authenticator bit flipped", "token": kit.b64url(bytes(flipped)), "answer": 401},
+            {"why": "challenge digest of another challenge", "token": kit.b64url(wrong_digest), "answer": 401},
+            {"why": "token type 1", "token": kit.b64url(b"\x00\x01" + good[2:]), "answer": 401},
+            {"why": "signed by a key the registry doesn't list", "token": kit.b64url(other_token), "answer": 401},
+            {"why": "truncated", "token": kit.b64url(good[:-1]), "answer": 401},
+            {"why": "replay of rounds[0] after it was redeemed", "token": rounds[0]["token"], "answer": 409},
+        ]})
+
+    # ------------------------------------------------------------ reports
+    latency = {k: 0 for k in ("le_1s", "le_5s", "le_30s", "le_60s", "le_300s", "le_900s", "le_3600s", "le_21600s", "le_86400s", "gt_86400s")}
+    report = {"v": 1, "day": "2026-11-23", "owner": owners["a"], "app": "org.example.Game",
+              "context": {"class": "tv", "arch": "aarch64", "app_version": "1.4.2", "luma_version": "44.20261124"},
+              "usage": {"record_bytes_peak": 48128, "asset_bytes_peak": 9437184, "records": 37, "assets": 4, "hub_up_bytes": 1310720,
+                        "hub_down_bytes": 2097152, "peer_bytes": 0, "relay_bytes": 0, "transit_bytes": 0, "writes": 12,
+                        "calls": {"FetchChanges": 9, "GetStatus": 3, "Lease": 2, "PutAsset": 1, "Save": 12}},
+              "health": {"conflicts": 1, "siblings_created": 1, "siblings_resolved": 1, "too_many_siblings": 0, "held_writes": 0,
+                         "refusals": {"rate_calls": 1}, "errors": {"invalid": 2}, "outbox_peak_bytes": 4096,
+                         "latency": {**latency, "le_5s": 7, "le_3600s": 1}}}
+    minimal = {**report, "context": {**report["context"], "class": "computer", "arch": "x86_64"},
+               "usage": {**{k: 0 for k in report["usage"] if k != "calls"}, "calls": {}},
+               "health": {**{k: 0 for k in report["health"] if k not in ("refusals", "errors", "latency")}, "refusals": {}, "errors": {},
+                          "latency": latency}}
+
+    def variant(why: str, change, answer: int = 400) -> dict:
+        body = json.loads(json.dumps(report))
+        change(body)
+        return {"why": why, "body": body, "answer": answer}
+    invalid = [
+        variant("unknown top-level field", lambda r: r.__setitem__("device", "abc")),
+        variant("unknown usage field", lambda r: r["usage"].__setitem__("zone", 1)),
+        variant("negative count", lambda r: r["usage"].__setitem__("writes", -1)),
+        variant("count over 2^53-1", lambda r: r["usage"].__setitem__("writes", 2 ** 53)),
+        variant("float count", lambda r: r["usage"].__setitem__("writes", 1.5)),
+        variant("unknown method in calls", lambda r: r["usage"]["calls"].__setitem__("OpenSocket", 1)),
+        variant("unknown refusal", lambda r: r["health"]["refusals"].__setitem__("cpu", 1)),
+        variant("unknown error kind", lambda r: r["health"]["errors"].__setitem__("oops", 1)),
+        variant("bad class", lambda r: r["context"].__setitem__("class", "watch")),
+        variant("bad arch", lambda r: r["context"].__setitem__("arch", "riscv64")),
+        variant("bad app_version", lambda r: r["context"].__setitem__("app_version", "1.0 beta")),
+        variant("day too old (today - 8)", lambda r: r.__setitem__("day", "2026-11-16")),
+        variant("day in the future", lambda r: r.__setitem__("day", "2026-11-26")),
+        variant("missing latency bucket", lambda r: r["health"]["latency"].pop("gt_86400s")),
+        variant("v is 2", lambda r: r.__setitem__("v", 2)),
+        variant("unknown app", lambda r: r.__setitem__("app", "org.example.Unknown"), 404),
+        variant("app under another owner", lambda r: r.__setitem__("owner", owners["c"]), 404),
+    ]
+    write(out / "reports/reports.json", {"today_for_checks": "2026-11-24", "valid": [report, minimal], "invalid": invalid,
+                                         "valid_for_revoked_or_suspended": "a report for org.example.Notes or org.example.Recipes "
+                                                                           "is accepted (any state in the registry)"})
+    write(out / "manifest.json", {
+        "made_by": "src/luma-connect-sync/tests/make_apps_vectors.py", "contract": "docs/operations/connect-sync-apps-hub.md",
+        "test_only": "every key here is a throwaway test key",
+        "files": {"owner/cases.json": "§1 owner derivation", "apps-registry/": "§2 signed registry, its test key, invalid variants",
+                  "privacy-pass/": "§5 RFC 9578 type 2 rounds and invalid tokens", "reports/reports.json": "§6 valid and invalid reports"}})
+    print(f"wrote {out}")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent / "vectors")
