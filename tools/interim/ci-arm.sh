@@ -49,6 +49,8 @@ image=$(python3 -c 'import json,sys; r=json.loads(sys.stdin.read()); print(sorte
 vm podman image exists "$image" || vm podman pull -q "$image"
 rc=0
 for job in "${jobs[@]}"; do
+  free=$(vm df -BG --output=avail / | tail -1 | tr -dc 0-9)
+  [ "$free" -ge "$MIN_GIB" ] || { say "STOPPED: $VM down to ${free} GiB free before $job"; rc=3; break; }
   say "$job ..."
   vm bash -c "rm -rf ~/interim/out/* && cd ~ && LUMA_INTERIM_WORK=~/interim/work LUMA_INTERIM_GH_CACHE=~/interim/gh-cache \
     python3 -I ~/interim/tools/ci.py exec-job --record ~/interim/ci.json --job '$job' \
