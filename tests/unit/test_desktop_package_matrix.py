@@ -193,6 +193,7 @@ class NativeMatrix(unittest.TestCase):
                 ('PRAIRIE_ICON_THEME_RELEASE', {'icon-theme', 'ari'}),
                 ('IIO_SENSOR_PROXY_LUMA_RELEASE', {'iio-sensor-proxy'}),
                 ('XDG_DESKTOP_PORTAL_LUMA_RELEASE', {'xdg-desktop-portal'}),
+                ('FLATPAK_LUMA_RELEASE', {'flatpak'}),
                 ('LUMA_DESKTOP_LAUNCHER_POLICY_NEVRA', {'desktop-launcher-policy'}),
                 ('NETWORKMANAGER_LUMA_RELEASE', {'networkmanager'}),
                 ('WPA_SUPPLICANT_LUMA_RELEASE', {'wpa-supplicant'}),

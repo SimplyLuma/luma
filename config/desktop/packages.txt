@@ -54,6 +54,12 @@ fwupd-plugin-modem-manager-2.1.7-1.luma.1.fc44.x86_64
 fwupd-plugin-uefi-capsule-data-2.1.7-1.luma.1.fc44.x86_64
 iio-sensor-proxy-3.8-2.luma.1.fc44.x86_64
 xdg-desktop-portal-1.22.1-1.luma.4.fc44.x86_64
+# Flatpak: sandboxes start through the installer's application view (folders,
+# keyring broker; patches/flatpak). Keep in step with FLATPAK_* in inputs.env.
+flatpak-1.18.4-1.luma.1.fc44.x86_64
+flatpak-libs-1.18.4-1.luma.1.fc44.x86_64
+flatpak-selinux-1.18.4-1.luma.1.fc44.noarch
+flatpak-session-helper-1.18.4-1.luma.1.fc44.x86_64
 
 # Camera stack (replace Fedora base packages)
 libcamera-0.7.2-2.luma.2.fc44.x86_64

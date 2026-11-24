@@ -1,0 +1,129 @@
+From 98663f72fa0e103625681a366f404ee3e0a623e5 Mon Sep 17 00:00:00 2001
+From: Project Luma <noreply@projectluma.org>
+Date: Tue, 24 Nov 2026 17:23:00 -0500
+Subject: [PATCH] run: start sandboxes through Luma's application view
+
+When /usr/libexec/luma-flatpak-view is installed (luma-application-installer),
+flatpak run starts bubblewrap through it, with the application ID and the
+instance ID, so that a Flatpak gets the same folder view and keyring broker
+as every other application format on Luma (ADR-052):
+
+- an application that may talk to org.freedesktop.secrets talks to its own
+  broker name (io.luma.Secrets.f + six base-36 digits of the ID's SHA-256)
+  instead; the Secret Service itself is out of reach of its filtered bus;
+- the main sandbox is executed as
+  luma-flatpak-view --app ID --instance N -- bwrap ARGS..., which adds its
+  binds, runs bubblewrap and waits for the view to be in place.
+
+Sandboxes started with --sandbox are left as they are. Without the helper
+nothing changes.
+---
+ common/flatpak-run.c | 74 +++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 73 insertions(+), 1 deletion(-)
+
+diff --git a/common/flatpak-run.c b/common/flatpak-run.c
+index 0bceca7..b5abec8 100644
+--- a/common/flatpak-run.c
++++ b/common/flatpak-run.c
+@@ -3199,6 +3199,67 @@ flatpak_run_compute_allowed_features (FlatpakContext *context)
+                                                    flatpak_run_evaluate_conditions);
+ }
+ 
++/* Luma (ADR-052): a Flatpak's folders and saved passwords work as for every
++ * other application format on Luma. LUMA_FLATPAK_VIEW starts the sandbox in
++ * place of bubblewrap (luma_installer.flatpak_view in luma-application-installer):
++ * it adds the folder view (every top-level home folder the application does
++ * not already have, as the real folder or as a refusal stub, changeable while
++ * it runs) and the application's own keyring broker. Without the helper
++ * nothing here changes. */
++#define LUMA_FLATPAK_VIEW "/usr/libexec/luma-flatpak-view"
++#define LUMA_SECRETS_SERVICE "org.freedesktop.secrets"
++#define LUMA_SECRETS_PREFIX "io.luma.Secrets.f"
++
++static gboolean
++luma_flatpak_view_available (void)
++{
++  return access (LUMA_FLATPAK_VIEW, X_OK) == 0;
++}
++
++/* The application's broker name (capsule_secrets.flatpak_bus_name): as long
++ * as the Secret Service's own, the prefix and six base-36 digits of the
++ * application ID's SHA-256. */
++static char *
++luma_secrets_name (const char *app_id)
++{
++  static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
++  g_autofree char *sum = g_compute_checksum_for_string (G_CHECKSUM_SHA256, app_id, -1);
++  char head[9];
++  char tail[7];
++  guint64 value;
++  int i;
++
++  memcpy (head, sum, 8);
++  head[8] = '\0';
++  value = g_ascii_strtoull (head, NULL, 16) % (36ULL * 36 * 36 * 36 * 36 * 36);
++  for (i = 5; i >= 0; i--)
++    {
++      tail[i] = digits[value % 36];
++      value /= 36;
++    }
++  tail[6] = '\0';
++  return g_strconcat (LUMA_SECRETS_PREFIX, tail, NULL);
++}
++
++/* The Secret Service answers any caller with every saved password of the
++ * person. An application that may talk to it talks to its own broker
++ * instead, which keeps it to the entries it saved itself. */
++static void
++luma_secrets_policy (FlatpakContext *context,
++                     const char     *app_id)
++{
++  gpointer value = NULL;
++  g_autofree char *name = NULL;
++
++  if (!g_hash_table_lookup_extended (context->session_bus_policy, LUMA_SECRETS_SERVICE, NULL, &value) ||
++      GPOINTER_TO_INT (value) < FLATPAK_POLICY_TALK)
++    return;
++
++  name = luma_secrets_name (app_id);
++  flatpak_context_set_session_bus_policy (context, LUMA_SECRETS_SERVICE, FLATPAK_POLICY_NONE);
++  flatpak_context_set_session_bus_policy (context, name, FLATPAK_POLICY_TALK);
++}
++
+ gboolean
+ flatpak_run_app (FlatpakDecomposed   *app_ref,
+                  FlatpakDeploy       *app_deploy,
+@@ -3426,6 +3487,9 @@ flatpak_run_app (FlatpakDecomposed   *app_ref,
+       flatpak_context_merge (app_context, extra_context);
+     }
+ 
++  if (!sandboxed && luma_flatpak_view_available ())
++    luma_secrets_policy (app_context, app_id);
++
+   flatpak_context_dump (app_context, "Final context");
+ 
+   shares = flatpak_run_compute_allowed_shares (app_context);
+@@ -3979,6 +4043,14 @@ flatpak_run_app (FlatpakDecomposed   *app_ref,
+   /* Hold onto the lock until we execute bwrap */
+   flatpak_bwrap_add_noinherit_fd (bwrap, g_steal_fd (&per_app_dir_lock_fd));
+ 
++  if (!sandboxed && luma_flatpak_view_available ())
++    {
++      const char *luma_view[] = { LUMA_FLATPAK_VIEW, "--app", app_id, "--instance", instance_id, "--" };
++
++      for (i = G_N_ELEMENTS (luma_view) - 1; i >= 0; i--)
++        g_ptr_array_insert (bwrap->argv, 0, g_strdup (luma_view[i]));
++    }
++
+   flatpak_bwrap_finish (bwrap);
+ 
+   commandline = flatpak_quote_argv ((const char **) bwrap->argv->pdata, -1);
+@@ -4063,7 +4135,7 @@ flatpak_run_app (FlatpakDecomposed   *app_ref,
+       g_assert (bwrap->envp != NULL);
+       g_assert (bwrap->envp[0] == NULL);
+ 
+-      if (execvpe (flatpak_get_bwrap (), (char **) bwrap->argv->pdata, bwrap->envp) == -1)
++      if (execvpe (bwrap->argv->pdata[0], (char **) bwrap->argv->pdata, bwrap->envp) == -1)
+         {
+           g_set_error_literal (error, G_IO_ERROR, g_io_error_from_errno (errno),
+                                _("Unable to start app"));
