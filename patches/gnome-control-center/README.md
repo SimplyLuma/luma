@@ -358,7 +358,7 @@ per app for every format from `org.projectluma.AppPermissions1` (adapter
 Network and background, On screen (drawn by 0109 when it is in the build,
 through a weak `cc_luma_view_on_screen_render`), Used recently, Remove with
 the stray-document sheet; and Apps › Apps that can use all your files.
-Without the service an app's page keeps its older rows. Release .77.
+Without the service an app's page keeps its older rows. Release .78.
 
 `0112-lumaui-settings-list-first-at-phone-width.patch`: the window chose its
 layout once, from the device identity, so a computer's window at phone width
@@ -371,3 +371,23 @@ as before. Narrowing shows the page the window was on; a window opened narrow
 shows the list unless a page was asked for. A TV keeps its frame.
 `test-luma-window` covers open narrow, push/Back, widen, narrow again and a
 1180 px open.
+
+`0109-lumaui-apps-display-over-other-apps.patch`: what apps may draw outside
+their windows (layer-shell surfaces; Mutter 0043–0045, gnome-shell 0393),
+read from the Shell's `org.projectluma.LayerShell1` (`Apps`, `Surfaces`,
+`OverlayApps`) by a new adapter, `layer`, as `CFLAYER`. An app's page gets an
+**On screen** group above Allowed to: Display over other apps, Add a panel,
+Desktop background and Take the keyboard, each with its usage ("Used today",
+"Never used"); usage and tile are violet (LumaUI token `overlay`) only while
+the capability is in use. **Apps › Display over other apps** lists the apps
+allowed to draw overlays and those that asked and were refused; apps that
+never asked are not listed; `launch-panel` `('applications', ['overlay-apps'])`
+and `gnome-control-center applications overlay-apps` open it. Every switch calls `SetCapability`, which stores
+the choice (permission store table `luma`, entry `display-over-apps`) and
+applies it at once. Desktop background replaces Change wallpaper and Take the
+keyboard replaces Keyboard shortcuts: the one switch also writes the portal's
+`wallpaper` entry (sandboxed apps) and GNOME Shell's `shortcuts-inhibitor`
+entry, and shows on when either allows it. Without the interface nothing is
+drawn and the old rows stay. The `layers-2` and `panel-top` glyphs are
+Prairie's (platform 1.luma.154). Test:
+`luma-settings-layer-shell`; conform: `settings-overlay-perms`.

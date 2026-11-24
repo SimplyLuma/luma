@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# Phase 1 of ADR-054. Not composed into an image until the Settings UI and
-# the Hub module are live; it runs as a user-level preview until then.
+# Phase 1 of ADR-054. In the image from 0.2.1-1.luma.2, inert until the person
+# turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.1%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -46,7 +46,7 @@ It serves org.projectluma.ConnectSync1 on the session bus.
 %install
 install -d %{buildroot}%{python3_sitelib}/luma_connect_sync
 install -m 0644 luma_connect_sync/*.py luma_connect_sync/bip39-english.txt %{buildroot}%{python3_sitelib}/luma_connect_sync/
-install -D -m 0755 bin/luma-connect-sync %{buildroot}%{_bindir}/luma-connect-sync
+install -D -m 0755 bin/luma-sync %{buildroot}%{_bindir}/luma-sync
 install -D -m 0755 bin/luma-connect-syncd %{buildroot}%{_bindir}/luma-connect-syncd
 install -D -m 0644 data/luma-connect-syncd.service %{buildroot}%{_userunitdir}/luma-connect-syncd.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
@@ -63,7 +63,7 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %files
 %license LICENSE.md
 %doc README.md
-%{_bindir}/luma-connect-sync
+%{_bindir}/luma-sync
 %{_bindir}/luma-connect-syncd
 %{python3_sitelib}/luma_connect_sync/
 %{_userunitdir}/luma-connect-syncd.service
@@ -73,11 +73,25 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.3
+- Continue (ADR-055): this device's session snapshot is kept for the
+  account's other computers and handhelds in the continue zone, sealed again
+  to each eligible member's key (never a TV); GetContinueOffer,
+  TakeContinue, DeclineContinue, PublishContinue, ClearContinue.
+
+* Mon Nov 23 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.2
+- Ships the S2 chain fix (#580): no device added during a pending removal
+  gets the next key when the recovery key is replaced.
+- Never-synced files nested in an app's folder (its keyring file, locks)
+  survive an update; join exits once join-confirm took the approval.
+- In the image: off until the person turns Sync on (no Hub contact before);
+  the command is luma-sync (luma-connect-sync is prairie-core's Connect sync).
 * Mon Nov 23 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.1
 - Re-review fixes: approve checks and wraps from one request; capped, visible
   join answers; the joining device waits for the person's confirmation;
   replaced recovery keys are shown; late recovery joins are dropped; the
   zone generation floor covers every zone; signed requests.
+
 * Sun Nov 22 2026 Project Luma <dev@projectluma.org> - 0.2.0-1.luma.1
 - Security review fixes, wire format 2: signed membership, approvals bound to
   the joining device's keys, signed bundles with removed devices, zone key

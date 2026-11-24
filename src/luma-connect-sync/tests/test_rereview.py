@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 
 from test_review import Members
+from test_sync import Base
 
 from luma_connect_sync import crypto
 from luma_connect_sync.account import SyncStateError
@@ -206,3 +207,64 @@ class S2ChainNoOldWordsIntoTheNextEpoch(Members):
         with self.assertRaises(HubError) as refused:
             r2.account.join_with_recovery(self.pending.words)
         self.assertEqual(refused.exception.code, "rekey_pending")
+
+
+class ExcludedFilesSurviveAnUpdate(Members):
+    """Two-VM finding: files that never sync, nested in the folder (the app's keyring file, locks), survive an update."""
+
+    def test_nested_excluded_files_are_kept(self) -> None:
+        ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
+        (ta.folder / "data/documents").mkdir(parents=True)
+        (ta.folder / "data/documents/recipe.txt").write_text("v1")
+        self.assertEqual(self.a.appdata.sync_app(ta, quiet=True), "synced")
+        self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
+        (tb.folder / "data/keyrings").mkdir(parents=True)
+        (tb.folder / "data/keyrings/default.keyring").write_bytes(b"this device's sign-ins")
+        (tb.folder / "data/app.lock").write_text("1")
+        import time as _time
+        _time.sleep(0.01)
+        (ta.folder / "data/documents/recipe.txt").write_text("v2")
+        self.assertEqual(self.a.appdata.sync_app(ta, quiet=True), "synced")
+        self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
+        self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), "v2")
+        self.assertEqual((tb.folder / "data/keyrings/default.keyring").read_bytes(), b"this device's sign-ins")
+        self.assertTrue((tb.folder / "data/app.lock").exists())
+
+
+class InertUntilTurnedOn(Base):
+    """Shipped in the image, Sync makes no Hub request (no network at all) until the person turns it on here."""
+
+    def test_no_request_before_sync_is_turned_on(self) -> None:
+        import json as _json
+        from luma_connect_sync import sync as sync_module
+        home = self.root / "home"
+        connect = home / ".local/share/luma/connect"
+        connect.mkdir(parents=True)
+        device, token = __import__("harness").enrol_fake(self.url, self.account, "Desktop")
+        (connect / "device.json").write_text(_json.dumps({"device_id": device, "token": token, "hub": self.url, "name": "Desktop"}))
+        os.chmod(connect / "device.json", 0o600)
+        os.chmod(connect, 0o700)
+        saved = {k: os.environ.get(k) for k in ("HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "LUMA_CONNECT_SYNC_KEYSTORE")}
+        os.environ.update(HOME=str(home), XDG_STATE_HOME=str(home / ".local/state"), XDG_DATA_HOME=str(home / ".local/share"),
+                          LUMA_CONNECT_SYNC_KEYSTORE=f"file:{home / 'keys'}")
+        try:
+            s = sync_module.Sync()
+            before = self.fake.requests if self.fake else None
+            s.cycle()
+            s.state()
+            self.assertEqual(s.devices(), [])
+            self.assertEqual(s.account.join_requests(), [])
+            self.assertEqual(s.account.join_view().state, "none")
+            if self.fake:
+                self.assertEqual(self.fake.requests, before, "no Hub request while Sync is off here")
+            self.assertEqual(s.state()["state"], "off")
+            with self.assertRaises(HubError):              # the person turns it on: now it talks to the Hub
+                s.account.request_join()                   # (nobody has set Sync up in this account yet)
+            if self.fake:
+                self.assertGreater(self.fake.requests, before)
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
