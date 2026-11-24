@@ -319,8 +319,15 @@ class DataTests(Base):
                                    settings=lambda: {"enabled": True, "categories": {}})
             return Sync.state(fake)
 
-        # The account has Sync (self.a set it up); this device isn't in it yet: turning Sync on joins.
-        self.assertEqual((state(b)["set_up"], state(b)["member"], state(b)["device_name"]), (True, False, "ThinkPad"))
+        # The account has Sync (self.a set it up); this device isn't in it yet. Before the person turns Sync on here,
+        # GetState makes no Hub request at all, so it can't say; ProbeAccount (turning Sync on) asks once: it joins.
+        if self.fake:
+            before = self.fake.requests
+            self.assertEqual((state(b)["set_up"], state(b)["member"], state(b)["device_name"]), (False, False, "ThinkPad"))
+            self.assertEqual(self.fake.requests, before, "inert until turned on")
+        probe = Sync.probe_account(SimpleNamespace(account=b.account, hub=b.hub))
+        self.assertEqual(probe, {"set_up": True, "member": False})
+        self.assertFalse(b.account.activated(), "a probe doesn't turn Sync on")
         self.assertTrue(state(self.a)["member"])
         self.joined(self.a, b)
         self.assertTrue(state(b)["member"])

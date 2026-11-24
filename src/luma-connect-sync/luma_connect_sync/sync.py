@@ -347,6 +347,13 @@ class Sync:
         self.local.put("suspicious", sorted(d for d, row in names.items() if row["state"] == "member" and d not in members))
 
     # ------------------------------------------------------------ what the UI reads
+    def probe_account(self) -> dict:
+        """One look at the account, asked for by the person turning Sync on here (Settings): does it have Sync, and is
+        this device in it. Doesn't turn Sync on, and keeps nothing; until then the service makes no Hub request."""
+        hub = self.account.state()
+        mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
+        return {"set_up": bool(hub.get("epoch")), "member": bool(mine and mine.get("state") == "member")}
+
     def state(self) -> dict:
         last = dict(self.local.get("last", {}))
         settings = self.settings()

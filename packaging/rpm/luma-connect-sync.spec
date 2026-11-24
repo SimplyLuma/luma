@@ -80,6 +80,8 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
   each app came from and, while its data comes over, its size.
 - A removed device's attention says when the removal was first seen.
 - ListConflicts lists the copies kept on this device; UseVersion puts one back.
+- ProbeAccount: one look at the account when the person turns Sync on (the
+  service is inert until then), so Settings knows to join or set up.
 
 * Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.5
 - Settings, Appearance, Same wallpaper everywhere and Keyboard sync

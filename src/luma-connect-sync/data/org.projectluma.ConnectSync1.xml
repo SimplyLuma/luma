@@ -18,6 +18,9 @@
          this_device, device_name, set_up (the account has Sync: turning it on joins), member (this device is one),
          recovery: {saved_at}} -->
     <method name="GetState"><arg name="json" type="s" direction="out"/></method>
+    <!-- Turning Sync on, before the device has: one look at the account on the Hub (the service never talks to it
+         about Sync until then). {"set_up": the account has Sync, "member": this device is in it}. Nothing is kept. -->
+    <method name="ProbeAccount"><arg name="json" type="s" direction="out"/></method>
     <method name="SetEnabled"><arg name="on" type="b" direction="in"/></method>
     <method name="SetCategory"><arg name="category" type="s" direction="in"/><arg name="on" type="b" direction="in"/></method>
     <method name="SyncNow"/>

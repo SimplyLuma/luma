@@ -67,7 +67,7 @@ def sandboxed(pid: int, proc: Path = PROC) -> str:
 
 
 # Methods that hand out keys or take a recovery key answer only the shell, Settings and a person's terminal (review M4).
-TRUSTED_ONLY = {"ConfirmJoin", "AcknowledgeRecoveryKey", "UseVersion", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
+TRUSTED_ONLY = {"ProbeAccount", "ConfirmJoin", "AcknowledgeRecoveryKey", "UseVersion", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
 TRUSTED_UNITS = ("org.gnome.Shell@", "gnome-shell", "org.gnome.Settings", "gnome-control-center", "org.projectluma.Settings",
                  "app-gnome-org.gnome.Settings", "luma-settings")
@@ -223,6 +223,9 @@ class Service:
     # State
     def m_GetState(self, _sender):
         return self._json(self.sync.state())
+
+    def m_ProbeAccount(self, _sender):
+        return self._json(self.sync.probe_account())
 
     def m_SetEnabled(self, sender, on):
         if not on:
