@@ -276,6 +276,7 @@ class NativeFind:
 
     def diagnostics(self):
         return {'active': self.active, 'query': self.query, 'count': self.count,
+                'rect': (self.found() or {}).get('rect'),
                 **self.view.diagnostics()}
 
 
