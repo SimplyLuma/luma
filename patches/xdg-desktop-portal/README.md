@@ -66,3 +66,14 @@ from the SRPM pinned in `config/desktop/inputs.env` (desktop-components group
   applications always had until `sandbox_permissions.portal_names_applications`
   is turned on.
 
+- `0006-luma-sync-portal-forwarder.patch`: `org.projectluma.portal.Sync`
+  (ADR-057 §3.1), Connect Sync for apps. A forwarder without generated code
+  (`src/luma-sync-portal.c`, `data/org.projectluma.portal.Sync.xml`): GDBus
+  checks each call against the introspection data, the host is refused, and
+  the call goes with its descriptors to `org.projectluma.impl.portal.Sync`
+  on `org.projectluma.ConnectSync1` (luma-connect-syncd, which ships that
+  interface file), prefixed with `{app_id, kind, pidfd, sender}`. Only
+  `org.projectluma.portal.Sync.Error.*` errors pass through, other errors
+  and answers of the wrong type become `Failed`; the implementation's
+  signals go to the app connection they name only. Tests:
+  `tests/test_luma_sync.py`. Luma-specific.

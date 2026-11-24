@@ -1,0 +1,1009 @@
+From: Project Luma <noreply@projectluma.org>
+Subject: [PATCH] luma-sync: add the org.projectluma.portal.Sync forwarder
+
+Connect Sync for apps (Project Luma ADR-057 §3.1): an app keeps its own
+records and assets the same on every device of the person's account. The
+frontend is a thin forwarder without generated code: GDBus checks each call
+against data/org.projectluma.portal.Sync.xml, the portal's authorization
+names the caller, the host is refused, and the call goes with its file
+descriptors to org.projectluma.impl.portal.Sync on
+org.projectluma.ConnectSync1 (luma-connect-syncd), prefixed with
+{app_id, kind, pidfd, sender}. The implementation checks the pidfd itself
+and answers only this process. Its errors pass through when they are the
+interface's own (org.projectluma.portal.Sync.Error.*), anything else is
+Failed, and an answer of the wrong type is refused. Changed, AssetChanged
+and StatusChanged from the implementation name the app connection they are
+for and are sent to that unique name only.
+
+Tests: tests/test_luma_sync.py with a dbusmock implementation template.
+---
+diff --git a/data/meson.build b/data/meson.build
+index 5e0ad02..4c6f3f1 100644
+--- a/data/meson.build
++++ b/data/meson.build
+@@ -40,6 +40,13 @@ portal_sources = files(
+   'org.freedesktop.portal.Wallpaper.xml',
+ )
+ 
++# Project Luma: Connect Sync for apps (ADR-057). The frontend is a forwarder
++# without generated code; the implementation (org.projectluma.impl.portal.Sync)
++# is luma-connect-syncd's and ships its interface file.
++luma_portal_sources = files(
++  'org.projectluma.portal.Sync.xml',
++)
++
+ portal_host_sources = files(
+   'org.freedesktop.host.portal.Registry.xml',
+ )
+@@ -76,6 +83,6 @@ background_monitor_sources = files(
+   'org.freedesktop.background.Monitor.xml',
+ )
+ 
+-install_data([portal_sources, portal_host_sources, portal_impl_sources],
++install_data([portal_sources, portal_host_sources, portal_impl_sources, luma_portal_sources],
+     install_dir: datadir / 'dbus-1' / 'interfaces',
+ )
+diff --git a/data/org.projectluma.portal.Sync.xml b/data/org.projectluma.portal.Sync.xml
+new file mode 100644
+index 0000000..4ac656e
+--- /dev/null
++++ b/data/org.projectluma.portal.Sync.xml
+@@ -0,0 +1,159 @@
++<?xml version="1.0"?>
++<!--
++ SPDX-License-Identifier: LGPL-2.1-or-later
++
++ Connect Sync for apps (Project Luma ADR-057 §3).
++-->
++<!--
++    org.projectluma.portal.Sync:
++    @short_description: An app's own data, the same on every device of the person's Luma account
++
++    Zones (short labels), records (a name and an opaque value with a version),
++    assets (descriptors) and advisory leases. Every call answers at once from
++    the device: reads come from its local mirror, writes are durable before
++    they return and leave when Sync can send them. There are no other
++    people, no device addresses and no way to send anything but the app's
++    own records.
++
++    The frontend names the caller from its sandbox and passes the call, with
++    any file descriptors, to org.projectluma.impl.portal.Sync on
++    org.projectluma.ConnectSync1 (luma-connect-syncd), which checks the
++    caller again and answers. Callers the portal names as the host are
++    refused. Changed, AssetChanged and StatusChanged reach only the
++    connection of the app they belong to, after it called Subscribe.
++
++    Errors are org.projectluma.portal.Sync.Error.{Invalid, TooLarge,
++    BadDescriptor, TimedOut, NotFound, Refused, Quota, RateLimited, Failed,
++    NotSupported}.
++
++    This documentation describes version 1 of this interface.
++-->
++<node>
++  <interface name="org.projectluma.portal.Sync">
++    <method name="GetStatus">
++      <arg type="a{sv}" name="status" direction="out"/>
++    </method>
++    <method name="Subscribe">
++      <arg type="as" name="zones" direction="in"/>
++    </method>
++    <method name="Save">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="a(says)" name="records" direction="in"/>
++      <arg type="a{sv}" name="options" direction="in"/>
++      <arg type="aa{sv}" name="results" direction="out"/>
++    </method>
++    <method name="Delete">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="a(ss)" name="records" direction="in"/>
++      <arg type="a{sv}" name="options" direction="in"/>
++      <arg type="aa{sv}" name="results" direction="out"/>
++    </method>
++    <method name="FetchChanges">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="token" direction="in"/>
++      <arg type="a{sv}" name="options" direction="in"/>
++      <arg type="aa{sv}" name="records" direction="out"/>
++      <arg type="s" name="next_token" direction="out"/>
++      <arg type="b" name="more" direction="out"/>
++    </method>
++    <method name="Get">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="name" direction="in"/>
++      <arg type="b" name="found" direction="out"/>
++      <arg type="a{sv}" name="record" direction="out"/>
++    </method>
++    <method name="List">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="after" direction="in"/>
++      <arg type="u" name="limit" direction="in"/>
++      <arg type="aa{sv}" name="records" direction="out"/>
++      <arg type="s" name="next" direction="out"/>
++    </method>
++    <method name="PutAsset">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="record" direction="in"/>
++      <arg type="s" name="name" direction="in"/>
++      <arg type="h" name="fd" direction="in"/>
++      <arg type="s" name="base" direction="in"/>
++      <arg type="a{sv}" name="options" direction="in"/>
++      <arg type="a{sv}" name="result" direction="out"/>
++    </method>
++    <method name="RemoveAsset">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="record" direction="in"/>
++      <arg type="s" name="name" direction="in"/>
++      <arg type="s" name="base" direction="in"/>
++      <arg type="a{sv}" name="result" direction="out"/>
++    </method>
++    <method name="OpenAsset">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="record" direction="in"/>
++      <arg type="s" name="name" direction="in"/>
++      <arg type="s" name="version" direction="in"/>
++      <arg type="s" name="state" direction="out"/>
++      <arg type="a{sv}" name="info" direction="out"/>
++    </method>
++    <method name="RequestAsset">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="record" direction="in"/>
++      <arg type="s" name="name" direction="in"/>
++      <arg type="s" name="state" direction="out"/>
++      <arg type="a{sv}" name="info" direction="out"/>
++    </method>
++    <method name="PinAsset">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="record" direction="in"/>
++      <arg type="s" name="name" direction="in"/>
++      <arg type="b" name="pinned" direction="in"/>
++      <arg type="s" name="state" direction="out"/>
++      <arg type="a{sv}" name="info" direction="out"/>
++    </method>
++    <method name="EvictAsset">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="record" direction="in"/>
++      <arg type="s" name="name" direction="in"/>
++      <arg type="s" name="state" direction="out"/>
++      <arg type="a{sv}" name="info" direction="out"/>
++    </method>
++    <method name="Lease">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="record" direction="in"/>
++      <arg type="u" name="seconds" direction="in"/>
++      <arg type="b" name="take_over" direction="in"/>
++      <arg type="a{sv}" name="lease" direction="out"/>
++    </method>
++    <method name="Release">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="record" direction="in"/>
++      <arg type="a{sv}" name="lease" direction="out"/>
++    </method>
++    <method name="GetLease">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="record" direction="in"/>
++      <arg type="a{sv}" name="lease" direction="out"/>
++    </method>
++    <method name="ResolveSiblings">
++      <arg type="s" name="zone" direction="in"/>
++      <arg type="s" name="record" direction="in"/>
++      <arg type="s" name="keep" direction="in"/>
++      <arg type="a{sv}" name="result" direction="out"/>
++    </method>
++    <method name="DeleteZone">
++      <arg type="s" name="zone" direction="in"/>
++    </method>
++    <signal name="Changed">
++      <arg type="s" name="zone"/>
++      <arg type="a{sv}" name="details"/>
++    </signal>
++    <signal name="AssetChanged">
++      <arg type="s" name="zone"/>
++      <arg type="s" name="record"/>
++      <arg type="s" name="name"/>
++      <arg type="a{sv}" name="progress"/>
++    </signal>
++    <signal name="StatusChanged">
++      <arg type="a{sv}" name="status"/>
++    </signal>
++    <property name="version" type="u" access="read"/>
++  </interface>
++</node>
+diff --git a/src/luma-sync-portal.c b/src/luma-sync-portal.c
+new file mode 100644
+index 0000000..c724ee1
+--- /dev/null
++++ b/src/luma-sync-portal.c
+@@ -0,0 +1,437 @@
++/*
++ * Copyright © 2026 Project Luma
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library. If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/*
++ * org.projectluma.portal.Sync: a thin forwarder (Project Luma ADR-057 §3.1).
++ *
++ * GDBus checks each call against the interface's introspection data. The
++ * portal's authorization names the caller (XdpAppInfo); this file refuses
++ * the host and passes every call, with its file descriptors, to
++ * org.projectluma.impl.portal.Sync, prefixed with the caller:
++ * {app_id: s, kind: s, pidfd: h, sender: s}. The implementation checks the
++ * pidfd again itself and answers only this process. Signals from the
++ * implementation name the app connection they are for and are sent to that
++ * connection only, never broadcast.
++ */
++
++#include "config.h"
++
++#include "luma-sync-portal.h"
++
++#include <gio/gio.h>
++#include <gio/gunixfdlist.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "xdp-app-info.h"
++#include "xdp-context.h"
++#include "xdp-utils.h"
++
++#define SYNC_IFACE "org.projectluma.portal.Sync"
++#define SYNC_IMPL_NAME "org.projectluma.ConnectSync1"
++#define SYNC_IMPL_PATH "/org/projectluma/ConnectSync1/Apps"
++#define SYNC_IMPL_IFACE "org.projectluma.impl.portal.Sync"
++#define SYNC_ERROR SYNC_IFACE ".Error"
++#define SYNC_VERSION 1
++/* Longer than the implementation's own deadlines (10 s, 130 s for PutAsset). */
++#define SYNC_CALL_TIMEOUT_MS (30 * 1000)
++#define SYNC_ASSET_TIMEOUT_MS (150 * 1000)
++
++typedef struct _LumaSync LumaSync;
++typedef struct _LumaSyncClass LumaSyncClass;
++
++struct _LumaSync
++{
++  GDBusInterfaceSkeleton parent_instance;
++
++  GDBusConnection *connection;
++  guint signal_ids[3];
++};
++
++struct _LumaSyncClass
++{
++  GDBusInterfaceSkeletonClass parent_class;
++};
++
++GType luma_sync_get_type (void) G_GNUC_CONST;
++G_DEFINE_TYPE (LumaSync, luma_sync, G_TYPE_DBUS_INTERFACE_SKELETON)
++G_DEFINE_AUTOPTR_CLEANUP_FUNC (LumaSync, g_object_unref)
++
++static GDBusNodeInfo *sync_node_info = NULL;
++
++static GDBusInterfaceInfo *
++sync_interface_info (void)
++{
++  if (g_once_init_enter_pointer (&sync_node_info))
++    {
++      g_autoptr(GBytes) xml = NULL;
++      g_autoptr(GError) error = NULL;
++      GDBusNodeInfo *info;
++
++      xml = g_resources_lookup_data ("/org/freedesktop/portal/desktop/org.projectluma.portal.Sync.xml",
++                                     G_RESOURCE_LOOKUP_FLAGS_NONE, &error);
++      if (xml == NULL)
++        g_error ("The Sync portal's introspection data is missing: %s", error->message);
++      info = g_dbus_node_info_new_for_xml (g_bytes_get_data (xml, NULL), &error);
++      if (info == NULL)
++        g_error ("The Sync portal's introspection data is invalid: %s", error->message);
++      g_once_init_leave_pointer (&sync_node_info, info);
++    }
++
++  return g_dbus_node_info_lookup_interface (sync_node_info, SYNC_IFACE);
++}
++
++/* The app's kind as the implementation names it. Anything it doesn't know it refuses. */
++static const char *
++caller_kind (XdpAppInfo *app_info)
++{
++  const char *engine = xdp_app_info_get_engine (app_info);
++
++  if (g_strcmp0 (engine, "org.flatpak") == 0)
++    return "flatpak";
++  if (g_strcmp0 (engine, "org.projectluma") == 0)
++    return "luma-app";
++  if (g_strcmp0 (engine, "io.snapcraft") == 0)
++    return "snap";
++  if (g_strcmp0 (engine, "cn.org.linyaps") == 0)
++    return "linyaps";
++  return "unknown";
++}
++
++/* Where an `h` argument sits in each method's in-arguments (after the caller), or -1. */
++static int
++fd_argument (const char *method)
++{
++  if (g_strcmp0 (method, "PutAsset") == 0)
++    return 3;
++  return -1;
++}
++
++static void
++return_impl_error (GDBusMethodInvocation *invocation,
++                   GError                *error)
++{
++  g_autofree char *remote = NULL;
++
++  if (g_dbus_error_is_remote_error (error))
++    remote = g_dbus_error_get_remote_error (error);
++
++  if (remote != NULL && g_str_has_prefix (remote, SYNC_ERROR "."))
++    {
++      g_dbus_error_strip_remote_error (error);
++      g_dbus_method_invocation_return_dbus_error (invocation, remote, error->message);
++      return;
++    }
++
++  g_debug ("Sync: the implementation failed: %s", error->message);
++  g_dbus_method_invocation_return_dbus_error (invocation, SYNC_ERROR ".Failed",
++                                              "Sync for apps isn't available right now");
++}
++
++static void
++sync_method_call (GDBusConnection       *connection,
++                  const char            *sender,
++                  const char            *object_path,
++                  const char            *interface_name,
++                  const char            *method_name,
++                  GVariant              *parameters,
++                  GDBusMethodInvocation *invocation,
++                  gpointer               user_data)
++{
++  XdpAppInfo *app_info = xdp_invocation_get_app_info (invocation);
++  GUnixFDList *in_fds = g_dbus_message_get_unix_fd_list (g_dbus_method_invocation_get_message (invocation));
++  g_autoptr(GUnixFDList) out_fds = g_unix_fd_list_new ();
++  g_autoptr(GUnixFDList) reply_fds = NULL;
++  g_autoptr(GVariant) reply = NULL;
++  g_autoptr(GError) error = NULL;
++  g_auto(GVariantBuilder) caller = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
++  g_auto(GVariantBuilder) args = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_TUPLE);
++  const char *app_id;
++  int pidfd = -1;
++  int fd_arg;
++  gsize i, n;
++
++  if (app_info == NULL || xdp_app_info_is_host (app_info))
++    {
++      g_dbus_method_invocation_return_dbus_error (invocation, SYNC_ERROR ".Refused",
++                                                  "Only apps can use Sync for apps");
++      return;
++    }
++
++  app_id = xdp_app_info_get_id (app_info);
++  if (app_id == NULL || *app_id == '\0' || !xdp_is_valid_app_id (app_id))
++    {
++      g_dbus_method_invocation_return_dbus_error (invocation, SYNC_ERROR ".Refused",
++                                                  "The caller has no valid app ID");
++      return;
++    }
++
++  g_variant_builder_add (&caller, "{sv}", "app_id", g_variant_new_string (app_id));
++  g_variant_builder_add (&caller, "{sv}", "kind", g_variant_new_string (caller_kind (app_info)));
++  g_variant_builder_add (&caller, "{sv}", "sender", g_variant_new_string (sender));
++
++  g_object_get (app_info, "pidfd", &pidfd, NULL);
++  if (pidfd >= 0)
++    {
++      int index = g_unix_fd_list_append (out_fds, pidfd, &error);
++
++      if (index < 0)
++        {
++          g_dbus_method_invocation_return_gerror (invocation, error);
++          return;
++        }
++      g_variant_builder_add (&caller, "{sv}", "pidfd", g_variant_new_handle (index));
++    }
++
++  g_variant_builder_add_value (&args, g_variant_builder_end (&caller));
++
++  fd_arg = fd_argument (method_name);
++  n = g_variant_n_children (parameters);
++  for (i = 0; i < n; i++)
++    {
++      g_autoptr(GVariant) child = g_variant_get_child_value (parameters, i);
++
++      if ((int) i == fd_arg)
++        {
++          g_autofd int fd = -1;
++          int index;
++
++          fd = xdp_get_portal_call_fd (in_fds, g_variant_get_handle (child), &error);
++          if (fd < 0)
++            {
++              g_dbus_method_invocation_return_dbus_error (invocation, SYNC_ERROR ".BadDescriptor",
++                                                          error->message);
++              return;
++            }
++          index = g_unix_fd_list_append (out_fds, fd, &error);
++          if (index < 0)
++            {
++              g_dbus_method_invocation_return_gerror (invocation, error);
++              return;
++            }
++          g_variant_builder_add_value (&args, g_variant_new_handle (index));
++        }
++      else
++        {
++          g_variant_builder_add_value (&args, child);
++        }
++    }
++
++  reply = g_dbus_connection_call_with_unix_fd_list_sync (connection,
++                                                         SYNC_IMPL_NAME,
++                                                         SYNC_IMPL_PATH,
++                                                         SYNC_IMPL_IFACE,
++                                                         method_name,
++                                                         g_variant_builder_end (&args),
++                                                         NULL,
++                                                         G_DBUS_CALL_FLAGS_NONE,
++                                                         fd_arg >= 0 ? SYNC_ASSET_TIMEOUT_MS : SYNC_CALL_TIMEOUT_MS,
++                                                         out_fds,
++                                                         &reply_fds,
++                                                         NULL,
++                                                         &error);
++  if (reply == NULL)
++    {
++      return_impl_error (invocation, error);
++      return;
++    }
++
++  /* The answer must have the type the interface promises; anything else is the implementation's bug. */
++  {
++    GDBusInterfaceInfo *info = sync_interface_info ();
++    GDBusMethodInfo *method = g_dbus_interface_info_lookup_method (info, method_name);
++    g_autoptr(GString) signature = g_string_new ("(");
++
++    for (i = 0; method != NULL && method->out_args != NULL && method->out_args[i] != NULL; i++)
++      g_string_append (signature, method->out_args[i]->signature);
++    g_string_append_c (signature, ')');
++
++    if (method == NULL || g_strcmp0 (g_variant_get_type_string (reply), signature->str) != 0)
++      {
++        g_warning ("Sync: the implementation answered %s with %s", method_name,
++                   g_variant_get_type_string (reply));
++        g_dbus_method_invocation_return_dbus_error (invocation, SYNC_ERROR ".Failed",
++                                                    "Sync for apps answered unexpectedly");
++        return;
++      }
++  }
++
++  g_dbus_method_invocation_return_value_with_unix_fd_list (invocation,
++                                                           g_steal_pointer (&reply),
++                                                           reply_fds);
++}
++
++static GVariant *
++sync_get_property (GDBusConnection  *connection,
++                   const char       *sender,
++                   const char       *object_path,
++                   const char       *interface_name,
++                   const char       *property_name,
++                   GError          **error,
++                   gpointer          user_data)
++{
++  if (g_strcmp0 (property_name, "version") == 0)
++    return g_variant_new_uint32 (SYNC_VERSION);
++
++  g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_PROPERTY,
++               "No such property: %s", property_name);
++  return NULL;
++}
++
++static const GDBusInterfaceVTable sync_vtable = {
++  .method_call = sync_method_call,
++  .get_property = sync_get_property,
++};
++
++static GDBusInterfaceInfo *
++sync_skeleton_get_info (GDBusInterfaceSkeleton *skeleton)
++{
++  return sync_interface_info ();
++}
++
++static GDBusInterfaceVTable *
++sync_skeleton_get_vtable (GDBusInterfaceSkeleton *skeleton)
++{
++  return (GDBusInterfaceVTable *) &sync_vtable;
++}
++
++static GVariant *
++sync_skeleton_get_properties (GDBusInterfaceSkeleton *skeleton)
++{
++  g_auto(GVariantBuilder) builder = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE ("a{sv}"));
++
++  g_variant_builder_add (&builder, "{sv}", "version", g_variant_new_uint32 (SYNC_VERSION));
++  return g_variant_builder_end (&builder);
++}
++
++static void
++sync_skeleton_flush (GDBusInterfaceSkeleton *skeleton)
++{
++}
++
++/* A signal from the implementation: (destination, rest…). Sent to that app connection only. */
++static void
++on_impl_signal (GDBusConnection *connection,
++                const char      *sender_name,
++                const char      *object_path,
++                const char      *interface_name,
++                const char      *signal_name,
++                GVariant        *parameters,
++                gpointer         user_data)
++{
++  g_autoptr(GVariant) destination = NULL;
++  g_auto(GVariantBuilder) rest = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_TUPLE);
++  g_autoptr(GError) error = NULL;
++  GDBusInterfaceInfo *info = sync_interface_info ();
++  GDBusSignalInfo *signal = g_dbus_interface_info_lookup_signal (info, signal_name);
++  g_autoptr(GString) signature = g_string_new ("(");
++  g_autoptr(GVariant) out = NULL;
++  const char *name;
++  gsize i, n;
++
++  if (signal == NULL || g_variant_n_children (parameters) < 1)
++    return;
++
++  destination = g_variant_get_child_value (parameters, 0);
++  if (!g_variant_is_of_type (destination, G_VARIANT_TYPE_STRING))
++    return;
++  name = g_variant_get_string (destination, NULL);
++  if (!g_dbus_is_unique_name (name))
++    return;
++
++  n = g_variant_n_children (parameters);
++  for (i = 1; i < n; i++)
++    g_variant_builder_add_value (&rest, g_variant_get_child_value (parameters, i));
++  out = g_variant_ref_sink (g_variant_builder_end (&rest));
++
++  for (i = 0; signal->args != NULL && signal->args[i] != NULL; i++)
++    g_string_append (signature, signal->args[i]->signature);
++  g_string_append_c (signature, ')');
++  if (g_strcmp0 (g_variant_get_type_string (out), signature->str) != 0)
++    {
++      g_warning ("Sync: the implementation sent %s with %s", signal_name, g_variant_get_type_string (out));
++      return;
++    }
++
++  if (!g_dbus_connection_emit_signal (connection, name, DESKTOP_DBUS_PATH, SYNC_IFACE,
++                                      signal_name, out, &error))
++    g_debug ("Sync: couldn't send %s to %s: %s", signal_name, name, error->message);
++}
++
++static void
++luma_sync_dispose (GObject *object)
++{
++  LumaSync *sync = (LumaSync *) object;
++  gsize i;
++
++  for (i = 0; i < G_N_ELEMENTS (sync->signal_ids); i++)
++    {
++      if (sync->signal_ids[i] != 0)
++        g_dbus_connection_signal_unsubscribe (sync->connection, sync->signal_ids[i]);
++      sync->signal_ids[i] = 0;
++    }
++  g_clear_object (&sync->connection);
++
++  G_OBJECT_CLASS (luma_sync_parent_class)->dispose (object);
++}
++
++static void
++luma_sync_init (LumaSync *sync)
++{
++}
++
++static void
++luma_sync_class_init (LumaSyncClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++  GDBusInterfaceSkeletonClass *skeleton_class = G_DBUS_INTERFACE_SKELETON_CLASS (klass);
++
++  object_class->dispose = luma_sync_dispose;
++  skeleton_class->get_info = sync_skeleton_get_info;
++  skeleton_class->get_vtable = sync_skeleton_get_vtable;
++  skeleton_class->get_properties = sync_skeleton_get_properties;
++  skeleton_class->flush = sync_skeleton_flush;
++}
++
++void
++init_luma_sync (XdpContext *context)
++{
++  g_autoptr(LumaSync) sync = NULL;
++  const char *signals[] = { "Changed", "AssetChanged", "StatusChanged" };
++  gsize i;
++
++  sync = g_object_new (luma_sync_get_type (), NULL);
++  sync->connection = g_object_ref (xdp_context_get_connection (context));
++
++  /* GDBus resolves SYNC_IMPL_NAME to its owner: only the service holding that name can reach apps. */
++  for (i = 0; i < G_N_ELEMENTS (signals); i++)
++    sync->signal_ids[i] = g_dbus_connection_signal_subscribe (sync->connection,
++                                                              SYNC_IMPL_NAME,
++                                                              SYNC_IMPL_IFACE,
++                                                              signals[i],
++                                                              SYNC_IMPL_PATH,
++                                                              NULL,
++                                                              G_DBUS_SIGNAL_FLAGS_NONE,
++                                                              on_impl_signal,
++                                                              NULL, NULL);
++
++  xdp_context_take_and_export_portal (context,
++                                      G_DBUS_INTERFACE_SKELETON (g_steal_pointer (&sync)),
++                                      XDP_CONTEXT_EXPORT_FLAGS_NONE);
++}
+diff --git a/src/luma-sync-portal.h b/src/luma-sync-portal.h
+new file mode 100644
+index 0000000..08fb0ab
+--- /dev/null
++++ b/src/luma-sync-portal.h
+@@ -0,0 +1,11 @@
++/*
++ * Copyright © 2026 Project Luma
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++#pragma once
++
++#include "xdp-types.h"
++
++void init_luma_sync (XdpContext *context);
+diff --git a/src/meson.build b/src/meson.build
+index f93eebe..5968eac 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -56,7 +56,7 @@ built_resources = enums_sources + gnome.compile_resources(
+ sd_escape_sources = files('sd-escape.c')
+ 
+ xdp_method_info_built_sources = configure_file(
+-  command: [find_program('generate-method-info.py'), portal_sources],
++  command: [find_program('generate-method-info.py'), portal_sources, luma_portal_sources],
+   capture: true,
+   output: 'xdp-method-info-generated.c',
+ )
+@@ -102,6 +102,7 @@ xdg_desktop_portal_sources = files(
+   'open-uri.c',
+   'pipewire.c',
+   'audio-capture.c',
++  'luma-sync-portal.c',
+   'power-profile-monitor.c',
+   'print.c',
+   'proxy-resolver.c',
+diff --git a/src/xdg-desktop-portal.gresource.xml b/src/xdg-desktop-portal.gresource.xml
+index dfaf11b..d94fe68 100644
+--- a/src/xdg-desktop-portal.gresource.xml
++++ b/src/xdg-desktop-portal.gresource.xml
+@@ -4,5 +4,6 @@
+     <file alias="org.freedesktop.portal.FileChooser.xml">data/org.freedesktop.portal.FileChooser.xml</file>
+     <file alias="org.freedesktop.portal.OpenURI.xml">data/org.freedesktop.portal.OpenURI.xml</file>
+     <file alias="org.freedesktop.portal.Print.xml">data/org.freedesktop.portal.Print.xml</file>
++    <file alias="org.projectluma.portal.Sync.xml">data/org.projectluma.portal.Sync.xml</file>
+   </gresource>
+ </gresources>
+diff --git a/src/xdp-context.c b/src/xdp-context.c
+index 0daf11c..8472d47 100644
+--- a/src/xdp-context.c
++++ b/src/xdp-context.c
+@@ -45,6 +45,7 @@
+ #include "remote-desktop.h"
+ #include "screen-cast.h"
+ #include "audio-capture.h"
++#include "luma-sync-portal.h"
+ #include "screenshot.h"
+ #include "secret.h"
+ #include "settings.h"
+@@ -410,6 +411,7 @@ xdp_context_register (XdpContext       *context,
+   init_dynamic_launcher (context);
+   init_screen_cast (context);
+   init_audio_capture (context);
++  init_luma_sync (context);
+   init_remote_desktop (context);
+   init_clipboard (context);
+   init_input_capture (context);
+diff --git a/tests/meson.build b/tests/meson.build
+index 97499e6..67d4a2b 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -95,6 +95,7 @@ pytest_files = [
+   'test_inhibit.py',
+   'test_inputcapture.py',
+   'test_location.py',
++  'test_luma_sync.py',
+   'test_notification.py',
+   'test_openuri.py',
+   'test_permission_store.py',
+@@ -123,6 +124,7 @@ template_files = [
+   'templates/inhibit.py',
+   'templates/inputcapture.py',
+   'templates/lockdown.py',
++  'templates/lumasync.py',
+   'templates/notification.py',
+   'templates/print.py',
+   'templates/remotedesktop.py',
+diff --git a/tests/templates/lumasync.py b/tests/templates/lumasync.py
+new file mode 100644
+index 0000000..9d5b5e1
+--- /dev/null
++++ b/tests/templates/lumasync.py
+@@ -0,0 +1,126 @@
++# SPDX-License-Identifier: LGPL-2.1-or-later
++#
++# This file is formatted with Python Black
++# mypy: disable-error-code="misc"
++#
++# A stand-in for luma-connect-syncd's org.projectluma.impl.portal.Sync: it
++# answers with what the frontend passed it, so tests can check the forwarding.
++
++from tests.templates.xdp_utils import init_logger
++
++import dbus
++import dbus.service
++import os
++import tempfile
++
++
++BUS_NAME = "org.projectluma.ConnectSync1"
++MAIN_OBJ = "/org/projectluma/ConnectSync1/Apps"
++SYSTEM_BUS = False
++MAIN_IFACE = "org.projectluma.impl.portal.Sync"
++
++logger = init_logger(__name__)
++
++
++def load(mock, parameters={}):
++    logger.debug(f"Loading parameters: {parameters}")
++
++
++def _caller(caller):
++    pidfd_ok = False
++    if "pidfd" in caller:
++        fd = caller["pidfd"].take()
++        try:
++            with open(f"/proc/self/fdinfo/{fd}") as f:
++                pidfd_ok = any(line.startswith("Pid:") and int(line.split()[1]) > 0 for line in f)
++        finally:
++            os.close(fd)
++    return {
++        "app_id": dbus.String(caller["app_id"]),
++        "kind": dbus.String(caller["kind"]),
++        "sender": dbus.String(caller["sender"]),
++        "pidfd_ok": dbus.Boolean(pidfd_ok),
++    }
++
++
++def _record(name, value=b""):
++    return dbus.Dictionary(
++        {
++            "name": dbus.String(name),
++            "version": dbus.String("0" * 32),
++            "value": dbus.ByteArray(value),
++            "flags": dbus.UInt32(0),
++        },
++        signature="sv",
++    )
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}", out_signature="a{sv}")
++def GetStatus(self, caller):
++    return dbus.Dictionary({"status": dbus.String("available"), **_caller(caller)}, signature="sv")
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}as", out_signature="")
++def Subscribe(self, caller, zones):
++    pass
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}sa(says)a{sv}", out_signature="aa{sv}")
++def Save(self, caller, zone, records, options):
++    seen = _caller(caller)
++    return [
++        dbus.Dictionary(
++            {
++                "name": dbus.String(name),
++                "outcome": dbus.String("saved"),
++                "record": _record(name, bytes(value)),
++                "zone": dbus.String(zone),
++                "app_id": seen["app_id"],
++            },
++            signature="sv",
++        )
++        for name, value, _base in records
++    ]
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}sa(ss)a{sv}", out_signature="aa{sv}")
++def Delete(self, caller, zone, records, options):
++    raise dbus.exceptions.DBusException(
++        "quota: record_bytes: full", name="org.projectluma.portal.Sync.Error.Quota"
++    )
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}ssu", out_signature="aa{sv}s")
++def List(self, caller, zone, after, limit):
++    raise dbus.exceptions.DBusException("internal detail", name="org.example.Internal")
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}ssa{sv}", out_signature="aa{sv}")
++def FetchChanges(self, caller, zone, token, options):
++    # The wrong answer type: the frontend must not pass it on.
++    return []
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}ssshsa{sv}", out_signature="a{sv}")
++def PutAsset(self, caller, zone, record, name, fd, base, options):
++    fd = fd.take()
++    try:
++        data = os.pread(fd, 1 << 20, 0)
++    finally:
++        os.close(fd)
++    return dbus.Dictionary(
++        {"name": dbus.String(record), "outcome": dbus.String("saved"), "record": _record(record, data)},
++        signature="sv",
++    )
++
++
++@dbus.service.method(MAIN_IFACE, in_signature="a{sv}ssss", out_signature="sa{sv}")
++def OpenAsset(self, caller, zone, record, name, version):
++    with tempfile.TemporaryFile() as f:
++        f.write(b"asset-bytes:" + name.encode())
++        f.flush()
++        fd = os.dup(f.fileno())
++    return (
++        dbus.String("here"),
++        dbus.Dictionary({"fd": dbus.types.UnixFd(fd), "size": dbus.Int64(12 + len(name))}, signature="sv"),
++    )
+diff --git a/tests/test_luma_sync.py b/tests/test_luma_sync.py
+new file mode 100644
+index 0000000..ef1d1c0
+--- /dev/null
++++ b/tests/test_luma_sync.py
+@@ -0,0 +1,129 @@
++# SPDX-License-Identifier: LGPL-2.1-or-later
++#
++# This file is formatted with Python Black
++#
++# org.projectluma.portal.Sync (Project Luma ADR-057 §3.1): a forwarder to
++# luma-connect-syncd that names the caller and sends signals to its app only.
++
++import tests.xdp_utils as xdp
++
++import dbus
++import os
++import pytest
++import time
++from gi.repository import GLib
++
++IFACE = "org.projectluma.portal.Sync"
++ERROR = "org.projectluma.portal.Sync.Error"
++
++
++@pytest.fixture
++def required_templates():
++    return {"lumasync": {}}
++
++
++def sync_iface(dbus_con):
++    obj = dbus_con.get_object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
++    return dbus.Interface(obj, IFACE)
++
++
++def host(xdp_app_info):
++    return isinstance(xdp_app_info, xdp.AppInfoHost)
++
++
++class TestLumaSync:
++    def test_version(self, portals, dbus_con):
++        obj = dbus_con.get_object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
++        props = dbus.Interface(obj, "org.freedesktop.DBus.Properties")
++        assert props.Get(IFACE, "version") == 1
++
++    def test_caller_is_named_by_the_portal(self, portals, dbus_con, xdp_app_info):
++        intf = sync_iface(dbus_con)
++        if host(xdp_app_info):
++            with pytest.raises(dbus.exceptions.DBusException) as excinfo:
++                intf.GetStatus()
++            assert excinfo.value.get_dbus_name() == f"{ERROR}.Refused"
++            return
++        status = intf.GetStatus()
++        assert status["app_id"] == xdp_app_info.app_id
++        assert status["kind"] == "flatpak"
++        assert status["sender"] == dbus_con.get_unique_name()
++
++    def test_arguments_pass_through(self, portals, dbus_con, xdp_app_info):
++        if host(xdp_app_info):
++            pytest.skip("host callers are refused")
++        intf = sync_iface(dbus_con)
++        results = intf.Save(
++            "saves",
++            [("slot1", dbus.ByteArray(b"level 3"), ""), ("slot2", dbus.ByteArray(b""), "f" * 32)],
++            {"on_conflict": "fail"},
++        )
++        assert [str(r["name"]) for r in results] == ["slot1", "slot2"]
++        assert bytes(results[0]["record"]["value"]) == b"level 3"
++        assert results[0]["zone"] == "saves"
++        assert results[0]["app_id"] == xdp_app_info.app_id
++
++    def test_malformed_calls_never_reach_the_implementation(self, portals, dbus_con, xdp_app_info):
++        obj = dbus_con.get_object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
++        with pytest.raises(dbus.exceptions.DBusException) as excinfo:
++            obj.Save("saves", ["not a record"], {}, dbus_interface=IFACE, signature="sasa{sv}")
++        assert "InvalidArgs" in excinfo.value.get_dbus_name()
++
++    def test_descriptors_go_both_ways(self, portals, dbus_con, xdp_app_info):
++        if host(xdp_app_info):
++            pytest.skip("host callers are refused")
++        intf = sync_iface(dbus_con)
++        fd = os.memfd_create("asset")
++        os.write(fd, b"save state")
++        try:
++            result = intf.PutAsset("saves", "slot1", "state", dbus.types.UnixFd(fd), "", {})
++        finally:
++            os.close(fd)
++        assert bytes(result["record"]["value"]) == b"save state"
++        state, info = intf.OpenAsset("saves", "slot1", "thumb", "")
++        assert state == "here"
++        out = info["fd"].take()
++        try:
++            assert os.pread(out, 100, 0) == b"asset-bytes:thumb"
++        finally:
++            os.close(out)
++
++    def test_errors(self, portals, dbus_con, xdp_app_info):
++        if host(xdp_app_info):
++            pytest.skip("host callers are refused")
++        intf = sync_iface(dbus_con)
++        with pytest.raises(dbus.exceptions.DBusException) as excinfo:
++            intf.Delete("saves", [("slot1", "")], {})
++        assert excinfo.value.get_dbus_name() == f"{ERROR}.Quota"
++        assert "record_bytes" in excinfo.value.get_dbus_message()
++        with pytest.raises(dbus.exceptions.DBusException) as excinfo:
++            intf.List("saves", "", 10)
++        assert excinfo.value.get_dbus_name() == f"{ERROR}.Failed"
++        assert "internal detail" not in excinfo.value.get_dbus_message()
++        with pytest.raises(dbus.exceptions.DBusException) as excinfo:
++            intf.FetchChanges("saves", "", {})
++        assert excinfo.value.get_dbus_name() == f"{ERROR}.Failed"
++
++    def test_signals_reach_only_their_app(self, portals, dbus_con, xdp_app_info):
++        if host(xdp_app_info):
++            pytest.skip("host callers are refused")
++        mock = dbus.Interface(
++            dbus_con.get_object("org.projectluma.ConnectSync1", "/org/projectluma/ConnectSync1/Apps"),
++            "org.freedesktop.DBus.Mock",
++        )
++        received = []
++        dbus_con.add_signal_receiver(
++            lambda zone, details: received.append(str(zone)),
++            signal_name="Changed",
++            dbus_interface=IFACE,
++        )
++        impl = "org.projectluma.impl.portal.Sync"
++        mock.EmitSignal(impl, "Changed", "ssa{sv}", [":1.9999", "not-for-us", dbus.Dictionary({}, signature="sv")])
++        mock.EmitSignal(impl, "Changed", "ssa{sv}", [dbus_con.get_unique_name(), "saves", dbus.Dictionary({}, signature="sv")])
++        mock.EmitSignal(impl, "Changed", "ssa{sv}", ["org.not.unique", "named", dbus.Dictionary({}, signature="sv")])
++        xdp.wait_for(lambda: "saves" in received)
++        context = GLib.MainContext.default()
++        end = time.monotonic() + 0.5
++        while time.monotonic() < end:
++            context.iteration(False)
++        assert received == ["saves"]
