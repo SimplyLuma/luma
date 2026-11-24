@@ -93,6 +93,7 @@ class PageInput:
         self.scroll = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
         self.scroll.connect('scroll', self._scroll)
         page.add_controller(self.scroll)
+        self.keyboard_on_focus = not _tv_bar_on_demand(page.get_root())
         self.ime = Gtk.IMMulticontext()
         self.ime.set_client_widget(page)
         self.ime.connect('commit', self.commit_text)
@@ -108,7 +109,10 @@ class PageInput:
                           self._key_event(False, key, code, state))
         page.add_controller(self.keys)
         self.text_keys = Gtk.EventControllerKey()
-        self.text_keys.set_im_context(self.ime)
+        if self.keyboard_on_focus:
+            # (The key controller focuses its input method with the page: on a TV that
+            # would bring the on-screen keyboard up for the page itself.)
+            self.text_keys.set_im_context(self.ime)
         self.text_keys.connect('key-pressed', self._unfiltered_key)
         page.add_controller(self.text_keys)
         focus = Gtk.EventControllerFocus()
@@ -492,8 +496,12 @@ class PageInput:
             'deltaX': dx * factor, 'deltaY': dy * factor,
             'modifiers': modifiers(controller.get_current_event_state())})
 
+    #: False on a TV with LumaUI's bar on demand: holding the focus does not bring the
+    #: on-screen keyboard up (native_tv); the TV keyboard stays until it is dismissed.
+    keyboard_on_focus = True
+
     def _focus(self, focused):
-        if focused:
+        if focused and self.keyboard_on_focus:
             self.ime.focus_in()
         else:
             if hasattr(self, 'touch'):
@@ -548,3 +556,18 @@ class PageInput:
         position = utf16_length(text[:cursor])
         self.dispatch('Input.imeSetComposition', {
             'text': text, 'selectionStart': position, 'selectionEnd': position})
+
+
+def _tv_bar_on_demand(window=None):
+    """TV posture with LumaUI's bar on demand (a runtime without it keeps today's behaviour).
+
+    A window's own `tv-posture` follows the session; before it has one, the system setting."""
+    try:
+        from luma_appkit import action_center_tv, lumaui
+    except ImportError:
+        return False
+    if not action_center_tv.ENABLED:
+        return False
+    if window is not None and getattr(window, 'tv_posture', False):
+        return True
+    return bool(lumaui.tv_posture())

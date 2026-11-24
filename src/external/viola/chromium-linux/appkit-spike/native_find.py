@@ -546,6 +546,12 @@ class BarFindRow:
 
     # ── conform and QA ─────────────────────────────────────────────────────
 
+    def _panel_list(self):
+        child = self.center.panel.get_child() if self.center.panel.get_visible() else None
+        if isinstance(child, Gtk.Viewport):
+            child = child.get_child()
+        return child
+
     def diagnostics(self):
         """The find row's geometry in window pixels."""
         def rect(widget):
@@ -569,7 +575,50 @@ class BarFindRow:
                 'count_rect': rect(self.count) if active else None,
                 'buttons': [rect(button) for button in children[1:]],
                 'focus_in_field': bool(self.field is not None and self.field.has_focus()),
+                'focus': _describe(self.host.get_focus()),
+                'tv': {'demand': self.tv, 'opened': bool(getattr(self.center, 'tv_opened', False)),
+                       'covered': self.center.tv_covered() if hasattr(self.center, 'tv_covered') else 0,
+                       'bar': rect(self.center.bar) if self.tv else None,
+                       'rows': [{'rect': rect(part), 'parts': [_part(child, rect, self.host.get_focus())
+                                                                for child in _children(part)]}
+                                for part in (self._panel_list(), self.center.bar_row, self.center.entry_row)
+                                if self.tv and part is not None and part.get_mapped()]},
                 'scale': self.host.get_scale_factor()}
+
+
+def _children(widget):
+    found = []
+    child = widget.get_first_child()
+    while child is not None:
+        if child.get_visible():
+            found.append(child)
+        child = child.get_next_sibling()
+    return found
+
+
+def _part(widget, rect, focus):
+    """One item of a bar row for QA: its name, rect, and whether it has the remote, is chosen or is off."""
+    words = widget.get_tooltip_text() or ''
+    if not words and isinstance(widget, Gtk.Label):
+        words = widget.get_label()
+    if not words and isinstance(widget, Gtk.Button):
+        label = widget.get_child()
+        while label is not None and not isinstance(label, Gtk.Label):
+            label = label.get_last_child() if isinstance(label, Gtk.Box) else None
+        words = label.get_label() if label is not None else ''
+    return {'name': words or type(widget).__name__, 'classes': list(widget.get_css_classes()),
+            'rect': rect(widget), 'focus': bool(focus is not None and (focus is widget or focus.is_ancestor(widget))),
+            'chip': widget.has_css_class('on'), 'off': not widget.is_sensitive()}
+
+
+def _describe(widget):
+    """A widget as QA reads it: its type, CSS classes and (for a button) its accessible words."""
+    if widget is None:
+        return None
+    return {'type': type(widget).__name__, 'classes': list(widget.get_css_classes()),
+            'tooltip': widget.get_tooltip_text(),
+            'parent': type(widget.get_parent()).__name__ if widget.get_parent() else None,
+            'parent_classes': list(widget.get_parent().get_css_classes()) if widget.get_parent() else []}
 
 
 def _descendant_text(widget):

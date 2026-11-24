@@ -179,7 +179,9 @@ class NativeWindows:
             def show(_=None):
                 if self.present:
                     window.present()
-                    if tab or window.mini:
+                    from page_input import _tv_bar_on_demand
+                    if tab or window.mini or _tv_bar_on_demand(window):
+                        # (On a TV the remote starts on the page: the address waits to be chosen.)
                         window.page.grab_focus()
                     else:
                         # One initial focus assignment only. Subsequent frames

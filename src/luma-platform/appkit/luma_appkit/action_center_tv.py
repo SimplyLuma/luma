@@ -85,11 +85,10 @@ def _sheet(opaque: bool) -> str:
     chip = (f"background-color: {m('chip')}; background-image: none; color: {m('ink')};"
             f" box-shadow: inset 0 1.5tv 0 {m('chip_glint')}, 0 0 0 1.5tv {m('chip_rim')}, 0 2tv 5tv {m('chip_drop')};")
     return f"""
-{c} box.lumaui-ac-bar {{ min-height: {ab['item_height']}tv; padding: {ab['padding']}tv; border-radius: {ab['radius']}tv;
+{c} box.lumaui-ac-bar {{ min-height: {ab['item_height']}tv; padding: {ab['padding']}tv; border-radius: {ab['radius']}tv; border-spacing: 0;
   background-color: {m('bar')}; background-image: none; border: none;
   box-shadow: inset 0 1.5tv 0 {m('bar_glint')}, 0 0 0 1.5tv {m('bar_rim')}, 0 18tv 44tv -10tv {m('bar_drop')}; }}
 {c} box.lumaui-ac-row {{ border-spacing: {ab['gap']}tv; min-height: {ab['item_height']}tv; padding: 0; margin: 0; }}
-{c} box.lumaui-ac-row > * {{ margin: 0; }}
 {c} button.lumaui-bar-button {{ min-height: {ab['item_height']}tv; min-width: {ab['item_min_width']}tv;
   padding: 0 {ab['item_padding_x']}tv; margin: 0; border-radius: {ab['item_radius']}tv;
   border: none; outline: none; background: none; box-shadow: none; color: {m('ink_2')}; }}
@@ -118,8 +117,9 @@ def _sheet(opaque: bool) -> str:
 {c} entry.lumaui-bar-search.lumaui-tv-typing {{ background-image: none; background-color: oklch(0.14 0.008 265 / 0.92);
   color: {m('ink')}; box-shadow: 0 0 0 4tv white; }}
 {c} entry.lumaui-bar-search.lumaui-tv-typing text {{ color: {m('ink')}; caret-color: oklch(0.75 0.14 250); }}
-{c} scrolledwindow.lumaui-ac-panel {{ margin: 0; padding: 0; background: none; }}
-{c} .lumaui-panel-list.lumaui-tv-row {{ border-spacing: {ab['gap']}tv; padding: 0 0 10tv; margin: 0 0 10tv;
+{c} scrolledwindow.lumaui-ac-panel {{ margin: 0; padding: 0; border: none; background: none; }}
+{c} scrolledwindow.lumaui-ac-panel > viewport {{ padding: 0; }}
+{c} .lumaui-panel-list.lumaui-tv-row {{ border-spacing: {ab['gap']}tv; padding: 0 0 9tv; margin: 0 0 10tv;
   border-bottom: 1.5tv solid alpha(white, 0.1); }}
 {c} .lumaui-panel-list.lumaui-tv-row > .lumaui-panel-rule {{ min-width: 0; min-height: 0; margin: 0; background: none; }}
 {c} button.lumaui-panel-row {{ min-height: {ab['item_height']}tv; padding: 0 {ab['item_padding_x']}tv; margin: 0;
@@ -301,10 +301,13 @@ class TvDemand:
         if center is None or not self.opened:
             return
         target = focus if focus is not None else self.first_item()
+        root = center.get_root()
+        if isinstance(root, Gtk.Window):
+            root.set_focus_visible(True)   # the remote's focus is always shown (before the grab, which keeps it)
         if target is not None and target.get_mapped() and target.grab_focus():
-            root = center.get_root()
             if isinstance(root, Gtk.Window):
-                root.set_focus_visible(True)
+                # GTK can drop the shown focus as the bar maps: show it again once it is up.
+                GLib.idle_add(lambda: (root.set_focus_visible(True), False)[1])
             return
         if tries > 0:
             GLib.timeout_add(16, lambda: (self._land(focus, tries - 1), False)[1])
@@ -346,9 +349,9 @@ class TvDemand:
         else:
             target = items[index + step] if 0 <= index + step < len(items) else None
         if target is not None:
-            target.grab_focus()
             if isinstance(root, Gtk.Window):
                 root.set_focus_visible(True)
+            target.grab_focus()
         return True
 
     # ── keys ────────────────────────────────────────────────────────────

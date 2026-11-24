@@ -22,6 +22,11 @@ from luma_appkit import icons
 HOLD_MS = lumaui_tokens.TV['focus']['hold_ms']
 
 
+def lumaui_tokens_unit(width, height):
+    layout = lumaui_tokens.TV['layout']
+    return min(width / layout['base_width'], height / layout['base_height'])
+
+
 def tv_sheet(opaque):
     """Viola's own parts in the TV bar, in TV units (the kit draws the bar and its items)."""
     from luma_appkit.tv_stage import tv_material
@@ -35,15 +40,15 @@ def tv_sheet(opaque):
   box-shadow: inset 0 0 0 1px {m('well_rim')}, inset 0 1.5tv 3tv {m('well_shade')}; }}
 {c} button.viola-tv-address > box {{ border-spacing: 16tv; }}
 {c} button.viola-tv-address:focus-visible {{ {key} }}
-{c} .viola-tv-favicon {{ min-width: 32tv; min-height: 32tv; border-radius: 8tv; background-color: #1d1d21; }}
-{c} .viola-tv-favicon label {{ font-size: 18tv; font-weight: 800; color: white; }}
-{c} label.viola-tv-title {{ font-size: 23tv; font-weight: 650; color: inherit; }}
-{c} label.viola-tv-host {{ font-size: 18tv; font-weight: 600; color: {m('ink_3')}; }}
+{c} button.viola-tv-address .viola-tv-favicon {{ min-width: 32tv; min-height: 32tv; border-radius: 8tv; background-color: #1d1d21; }}
+{c} button.viola-tv-address .viola-tv-favicon label {{ font-size: 18tv; font-weight: 800; color: white; }}
+{c} button.viola-tv-address label.viola-tv-title {{ font-size: 23tv; font-weight: 650; color: inherit; }}
+{c} button.viola-tv-address label.viola-tv-host {{ font-size: 18tv; font-weight: 600; color: {m('ink_3')}; }}
 {c} button.viola-tv-address:focus-visible label.viola-tv-host {{ color: oklch(0.2 0.006 265 / 0.6); }}
-{c} image.viola-tv-lock {{ -gtk-icon-size: 16tv; margin-right: 6tv; color: {m('ink_3')}; }}
-{c} label.viola-tv-tab-count {{ min-width: 32tv; min-height: 32tv; padding: 0 6tv; border-radius: 10tv;
+{c} button.viola-tv-address image.viola-tv-lock {{ -gtk-icon-size: 16tv; margin-right: 6tv; color: {m('ink_3')}; }}
+{c} button.viola-tv-tabs label.viola-tv-tab-count {{ min-width: 32tv; min-height: 32tv; padding: 0 6tv; border-radius: 10tv;
   box-shadow: inset 0 0 0 2.5tv currentColor; font-size: 17tv; font-weight: 750; }}
-{c} label.viola-tv-zoom {{ min-width: 90tv; font-size: 22tv; font-weight: 650; color: {m('ink')}; font-feature-settings: "tnum"; }}
+{c} box.lumaui-ac-row > label.viola-tv-zoom {{ min-width: 90tv; font-family: Figtree, sans-serif; font-size: 22tv; font-weight: 650; color: {m('ink')}; font-feature-settings: "tnum"; }}
 /* Find on page on a TV: the field fills the row; Previous and Next keep their words; a divider before ✕. */
 {c} box.lumaui-ac-row.viola-find entry.viola-find-field {{ min-height: 76tv; padding: 0 26tv; border-spacing: 16tv;
   border-radius: 22tv; margin: 0; }}
@@ -69,15 +74,39 @@ def host_of(url):
     return url or ''
 
 
+class _RestWidth(Gtk.BinLayout):
+    """A bin whose natural width is `units` TV units: wide at rest, and the first to give way."""
+
+    __gtype_name__ = 'ViolaTvRestWidth'
+
+    def __init__(self, units):
+        super().__init__()
+        self.units = units
+
+    def do_measure(self, widget, orientation, for_size):
+        minimum, natural, baseline_min, baseline_nat = Gtk.BinLayout.do_measure(self, widget, orientation, for_size)
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            root = widget.get_root()
+            unit = lumaui_tokens_unit(root.get_width(), root.get_height()) if root and root.get_width() > 0 else 1.0
+            natural = max(minimum, round(self.units * unit))
+        return minimum, natural, baseline_min, baseline_nat
+
+
 class TvAddress(Gtk.Button):
-    """The address on a TV: the page's favicon, its title, and its host under it."""
+    """The address on a TV: the page's favicon, its title, and its host under it.
+
+    It is 640 units wide at rest and the one item that gives way when the row
+    is wider than the screen allows (TV-HANDOFF.md, "The bar")."""
+
+    __gtype_name__ = 'ViolaTvAddress'
+    REST = 640
 
     def __init__(self, on_activate):
         super().__init__(hexpand=True, valign=Gtk.Align.CENTER)
         self.add_css_class('viola-tv-address')
-        self.add_css_class('lumaui-bar-button')
+        self.set_layout_manager(_RestWidth(self.REST))
         line = Gtk.Box(spacing=0)
-        self.tile = Gtk.Overlay()
+        self.tile = Gtk.Overlay(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
         self.tile.add_css_class('viola-tv-favicon')
         self.letter = Gtk.Label()
         self.tile.set_child(self.letter)
@@ -104,7 +133,9 @@ class TvAddress(Gtk.Button):
 
     def show_page(self, state, favicons):
         url = state.get('activeUrl', '')
-        title = state.get('activeTitle') or host_of(url) or 'New tab'
+        tab = next((tab for key in ('favorites', 'pinned', 'today') for tab in state.get(key, [])
+                    if tab.get('id') == state.get('activeTabId')), {})
+        title = state.get('activeTitle') or tab.get('title') or host_of(url) or 'New tab'
         self.title.set_label(title)
         self.host.set_label(host_of(url))
         self.lock.set_visible(url.startswith('https://'))
@@ -129,7 +160,7 @@ class TvTabs(Gtk.Button):
         self.add_css_class('viola-tv-tabs')
         line = Gtk.Box()
         line.add_css_class('lumaui-bar-button-content')
-        self.count = Gtk.Label(label=str(count))
+        self.count = Gtk.Label(label=str(count), valign=Gtk.Align.CENTER)
         self.count.add_css_class('viola-tv-tab-count')
         line.append(self.count)
         words = Gtk.Label(label='Tabs')
@@ -246,6 +277,19 @@ class TvChrome:
 
     # ── the remote on the page ──────────────────────────────────────────
 
+    def page_keyboard(self):
+        """On a TV the page never brings the on-screen keyboard up by holding the focus; the bar's fields do."""
+        page_input = getattr(self.host, 'page_input', None)
+        if page_input is None or not hasattr(page_input, 'ime'):
+            return
+        wanted = not self.active
+        if page_input.keyboard_on_focus != wanted:
+            page_input.keyboard_on_focus = wanted
+            # The page's key controller focuses its input method with the page; on a TV it has none.
+            page_input.text_keys.set_im_context(page_input.ime if wanted else None)
+            if not wanted:
+                page_input.ime.focus_out()
+
     def page_focused(self):
         focus = self.host.get_focus()
         return focus is not None and (focus is self.host.page or focus.is_ancestor(self.host.page))
@@ -253,6 +297,7 @@ class TvChrome:
     def key_pressed(self, _controller, keyval, _code, state):
         if not self.active or self.center.tv_opened or not self.page_focused():
             return False
+        self.page_keyboard()
         if state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK):
             return False
         if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Select) and not self.hold_source:
@@ -290,6 +335,7 @@ class TvChrome:
                       session, answered)
 
     def state_changed(self, state):
+        self.page_keyboard()
         loading = bool((state or {}).get('loading'))
         if self.active and self.loading and not loading:
             self.center.tv_peek(3000)

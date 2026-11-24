@@ -157,6 +157,8 @@ class ResponsiveChrome:
         from luma_appkit import tv_frame
         (self.host.page_layers.add_css_class if tv else self.host.page_layers.remove_css_class)('lumaui-tv-stage')
         tv_frame.schedule(self.host)
+        if self.tv is not None:
+            self.tv.page_keyboard()
         if tv:
             focus = self.host.get_focus()
             if focus is None or isinstance(focus, Gtk.Editable):
