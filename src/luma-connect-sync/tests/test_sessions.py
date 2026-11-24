@@ -65,6 +65,42 @@ class Sessions(Base):
         self.assertIsNone(self.as_device(self.a).offer(), "a device doesn't offer its own session")
         self.assertEqual(self.as_device(self.a).publish(), "current", "nothing new, nothing written")
 
+    def test_phone_offer_names_the_focused_app_and_document(self) -> None:
+        snapshot = self.write_snapshot(self.a)
+        snapshot["windows"][0].update(focus=True, title="Packing list — Notes")
+        snapshot["apps"] = [{"app": "org.example.App0.desktop", "name": "Notes"}]
+        (self.a.state / "luma" / "session" / "current.json").write_text(json.dumps(snapshot))
+        self.as_device(self.a).publish()
+        offer = self.as_device(self.b).offer()
+        self.assertEqual(offer["focus"], {"app": "org.example.App0.desktop", "document": "Packing list"})
+        self.assertIsNone(sessions.document_of("Notes", "Notes"))
+        self.assertEqual(sessions.document_of("Trip — Draft - Notes", "Notes"), "Trip — Draft")
+
+    def test_tv_gets_only_what_was_playing(self) -> None:
+        snapshot = self.write_snapshot(self.a)
+        snapshot["media"] = {"tv": True, "app": "org.projectluma.Tide.desktop", "name": "Tide",
+                             "item": "Night Drive", "subtitle": "Kavinsky · OutRun", "position": 125,
+                             "length": 290, "kind": "audio", "cookie": "secret-" + CANARY}
+        (self.a.state / "luma" / "session" / "current.json").write_text(json.dumps(snapshot))
+        self.assertEqual(self.as_device(self.a).publish(), "published")
+        offer = self.as_device(self.tv).offer()
+        self.assertTrue(offer["tv"])
+        self.assertEqual(offer["media"], {"app": "org.projectluma.Tide.desktop", "name": "Tide", "item": "Night Drive",
+                                          "subtitle": "Kavinsky · OutRun", "kind": "audio", "position": 125, "length": 290})
+        self.assertNotIn(CANARY, json.dumps(offer), "no window titles, app state or other fields")
+        taken = self.as_device(self.tv).take(offer["id"])
+        self.assertEqual(set(taken), {"tv", "media", "deviceName", "device"})
+        self.assertNotIn("tv", self.as_device(self.b).offer() or {}, "a computer gets the session, not the TV part")
+        self.as_device(self.tv).decline(offer["id"])
+        self.assertIsNone(self.as_device(self.tv).offer())
+
+    def test_tv_gets_nothing_without_a_tv_app(self) -> None:
+        snapshot = self.write_snapshot(self.a)
+        snapshot["media"] = {"tv": False, "app": "org.example.Notes.desktop", "item": CANARY}
+        (self.a.state / "luma" / "session" / "current.json").write_text(json.dumps(snapshot))
+        self.as_device(self.a).publish()
+        self.assertIsNone(self.as_device(self.tv).offer())
+
     def test_nothing_readable_on_the_hub(self) -> None:
         self.need_fake()
         self.write_snapshot(self.a)
