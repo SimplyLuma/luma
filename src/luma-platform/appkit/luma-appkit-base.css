@@ -732,7 +732,8 @@ button.lumaui-bar-button.primary.icon { padding: 0; }
 button.lumaui-bar-button.primary:hover { filter: brightness(1.08); }
 button.lumaui-bar-button.primary:active { filter: brightness(0.95); }
 button.lumaui-bar-button.danger, button.lumaui-bar-button.danger image { color: @luma_danger_ink; }
-button.lumaui-bar-button:disabled { opacity: 0.35; }
+/* The bar's own dimming is the whole of it: GTK's theme also filters a disabled button to half. */
+button.lumaui-bar-button:disabled { opacity: 0.35; filter: none; }
 button.lumaui-bar-button:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
 button.lumaui-bar-button.tool { min-height: var(--lumaui-ac-tool-button); border-radius: var(--lumaui-ac-tool-radius); }
 button.lumaui-bar-button.tool.icon { min-width: var(--lumaui-ac-tool-button); }

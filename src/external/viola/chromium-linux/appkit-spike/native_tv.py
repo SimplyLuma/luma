@@ -55,7 +55,7 @@ def tv_sheet(opaque):
 {c} box.lumaui-ac-row.viola-find label.viola-find-count {{ font-size: 26tv; font-weight: 600; color: {m('ink_3')}; }}
 {c} box.lumaui-ac-row.viola-find label.viola-find-count.none {{ color: {m('ink_2')}; }}
 {c} box.lumaui-ac-row.viola-find entry:focus-within:not(.lumaui-tv-typing) label.viola-find-count {{ color: oklch(0.2 0.006 265 / 0.62); }}
-{c} box.lumaui-ac-row.viola-find button:disabled {{ opacity: 0.35; }}
+{c} box.lumaui-ac-row.viola-find button:disabled {{ opacity: 0.35; filter: none; }}
 """
 
 

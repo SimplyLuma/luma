@@ -93,7 +93,7 @@ def _sheet(opaque: bool) -> str:
 {c} button.lumaui-bar-button label {{ font-family: Figtree, sans-serif; font-size: {ab['item_size']}tv;
   font-weight: {ab['item_weight']}; color: inherit; }}
 {c} button.lumaui-bar-button image {{ -gtk-icon-size: {ab['icon']}tv; color: inherit; }}
-{c} button.lumaui-bar-button:disabled {{ opacity: 0.35; }}
+{c} button.lumaui-bar-button:disabled {{ opacity: 0.35; filter: none; }}
 {c} button.lumaui-bar-button.on {{ {chip} }}
 {c} button:focus-visible, {c} button.lumaui-bar-button:focus-visible {{ {key} }}
 {c} button:focus-visible label, {c} button:focus-visible image {{ color: {m('key_ink')}; }}
@@ -123,7 +123,7 @@ def _sheet(opaque: bool) -> str:
 {c} button.lumaui-panel-row label {{ font-family: Figtree, sans-serif; font-size: {ab['item_size']}tv;
   font-weight: {ab['item_weight']}; color: inherit; }}
 {c} button.lumaui-panel-row image {{ -gtk-icon-size: {ab['icon']}tv; color: inherit; }}
-{c} button.lumaui-panel-row:disabled {{ opacity: 0.35; }}
+{c} button.lumaui-panel-row:disabled {{ opacity: 0.35; filter: none; }}
 {c} button.lumaui-panel-row:focus-visible {{ {key} }}
 """
 

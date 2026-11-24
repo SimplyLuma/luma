@@ -152,6 +152,15 @@ class ResponsiveChrome:
         if finding:
             self.host.find.view.rebuilt()
         self.update_bar_handle()
+        # The page is Viola's own TV presentation, the whole screen: LumaUI's TV frame
+        # (the title and clock strip) leaves a window showing a TV stage alone.
+        from luma_appkit import tv_frame
+        (self.host.page_layers.add_css_class if tv else self.host.page_layers.remove_css_class)('lumaui-tv-stage')
+        tv_frame.schedule(self.host)
+        if tv:
+            focus = self.host.get_focus()
+            if focus is None or isinstance(focus, Gtk.Editable):
+                self.host.page.grab_focus()   # the remote starts on the page; no keyboard until asked
 
     def allocated(self, *_):
         if self.finding():
