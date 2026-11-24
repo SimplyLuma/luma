@@ -185,6 +185,30 @@ class FindBar(unittest.TestCase):
         self.find.state_changed({'activeTabId': 'tab-1', 'activeUrl': 'https://a.invalid/', 'loading': True})
         self.assertFalse(self.find.active)
 
+    def test_active_match_is_kept_clear_of_the_bar(self):
+        calls = []
+        self.window.page_input = SimpleNamespace(
+            target='target-1', session='s', viewport={'input_zoom': 2.0},
+            page_requests=SimpleNamespace(call=lambda method, params, session, done: calls.append(params)))
+        self.find.open()
+        settle()
+        self.find.view.field.set_text('luma')
+        settle(300)
+        covered = self.find.view.covered()
+        self.assertGreater(covered, 0)
+        height = self.page.get_height()
+        clear = height - covered
+        self.find.receive({'targetId': 'target-1', 'text': 'luma', 'active': 1, 'matches': 2, 'final': True,
+                           'rect': {'x': 10, 'y': 40, 'width': 30, 'height': 16}})
+        self.assertEqual(calls, [])   # in the clear: the engine's own scroll stands
+        self.find.receive({'targetId': 'target-1', 'text': 'luma', 'active': 2, 'matches': 2, 'final': True,
+                           'rect': {'x': 10, 'y': height - 10, 'width': 30, 'height': 16}})
+        self.assertEqual(len(calls), 1)   # under the bar: up to a third of the clear space
+        expected = ((height - 10 + height + 6) / 2 - clear / 3) / 2.0
+        self.assertIn(f'top: {expected:.1f}', calls[0]['expression'])
+        self.find.receive({'targetId': 'target-1', 'text': 'luma', 'active': 0, 'matches': 0, 'final': True})
+        self.assertEqual(len(calls), 1)   # no active match, no rect: nothing moves
+
     def test_steps_open_find_when_closed(self):
         self.assertTrue(self.find.window_key(None, Gdk.KEY_F3, 0, NONE))
         settle()
