@@ -516,7 +516,7 @@ index 4fb271c..c807d70 100644
  void cc_luma_view_hardware_render (View *v);
 diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
 new file mode 100644
-index 0000000..d4b25d7
+index 0000000..424cdf1
 --- /dev/null
 +++ b/shell/cc-luma-view-sync.c
 @@ -0,0 +1,2445 @@
@@ -2300,7 +2300,7 @@ index 0000000..d4b25d7
 +  { "settings", "sliders-horizontal", "Settings", "Language, region, clock, accessibility everywhere; the rest between computers" },
 +  { "appearance", "palette", "Appearance", "Dark mode and accent" },
 +  { "wallpaper", "image", "Same wallpaper everywhere", "Off: each device keeps its own" },
-+  { "keyboard", "keyboard", "Keyboard", "Layouts and your dictionary" },
++  { "keyboard", "keyboard", "Keyboard", "Layouts everywhere; shortcuts and key repeat between computers" },
 +  /* Wi-Fi networks, Passwords and sign-ins and Browser come back here, in this order, once they sync
 +   * (design-center 49153a5); until then KEEP_NOTE names them. */
 +};
