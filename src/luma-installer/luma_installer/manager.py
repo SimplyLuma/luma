@@ -178,6 +178,13 @@ def remove(application_id: str, delete_data: bool = False) -> str:
             command.append("--delete-data")
         command.append(str(record["flatpak_id"]))
         _run(command)
+        if delete_data:
+            # Its saved passwords are part of its data (the broker marks them, flatpak_view).
+            try:
+                from . import capsule_secrets
+                capsule_secrets.forget("flatpak:" + str(record["flatpak_id"]))
+            except Exception:  # noqa: BLE001 - never a reason to keep the application
+                pass
     elif kind == "flatpakrepo":
         _run(["flatpak", "remote-delete", "--user", str(record["remote"])])
     elif kind == 'rpm' and record.get('external_layered'):
