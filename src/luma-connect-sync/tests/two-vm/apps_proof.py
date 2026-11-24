@@ -154,7 +154,7 @@ class AppsProof(base_proof.Proof):
 
     def setup_vm(self, name: str) -> None:
         lib = f"{base_proof.HOME}/.local/lib/luma-connect-sync"
-        subprocess.run(f"{HERE}/vm.sh {self.work} ssh {name} 'install -D -m 0644 /dev/stdin /usr/share/luma-connect-sync/registry.pub' "
+        subprocess.run(f"{HERE}/vm.sh {self.work} ssh {name} 'install -d -m 0755 /etc/luma-connect-sync && install -m 0644 /dev/stdin /etc/luma-connect-sync/registry.pub' "
                        f"< {self.work / 'registry.pub'}", shell=True, check=True)
         subprocess.run(f"{HERE}/vm.sh {self.work} ssh {name} 'install -D -m 0755 /dev/stdin /usr/local/libexec/xdg-desktop-portal-0006' "
                        f"< {self.work / 'portal/usr/libexec/xdg-desktop-portal'}", shell=True, check=True)

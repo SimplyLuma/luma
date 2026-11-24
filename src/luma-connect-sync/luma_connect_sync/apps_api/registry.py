@@ -31,6 +31,9 @@ from .limits import DEFAULT_LIMITS, LABEL
 
 REGISTRY_URL = "https://dl.simplyluma.com/sync/apps/v1/registry.json"
 PUBLIC_KEY_PATH = Path("/usr/share/luma-connect-sync/registry.pub")
+# An administrator's key in /etc replaces the image's (test devices, a private deployment). Only a root-owned file
+# that no one else can write counts: a person's or an app's files can never change who approves apps.
+ADMIN_KEY_PATH = Path("/etc/luma-connect-sync/registry.pub")
 # The registry as it was when the package was built: names publishers before the device has fetched one
 # (fetching waits until the person turns Sync on). Verified like any other; never newer than a fetched one.
 SEED_PATH = Path("/usr/share/luma-connect-sync/registry.json")
@@ -47,6 +50,17 @@ ACCOUNT_CAPS = {"record_bytes": 5 * 1000 ** 3, "asset_bytes": 5 * 1000 ** 3, "zo
 
 class RegistryError(ValueError):
     pass
+
+
+def _system_key() -> str:
+    try:
+        info = ADMIN_KEY_PATH.stat()
+        folder = ADMIN_KEY_PATH.parent.stat()
+        if info.st_uid == 0 and folder.st_uid == 0 and not (info.st_mode | folder.st_mode) & 0o022:
+            return ADMIN_KEY_PATH.read_text()
+    except OSError:
+        pass
+    return PUBLIC_KEY_PATH.read_text()
 
 
 # ---------------------------------------------------------------- minisign
@@ -233,7 +247,7 @@ class Registry:
         self.url = url
         self.lock = threading.Lock()
         try:
-            self.public = parse_public_key(public_key if public_key is not None else PUBLIC_KEY_PATH.read_text())
+            self.public = parse_public_key(public_key if public_key is not None else _system_key())
         except (OSError, RegistryError):
             self.public = None            # no key: no registry can be accepted, so nothing is approved
         self.opener = opener

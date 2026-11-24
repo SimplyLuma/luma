@@ -113,7 +113,8 @@ only. Apps use it through `LumaSyncStore` (luma-platform `sync/`).
   never the local remote configuration.
 - `registry.py`: the signed app registry (minisign, version floor, expiry),
   refreshed every 6 hours and on the Hub's wait hint; no registry, no
-  approval. The public key is `/usr/share/luma-connect-sync/registry.pub`.
+  approval. The public key is `/usr/share/luma-connect-sync/registry.pub`;
+  a root-owned `/etc/luma-connect-sync/registry.pub` replaces it (test devices).
 - `api.py`, `store.py`, `model.py`: one SQLite store per (owner, app); records
   with up to four versions, keep-both by hybrid logical clock, a coalescing
   outbox, leases, inline and on-demand assets (`assets.py`).

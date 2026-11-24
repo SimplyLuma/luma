@@ -74,8 +74,10 @@ proof of anything. They are user-writable text.
   by the Luma registry key, verified before a byte of the body is parsed
   (the same verifier as the Depot catalogue, `depot_signature.py`). The
   trusted comment is `registry:<version>`. The public key ships in the
-  device package at `/usr/share/luma-connect-sync/registry.pub`; tests use a
-  throwaway key, and the production key is created by the release owner.
+  device package at `/usr/share/luma-connect-sync/registry.pub`; a root-owned
+  `/etc/luma-connect-sync/registry.pub` that no one else can write replaces it
+  (test devices, a private deployment). Tests use a throwaway key, and the
+  production key is created by the release owner.
 - **Size:** at most 8 MiB; more is refused.
 - **Body** (canonical JSON not required; the signature covers the exact bytes):
 
