@@ -23,6 +23,10 @@ s = s.replace(old, "    android.hardware.security.keymint-service.luma\n")
 s += "\n# Luma: vendor sepolicy for the hardware KeyMint HAL\nBOARD_VENDOR_SEPOLICY_DIRS += vendor/luma/keymint/sepolicy\n"
 p.write_text(s)
 PY
+# The external camera provider HIDL service is 32-bit only (compile_multilib: "32"), so it can't
+# exist on an arm64-only product. The RCS instance has no camera use.
+sed -i '/^    android.hardware.camera.provider@2.7-external-service \\$/d' "$mk"
+! grep -q 'camera.provider@2.7-external-service \\$' "$mk"
 # No borrowed identity: the upstream device.mk sets BUILD_FINGERPRINT to Google devices'
 # fingerprints ("Fingerprint spoof for GApps"). The image keeps its own build fingerprint.
 python3 - "$mk" <<'PY'
