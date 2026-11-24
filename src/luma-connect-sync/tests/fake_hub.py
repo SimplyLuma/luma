@@ -54,9 +54,15 @@ def envelope_message(account: str, target: str, epoch: int, ciphertext: str) -> 
 
 
 class Refused(Exception):
-    def __init__(self, status: int, code: str, message: str = "") -> None:
+    def __init__(self, status: int, code: str, message: str = "", **extra) -> None:
         super().__init__(message or code)
-        self.status, self.code = status, code
+        self.status, self.code, self.extra = status, code, extra
+
+
+APP_TAG = re.compile(r"t[0-9a-f]{32}")
+APP_DEFAULTS = {"record_bytes": 100 * 1000 ** 2, "asset_bytes": 1000 ** 3, "zones": 16, "records": 100_000}
+REPORT_METHODS = {"GetStatus", "Subscribe", "Save", "Delete", "FetchChanges", "Get", "List", "PutAsset", "RemoveAsset", "OpenAsset",
+                  "RequestAsset", "PinAsset", "EvictAsset", "Lease", "Release", "ResolveSiblings", "DeleteZone"}
 
 
 class FakeHub:
@@ -70,6 +76,19 @@ class FakeHub:
         self.verify = True
         self.rewrite_join = None        # (asking device, join row) -> the row it is shown
         self.put_order: list[str] = []  # blob ids in the order they were uploaded
+        # Connect Sync for apps (connect-sync-apps-hub.md)
+        self.registry_files: tuple[bytes, bytes] | None = None   # what dl.simplyluma.com serves
+        self.registry_version = -1
+        self.app_ceiling = dict(APP_DEFAULTS)
+        self.token_key = None             # the RSA private key the Hub issues with
+        self.token_key_id = ""
+        self.registry_apps: set[tuple[str, str]] = set()
+        self.issued: dict[tuple[str, str], int] = {}              # (device, day) -> tokens issued
+        self.issuance_log: list[dict] = []                         # everything the Hub saw at issuance (linkability tests)
+        self.spent: set[bytes] = set()
+        self.reports_seen: list[dict] = []                         # what the Hub saw at redemption (headers, body)
+        self.aggregates: dict[tuple, dict] = {}
+        self.report_status_override: int | None = None
 
     # -- storage helpers
     def acct(self, account: str) -> dict:
@@ -97,6 +116,12 @@ class FakeHub:
     def handle(self, method: str, path: str, query: dict, token: str, body: bytes, headers: dict | None = None, raw_query: str = ""):
         with self.lock:
             self.requests += 1
+            if path in ("/sync/apps/v1/registry.json", "/sync/apps/v1/registry.json.minisig") and method == "GET":
+                if self.registry_files is None:
+                    raise Refused(404, "no_registry")
+                return 200, self.registry_files[0 if path.endswith(".json") else 1]
+            if path == "/api/sync-metrics/v1/report" and method == "POST":
+                return self.report((headers or {}).get("authorization", ""), body, headers or {})
             if path == "/__test/devices" and method == "POST":
                 data = json.loads(body)
                 device, new = str(data.get("device_id") or __import__("uuid").uuid4()), secrets.token_urlsafe(32)
@@ -167,10 +192,14 @@ class FakeHub:
                 return 201, {"state": "pending", "created": True}
             if rest == "wait" and method == "GET":
                 after, timeout = int(query.get("after", ["0"])[0]), int(query.get("timeout", ["0"])[0])
+                known = int(query.get("registry", [str(self.registry_version)])[0])
                 end = time.monotonic() + timeout
-                while a["seq"] <= after and time.monotonic() < end:
+                while a["seq"] <= after and known == self.registry_version and time.monotonic() < end:
                     self.changed.wait(max(0.05, end - time.monotonic()))
-                return 200, {"seq": a["seq"]}
+                return 200, {"seq": a["seq"], "registry": self.registry_version}
+            if rest == "metrics/tokens" and method == "POST":
+                self.member(a, device)
+                return self.issue_tokens(device, data)
             if rest == "keys/epoch" and method == "POST":
                 if data["epoch"] != a["epoch"] + 1:
                     raise Refused(409, "epoch_conflict")
@@ -306,6 +335,13 @@ class FakeHub:
                     raise Refused(409, "rekey_pending")
                 if zone_id in a["zones"]:
                     raise Refused(409, "zone_exists")
+                tag = data.get("owner")
+                if isinstance(tag, str) and APP_TAG.fullmatch(tag):
+                    tags = {z["owner"] for z in a["zones"].values() if isinstance(z.get("owner"), str) and APP_TAG.fullmatch(z["owner"])}
+                    if tag not in tags and len(tags) >= 256:
+                        raise Refused(413, "quota", allowance="app_tags")
+                    if sum(1 for z in a["zones"].values() if z.get("owner") == tag) >= self.app_ceiling["zones"]:
+                        raise Refused(413, "quota", allowance="app_zones")
                 a["zones"][zone_id] = {"owner": data.get("owner"), "generation": 1, "seq": self.bump(a), "records": {}, "blobs": {},
                                        "keys": {1: {"generation": 1, "epoch": data["epoch"], "envelope": data["envelope"]}}}
                 return 201, {"zone": zone_id}
@@ -328,8 +364,16 @@ class FakeHub:
                 if a["rekey"]:
                     raise Refused(409, "rekey_pending")
                 saved, conflicts = [], []
+                tag = zone.get("owner") if isinstance(zone.get("owner"), str) and APP_TAG.fullmatch(zone.get("owner") or "") else None
                 for record in data["records"]:
                     current = zone["records"].get(record["name"])
+                    if tag:
+                        used = self.tag_usage(a, tag)
+                        grow = len(record.get("ciphertext") or "") - len((current or {}).get("ciphertext") or "")
+                        if used["record_bytes"] + grow > self.app_ceiling["record_bytes"]:
+                            raise Refused(413, "quota", allowance="app_record_bytes")
+                        if not current and used["records"] + 1 > self.app_ceiling["records"]:
+                            raise Refused(413, "quota", allowance="app_records")
                     if self.verify and not record.get("ciphertext"):
                         raise Refused(400, "fields")
                     if (current["version"] if current else 0) != record["base"] or (not current and record.get("deleted")):
@@ -355,7 +399,10 @@ class FakeHub:
                     if len(body) > MAX_BLOB:
                         raise Refused(413, "too_large")
                     if a["bytes"] + len(body) > self.quota:
-                        raise Refused(413, "quota")
+                        raise Refused(413, "quota", allowance="account")
+                    if APP_TAG.fullmatch(zone.get("owner") or "") and \
+                            self.tag_usage(a, zone["owner"])["asset_bytes"] + len(body) > self.app_ceiling["asset_bytes"]:
+                        raise Refused(413, "quota", allowance="app_asset_bytes")
                     self.put_order.append(blob)
                     if blob not in zone["blobs"]:
                         zone["blobs"][blob] = body
@@ -365,6 +412,82 @@ class FakeHub:
                     raise Refused(404, "blob_unknown")
                 return 200, zone["blobs"][blob]
             raise Refused(404, "not_found")
+
+    # -- apps: quotas by tag, tokens, reports
+    @staticmethod
+    def tag_usage(a: dict, tag: str) -> dict:
+        zones = [z for z in a["zones"].values() if z.get("owner") == tag]
+        return {"record_bytes": sum(len(r.get("ciphertext") or "") for z in zones for r in z["records"].values()),
+                "records": sum(1 for z in zones for r in z["records"].values() if not r.get("deleted")),
+                "asset_bytes": sum(len(b) for z in zones for b in z["blobs"].values())}
+
+    def publish_registry(self, body: bytes, signature: bytes, version: int, apps: set[tuple[str, str]]) -> None:
+        with self.lock:
+            self.registry_files = (body, signature)
+            self.registry_version = version
+            self.registry_apps = set(apps)
+            for acct in self.accounts.values():
+                self.bump(acct)
+            self.changed.notify_all()
+
+    def issue_tokens(self, device: str, data: dict):
+        from luma_connect_sync.apps_api import tokens as tk
+        requests = data.get("requests")
+        if not isinstance(requests, list) or len(requests) != tk.DAILY:
+            raise Refused(400, "token_count")
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        if self.issued.get((device, day), 0) + len(requests) > tk.DAILY:
+            raise Refused(429, "tokens_exhausted")
+        if self.token_key is None:
+            raise Refused(503, "no_token_key")
+        responses = []
+        for r in requests:
+            try:
+                responses.append(b64(tk.blind_sign(self.token_key, unb64(r))))
+            except tk.TokenError:
+                responses.append(b64(secrets.token_bytes(tk.NK)))   # a dishonest Hub answers anyway
+
+        self.issued[(device, day)] = self.issued.get((device, day), 0) + len(requests)
+        self.issuance_log.append({"device": device, "requests": list(requests), "responses": list(responses)})
+        return 200, {"key_id": self.token_key_id, "responses": responses, "remaining": tk.DAILY - self.issued[(device, day)]}
+
+    def report(self, authorization: str, body: bytes, headers: dict):
+        from luma_connect_sync.apps_api import tokens as tk
+        self.reports_seen.append({"headers": dict(headers), "body": body})
+        match = re.fullmatch(r'PrivateToken token="?([A-Za-z0-9_-]+)"?', authorization.strip())
+        if not match or self.token_key is None:
+            raise Refused(401, "bad_token")
+        try:
+            raw = unb64(match.group(1))
+            kind, nonce, digest, kid, auth = tk.parse_token(raw)
+            if kind != 2 or digest != tk.challenge_digest() or kid.hex() != self.token_key_id:
+                raise tk.TokenError("refused")
+            tk.verify(self.token_key.public_key(), raw[:98], auth)
+        except (tk.TokenError, ValueError):
+            raise Refused(401, "bad_token") from None
+        if nonce in self.spent:
+            raise Refused(409, "spent")
+        self.spent.add(nonce)
+        if len(body) > 16384:
+            raise Refused(413, "too_large")
+        try:
+            report = json.loads(body)
+            assert set(report) == {"v", "day", "owner", "app", "context", "usage", "health"} and report["v"] == 1
+            assert set(report["usage"]["calls"]) <= REPORT_METHODS
+        except (ValueError, AssertionError, KeyError, TypeError):
+            raise Refused(400, "bad_report") from None
+        if (report["owner"], report["app"]) not in self.registry_apps:
+            raise Refused(404, "unknown_app")
+        ctx = report["context"]
+        cell = (report["app"], report["day"], ctx["class"], ctx["arch"], ctx["app_version"], ctx["luma_version"])
+        agg = self.aggregates.setdefault(cell, {"devices": 0, "writes": 0, "hub_up_bytes": 0, "record_bytes_peak": 0, "calls": {}})
+        agg["devices"] += 1
+        agg["writes"] += report["usage"]["writes"]
+        agg["hub_up_bytes"] += report["usage"]["hub_up_bytes"]
+        agg["record_bytes_peak"] = max(agg["record_bytes_peak"], report["usage"]["record_bytes_peak"])
+        for method, n in report["usage"]["calls"].items():
+            agg["calls"][method] = agg["calls"].get(method, 0) + n
+        return 204, b""
 
     @staticmethod
     def check_request(a: dict, who: dict, device: str, method: str, path: str, body: bytes, headers: dict) -> None:
@@ -411,11 +534,13 @@ def serve(hub: FakeHub, port: int = 0) -> ThreadingHTTPServer:
             url = urlparse(self.path)
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+            if url.path == "/api/sync-metrics/v1/report":
+                token = ""
             try:
                 status, value = hub.handle(self.command, url.path, parse_qs(url.query), token, body,
                                            {k.lower(): v for k, v in self.headers.items()}, url.query)
             except Refused as error:
-                status, value = error.status, {"error": str(error), "code": error.code}
+                status, value = error.status, {"error": str(error), "code": error.code, **error.extra}
             except Exception as error:  # noqa: BLE001 - a fake bug shows as a 500 with its reason
                 import traceback
                 traceback.print_exc()

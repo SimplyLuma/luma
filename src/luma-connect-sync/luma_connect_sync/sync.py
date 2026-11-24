@@ -54,7 +54,7 @@ def device_class() -> str:
 
 
 class Sync:
-    def __init__(self) -> None:
+    def __init__(self, apps=None) -> None:
         registration = load_registration()
         if registration is None:
             raise SyncStateError("signed_out", "Sign in to Luma Connect first.")
@@ -72,6 +72,13 @@ class Sync:
         self.watcher = None
         self.events: list[tuple[str, tuple]] = []
         self.last: dict[str, object] = self.local.get("last", {})
+        self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
+        if self.apps_api is not None:
+            self.apps_api.attach(self)
+
+    def device_map(self) -> dict:
+        """Devices of the account as the apps API shows them, from the last cycle (no Hub request)."""
+        return self.local.get("apps_devices", {})
 
     # ------------------------------------------------------------ settings on this device
     def settings(self) -> dict:
@@ -118,6 +125,8 @@ class Sync:
         """Nothing new on the Hub since the last full cycle, and nothing new here: skip the cycle entirely."""
         if remote_seq is None or remote_seq != self.local.get("cycle_seq"):
             return False
+        if self.apps_cycle is not None and self.apps_cycle.has_work():
+            return False
         return self.local_fingerprint() == self.local.get("cycle_local")
 
     def cycle(self, *, only_app: str | None = None, remote_seq: int | None = None) -> dict:
@@ -144,6 +153,8 @@ class Sync:
                 return self._record("attention", str(error), code="keys_unreadable")
             if standing == "revoked":
                 self.account.forget()
+                if self.apps_api is not None:
+                    self.apps_api.forget_all()       # §9.5: a removed device drops every app mirror
                 return self._record("revoked", "This device no longer syncs. Everything on it stays.")
             if standing != "member":
                 return self._record(standing, "")
@@ -157,6 +168,9 @@ class Sync:
                     self.sync_appdata(only_app)
                 if only_app is None:
                     self.sessions.publish()
+                if self.apps_cycle is not None and not only_app:
+                    self._remember_devices()
+                    self.apps_cycle.run()
             except Offline as error:
                 return self._record("offline", str(error))
             except HubError as error:
@@ -259,6 +273,11 @@ class Sync:
                 continue
             if state != before:
                 self.emit("RestoreChanged", app)
+
+    def _remember_devices(self) -> None:
+        devices = {d["device"]: {"name": d.get("name", ""), "class": d.get("class", "computer"), "last_seen": d.get("last_seen_at") or 0}
+                   for d in self.account.state(fresh=False).get("devices", []) if d.get("state") != "revoked"}
+        self.local.put("apps_devices", devices)
 
     # ------------------------------------------------------------ joins (existing devices)
     def _joins(self) -> None:
@@ -370,3 +389,29 @@ class Sync:
 
 
 __all__ = ["Sync", "SyncStateError", "KeystoreError", "CATEGORIES"]
+
+
+
+def apps_state_directory() -> Path:
+    """The apps API's own folder: not per registration, so an app's data here outlives signing out and in."""
+    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    return base / "luma" / "connect-sync" / "apps"
+
+
+def make_apps():
+    """The apps API (ADR-057) on this device, signed in or not: (AppsApi, AppsCycle), or (None, None) if it can't load."""
+    try:
+        from .apps_api.api import AppsApi
+        from .apps_api.cycle import AppsCycle
+        from .apps_api.metrics import Metrics
+        from .apps_api.registry import Registry
+    except ImportError as error:          # pragma: no cover - a broken install
+        log.error("The apps API is unavailable: %s", error)
+        return None, None
+    base = apps_state_directory()
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    klass = device_class()
+    api = AppsApi(engine=None, account=None, local=LocalState(base / "state.sqlite"), device="", device_name=socket.gethostname(),
+                  device_class=klass, folder=base / "stores", registry=Registry(base / "registry"),
+                  metrics=Metrics(base / "metrics.sqlite", klass))
+    return api, AppsCycle(api)

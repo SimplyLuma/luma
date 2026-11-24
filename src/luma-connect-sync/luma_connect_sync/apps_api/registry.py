@@ -31,6 +31,9 @@ from .limits import DEFAULT_LIMITS, LABEL
 
 REGISTRY_URL = "https://dl.simplyluma.com/sync/apps/v1/registry.json"
 PUBLIC_KEY_PATH = Path("/usr/share/luma-connect-sync/registry.pub")
+# The registry as it was when the package was built: names publishers before the device has fetched one
+# (fetching waits until the person turns Sync on). Verified like any other; never newer than a fetched one.
+SEED_PATH = Path("/usr/share/luma-connect-sync/registry.json")
 MAX_REGISTRY = 8 * 1024 * 1024
 REFRESH_SECONDS = 6 * 3600
 OWNER = re.compile(r"flatpak:[0-9a-f]{32}")
@@ -223,7 +226,8 @@ def parse(body: bytes) -> Snapshot:
 class Registry:
     """The device's view: the newest verified registry, kept across restarts, refreshed every 6 h or on a hint."""
 
-    def __init__(self, folder: Path, public_key: str | None = None, url: str = REGISTRY_URL, opener=None) -> None:
+    def __init__(self, folder: Path, public_key: str | None = None, url: str = REGISTRY_URL, opener=None,
+                 seed: Path | None = SEED_PATH) -> None:
         self.folder = folder
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.url = url
@@ -238,6 +242,8 @@ class Registry:
         self.next_check = 0.0
         self.last_error = ""
         self._load()
+        if seed is not None:
+            self._seed(seed)
 
     @property
     def version(self) -> int:
@@ -258,6 +264,18 @@ class Registry:
         except RegistryError as error:
             self.last_error = str(error)
             self.snapshot = None
+
+    def _seed(self, seed: Path) -> None:
+        try:
+            body, signature = seed.read_bytes(), seed.with_name(seed.name + ".minisig").read_bytes()
+            snapshot = self._verify(body, signature, floor=self._state().get("highest", -1), allow_equal=False)
+        except (OSError, RegistryError):
+            return
+        with self.lock:
+            for name, data in (("registry.json", body), ("registry.json.minisig", signature)):
+                (self.folder / name).write_bytes(data)
+            (self.folder / "state.json").write_text(json.dumps({"highest": snapshot.version}))
+            self.snapshot = snapshot
 
     def _verify(self, body: bytes, signature: bytes, *, floor: int, allow_equal: bool) -> Snapshot:
         if self.public is None:

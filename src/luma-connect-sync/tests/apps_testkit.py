@@ -93,10 +93,7 @@ class Gpg:
         with tempfile.NamedTemporaryFile() as f:
             f.write(data)
             f.flush()
-            return self.run("--local-user", primary + "!" if False else primary, "--detach-sign", "--output", "-", f.name)
-
-    def revoke_subkeys(self, primary: str) -> bytes:
-        raise NotImplementedError
+            return self.run("--local-user", primary, "--detach-sign", "--output", "-", f.name)
 
 
 # ---------------------------------------------------------------- ostree commits and Flatpak installations

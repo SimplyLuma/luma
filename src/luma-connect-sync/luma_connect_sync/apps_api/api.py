@@ -130,6 +130,19 @@ class AppsApi:
         self.limited: dict[str, str] = {}                       # store key -> the limit holding its writes back
         self.directory = dirmod.Directory(engine)
         self.status_seen: dict[str, str] = {}
+        self.cycle = None
+
+    def attach(self, sync) -> None:
+        """Signed in (or the Sync object was rebuilt): use its Hub, account and device from now on."""
+        with self.lock:
+            self.engine = sync.engine
+            self.account = sync.account
+            self.device = sync.registration.device
+            self.device_name = sync.registration.name or self.device_name
+            self.device_class = sync.device_class
+            self.settings = sync.settings
+            self.devices = sync.device_map
+            self.directory = dirmod.Directory(sync.engine)
 
     # ------------------------------------------------------------ stores
     def store(self, owner: str, app: str) -> AppStore:
@@ -159,6 +172,12 @@ class AppsApi:
             index.pop(key, None)
             self.local.put("apps_index", index)
 
+    def forget_all(self) -> None:
+        """This device was removed from the account: every app's mirror, cache, outbox and leases go (§9.5)."""
+        for owner, app in self.known_stores():
+            store = self.store(owner, app)
+            store.purge_synced()            # local-only versions are the person's data on this device and stay
+
     def _migrate(self, fingerprint: str, owner: str, app: str) -> None:
         """Writes kept under the signing key while the app wasn't approved move to the approved owner's store."""
         from .store import app_key
@@ -183,6 +202,8 @@ class AppsApi:
 
     # ------------------------------------------------------------ status
     def account_ready(self) -> bool:
+        if self.account is None or self.engine is None:
+            return False
         try:
             return bool(self.account.activated()) and self.account.bundle() is not None
         except Exception:  # noqa: BLE001
@@ -193,16 +214,19 @@ class AppsApi:
             return ident.state, ident.entry
         if ident.state == "unverified":
             return "unverified", None
+        blocker = "no-account" if not self.account_ready() else ("off" if not self.settings().get("enabled", True) else "")
         current = self.registry.current(self.wall())
         entry = current.entry(ident.owner, app) if (current is not None and ident.state == "approved") else None
         if entry is None or entry["state"] != "approved":
             if entry is not None and entry["state"] in ("revoked", "suspended"):
                 return entry["state"], entry
+            if ident.state == "approved" and current is None and blocker:
+                # Approved in the last registry this device verified; it isn't refreshed while Sync is off here
+                # (no network before the person turns Sync on), so the account is what holds the app back.
+                return blocker, ident.entry
             return "not-approved", None
-        if not self.account_ready():
-            return "no-account", entry
-        if not self.settings().get("enabled", True):
-            return "off", entry
+        if blocker:
+            return blocker, entry
         record = self.directory.get(ident.owner, app)
         if dirmod.Directory.off(record):
             return "not-allowed", entry
@@ -399,7 +423,9 @@ class AppsApi:
                "device_class": self.device_class}
         if ctx.store is not None:
             usage, limits = self._usage(ctx), self._limits(ctx)
-            out["usage"] = {**usage, "limited_by": self.limited.get(ctx.store.key, "")}
+            waiting = ctx.store.meta("reoffer_waiting") or ""
+            out["usage"] = {**usage, "limited_by": self.limited.get(ctx.store.key, "") or waiting,
+                            "reoffer_waiting": waiting}
             out["limits"] = {**limits, "outbox_bytes": OUTBOX_CAP}
             out["labels"] = list(ctx.entry["labels"]) if ctx.entry else []
             out["zones"] = {label: self.zone_status(ctx, label) for label in ctx.store.labels()}

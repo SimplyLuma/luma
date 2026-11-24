@@ -170,6 +170,9 @@ send `registry` get the old behaviour; the answer always carries `registry`.
   `{"code": "server_full"}` while free space is under the reserve.
 - Record rows carry `updated_at`, the Hub's receive time. Devices clamp any
   version time inside a record to at most `updated_at` + 60 s (ADR-057 §3.5).
+- Devices coalesce writes per record (ADR-057 §2.4): one record write per
+  record per cycle at most, whatever number of app calls made it; a chain of
+  unsent writes leaves as one version.
 - The Hub's existing per-device limits (600 writes and 50 MB an hour) stay;
   the device keeps system zones at least half of them.
 - Metering per account per day (ADR-057 §8.2) counts app zones in the

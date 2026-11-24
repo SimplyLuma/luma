@@ -41,23 +41,42 @@ class Stop(Exception):
 class AppsCycle:
     def __init__(self, api: AppsApi, *, installed=None, metered=None) -> None:
         self.api = api
-        self.engine = api.engine
+        api.cycle = self
         self.budget = SendBudget(api.local.get("apps_budget"))
         self.installed = installed or _installed_flatpaks
         self.metered = metered or _metered
         self.hint: int | None = None
         self.purged_seen: set[tuple[str, str]] = set()
 
+    @property
+    def engine(self):
+        return self.api.engine
+
     # ------------------------------------------------------------ the cycle
+    def has_work(self) -> bool:
+        """Something only a cycle can do: queued writes or leases of an app that may send, a registry due, deletions."""
+        api = self.api
+        if api.registry.due(self.hint):
+            return True
+        for owner, app in api.known_stores():
+            if not owner.startswith("flatpak:"):
+                continue
+            store = api.store(owner, app)
+            if store.meta("zone_deletions") or store.meta("stopped"):
+                return True
+            if any(not row["pending"].get("local") for _l, row in store.pending()) or store.pending_leases():
+                return True
+        return False
+
     def run(self) -> dict:
         api = self.api
         summary = {"apps": 0, "sent": 0, "fetched": 0}
+        if not api.account_ready() or not api.settings().get("enabled", True):
+            return summary          # no network at all before the person turns Sync on here, the registry included
         if self.api.registry.due(self.hint):
             if self.api.registry.refresh():
                 log.info("App registry version %s", self.api.registry.version)
         self.hint = None
-        if not api.account_ready():
-            return summary
         api.directory.refresh()
         self._enforce_registry()
         try:
@@ -116,11 +135,19 @@ class AppsCycle:
         snapshot = api.registry.snapshot
         if snapshot is None:
             return
+        current = api.registry.current(api.wall())
         for owner, app in api.known_stores():
+            if owner.startswith("key:") and current is not None:
+                # Kept under its signing key while not approved: a registry that approves that key for the app moves it.
+                fpr = owner[4:]
+                match = next((e for e in current.entries_for(app) if e["state"] == "approved" and fpr in e["fingerprints"]), None)
+                if match is not None:
+                    api._migrate(fpr, match["owner"], app)
+                continue
             entry = snapshot.entry(owner, app) if owner.startswith("flatpak:") else None
-            if entry is not None and entry["state"] == "approved" and api.registry.current(api.wall()) is not None:
+            if entry is not None and entry["state"] == "approved" and current is not None:
                 store = api.store(owner, app)
-                if store.meta("stopped"):
+                if store.meta("stopped") or any(row["pending"].get("local") for _l, row in store.pending()):
                     self._reoffer(store, entry)
                 continue
             if entry is None:
@@ -142,19 +169,40 @@ class AppsCycle:
         import json
         api = self.api
         usage = store.usage()
-        room = OUTBOX_CAP - usage["outbox_bytes"]
-        left = 0
-        for label, row in store.pending():
+        limits = entry["limits"]
+        outbox = usage["outbox_bytes"]
+        with store.lock:
+            names = [(lbl, n) for lbl in store.labels() for n in
+                     [r[0] for r in store.db.execute("SELECT name FROM records WHERE label=?", (lbl,)).fetchall()]]
+        records = 0
+        for lbl, n in names:
+            row = store.row(lbl, n)
+            if row["hub"] or (row["pending"] and not row["pending"].get("local") and AppStore.view(row)):
+                records += 1
+        record_bytes = asset_bytes = 0
+        for _l, row in store.pending():
+            if not row["pending"].get("local"):
+                record_bytes += row["size"]
+                asset_bytes += sum(int(a.get("s", 0)) for v in row["pending"].get("vs", []) for a in v.get("a", {}).values()
+                                   if not a.get("o"))
+        waiting = ""
+        for label, row in store.pending():                      # oldest first (by sequence)
             op = row["pending"]
             if not op.get("local"):
                 continue
             size = len(json.dumps(op))
-            if size > room or (not row["hub"] and usage["records"] + 1 > entry["limits"]["records"]):
-                left += 1
-                continue
-            room -= size
+            assets = sum(int(a.get("s", 0)) for v in op.get("vs", []) for a in v.get("a", {}).values() if not a.get("o"))
+            checks = (("outbox_bytes", outbox + size, OUTBOX_CAP), ("records", records + (0 if row["hub"] else 1), limits["records"]),
+                      ("record_bytes", record_bytes + row["size"], limits["record_bytes"]),
+                      ("asset_bytes", asset_bytes + assets, limits["asset_bytes"]))
+            waiting = next((name for name, value, cap in checks if value > cap), "")
+            if waiting:
+                break                   # offering pauses here and resumes, in order, when there's room
+            outbox, records = outbox + size, records + (0 if row["hub"] else 1)
+            record_bytes, asset_bytes = record_bytes + row["size"], asset_bytes + assets
             store.put_row(label, row["name"], pending={**op, "local": False, "answered": "queued"}, flags=row["flags"] | QUEUED)
-        if not left:
+        store.set_meta("reoffer_waiting", waiting or None)
+        if not waiting:
             store.set_meta("stopped", None)
         api.events.append((store.key, "StatusChanged", "", {}))
         self.api.wake()
@@ -251,6 +299,13 @@ class AppsCycle:
                 summary["sent"] += self._drain(store, label, info["zone"], entry, busy)
             except Stop as error:
                 stop = error
+            except HubError as error:
+                if error.code == "quota":
+                    stop = Stop(str(error.body.get("allowance") or "quota"))
+                elif error.code == "server_full":
+                    stop = Stop("server_full")
+                else:
+                    raise
             self._download(store, label, info["zone"])
         api.metrics.usage_snapshot(owner, app, store.usage())
         if over:
@@ -412,7 +467,8 @@ class AppsCycle:
                 if op.get("answered") == "queued":
                     api.events.append((store.key, "Changed", label, {}))
                 return 1
-            versions = [self._ready_assets(store, zone, item, hub, entry, busy) for item in op["vs"]]
+            # A write made before this device signed in carries no writer yet: it is this device's.
+            versions = [self._ready_assets(store, zone, {**item, "w": item["w"] or api.device}, hub, entry, busy) for item in op["vs"]]
             after = model.merge(hub, versions)
             if len(after) > MAX_VERSIONS:
                 if not row["flags"] & HELD:

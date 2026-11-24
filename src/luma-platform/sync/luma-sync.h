@@ -26,6 +26,13 @@
  * ends in _ms. Record and sibling times come from the hybrid logical clock
  * that orders versions (§3.5), never from a writer's raw wall clock.
  *
+ * Writes coalesce per record (§2.4): a chain of this device's writes to one
+ * record that hasn't left yet (queued, or local-only while the app is
+ * suspended or revoked) leaves as ONE version: the last value with its final
+ * set of assets, against the base of the first write in the chain. A session
+ * offline or paused that saves a value, adds an asset and saves a manifest
+ * makes one version, never three siblings.
+ *
  * Change tokens belong to the app. The store never advances one by itself:
  * luma_sync_store_fetch_changes() takes the app's token and returns the
  * records with the next token, and changes no state in the store. An app
@@ -89,7 +96,11 @@ G_BEGIN_DECLS
  *   locally and writes are answered %LUMA_SYNC_OUTCOME_LOCAL: kept on this
  *   device with %LUMA_SYNC_RECORD_LOCAL_ONLY. The outbox was dropped. If Luma
  *   approves the app again, the service offers the local-only versions by
- *   itself (keep-both); the app does nothing.
+ *   itself (keep-both), oldest first, as new writes against the app's record
+ *   and asset quotas and the outbox cap; while an allowance would be
+ *   exceeded, offering pauses and luma_sync_usage_get_limited_by() names it,
+ *   and it resumes when there is room. The app does nothing. Leases taken
+ *   in these states work on this device only and never leave it.
  * - @LUMA_SYNC_STATUS_UNVERIFIED: nothing is stored; every call but status
  *   fails with %LUMA_SYNC_ERROR_REFUSED.
  * - @LUMA_SYNC_STATUS_UNAVAILABLE: no portal; data stays in the app's own
