@@ -117,8 +117,9 @@
     ; luma-refusal-watch names the Flatpak by its scope. What the person's
     ; session keeps: getattr (the stub is seen), mounton (a grant goes on top
     ; of it in the keeper) and relabelling (a stub is made by labelling an
-    ; empty folder). Stubs exist only under $XDG_RUNTIME_DIR/luma-refused and
-    ; inside sandboxes, so nothing of the person's own is affected.
+    ; empty folder). Stubs exist only on a tmpfs mounted inside the keeper's
+    ; mount namespace and in the sandboxes started from it: no host path leads
+    ; to one, so nothing else the person runs is refused or logged here.
     (deny unconfined_t refused (dir (read open search ioctl lock watch watch_reads write add_name remove_name rmdir reparent rename)))
     ;
     ; -- Devices a granted device request names (ADR-052, Permissions 5) ----

@@ -70,8 +70,8 @@ def flatpak_app(pid: str) -> str:
     """The Flatpak a refused process belongs to, by its scope; "" for anything else.
 
     The kernel logs the AVC during the refused call, so the process is still
-    there to be named. A host process of the person that walks into a stub
-    under ``$XDG_RUNTIME_DIR`` has no Flatpak scope and is ignored."""
+    there to be named. Stubs exist only inside keeper namespaces; anything
+    without a Flatpak scope is ignored all the same."""
     try:
         return flatpak_scope_id(scope_leaf(int(pid)))
     except ValueError:

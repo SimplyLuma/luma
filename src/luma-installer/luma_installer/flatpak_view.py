@@ -240,11 +240,11 @@ def _wait_for_exit(pid: int) -> None:
 class Start:
     """One start of one Flatpak: what to add to bubblewrap, and the helper that keeps it."""
 
-    def __init__(self, app: str, instance: str, command: list[str], *, home: Path, runtime: Path,
+    def __init__(self, app: str, instance: str, arguments: list[str], *, home: Path, runtime: Path,
                  data_home: Path) -> None:
-        self.app, self.instance, self.command = app, instance, command
+        """``arguments``: bubblewrap's options as flatpak gave them (``bundled``)."""
+        self.app, self.instance, self.arguments = app, instance, arguments
         self.home, self.runtime, self.data_home = home, runtime, data_home
-        self.arguments = bundled(command)
         self.info = instance_info(runtime, instance)
         self.view: permission_views.View | None = None
         self.static = False
@@ -301,8 +301,12 @@ class Start:
             return [NSENTER, f"--target={self.view.keeper}", "--user", "--mount", "--preserve-credentials", "--"]
         return []
 
-    # in the helper process
-    def helper(self, parent: int, block: int) -> None:
+    def plan(self) -> dict[str, object]:
+        """What bubblewrap gets: sent from the helper to the process that becomes bubblewrap."""
+        return {"prefix": self.prefix(), "extra": self.extra(-1), "block": self.needs_helper()}
+
+    # in the helper process, after the plan is sent
+    def keep(self, parent: int, block: int) -> None:
         broker = None
         try:
             if self.relay is not None and self.server is not None:
@@ -347,46 +351,82 @@ def _session_environment() -> tuple[Path, Path, Path]:
     return home, runtime, data_home
 
 
+def helper(options: dict[str, str], arguments: list[str], parent: int, report: int, block: int) -> None:
+    """The child that plans the start, reports the plan, and keeps the start while it runs.
+
+    Everything that loads GLib (the permission store, the broker) happens
+    here, never in the process that becomes bubblewrap."""
+    home, runtime, data_home = _session_environment()
+    app, instance = options.get("app", ""), options.get("instance", "")
+    if not app or not instance:
+        app, instance = discover(arguments)
+    if not app_identity.valid_flatpak_id(app) or not instance.isdigit():
+        raise ValueError("no application or instance")
+    start = Start(app, instance, arguments, home=home, runtime=runtime, data_home=data_home)
+    try:
+        start.plan_view()
+    except Exception as error:  # noqa: BLE001 - folders as flatpak gives them
+        log(f"{app}: folders as flatpak gives them: {error}")
+        start.view = None
+    try:
+        start.plan_secrets()
+    except Exception as error:  # noqa: BLE001 - the Secret Service stays out of reach
+        log(f"{app}: no keyring broker: {error}")
+        start.relay = start.server = None
+    plan = start.plan()
+    with os.fdopen(report, "w") as stream:
+        stream.write(json.dumps(plan))
+    if plan["block"]:
+        start.keep(parent, block)
+
+
+def _read_plan(descriptor: int, timeout: float) -> dict[str, object] | None:
+    data, deadline = b"", time.monotonic() + timeout
+    with os.fdopen(descriptor, "rb") as stream:
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([stream], [], [], max(0.0, deadline - time.monotonic()))
+            if not ready:
+                return None
+            chunk = os.read(stream.fileno(), 65536)
+            if not chunk:
+                break
+            data += chunk
+    try:
+        plan = json.loads(data.decode())
+    except ValueError:
+        return None
+    if not isinstance(plan, dict) or not all(isinstance(item, str) for item in [*plan.get("prefix", []),
+                                                                                    *plan.get("extra", [])]):
+        return None
+    return plan
+
+
+PLAN_TIMEOUT = 20.0
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run bubblewrap with the view; on any failure, exactly as flatpak asked."""
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
         options, command = split(argv)
     except ValueError as error:
         log(str(error))
         return 127
-    environment = dict(os.environ)  # what flatpak gave bubblewrap (empty), restored before exec
-    start = None
-    try:
-        home, runtime, data_home = _session_environment()
-        app, instance = options.get("app", ""), options.get("instance", "")
-        if not app or not instance:
-            app, instance = discover(bundled(command))
-        if not app_identity.valid_flatpak_id(app) or not instance.isdigit():
-            raise ValueError("no application or instance")
-        start = Start(app, instance, command, home=home, runtime=runtime, data_home=data_home)
-        try:
-            start.plan_view()
-        except Exception as error:  # noqa: BLE001 - started as flatpak asked
-            log(f"{app}: folders as flatpak gives them: {error}")
-            start.view = None
-        start.plan_secrets()
-    except Exception as error:  # noqa: BLE001 - the fallback rule
-        log(f"starting as flatpak asked: {error}")
-        start = None
+    environment = dict(os.environ)  # what flatpak gave bubblewrap (empty)
     final = command
-    if start is not None:
-        block_read = block_write = -1
-        if start.needs_helper():
-            block_read, block_write = os.pipe()
-            os.set_inheritable(block_read, True)
-        final = [*start.prefix(), *with_options(command, start.extra(block_read))]
-        if start.needs_helper():
-            parent = os.getpid()
-            pid = os.fork()
-            if pid == 0:
-                keep = {0, 1, 2, block_write}
-                if start.server is not None:
-                    keep.add(start.server.fileno())
+    try:
+        report_read, report_write = os.pipe()
+        block_read, block_write = os.pipe()
+        parent = os.getpid()
+        pid = os.fork()
+        if pid == 0:
+            code = 0
+            try:
+                os.close(report_read)
+                os.close(block_read)
+                # flatpak's bundled arguments, read once before its descriptors are closed here
+                arguments = bundled(command)
+                keep = {0, 1, 2, report_write, block_write}
                 for descriptor in _open_descriptors():
                     if descriptor not in keep:
                         try:
@@ -397,15 +437,36 @@ def main(argv: list[str] | None = None) -> int:
                     os.setsid()
                 except OSError:
                     pass
-                start.helper(parent, block_write)
-                os._exit(0)
-            os.close(block_write)
-            if start.server is not None:
-                start.server.close()
+                helper(options, arguments, parent, report_write, block_write)
+            except BaseException as error:  # noqa: BLE001
+                log(f"starting as flatpak asked: {error}")
+                code = 1
+            os._exit(code)
+        os.close(report_write)
+        os.close(block_write)
+        plan = _read_plan(report_read, PLAN_TIMEOUT)
+        if plan is None:
+            try:
+                os.kill(pid, 9)
+            except OSError:
+                pass
+            log("no view for this start; starting as flatpak asked")
+            os.close(block_read)
+        else:
+            extra = [str(item) for item in plan.get("extra") or []]
+            if plan.get("block"):
+                os.set_inheritable(block_read, True)
+                extra += ["--block-fd", str(block_read)]
+            else:
+                os.close(block_read)
+            final = [*[str(item) for item in plan.get("prefix") or []], *with_options(command, extra)]
+    except Exception as error:  # noqa: BLE001 - the fallback rule
+        log(f"starting as flatpak asked: {error}")
+        final = command
     try:
         os.execve(final[0], final, environment)
     except OSError as error:
-        log(f"{final[0]}: {error}")
+        log(f"{final[0]}: {error}; starting as flatpak asked")
         os.execve(command[0], command, environment)
     return 127
 

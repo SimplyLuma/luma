@@ -4,13 +4,14 @@
 Every folder at the top of the home folder is at its real path in the
 application's sandbox. A folder it may use is the real folder; one it may not
 use is a refusal stub: an empty folder the application can see (``stat``) and
-not read, enter or write. With SELinux the stub is a person-owned folder of
-type ``luma_application.refused`` (``luma_application.cil``), and every refusal
-is an AVC naming the folder, which ``refusal_watch`` turns into one offer.
-Without SELinux it is a root-owned folder of mode 0000 shipped in the image:
-still a permission error, only not reported. It is a mount over the real
-folder, so nothing in the sandbox can look past it, and a nested user
-namespace (a browser's sandbox) inherits it locked.
+not read, enter or write. With SELinux the stub is a folder of type
+``luma_application.refused`` (``luma_application.cil``), and every refusal is an
+AVC naming the folder, which ``refusal_watch`` turns into one offer. Stubs live
+only inside a keeper, on a tmpfs mounted in the keeper's namespace alone
+(``ensure_stub``): no path of the host leads to one, so nothing the person runs
+(a search, a backup, the file manager) is ever refused there. A stub is a
+mount over the real folder, so nothing in the sandbox can look past it, and a
+nested user namespace (a browser's sandbox) inherits it locked.
 
 Hidden folders are never mounted: the application's private home has its own
 (``~/.ssh``, ``~/.gnupg``, keyrings, browser profiles, other applications'
@@ -32,8 +33,11 @@ keeper, which the sandbox receives as a slave. Revoking unmounts it again.
   (``podman unshare``). The stubs are shared with ``rslave``; folders granted
   when it starts are bound directly, so revoking one of those needs a restart.
 
-Without a keeper (no user namespaces) the view is static: stubs and real
-folders are bound at start, and a change applies at the next start.
+* Flatpaks: like store trees (``flatpak_view``, started by Luma's flatpak).
+
+Without a keeper (no user namespaces) the view is static: the image's closed
+stub (root-owned, mode 0000: refused, not reported) and real folders are
+bound at start, and a change applies at the next start.
 """
 from __future__ import annotations
 
@@ -69,6 +73,9 @@ PROTECTED = (
 PROTECTED_FILES = frozenset({".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile",
                              ".zshenv", ".zlogin", ".xprofile", ".xinitrc", ".xsession"})
 
+_MS_NOSUID = 2
+_MS_NODEV = 4
+_MS_NOEXEC = 8
 _MS_BIND = 4096
 _MS_REC = 16384
 _MS_SHARED = 1 << 20
@@ -111,31 +118,64 @@ def selinux_refusals() -> bool:
 
 
 def stub(folder: str) -> Path:
-    """The refusal stub for one folder name, made if needed."""
-    if selinux_refusals():
-        root = runtime_dir() / "luma-refused"
-        path = root / folder
-        # Only the stub itself carries the type. The person's own domain may
-        # not read, enter or write it either (a Flatpak runs in that domain),
-        # and the keeper must still walk through the folder above it.
-        label = f"unconfined_u:object_r:{REFUSED_TYPE}:s0".encode()
-        try:
-            root.mkdir(mode=0o755, exist_ok=True)
-            if REFUSED_TYPE.encode() in os.getxattr(root, "security.selinux"):
-                os.setxattr(root, "security.selinux", os.getxattr(root.parent, "security.selinux"))
-            path.mkdir(mode=0o755, exist_ok=True)
-            info = path.lstat()
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-                return CLOSED_STUB
-            if os.getxattr(path, "security.selinux").rstrip(b"\0") != label:
-                # Empty when it is labelled; once labelled, nothing can add to it.
-                if any(path.iterdir()):
-                    return CLOSED_STUB
-                os.setxattr(path, "security.selinux", label)
-            return path
-        except OSError:
-            pass
+    """The refusal stub a start without a keeper binds: root-owned, mode 0000, from the image.
+
+    A refusal there is a permission error that is not reported. Reported stubs
+    exist only inside a keeper (``stub_path``), never on a path of the host
+    that a search, a backup or the file manager could walk into."""
     return CLOSED_STUB
+
+
+def stub_root() -> Path:
+    """Where a keeper keeps its stubs: a tmpfs mounted over this folder in the keeper only."""
+    return runtime_dir() / "luma-permissions" / "stubs"
+
+
+def stub_path(folder: str) -> Path:
+    return stub_root() / _component(folder)
+
+
+def ensure_stub(path: str) -> None:
+    """Make one stub inside the current (keeper) mount namespace.
+
+    The folder above is a tmpfs of this namespace alone. With SELinux the stub
+    is labelled ``luma_application.refused`` and every refused use is an AVC;
+    without, it is mode 0000: still refused, only not reported."""
+    root = os.path.dirname(path)
+    if mount_points().get(root, 0) == 0:
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        _check(_libc().mount(b"luma-stubs", root.encode(), b"tmpfs", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC,
+                             b"mode=0755,size=64k"), f"stubs {root}")
+    if os.path.isdir(path):
+        return
+    os.mkdir(path, 0o755)
+    try:
+        if not selinux_refusals():
+            raise OSError("no SELinux")
+        os.setxattr(path, "security.selinux", f"unconfined_u:object_r:{REFUSED_TYPE}:s0".encode())
+    except OSError:
+        os.chmod(path, 0)
+
+
+def remove_host_stubs() -> None:
+    """Stubs earlier versions kept on the host ($XDG_RUNTIME_DIR/luma-refused): relabel and remove."""
+    root = runtime_dir() / "luma-refused"
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                os.setxattr(entry.path, "security.selinux", os.getxattr(str(root.parent), "security.selinux"))
+            os.rmdir(entry.path)
+        except OSError:
+            continue
+    try:
+        os.setxattr(root, "security.selinux", os.getxattr(str(root.parent), "security.selinux"))
+        root.rmdir()
+    except OSError:
+        pass
 
 
 def view_root(app: str, instance: str) -> Path:
@@ -206,6 +246,8 @@ def sync(entries: list[dict[str, object]], *, share_root: str = "") -> list[str]
     for entry in entries:
         view, stub_path, real = str(entry["view"]), str(entry["stub"]), str(entry["real"])
         granted = bool(entry.get("granted"))
+        if entry.get("stub_in_keeper"):
+            ensure_stub(stub_path)
         Path(view).mkdir(mode=0o700, parents=True, exist_ok=True)
         for _ in range(8):
             stacked = mount_points().get(view, 0)
@@ -305,12 +347,14 @@ class View:
 
     def entries(self, granted: set[str] | None = None) -> list[dict[str, object]]:
         granted = self.granted if granted is None else granted
-        return [{"view": str(self.root / name), "stub": str(stub(name)), "real": str(self.home / name),
-                 "granted": name in granted} for name in self.folders]
+        return [{"view": str(self.root / name), "stub": str(stub_path(name)), "stub_in_keeper": True,
+                 "real": str(self.home / name), "granted": name in granted} for name in self.folders]
 
     def prepare(self) -> bool:
         """Lay the stubs out in the keeper. False: no keeper, use ``static_binds``."""
         self._sweep()
+        remove_host_stubs()
+        stub_root().mkdir(mode=0o700, parents=True, exist_ok=True)
         for name in self.folders:
             (self.root / name).mkdir(mode=0o700, parents=True, exist_ok=True)
         stubs_only = self.entries(set() if self.backend == "bwrap" else self.granted)

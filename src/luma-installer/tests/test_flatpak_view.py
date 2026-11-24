@@ -139,7 +139,7 @@ class Plan(unittest.TestCase):
         self.directory.cleanup()
 
     def start(self, keeper=1234):
-        start = flatpak_view.Start(APP, "7", ["/usr/bin/bwrap", "--", "notes"], home=self.home, runtime=self.runtime,
+        start = flatpak_view.Start(APP, "7", [], home=self.home, runtime=self.runtime,
                                    data_home=self.root / "data")
         permissions = app_permissions.Permissions(app_permissions.MemoryStore(), home=self.home)
         permissions.set_folder(APP, "Pictures", True)
@@ -158,6 +158,7 @@ class Plan(unittest.TestCase):
     def test_declared_folders_are_left_to_flatpak_the_rest_is_viewed(self):
         start = self.start()
         self.assertEqual(start.view.folders, ["Documents", "Pictures"])
+        self.assertEqual(start.plan()["block"], True)
         self.assertEqual(start.view.granted, {"Pictures"})
         extra = start.extra(5)
         self.assertIn(str(self.home / "Documents"), extra)
@@ -166,6 +167,11 @@ class Plan(unittest.TestCase):
         self.assertEqual(extra[-2:], ["--block-fd", "5"])
         self.assertEqual(start.prefix()[:2], [flatpak_view.NSENTER, "--target=1234"])
         self.assertTrue(start.needs_helper())
+        # Reported stubs exist only inside the keeper, never on a host path.
+        for entry in start.view.entries():
+            self.assertTrue(entry["stub_in_keeper"])
+            self.assertEqual(Path(entry["stub"]).parent, permission_views.stub_root())
+        self.assertEqual(permission_views.stub("Documents"), permission_views.CLOSED_STUB)
 
     def test_without_a_keeper_the_view_is_static(self):
         start = self.start(keeper=0)
@@ -201,6 +207,38 @@ class FailOpen(unittest.TestCase):
             flatpak_view.main(["--app", APP, "--instance", "3", "--", *command])
         execve.assert_called_once()
         self.assertEqual(execve.call_args[0][1], command)
+
+    def test_a_plan_runs_bubblewrap_in_the_keeper_after_flatpaks_options(self):
+        command = ["/usr/bin/bwrap", "--args", "99", "--", "notes"]
+        plan = {"prefix": ["/usr/bin/nsenter", "--target=5", "--"], "extra": ["--bind", "/v/Documents", "/h/Documents"],
+                "block": True}
+
+        def helper(_options, _arguments, _parent, report, _block):
+            os.write(report, json.dumps(plan).encode())
+        with mock.patch.object(flatpak_view, "helper", side_effect=helper), mock.patch.object(os, "execve") as execve:
+            flatpak_view.main(["--app", APP, "--instance", "3", "--", *command])
+        final = execve.call_args[0][1]
+        self.assertEqual(final[:3], plan["prefix"])
+        self.assertEqual(final[3:9], ["/usr/bin/bwrap", "--args", "99", "--bind", "/v/Documents", "/h/Documents"])
+        self.assertEqual(final[9], "--block-fd")
+        self.assertEqual(final[-2:], ["--", "notes"])
+        os.close(int(final[10]))
+
+    def test_a_late_or_broken_plan_is_ignored(self):
+        self.assertIsNone(flatpak_view._read_plan(_pipe_with(b"not json"), 1))
+        self.assertIsNone(flatpak_view._read_plan(_pipe_with(b'{"prefix": [1], "extra": []}'), 1))
+        read, write = os.pipe()
+        try:
+            self.assertIsNone(flatpak_view._read_plan(read, 0.05))
+        finally:
+            os.close(write)
+
+
+def _pipe_with(data: bytes) -> int:
+    read, write = os.pipe()
+    os.write(write, data)
+    os.close(write)
+    return read
 
 
 class Refusal(unittest.TestCase):
