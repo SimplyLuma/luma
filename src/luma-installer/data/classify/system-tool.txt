@@ -1,0 +1,52 @@
+# System-tool triggers (ADR-052 Amendment 1, section 2, "Classification",
+# rule 2). Read by luma_installer/classify.py.
+#
+# A package is a system tool when a polkit .policy names an
+# org.freedesktop.policykit.exec.path, when a file is setuid, setgid or
+# carries file capabilities, or when its launcher's Exec runs pkexec. A system
+# tool is a system module labelled "full control of this computer".
+#
+# [exec]      fnmatch patterns for a launcher's program (the first word of
+#             Exec, base name) that mean "runs itself through pkexec":
+#             pkexec itself and the distributions' pkexec wrappers
+# [dropped]   setuid or capability files that are dropped in an application
+#             tree without loss: the application keeps working, so they do not
+#             make it a system tool (Chromium's setuid sandbox: bubblewrap
+#             keeps nested user namespaces, which Chromium uses instead)
+# [optional]  privileged helpers (exec.path or setuid) of an application that
+#             are named as not working instead of making it a system tool;
+#             the application's main purpose does not need them
+#
+# One fnmatch pattern per line; [dropped] and [optional] match absolute paths.
+
+[exec]
+pkexec
+*-pkexec
+*_pkexec
+gksu
+gksudo
+kdesu
+kdesudo
+beesu
+su-to-root
+# programs that are wrapper scripts around pkexec
+timeshift-launcher
+gparted
+
+[dropped]
+*/chrome-sandbox
+*/chrome_sandbox
+/opt/google/chrome*/chrome-sandbox
+/usr/lib*/chromium*/chrome-sandbox
+/usr/lib*/chromium*/chrome_sandbox
+/opt/*/chrome-sandbox
+/usr/share/*/chrome-sandbox
+/usr/lib/*/chrome-sandbox
+/opt/brave.com/*/chrome-sandbox
+/opt/microsoft/msedge*/msedge-sandbox
+/opt/vivaldi*/vivaldi-sandbox
+
+[optional]
+/usr/libexec/gnome-system-monitor/gsm-*
+/usr/lib/gnome-system-monitor/gsm-*
+/usr/lib/*/gnome-system-monitor/gsm-*
