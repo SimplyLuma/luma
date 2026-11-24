@@ -587,6 +587,34 @@ def _person_folders() -> list[Path]:
     return found
 
 
+PAYLOAD_LABEL = "system_u:object_r:container_ro_file_t:s0"
+
+
+def _confine_host_payload(arguments: list[str], record: dict[str, object], root: Path, data: Path) -> None:
+    """An AppImage or archive on the device's /usr runs as a store application does (ADR-052, Permissions 8).
+
+    Its own SELinux category pair in the application domain: a folder it may not use
+    then refuses it (the stub's type), and the refusal is an AVC the refusal watch
+    turns into one offer. Unconfined, the stubs read as empty folders. Its payload
+    carries the store's read-only type and its private home its own categories.
+    """
+    from . import closure_launcher
+    level = closure_launcher.application_level(record)
+    if not level or "bwrap" not in arguments:
+        return
+    closure_launcher.label_data(data, level)
+    try:
+        current = os.getxattr(root, "security.selinux").rstrip(b"\0").decode()
+    except (OSError, AttributeError):
+        current = ""
+    if current != PAYLOAD_LABEL:
+        subprocess.run(["chcon", "-R", PAYLOAD_LABEL, str(root)], capture_output=True, check=False)
+    # bubblewrap labels the mounts made after --file-label, so it leads.
+    start = arguments.index("bwrap") + 1
+    arguments[start:start] = ["--file-label", closure_launcher.file_label(level)]
+    arguments.extend(("--exec-label", closure_launcher.exec_label(level)))
+
+
 def _launch_appimage(record: dict[str, object], extra: list[str] | None = None) -> int:
     root = Path(str(record["root"])).absolute()
     uid = os.getuid()
@@ -634,6 +662,7 @@ def _launch_appimage(record: dict[str, object], extra: list[str] | None = None) 
     arguments.extend(session.bubblewrap())
     arguments.extend(filter_options)
     payload = runtime_policy.payload_arguments(record, session.wayland)
+    _confine_host_payload(arguments, record, root, data)
     arguments.extend(("--chdir", "/app", "--", str(record["command"]), *payload, *(extra or [])))
     environment = {
         **session_boundary.cleaned(dict(os.environ)), **session.environment,
