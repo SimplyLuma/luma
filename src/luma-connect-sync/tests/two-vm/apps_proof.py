@@ -6,7 +6,7 @@ signature the Hub checks and serves the registry, tokens and reports of connect-
 
   apps_proof.py --work DIR --base BASE.qcow2 --key KEY --portal-rpm RPM STEP [STEP ...]
 
-Steps, in order: prepare hub vms account flatpak gate sync lease assets revoke lookalike stop.
+Steps, in order: prepare hub portal vms account flatpak gate sync lease assets revoke lookalike stop.
 Results are JSON lines in DIR/results.jsonl; DIR/apps-proof.done is written when a run ends.
 """
 from __future__ import annotations
@@ -31,7 +31,7 @@ sys.path.insert(0, str(HERE))
 import proof as base_proof  # noqa: E402
 
 APP = "org.example.SyncProbe"
-HUB_PORT = 3193
+HUB_PORT = 3297
 VMS = {"apps-a": 41511, "apps-b": 41512}
 NAMES = {"apps-a": "Desktop A", "apps-b": "Living room TV"}
 REMOTE_PATH = "/var/lib/sync-probe-repo"
@@ -111,30 +111,39 @@ class AppsProof(base_proof.Proof):
         shutil.rmtree(repo, ignore_errors=True)
         runtime = self.args.runtime
         run = lambda *c: subprocess.run(list(c), check=True, capture_output=True, text=True)  # noqa: E731
-        run("flatpak", "build-init", str(build), APP, f"org.gnome.Sdk", f"org.gnome.Platform", runtime)
+        # Written by hand rather than with build-init, so the host needs no SDK.
         (build / "files/bin").mkdir(parents=True)
+        (build / "export").mkdir()
+        (build / "metadata").write_text(f"[Application]\nname={APP}\nruntime=org.gnome.Platform/x86_64/{runtime}\n"
+                                        f"sdk=org.gnome.Sdk/x86_64/{runtime}\ncommand=sync-probe\n")
         shutil.copy(HERE / "sync-probe.py", build / "files/bin/sync-probe")
         (build / "files/bin/sync-probe").chmod(0o755)
-        run("flatpak", "build-finish", str(build), "--command=sync-probe")
         run("flatpak", "build-export", f"--gpg-sign={publisher['primary']}", f"--gpg-homedir={gpg_home}", str(repo), str(build))
         run("flatpak", "build-update-repo", f"--gpg-sign={publisher['primary']}", f"--gpg-homedir={gpg_home}", str(repo))
         subprocess.run(["tar", "-czf", str(self.work / "probe-repo.tgz"), "-C", str(repo), "."], check=True)
-        # The patched portal (0006) from its RPM.
+        self.save()
+        self.emit("test publisher key (primary + signing subkey), token key, signed test remote", True, f"owner {self.state['owner']}")
+
+    def s_portal(self) -> None:
+        """The patched portal (0006) from its RPM."""
         portal = self.work / "portal"
         shutil.rmtree(portal, ignore_errors=True)
         portal.mkdir()
         subprocess.run(f"rpm2cpio {shlex.quote(self.args.portal_rpm)} | cpio -idm --quiet ./usr/libexec/xdg-desktop-portal",
                        shell=True, cwd=portal, check=True)
-        self.save()
-        self.emit("test publisher key (primary + signing subkey), token key, signed test remote, patched portal", True,
-                  f"owner {self.state['owner']}")
+        self.emit("patched portal binary extracted", (portal / "usr/libexec/xdg-desktop-portal").is_file(), self.args.portal_rpm)
 
     def s_hub(self) -> None:
         subprocess.run(["systemctl", "stop", "connect-sync-apps-hub"], capture_output=True)
         subprocess.run(["systemd-run", "--unit=connect-sync-apps-hub", "--collect", f"-p", f"WorkingDirectory={TESTS}",
                         "nice", sys.executable, str(HERE / "apps_hub.py"), "--port", str(HUB_PORT),
                         "--token-key", str(self.work / "TEST-ONLY-token-key.pem")], check=True, capture_output=True)
-        ok, _ = self.wait("hub", lambda: self.hub_get("/__test/apps") is not None, 60, 1)
+        def answers() -> bool:
+            try:
+                return self.hub_get("/__test/apps") is not None
+            except OSError:
+                return False
+        ok, _ = self.wait("hub", answers, 60, 1)
         self.publish([self.entry()])
         self.emit("fake Hub with the apps routes; registry v1 approves the probe app for its publisher key", ok, "")
 
@@ -280,8 +289,9 @@ class AppsProof(base_proof.Proof):
         self.user(b, f"flatpak uninstall --user --noninteractive -y {APP}", check=False, timeout=600)
         subprocess.run(f"{HERE}/vm.sh {self.work} ssh {b} 'install -m 0755 /dev/stdin /tmp/sync-probe' < {HERE / 'sync-probe.py'}",
                        shell=True, check=True)
-        out = self.user(b, f"cd /tmp && rm -rf lk lkrepo && flatpak build-init lk {APP} org.gnome.Sdk org.gnome.Platform {self.args.runtime} && "
-                           f"mkdir -p lk/files/bin && cp /tmp/sync-probe lk/files/bin/ && flatpak build-finish lk --command=sync-probe && "
+        out = self.user(b, f"cd /tmp && rm -rf lk lkrepo && mkdir -p lk/files/bin lk/export && cp /tmp/sync-probe lk/files/bin/ && "
+                           f"printf '[Application]\\nname={APP}\\nruntime=org.gnome.Platform/x86_64/{self.args.runtime}\\n"
+                           f"sdk=org.gnome.Sdk/x86_64/{self.args.runtime}\\ncommand=sync-probe\\n' > lk/metadata && "
                            f"flatpak build-export lkrepo lk && flatpak remote-add --user --no-gpg-verify lookalike file:///tmp/lkrepo && "
                            f"flatpak install --user --noninteractive -y lookalike {APP} 2>&1 | tail -2", check=False, timeout=900)
         status = self.probe(b, "status")
