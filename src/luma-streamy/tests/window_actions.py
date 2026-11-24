@@ -181,8 +181,10 @@ def check(app) -> None:
     assert sized["landscape"][1] < before["landscape"][1], (sized, before)
     print("a dragged seam holds", sized)
     outputs(win)
+    output_editor(win)
     inspector(win)
     several(win)
+    linked(win)
     unplugged(win)
     win.close()  # the engine stops with the window, before the interpreter goes
     pump(1.0)
@@ -254,6 +256,97 @@ def several(win) -> None:
     assert any(getattr(r, "label", "") == "Delete 2 widgets" for r in win._last_menu if r is not None)
     win.select(None)
     print("several: list and canvas agree, Mixed, one undo step per command")
+
+
+def linked(win) -> None:
+    """Copy a camera, paste it linked into another scene: one capture, the link shows, each scene keeps its
+    own place; Paste as new, Unlink and deleting the last use each do what they say (and undo)."""
+    from luma_streamy.model import FORMATS as FORMATS_ALL
+
+    first = next(sc for sc in win.project.scenes if any(w.kind == "camera" for w in sc.widgets))
+    win.switch_scene(first.id)
+    pump(0.3)
+    cam = next(w for w in first.widgets if w.kind == "camera")
+    link = cam.link  # (an unlink and its undo replace the objects; the ids stay)
+    win.select(cam.id)
+    win.copy_selected()
+    other = win.project.add_scene()  # (new_scene would put the focus in its name field: Ctrl+V types there)
+    win.switch_scene(other.id)
+    pump(0.3)
+    feeds = {k: id(f) for k, f in win.engine.feeds.items()}
+    win.paste()
+    pump_until(lambda: win.engine.branches.get(win.selected) is not None, 3)
+    pasted = win.project.active_scene.widget(win.selected)
+    assert pasted.link == cam.link and pasted.id != cam.id
+    assert {k: id(f) for k, f in win.engine.feeds.items()} == feeds, "the paste opened its camera again"
+    assert win._also_in(pasted) == f"Also in {first.name}", win._also_in(pasted)
+    row = win._widget_rows[pasted.id]
+    assert row.get_tooltip_text() == f"Also in {first.name}"
+    win.project.set_rect(pasted.id, 0, 0, 1920, 1080)
+    assert win.project.find_widget(cam.id)[1].width != 1920, "resizing in one scene moved the other"
+    # Switching between scenes that share it, mid-drag, and pasting there: the previews never hear of a
+    # widget they don't hold (no GLib criticals; they are only on stderr, so stderr is read here).
+    import tempfile as _tempfile
+
+    log = _tempfile.TemporaryFile()
+    saved = os.dup(2)
+    os.dup2(log.fileno(), 2)
+    try:
+        win._canvas_changed(pasted.id, 100, 100, 800, 450)
+        pump(0.2)
+        # A source's new picture size (a reconnect, an unlock) reshapes every scene's widget of it.
+        win._source_size(None, link, 1280, 720)
+        win._source_size(None, link, 1920, 1080)
+        pump(0.2)
+        for target in (first, other, first, other):
+            win.switch_scene(target.id)
+            pump(0.4)
+        win.copy_selected()
+        win.paste()
+        pump(0.4)
+        win.undo()
+        pump(0.3)
+        win.switch_scene(first.id)
+        pump(0.4)
+        win.switch_scene(other.id)
+        pump(0.4)
+    finally:
+        os.dup2(saved, 2)
+        os.close(saved)
+    log.seek(0)
+    criticals = [line for line in log.read().decode(errors="replace").splitlines() if "CRITICAL" in line]
+    assert not criticals, criticals[:5]
+    pasted = win.project.active_scene.widget(pasted.id)
+    win.select(pasted.id)
+    titles = [getattr(r, "label", "") for r in (win._widget_menu(pasted.id, win.arrange) or win._last_menu) if r]
+    assert "Unlink from other scenes" in titles and "Paste as new widget" in titles, titles
+    win.paste(linked=False)
+    pump(0.3)
+    own = win.project.active_scene.widget(win.selected)
+    assert own.link != cam.link and not win.project.is_linked(own)
+    win.unlink_widget(win.project.active_scene.widget(pasted.id))
+    pump(0.3)
+    assert not win.project.is_linked(win.project.active_scene.widget(pasted.id))
+    win.undo()  # linked again
+    pump(0.3)
+    again = win.project.active_scene.widget(pasted.id)
+    assert win.project.is_linked(again)
+    # Delete removes it from this scene only; the source stays while the first scene uses it.
+    win.select(pasted.id)
+    win.delete_selected()
+    pump(0.3)
+    assert link in win.project.sources, (link, list(win.project.sources))
+    assert pump_until(lambda: win.engine.has_source(link), 3), (link, [(k, f.links) for k, f in win.engine.feeds.items()])
+    win.delete_scene(other.id)
+    pump(0.3)
+    win.switch_scene(first.id)
+    pump(0.3)
+    # Each canvas's ⋯ menu builds (its rows name methods that exist).
+    for fmt in FORMATS_ALL:
+        rows = win._canvas_more(fmt)
+        assert rows and all(callable(getattr(r, "on_activate", None)) or r is None or isinstance(r, str)
+                            for r in rows), rows
+    print("linked: paste keeps one capture, places stay each scene's, paste as new, unlink and delete")
 
 
 def inspector(win) -> None:
@@ -338,8 +431,139 @@ def outputs(win) -> None:
     win.select(None)
     win._refresh_bar()
     assert "Add a destination" not in labels(), labels()
-    print("bar: outputs only, never a key for adding a destination")
+    assert "Add widget" not in labels(), labels()
+    print("bar: outputs only, never a key for adding a destination or a widget")
+    # Turning a stream row on or off in Destinations changes the bar at once, with no other event.
+    streams = [r for r in win.dest_store.rows if r.is_stream]
+    row = streams[0] if streams else win.dest_store.add("restream")
+    for on in (True, False, True):
+        row.enabled = on
+        win.dest_store.update(row)
+        win.dest_panel._changed()
+        assert ("Go live" in labels()) == win._streams_ready() == (on or any(
+            r.is_stream and r.enabled for r in win.dest_store.rows if r is not row)), labels()
+    print("bar: Go live follows a stream row turned on and off")
+    # Recording's switch on: the bar says Go live & record; off: Go live.
+    rec = next(r for r in win.dest_store.rows if not r.is_stream)
+    was = rec.enabled
+    for on in (True, False):
+        rec.enabled = on
+        win.dest_store.update(rec)
+        win.dest_panel._changed()
+        if win._streams_ready() and win.recording_since is None:
+            assert ("Go live & record" in labels()) == on and ("Go live" in labels()) != on, labels()
+    rec.enabled = was
+    win.dest_store.update(rec)
+    win.dest_panel._changed()
+    print("bar: Go live & record while Recording goes with Go live")
     win.center.show_bar = show_bar
+
+
+def output_editor(win) -> None:
+    """A destination's editor sets what it sends (picture size, frame rate, video bitrate, automatic
+    bitrate, sound) and stores it; the platform's values store as its defaults; the recording's editor also
+    sets its codec. While live, a bitrate change goes to the outputs at once and the rest waits."""
+    panel = win.dest_panel
+    row = next((r for r in win.dest_store.rows if r.is_stream), None) or win.dest_store.add("restream")
+    panel.edit(row.id)
+    pump(0.2)
+    fields = panel.editor_output
+    labels = [label for label, _w in fields.fields]
+    assert labels == ["Picture", "Bitrate", "Sound"], labels
+    assert fields.auto is not None and fields.auto.get_active() == row.auto_bitrate
+    assert [b for b in walk(panel.editor) if b is fields.video], "the bitrate isn't in the editor"
+    fields.size.set_current("720")
+    fields.fps.set_current("60")
+    fields.video.set_value(3500)
+    fields.auto.set_active(False)
+    fields.audio.set_current("192")
+    panel.editor.primary.on_activate()
+    pump(0.2)
+    saved = win.dest_store.get(row.id)
+    assert (saved.size, saved.fps, saved.video_kbps, saved.auto_bitrate, saved.audio_kbps) == (720, 60, 3500, False, 192), \
+        saved
+    from luma_streamy.destinations_panel import quality_words
+
+    assert quality_words(saved) == "3.5 Mb/s · 720p60", quality_words(saved)
+    from luma_streamy.destinations import DestinationStore
+
+    again = DestinationStore.load(win.dest_store.path).get(row.id)
+    assert (again.size, again.fps, again.video_kbps) == (720, 60, 3500), again
+    # The platform's own values store as "the platform's default" (0), so they follow it.
+    panel.edit(row.id)
+    pump(0.2)
+    fields = panel.editor_output
+    video, audio, _size, _fps = saved.defaults
+    fields.size.set_current("0")
+    fields.fps.set_current("30")
+    fields.video.set_value(video)
+    fields.audio.set_current(str(audio))
+    fields.auto.set_active(True)
+    panel.editor.primary.on_activate()
+    pump(0.2)
+    saved = win.dest_store.get(row.id)
+    assert (saved.size, saved.fps, saved.video_kbps, saved.audio_kbps, saved.auto_bitrate) == (0, 0, 0, 0, True), saved
+    print("destination editor: picture, frame rate, bitrates and automatic bitrate stored; defaults follow the platform")
+    # The recording: codec and picture too, no automatic bitrate.
+    rec = next(r for r in win.dest_store.rows if not r.is_stream)
+    was = (rec.codec, rec.size)
+    panel.edit(rec.id)
+    pump(0.2)
+    assert panel.editor_output.auto is None, "a recording has no automatic bitrate"
+    codec = panel.editor_codec
+    codec.set_current("av1")
+    panel.editor_output.size.set_current("480")
+    panel.editor.primary.on_activate()
+    pump(0.2)
+    rec = win.dest_store.get(rec.id)
+    assert (rec.codec, rec.size) == ("av1", 480), (rec.codec, rec.size)
+    rec.codec, rec.size = was
+    win.dest_store.update(rec)
+    print("recording editor: codec and picture size stored")
+    # Live: the bitrate goes to the outputs now; picture and frame rate wait for the next Go live.
+    calls = []
+    outputs = win.outputs
+    saved_calls = (outputs.set_video_kbps, outputs.set_auto, outputs.sharing)
+    toasts = []
+    from luma_appkit import Toast
+
+    show = Toast.show
+    try:
+        outputs.set_video_kbps = lambda rid, kbps: calls.append(("video", rid, kbps)) or True
+        outputs.set_auto = lambda rid, on: calls.append(("auto", rid, on)) or True
+        outputs.sharing = lambda rid: []
+        Toast.show = staticmethod(lambda host, text, **kw: toasts.append(text))
+        panel.states[row.id] = ("live", "Live")
+        panel.edit(row.id)
+        pump(0.2)
+        assert "next Go live" in panel.editor.summary.get_label(), panel.editor.summary.get_label()
+        panel.editor_output.video.set_value(2500)
+        panel.editor_output.fps.set_current("60")
+        panel.editor.primary.on_activate()
+        pump(0.2)
+        assert calls == [("video", row.id, 2500)], calls
+        assert any("frame rate applies on the next Go live" in t for t in toasts), toasts
+        # Sharing its encode: the editor says so and nothing changes live.
+        calls.clear()
+        outputs.sharing = lambda rid: [r.id for r in win.dest_store.rows if r.id != rid][:1]
+        outputs.set_video_kbps = lambda rid, kbps: calls.append(("video", rid, kbps)) or False
+        panel.edit(row.id)
+        pump(0.2)
+        assert "sharing its encode" in panel.editor.summary.get_label(), panel.editor.summary.get_label()
+        panel.editor_output.video.set_value(2000)
+        panel.editor.primary.on_activate()
+        pump(0.2)
+        assert any("bitrate" in t and "next Go live" in t for t in toasts), toasts
+    finally:
+        outputs.set_video_kbps, outputs.set_auto, outputs.sharing = saved_calls
+        Toast.show = show
+        panel.states.pop(row.id, None)
+        win.center.fold()
+    row = win.dest_store.get(row.id)
+    row.video_kbps = row.fps = 0
+    win.dest_store.update(row)
+    panel.refresh()
+    print("destination editor while live: bitrate now, frame rate on the next Go live; a shared encode waits")
 
 
 class _Monitor:

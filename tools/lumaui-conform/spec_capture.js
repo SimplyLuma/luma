@@ -187,7 +187,8 @@ function dump({ winSel, groups, exclude, pairSels }) {
   const captureState = async st => {
     // A state may ask for its own viewport (a maximized window fills the desk, so the desk sets its size).
     const vp = st.viewport || (phone && scenario.spec.phone_viewport) || scenario.spec.viewport || { width: 1600, height: 1000 };
-    const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 1, colorScheme: theme, reducedMotion: 'reduce' });
+    // spec.scale: the PNG at that device scale (pixel mode against a 2x capture); boxes stay in CSS px.
+    const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: +(scenario.spec.scale || 1), colorScheme: theme, reducedMotion: 'reduce' });
     try {
       const page = await ctx.newPage();
       const waitFor = (label, sel, state = 'visible') => page.waitForSelector(sel, { state, timeout: WAIT })

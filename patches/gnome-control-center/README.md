@@ -351,3 +351,35 @@ Systems, Inc.") and a row that opens Cisco's terms
 rule allows for the active local session, then reads the status again.
 Without luma-openh264 the rows are left out; the Apps page does not wait for
 the status.
+
+`0112-lumaui-settings-list-first-at-phone-width.patch`: the window chose its
+layout once, from the device identity, so a computer's window at phone width
+(a phone shell, a narrow tile, a 400 px VM) kept the two panes, and their
+minimum width held it wider than the screen. On a computer the window now has
+a breakpoint under the phone tier (560 px, or the two panes' own minimum width
+where that is wider): under it the sidebar and the island move into a
+`LumaListFirst` (list, push, Back); wider, `set_frame` lays out the two panes
+as before. Narrowing shows the page the window was on; a window opened narrow
+shows the list unless a page was asked for. A TV keeps its frame.
+`test-luma-window` covers open narrow, push/Back, widen, narrow again and a
+1180 px open.
+
+`0109-lumaui-apps-display-over-other-apps.patch`: what apps may draw outside
+their windows (layer-shell surfaces; Mutter 0043–0045, gnome-shell 0393),
+read from the Shell's `org.projectluma.LayerShell1` (`Apps`, `Surfaces`,
+`OverlayApps`) by a new adapter, `layer`, as `CFLAYER`. An app's page gets an
+**On screen** group above Allowed to: Display over other apps, Add a panel,
+Desktop background and Take the keyboard, each with its usage ("Used today",
+"Never used"); usage and tile are violet (LumaUI token `overlay`) only while
+the capability is in use. **Apps › Display over other apps** lists the apps
+allowed to draw overlays and those that asked and were refused; apps that
+never asked are not listed; `launch-panel` `('applications', ['overlay-apps'])`
+and `gnome-control-center applications overlay-apps` open it. Every switch calls `SetCapability`, which stores
+the choice (permission store table `luma`, entry `display-over-apps`) and
+applies it at once. Desktop background replaces Change wallpaper and Take the
+keyboard replaces Keyboard shortcuts: the one switch also writes the portal's
+`wallpaper` entry (sandboxed apps) and GNOME Shell's `shortcuts-inhibitor`
+entry, and shows on when either allows it. Without the interface nothing is
+drawn and the old rows stay. The `layers-2` and `panel-top` glyphs are
+Prairie's (platform 1.luma.154). Test:
+`luma-settings-layer-shell`; conform: `settings-overlay-perms`.
