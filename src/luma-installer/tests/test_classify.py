@@ -410,10 +410,15 @@ class BlindRoundOne(unittest.TestCase):
     """Categories from blind set 1 (handoffs app-model-classify-blind/round1/ANALYSIS.md, B-H)."""
 
     def test_b_command_line_admin_tools_in_sbin_are_system_tools(self):
-        parted = package("parted", "/usr/sbin/parted", "/usr/sbin/partprobe", "/usr/share/man/man8/parted.8.gz")
+        parted = package("parted", "/usr/sbin/parted", "/usr/sbin/partprobe", "/usr/share/man/man8/parted.8.gz",
+                         depends=("libparted2t64", "libc6"))
         result = run(parted)
         self.assertEqual(result.kind, c.SYSTEM_TOOL)
         self.assertIn(c.CLI_ADMIN, result.flags)
+
+    def test_b_sbin_commands_without_a_device_library_are_a_choice(self):
+        logsave = run(package("logsave", "/usr/sbin/logsave", depends=("libc6",)))
+        self.assertEqual((logsave.kind, logsave.choices), (c.CHOICE, (c.SYSTEM_TOOL, c.WORKSPACE)))
 
     def test_b_admin_and_user_commands_together_are_a_choice(self):
         tools = package("e2fsprogs", "/usr/sbin/mke2fs", "/usr/bin/chattr", "/usr/share/man/man8/mke2fs.8.gz")

@@ -23,8 +23,15 @@
 #             the workspace (rule 2 narrowed: only a main binary that needs root
 #             makes a system tool)
 #
+# [admin-libraries]  libraries that reach devices, the kernel or the network
+#             (partitions, device mapper, netlink, netfilter, PCI, USB, udev,
+#             modems, tracing). A command-line package whose commands are all in
+#             sbin and that links one of these is a command-line system tool:
+#             it needs real root, which a workspace's sudo (mapped root) is not.
+#             Commands only in sbin without one of these are a choice.
+#
 # One fnmatch pattern per line; [dropped], [optional] and [hints] match
-# absolute paths.
+# absolute paths, [admin-libraries] package names.
 
 [exec]
 pkexec
@@ -69,3 +76,47 @@ gparted
 */ip ip changes to the host's network need root, as without the capability
 */ssh-keysign host-based SSH authentication needs ssh-keysign's setuid bit
 */unix_chkpwd checking passwords needs the host's PAM
+
+[admin-libraries]
+libparted*
+libblkid*
+libfdisk*
+libmount*
+libdevmapper*
+libcryptsetup*
+libext2fs*
+libe2p*
+libbtrfs*
+libnl-*
+libmnl*
+libnftnl*
+libnftables*
+libnetfilter*
+libnfnetlink*
+libxtables*
+libip4tc*
+libip6tc*
+libipset*
+libpci*
+libusb*
+libudev*
+libkmod*
+libpcap*
+libiw*
+libqmi*
+libmbim*
+libqrtr*
+libtraceevent*
+libtracefs*
+libefivar*
+libefiboot*
+libsmbios*
+libatasmart*
+libnvme*
+libibverbs*
+libdrm*
+libsysfs*
+device-mapper-libs
+cryptsetup-libs
+e2fsprogs-libs
+libgudev*

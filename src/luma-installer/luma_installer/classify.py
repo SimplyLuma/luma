@@ -1068,11 +1068,18 @@ def _classify(request: Request) -> Classification:
     admin = _admin_commands([top] if own_payload else [package for package in own if package.name in members_named])
     if admin is not None:
         system, user = admin
-        if system and not user and all(path.startswith(("/usr/sbin/", "/sbin/")) for path in system):
+        sbin_only = system and not user and all(path.startswith(("/usr/sbin/", "/sbin/")) for path in system)
+        hardware = [name for package in [top, *own] for name in package.depends
+                    if _matches(name, data_sections("system-tool.txt").get("admin-libraries", ()))]
+        if sbin_only and hardware:
             facts.flag(CLI_ADMIN)
-            facts.because(f"command-line administration tool ({Path(system[0]).name} in sbin): needs real root, "
-                          "which a workspace's sudo is not")
+            facts.because(f"command-line administration tool ({Path(system[0]).name} in sbin, works on the "
+                          f"device through {hardware[0]}): needs real root, which a workspace's sudo is not")
             return result(SYSTEM_TOOL, parts=members)
+        if sbin_only:
+            facts.because(f"administration commands only ({Path(system[0]).name} in sbin); whether they need "
+                          "real root is not known: the person chooses")
+            return result(CHOICE, choices=(SYSTEM_TOOL, WORKSPACE), device_rules=rules, parts=members)
         if system:
             facts.because(f"administration commands ({Path(system[0]).name}) beside "
                           + (f"user commands ({Path(user[0]).name})" if user else "no sbin location")
