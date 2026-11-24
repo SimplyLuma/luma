@@ -31,3 +31,10 @@ Requires debugfs (e2fsprogs) and fsck.erofs (erofs-utils). Root is not needed.
 Exits 1 and lists the problems when any check fails.
 
 `apkcert.py` reads the signer certificates from an APK's v3 or v2 signing block.
+
+## What may never ship
+
+Anything extracted from a Google image stays on the device it was fetched for. No Luma build, OS image,
+Depot item, CI artifact or upload (R2 or anywhere else) may contain a file this tool produces. For a shipping
+device, Google's apps reach the device from Google, per user, on that user's own device. The `--image` path
+on a build server is for lab tests on Nick's own phones only.
