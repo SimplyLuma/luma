@@ -1,0 +1,479 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Build the classifier's labelled-set corpus from package metadata only.
+
+    build_corpus.py META OUT.json
+
+META is what fetch.sh and codesearch.sh wrote. For each request in the set
+(Debian popcon's top 500 that Ubuntu 24.04 has, the Fedora 45 Workstation
+desktop set, and the names in corpus-extra.txt) it writes the top-level
+package and its own dependencies as classify.PackageInfo dictionaries:
+Depends closure minus the release's base (required set, desktop baseline and
+host-provided packages, closed over their dependencies). File lists come from
+Contents/filelists, launcher visibility from AppStream, and what indices do
+not carry (exec.path, Terminal=, NoDisplay=, pkexec launchers, setuid and
+capabilities) from Debian Code Search matches, mapped by file name.
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import lzma
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent.parent))
+from luma_installer import classify  # noqa: E402
+
+UBUNTU_BASELINE = ("libgl1", "libegl1", "libgles2", "libgbm1", "libvulkan1", "libpulse0", "libasound2-plugins",
+                   "libsecret-1-0", "ca-certificates", "libglib2.0-bin", "apt")
+FEDORA_BASE = ("filesystem", "setup", "fedora-release", "fedora-repos", "glibc-minimal-langpack", "bash", "coreutils",
+               "grep", "gawk", "sed", "findutils", "mesa-libGL", "mesa-libEGL", "mesa-libgbm", "libglvnd-gles",
+               "vulkan-loader", "pulseaudio-libs", "alsa-plugins-pulseaudio", "libsecret", "ca-certificates", "glib2")
+FEDORA_GROUPS = ("gnome-desktop", "workstation-product", "multimedia", "firefox", "libreoffice", "printing",
+                 "container-management", "desktop-accessibility", "guest-desktop-agents", "fonts")
+UBUNTU_TARGET = 500
+FEDORA_TARGET = 200
+
+
+def zstd_text(path: Path) -> bytes:
+    return subprocess.run(["zstd", "-dc", str(path)], check=True, capture_output=True).stdout
+
+
+# -- Ubuntu -----------------------------------------------------------------------------
+
+_DEP_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9+.\-]*)(?::[a-z0-9]+)?")
+
+
+def deb_alternatives(value: str) -> list[list[str]]:
+    out = []
+    for clause in value.split(","):
+        names = []
+        for alternative in clause.split("|"):
+            match = _DEP_NAME.match(alternative)
+            if match:
+                names.append(match.group(1))
+        if names:
+            out.append(names)
+    return out
+
+
+def load_ubuntu(meta: Path) -> dict[str, dict]:
+    packages: dict[str, dict] = {}
+    for suite in ("noble", "noble-updates"):
+        for component in ("main", "restricted", "universe", "multiverse"):
+            path = meta / "ubuntu" / f"{suite}-{component}-Packages.xz"
+            for stanza in lzma.open(path, "rt", encoding="utf-8", errors="replace").read().split("\n\n"):
+                fields: dict[str, str] = {}
+                key = ""
+                for line in stanza.splitlines():
+                    if line.startswith((" ", "\t")) and key:
+                        fields[key] += "\n" + line
+                    elif ":" in line:
+                        key, _, value = line.partition(":")
+                        fields[key] = value.strip()
+                name = fields.get("Package")
+                if not name or fields.get("Architecture") not in ("amd64", "all"):
+                    continue
+                fields["Component"] = component
+                packages[name] = fields  # -updates is read last and wins
+    return packages
+
+
+def deb_resolver(packages: dict[str, dict]):
+    providers: dict[str, list[str]] = defaultdict(list)
+    for name, fields in packages.items():
+        for clause in deb_alternatives(fields.get("Provides", "")):
+            providers[clause[0]].append(name)
+
+    def resolve(alternatives: list[str], prefer: set[str]) -> str | None:
+        for name in alternatives:
+            if name in packages:
+                return name
+        for name in alternatives:
+            choices = sorted(providers.get(name, ()))
+            if choices:
+                return next((choice for choice in choices if choice in prefer), choices[0])
+        return None
+
+    graph: dict[str, list[str]] = {}
+
+    def depends(name: str, prefer: set[str] = frozenset()) -> list[str]:
+        if name not in graph:
+            fields = packages[name]
+            out = []
+            for alternatives in deb_alternatives(fields.get("Pre-Depends", "")) + deb_alternatives(fields.get("Depends", "")):
+                target = resolve(alternatives, prefer)
+                if target and target != name:
+                    out.append(target)
+            graph[name] = out
+        return graph[name]
+    return depends, providers
+
+
+def closure(roots, depends) -> set[str]:
+    seen, stack = set(), list(roots)
+    while stack:
+        name = stack.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        stack.extend(depends(name))
+    return seen
+
+
+def read_contents(meta: Path, wanted: set[str]) -> dict[str, list[str]]:
+    files: dict[str, set[str]] = defaultdict(set)
+    for suite in ("noble", "noble-updates"):
+        with gzip.open(meta / "ubuntu" / f"{suite}-Contents-amd64.gz", "rt", encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                parts = line.rstrip("\n").rsplit(None, 1)
+                if len(parts) != 2:
+                    continue
+                path, owners = parts
+                for owner in owners.split(","):
+                    name = owner.rsplit("/", 1)[-1]
+                    if name in wanted:
+                        files[name].add("/" + path.strip())
+    return {name: sorted(value) for name, value in files.items()}
+
+
+def read_dep11(meta: Path) -> dict[str, dict[str, list[str]]]:
+    """package -> {desktop-id: categories} for desktop-application components."""
+    found: dict[str, dict[str, list[str]]] = defaultdict(dict)
+    for path in sorted((meta / "ubuntu").glob("*-Components.yml.gz")):
+        text = gzip.open(path, "rt", encoding="utf-8", errors="replace").read()
+        for document in text.split("\n---\n"):
+            if not re.search(r"^Type: desktop-application$", document, re.M):
+                continue
+            package = re.search(r"^Package: (\S+)$", document, re.M)
+            if not package:
+                continue
+            identifier = re.search(r"^ID: (\S+)$", document, re.M).group(1)
+            launch = re.search(r"^Launchable:\n  desktop-id:\n((?:  - .*\n?)+)", document, re.M)
+            ids = re.findall(r"  - (\S+)", launch.group(1)) if launch else [identifier]
+            categories = re.search(r"^Categories:\n((?:- .*\n?)+)", document, re.M)
+            values = re.findall(r"- (\S+)", categories.group(1)) if categories else []
+            for item in ids:
+                found[package.group(1)][item if item.endswith(".desktop") else item + ".desktop"] = values
+    return found
+
+
+# -- Fedora -----------------------------------------------------------------------------
+
+NS = {"c": "http://linux.duke.edu/metadata/common", "rpm": "http://linux.duke.edu/metadata/rpm",
+      "f": "http://linux.duke.edu/metadata/filelists"}
+
+
+def rich_first(name: str) -> str:
+    """The first plain name in a rich dependency: '(a or b)' -> 'a'."""
+    if name.startswith("("):
+        return re.split(r"[\s()]+", name.strip("()").strip())[0]
+    return name
+
+
+def load_fedora(meta: Path) -> dict[str, dict]:
+    packages: dict[str, dict] = {}
+    for tag in ("releases", "updates"):
+        root = ET.fromstring(zstd_text(meta / "fedora" / f"{tag}-primary.xml.zst"))
+        for element in root.findall("c:package", NS):
+            arch = element.findtext("c:arch", namespaces=NS)
+            if arch not in ("x86_64", "noarch"):
+                continue
+            name = element.findtext("c:name", namespaces=NS)
+            version = element.find("c:version", NS)
+            fmt = element.find("c:format", NS)
+            requires = [rich_first(entry.get("name")) for entry in fmt.findall("rpm:requires/rpm:entry", NS)
+                        if not entry.get("name", "").startswith("rpmlib(")]
+            provides = [entry.get("name") for entry in fmt.findall("rpm:provides/rpm:entry", NS)]
+            packages[name] = {
+                "Package": name, "Version": f"{version.get('ver')}-{version.get('rel')}", "Architecture": arch,
+                "Description": element.findtext("c:summary", namespaces=NS) or "",
+                "Source": re.sub(r"-[^-]+-[^-]+\.src\.rpm$", "", fmt.findtext("rpm:sourcerpm", namespaces=NS) or ""),
+                "Group": fmt.findtext("rpm:group", namespaces=NS) or "",
+                "requires": requires, "provides": provides,
+                "primary_files": [item.text for item in fmt.findall("c:file", NS)],
+            }
+    return packages
+
+
+def rpm_resolver(packages: dict[str, dict]):
+    providers: dict[str, list[str]] = defaultdict(list)
+    for name, fields in packages.items():
+        for value in fields["provides"]:
+            providers[value].append(name)
+        for path in fields["primary_files"]:
+            providers[path].append(name)
+    graph: dict[str, list[str]] = {}
+
+    def depends(name: str) -> list[str]:
+        if name not in graph:
+            out = []
+            for requirement in packages[name]["requires"]:
+                if requirement in packages:
+                    target = requirement
+                else:
+                    choices = sorted(set(providers.get(requirement, ())), key=lambda item: (len(item), item))
+                    if name in choices:
+                        continue
+                    target = choices[0] if choices else None
+                if target and target != name and target not in out:
+                    out.append(target)
+            graph[name] = out
+        return graph[name]
+    return depends
+
+
+def read_filelists(meta: Path, wanted: set[str]) -> dict[str, list[str]]:
+    files: dict[str, set[str]] = defaultdict(set)
+    for tag in ("releases", "updates"):
+        text = zstd_text(meta / "fedora" / f"{tag}-filelists.xml.zst")
+        for event, element in ET.iterparse(__import__("io").BytesIO(text), events=("end",)):
+            if element.tag != f"{{{NS['f']}}}package":
+                continue
+            name = element.get("name")
+            if name in wanted and element.get("arch") in ("x86_64", "noarch"):
+                current = {item.text for item in element.findall("f:file", NS) if item.get("type") not in ("dir",)}
+                if tag == "updates":
+                    files[name] = current
+                else:
+                    files[name] |= current
+            element.clear()
+    return {name: sorted(value) for name, value in files.items()}
+
+
+def read_fedora_appstream(meta: Path) -> dict[str, dict[str, list[str]]]:
+    found: dict[str, dict[str, list[str]]] = defaultdict(dict)
+    root = ET.fromstring(gzip.open(meta / "fedora" / "appstream-45.xml.gz").read())
+    for component in root.findall("component"):
+        if component.get("type") not in ("desktop", "desktop-application"):
+            continue
+        package = component.findtext("pkgname")
+        if not package:
+            continue
+        ids = [item.text for item in component.findall("launchable") if item.get("type") == "desktop-id"]
+        ids = ids or [component.findtext("id") or ""]
+        categories = [item.text for item in component.findall("categories/category")]
+        for item in ids:
+            if item:
+                found[package][item if item.endswith(".desktop") else item + ".desktop"] = categories
+    return found
+
+
+def fedora_comps(meta: Path) -> tuple[list[str], dict[str, list[str]]]:
+    root = ET.fromstring(zstd_text(meta / "fedora" / "updates-comps-Everything.x86_64.xml.zst"))
+    groups = {}
+    for group in root.findall("group"):
+        names = [item.text for item in group.findall("packagelist/packagereq") if item.get("type") in ("mandatory", "default")]
+        groups[group.findtext("id")] = names
+    ordered = []
+    for group in FEDORA_GROUPS:
+        for name in groups.get(group, ()):
+            if name not in ordered:
+                ordered.append(name)
+    return ordered, groups
+
+
+# -- facts from Debian Code Search ------------------------------------------------------
+
+_RESULT = re.compile(r"^([^/\s]+)_[^/\s]+/(\S+?):(\d+):(.*)$")
+
+
+def code_results(meta: Path, name: str) -> list[tuple[str, str, str]]:
+    path = meta / "codesearch" / f"{name}.txt"
+    if not path.exists():
+        return []
+    out = []
+    for line in path.read_text(errors="replace").splitlines():
+        match = _RESULT.match(line)
+        if match:
+            out.append((match.group(1), match.group(2), match.group(4)))
+    return out
+
+
+def desktop_basename(path: str) -> str:
+    name = Path(path).name
+    while name.endswith(".in"):
+        name = name[:-3]
+    return name
+
+
+def code_facts(meta: Path) -> dict[str, object]:
+    exec_paths: dict[str, set[str]] = defaultdict(set)
+    for source, path, line in code_results(meta, "exec-path"):
+        match = re.search(r">([^<]+)<", line)
+        if match and "/test" not in path and "example" not in path:
+            value = re.sub(r"(\{\{[^}]*\}\}|@[A-Za-z_]+@|\$\{[^}]*\}|\$\([^)]*\))", "*", match.group(1).strip())
+            exec_paths[desktop_basename(path)].add(value)
+    facts: dict[str, object] = {
+        "exec_paths": {key: sorted(value) for key, value in exec_paths.items()},
+        "terminal": sorted({desktop_basename(p) for _, p, line in code_results(meta, "terminal")
+                            if line.strip().lower().startswith("terminal=true")}),
+        "nodisplay": sorted({desktop_basename(p) for name in ("nodisplay", "hidden") for _, p, line in code_results(meta, name)
+                             if line.strip().lower().startswith(("nodisplay=true", "hidden=true"))}),
+        "pkexec": sorted({desktop_basename(p) for name in ("exec-pkexec", "exec-sudo") for _, p, _ in code_results(meta, name)}),
+    }
+    privileged: dict[str, set[str]] = defaultdict(set)
+    caps: dict[str, set[str]] = defaultdict(set)
+
+    def add(target: dict, source: str, raw: str) -> None:
+        raw = raw.strip().strip("'\"[]),;")
+        raw = re.sub(r"^\$\((CURDIR|DESTDIR)\)/", "", raw)
+        raw = re.sub(r"^(\$\{?DESTDIR\}?|\$\(?D\)?)/", "", raw)
+        raw = re.sub(r"^debian/(tmp|[A-Za-z0-9+.\-]+)/", "", raw)
+        if "$" in raw or "*" in raw or not re.match(r"^/?(usr|bin|sbin|lib|opt|etc)/", raw):
+            return
+        target[source].add("/" + raw.lstrip("/"))
+
+    for name in ("lintian-elevated", "lintian-setuid"):
+        for source, _, line in code_results(meta, name):
+            for raw in re.findall(r"\[([^\]]+)\]", line) or re.findall(r"\s((?:usr|bin|sbin|lib|opt)/\S+)", line):
+                add(privileged, source, raw)
+    for source, _, line in code_results(meta, "rules-chmod"):
+        if re.search(r"chmod\s+(-\S+\s+)*(0?[2467][0-7]{3}|[ugoa]*\+[rwx]*s)", line):
+            for raw in re.findall(r"((?:\$\(CURDIR\)/)?debian/[^\s;]+|/?(?:usr|bin|sbin)/[^\s;]+)", line):
+                add(privileged, source, raw)
+    for source, _, line in code_results(meta, "statoverride"):
+        match = re.search(r"--add\s+\S+\s+\S+\s+0?([2467][0-7]{3})\s+(\S+)", line)
+        if match:
+            add(privileged, source, match.group(2))
+    for source, _, line in code_results(meta, "setcap"):
+        match = re.search(r"setcap\s+(?:-q\s+)?\S+\s+(\S+)", line)
+        if match:
+            add(caps, source, match.group(1))
+    facts["setuid"] = {key: sorted(value) for key, value in privileged.items()}
+    facts["caps"] = {key: sorted(value) for key, value in caps.items()}
+    return facts
+
+
+# -- assembling PackageInfo dictionaries -------------------------------------------------
+
+def package_info(name: str, fields: dict, family: str, files: list[str], depends: list[str],
+                 appstream: dict[str, dict[str, list[str]]], facts: dict, privileged_paths: set[str],
+                 capability_paths: set[str]) -> dict:
+    listed = appstream.get(name, {})
+    terminal, nodisplay, pkexec = set(facts["terminal"]), set(facts["nodisplay"]), set(facts["pkexec"])
+    desktop = []
+    for path in files:
+        if not fnmatchcase(path, "/usr/share/applications/*.desktop"):
+            continue
+        base = Path(path).name
+        if base in listed:
+            no_display = False
+        elif base in nodisplay:
+            no_display = True
+        else:
+            no_display = None
+        categories = listed.get(base, [])
+        desktop.append({"path": path, "exec": f"pkexec {base}" if base in pkexec else None,
+                        "no_display": no_display, "terminal": base in terminal, "categories": categories})
+    policies = [{"path": path, "exec_paths": facts["exec_paths"].get(Path(path).name, [])}
+                for path in files if fnmatchcase(path, "/usr/share/polkit-1/actions/*.policy")]
+    return {
+        "name": name, "version": fields.get("Version", ""), "family": family,
+        "architecture": fields.get("Architecture", ""),
+        "fields": {key: fields[key].split("\n")[0] for key in ("Section", "Priority", "Source", "Description", "Group",
+                                                                 "Component", "Essential") if fields.get(key)},
+        "depends": depends, "files": files, "desktop": desktop, "policies": policies,
+        "setuid": sorted(path for path in files if path in privileged_paths),
+        "capabilities": sorted(path for path in files if path in capability_paths),
+    }
+
+
+def build_ubuntu(meta: Path, extra: list[str], facts: dict) -> list[dict]:
+    packages = load_ubuntu(meta)
+    depends, providers = deb_resolver(packages)
+    required = [name for name, fields in packages.items() if fields.get("Priority") == "required"]
+    host = [name for name in packages if classify.host_provided(name, "deb")]
+    base = closure([*required, *UBUNTU_BASELINE, *host], depends)
+    ranked = []
+    with gzip.open(meta / "popcon" / "by_inst.gz", "rt", errors="replace") as stream:
+        for line in stream:
+            if line.startswith("#") or not line.strip():
+                continue
+            parts = line.split()
+            if len(parts) > 2 and parts[1] in packages and parts[1] not in ranked:
+                ranked.append(parts[1])
+            if len(ranked) >= UBUNTU_TARGET:
+                break
+    targets = ranked + [name for name in extra if name not in ranked]
+    missing = [name for name in targets if name not in packages]
+    targets = [name for name in targets if name in packages]
+    own = {name: classify.own_dependencies(name, {n: depends(n) for n in closure([name], depends)}, base, "deb")
+           for name in targets}
+    wanted = set(targets) | {dep for deps in own.values() for dep in deps}
+    files = read_contents(meta, wanted)
+    appstream = read_dep11(meta)
+    source_of = {name: packages[name].get("Source", name).split()[0] for name in wanted}
+    privileged = {path for name in wanted for path in facts["setuid"].get(source_of[name], ())}
+    capabilities = {path for name in wanted for path in facts["caps"].get(source_of[name], ())}
+    rows = []
+    for rank, name in enumerate(targets, 1):
+        info = lambda n: package_info(n, packages[n], "deb", files.get(n, []), depends(n), appstream, facts,
+                                      privileged, capabilities)
+        rows.append({"id": f"ubuntu:{name}", "release": "ubuntu-24.04", "set": "popcon" if name in ranked else "extra",
+                     "rank": rank if name in ranked else None, "package": info(name),
+                     "dependencies": [info(dep) for dep in own[name]]})
+    for name in missing:
+        rows.append({"id": f"ubuntu:{name}", "release": "ubuntu-24.04", "set": "extra", "missing": True})
+    return rows
+
+
+def build_fedora(meta: Path, extra: list[str], facts: dict) -> list[dict]:
+    packages = load_fedora(meta)
+    depends = rpm_resolver(packages)
+    host = [name for name in packages if classify.host_provided(name, "rpm")]
+    base = closure([name for name in (*FEDORA_BASE, *host) if name in packages], depends)
+    ordered, groups = fedora_comps(meta)
+    selected = [name for name in ordered if name in packages][:FEDORA_TARGET]
+    group_requests = [name for name in extra if name.startswith("@")]
+    targets = selected + [name for name in extra if name not in selected and not name.startswith("@")]
+    missing = [name for name in targets if name not in packages]
+    targets = [name for name in targets if name in packages]
+    for group in group_requests:
+        members = [name for name in groups.get(group[1:], []) if name in packages]
+        packages[group] = {"Package": group, "Version": "", "Architecture": "noarch", "requires": members,
+                           "provides": [], "primary_files": [], "Description": f"comps group {group[1:]}"}
+        targets.append(group)
+    own = {name: classify.own_dependencies(name, {n: depends(n) for n in closure([name], depends)}, base, "rpm")
+           for name in targets}
+    wanted = set(targets) | {dep for deps in own.values() for dep in deps}
+    files = read_filelists(meta, wanted)
+    appstream = read_fedora_appstream(meta)
+    all_setuid = {path for paths in facts["setuid"].values() for path in paths}
+    all_caps = {path for paths in facts["caps"].values() for path in paths}
+    rows = []
+    for name in targets:
+        info = lambda n: package_info(n, packages[n], "rpm", files.get(n, []), depends(n), appstream, facts,
+                                      all_setuid, all_caps)
+        rows.append({"id": f"fedora:{name}", "release": "fedora-45", "set": "workstation" if name in selected else "extra",
+                     "package": info(name), "dependencies": [info(dep) for dep in own[name]]})
+    for name in missing:
+        rows.append({"id": f"fedora:{name}", "release": "fedora-45", "set": "extra", "missing": True})
+    return rows
+
+
+def main() -> None:
+    meta, out = Path(sys.argv[1]), Path(sys.argv[2])
+    extra = {"ubuntu": [], "fedora": []}
+    section = ""
+    for line in (HERE / "corpus-extra.txt").read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line.startswith("["):
+            section = line.strip("[]")
+        elif line:
+            extra[section].append(line)
+    facts = code_facts(meta)
+    rows = build_ubuntu(meta, extra["ubuntu"], facts) + build_fedora(meta, extra["fedora"], facts)
+    out.write_text(json.dumps({"rows": rows}, indent=None))
+    print(f"{len(rows)} requests -> {out}")
+
+
+if __name__ == "__main__":
+    main()

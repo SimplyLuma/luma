@@ -59,6 +59,7 @@
 
 [session]
 /usr/lib*/ibus/*
+/usr/lib*/ibus-*
 /usr/libexec/ibus-engine-*
 /usr/share/ibus/component/*
 /usr/share/ibus-*

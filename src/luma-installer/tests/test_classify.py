@@ -1,0 +1,457 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The package classifier (ADR-052 Amendment 1, section 2, "Classification"): rules and every hard case."""
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+from luma_installer import classify as c
+from luma_installer.classify import DesktopEntry, PackageInfo, Policy, Request
+
+
+def launcher(name: str, exec_line: str, **options) -> DesktopEntry:
+    return DesktopEntry(f"/usr/share/applications/{name}.desktop", exec_line, **options)
+
+
+def package(name: str, *files: str, **options) -> PackageInfo:
+    return PackageInfo(name, options.pop("version", "1.0"), options.pop("family", "deb"), files=tuple(files), **options)
+
+
+def app(name: str, *files: str, **options) -> PackageInfo:
+    """A windowed application: its program and a visible launcher for it."""
+    desktop = options.pop("desktop", (launcher(name, f"{name} %U", categories=options.pop("categories", ("Graphics",))),))
+    return package(name, f"/usr/bin/{name}", f"/usr/share/applications/{name}.desktop", *files, desktop=desktop,
+                   **options)
+
+
+def run(top: PackageInfo, *dependencies: PackageInfo, **options) -> c.Classification:
+    return c.classify(Request(top, tuple(dependencies), **options))
+
+
+class DataFiles(unittest.TestCase):
+    def test_every_data_file_says_what_it_is_and_loads(self):
+        folder = Path(c.__file__).resolve().parent.parent / "data/classify"
+        names = sorted(path.name for path in folder.iterdir())
+        self.assertEqual(names, ["addon-paths.txt", "host-provided.txt", "kmod-map.txt", "snap-transitional.txt",
+                                 "system-tool.txt"])
+        for name in names:
+            text = (folder / name).read_text()
+            self.assertTrue(text.startswith("# "), name)
+            self.assertIn("classify.py", text.split("\n\n")[0], name)
+            self.assertTrue(c.data_sections(name), name)
+
+    def test_the_daemons_the_adr_names_are_host_provided(self):
+        for name in ("dbus", "polkitd", "avahi-daemon", "colord", "cups", "udisks2", "bluez", "upower", "rtkit",
+                     "geoclue-2.0", "libsane1"):
+            self.assertTrue(c.host_provided(name, "deb"), name)
+        for name in ("dbus-broker", "polkit", "avahi", "colord", "cups", "udisks2", "bluez", "upower", "rtkit",
+                     "geoclue2", "sane-backends"):
+            self.assertTrue(c.host_provided(name, "rpm"), name)
+        self.assertFalse(c.host_provided("postgresql-common", "deb"))
+
+    def test_an_unknown_arrival_is_an_error(self):
+        with self.assertRaises(ValueError):
+            run(package("x", "/usr/bin/x"), arrival="mail")
+
+
+class OwnDependencies(unittest.TestCase):
+    def test_base_host_and_shared_packages_are_not_own(self):
+        graph = {"gimp": ["libgimp", "libc6", "dbus"], "libgimp": ["libgegl", "libc6"], "libgegl": ["libc6"],
+                 "dbus": ["libdbus"], "libdbus": []}
+        self.assertEqual(c.own_dependencies("gimp", graph, {"libc6"}), ["libgegl", "libgimp"])
+        self.assertEqual(c.own_dependencies("gimp", graph, {"libc6"}, needed_elsewhere={"libgegl"}), ["libgimp"])
+
+    def test_the_walk_stops_at_a_host_provided_daemon(self):
+        graph = {"tool": ["polkitd"], "polkitd": ["libpolkit-agent"], "libpolkit-agent": []}
+        self.assertEqual(c.own_dependencies("tool", graph, set()), [])
+
+
+class Rules(unittest.TestCase):
+    """Rules 1-7 in order."""
+
+    def test_rule1_system_services_kernel_pam_nss_polkit_rules_and_the_rest(self):
+        cases = {
+            "/usr/lib/systemd/system/foo.service": "system service",
+            "/lib/systemd/system/foo.socket": "system service",
+            "/etc/init.d/foo": "an init script",
+            "/usr/lib/x86_64-linux-gnu/security/pam_foo.so": "PAM modules",
+            "/usr/lib/x86_64-linux-gnu/libnss_foo.so.2": "NSS modules",
+            "/usr/share/polkit-1/rules.d/50-foo.rules": "polkit rules",
+            "/usr/lib/binfmt.d/foo.conf": "binfmt",
+            "/usr/lib/sysctl.d/50-foo.conf": "kernel settings",
+            "/etc/modprobe.d/foo.conf": "kernel settings",
+            "/etc/sudoers.d/foo": "sudoers",
+            "/usr/lib/firmware/foo.bin": "firmware",
+            "/usr/lib/cups/filter/foofilter": "CUPS",
+            "/usr/share/ppd/foo/foo.ppd": "CUPS",
+            "/usr/share/dbus-1/system-services/org.foo.service": "D-Bus system service",
+        }
+        for path, reason in cases.items():
+            result = run(package("foo", "/usr/bin/foo", path))
+            self.assertEqual(result.kind, c.SYSTEM_MODULE, path)
+            self.assertTrue(any(reason in item for item in result.reasons), (path, result.reasons))
+
+    def test_rule1_a_desktop_environment_or_display_manager_is_refused(self):
+        session = run(package("xfce4-session", "/usr/bin/xfce4-session", "/usr/share/xsessions/xfce.desktop"))
+        self.assertEqual(session.kind, c.SYSTEM_MODULE)
+        self.assertIn(c.DESKTOP_ENVIRONMENT, session.flags)
+        self.assertIn("Luma Mod", session.refused)
+        manager = run(package("sddm", "/usr/bin/sddm", "/usr/lib/systemd/system/sddm.service"))
+        self.assertIn(c.DESKTOP_ENVIRONMENT, manager.flags)
+        self.assertTrue(manager.refused)
+
+    def test_rule2_polkit_exec_path_setuid_capabilities_and_pkexec_launchers(self):
+        gparted = app("gparted", "/usr/sbin/gpartedbin", "/usr/share/polkit-1/actions/org.gnome.gparted.policy",
+                      policies=(Policy("/usr/share/polkit-1/actions/org.gnome.gparted.policy", ("/usr/sbin/gpartedbin",)),))
+        self.assertEqual(run(gparted).kind, c.SYSTEM_TOOL)
+        setuid = package("pinger", "/usr/bin/pinger", setuid=("/usr/bin/pinger",))
+        self.assertEqual(run(setuid).kind, c.SYSTEM_TOOL)
+        synaptic = app("synaptic", "/usr/sbin/synaptic", "/usr/bin/synaptic-pkexec",
+                       desktop=(launcher("synaptic", "synaptic-pkexec"),))
+        result = run(synaptic)
+        self.assertEqual(result.kind, c.SYSTEM_TOOL)
+        self.assertIn("launcher runs through pkexec (synaptic-pkexec)", result.reasons)
+        timeshift = app("timeshift", "/usr/bin/timeshift-gtk", "/usr/bin/timeshift-launcher",
+                        desktop=(launcher("timeshift", "timeshift-launcher"),))
+        self.assertEqual(run(timeshift).kind, c.SYSTEM_TOOL)
+        wrapped = app("tool", desktop=(launcher("tool", "pkexec /usr/bin/tool"),))
+        self.assertEqual(run(wrapped).kind, c.SYSTEM_TOOL)
+
+    def test_rule2_wiresharks_dumpcap_in_a_dependency_makes_a_system_tool(self):
+        ui = app("wireshark", desktop=(launcher("org.wireshark.Wireshark", "wireshark %f"),))
+        common = package("wireshark-common", "/usr/bin/dumpcap", capabilities=("/usr/bin/dumpcap",))
+        result = run(ui, common)
+        self.assertEqual(result.kind, c.SYSTEM_TOOL)
+        self.assertIn("file capabilities /usr/bin/dumpcap (wireshark-common)", result.reasons)
+
+    def test_rule2_chromiums_setuid_sandbox_is_dropped_not_a_system_tool(self):
+        chrome = app("google-chrome-stable", "/opt/google/chrome/chrome", "/opt/google/chrome/chrome-sandbox",
+                     desktop=(launcher("google-chrome", "/usr/bin/google-chrome-stable %U"),),
+                     setuid=("/opt/google/chrome/chrome-sandbox",))
+        result = run(chrome)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertIn(c.HELPER_DROPPED, result.flags)
+
+    def test_rule2_an_optional_helper_is_named_instead_of_making_a_system_tool(self):
+        monitor = app("gnome-system-monitor", "/usr/libexec/gnome-system-monitor/gsm-kill",
+                      "/usr/share/polkit-1/actions/org.gnome.gnome-system-monitor.policy",
+                      policies=(Policy("/usr/share/polkit-1/actions/org.gnome.gnome-system-monitor.policy",
+                                       ("/usr/libexec/gnome-system-monitor/gsm-kill",)),))
+        result = run(monitor)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertIn(c.HELPER_DROPPED, result.flags)
+
+    def test_rule3_udev_rules_alone_are_a_device_request(self):
+        devices = package("steam-devices", "/lib/udev/rules.d/60-steam-input.rules",
+                          "/lib/udev/rules.d/60-steam-vr.rules", "/usr/share/doc/steam-devices/copyright")
+        result = run(devices)
+        self.assertEqual(result.kind, c.DEVICE_REQUEST)
+        self.assertEqual(len(result.device_rules), 2)
+        platform = package("android-sdk-platform-tools-common", "/lib/udev/rules.d/51-android.rules")
+        self.assertEqual(run(platform).kind, c.DEVICE_REQUEST)
+
+    def test_rule3_an_applications_udev_rules_are_its_device_request(self):
+        openrgb = app("openrgb", "/usr/lib/udev/rules.d/60-openrgb.rules")
+        result = run(openrgb)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertEqual(result.device_rules, ("/usr/lib/udev/rules.d/60-openrgb.rules",))
+        qmk = package("qmk", "/usr/bin/qmk", "/usr/lib/udev/rules.d/50-qmk.rules")
+        result = run(qmk)
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertIn(c.DEVICE_RULES, result.flags)
+
+    def test_rule4_data_add_ons_are_for_the_person(self):
+        icons = package("papirus-icon-theme", "/usr/share/icons/Papirus/index.theme",
+                        "/usr/share/icons/Papirus/48x48/apps/foo.svg", "/usr/share/doc/papirus-icon-theme/copyright")
+        result = run(icons)
+        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "data"))
+        dictionary = package("hunspell-de-de", "/usr/share/hunspell/de_DE.dic", "/usr/share/hunspell/de_DE.aff")
+        self.assertEqual(run(dictionary).add_on, "data")
+
+    def test_rule4_native_session_add_ons_are_marked_session(self):
+        mozc = package("ibus-mozc", "/usr/lib/ibus-mozc/ibus-engine-mozc", "/usr/share/ibus/component/mozc.xml")
+        result = run(mozc)
+        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "session"))
+        extension = package("gnome-shell-extension-appindicator",
+                            "/usr/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com/extension.js",
+                            "/usr/share/glib-2.0/schemas/org.gnome.shell.extensions.appindicator.gschema.xml")
+        self.assertEqual(run(extension).add_on, "session")
+
+    def test_rule5_fonts_per_person_and_codecs_per_release(self):
+        fonts = package("fonts-firacode", "/usr/share/fonts/truetype/firacode/FiraCode-Regular.ttf",
+                        "/etc/fonts/conf.d/60-firacode.conf")
+        self.assertEqual((run(fonts).kind, run(fonts).add_on), (c.DEVICE_ADD_ON, "fonts"))
+        ugly = package("gstreamer1.0-plugins-ugly", "/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstx264.so")
+        self.assertEqual(run(ugly).add_on, "codecs")
+        rpm = package("gstreamer1-plugin-openh264", "/usr/lib64/gstreamer-1.0/libgstopenh264.so", family="rpm")
+        self.assertEqual(run(rpm).add_on, "codecs")
+
+    def test_rule6_a_hidden_launcher_or_one_that_runs_nothing_of_the_package_is_not_an_application(self):
+        hidden = package("handler", "/usr/bin/handler", "/usr/share/applications/handler.desktop",
+                         desktop=(launcher("handler", "handler %u", no_display=True),))
+        self.assertEqual(run(hidden).kind, c.WORKSPACE)
+        foreign = package("docs", "/usr/share/docs-html/index.html", "/usr/share/applications/docs.desktop",
+                          desktop=(launcher("docs", "xdg-open /usr/share/docs-html/index.html"),))
+        self.assertNotEqual(run(foreign).kind, c.APPLICATION)
+        unknown = package("maybe", "/usr/bin/maybe", desktop=(launcher("maybe", None, no_display=None),))
+        self.assertEqual(run(unknown).kind, c.WORKSPACE)
+
+    def test_rule6_a_terminal_launcher_is_a_console_program(self):
+        htop = package("htop", "/usr/bin/htop", "/usr/share/applications/htop.desktop",
+                       desktop=(launcher("htop", "htop", terminal=True, categories=("System", "Monitor", "ConsoleOnly")),))
+        self.assertEqual(run(htop).kind, c.WORKSPACE)
+        self.assertEqual(run(htop, arrival=c.FILE).kind, c.CONSOLE_APPLICATION)
+
+    def test_rule6_exec_not_known_counts_any_program_the_request_ships(self):
+        known = app("viewer", desktop=(launcher("viewer", None),))
+        self.assertEqual(run(known).kind, c.APPLICATION)
+
+    def test_rule7_entry_to_a_workspace(self):
+        tool = package("ripgrep", "/usr/bin/rg")
+        self.assertEqual(run(tool, arrival=c.COMMAND).kind, c.WORKSPACE)
+        self.assertEqual(run(tool, arrival=c.SIGNED_LIST).kind, c.WORKSPACE)
+        self.assertEqual(run(tool, arrival=c.SHEET_FULL_ACCESS).kind, c.WORKSPACE)
+        self.assertEqual(run(tool, arrival=c.FILE).kind, c.CONSOLE_APPLICATION)
+
+    def test_rule7_categories_never_grant_workspace_entry(self):
+        ide = app("geany", categories=("Development", "IDE", "TextEditor"))
+        self.assertEqual(run(ide, arrival=c.FILE).kind, c.APPLICATION)
+        self.assertEqual(run(ide, arrival=c.COMMAND).kind, c.APPLICATION)
+
+    def test_terminal_emulators_are_applications_with_the_host_shell_flag(self):
+        kitty = app("kitty", categories=("System", "TerminalEmulator"))
+        result = run(kitty)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertIn(c.TERMINAL_EMULATOR, result.flags)
+
+
+class HardCases(unittest.TestCase):
+    """Every row of the amendment's hard-case table."""
+
+    def test_window_and_commands_in_one_package(self):
+        for name in ("code", "gimp", "vlc"):
+            result = run(app(name, f"/usr/bin/{name}-extra"))
+            self.assertEqual(result.kind, c.APPLICATION, name)
+            self.assertTrue(any("start in its sandbox" in reason for reason in result.reasons), result.reasons)
+
+    def test_electron_usr_bin_link_is_the_applications_command(self):
+        code = package("code", "/usr/bin/code", "/usr/share/code/code", "/usr/share/code/resources/app/package.json",
+                       "/usr/share/code/chrome-sandbox", "/usr/share/code/v8_context_snapshot.bin",
+                       "/usr/share/applications/code.desktop",
+                       desktop=(launcher("code", "/usr/share/code/code %F", categories=("Development", "IDE")),),
+                       setuid=("/usr/share/code/chrome-sandbox",))
+        result = run(code)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertIn(c.ELECTRON_CLI, result.flags)
+        self.assertIn(c.HELPER_DROPPED, result.flags)
+
+    def test_ide_via_the_signed_list_or_the_sheet_is_a_workspace(self):
+        code = app("code", categories=("Development", "IDE"))
+        for arrival in (c.SIGNED_LIST, c.SHEET_FULL_ACCESS):
+            result = run(code, arrival=arrival)
+            self.assertEqual(result.kind, c.WORKSPACE, arrival)
+            self.assertIn(c.IDE, result.flags)
+            self.assertEqual(result.fallback, c.APPLICATION)
+
+    def test_application_with_a_root_service_is_split(self):
+        mullvad = app("mullvad-vpn", "/usr/bin/mullvad-daemon", "/usr/lib/systemd/system/mullvad-daemon.service",
+                      desktop=(launcher("mullvad-vpn", "/opt/Mullvad VPN/mullvad-gui"),),
+                      )
+        mullvad = PackageInfo(mullvad.name, files=mullvad.files + ("/opt/Mullvad VPN/mullvad-gui",),
+                              desktop=(launcher("mullvad-vpn", '"/opt/Mullvad VPN/mullvad-gui" %U'),))
+        result = run(mullvad)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertIn(c.APP_SERVICE_SPLIT, result.flags)
+        self.assertEqual([kind for kind, _ in result.parts], [c.APPLICATION, c.SYSTEM_MODULE])
+
+    def test_tailscale_without_a_window_is_a_system_module(self):
+        tailscale = package("tailscale", "/usr/bin/tailscale", "/usr/sbin/tailscaled",
+                            "/lib/systemd/system/tailscaled.service")
+        self.assertEqual(run(tailscale).kind, c.SYSTEM_MODULE)
+
+    def test_servers_are_system_modules_whatever_user_or_preset(self):
+        self.assertEqual(run(package("redis-server", "/usr/bin/redis-server",
+                                     "/lib/systemd/system/redis-server.service")).kind, c.SYSTEM_MODULE)
+        self.assertEqual(run(package("mariadb-server", "/usr/sbin/mariadbd", "/etc/init.d/mariadb")).kind,
+                         c.SYSTEM_MODULE)
+        self.assertEqual(run(package("docker-ce", "/usr/bin/dockerd", "/lib/systemd/system/docker.socket")).kind,
+                         c.SYSTEM_MODULE)
+        # nginx: the binary package; the unit is in nginx-common, a dependency only nginx needs.
+        nginx = package("nginx", "/usr/sbin/nginx")
+        common = package("nginx-common", "/lib/systemd/system/nginx.service", "/etc/nginx/nginx.conf")
+        result = run(nginx, common)
+        self.assertEqual(result.kind, c.SYSTEM_MODULE)
+        self.assertIn("system service nginx.service (nginx-common)", result.reasons)
+        # postgresql: meta -> postgresql-16 -> postgresql-common (the units)
+        meta = package("postgresql", depends=("postgresql-16",))
+        server = package("postgresql-16", "/usr/lib/postgresql/16/bin/postgres", depends=("postgresql-common",))
+        common = package("postgresql-common", "/lib/systemd/system/postgresql@.service")
+        self.assertEqual(run(meta, server, common).kind, c.SYSTEM_MODULE)
+
+    def test_applications_dependency_daemons_stay_inert(self):
+        boxes = app("gnome-boxes", categories=("System", "Emulator"))
+        libvirt = package("libvirt-daemon", "/usr/sbin/virtqemud", "/usr/lib/systemd/system/virtqemud.service")
+        result = run(boxes, libvirt)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertIn(c.DEPENDENCY_DAEMON_INERT, result.flags)
+        office = package("libreoffice", depends=("libreoffice-writer", "libreoffice-calc"))
+        writer = app("libreoffice-writer", desktop=(launcher("libreoffice-writer", "libreoffice --writer %U"),))
+        writer = PackageInfo(writer.name, files=writer.files + ("/usr/bin/libreoffice",), desktop=writer.desktop)
+        calc = package("libreoffice-calc", "/usr/lib/libreoffice/program/libsclo.so")
+        result = run(office, writer, calc)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertIn(c.META_PACKAGE, result.flags)
+
+    def test_gvfs_backends_and_host_daemons_are_never_own_dependencies(self):
+        graph = {"gimp": ["gvfs-backends", "dbus", "libgimp"], "gvfs-backends": ["gvfs"], "libgimp": []}
+        self.assertEqual(c.own_dependencies("gimp", graph, set(), "deb"), ["libgimp"])
+
+    def test_user_services_stay_with_the_application(self):
+        syncthing = app("syncthing", "/usr/lib/systemd/user/syncthing.service",
+                        "/lib/systemd/system/syncthing@.service",
+                        desktop=(launcher("syncthing-ui", "syncthing --browser-only"),))
+        result = run(syncthing)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertIn(c.USER_SERVICE, result.flags)
+        self.assertNotIn(c.APP_SERVICE_SPLIT, result.flags)
+        mpd = package("mpd", "/usr/bin/mpd", "/usr/lib/systemd/user/mpd.service", "/usr/lib/systemd/system/mpd.service")
+        self.assertEqual(run(mpd).kind, c.WORKSPACE)
+
+    def test_kernel_modules_dkms_akmod_and_cuda_map_to_lumas_build(self):
+        cases = {
+            ("v4l2loopback-dkms", "/usr/src/v4l2loopback-0.13/dkms.conf"): "image:v4l2loopback",
+            ("akmod-nvidia", "/usr/src/akmods/nvidia-kmod.latest"): "module:nvidia",
+            ("nvidia-dkms-550", "/usr/src/nvidia-550.120/dkms.conf"): "module:nvidia",
+            ("cuda-drivers-560", "/usr/share/doc/cuda-drivers-560/README"): "module:nvidia",
+            ("virtualbox-dkms", "/usr/src/virtualbox-7.0/dkms.conf"): "module:virtualbox",
+        }
+        for (name, path), target in cases.items():
+            result = run(package(name, path))
+            self.assertEqual((result.kind, result.module), (c.SYSTEM_MODULE, target), name)
+            self.assertIn(c.KERNEL_MODULE, result.flags)
+            self.assertFalse(result.refused)
+        driver = package("nvidia-driver-550", depends=("nvidia-dkms-550", "nvidia-utils-550"))
+        self.assertEqual(run(driver, package("nvidia-dkms-550", "/usr/src/nvidia-550/dkms.conf")).module, "module:nvidia")
+
+    def test_virtualbox_is_one_version_locked_module_with_its_application(self):
+        ui = app("virtualbox-qt", desktop=(launcher("virtualbox", "VirtualBox %U"),))
+        ui = PackageInfo(ui.name, files=ui.files + ("/usr/bin/VirtualBox",), desktop=ui.desktop)
+        dkms = package("virtualbox-dkms", "/usr/src/virtualbox-7.0.16/dkms.conf")
+        result = run(ui, dkms)
+        self.assertEqual((result.kind, result.module), (c.SYSTEM_MODULE, "module:virtualbox"))
+
+    def test_a_module_not_on_the_list_is_refused(self):
+        zfs = package("zfs-dkms", "/usr/src/zfs-2.2.2/dkms.conf")
+        result = run(zfs)
+        self.assertEqual(result.kind, c.SYSTEM_MODULE)
+        self.assertIn("not on Luma's list", result.refused)
+
+    def test_packages_that_only_add_a_repository_are_a_source(self):
+        epel = package("epel-release", "/etc/yum.repos.d/epel.repo", "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-10",
+                       "/usr/share/doc/epel-release/README", family="rpm")
+        result = run(epel)
+        self.assertEqual(result.kind, c.SOURCE)
+        self.assertIn(c.REPOSITORY_PACKAGE, result.flags)
+        microsoft = package("packages-microsoft-prod", "/etc/apt/sources.list.d/microsoft-prod.list",
+                            "/usr/share/keyrings/microsoft-prod.gpg")
+        self.assertEqual(run(microsoft).kind, c.SOURCE)
+
+    def test_meta_packages_are_classified_by_their_members(self):
+        essential = package("build-essential", "/usr/share/doc/build-essential/copyright",
+                            depends=("gcc", "g++", "make", "dpkg-dev"))
+        members = [package("gcc", "/usr/bin/gcc"), package("make", "/usr/bin/make")]
+        result = run(essential, *members)
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertIn(c.META_PACKAGE, result.flags)
+        group = package("@development-tools", family="rpm", depends=("git", "patch", "diffutils"))
+        result = run(group, package("git", "/usr/bin/git", family="rpm"), package("patch", "/usr/bin/patch", family="rpm"))
+        self.assertIn(c.META_PACKAGE, result.flags)
+        extras = package("ubuntu-restricted-extras", depends=("ubuntu-restricted-addons", "ttf-mscorefonts-installer"))
+        codecs = package("ubuntu-restricted-addons", depends=("gstreamer1.0-plugins-ugly",))
+        ugly = package("gstreamer1.0-plugins-ugly", "/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstx264.so")
+        self.assertIn(c.META_PACKAGE, run(extras, codecs, ugly).flags)
+
+    def test_transitional_packages_name_what_they_bring(self):
+        result = run(package("old-name", depends=("new-name",)), package("new-name", "/usr/bin/new-name"))
+        self.assertIn(c.TRANSITIONAL, result.flags)
+        self.assertEqual(result.kind, c.WORKSPACE)
+
+    def test_snap_transitional_packages_are_never_built(self):
+        by_name = package("firefox", "/usr/bin/firefox", version="1:1snap1-0ubuntu5", depends=("snapd",))
+        for top in (by_name,
+                    package("chromium-browser", "/usr/bin/chromium-browser", version="2:1snap1-0ubuntu2"),
+                    package("thunderbird", "/usr/bin/thunderbird", depends=("snapd",))):
+            result = run(top, release="ubuntu-24.04")
+            self.assertIn(c.SNAP_TRANSITIONAL, result.flags, top.name)
+            self.assertTrue(result.refused)
+        named_only = run(package("firefox", "/usr/bin/firefox", version="1:1"), release="ubuntu-24.04")
+        self.assertIn(c.SNAP_TRANSITIONAL, named_only.flags)
+        # Debian's firefox-esr and Fedora's firefox are real packages.
+        self.assertNotIn(c.SNAP_TRANSITIONAL, run(app("firefox", family="rpm"), release="fedora-45").flags)
+        self.assertNotIn(c.SNAP_TRANSITIONAL, run(app("firefox"), release="debian-13").flags)
+
+    def test_a_typed_package_file_is_classified_from_the_file(self):
+        console = package("tool", "/usr/bin/tool")
+        result = run(console, arrival=c.COMMAND_FILE, origin="file")
+        self.assertEqual((result.kind, result.fallback), (c.WORKSPACE, c.CONSOLE_APPLICATION))
+        self.assertIn(c.WORKSPACE_IF_RESOLVES, result.flags)
+        self.assertEqual(run(app("viewer"), arrival=c.COMMAND_FILE, origin="file").kind, c.APPLICATION)
+        self.assertEqual(run(console, arrival=c.FILE, origin="file").kind, c.CONSOLE_APPLICATION)
+
+    def test_modules_for_an_interpreter_the_image_carries(self):
+        numpy = package("python3-numpy", "/usr/lib/python3/dist-packages/numpy/__init__.py")
+        result = run(numpy)
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertIn(c.INTERPRETER_MODULE, result.flags)
+
+    def test_a_name_the_image_already_has(self):
+        result = run(package("git", "/usr/bin/git"), image_has_name=True)
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertIn(c.IMAGE_HAS_NAME, result.flags)
+
+    def test_login_shells_are_system_modules_offered_as_workspace_commands(self):
+        for name, path in (("zsh", "/usr/bin/zsh"), ("fish", "/usr/bin/fish")):
+            result = run(package(name, path))
+            self.assertEqual((result.kind, result.fallback), (c.SYSTEM_MODULE, c.WORKSPACE), name)
+            self.assertIn(c.LOGIN_SHELL, result.flags)
+
+    def test_wine_from_the_distribution_is_lumas_windows_runtime(self):
+        wine = package("wine", "/usr/bin/wine", depends=("wine64",))
+        self.assertIn(c.WINDOWS_RUNTIME, run(wine).flags)
+        winehq = package("winehq-stable", depends=("wine-stable",))
+        result = run(winehq, package("wine-stable", "/opt/wine-stable/bin/wine"), origin="vendor")
+        self.assertNotIn(c.WINDOWS_RUNTIME, result.flags)
+        self.assertEqual(result.kind, c.WORKSPACE)
+
+    def test_steam_deb_is_an_application_with_its_i386_layers(self):
+        steam = app("steam", "/usr/lib/steam/bin_steam.sh", desktop=(launcher("steam", "/usr/bin/steam %U"),),
+                    categories=("Game",))
+        result = run(steam, origin="file", arrival=c.FILE)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertIn(c.STEAM, result.flags)
+
+    def test_vendor_name_not_in_the_release(self):
+        result = run(app("code"), origin="vendor")
+        self.assertIn(c.VENDOR_REPO_ONLY, result.flags)
+        self.assertTrue(any("-y never adds" in reason for reason in result.reasons))
+
+    def test_same_application_in_depot(self):
+        result = run(app("gimp"), in_depot=True)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertIn(c.IN_DEPOT, result.flags)
+
+    def test_architecture_is_not_the_classifiers_business(self):
+        # An x86_64-only package on aarch64 never reaches the classifier: the real
+        # tool reports "Unable to locate package" (exit 100). Same class on any CPU.
+        spotify = app("spotify-client", architecture="amd64")
+        self.assertEqual(run(spotify).kind, run(app("spotify-client", architecture="arm64")).kind)
+
+    def test_results_serialise(self):
+        result = run(app("mullvad-vpn", "/usr/lib/systemd/system/mullvad-daemon.service"))
+        data = result.to_json()
+        self.assertEqual(data["kind"], c.APPLICATION)
+        self.assertEqual(data["parts"][1]["kind"], c.SYSTEM_MODULE)
+
+
+if __name__ == "__main__":
+    unittest.main()
