@@ -95,12 +95,7 @@
         "x86_64": "dc623400dec6c6b0b8f5cbbd364b30000914c0a36f4311f678b88ffe1a502827"
       },
       "source_sha256": "0f0817a00a5587bd3889a145ce1b44cf7c940bde7f016e7ed4e5e524690be12d",
-      "version": "0.1.7",
-      "pending": {
-        "reason": "installer 1.luma.108 (#537), the AppData1 broker (#562) and native role resolve (this change); combined reseal to Depot 0.1.8",
-        "expires": "2026-11-24",
-        "source_sha256": "71c3e5103a9dfbe20c3d157c267168de77b35a6d9cc1029086d656d6d5f55282"
-      }
+      "version": "0.1.7"
     },
     "org.projectluma.Imager": {
       "commits": {
