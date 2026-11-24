@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.154%{?dist}
+Release:        1.luma.155%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -387,6 +387,12 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
+- LumaSyncStore (libluma-sync-1, LumaSync-1): an app's own records, assets
+  and leases on every device of the person's account through the Sync
+  portal (ADR-057), on GIO alone; without the portal everything works from
+  the app's data folder (status unavailable).
+
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
 - Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'
   On screen permissions.

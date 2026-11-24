@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.3%{?dist}
+Release:        1.luma.4%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -16,6 +16,8 @@ BuildRequires:  python3dist(cryptography) >= 50
 BuildRequires:  libsodium
 BuildRequires:  python3-gobject-base
 BuildRequires:  dbus-daemon
+# The apps API tests sign test commits and verify them with gpgv.
+BuildRequires:  gnupg2
 Requires:       python3
 Requires:       python3dist(cryptography) >= 50
 Requires:       libsodium
@@ -84,6 +86,14 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.4
+- Sync for apps (ADR-057): org.projectluma.impl.portal.Sync for the Sync
+  portal; app identity from the deployed commit's signature against the
+  signed app registry; keep-both records, assets and leases with a
+  coalescing outbox, quotas and rate limits from the registry; suspend,
+  revoke and purge; the app directory; daily anonymous usage reports with
+  RFC 9578 tokens. Nothing reaches the network until Sync is on.
+
 * Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.3
 - Continue (ADR-055): this device's session snapshot is kept for the
   account's other computers and handhelds in the continue zone, sealed again
