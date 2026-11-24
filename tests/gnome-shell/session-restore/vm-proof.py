@@ -82,6 +82,9 @@ class ContinueProof(phase1.Proof):
             schemas = f"{stage}/usr/share/glib-2.0/schemas"
             self.ssh(name, f"cp -n /usr/share/glib-2.0/schemas/*.xml /usr/share/glib-2.0/schemas/*.override {schemas}/ 2>/dev/null; "
                            f"glib-compile-schemas {schemas}", check=False)
+            # The overlay's directories and files show with their own labels: give them
+            # /usr's, or confined services can't read through the merged /usr.
+            self.ssh(name, f"setfiles -r {stage} /etc/selinux/targeted/contexts/files/file_contexts {stage}/usr", check=False, timeout=600)
         self.ssh(name, f"systemctl stop gdm; grep -q ' /usr overlay ' /proc/mounts || "
                        f"mount -t overlay continue -o lowerdir={stage}/usr:/usr /usr; systemctl start gdm",
                  check=False, timeout=300)
