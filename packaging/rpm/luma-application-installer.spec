@@ -444,6 +444,11 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
   overrides, autostart, user services and the session's runtime sockets from
   every Flatpak, at sign-in and whenever the overrides change
   (luma-flatpak-guard.service/.path, flatpak_guard).
+- Sound: each application gets its own PulseAudio server; recording follows
+  the app's microphone permission.
+- aarch64 store path: Ubuntu ports archive, the device architecture's
+  graphics routes; a first store build that falls back drops the package it
+  kept.
 
 * Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.111
 - Running applications' records are no longer trusted for the home folder,
