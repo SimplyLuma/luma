@@ -121,6 +121,9 @@
     ; database is the one file a toolkit reads there that they may not (GLib and
     ; Qt look up the person's name and home with getpwuid).
     (allow process passwd_file_t (file (getattr open read map)))
+    ; The device's image loaders (glycin) start their own bubblewrap sandbox,
+    ; which binds the font cache over its own /usr/lib/fontconfig/cache.
+    (allow process fonts_cache_t (dir (mounton)))
     ;
     ; -- Devices a granted device request names (ADR-052, Permissions 5) ----
     ; The sandbox's /dev holds only the graphics nodes and the nodes of a
