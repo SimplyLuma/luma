@@ -331,6 +331,11 @@ def transaction(installation, source, cancellable=None, *, update=False, expecte
     must not silently change a reviewed application commit. libflatpak retains
     responsibility for package signatures and dependency resolution.
     """
+    if source.remote != 'luma':
+        from .flatpak_guard import reserved_id
+        if reserved_id(source.app_id):
+            raise SourceUnavailable("This app's ID is inside a namespace the desktop, its portals, its keyring or "
+                                    "Luma answer to, so it isn't installed.")
     current = resolve(installation, source.app_id, source.architecture, cancellable,
                       source.remote, source.branch)
     if current != source:
@@ -360,6 +365,12 @@ def transaction(installation, source, cancellable=None, *, update=False, expecte
                 return False
         if not operations_match(source, operations):
             return False
+        if source.remote != 'luma':
+            # Any remote but Luma's own (checked below: validate_remote): no reserved ID, the
+            # same refusal as Valet's and Depot review's (flatpak_guard.reserved_id).
+            from .flatpak_guard import reserved_apps
+            if reserved_apps(operations):
+                return False
         try:
             if source.remote == 'luma':
                 from .app_host_compatibility import require_host_compatibility

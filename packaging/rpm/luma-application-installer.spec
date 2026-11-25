@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.111%{?dist}
+Release:        1.luma.112%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -165,6 +165,17 @@ install -D -m 0644 data/org.projectluma.SoftwareUpdate.desktop \
 install -D -m 0644 data/luma-retired-apps.service %{buildroot}%{_userunitdir}/luma-retired-apps.service
 install -d %{buildroot}%{_userunitdir}/default.target.wants
 ln -s ../luma-retired-apps.service %{buildroot}%{_userunitdir}/default.target.wants/luma-retired-apps.service
+# Every person's global Flatpak override keeps Luma's records, Flatpak's overrides,
+# autostart and user services from every Flatpak, at sign-in and whenever the
+# overrides change (luma_installer.flatpak_guard).
+install -D -m 0755 bin/luma-flatpak-guard %{buildroot}%{_libexecdir}/luma-flatpak-guard
+install -D -m 0644 data/luma-flatpak-guard.service %{buildroot}%{_userunitdir}/luma-flatpak-guard.service
+install -D -m 0644 data/luma-flatpak-guard.path %{buildroot}%{_userunitdir}/luma-flatpak-guard.path
+ln -s ../luma-flatpak-guard.service %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.service
+ln -s ../luma-flatpak-guard.path %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.path
+install -D -m 0644 data/luma-flatpak-guard.timer %{buildroot}%{_userunitdir}/luma-flatpak-guard.timer
+install -d %{buildroot}%{_userunitdir}/timers.target.wants
+ln -s ../luma-flatpak-guard.timer %{buildroot}%{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
 install -D -m 0644 data/luma-retired-system-apps.service %{buildroot}%{_unitdir}/luma-retired-system-apps.service
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../luma-retired-system-apps.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-retired-system-apps.service
@@ -238,6 +249,8 @@ install -D -m 0644 data/org.projectluma.AppPermissions1.service %{buildroot}%{_d
 install -D -m 0644 data/luma-refusal-watch.service %{buildroot}%{_unitdir}/luma-refusal-watch.service
 ln -s ../luma-refusal-watch.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-refusal-watch.service
 install -d -m 0000 %{buildroot}%{_datadir}/luma-installer/refused
+# The one list of narrow Flatpak grants: anything else is shown as full control (flatpak_guard).
+install -D -m 0644 data/flatpak-narrow-grants.json %{buildroot}%{_datadir}/luma-installer/flatpak-narrow-grants.json
 install -D -m 0755 bin/luma-seed-app-baseline %{buildroot}%{_bindir}/luma-seed-app-baseline
 install -D -m 0644 data/luma-app-baseline.service %{buildroot}%{_unitdir}/luma-app-baseline.service
 install -D -m 0644 data/luma-app-baseline-display-manager.conf \
@@ -378,6 +391,13 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_libexecdir}/luma-app-data-broker
 %{_libexecdir}/luma-app-permissions
 %{_libexecdir}/luma-refusal-watch
+%{_libexecdir}/luma-flatpak-guard
+%{_userunitdir}/luma-flatpak-guard.service
+%{_userunitdir}/luma-flatpak-guard.path
+%{_userunitdir}/default.target.wants/luma-flatpak-guard.service
+%{_userunitdir}/default.target.wants/luma-flatpak-guard.path
+%{_userunitdir}/luma-flatpak-guard.timer
+%{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
 %{_bindir}/luma-native-messaging
 %{_userunitdir}/luma-app-permissions.service
 %{_userunitdir}/luma-app-views.service
@@ -386,6 +406,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/multi-user.target.wants/luma-refusal-watch.service
 %dir %attr(0000,root,root) %{_datadir}/luma-installer/refused
 %{_datadir}/luma-installer/icons/
+%{_datadir}/luma-installer/flatpak-narrow-grants.json
 %{_bindir}/luma-seed-app-baseline
 %{_unitdir}/luma-app-baseline.service
 %{_unitdir}/graphical.target.wants/luma-app-baseline.service
@@ -418,6 +439,12 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.112
+- Every person's global Flatpak override keeps Luma's records, Flatpak's
+  overrides, autostart, user services and the session's runtime sockets from
+  every Flatpak, at sign-in and whenever the overrides change
+  (luma-flatpak-guard.service/.path, flatpak_guard).
+
 * Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.111
 - Running applications' records are no longer trusted for the home folder,
   the keeper or anything outside the visible home folders; views, stubs and

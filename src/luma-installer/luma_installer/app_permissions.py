@@ -364,7 +364,10 @@ class Permissions:
                 "suggested_level": suggested[0] if suggested else "", "network": self.network(app),
                 "background": self.background(app), "autostart": self.autostart(app),
                 "review_pending": self.review_pending(app), "uses": self._get("uses", app),
-                "reason": self.reason(app), "recorded": bool(self._get("files", app))}
+                "reason": self.reason(app), "recorded": bool(self._get("files", app)),
+                # It can run anything on the host (flatpak-spawn --host, the session bus, units):
+                # the "full control" level Depot and Settings disclose (flatpak_guard.full_control).
+                "full_control": self._get("full-control", app) == ["yes"]}
 
     def detail(self, app: str) -> dict[str, object]:
         suggested = self._get("suggested", app)
@@ -510,7 +513,7 @@ class Permissions:
     def forget(self, app: str) -> None:
         """An application was removed: its rows go with it."""
         for entry in ("files", "folders", "folder-history", "network", "autostart", "devices", "device-requests",
-                      "uses", "used", "suggested", "review", "reason"):
+                      "uses", "used", "suggested", "review", "reason", "full-control"):
             self.store.delete(TABLE, entry, app)
         self.store.delete("background", "background", app)
         for table, entry in PORTAL_DEVICES.values():
