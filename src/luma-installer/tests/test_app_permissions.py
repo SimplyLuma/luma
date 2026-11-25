@@ -264,8 +264,9 @@ class Flatpak(unittest.TestCase):
         with Home() as data, mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
             run = lambda command, **_: (calls.append(command), mock.Mock(returncode=0, stdout="", stderr=""))[1]  # noqa: E731
             arguments = flatpak_permissions.apply("org.example.Editor", "chooser", [], runner=run, declared=["home"])
+            written = (data / "flatpak/overrides/org.example.Editor").read_text()
         self.assertIn("--filesystem=home", arguments)
-        self.assertTrue(any("--nofilesystem=~/.ssh" in command for command in calls))
+        self.assertIn("!~/.ssh", written)  # one composed override, written at once
 
 
 class Devices(unittest.TestCase):
