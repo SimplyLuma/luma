@@ -21,6 +21,7 @@ import {ACTIVITY_KEY, AXIS, BUTTON, DIRECTIONS, REMOTE_KEYS, TV_KEYS, activityDu
     hatDirection, holdsHome, padIdentity, repeatDelay, stickDirection, translates} from './tvInputModel.js';
 import {homePress} from './tvQuickPanelModel.js';
 import {homeSecondPress} from './tvAppSwitcherModel.js';
+import {callerIdentity, ownsWindow} from './callerWindow.js';
 
 const BUS_NAME = 'org.projectluma.Shell.Remote';
 const OBJECT_PATH = '/org/projectluma/Shell/Remote';
@@ -66,7 +67,7 @@ export class TvInput {
         this._sources = new Map();      // a pad's control -> the action it holds
         this._repeats = new Map();      // direction -> {steps, id}
         this._pads = new Map();         // Manette.Device -> {id, signals, stick, buttons}
-        this._claims = new Map();       // bus name -> {pid, watch}
+        this._claims = new Map();       // bus name -> {caller: callerIdentity(), watch}
         this._grabs = new Map();        // accelerator action -> keysym name
         this._okSources = new Set();    // what holds OK down: a pad's button, a remote key
         this._released = new Map();     // a pad's control -> its release, held back BOUNCE_MS
@@ -489,7 +490,9 @@ export class TvInput {
             const pid = focused.get_pid();
             window = {
                 presentation: entry?.presentation ?? '',
-                claimed: pid > 0 && [...this._claims.values()].some(claim => claim.pid === pid),
+                // The claimant's application, not its bus process: a Flatpak
+                // talks through xdg-dbus-proxy, whose process is not the window's.
+                claimed: pid > 0 && [...this._claims.values()].some(claim => ownsWindow(claim.caller, focused)),
             };
         }
         return {shellFocus, keyboardVisible, window};
@@ -498,9 +501,20 @@ export class TvInput {
     // ── D-Bus: org.projectluma.Shell.Remote1 ──────────────────────────────
 
     // OK on an app's bar clock (LumaUI's TV bar, C and Python alike): the
-    // quick panel over the app, which stays underneath with its focus.
-    ShowQuickPanel() {
-        this._showQuickPanel?.();
+    // quick panel over the app, which stays underneath with its focus. Only
+    // the application whose window has the focus may ask, and not over a
+    // Shell dialog.
+    ShowQuickPanelAsync(_params, invocation) {
+        callerIdentity(invocation.get_sender()).then(caller => {
+            if (this._destroyed || Main.modalCount > 0 || !ownsWindow(caller, global.display.focus_window)) {
+                invocation.return_error_literal(Gio.DBusError, Gio.DBusError.ACCESS_DENIED,
+                    'Only the focused app can open the quick panel');
+                return;
+            }
+            this._showQuickPanel?.();
+            invocation.return_value(null);
+        }).catch(error => invocation.return_error_literal(Gio.DBusError, Gio.DBusError.ACCESS_DENIED,
+            error.message));
     }
 
     get Gamepads() {
@@ -522,20 +536,19 @@ export class TvInput {
             invocation.return_value(null);
             return;
         }
-        Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
-            'GetConnectionUnixProcessID', new GLib.Variant('(s)', [sender]), new GLib.VariantType('(u)'),
-            Gio.DBusCallFlags.NONE, -1, null, (connection, result) => {
-                try {
-                    const [pid] = connection.call_finish(result).deepUnpack();
-                    if (this._destroyed) throw new Error('TV posture ended');
-                    drop();
-                    const watch = Gio.bus_watch_name_on_connection(Gio.DBus.session, sender,
-                        Gio.BusNameWatcherFlags.NONE, null, () => drop());
-                    this._claims.set(sender, {pid, watch});
-                    invocation.return_value(null);
-                } catch (error) {
-                    invocation.return_error_literal(Gio.DBusError, Gio.DBusError.FAILED, error.message);
-                }
-            });
+        callerIdentity(sender).then(caller => {
+            if (this._destroyed) throw new Error('TV posture ended');
+            // A sandbox the Shell cannot name could never match a window.
+            if (caller.sandboxed && !caller.appId) {
+                invocation.return_error_literal(Gio.DBusError, Gio.DBusError.ACCESS_DENIED,
+                    'This app cannot be named');
+                return;
+            }
+            drop();
+            const watch = Gio.bus_watch_name_on_connection(Gio.DBus.session, sender,
+                Gio.BusNameWatcherFlags.NONE, null, () => drop());
+            this._claims.set(sender, {caller, watch});
+            invocation.return_value(null);
+        }).catch(error => invocation.return_error_literal(Gio.DBusError, Gio.DBusError.FAILED, error.message));
     }
 }
