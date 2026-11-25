@@ -635,9 +635,8 @@ def _user_payload(packages: Iterable[PackageInfo]) -> list[str]:
         for path in package.files:
             if "/security/" in path or "/libnss_" in path:
                 continue
-            if SHARED_LIBRARY.match(path) or (_matches(path, USER_PAYLOAD) and not _matches(path, (
-                    "/usr/lib*/lib*.so*", "/lib*/lib*.so*", "/usr/lib/*/lib*.so*"))):
-                found.append(path)
+            if _matches(path, USER_PAYLOAD) and not _matches(path, SYSTEM_MARKERS_ALL):
+                found.append(path)  # libraries anywhere under lib, except system plugins (NetworkManager, CUPS)
             elif path.startswith(("/usr/bin/", "/bin/", "/usr/games/")) and not _daemon_program(path) \
                     and Path(path).name not in admin:
                 found.append(path)
@@ -1171,8 +1170,7 @@ def _classify(request: Request) -> Classification:
 
     owner = _Owner.of(top, own, _member_names(request))
     member_names = _member_names(request)
-    markers = {package.name: _system_markers(package, facts, owner, package is top or package.name in member_names)
-               for package in own}
+    markers = {package.name: _system_markers(package, facts, owner, package is top) for package in own}
     other_services = [reason for package in others for reason in _system_markers(package)
                       if _service_markers(reason)]
     if other_services:
@@ -1231,7 +1229,7 @@ def _classify(request: Request) -> Classification:
 
     # An application's data or plugin package: no programs of its own, made for one
     # application (added to its tree), one desktop component, or one system module.
-    native_scope = _add_on_scope(top.files)[0] in ("session", "codecs", "drivers")  # Files extensions stay device-wide
+    native_scope = bool(_add_on_scope(top.files)[0])  # a device add-on by its paths stays one (themes, Files extensions)
     host_app = None if application or native_scope else _application_served(request, own_payload)
     if host_app is not None:
         name, kind = host_app
@@ -1458,6 +1456,9 @@ def _classify(request: Request) -> Classification:
     return _console(request, facts, files, result, rules, members)
 
 
+# Add-on packages named after their application: <application>-<add-on kind>.
+ADD_ON_NAME = re.compile(r"^([a-z0-9][a-z0-9.+]*?)-(plugins?|l10n|locale|i18n|translations|themes?|skins|footprints|"
+                         r"symbols|templates|data|common|extras|addons?|backends?|modules)$")
 ARTWORK = ("/usr/share/plymouth/themes/*", "/usr/share/backgrounds/*", "/usr/share/wallpapers/*",
            "/usr/share/desktop-base/*", "/usr/share/grub/themes/*", "/boot/grub/themes/*", "/usr/share/themes/*",
            "/usr/share/icons/*", "/usr/share/sounds/*", "/usr/share/gnome-background-properties/*",
@@ -1471,7 +1472,10 @@ BINDING_PATHS = ("/usr/lib/python3*", "/usr/lib*/python3*", "/usr/share/perl5/*"
 
 
 def _binding(top: PackageInfo, payload: list[str]) -> bool:
-    """A language binding: named as one (python3-*, gir1.2-*, lib*-perl, ruby-*, node-*) or mostly its files."""
+    """A language binding: named as one (python3-*, gir1.2-*, lib*-perl, ruby-*, node-*) or mostly its files,
+    with no commands of its own (a Python program with its modules is a program, not a binding)."""
+    if any(path.startswith(BIN_DIRECTORIES) for path in payload):
+        return False
     if re.match(r"^(python3?-|gir1\.2-|ruby-|node-|php-|perl-|lua-)|-perl$", top.name):
         return True
     inside = _any(payload, BINDING_PATHS)
@@ -1549,10 +1553,18 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
       dictionary extensions, smplayer's themes, nginx's modules); that dependency, or a
       package of its source in the request, decides what the owner is."""
     top = request.package
-    if not payload or any(_matches(path, PROGRAM_PATTERNS) for path in payload):
+    affix = ADD_ON_NAME.match(top.name)
+    if affix and not payload and affix.group(2) in ("l10n", "locale", "i18n", "translations"):
+        return affix.group(1), "application"  # translations only (locale files): the application's
+    if not payload or any(path.startswith(BIN_DIRECTORIES) for path in payload):
         return None
     if any(SHARED_LIBRARY.match(path) for path in payload):
         return None
+    if affix and not affix.group(1).startswith(("lib", "python", "gir1.2", "perl", "ruby", "node", "texlive", "tex")):
+        root = affix.group(1)
+        inside = [path for path in payload if re.search(rf"/{re.escape(root)}([-/])", path)]
+        if 2 * len(inside) > len(payload):  # hexchat-plugins in /usr/lib/*/hexchat/, kicad-footprints
+            return root, "application"
     data_only = not any(".so" in Path(path).name for path in payload)
     for dependent in request.dependents if data_only else ():
         if top.name not in dependent.depends:
@@ -1573,14 +1585,17 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
         if dependency is None:
             continue
         roots = {re.sub(r"-(core|common|bin|data)$", "", name), _source(dependency)}
-        inside = [path for path in payload if any(f"/{root}/" in path for root in roots)]
+        inside = [path for path in payload if any(re.search(rf"/{re.escape(root)}([-/])", path) for root in roots)]
         if 2 * len(inside) <= len(payload):
             continue
         family = [package for package in request.dependencies if _source(package) == _source(dependency)]
         if any(_launchers((package,), (package,))[0] for package in family):
             return name, "application"
         rest = tuple(package for package in request.dependencies if package.name != name)
-        if classify(Request(dependency, rest)).kind == SYSTEM_MODULE:
+        owner = classify(Request(dependency, rest))
+        if owner.kind == SYSTEM_MODULE and DESKTOP_ENVIRONMENT in owner.flags:
+            return name, "application"  # a Sugar activity, a desktop's own application
+        if owner.kind == SYSTEM_MODULE:
             return name, "system"
         core = re.match(r"^(.+)-(core|common|data|bin)$", name)
         if core and not any(path.startswith(BIN_DIRECTORIES) for path in dependency.files):

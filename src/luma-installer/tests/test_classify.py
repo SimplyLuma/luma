@@ -599,7 +599,7 @@ class BlindRoundTwo(unittest.TestCase):
                                                   "/usr/libexec/gcr-prompter"),))
         self.assertEqual(run(prompter).choices, (c.SYSTEM_MODULE, c.WORKSPACE))  # started on demand: a choice
         kded = package("bluedevil", "/usr/lib/x86_64-linux-gnu/qt5/plugins/kf5/kded/bluedevil.so")
-        self.assertEqual(run(kded).kind, c.SYSTEM_MODULE)
+        self.assertEqual(run(kded).add_on, "session")  # round 5: a module of the desktop's daemon is a session add-on
         tray = PackageInfo("solaar", files=("/usr/bin/solaar", "/usr/share/applications/solaar.desktop",
                                             "/etc/xdg/autostart/solaar.desktop"),
                            desktop=(launcher("solaar", "solaar"),),

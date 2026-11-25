@@ -116,6 +116,9 @@
 /usr/lib*/qt*/plugins/org.kde.kdecoration*/*
 /usr/lib/*/qt*/plugins/org.kde.kdecoration*/*
 /usr/lib*/qt*/qml/org/kde/plasma/*
+# KDE's desktop daemon (kded) modules
+/usr/lib*/qt*/plugins/kf*/kded/*
+/usr/lib/*/qt*/plugins/kf*/kded/*
 # Secret Service providers
 /usr/share/dbus-1/services/org.freedesktop.secrets.service
 # input methods, Files and Shell extensions, portal backends
