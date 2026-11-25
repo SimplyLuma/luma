@@ -1,0 +1,66 @@
+From: Project Luma <engineering@projectluma.org>
+Subject: [PATCH] Filer: a standard sidebar instead of the icon rail
+
+The places sidebar was the kit's 88 px "rail": each place drawn as an
+icon over a wrapped label. Use the shared "narrow" navigation width
+(236 px, as Settings) so places read as one-line icon and label rows,
+with long bookmark and drive names ellipsized in the middle as in
+upstream. The phone layout is unchanged: there the sidebar is still the
+drawer behind the title island's menu.
+---
+diff --git a/src/nautilus-sidebar-row.c b/src/nautilus-sidebar-row.c
+index b9af2e0..f488bf3 100644
+--- a/src/nautilus-sidebar-row.c
++++ b/src/nautilus-sidebar-row.c
+@@ -586,8 +586,6 @@ nautilus_sidebar_row_init (NautilusSidebarRow *self)
+     gtk_widget_init_template (GTK_WIDGET (self));
+ 
+     gtk_widget_set_focus_on_click (GTK_WIDGET (self), FALSE);
+-    gtk_label_set_ellipsize (GTK_LABEL (self->label_widget), PANGO_ELLIPSIZE_NONE);
+-    gtk_label_set_wrap (GTK_LABEL (self->label_widget), TRUE);
+ 
+     self->file = NULL;
+ }
+diff --git a/src/nautilus-sidebar.c b/src/nautilus-sidebar.c
+index 1bc9a5f..0140b9b 100644
+--- a/src/nautilus-sidebar.c
++++ b/src/nautilus-sidebar.c
+@@ -776,7 +776,7 @@ refresh_luma_file_sidebar (NautilusSidebar *sidebar)
+     if (split != NULL)
+     {
+         luma_navigation_sidebar_adapt_live (ADW_OVERLAY_SPLIT_VIEW (split),
+-                                            GTK_WIDGET (sidebar), "rail");
++                                            GTK_WIDGET (sidebar), "narrow");
+     }
+ }
+ 
+diff --git a/src/nautilus-window.c b/src/nautilus-window.c
+index 759175f..38df7e6 100644
+--- a/src/nautilus-window.c
++++ b/src/nautilus-window.c
+@@ -3433,10 +3433,10 @@ nautilus_window_init (NautilusWindow *window)
+                              G_CALLBACK (on_window_tier_changed), window, 0);
+     update_action_center (window);
+ 
+-    /* v71: the 88 px vertical icon-and-label rail (the kit's "rail"; the wider
+-     * "rail-wide" of .63 is not v71 and not on the foundation kit). */
++    /* A standard sidebar at the shared navigation width (Settings uses the
++     * same): one-line icon and label rows, always shown beside the content. */
+     luma_navigation_sidebar_adapt_live (ADW_OVERLAY_SPLIT_VIEW (window->split_view),
+-                                        GTK_WIDGET (window->places_sidebar), "rail");
++                                        GTK_WIDGET (window->places_sidebar), "narrow");
+     gtk_widget_set_visible (window->sidebar_resize_handle, FALSE);
+     controller = GTK_EVENT_CONTROLLER (gtk_gesture_drag_new ());
+     gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
+diff --git a/src/resources/style.css b/src/resources/style.css
+index 9e9b285..3a04330 100644
+--- a/src/resources/style.css
++++ b/src/resources/style.css
+@@ -48,7 +48,6 @@
+   background-image: none;
+ }
+ .luma-files-window #filer-location-scope image { -gtk-icon-size: 0px; }
+-.luma-files-window row.luma-live-rail-row { padding-left: 3px; padding-right: 3px; }
+ 
+ /* Filer uses a deliberate two-row native title composition. */
+ .luma-files-window:not(.luma-native-file-chooser) headerbar.luma-titlebar {

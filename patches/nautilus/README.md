@@ -249,3 +249,9 @@ programs go to the host Terminal service with the same `Open` call as Open in
 Terminal, and Terminal 1.luma.10 or later runs them in a session in their
 folder. Scripts and dropping files onto a program have no host route and do
 nothing in the sandbox. The native build is unchanged.
+
+`0162-filer-standard-sidebar.patch` replaces the 88 px icon-over-label rail
+with the shared `narrow` navigation width (236 px, as Settings). Places,
+drives and bookmarks keep Nautilus' live rows, actions and DnD as one-line
+icon and label rows; long names ellipsize in the middle as upstream. The
+phone drawer behind the title island's menu is unchanged.
