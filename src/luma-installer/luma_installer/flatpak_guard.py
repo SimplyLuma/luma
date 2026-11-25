@@ -32,18 +32,18 @@ plant a link a later start follows), and the permission store and portal
 backends' bus names (``STORE_NAMES``). A ref flatpak cannot describe is
 guarded completely.
 
-Full control. An application given the session bus, allowed to talk to
-org.freedesktop.Flatpak or org.freedesktop.systemd1, or given a writable home
-or host can run anything on the host or change what does: with home or host
-it can rename a folder above any cover (``mv ~/.config ~/.c0``, only a mount
-point itself cannot be renamed) and make a fresh one. Luma does not take that
-away (narrowing home to folders would send saves to an empty folder, and an
-IDE or a terminal exist to use the rest) but records it (``luma``/
-``full-control`` in the permission store, ``full_control`` in
-AppPermissions1) for Depot and Settings to say so. For such an application the
-guard's covers stay, against casual access, but are best effort; the
-boundary for them needs Luma's flatpak (a read-only home with each folder its
-own mount).
+Full control. An application is shown as full control (``luma``/
+``full-control`` in the permission store, ``full_control`` in AppPermissions1,
+the Depot review report) unless every grant it effectively has is on the one
+list of narrow grants (``data/flatpak-narrow-grants.json``, each with its
+reason; ``full_control_reasons``). Luma does not take the rest away: an
+application that asked for it would break, or send its saves to an empty
+folder. A narrower class, ``escapes`` (the session bus, host commands, or
+write access from which a folder above a cover can be renamed and remade:
+home, host, the host root, ~/.local, ~/.config...), keeps only the guard's
+covers, which stop casual access but are best effort for it; the boundary
+for those needs Luma's flatpak (a read-only home with each folder its own
+mount).
 
 Luma's record decides by narrowing only (``flatpak_permissions.reassert``): an
 application's override that gives more than Luma's record, including a
@@ -148,6 +148,8 @@ def _user_dir(prefix: str) -> str:
 def _resolve(item: str, uid: int) -> str:
     """Where a declared filesystem lands on the host, or "" when it is not a single place."""
     home = Path.home()
+    if item in _HOST_PLACES:
+        return _HOST_PLACES[item]
     head, _, rest = item.partition("/")
     if head in _USER_DIRS:
         return os.path.join(_user_dir(head), rest) if rest else _user_dir(head)
@@ -365,20 +367,165 @@ def warn(text: str) -> None:
     print(f"<4>luma-flatpak-guard: WARNING: {text}", file=sys.stderr, flush=True)
 
 
-def full_control(parser: configparser.ConfigParser) -> bool:
-    """It can run anything on the host, or change what does: the session bus, talk to
-    org.freedesktop.Flatpak or systemd1, or a writable home or host. With home or host it can
-    rename the folders above any cover (``mv ~/.config ~/.c0``) and make new ones: the covers
-    still stop casual access, but they are best effort, not a boundary."""
+# What the host-wide names expose on the host.
+_HOST_PLACES = {"host": "/", "host-root": "/", "host-os": "/usr", "host-etc": "/etc"}
+
+
+def _rename_reaches_a_cover(key: str, uid: int | None = None) -> bool:
+    """A writable grant from which a cover can be got round: the host (any of its views:
+    host, host-root, host-os, host-etc), the home folder, an ancestor of it, or any place
+    that holds a covered folder's parent (``~/.local``, ``~/.local/share``, ``~/.config``):
+    a folder there that is not itself a mount point can be renamed and made afresh, and a
+    cover over a folder that does not exist yet is not there at all."""
+    uid = os.getuid() if uid is None else uid
+    place, mode = _split_mode(key)
+    if mode == "ro":
+        return False
+    if place in _HOST_PLACES or place in ("home", "~"):
+        return True
+    path = _resolve(_unescape(place), uid)
+    if not path:
+        return False
+    path = os.path.realpath(path).rstrip("/") or "/"
+    home = os.path.realpath(str(Path.home()))
+    config = os.path.realpath(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"))
+    parents = {os.path.dirname(cover) for cover in [*_guarded_roots(uid), os.path.join(config, "user-dirs.dirs")]}
+
+    def holds(target: str) -> bool:
+        return path == "/" or target == path or target.startswith(path + "/")
+    return holds(home) or any(holds(parent) for parent in parents)
+
+
+def escapes(parser: configparser.ConfigParser) -> bool:
+    """It can run anything on the host, or round every cover: the session bus, talk to
+    org.freedesktop.Flatpak or systemd1, or write access from which a folder above a cover can be
+    renamed and remade (``_rename_reaches_a_cover``). For it the guard keeps only its covers
+    (against casual access); taking more would only break it. A narrower class than full control
+    (``full_control``), which is what is disclosed."""
     if "session-bus" in _list(parser, "sockets"):
         return True
-    if any((_split_mode(key)[0] in PARENTS or _split_mode(key)[0] == "~") and _split_mode(key)[1] != "ro"
-           for key in _list(parser, "filesystems")):
+    if any(_rename_reaches_a_cover(key) for key in _list(parser, "filesystems")):
         return True
     if not parser.has_section("Session Bus Policy"):
         return False
     return any(_POLICY.get(value.strip(), 0) >= _POLICY["talk"] and any(_covers(rule, name) for name in HOST_CONTROL)
                for rule, value in parser.items("Session Bus Policy"))
+
+
+NARROW_GRANTS = "flatpak-narrow-grants.json"
+_NARROW: dict = {}
+
+
+def narrow_grants() -> dict:
+    """The one list of narrow grants (data/flatpak-narrow-grants.json): the guard, depot-review
+    and AppPermissions1's full_control all read it through here."""
+    if not _NARROW:
+        for path in (Path("/usr/share/luma-installer") / NARROW_GRANTS,
+                     Path(__file__).resolve().parent.parent / "data" / NARROW_GRANTS):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if data.get("schema") == "org.projectluma.flatpak-narrow-grants/v1":
+                _NARROW.update(data)
+                break
+    return _NARROW
+
+
+_LUMA_FLATPAK: list[bool] = []
+
+
+def luma_flatpak() -> bool:
+    """Luma's flatpak runs here (patches/flatpak 0001 with its helper installed)."""
+    if not _LUMA_FLATPAK:
+        try:
+            marker = b"luma-flatpak-view" in Path("/usr/bin/flatpak").read_bytes()
+        except OSError:
+            marker = False
+        _LUMA_FLATPAK.append(marker and Path("/usr/libexec/luma-flatpak-view").exists())
+    return _LUMA_FLATPAK[0]
+
+
+def _name_allowed(rule: str, names: list[str], app: str) -> bool:
+    for pattern in names:
+        pattern = pattern.replace("{app}", app)
+        if rule == pattern or (pattern.endswith(".*") and rule.startswith(pattern[:-1]) and app):
+            return True
+    return False
+
+
+def _filesystem_narrow(key: str, app: str, grants: dict) -> bool:
+    place, mode = _split_mode(key)
+    mode = mode or "rw"
+    for group in grants.get("filesystems", {}).values():
+        if mode not in group.get("modes", []):
+            continue
+        for allowed in group.get("keys", []):
+            allowed = allowed.replace("{app}", app)
+            if place == allowed or (group.get("subfolders") and place.startswith(allowed.rstrip("/") + "/")):
+                return True
+    return False
+
+
+def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
+                         with_luma_flatpak: bool | None = None) -> list[str]:
+    """Why an application is full control: every grant it effectively has that is not on the list
+    of narrow grants (``narrow_grants``). Empty: it is not. Unreadable or unknown: full control."""
+    grants = narrow_grants()
+    if not grants:
+        return ["the list of narrow grants could not be read"]
+    luma = luma_flatpak() if with_luma_flatpak is None else with_luma_flatpak
+    if not app and parser.has_section("Application"):
+        app = parser.get("Application", "name", fallback="")
+    reasons: list[str] = []
+    for key in _list(parser, "filesystems"):
+        if not _filesystem_narrow(key, app, grants):
+            reasons.append(f"filesystem {key}")
+    sockets = {**grants.get("sockets", {}), **(grants.get("sockets_with_luma_flatpak", {}) if luma else {})}
+    reasons += [f"socket {name}" for name in _list(parser, "sockets") if name not in sockets]
+    reasons += [f"device {name}" for name in _list(parser, "devices") if name not in grants.get("devices", {})]
+    reasons += [f"feature {name}" for name in _list(parser, "features") if name not in grants.get("features", {})]
+    reasons += [f"shared {name}" for name in _list(parser, "shared") if name not in grants.get("shared", {})]
+    session = grants.get("session_bus", {})
+    talk = [*session.get("talk", {}).get("names", []),
+            *(session.get("talk_with_luma_flatpak", {}).get("names", []) if luma else [])]
+    own = session.get("own", {}).get("names", [])
+    for section, allowed_talk, allowed_own in (("Session Bus Policy", talk, own),
+                                               ("System Bus Policy", grants.get("system_bus", {}).get("talk", {})
+                                                .get("names", []), [])):
+        if not parser.has_section(section):
+            continue
+        bus = "session" if section.startswith("Session") else "system"
+        for rule, value in parser.items(section):
+            policy = value.strip()
+            if policy == "none" or (policy == "see" and bus == "session"):
+                continue
+            if policy == "talk" and _name_allowed(rule, allowed_talk, app):
+                continue
+            if policy == "own" and _name_allowed(rule, allowed_own, app):
+                continue
+            reasons.append(f"{bus} bus {policy} {rule}")
+    for section in parser.sections():
+        if section in grants.get("known_sections", {}):
+            continue
+        if section not in ("Application", "Runtime", "Context", "Session Bus Policy", "System Bus Policy",
+                           "Environment", "Instance", "Extension", "Build", "ExtensionOf", "Extra Data") and \
+                not section.startswith(("Extension ", "Policy ", "USB Devices")):
+            reasons.append(f"unknown section {section}")
+        if section == "USB Devices" or section.startswith("Policy "):
+            reasons.append(f"{section}")
+    return reasons
+
+
+def full_control(parser: configparser.ConfigParser, app: str = "") -> bool:
+    """Not full control only when every grant it effectively has is a narrow one (``narrow_grants``):
+    a document folder, its own data, the display, the GPU and the like. Anything else (home, host,
+    any other path, the session bus, a wildcard, host commands, devices=all, anything unknown) can
+    reach outside its sandbox or round Luma's covers, and is disclosed as full control."""
+    try:
+        return bool(full_control_reasons(parser, app))
+    except Exception:  # noqa: BLE001 - unparsable: full control
+        return True
 
 
 def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str, ...] = (), *,
@@ -392,15 +539,23 @@ def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str
     uid = os.getuid() if uid is None else uid
     filesystems = _list(parser, "filesystems")
     places = [key for key in declared_exclusions(filesystems, uid=uid, unescape=True) if key not in shared]
-    if any(_base(key) in PARENTS for key in filesystems):
+    control = escapes(parser)
+    if control or any(_base(key) in PARENTS for key in filesystems):
         places += [key for key in CORE if key not in places]
+    if control:
+        # Full control: the covers stay against casual access; the rest of the guard is moot for it,
+        # and cancelling its other places would only break it.
+        return list(dict.fromkeys(places)), []
     writable = []
     for key in filesystems:
         place, mode = _split_mode(key)
         if mode == "ro":
             continue
-        if place in ("home", "host"):
-            writable.append(str(Path.home()) if place == "home" else "/")
+        if place == "home":
+            writable.append(str(Path.home()))
+            continue
+        if place in _HOST_PLACES:
+            writable.append(_HOST_PLACES[place])
             continue
         path = _resolve(_unescape(place), uid)
         if path:
@@ -417,7 +572,7 @@ def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str
         parent = os.path.dirname(os.path.normpath(path))
         if any(parent == root or parent.startswith(root.rstrip("/") + "/") for root in writable):
             places.append(place)
-    if locks is not None and not full_control(parser):
+    if locks is not None and not escapes(parser):
         # user-dirs.dirs decides where xdg-download and the others land: an application that can
         # write it (by its own name or under a place it may write) gets it read-only; while it could
         # still write it (not locked yet), none of its XDG user folders are trusted either.
@@ -431,7 +586,7 @@ def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str
                 places += [_base(key) for key in filesystems
                            if _base(key).split("/", 1)[0] in _USER_DIRS and _base(key) not in places]
     names = []
-    if not full_control(parser):
+    if not escapes(parser):
         names = list(STORE_NAMES)
         if parser.has_section("Session Bus Policy"):
             for rule, value in parser.items("Session Bus Policy"):
@@ -546,7 +701,8 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
     places: list[str] = []
     names: list[str] = []
     locks: list[str] = []
-    control = False
+    control = False  # disclosed as full control (store flag)
+    escape = False   # the guard keeps only its covers
     for entry in installations:
         ref, installation = entry if isinstance(entry, tuple) else (app, entry)
         try:
@@ -557,7 +713,8 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         found_places, found_names = cancellations(app, parser, shared, locks=locks)
         places += found_places
         names += found_names
-        control = control or full_control(parser)
+        control = control or full_control(parser, app)
+        escape = escape or escapes(parser)
     if store is not None:
         try:
             if control:
@@ -566,7 +723,7 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
                 store.store.delete("luma", "full-control", app)
         except Exception:  # noqa: BLE001 - guarded all the same
             pass
-    if control:
+    if escape:
         names = []
     places, names, locks = list(dict.fromkeys(places)), list(dict.fromkeys(names)), list(dict.fromkeys(locks))
     _release_lock(app, data_home, {*places, *names, *[f"{name}:ro" for name in locks]})

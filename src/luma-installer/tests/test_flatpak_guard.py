@@ -345,8 +345,10 @@ class Declarations(FakeFlatpak, unittest.TestCase):
             store.store.lookup.return_value = {}
             with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
                 added = flatpak_guard.assert_applications(runner=runner, data_home=data, store=store)
-            self.assertEqual(rows, {"org.example.Files": ["yes"]})  # a read-only home cannot rename anything
-            self.assertEqual(added["org.example.Files"], list(flatpak_guard.CORE))  # covers only, best effort
+            # Both are disclosed (a read-only home still reads the person's files); only the writable one
+            # can rename round a cover, so only it keeps no more than its covers.
+            self.assertEqual(rows, {"org.example.Files": ["yes"], "org.example.Viewer": ["yes"]})
+            self.assertEqual(added["org.example.Files"], list(flatpak_guard.CORE))
 
     def test_home_and_host_get_the_cover_in_their_own_override(self):
         with Session() as session:
@@ -442,7 +444,9 @@ class UserDirs(FakeFlatpak, unittest.TestCase):
     def test_an_application_that_can_write_it_gets_it_read_only_and_loses_its_user_folders(self):
         with Session() as session:
             data, system = session.home / ".local/share", session.home / "system"
-            self.install(data / "flatpak", "org.example.Writer", "xdg-config;xdg-download;xdg-pictures/x;")
+            self.install(data / "flatpak", "org.example.Writer", "~/.config/user-dirs.dirs;xdg-download;xdg-pictures/x;")
+            # Write access to ~/.config itself reaches round every cover there: full control, covers only.
+            self.install(data / "flatpak", "org.example.Config", "xdg-config;xdg-download;")
             self.install(data / "flatpak", "org.example.Exact", "xdg-config/user-dirs.dirs;xdg-music;")
             self.install(data / "flatpak", "org.example.Reader", "xdg-config:ro;xdg-download;")
             self.install(data / "flatpak", "org.example.Ide", "host;xdg-download;", extra="sockets=session-bus;\n")
@@ -461,6 +465,8 @@ class UserDirs(FakeFlatpak, unittest.TestCase):
             self.assertEqual(self.places(added).get("org.example.Reader", []), [])  # it cannot write the file
             self.assertNotIn("!xdg-download", flatpak_guard.current(overrides / "org.example.Reader"))
             self.assertNotIn("xdg-config/user-dirs.dirs:ro", flatpak_guard.current(overrides / "org.example.Ide"))
+            self.assertNotIn("xdg-config/user-dirs.dirs:ro", flatpak_guard.current(overrides / "org.example.Config"))
+            self.assertIn("!xdg-data/luma", flatpak_guard.current(overrides / "org.example.Config"))
             # Locked: the next run trusts the file again and writes nothing new.
             with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
                 self.assertEqual(flatpak_guard.assert_applications(runner=runner, data_home=data), {})
@@ -471,7 +477,8 @@ class UserDirs(FakeFlatpak, unittest.TestCase):
         with Session() as session:
             (session.home / ".config").mkdir(parents=True, exist_ok=True)
             (session.home / ".config/user-dirs.dirs").write_text(flatpak_guard.DEFAULT_USER_DIRS)
-            run, env = real_bundle(self, session, "org.luma.Dirs", ["xdg-config", "xdg-download/x", "xdg-music"])
+            run, env = real_bundle(self, session, "org.luma.Dirs", ["xdg-config/user-dirs.dirs", "xdg-download/x",
+                                                                    "xdg-music"])
             with mock.patch.dict(os.environ, env), mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION",
                                                                      session.home / "none"):
                 flatpak_guard.assert_global()
@@ -485,13 +492,82 @@ class UserDirs(FakeFlatpak, unittest.TestCase):
             self.assertIn("xdg-config/user-dirs.locale:ro", items)
             self.assertNotIn("xdg-download/x", items)
             self.assertNotIn("xdg-music", items)
-            self.assertIn("xdg-config", items)
+            self.assertNotIn("xdg-config/user-dirs.dirs", items)
 
     def test_the_file_always_exists(self):
         with Session() as session:
             with mock.patch.object(subprocess, "run", side_effect=OSError("no xdg-user-dirs")):
                 flatpak_guard.ensure_user_dirs()
             self.assertIn('XDG_DOWNLOAD_DIR="$HOME/Downloads"', (session.home / ".config/user-dirs.dirs").read_text())
+
+
+class NarrowGrants(unittest.TestCase):
+    """Full control unless every grant is on the one list of narrow grants."""
+
+    def reasons(self, context, bus="", system="", luma=False, app="org.example.App"):
+        text = f"[Context]\n{context}\n"
+        if bus:
+            text += f"\n[Session Bus Policy]\n{bus}\n"
+        if system:
+            text += f"\n[System Bus Policy]\n{system}\n"
+        return flatpak_guard.full_control_reasons(flatpak_permissions._keyfile(text), app, with_luma_flatpak=luma)
+
+    def test_filesystems(self):
+        narrow = ["xdg-documents", "xdg-download/Sub:create", "xdg-music:ro", "~/.var/app/org.example.App/x",
+                  "xdg-run/pipewire-0", "xdg-config/kdeglobals:ro", "xdg-data/fonts:ro", "/media", "/run/media/x"]
+        self.assertEqual(self.reasons("filesystems=" + ";".join(narrow) + ";"), [])
+        for key in ("home", "home:ro", "host", "host-root", "host-os:ro", "host-etc", "/home", "/var/home",
+                    "~/.local", "~/.local/share", "~/.config", "xdg-config", "xdg-data", "xdg-config/kdeglobals",
+                    "~/.var/app/org.other.App", "/tmp", "xdg-run/gvfsd", "xdg-run/dconf", "/var/run/user/1000",
+                    "~/Projects", "xdg-cache"):
+            self.assertEqual(self.reasons(f"filesystems={key};"), [f"filesystem {key}"], key)
+
+    def test_sockets_devices_features_shared(self):
+        self.assertEqual(self.reasons("sockets=wayland;fallback-x11;cups;\ndevices=dri;kvm;\nfeatures=devel;multiarch;\n"
+                                      "shared=network;ipc;"), [])
+        for line, reason in (("sockets=x11;", "socket x11"), ("sockets=session-bus;", "socket session-bus"),
+                             ("sockets=system-bus;", "socket system-bus"), ("sockets=ssh-auth;", "socket ssh-auth"),
+                             ("sockets=gpg-agent;", "socket gpg-agent"), ("sockets=pcsc;", "socket pcsc"),
+                             ("sockets=pulseaudio;", "socket pulseaudio"), ("devices=all;", "device all"),
+                             ("devices=input;", "device input"), ("devices=usb;", "device usb"),
+                             ("devices=shm;", "device shm"), ("features=bluetooth;", "feature bluetooth"),
+                             ("shared=something;", "shared something")):
+            self.assertEqual(self.reasons(line), [reason], line)
+        # With Luma's flatpak, PulseAudio is the application's own server.
+        self.assertEqual(self.reasons("sockets=pulseaudio;", luma=True), [])
+
+    def test_bus_names(self):
+        self.assertEqual(self.reasons("", bus="org.freedesktop.Notifications=talk\norg.example.App=own\n"
+                                              "org.example.App.Helper=own\norg.mpris.MediaPlayer2.app=own\n"
+                                              "org.anything.Else=see\norg.freedesktop.Flatpak=none",
+                                      system="org.freedesktop.UPower=talk"), [])
+        for bus, reason in (("org.freedesktop.Flatpak=talk", "session bus talk org.freedesktop.Flatpak"),
+                            ("org.freedesktop.*=talk", "session bus talk org.freedesktop.*"),
+                            ("org.example.Other=own", "session bus own org.example.Other"),
+                            ("org.freedesktop.secrets=talk", "session bus talk org.freedesktop.secrets"),
+                            ("org.gnome.Shell=talk", "session bus talk org.gnome.Shell")):
+            self.assertEqual(self.reasons("", bus=bus), [reason], bus)
+        self.assertEqual(self.reasons("", bus="org.freedesktop.secrets=talk", luma=True), [])
+        self.assertEqual(self.reasons("", system="org.freedesktop.NetworkManager=talk"),
+                         ["system bus talk org.freedesktop.NetworkManager"])
+        self.assertEqual(self.reasons("", system="org.freedesktop.UPower=see"), ["system bus see org.freedesktop.UPower"])
+
+    def test_unknown_or_unreadable_is_full_control(self):
+        parser = flatpak_permissions._keyfile("[Context]\nsockets=wayland;\n\n[Something New]\nx=y\n")
+        self.assertEqual(flatpak_guard.full_control_reasons(parser, "a.b", with_luma_flatpak=False),
+                         ["unknown section Something New"])
+        with mock.patch.dict(flatpak_guard._NARROW, {}, clear=True), \
+                mock.patch.object(flatpak_guard, "narrow_grants", return_value={}):
+            self.assertTrue(flatpak_guard.full_control(flatpak_permissions._keyfile("[Context]\n"), "a.b"))
+        self.assertTrue(flatpak_guard.full_control(None, "a.b"))  # unparsable
+
+    def test_one_file_for_every_reader(self):
+        grants = flatpak_guard.narrow_grants()
+        self.assertEqual(grants["schema"], "org.projectluma.flatpak-narrow-grants/v1")
+        for group in grants["filesystems"].values():
+            self.assertTrue(group["why"])  # every entry says why
+        for name in ("sockets", "devices", "features", "shared"):
+            self.assertTrue(all(grants[name].values()))
 
 
 class Authority(FakeFlatpak, unittest.TestCase):
