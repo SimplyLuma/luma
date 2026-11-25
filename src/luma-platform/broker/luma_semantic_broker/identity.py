@@ -159,6 +159,23 @@ class IdentityResolver:
         except ValidationError as error:
             raise IdentityError("semantic caller's sandbox names no valid app") from error
 
+    def _require_native(self, pid: int) -> None:
+        process = self._proc_root / str(pid)
+        try:
+            root, own_root = (process / "root").stat(), (self._proc_root / "self/root").stat()
+            same_host = ((root.st_dev, root.st_ino) == (own_root.st_dev, own_root.st_ino)
+                         and os.readlink(process / "ns/mnt") == os.readlink(self._proc_root / "self/ns/mnt"))
+            executable = os.readlink(process / "exe").removesuffix(" (deleted)")
+            lines = (process / "cgroup").read_text(encoding="utf-8").strip().splitlines()
+        except (OSError, UnicodeError) as error:
+            raise IdentityError("semantic caller could not be read") from error
+        if not same_host:
+            raise IdentityError("semantic caller is in another filesystem")
+        leaf = lines[-1].rstrip("/").rsplit("/", 1)[-1] if lines else ""
+        if (leaf.startswith("app-luma-") and leaf.endswith(".scope")) or \
+                os.path.basename(executable) in {"xdg-dbus-proxy", "flatpak-dbus-proxy"}:
+            raise IdentityError("semantic caller is a Luma launcher sandbox")
+
     def _cgroup_id(self, pid: int) -> str | None:
         try:
             lines = (self._proc_root / str(pid) / "cgroup").read_text(
@@ -220,6 +237,11 @@ class IdentityResolver:
                 pid=pid,
                 strength=IdentityStrength.SANDBOXED,
             )
+        # Not a Flatpak: a native caller must be this session's own program,
+        # seen in the broker's filesystem, readable, and not one of Luma's
+        # launcher sandboxes (store apps, capsules, AppImages run in an
+        # app-luma-* scope behind a host xdg-dbus-proxy with no .flatpak-info).
+        self._require_native(pid)
         cgroup_id = self._cgroup_id(pid)
         if cgroup_id:
             _, label = self._desktop_lookup(cgroup_id)
