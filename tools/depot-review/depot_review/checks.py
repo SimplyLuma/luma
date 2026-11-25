@@ -146,10 +146,10 @@ def permission_checks(all_facts: list[dict], declared_raw) -> tuple[list[dict], 
                                       "your app's sandbox settings.")]
     if control:
         # Not a failure: shown to the reviewer and, as "full control", to people before they install.
-        out.append(check("full-control", True, "Your app has full control of the person's account: it is "
-                                               "given their whole home folder or the host, the session bus, or "
-                                               "host commands. Depot shows this as full control before install.",
-                         full_control=True))
+        reasons = sorted({r for facts in all_facts for r in (facts.get("reach") or {}).get("full_control_reasons", [])})
+        out.append(check("full-control", True, "Your app is given more than a sandbox's narrow grants, so Depot "
+                                               "shows it as full control before install: " + "; ".join(reasons[:8]),
+                         full_control=True, reasons=reasons))
     summary = {"declared": declared, "detected": {w: detected[w] for w in words.WORDS if w in detected},
                "declared_not_detected": [w for w in declared if w not in detected], "notes": notes,
                "full_control": control}

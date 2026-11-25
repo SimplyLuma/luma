@@ -228,7 +228,7 @@ def _planned_override(app_id: str, override: Path, original: str | None, argumen
     """The whole override, composed before anything is written: the person's own (narrowed),
     removals already there, Luma's lines, and what the guard takes away, by flatpak's spelling
     (``flatpak_guard.cancellations``, read before writing so no start sees a wider override)."""
-    from .flatpak_guard import (CORE, STORE_NAMES, USER_DIRS_FILES, cancellations, full_control, guarded,
+    from .flatpak_guard import (CORE, STORE_NAMES, USER_DIRS_FILES, cancellations, escapes, guarded,
                                 installations_of, permissions, warn)
     try:
         entries, shared = installations_of(app_id, runner=runner)
@@ -249,7 +249,7 @@ def _planned_override(app_id: str, override: Path, original: str | None, argumen
         found_places, found_names = cancellations(app_id, parser, shared, locks=locks)
         places += found_places
         names += found_names
-        control = control or full_control(parser)
+        control = control or escapes(parser)
     if closed:  # fail closed: the guard's next run gives back what it can verify
         places += [*guarded(), *CORE]
         names += list(STORE_NAMES)
@@ -463,11 +463,9 @@ def forget(app_id: str, *, installed: bool | None = None, runner=subprocess.run)
         backup = None
     if isinstance(backup, dict) and "original_override" in backup:
         if installed:
+            # The copy that stays keeps the guard's lines: composed as apply() composes.
             original = narrow_override(backup.get("original_override"), declared_metadata(app_id, runner))
-            if original:
-                _write_atomically(override, original)
-            else:
-                override.unlink(missing_ok=True)
+            _write_atomically(override, _planned_override(app_id, override, original, [], runner=runner))
         else:
             override.unlink(missing_ok=True)
     elif not installed:

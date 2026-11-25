@@ -1,0 +1,163 @@
+{
+  "schema": "org.projectluma.flatpak-narrow-grants/v1",
+  "about": "A Flatpak is NOT full control only if every filesystem, socket, device and bus name it effectively has (flatpak's canonical, runtime-merged permissions) is listed here. Anything else, unknown or unparsable is full control. An entry is here only if the grant cannot reach outside the sandbox or into protected paths; each says why. Read by luma_installer.flatpak_guard.narrow_grants() for the guard, depot-review and AppPermissions1's full_control.",
+  "filesystems": {
+    "user_folders": {
+      "keys": [
+        "xdg-desktop",
+        "xdg-documents",
+        "xdg-download",
+        "xdg-music",
+        "xdg-pictures",
+        "xdg-public-share",
+        "xdg-templates",
+        "xdg-videos"
+      ],
+      "subfolders": true,
+      "modes": [
+        "ro",
+        "rw",
+        "create"
+      ],
+      "why": "The person's own document folders. Not home, not hidden folders, not other applications' data. Where they lie is read from user-dirs.dirs, which no application other than a full-control one may write (the guard makes it read-only); flatpak ignores a user folder that is the home folder itself; a subfolder an application could plant a link at is taken away by the guard."
+    },
+    "own_data": {
+      "keys": [
+        "~/.var/app/{app}",
+        "xdg-run/app/{app}"
+      ],
+      "subfolders": true,
+      "modes": [
+        "ro",
+        "rw",
+        "create"
+      ],
+      "why": "The application's own data and runtime folders, which flatpak gives it anyway."
+    },
+    "pipewire": {
+      "keys": [
+        "xdg-run/pipewire-0"
+      ],
+      "subfolders": false,
+      "modes": [
+        "ro",
+        "rw",
+        "create"
+      ],
+      "why": "PipeWire's socket. WirePlumber names a Flatpak client by its ID and applies the camera, microphone and screen permissions to it; the socket gives no files."
+    },
+    "read_only_look": {
+      "keys": [
+        "xdg-config/kdeglobals",
+        "xdg-config/gtk-3.0",
+        "xdg-config/gtk-4.0",
+        "xdg-config/fontconfig",
+        "xdg-data/fonts",
+        "xdg-data/icons",
+        "xdg-data/themes",
+        "~/.fonts",
+        "~/.icons",
+        "~/.themes"
+      ],
+      "subfolders": false,
+      "modes": [
+        "ro"
+      ],
+      "why": "Read-only theme, font and toolkit settings, so the application looks like the rest of the desktop. Read-only: nothing it can change, nothing secret, nothing that starts a program."
+    },
+    "removable_media": {
+      "keys": [
+        "/media",
+        "/run/media",
+        "/mnt"
+      ],
+      "subfolders": true,
+      "modes": [
+        "ro",
+        "rw",
+        "create"
+      ],
+      "why": "Removable and mounted volumes. Not the home folder, not the system; Luma mounts nothing of its own there."
+    },
+    "inert_sockets": {
+      "keys": [
+        "xdg-run/speech-dispatcher",
+        "xdg-run/gamescope-0"
+      ],
+      "subfolders": false,
+      "modes": [
+        "ro",
+        "rw",
+        "create"
+      ],
+      "why": "Speech output (the client sends text to be read aloud; it can choose only modules the system configured) and gamescope's display socket (a compositor, like Wayland; nothing listens on a Luma desktop). Neither gives files or runs anything."
+    }
+  },
+  "sockets": {
+    "wayland": "The Wayland compositor: a window, its own input and clipboard through the compositor's rules; no files, no other window's input.",
+    "fallback-x11": "Only used when there is no Wayland display. Luma's sessions are Wayland, so it is never given the X server.",
+    "inherit-wayland-socket": "The same Wayland connection, inherited.",
+    "cups": "Submits print jobs as the person; changing printers or their filters needs an administrator."
+  },
+  "sockets_with_luma_flatpak": {
+    "pulseaudio": "With Luma's flatpak the application gets a PulseAudio server of its own: no module loading, recording only with the microphone permission. A stock flatpak gives it the session's server, which can load modules that write files: full control."
+  },
+  "devices": {
+    "dri": "GPU render nodes for drawing; no files, no other application's memory.",
+    "kvm": "Hardware virtualisation for emulators and virtual machines; the guest runs inside the application, the host is not reachable through it."
+  },
+  "session_bus": {
+    "talk": {
+      "names": [
+        "org.freedesktop.Notifications",
+        "org.kde.StatusNotifierWatcher",
+        "org.kde.StatusNotifierItem",
+        "com.canonical.AppMenu.Registrar",
+        "com.canonical.indicator.application",
+        "org.ayatana.indicator.application",
+        "org.freedesktop.ScreenSaver",
+        "org.gnome.ScreenSaver",
+        "org.kde.KGlobalSettings",
+        "org.kde.kconfig.notify",
+        "com.canonical.Unity.LauncherEntry"
+      ],
+      "why": "Notifications, tray icons, the global menu, keeping the screen awake, dock badges and KDE's settings-changed signals: each answers the caller about itself, or carries only signals, and runs nothing."
+    },
+    "talk_with_luma_flatpak": {
+      "names": [
+        "org.freedesktop.secrets"
+      ],
+      "why": "With Luma's flatpak this is the application's own keyring broker, which keeps it to the entries it saved itself. A stock flatpak gives it the whole keyring: full control."
+    },
+    "own": {
+      "names": [
+        "{app}",
+        "{app}.*",
+        "org.mpris.MediaPlayer2.*"
+      ],
+      "why": "Its own name and a media-player name: owning a name gives the application nothing of anyone else."
+    },
+    "see": "Seeing a name only tells the application that it exists."
+  },
+  "system_bus": {
+    "talk": {
+      "names": [
+        "org.freedesktop.UPower",
+        "org.freedesktop.Avahi"
+      ],
+      "why": "Battery state and local network name lookup: read-only answers about the device."
+    }
+  },
+  "shared": {
+    "network": "The network: no files, no host commands.",
+    "ipc": "The person's System V shared memory (MIT-SHM for drawing); no files, no host commands."
+  },
+  "features": {
+    "multiarch": "32-bit libraries inside the sandbox.",
+    "devel": "Debugging its own processes inside the sandbox (ptrace, perf); the host is not reachable.",
+    "per-app-dev-shm": "Shared memory between its own instances only."
+  },
+  "known_sections": {
+    "X-DConf": "Flatpak copies the application's own dconf settings (its migrate-path, which must match its ID) into its own store once; it grants nothing."
+  }
+}
