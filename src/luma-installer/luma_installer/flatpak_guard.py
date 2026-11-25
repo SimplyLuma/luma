@@ -234,6 +234,35 @@ def extra_installations(root: Path = Path("/etc/flatpak/installations.d")) -> li
 LUMA_REMOTE_DEFINITIONS = (Path("/usr/share/luma/installer/luma.flatpakrepo"),)
 
 
+def _primary_keys(data: bytes) -> int:
+    """How many primary public keys an OpenPGP keyring holds (-1: unreadable)."""
+    count, index = 0, 0
+    while index < len(data):
+        tag = data[index]
+        if not tag & 0x80:
+            return -1
+        if tag & 0x40:
+            kind, index = tag & 0x3F, index + 1
+            first = data[index] if index < len(data) else 255
+            if first < 192:
+                length, index = first, index + 1
+            elif first < 224:
+                length, index = ((first - 192) << 8) + data[index + 1] + 192, index + 2
+            elif first == 255:
+                length, index = int.from_bytes(data[index + 1:index + 5], "big"), index + 5
+            else:
+                return -1
+        else:
+            kind, size = (tag >> 2) & 0x0F, tag & 0x03
+            width = {0: 1, 1: 2, 2: 4}.get(size, 0)
+            if not width:
+                return -1
+            length, index = int.from_bytes(data[index + 1:index + 1 + width], "big"), index + 1 + width
+        count += kind == 6
+        index += length
+    return count
+
+
 def _openpgp_fingerprint(data: bytes) -> str:
     """The v4 fingerprint of the first public key in an OpenPGP key or keyring."""
     import hashlib
@@ -292,10 +321,13 @@ def luma_remote_pinned(base: Path | None = None) -> bool:
         section = f'remote "{LUMA_REMOTE}"'
         configured = parser.get(section, "url").rstrip("/")
         verifies = parser.get(section, "gpg-verify", fallback="true").lower() == "true"
+        elsewhere = parser.has_option(section, "gpgkeypath")
         key = (base / f"repo/{LUMA_REMOTE}.trustedkeys.gpg").read_bytes()
     except (OSError, UnicodeError, configparser.Error):
         return False
-    return configured == url and verifies and _openpgp_fingerprint(key) == fingerprint
+    # Exactly Luma's key: one primary key, none read from anywhere else.
+    return configured == url and verifies and not elsewhere and _primary_keys(key) == 1 and \
+        _openpgp_fingerprint(key) == fingerprint
 
 
 def luma_origin(app: str, data_home: Path | None = None) -> bool:
@@ -308,11 +340,41 @@ def luma_origin(app: str, data_home: Path | None = None) -> bool:
     return deploy.exists() and _origin(deploy) == LUMA_REMOTE and luma_remote_pinned()
 
 
-def reserved_id(app: str, grants: dict | None = None) -> bool:
-    """An ID that would own names others answer to (``reserved_ids`` in the list)."""
+def reserved_id(app: str, grants: dict | None = None, services: list[str] | None = None) -> bool:
+    """An ID that would own names others answer to: inside a reserved namespace (``reserved_ids``
+    in the list), or equal to or a prefix of a session service's name (``services``)."""
     prefixes = (grants or narrow_grants()).get("reserved_ids", {}).get("prefixes", [])
-    return any(app == prefix.rstrip(".") or app.startswith(prefix) or prefix.startswith(app + ".")
-               for prefix in prefixes)
+    if any(app == prefix.rstrip(".") or app.startswith(prefix) or prefix.startswith(app + ".") for prefix in prefixes):
+        return True
+    return any(name == app or name.startswith(app + ".") for name in services or [])
+
+
+_SERVICES: list[list[str]] = []
+
+
+def session_service_names(data_home: Path | None = None) -> list[str]:
+    """Well-known names on the session bus, running or activatable, that no Flatpak provides
+    (a Flatpak's own exported services are its own names)."""
+    if _SERVICES:
+        return _SERVICES[0]
+    names: set[str] = set()
+    try:
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio, GLib
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        for method in ("ListNames", "ListActivatableNames"):
+            reply = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method,
+                                  None, GLib.VariantType("(as)"), Gio.DBusCallFlags.NONE, 5000, None)
+            names |= {name for name in reply.unpack()[0] if not name.startswith(":")}
+    except Exception:  # noqa: BLE001 - the static list still applies
+        names = set()
+    data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    exported = set()
+    for root in (data_home / "flatpak/exports/share/dbus-1/services", SYSTEM_INSTALLATION / "exports/share/dbus-1/services"):
+        exported |= {path.stem for path in root.glob("*.service")} if root.is_dir() else set()
+    _SERVICES.append(sorted(names - exported - {"org.freedesktop.DBus"}))
+    return _SERVICES[0]
 
 
 def installed_metadata(data_home: Path | None = None) -> dict[str, str]:
@@ -553,7 +615,8 @@ def _filesystem_narrow(key: str, app: str, grants: dict) -> bool:
 
 
 def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
-                         with_luma_flatpak: bool | None = None, first_party: bool = False) -> list[str]:
+                         with_luma_flatpak: bool | None = None, first_party: bool = False,
+                         services: list[str] | None = None) -> list[str]:
     """Why an application is full control: every grant it effectively has that is not on the list
     of narrow grants (``narrow_grants``). Empty: it is not. Unreadable or unknown: full control."""
     grants = narrow_grants()
@@ -565,7 +628,7 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
     reasons: list[str] = []
     if not app:
         reasons.append("no application ID")
-    elif reserved_id(app, grants) and not first_party:
+    elif reserved_id(app, grants, services) and not first_party:
         reasons.append(f"application ID {app} is in a reserved namespace")
     if parser.has_section("Context"):
         reasons += [f"context key {key}" for key, _value in parser.items("Context")
@@ -610,13 +673,14 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
     return reasons
 
 
-def full_control(parser: configparser.ConfigParser, app: str = "", *, first_party: bool = False) -> bool:
+def full_control(parser: configparser.ConfigParser, app: str = "", *, first_party: bool = False,
+                 services: list[str] | None = None) -> bool:
     """Not full control only when every grant it effectively has is a narrow one (``narrow_grants``):
     a document folder, its own data, the display, the GPU and the like. Anything else (home, host,
     any other path, the session bus, a wildcard, host commands, devices=all, anything unknown) can
     reach outside its sandbox or round Luma's covers, and is disclosed as full control."""
     try:
-        return bool(full_control_reasons(parser, app, first_party=first_party))
+        return bool(full_control_reasons(parser, app, first_party=first_party, services=services))
     except Exception:  # noqa: BLE001 - unparsable: full control
         return True
 
@@ -806,7 +870,18 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         found_places, found_names = cancellations(app, parser, shared, locks=locks)
         places += found_places
         names += found_names
-        control = control or full_control(parser, app, first_party=luma_origin(app, data_home))
+        first = luma_origin(app, data_home)
+        control = control or full_control(parser, app, first_party=first, services=session_service_names(data_home))
+        from .flatpak_permissions import FIRST_PARTY
+        if not first and app.startswith(FIRST_PARTY):
+            # A Luma name without Luma's origin (a user copy that appeared later, a sideloaded bundle) gets
+            # the protected-path exclusions an override written for Luma's own copy left out.
+            from .flatpak_permissions import exclusions
+            for argument in exclusions(app, _list(parser, "filesystems")):
+                if argument.startswith("--nofilesystem="):
+                    places.append(argument.split("=", 1)[1])
+                elif argument.startswith("--filesystem=") and argument.endswith(":ro"):
+                    locks.append(argument.split("=", 1)[1][:-3])
         escape = escape or escapes(parser)
     if store is not None:
         try:
