@@ -462,14 +462,6 @@ def popularity(meta: Path, family: str, names: list[str]) -> tuple[dict[str, flo
     return weight, weight
 
 
-def fill_add_on_of(reviewed: dict, candidate: dict) -> None:
-    """A reviewed "application" without a host takes the archive's add_on_of (the decision stays)."""
-    if reviewed.get("kind") == candidate.get("kind") == c.APPLICATION and candidate.get("add_on_of") and \
-            not reviewed.get("add_on_of") and not reviewed.get("choices") and \
-            any(ARCHIVE_ADD_ON in reason for reason in candidate.get("reasons", ())):
-        reviewed["add_on_of"] = candidate["add_on_of"]
-
-
 def finalize(meta: Path, candidates: list[Path], out: Path, queues: Path, review: int,
              keep: Path | None = None) -> dict:
     """Recompute opinions, keep the harm-relevant queue, rank it by installs and mark the top
@@ -491,7 +483,6 @@ def finalize(meta: Path, candidates: list[Path], out: Path, queues: Path, review
             for name, entry in kept_entries[release].items():
                 if name in data["entries"]:
                     data["entries"][name]["agreement"] = "reviewed"
-                    fill_add_on_of(entry, data["entries"][name])
             data["list_version"] = int(previous.get("list_version", 1)) + 1
         family = "deb" if release.startswith("ubuntu") else "rpm"
         rows, unanimous, audited = review_queue.queue_rows(data["entries"], release)

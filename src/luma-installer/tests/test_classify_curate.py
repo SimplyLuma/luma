@@ -62,17 +62,6 @@ class ArchiveHost(unittest.TestCase):
         choice = c.Classification(c.CHOICE, ("x",), choices=(c.WORKSPACE, c.SYSTEM_MODULE), default=c.WORKSPACE)
         self.assertIs(curate.with_archive_host(item, choice, LAUNCHERS, BY_SOURCE), choice)
 
-    def test_reviewed_application_takes_the_host(self) -> None:
-        reviewed = {"kind": "application", "agreement": "reviewed"}
-        archive = {"kind": "application", "add_on_of": "marble", "reasons": [f"x ({curate.ARCHIVE_ADD_ON})"]}
-        curate.fill_add_on_of(reviewed, {"kind": "application", "add_on_of": "marble"})  # the request's: kept as is
-        self.assertNotIn("add_on_of", reviewed)
-        curate.fill_add_on_of(reviewed, archive)
-        self.assertEqual(reviewed["add_on_of"], "marble")
-        system = {"kind": "system-module", "agreement": "reviewed"}
-        curate.fill_add_on_of(system, archive)
-        self.assertNotIn("add_on_of", system)
-
 
 if __name__ == "__main__":
     unittest.main()
