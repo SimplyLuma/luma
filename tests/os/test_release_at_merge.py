@@ -165,6 +165,10 @@ class Pending(unittest.TestCase):
         self.assertEqual(plan['gnome-shell']['to'], '1.luma.203%{?dist}')
         self.assertEqual(list(plan), ['gnome-shell'])
 
+    def test_shell_presentation_is_shell_source(self):
+        self.repo.commit('handheld', {'src/luma-shell-presentation/presentation.js': 'two\n'})
+        self.assertEqual(list(pr.pending(self.repo.root, self.base, 'HEAD')), ['gnome-shell'])
+
     def test_markdown_and_tests_ship_nothing(self):
         self.repo.commit('docs', {'src/luma-foo/README.md': 'two\n', 'src/luma-foo/tests/test_x.py': 'x\n'})
         self.assertEqual(pr.pending(self.repo.root, self.base, 'HEAD'), {})
