@@ -573,22 +573,37 @@ class NarrowGrants(unittest.TestCase):
     def test_reserved_ids_are_full_control_unless_luma_s_own(self):
         for app in ("io.luma.Secrets", "org.freedesktop.impl.portal", "org.gnome.Shell", "org.gnome.Shell.Extensions",
                     "org.gnome.SettingsDaemon.X", "org.gnome.keyring.Y", "org.kde.KWin", "org.kde.plasmashell",
-                    "org.projectluma.Depot", "org.freedesktop.Bustle", "org.freedesktop"):
+                    "org.projectluma.Depot", "org.freedesktop.secrets", "org.freedesktop", "org.freedesktop.portal",
+                    "org.project_luma.ShellState1", "org.kde.plasma.Foo"):
             self.assertEqual(self.reasons("sockets=wayland;", app=app), [f"application ID {app} is in a reserved namespace"],
                              app)
         self.assertEqual(flatpak_guard.full_control_reasons(flatpak_permissions._keyfile("[Context]\nsockets=wayland;\n"),
                                                             "org.projectluma.Notes", with_luma_flatpak=False,
                                                             first_party=True), [])
         self.assertEqual(self.reasons("sockets=wayland;", app="org.gnome.Calculator"), [])
+        # Soft: installable, disclosed. Session namespaces, the rest of freedesktop.org's projects, and an ID
+        # equal to or above a session service in the list (reserved_ids.soft.services).
         for app in ("org.gtk.vfs.Daemon", "org.a11y.Bus", "ca.desrt.dconf", "org.gnome.OnlineAccounts",
-                    "org.gnome.evolution.dataserver.Sources5", "com.canonical.Unity", "org.ayatana.Indicator"):
-            self.assertTrue(self.reasons("sockets=wayland;", app=app), app)
-        # A session service in the list (reserved_ids.services): an ID equal to or above its name.
-        for app in ("org.gnome.Settings", "org.gtk", "org.gnome.Epiphany", "org.project_luma.ShellState1",
+                    "org.gnome.evolution.dataserver.Sources5", "com.canonical.Unity", "org.ayatana.Indicator",
+                    "org.freedesktop.Bustle", "org.freedesktop.fwupd", "org.gnome.Settings", "org.gtk",
+                    "org.gnome.Epiphany", "org.gnome.NautilusPreviewer", "com.feralinteractive.GameMode",
                     "org.pulseaudio", "io.snapcraft"):
-            self.assertTrue(self.reasons("sockets=wayland;", app=app), app)
-        for app in ("org.gnome.SettingsX", "org.gtk.Demo4", "org.gnome.Epiphany.Devel"):
+            self.assertEqual(flatpak_guard.reserved_tier(app), "soft", app)
+            self.assertFalse(flatpak_guard.reserved_id(app), app)
+            self.assertEqual(self.reasons("sockets=wayland;", app=app),
+                             [f"application ID {app} can take over a system service name"], app)
+        for app in ("org.gnome.SettingsX", "org.gtk.Demo4", "org.gnome.Epiphany.Devel", "org.kde.plasmatube",
+                    "org.gnome.Calculator"):
+            self.assertEqual(flatpak_guard.reserved_tier(app), "", app)
             self.assertEqual(self.reasons("sockets=wayland;", app=app), [], app)
+
+    def test_flathub_s_own_applications_are_never_refused(self):
+        # Every Flathub ID the hard tier once caught, and every one the soft tier catches (2026-11-24).
+        for app in ("org.freedesktop.Bustle", "org.freedesktop.GstDebugViewer", "org.freedesktop.Piper",
+                    "org.freedesktop.Tuhi", "org.freedesktop.adriconf", "org.freedesktop.appstream-glib",
+                    "org.freedesktop.appstream.cli", "org.freedesktop.appstream.generator", "org.freedesktop.fwupd",
+                    "org.gnome.Epiphany", "org.kde.plasmatube", "ca.desrt.dconf-editor", "org.gnome.Extensions"):
+            self.assertFalse(flatpak_guard.reserved_id(app), app)
 
     def test_reserved_is_the_same_whether_or_not_anything_runs(self):
         # Only the list decides: no bus is asked, and a Flatpak's own exported services change nothing.
@@ -596,7 +611,8 @@ class NarrowGrants(unittest.TestCase):
         parser = flatpak_permissions._keyfile("[Context]\nsockets=wayland;\n")
         ids = ("org.example.Running", "org.gnome.Settings", "org.gnome.Calculator", "org.freedesktop.Evil")
         def judge():
-            return {app: (flatpak_guard.reserved_id(app), flatpak_guard.full_control(parser, app)) for app in ids}
+            return {app: (flatpak_guard.reserved_id(app), flatpak_guard.full_control(parser, app),
+                          flatpak_guard.reserved_tier(app)) for app in ids}
         stopped = judge()
         with Session() as session:
             services = session.home / ".local/share/flatpak/exports/share/dbus-1/services"
@@ -609,6 +625,9 @@ class NarrowGrants(unittest.TestCase):
                 running = judge()
         self.assertEqual(stopped, running)
         self.assertEqual({app: value[0] for app, value in stopped.items()},
+                         {"org.example.Running": False, "org.gnome.Settings": False, "org.gnome.Calculator": False,
+                          "org.freedesktop.Evil": False})
+        self.assertEqual({app: value[1] for app, value in stopped.items()},
                          {"org.example.Running": False, "org.gnome.Settings": True, "org.gnome.Calculator": False,
                           "org.freedesktop.Evil": True})
 
@@ -758,7 +777,7 @@ class LumaNames(FakeFlatpak, unittest.TestCase):
         from luma_installer import backends
         from luma_installer.errors import InstallerError
         for kind in ("flatpak", "flatpakref"):  # a bundle; a reference (its remote is this person's own)
-            for app in ("org.freedesktop.impl.portal.Evil", "org.gnome.Settings", "org.projectluma.Notes"):
+            for app in ("org.freedesktop.impl.portal.Evil", "org.gnome.Shell.Evil", "org.projectluma.Notes"):
                 report = mock.Mock(kind=kind, title="X", details={"Application ID": app})
                 with mock.patch.dict(sys.modules, {"luma_installer.flatpak_backend": mock.Mock()}):
                     with self.assertRaises(InstallerError, msg=(kind, app)):
@@ -768,16 +787,16 @@ class LumaNames(FakeFlatpak, unittest.TestCase):
     def test_the_transaction_judges_every_ref_whatever_the_file_said(self):
         # A reference named harmlessly that resolves to a reserved application: refused at ready.
         operations = [mock.Mock(get_ref=mock.Mock(return_value=ref)) for ref in
-                      ("runtime/org.freedesktop.Platform/x86_64/24.08", "app/org.gnome.Settings/x86_64/stable",
-                       "app/org.example.Fine/x86_64/stable")]
-        self.assertEqual(flatpak_guard.reserved_apps(operations), ["org.gnome.Settings"])
+                      ("runtime/org.freedesktop.Platform/x86_64/24.08", "app/org.freedesktop.secrets/x86_64/stable",
+                       "app/org.example.Fine/x86_64/stable", "app/org.gnome.Epiphany/x86_64/stable")]
+        self.assertEqual(flatpak_guard.reserved_apps(operations), ["org.freedesktop.secrets"])
         self.assertEqual(flatpak_guard.reserved_apps(operations[2:]), [])
 
     def test_depot_refuses_a_reserved_id_from_any_remote_but_luma_s(self):
         from luma_installer import depot_flatpak
         resolved = mock.Mock(side_effect=RuntimeError("resolved"))
         with mock.patch.object(depot_flatpak, "resolve", resolved):
-            for app in ("org.freedesktop.impl.portal.Evil", "org.projectluma.Notes", "org.gnome.Settings"):
+            for app in ("org.freedesktop.impl.portal.Evil", "org.projectluma.Notes", "org.kde.KWin"):
                 source = mock.Mock(remote="flathub", app_id=app)
                 with self.assertRaises(depot_flatpak.SourceUnavailable, msg=app):
                     depot_flatpak.transaction(mock.Mock(), source)
@@ -785,8 +804,9 @@ class LumaNames(FakeFlatpak, unittest.TestCase):
             # Luma's own remote (validated as Luma's in the transaction's ready check) goes on to resolve.
             with self.assertRaisesRegex(RuntimeError, "resolved"):
                 depot_flatpak.transaction(mock.Mock(), mock.Mock(remote="luma", app_id="org.projectluma.Notes"))
-            with self.assertRaisesRegex(RuntimeError, "resolved"):
-                depot_flatpak.transaction(mock.Mock(), mock.Mock(remote="flathub", app_id="org.gnome.Calculator"))
+            for app in ("org.gnome.Calculator", "org.gnome.Epiphany", "org.freedesktop.Bustle"):  # soft: installable
+                with self.assertRaisesRegex(RuntimeError, "resolved"):
+                    depot_flatpak.transaction(mock.Mock(), mock.Mock(remote="flathub", app_id=app))
 
 
 class ReadOnlySocket(unittest.TestCase):
