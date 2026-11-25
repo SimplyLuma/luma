@@ -22,6 +22,10 @@ Measured on main from 2026-11-16 to 2026-11-23: 40 commits were re-bumps, merges
 6. **Admission checks content, not ancestry.** A cohort is admitted when its recipes and sources at the commit it was built from, with the releases its build recorded (`RELEASE-CANDIDATE.json`, inside the digest-checked archive), match the checkout byte for byte. Provider pins in `inputs.env` are compared by key. The source commit is fetched when the checkout lacks it, so a squash-merged pull request's cohort is admitted like any other. The 2026-11-18 failure, where a squash merge left the pinned commit off main, cannot recur.
 7. **Nothing builds from a commit with unreleased changes.** `release-at-merge.py pending` lists merged source changes that have no release commit yet. `tools/nightly-preflight.py` refuses such a commit (exit 2) and names the last commit before the first unreleased merge. `scripts/os/nightly.sh` stops on it too. Preflight takes RPMs only from the runs that the commit which set a pin names. A sibling RPM comes along only when the same commit pinned it, so another pull request's build of the same NEVRA is never picked up.
 
+## Interim forge
+
+While GitHub is unavailable, `tools/interim/merge-branch.sh` merges on luma-build. It runs `release-at-merge.py commit` on each merge commit, which writes the release commit at once (author `Luma interim release`, `Release-through: <merge>`). Interim CI builds that release commit, and main fast-forwards to it, so every pin on interim main names RPMs built from exactly that tree and no commit on main has unreleased changes. Source checks see the merge and its release as one commit on main, so checks that read `HEAD^1` see the whole change. The release job counts both identities' commits, so it carries on from the last interim release when GitHub returns.
+
 ## What "changed source" means
 
 `scripts/os/lib/package_releases.py` lists each package with its sources:
@@ -37,6 +41,7 @@ Markdown and tests ship nothing. An edit to a spec or spec patch other than its 
 ## Consequences
 
 - Release-number collisions between open pull requests are gone, and so are release-only edits to `inputs.env`. Pull requests rebuild only the components whose sources they change.
+- `SUPPORTED_INSTALLER_RELEASE` (`luma_installer/app_host_compatibility.py`) is written with luma-application-installer's release (`package_releases.DERIVED`). Its sources are in Depot's fingerprint, so each installer release still needs a Depot reseal.
 - Every source change gets a release: the previous check covered 41 packages, and this one covers 116. Its scan of the past week of main found a luma-connect-sync source change (#580) that no release followed.
 - A merge reaches the nightly once its release commit lands. That is seconds after the merge when the pull request's build was exact, or one rebuild later when it was not.
 - `release-build/*` tags stay, so cohort sources and rebuild runs remain fetchable.
