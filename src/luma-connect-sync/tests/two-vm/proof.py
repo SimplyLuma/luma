@@ -237,6 +237,8 @@ class Proof:
             self.enrol(name)
 
     def s_setup(self) -> None:
+        # A reused VM keeps an earlier run's TEST-ONLY words file; luma-sync rightly refuses to write over it.
+        self.ssh("a", f"[ ! -e {HOME}/.recovery-words ] || mv {HOME}/.recovery-words {HOME}/.recovery-words-earlier-run-$(date +%s)")
         out = self.cli("a", f"setup --words-file {HOME}/.recovery-words")
         count = self.ssh("a", f"wc -w < {HOME}/.recovery-words").strip()
         status = self.status("a")
