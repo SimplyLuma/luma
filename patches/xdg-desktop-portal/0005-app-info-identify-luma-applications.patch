@@ -9,7 +9,10 @@ to them, in their own app-luma-NAME-PID.scope. Name them through Luma's
 resolver (org.projectluma.AppPermissions1.Identify, the rules Mutter 0041
 uses) and treat them as sandboxed: permissions are stored under their ID
 and files they are given go through the document portal. One that cannot
-be named is refused instead of being treated as the host.
+be named is refused instead of being treated as the host. Identify is
+asked only of the name's verified owner: the root-owned
+/usr/libexec/luma-app-permissions in luma-app-permissions.service, in the
+portal's own mount namespace.
 ---
  src/meson.build                 |   1 +
  src/xdp-app-info-luma-private.h |  25 +++++
@@ -67,7 +70,7 @@ new file mode 100644
 index 0000000..6c17eb2
 --- /dev/null
 +++ b/src/xdp-app-info-luma.c
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,296 @@
 +/*
 + * Copyright © 2026 Project Luma
 + *
@@ -94,12 +97,18 @@ index 0000000..6c17eb2
 +#include "xdp-app-info-luma-private.h"
 +
 +#include <gio/gio.h>
++#include <gio/gunixfdlist.h>
++#include <stdlib.h>
 +#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
 +
 +#define LUMA_ENGINE_ID "org.projectluma"
 +#define LUMA_DOMAIN ":luma_application.process:"
 +#define LUMA_PERMISSIONS_NAME "org.projectluma.AppPermissions1"
 +#define LUMA_PERMISSIONS_PATH "/org/projectluma/AppPermissions"
++#define LUMA_PERMISSIONS_PROGRAM "/usr/libexec/luma-app-permissions"
++#define LUMA_PERMISSIONS_UNIT "luma-app-permissions.service"
 +
 +struct _XdpAppInfoLuma
 +{
@@ -153,6 +162,116 @@ index 0000000..6c17eb2
 +  return FALSE;
 +}
 +
++/* The process a pidfd refers to, from /proc/self/fdinfo; 0 when it has gone. */
++static int
++pidfd_pid (int pidfd)
++{
++  g_autofree char *name = g_strdup_printf ("fdinfo/%d", pidfd);
++  g_autofree char *info = read_proc (getpid (), name);
++  const char *line;
++
++  if (!info || !(line = strstr (info, "\nPid:")))
++    return 0;
++  return atoi (line + strlen ("\nPid:"));
++}
++
++static gboolean
++same_link (int         pid,
++           const char *name)
++{
++  g_autofree char *theirs_path = g_strdup_printf ("/proc/%d/%s", pid, name);
++  g_autofree char *ours_path = g_strdup_printf ("/proc/self/%s", name);
++  g_autofree char *theirs = g_file_read_link (theirs_path, NULL);
++  g_autofree char *ours = g_file_read_link (ours_path, NULL);
++
++  return theirs && ours && g_str_equal (theirs, ours);
++}
++
++/* The unique name of the installer's permission service, once its owner is
++ * shown to be that service by its process: the root-owned
++ * /usr/libexec/luma-app-permissions, run by its own user unit, on this
++ * filesystem. Whoever else holds the name (a host program that took it
++ * first) is never asked to name an application. */
++static char *
++verified_permissions_owner (GDBusConnection  *bus,
++                            GError          **error)
++{
++  g_autoptr(GVariant) owner_reply = NULL;
++  g_autoptr(GVariant) credentials = NULL;
++  g_autoptr(GUnixFDList) fds = NULL;
++  g_autofree char *owner = NULL;
++  g_autofree char *cgroup = NULL;
++  g_autofree char *cmdline = NULL;
++  g_autofree char *cmdline_path = NULL;
++  g_autofree char *expected_unit = NULL;
++  g_autoptr(GVariant) values = NULL;
++  g_autoptr(GVariant) index_value = NULL;
++  struct stat program;
++  gsize length = 0;
++  guint32 owner_pid = 0;
++  int pidfd = -1;
++  gboolean verified;
++
++  g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                               "org.freedesktop.DBus", "StartServiceByName",
++                               g_variant_new ("(su)", LUMA_PERMISSIONS_NAME, 0),
++                               NULL, G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
++  owner_reply = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                             "org.freedesktop.DBus", "GetNameOwner",
++                                             g_variant_new ("(s)", LUMA_PERMISSIONS_NAME),
++                                             G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NONE,
++                                             5000, NULL, error);
++  if (!owner_reply)
++    return NULL;
++  g_variant_get (owner_reply, "(s)", &owner);
++
++  credentials = g_dbus_connection_call_with_unix_fd_list_sync (bus, "org.freedesktop.DBus",
++                                                               "/org/freedesktop/DBus",
++                                                               "org.freedesktop.DBus",
++                                                               "GetConnectionCredentials",
++                                                               g_variant_new ("(s)", owner),
++                                                               G_VARIANT_TYPE ("(a{sv})"),
++                                                               G_DBUS_CALL_FLAGS_NONE, 5000,
++                                                               NULL, &fds, NULL, error);
++  if (!credentials)
++    return NULL;
++  values = g_variant_get_child_value (credentials, 0);
++  g_variant_lookup (values, "ProcessID", "u", &owner_pid);
++  index_value = g_variant_lookup_value (values, "ProcessFD", G_VARIANT_TYPE_HANDLE);
++  if (index_value && fds)
++    pidfd = g_unix_fd_list_get (fds, g_variant_get_handle (index_value), NULL);
++
++  cgroup = read_proc ((int) owner_pid, "cgroup");
++  expected_unit = g_strconcat ("/" LUMA_PERMISSIONS_UNIT, "\n", NULL);
++  cmdline_path = g_strdup_printf ("/proc/%u/cmdline", owner_pid);
++  if (!g_file_get_contents (cmdline_path, &cmdline, &length, NULL))
++    g_clear_pointer (&cmdline, g_free);
++
++  verified = owner_pid > 0 &&
++             (pidfd < 0 || pidfd_pid (pidfd) == (int) owner_pid) &&
++             cgroup != NULL && g_str_has_suffix (cgroup, expected_unit) &&
++             same_link ((int) owner_pid, "ns/mnt") &&
++             cmdline != NULL &&
++             (g_str_equal (cmdline, LUMA_PERMISSIONS_PROGRAM) ||
++              (strlen (cmdline) + 1 < length &&
++               g_str_equal (cmdline + strlen (cmdline) + 1, LUMA_PERMISSIONS_PROGRAM))) &&
++             stat (LUMA_PERMISSIONS_PROGRAM, &program) == 0 &&
++             S_ISREG (program.st_mode) && program.st_uid == 0 &&
++             (program.st_mode & 022) == 0 &&
++             (pidfd < 0 || pidfd_pid (pidfd) == (int) owner_pid);
++  if (pidfd >= 0)
++    close (pidfd);
++
++  if (!verified)
++    {
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
++                   "%s is not held by Luma's permission service", LUMA_PERMISSIONS_NAME);
++      return NULL;
++    }
++
++  return g_steal_pointer (&owner);
++}
++
 +static void
 +xdp_app_info_luma_class_init (XdpAppInfoLumaClass *klass)
 +{
@@ -173,6 +292,7 @@ index 0000000..6c17eb2
 +  g_autoptr(GVariant) reply = NULL;
 +  g_autoptr(GError) local_error = NULL;
 +  g_autofree char *instance = NULL;
++  g_autofree char *owner = NULL;
 +  const char *test_app_info_kind;
 +  const char *app_id = NULL;
 +  const char *kind = NULL;
@@ -195,8 +315,10 @@ index 0000000..6c17eb2
 +
 +  bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &local_error);
 +  if (bus)
++    owner = verified_permissions_owner (bus, &local_error);
++  if (owner)
 +    reply = g_dbus_connection_call_sync (bus,
-+                                         LUMA_PERMISSIONS_NAME,
++                                         owner,
 +                                         LUMA_PERMISSIONS_PATH,
 +                                         LUMA_PERMISSIONS_NAME,
 +                                         "Identify",
