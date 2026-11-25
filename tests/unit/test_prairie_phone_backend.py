@@ -407,5 +407,47 @@ class PhoneDaemonCallLogTests(unittest.TestCase):
             self.assertEqual([(r.uid, r.outcome) for r in store.list()], [(f"{call}@100", "rejected")])
             store.close()
 
+class CallAudiodTests(unittest.TestCase):
+    """Mute and speaker go to callaudiod when it is on the session bus (the Flatpak has no wpctl or busctl)."""
+
+    def _callaudio(self, replies):
+        calls = []
+
+        def fake(method, parameters=None, reply="(b)"):
+            calls.append((method, parameters.unpack() if hasattr(parameters, "unpack") else parameters))
+            return replies.get((method, calls[-1][1]))
+
+        return calls, mock.patch("prairie_apps.phone_backend._callaudio", fake)
+
+    def test_mic_state_off_means_muted(self):
+        for state, muted in ((0, True), (1, False)):
+            with self.subTest(state=state):
+                _, patch = self._callaudio({("Get", "MicState"): (state,)})
+                with patch, mock.patch("prairie_apps.phone_backend._run_checked", side_effect=AssertionError("wpctl used")):
+                    self.assertEqual(audio_input_muted(), muted)
+
+    def test_mute_and_speaker_are_sent_to_callaudiod_not_a_shell(self):
+        calls, patch = self._callaudio({("MuteMic", (True,)): (True,), ("EnableSpeaker", (False,)): (True,)})
+        with patch, mock.patch("prairie_apps.phone_backend._run_checked", side_effect=AssertionError("shell used")):
+            set_audio_input_muted(True)
+            set_audio_output_route("earpiece")
+        self.assertEqual(calls, [("MuteMic", (True,)), ("EnableSpeaker", (False,))])
+
+    def test_speaker_state_is_read_from_callaudiod(self):
+        for state, route in ((1, "speaker"), (0, "earpiece")):
+            with self.subTest(state=state):
+                _, patch = self._callaudio({("Get", "SpeakerState"): (state,)})
+                with patch:
+                    self.assertEqual(audio_output_route(), route)
+
+    def test_without_callaudiod_the_old_wpctl_and_busctl_path_runs(self):
+        _, patch = self._callaudio({})
+        ran = []
+        with patch, mock.patch("prairie_apps.phone_backend._run_checked", side_effect=lambda a: ran.append(a) or "Volume: 1.0 [MUTED]"):
+            self.assertTrue(audio_input_muted())
+            set_audio_output_route("speaker")
+        self.assertEqual([a[0] for a in ran], ["wpctl", "busctl"])
+
+
 if __name__ == "__main__":
     unittest.main()

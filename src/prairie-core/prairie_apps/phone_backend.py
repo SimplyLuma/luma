@@ -251,8 +251,58 @@ def format_call_duration(seconds: int) -> str:
     return f"{minutes}:{remainder:02d}"
 
 
+CALLAUDIO_BUS_NAME = "org.mobian_project.CallAudio"
+CALLAUDIO_OBJECT_PATH = "/org/mobian_project/CallAudio"
+
+
+def _callaudio(method: str, parameters=None, reply: str = "(b)"):
+    """One callaudiod call on the session bus, unpacked; None when callaudiod isn't there.
+
+    Phosh phones route call audio and mute the microphone through callaudiod.
+    Phone's Flatpak has no wpctl or busctl, but may talk to it (finish-args).
+    "Get" with a property name reads CallAudio's properties.
+    """
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    try:
+        connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except GLib.Error:
+        return None  # no session bus (a system service, a test run)
+    if method == "Get":
+        interface, parameters = "org.freedesktop.DBus.Properties", GLib.Variant(
+            "(ss)", (CALLAUDIO_BUS_NAME, parameters))
+    else:
+        interface = CALLAUDIO_BUS_NAME
+    try:
+        return connection.call_sync(
+            CALLAUDIO_BUS_NAME, CALLAUDIO_OBJECT_PATH, interface, method, parameters,
+            GLib.VariantType(reply), Gio.DBusCallFlags.NONE, 20_000, None).unpack()
+    except GLib.Error as error:
+        if any(error.matches(Gio.dbus_error_quark(), code) for code in (
+                Gio.DBusError.SERVICE_UNKNOWN, Gio.DBusError.NAME_HAS_NO_OWNER)):
+            return None
+        raise RuntimeError(error.message) from error
+
+
+def _bool_args(value: bool):
+    from gi.repository import GLib
+
+    return GLib.Variant("(b)", (value,))
+
+
+def _callaudio_state(name: str):
+    """A CallAudio state property: 1 on, 0 off, None when callaudiod is absent or doesn't know."""
+    value = _callaudio("Get", name, "(v)")
+    return value[0] if value and value[0] in (0, 1) else None
+
+
 def audio_input_muted(runner=None) -> bool:
-    """Return the authoritative PipeWire microphone mute state."""
+    """Return the authoritative microphone mute state."""
+    if runner is None and (state := _callaudio_state("MicState")) is not None:
+        return state == 0
     output = (runner or _run_checked)(
         ["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]
     )
@@ -260,7 +310,9 @@ def audio_input_muted(runner=None) -> bool:
 
 
 def set_audio_input_muted(muted: bool, runner=None) -> None:
-    """Set microphone transmission through the native PipeWire route."""
+    """Set microphone transmission: callaudiod where present, else the native PipeWire route."""
+    if runner is None and _callaudio("MuteMic", _bool_args(muted)) is not None:
+        return
     (runner or _run_checked)(
         ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1" if muted else "0"]
     )
@@ -273,6 +325,8 @@ AUDIO_ROUTE_INTERFACE = AUDIO_ROUTE_BUS_NAME
 
 def audio_output_route(runner=None) -> str:
     """Return the native call output endpoint, or ``unknown`` when absent."""
+    if runner is None and (state := _callaudio_state("SpeakerState")) is not None:
+        return "speaker" if state else "earpiece"
     output = (runner or _run_checked)(
         [
             "busctl", "--system", "call",
@@ -288,6 +342,8 @@ def set_audio_output_route(route: str, runner=None) -> None:
     """Select one of the physically accepted internal call endpoints."""
     if route not in {"speaker", "earpiece"}:
         raise ValueError("Unsupported audio output route")
+    if runner is None and _callaudio("EnableSpeaker", _bool_args(route == "speaker")) is not None:
+        return
     (runner or _run_checked)(
         [
             "busctl", "--system", "call",
