@@ -558,5 +558,47 @@ class CallerAdmissionTests(unittest.TestCase):
         self.assertTrue(facts["exe"].startswith("/"))
 
 
+class ProcessHandleTests(unittest.TestCase):
+    class Fds:
+        def __init__(self, descriptors, broken=False):
+            self.descriptors, self.broken = descriptors, broken
+
+        def get_length(self):
+            return len(self.descriptors)
+
+        def get(self, index):
+            if self.broken:
+                raise RuntimeError("invalid descriptor")
+            return self.descriptors[index]
+
+    def test_a_bus_without_process_descriptors_falls_back_to_the_pid(self):
+        self.assertEqual(state.delivered_pidfd({"ProcessID": 42}, None), -1)
+        self.assertEqual(state.delivered_pidfd({"ProcessID": 42}, self.Fds([])), -1)
+
+    def test_a_named_but_undelivered_descriptor_is_refused(self):
+        for values, fds in (({"ProcessFD": 0}, None),
+                            ({"ProcessFD": 0}, self.Fds([])),
+                            ({"ProcessFD": 3}, self.Fds([7])),
+                            ({"ProcessFD": -1}, self.Fds([7])),
+                            ({"ProcessFD": "0"}, self.Fds([7])),
+                            ({"ProcessFD": True}, self.Fds([7])),
+                            ({"ProcessFD": 0}, self.Fds([7], broken=True)),
+                            ({"ProcessFD": 0}, self.Fds([-1]))):
+            with self.subTest(values=values), self.assertRaises(PermissionError):
+                state.delivered_pidfd(values, fds)
+
+    def test_a_delivered_descriptor_is_used(self):
+        self.assertEqual(state.delivered_pidfd({"ProcessFD": 1}, self.Fds([5, 9])), 9)
+
+    def test_start_time_holds_the_pid_without_a_descriptor(self):
+        with tempfile.TemporaryDirectory() as folder:
+            proc = pathlib.Path(folder)
+            (proc / "42").mkdir()
+            fields = " ".join(str(n) for n in range(3, 53))
+            (proc / "42/stat").write_text(f"42 (odd) name) {fields}\n")
+            self.assertEqual(state.process_start(42, proc), "22")
+            self.assertIsNone(state.process_start(43, proc))
+
+
 if __name__ == "__main__":
     unittest.main()

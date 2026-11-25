@@ -664,6 +664,38 @@ def _root_owned(path: str) -> bool:
     return info.st_uid == 0 and not info.st_mode & 0o022
 
 
+def delivered_pidfd(values: Mapping[str, Any], fds: Any) -> int:
+    """The caller's pidfd from GetConnectionCredentials. -1 when the bus
+    offers none (the pid and its start time are then the check). A bus that
+    names ProcessFD but does not deliver a valid descriptor is refused
+    (PermissionError), never taken for one that offers none."""
+    if "ProcessFD" not in values:
+        return -1
+    index = values["ProcessFD"]
+    if isinstance(index, bool) or not isinstance(index, int) or fds is None:
+        raise PermissionError("the bus named a process descriptor it did not deliver")
+    try:
+        if not 0 <= index < fds.get_length():
+            raise PermissionError("the bus named a process descriptor it did not deliver")
+        descriptor = fds.get(index)
+    except PermissionError:
+        raise
+    except Exception as error:  # noqa: BLE001 -- GLib.Error: an invalid descriptor
+        raise PermissionError("the bus delivered an invalid process descriptor") from error
+    if not isinstance(descriptor, int) or descriptor < 0:
+        raise PermissionError("the bus delivered an invalid process descriptor")
+    return descriptor
+
+
+def process_start(pid: int, proc: Path = Path("/proc")) -> str | None:
+    """The process's start time (stat field 22); None if it can't be read.
+    Equal before and after a check, the pid was not reused in between."""
+    try:
+        return (proc / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
 def caller_facts(pid: int, proc: Path = Path("/proc")) -> dict[str, Any]:
     """What the kernel says about a caller. None marks what it would not show
     (a non-dumpable process)."""
