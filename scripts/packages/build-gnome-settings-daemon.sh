@@ -85,12 +85,12 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/gnome-settings-daemon.spec" \
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
     (
       cd "$verify_dir"
-      rpm2cpio "$OLDPWD/$rpm" | cpio -idm --quiet ./usr/libexec/gsd-media-keys ./usr/libexec/gsd-housekeeping
+      rpm2cpio "$OLDPWD/$rpm" | cpio -idm --quiet ./usr/libexec/gsd-media-keys ./usr/libexec/gsd-housekeeping ./usr/libexec/gsd-power ./usr/share/glib-2.0/schemas/org.gnome.settings-daemon.plugins.power.gschema.xml
       # Every check says what failed; a bare command under set -e would end
       # the build with no output, and a bare "! grep" never fails at all.
       need() { grep -aFq "$1" "$2" || { printf "FAIL: missing \"%s\" in %s\n" "$1" "$2" >&2; exit 1; }; }
       refuse() { if grep -aFq "$1" "$2"; then printf "FAIL: still present \"%s\" in %s\n" "$1" "$2" >&2; exit 1; fi; }
-      for binary in gsd-media-keys gsd-housekeeping; do
+      for binary in gsd-media-keys gsd-housekeeping gsd-power; do
         test -x "./usr/libexec/$binary" || { printf "FAIL: not packaged: %s\n" "$binary" >&2; exit 1; }
       done
       # The volume keys still change the volume and show the level...
@@ -109,9 +109,12 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/gnome-settings-daemon.spec" \
       refuse "Support GNOME" ./usr/libexec/gsd-housekeeping
       refuse "GNOME needs your help" ./usr/libexec/gsd-housekeeping
       refuse "donate.gnome.org" ./usr/libexec/gsd-housekeeping
+      need "display-on-resume" ./usr/libexec/gsd-power
+      need "dark_resume_done_cb" ./usr/libexec/gsd-power
+      need "<key name=\"display-on-resume\" type=\"b\">" ./usr/share/glib-2.0/schemas/org.gnome.settings-daemon.plugins.power.gschema.xml
     )
     rm -rf "$verify_dir"
-    printf "Packaged gnome-settings-daemon volume sound removal and memory notice: PASS\n"
+    printf "Packaged gnome-settings-daemon volume sound removal, memory notice and display-on-resume: PASS\n"
   '
 
 rm -rf "$output_dir/RPMS" "$output_dir/SRPMS"
