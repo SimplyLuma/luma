@@ -311,15 +311,19 @@ def run_job(job, commit, origin, workdir, out):
     for key, value in job.get('env', {}).items():
         cmd += ['-e', f'{key}={value}']
     cmd += [job['image'], 'bash', str(script)]
+    env = None
     if job['kind'] == 'build' and shutil.which('luma-heavy'):
         cmd = ['luma-heavy', 'nice', '-n', '5'] + cmd
+        # Merge builds take luma-heavy's priority lane, as nightly jobs do: side builds
+        # (agents' ad-hoc jobs) no longer win the lock while a merge waits.
+        env = dict(os.environ, LUMA_HEAVY_PRIORITY='1')
     elif job['kind'] == 'build':
         cmd = ['nice', '-n', '5'] + cmd
     started = now()
     with log.open('w') as handle:
         handle.write(f'# {job["name"]} at {commit}\n# {shlex.join(cmd)}\n')
         handle.flush()
-        rc = subprocess.run(cmd, stdout=handle, stderr=subprocess.STDOUT).returncode
+        rc = subprocess.run(cmd, stdout=handle, stderr=subprocess.STDOUT, env=env).returncode
     result = {'status': 'pass' if rc == 0 else 'fail', 'rc': rc, 'started': started, 'finished': now(),
               'log': str(log.relative_to(out))}
     if rc == 0 and job['kind'] == 'build':
