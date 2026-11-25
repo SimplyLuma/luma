@@ -5,7 +5,7 @@
  Name:           gnome-control-center
  Version:        50.4
 -Release:        %autorelease
-+Release:        1.luma.81%{?dist}
++Release:        1.luma.82%{?dist}
  Summary:        Utilities to configure the GNOME desktop
  
  License:        GPL-2.0-or-later AND CC0-1.0
@@ -152,7 +152,7 @@
 +Requires:       luma-shell-state >= 0.2.0-1.luma.34
 +Requires:       gnome-shell >= 50.3-1.luma.119.creator20261021.1
 +# 0109 draws Prairie's lumaui-layers-2 and lumaui-panel-top; 0111 its Connect Sync glyphs (cloud-off, loader-circle, …).
-+Requires:       luma-developer-platform >= 0.1.0-@RELEASE:luma-developer-platform@
++Requires:       luma-developer-platform >= 0.1.0-1.luma.158
 +Requires:       luma-developer-platform >= 0.1.0-1.luma.150
 +# Settings › Apps › Background Activity shows and changes what the Luma
 +# background service runs; without it the page says so and changes nothing.
