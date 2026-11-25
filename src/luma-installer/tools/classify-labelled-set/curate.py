@@ -166,41 +166,81 @@ def _debtags_class(tags: set[str], rules: list[tuple[str, str]]) -> str:
     return ""
 
 
+BORROWED: dict[str, dict] = {}  # Fedora name -> {"section": ..., "tags": ...} from Debian/Ubuntu
+
+
+def borrowable(meta: Path) -> None:
+    """Debian/Ubuntu Section and debtags by binary name, and by source name through the binary
+    named like its source, for Fedora packages of the same name (votes marked "borrowed")."""
+    if BORROWED:
+        return
+    tags = debtags(meta)
+    sections = dict(DEBIAN_SECTIONS)
+    sources: dict[str, str] = {}
+    for name, fields in bc.load_ubuntu(meta).items():
+        sections.setdefault(name, (fields.get("Section") or "").rsplit("/", 1)[-1])
+        sources.setdefault((fields.get("Source") or name).split()[0], name)
+    for name in set(sections) | set(tags):
+        BORROWED[name] = {"section": sections.get(name, ""), "tags": tags.get(name, set())}
+    for source, name in sources.items():
+        if source not in BORROWED and source in sections and name == source:
+            BORROWED[source] = BORROWED[name]
+
+
+def _section_vote(section: str, name: str, mapping: dict) -> str:
+    kind = next((kind for pattern, kind in mapping["section"] if fnmatchcase(section, pattern)), "") if section else ""
+    debian = DEBIAN_SECTIONS.get(name, "")
+    if not kind and debian:  # Debian's finer section where Ubuntu's abstains (node-* in web -> javascript)
+        kind = next((kind for pattern, kind in mapping["section"] if fnmatchcase(debian, pattern)), "")
+    return kind
+
+
 def metadata_opinion(name: str, family: str, appstream: dict, tags: dict, groups: dict,
                      mapping: dict, fields: dict | None = None) -> dict:
+    """The distributions' metadata: one class when its voting sources agree. Fedora comps only
+    breaks a tie between the others, never decides on its own or against them."""
     sources: dict[str, str] = {}
     fields = fields or {}
-    section = (fields.get("Section") or "").rsplit("/", 1)[-1]
-    if family == "deb" and section:
-        kind = next((kind for pattern, kind in mapping["section"] if fnmatchcase(section, pattern)), "")
-        debian = DEBIAN_SECTIONS.get(name, "")
-        if not kind and debian:  # Debian's finer section where Ubuntu's abstains (node-* in web -> javascript)
-            kind = next((kind for pattern, kind in mapping["section"] if fnmatchcase(debian, pattern)), "")
-        if kind:
-            sources["section"] = kind
-    group = fields.get("Group") or ""
-    if family == "rpm" and group and group != "Unspecified":
-        kind = next((kind for pattern, kind in mapping["rpm-group"] if fnmatchcase(group, pattern)), "")
-        if kind:
-            sources["rpm-group"] = kind
     types = appstream.get(name, set())
     order = ("desktop-application", "desktop", "console-application")
-    kinds = {kind for pattern, kind in mapping["appstream"] for value in types if fnmatchcase(value, pattern)}
     preferred = next((value for value in order if value in types), "")
-    if preferred:
-        kinds = {kind for pattern, kind in mapping["appstream"] if fnmatchcase(preferred, pattern)}
+    kinds = {kind for pattern, kind in mapping["appstream"] for value in ([preferred] if preferred else types)
+             if fnmatchcase(value, pattern)}
     if len(kinds) == 1:
         sources["appstream"] = kinds.pop()
-    if family == "deb" and name in tags:
-        kind = _debtags_class(tags[name], mapping["debtags"])
+    if family == "deb":
+        kind = _section_vote((fields.get("Section") or "").rsplit("/", 1)[-1], name, mapping)
         if kind:
-            sources["debtags"] = kind
-    if family == "rpm":
-        kinds = {kind for group in groups.get(name, ()) for pattern, kind in mapping["comps"]
-                 if fnmatchcase(group, pattern)}
-        if len(kinds) == 1:
-            sources["comps"] = kinds.pop()
+            sources["section"] = kind
+        if name in tags:
+            kind = _debtags_class(tags[name], mapping["debtags"])
+            if kind:
+                sources["debtags"] = kind
+    else:
+        group = fields.get("Group") or ""
+        if group and group != "Unspecified":
+            kind = next((kind for pattern, kind in mapping["rpm-group"] if fnmatchcase(group, pattern)), "")
+            if kind:
+                sources["rpm-group"] = kind
+        borrowed = BORROWED.get(name) or BORROWED.get((fields.get("Source") or "").split()[0] if fields.get("Source")
+                                                      else "")
+        if borrowed:
+            kind = _section_vote(borrowed["section"], name, mapping)
+            if kind:
+                sources["borrowed-section"] = kind
+            kind = _debtags_class(borrowed["tags"], mapping["debtags"]) if borrowed["tags"] else ""
+            if kind:
+                sources["borrowed-debtags"] = kind
     values = set(sources.values())
+    comps = set()
+    if family == "rpm":
+        comps = {kind for group in groups.get(name, ()) for pattern, kind in mapping["comps"]
+                 if fnmatchcase(group, pattern)}
+        if len(values) > 1 and len(comps) == 1 and comps <= values:  # comps breaks the tie
+            sources["comps"] = next(iter(comps))
+            return {"class": sources["comps"], "sources": sources, "tie_broken_by": "comps"}
+        if comps:
+            sources["comps(tie-breaker)"] = "|".join(sorted(comps))
     return {"class": values.pop() if len(values) == 1 else ("conflict" if values else ""), "sources": sources}
 
 
@@ -232,7 +272,7 @@ def entry(row: dict, result: c.Classification, opinion: dict) -> dict:
                  "disagree" if opinion["class"] and opinion["class"] != "conflict" else
                  "metadata-conflict" if opinion["class"] == "conflict" else "no-metadata")
     out = {"version": row["package"]["version"], "kind": result.kind, "default": result.default,
-           "source": "classifier+metadata" if agreement == "unanimous" else "classifier",
+           "source": _source_label(agreement, opinion),
            "agreement": agreement, "facts": "package" if row["package"].get("inspected") else "index",
            "metadata": opinion}
     for key in ("choices", "notice", "add_on", "add_on_of", "refused", "flags"):
@@ -263,6 +303,8 @@ def curate(family: str, meta: Path, work: Path, names: list[str], commit: str) -
     appstream = appstream_types(meta, family)
     tags = debtags(meta) if family == "deb" else {}
     groups = comps_groups(meta) if family == "rpm" else {}
+    if family == "rpm":
+        borrowable(meta)
     entries = {}
     for row in rows:
         name = row["package"]["name"]
@@ -280,6 +322,13 @@ def curate(family: str, meta: Path, work: Path, names: list[str], commit: str) -
     return data, stats
 
 
+def _source_label(agreement: str, opinion: dict) -> str:
+    if agreement != "unanimous":
+        return "classifier"
+    borrowed = any(key.startswith("borrowed-") for key in opinion.get("sources", {}))
+    return "classifier+metadata(borrowed)" if borrowed else "classifier+metadata"
+
+
 def recompute(meta: Path, curated: Path, queues: Path) -> dict:
     """Recompute the metadata opinions, agreement and queue of an existing list (no classification)."""
     data = json.loads(curated.read_text())
@@ -290,6 +339,8 @@ def recompute(meta: Path, curated: Path, queues: Path) -> dict:
     appstream = appstream_types(meta, family)
     tags = debtags(meta) if family == "deb" else {}
     groups = comps_groups(meta) if family == "rpm" else {}
+    if family == "rpm":
+        borrowable(meta)
     counts = defaultdict(int)
     for name, value in data["entries"].items():
         opinion = metadata_opinion(name, family, appstream, tags, groups, mapping, packages.get(name, {}))
@@ -298,17 +349,117 @@ def recompute(meta: Path, curated: Path, queues: Path) -> dict:
                      "disagree" if opinion["class"] and opinion["class"] != "conflict" else
                      "metadata-conflict" if opinion["class"] == "conflict" else "no-metadata")
         if value.get("agreement") != "reviewed":
-            value.update(metadata=opinion, agreement=agreement,
-                         source="classifier+metadata" if agreement == "unanimous" else "classifier")
+            value.update(metadata=opinion, agreement=agreement, source=_source_label(agreement, opinion))
         counts[value["agreement"]] += 1
     data["counts"] = dict(sorted(counts.items()))
     curated.write_text(review_queue.canonical(data))
     rows, unanimous, audited = review_queue.queue_rows(data["entries"], release)
     review_queue.write_queue(queues / f"queue-{release}.tsv", rows)
-    return {"rows": len(data["entries"]), **counts, "audited": audited, "queued": len(rows)}
+    by_reason = defaultdict(int)
+    for row in rows:
+        by_reason[row["reason"]] += 1
+    return {"rows": len(data["entries"]), **counts, "queued": len(rows), "queue": dict(by_reason)}
+
+
+def popularity(meta: Path, family: str, names: list[str]) -> tuple[dict[str, float], dict[str, float]]:
+    """(rank key, install weight) per package. Ubuntu: Debian popcon installs. Fedora has no
+    popcon: a proxy, comps membership (mandatory/default x4, optional x2) times one plus the
+    reverse-dependency count within the list."""
+    if family == "deb":
+        installs: dict[str, float] = {}
+        with gzip.open(meta / "popcon" / "by_inst.gz", "rt", errors="replace") as stream:
+            for line in stream:
+                parts = line.split()
+                if not line.startswith("#") and len(parts) > 2 and parts[2].isdigit():
+                    installs[parts[1]] = float(parts[2])
+        return {name: installs.get(name, 0.0) for name in names}, {name: installs.get(name, 0.0) for name in names}
+    packages = bc.load_fedora(meta)
+    depends = bc.rpm_resolver(packages)
+    inside = set(names)
+    reverse: dict[str, int] = defaultdict(int)
+    for name in names:
+        for dependency in set(depends(name)) & inside:
+            reverse[dependency] += 1
+    root = ET.fromstring(bc.zstd_text(meta / "fedora" / "updates-comps-Everything.x86_64.xml.zst"))
+    tier: dict[str, int] = defaultdict(int)
+    for group in root.findall("group"):
+        for item in group.findall("packagelist/packagereq"):
+            level = 4 if item.get("type") in ("mandatory", "default") else 2
+            tier[item.text] = max(tier[item.text], level)
+    weight = {name: (1 + reverse[name]) * (tier[name] or 1) for name in names}
+    return weight, weight
+
+
+def finalize(meta: Path, candidates: list[Path], out: Path, queues: Path, review: int) -> dict:
+    """Recompute opinions, keep the harm-relevant queue, rank it by installs and mark the top
+    REVIEW rows (shared out by queue size) for review; write the curated lists (unanimous and
+    reviewed entries only), the candidates and the queues, and the install coverage."""
+    work = {}
+    for path in candidates:
+        recompute(meta, path, queues)  # opinions and agreement, in place
+        data = json.loads(path.read_text())
+        release = data["release"]
+        family = "deb" if release.startswith("ubuntu") else "rpm"
+        rows, unanimous, audited = review_queue.queue_rows(data["entries"], release)
+        rank, weight = popularity(meta, family, list(data["entries"]))
+        work[release] = (path, data, rows, rank, weight, family)
+    total = sum(sum(1 for row in rows if row["reason"] != "audit") for _, _, rows, _, _, _ in work.values())
+    summary = {}
+    for release, (path, data, rows, rank, weight, family) in work.items():
+        queue = sorted((row for row in rows if row["reason"] != "audit"), key=lambda row: -rank[row["name"]])
+        share = round(review * len(queue) / max(total, 1))
+        for index, row in enumerate(queue):
+            row["rank"], row["popularity"] = str(index + 1), f"{rank[row['name']]:g}"
+            row["review"] = "yes" if index < share else "long-tail"
+        audit = [row for row in rows if row["reason"] == "audit"]
+        for row in audit:
+            row["rank"], row["popularity"], row["review"] = "", f"{rank[row['name']]:g}", "audit"
+        review_queue.write_queue(queues / f"queue-{release}.tsv", queue + audit)
+        entries = data["entries"]
+        listed = {name for name, entry in entries.items() if entry["agreement"] in ("unanimous", "reviewed")}
+        to_review = {row["name"] for row in queue if row["review"] == "yes"}
+        harmless = {name for name, entry in entries.items() if entry["agreement"] == "no-metadata"
+                    and review_queue.harmless(entry)}
+        curated = {key: value for key, value in data.items() if key != "entries"}
+        curated["entries"] = {name: entries[name] for name in sorted(listed)}
+        curated["counts"] = {"entries": len(listed), "candidates": len(entries)}
+        (out / f"curated-{release}.json").write_text(review_queue.canonical(curated))
+        whole = sum(weight.values()) or 1
+        stats = {"candidates": len(entries), "unanimous": len(listed), "queue": len(queue),
+                 "queue_by_reason": dict(sorted(defaultdict(int, {}).items())),
+                 "marked_for_review": len(to_review), "long_tail": len(queue) - len(to_review), "audit": len(audit),
+                 "harmless_without_vote": len(harmless),
+                 "coverage_now": sum(weight[name] for name in listed) / whole,
+                 "coverage_after_review": sum(weight[name] for name in listed | to_review) / whole,
+                 "coverage_with_safe_defaults": sum(weight[name] for name in listed | to_review | harmless) / whole}
+        reasons = defaultdict(int)
+        for row in queue:
+            reasons[row["reason"]] += 1
+        stats["queue_by_reason"] = dict(sorted(reasons.items()))
+        if family == "deb":
+            installs_all = 0.0
+            with gzip.open(meta / "popcon" / "by_inst.gz", "rt", errors="replace") as stream:
+                for line in stream:
+                    parts = line.split()
+                    if not line.startswith("#") and len(parts) > 2 and parts[2].isdigit():
+                        installs_all += float(parts[2])
+            stats["coverage_after_review_of_all_popcon"] = sum(weight[name] for name in listed | to_review) / installs_all
+            stats["coverage_now_of_all_popcon"] = sum(weight[name] for name in listed) / installs_all
+            stats["weight"] = "Debian popcon installs (by_inst)"
+        else:
+            stats["weight"] = ("proxy: (1 + reverse dependencies within the list) x 4 for a mandatory/default comps "
+                               "member, x 2 for an optional one")
+        summary[release] = stats
+    (queues / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    return summary
 
 
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--finalize":
+        meta, out, queues, review = Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), int(sys.argv[5])
+        summary = finalize(meta, [Path(item) for item in sys.argv[6:]], out, queues, review)
+        print(json.dumps(summary, indent=2))
+        return 0
     if len(sys.argv) > 1 and sys.argv[1] == "--recompute":
         meta, queues = Path(sys.argv[2]), Path(sys.argv[3])
         summary = {}

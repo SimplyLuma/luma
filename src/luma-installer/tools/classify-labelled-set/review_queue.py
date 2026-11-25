@@ -6,10 +6,15 @@
     review_queue.py report REPORT.json QUEUE.tsv      add a "wrong class" report to the queue
 
 The queue is a TSV that curate.py writes: every entry where the classifier and the
-distributions' metadata disagree or the metadata says nothing, plus a fixed-seed sample of
-the unanimous entries for audit. A reviewer fills "decision" (a kind from
-luma_installer.classify.KINDS, or "keep") and "reviewer"; ``apply`` writes those into the
-curated list (per-entry source "review:<reviewer>") and bumps its list_version. Reports
+distributions' metadata disagree or conflict, every entry without a metadata vote whose
+outcome could do harm (a system module or tool, a notice, a choice, a device add-on or
+request), plus a fixed-seed 5 % audit sample of the rest (unanimous entries and harmless
+entries without a vote: decisive application or workspace, no notice, no choice). Rows are ranked by installs; "review" says
+which to review ("yes": the top rows; "audit": the sample; "long-tail": left to the
+classifier's safe default at install time, no curated entry). A reviewer fills "decision"
+(a kind from luma_installer.classify.KINDS other than choice, or "keep" for the classifier's
+outcome) and "reviewer", and may add a "note"; ``apply`` writes those rows into the curated
+list (per-entry source "review:<reviewer>") and bumps its list_version. Reports
 from people or Luma ("this was installed as the wrong class") use
 data/classify/wrong-class-report.schema.json and land in the same queue.
 """
@@ -26,8 +31,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 from luma_installer import classify as c  # noqa: E402
 
-COLUMNS = ("release", "name", "version", "reason", "classifier_kind", "classifier_default", "choices", "notice",
-           "metadata_class", "metadata_sources", "decision", "reviewer", "note")
+COLUMNS = ("release", "name", "version", "reason", "review", "rank", "popularity", "classifier_kind",
+           "classifier_default", "choices", "notice", "metadata_class", "metadata_sources", "decision", "reviewer",
+           "note")
 AUDIT_SEED = 20261125
 AUDIT_SHARE = 0.05
 REPORT_SCHEMA = HERE.parent.parent / "data/classify/wrong-class-report.schema.json"
@@ -35,20 +41,33 @@ REPORT_SCHEMA = HERE.parent.parent / "data/classify/wrong-class-report.schema.js
 
 def queue_rows(entries: dict[str, dict], release: str) -> tuple[list[dict], int, int]:
     """(queue rows, unanimous count, audited count) for a curated list's entries."""
-    rows, unanimous = [], []
+    rows, settled = [], []
     for name in sorted(entries):
         entry = entries[name]
-        if entry["agreement"] == "unanimous":
-            unanimous.append(name)
-            continue
-        rows.append(_row(release, name, entry, entry["agreement"]))
-    sample = random.Random(AUDIT_SEED).sample(unanimous, round(len(unanimous) * AUDIT_SHARE)) if unanimous else []
+        if entry["agreement"] in ("unanimous", "reviewed"):
+            settled.append(name)
+        elif entry["agreement"] == "no-metadata" and harmless(entry):
+            settled.append(name)  # a safe default one tap reverses: the audit sample covers it
+        else:
+            reason = "no-vote-harm" if entry["agreement"] == "no-metadata" else entry["agreement"]
+            rows.append(_row(release, name, entry, reason))
+    pool = [name for name in settled if entries[name]["agreement"] != "reviewed"]
+    sample = random.Random(AUDIT_SEED).sample(pool, round(len(pool) * AUDIT_SHARE)) if pool else []
     rows += [_row(release, name, entries[name], "audit") for name in sorted(sample)]
-    return rows, len(unanimous), len(sample)
+    unanimous = sum(1 for name in settled if entries[name]["agreement"] == "unanimous")
+    return rows, unanimous, len(sample)
+
+
+def harmless(entry: dict) -> bool:
+    """A decisive, sandboxed outcome: application or workspace, no notice, no choice, no
+    system candidate. Review effort follows harm: such a row skips review beyond the audit."""
+    return (entry["kind"] in (c.APPLICATION, c.WORKSPACE) and not entry.get("notice") and not entry.get("choices")
+            and not entry.get("ask"))
 
 
 def _row(release: str, name: str, entry: dict, reason: str) -> dict:
     return {"release": release, "name": name, "version": entry.get("version", ""), "reason": reason,
+            "review": "", "rank": "", "popularity": "",
             "classifier_kind": entry["kind"], "classifier_default": entry.get("default", entry["kind"]),
             "choices": "|".join(entry.get("choices", ())), "notice": entry.get("notice", ""),
             "metadata_class": entry.get("metadata", {}).get("class", ""),
@@ -79,7 +98,13 @@ def apply(queue: Path, curated: Path) -> int:
             continue
         if not reviewer:
             raise SystemExit(f"{row['name']}: a decision needs a reviewer")
-        entry = data["entries"].setdefault(row["name"], {"kind": decision})
+        entry = data["entries"].setdefault(row["name"], {
+            "version": row.get("version", ""), "kind": row["classifier_kind"],
+            "default": row.get("classifier_default") or row["classifier_kind"]})
+        if decision == "keep" and row.get("choices"):
+            entry["choices"] = row["choices"].split("|")
+        if decision == "keep" and row.get("notice"):
+            entry["notice"] = row["notice"]
         if decision != "keep":
             if decision not in c.KINDS or decision == c.CHOICE:
                 raise SystemExit(f"{row['name']}: {decision!r} is not a kind")
@@ -118,7 +143,7 @@ def report(report_path: Path, queue: Path) -> None:
         raise SystemExit("reporter must be person, luma or agent")
     rows = read_queue(queue) if queue.exists() else []
     rows.append({"release": data["release"], "name": data["package"], "version": data.get("version", ""),
-                 "reason": f"report:{data['reporter']}", "classifier_kind": data["outcome_kind"],
+                 "reason": f"report:{data['reporter']}", "review": "yes", "rank": "", "popularity": "", "classifier_kind": data["outcome_kind"],
                  "classifier_default": data["outcome_kind"], "choices": "", "notice": "",
                  "metadata_class": data["expected_kind"], "metadata_sources": "reported",
                  "decision": "", "reviewer": "", "note": data.get("note", "")[:500]})

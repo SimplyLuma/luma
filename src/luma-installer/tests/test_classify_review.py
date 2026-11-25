@@ -23,6 +23,16 @@ def entries(count: int) -> dict:
 
 
 class Queue(unittest.TestCase):
+    def test_review_follows_harm(self):
+        entries_ = {"tool": {"kind": c.WORKSPACE, "default": c.WORKSPACE, "agreement": "no-metadata"},
+                    "service": {"kind": c.SYSTEM_MODULE, "default": c.SYSTEM_MODULE, "agreement": "no-metadata"},
+                    "noticed": {"kind": c.CHOICE, "default": c.WORKSPACE, "choices": [c.WORKSPACE, c.SYSTEM_TOOL],
+                                "notice": "x", "agreement": "no-metadata"},
+                    "theme": {"kind": c.DEVICE_ADD_ON, "default": c.DEVICE_ADD_ON, "agreement": "no-metadata"}}
+        rows, _, _ = review_queue.queue_rows(entries_, "fedora-45")
+        queued = {row["name"]: row["reason"] for row in rows}
+        self.assertEqual(queued, {"noticed": "no-vote-harm", "service": "no-vote-harm", "theme": "no-vote-harm"})
+
     def test_disagreements_and_a_fixed_five_percent_sample_are_queued(self):
         rows, unanimous, audited = review_queue.queue_rows(entries(100), "ubuntu-24.04")
         self.assertEqual((unanimous, audited, len(rows)), (100, 5, 6))
