@@ -51,11 +51,32 @@ def _unescape_systemd(value: str) -> str:
     return re.sub(r"\\x([0-9A-Fa-f]{2})", replace, value)
 
 
+def pidfd_pid(descriptor: int) -> int:
+    """The pid a pidfd refers to; 0 once the process has exited."""
+    try:
+        for line in Path(f"/proc/self/fdinfo/{descriptor}").read_text(encoding="utf-8").splitlines():
+            key, separator, value = line.partition(":")
+            if separator and key == "Pid":
+                return max(int(value.strip()), 0)
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
 class DBusCredentialResolver:
     def __init__(self, connection: Gio.DBusConnection) -> None:
         self._connection = connection
 
     def credentials(self, sender: str) -> tuple[int, int]:
+        uid, pid, descriptor = self.pinned(sender)
+        if descriptor >= 0:
+            os.close(descriptor)
+        return uid, pid
+
+    def pinned(self, sender: str) -> tuple[int, int, int]:
+        """(uid, pid, pidfd). The pidfd, open for the caller to close, is -1
+        only when the bus offers no ProcessFD; one it names but doesn't
+        deliver is refused."""
         if not isinstance(sender, str) or not UNIQUE_NAME.fullmatch(sender):
             raise IdentityError("semantic caller does not have a unique bus name")
         result, descriptor_list = self._connection.call_with_unix_fd_list_sync(
@@ -73,31 +94,21 @@ class DBusCredentialResolver:
         values = result.unpack()[0]
         uid = _variant_integer(values.get("UnixUserID"), "UnixUserID")
         pid = _variant_integer(values.get("ProcessID"), "ProcessID")
-        process_handle = values.get("ProcessFD")
-        if process_handle is not None:
-            if descriptor_list is None:
-                raise IdentityError("D-Bus omitted the process descriptor list")
-            handle = _variant_integer(process_handle, "ProcessFD")
-            try:
-                descriptor = descriptor_list.get(handle)
-            except GLib.Error as error:
-                raise IdentityError("D-Bus returned an invalid process descriptor") from error
-            try:
-                fields = {}
-                for line in Path(f"/proc/self/fdinfo/{descriptor}").read_text(
-                    encoding="utf-8"
-                ).splitlines():
-                    key, separator, value = line.partition(":")
-                    if separator:
-                        fields[key] = value.strip()
-                pinned_pid = int(fields.get("Pid", "0"))
-            except (OSError, ValueError) as error:
-                raise IdentityError("D-Bus process descriptor could not be verified") from error
-            finally:
-                os.close(descriptor)
-            if pinned_pid != pid:
-                raise IdentityError("D-Bus process identity changed during resolution")
-        return uid, pid
+        if "ProcessFD" not in values:
+            return uid, pid, -1
+        if descriptor_list is None:
+            raise IdentityError("D-Bus omitted the process descriptor list")
+        handle = _variant_integer(values.get("ProcessFD"), "ProcessFD")
+        try:
+            descriptor = descriptor_list.get(handle)
+        except GLib.Error as error:
+            raise IdentityError("D-Bus returned an invalid process descriptor") from error
+        if descriptor < 0:
+            raise IdentityError("D-Bus returned an invalid process descriptor")
+        if pidfd_pid(descriptor) != pid:
+            os.close(descriptor)
+            raise IdentityError("D-Bus process identity changed during resolution")
+        return uid, pid, descriptor
 
     def name_owner(self, name: str) -> str:
         result = self._connection.call_sync(
@@ -169,8 +180,32 @@ class IdentityResolver:
                 return candidate
         return None
 
+    def _start(self, pid: int) -> str | None:
+        try:
+            return (self._proc_root / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[19]
+        except (OSError, IndexError):
+            return None
+
+    def _held(self, sender: str, inspect):
+        """inspect(uid, pid) while the pid is held: by the caller's pidfd, or
+        on a bus that offers none, by its start time before and after."""
+        uid, pid, descriptor = self._credentials.pinned(sender)
+        try:
+            start = self._start(pid) if descriptor < 0 else None
+            if descriptor < 0 and start is None:
+                raise IdentityError("semantic caller has gone")
+            result = inspect(uid, pid)
+            if (pidfd_pid(descriptor) != pid) if descriptor >= 0 else self._start(pid) != start:
+                raise IdentityError("semantic caller changed during resolution")
+            return result
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+
     def resolve(self, sender: str) -> Identity:
-        uid, pid = self._credentials.credentials(sender)
+        return self._held(sender, lambda uid, pid: self._identity(sender, uid, pid))
+
+    def _identity(self, sender: str, uid: int, pid: int) -> Identity:
         if uid != os.getuid():
             raise IdentityError("semantic caller belongs to another user")
         flatpak_id = self._flatpak_id(pid)
@@ -221,7 +256,10 @@ class IdentityResolver:
     def require_shell_host(self, sender: str) -> Identity:
         """Authenticate the running system Shell, not merely a claimed app id."""
 
-        identity = self.resolve(sender)
+        return self._held(sender, lambda uid, pid: self._shell_host(sender, uid, pid))
+
+    def _shell_host(self, sender: str, uid: int, pid: int) -> Identity:
+        identity = self._identity(sender, uid, pid)
         try:
             owner = self._credentials.name_owner("org.gnome.Shell")
         except GLib.Error as error:

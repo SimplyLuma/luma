@@ -388,6 +388,9 @@ done
   every caller it can't read is refused; Live Extensions are read only by
   /usr/bin/gnome-shell in the host filesystem holding org.gnome.Shell; Flatpak
   scopes resolve only with their .flatpak-info.
+- Semantic Broker: a caller is held by its pidfd through every check; a
+  ProcessFD the bus names but doesn't deliver is refused; only a bus that
+  offers none falls back to the pid and its start time.
 
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
 - Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'

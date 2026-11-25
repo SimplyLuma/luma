@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,6 +34,9 @@ class Credentials:
 
     def credentials(self, _sender: str) -> tuple[int, int]:
         return os.getuid(), self.pid
+
+    def pinned(self, _sender: str) -> tuple[int, int, int]:
+        return os.getuid(), self.pid, -1
 
     def name_owner(self, _name: str) -> str:
         return self.owner
@@ -140,10 +144,52 @@ class IdentityTests(unittest.TestCase):
             desktop_lookup=desktop,
         )
 
-    def process(self, pid: int = 4242) -> Path:
+    def process(self, pid: int = 4242, start: str = "1000") -> Path:
         root = self.proc / str(pid)
         (root / "root").mkdir(parents=True)
+        self.started(pid, start)
         return root
+
+    def started(self, pid: int, start: str) -> None:
+        fields = ["S"] + ["0"] * 18 + [start] + ["0"] * 30
+        (self.proc / str(pid) / "stat").write_text(f"{pid} (x) {' '.join(fields)}\n", encoding="utf-8")
+
+    def test_without_a_process_descriptor_the_pid_is_held_by_its_start_time(self) -> None:
+        self.process()
+        resolver = self.resolver(Credentials())
+        self.assertEqual(resolver.resolve(":1.20").pid, 4242)
+        real = resolver._identity
+
+        def reused(*args):
+            self.started(4242, "2000")
+            return real(*args)
+
+        resolver._identity = reused
+        with self.assertRaises(IdentityError):
+            resolver.resolve(":1.20")
+        (self.proc / "4242/stat").unlink()
+        with self.assertRaises(IdentityError):
+            self.resolver(Credentials()).resolve(":1.20")
+
+    def test_a_named_but_undelivered_process_descriptor_is_refused(self) -> None:
+        from gi.repository import GLib
+        from luma_semantic_broker.identity import DBusCredentialResolver
+
+        class Broken:
+            def get(self, _handle):
+                raise GLib.Error("invalid descriptor")
+
+        for fds in (None, Broken()):
+            connection = mock.Mock()
+            connection.call_with_unix_fd_list_sync.return_value = (GLib.Variant("(a{sv})", ({
+                "UnixUserID": GLib.Variant("u", os.getuid()), "ProcessID": GLib.Variant("u", 4242),
+                "ProcessFD": GLib.Variant("h", 0)},)), fds)
+            with self.subTest(fds=fds), self.assertRaises(IdentityError):
+                DBusCredentialResolver(connection).pinned(":1.20")
+        connection = mock.Mock()
+        connection.call_with_unix_fd_list_sync.return_value = (GLib.Variant("(a{sv})", ({
+            "UnixUserID": GLib.Variant("u", os.getuid()), "ProcessID": GLib.Variant("u", 4242)},)), None)
+        self.assertEqual(DBusCredentialResolver(connection).pinned(":1.20"), (os.getuid(), 4242, -1))
 
     def test_flatpak_identity_comes_from_process_metadata(self) -> None:
         process = self.process()
