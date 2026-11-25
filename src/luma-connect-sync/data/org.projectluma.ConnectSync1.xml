@@ -103,5 +103,22 @@
     <method name="DeclineContinue"><arg name="offer" type="s" direction="in"/></method>
     <method name="PublishContinue"><arg name="json" type="s" direction="out"/></method>
     <method name="ClearContinue"/>
+
+    <!-- Sync for apps (ADR-057 §4, §9, §10): every app in the app directory and on this device.
+         [{owner, app, name, luma_state: approved|suspended|revoked|not-approved, off, here, usage: null | {record_bytes,
+           asset_bytes, records, assets, zones, held, outbox_bytes}, on_devices, purged, bin: [{label, epoch, at}]}]
+         The app interface is org.projectluma.impl.portal.Sync at /org/projectluma/ConnectSync1/Apps (portal only). -->
+    <method name="ListSyncApps"><arg name="json" type="s" direction="out"/></method>
+    <!-- The per-app switch for the whole account (the app directory) and this device's permission row. -->
+    <method name="SetSyncAppEnabled">
+      <arg name="owner" type="s" direction="in"/><arg name="app" type="s" direction="in"/><arg name="on" type="b" direction="in"/>
+    </method>
+    <!-- Delete synced data: every zone of the app on the Hub and every device (polkit manage). -->
+    <method name="DeleteSyncAppData"><arg name="owner" type="s" direction="in"/><arg name="app" type="s" direction="in"/></method>
+    <!-- Restore a zone the app deleted, within 30 days (polkit manage). -->
+    <method name="RestoreSyncAppZone">
+      <arg name="owner" type="s" direction="in"/><arg name="app" type="s" direction="in"/>
+      <arg name="label" type="s" direction="in"/><arg name="epoch" type="u" direction="in"/>
+    </method>
   </interface>
 </node>

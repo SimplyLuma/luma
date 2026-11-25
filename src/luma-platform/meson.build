@@ -21,6 +21,9 @@ build_introspection = get_option('introspection').allowed() and meson.can_run_ho
 
 subdir('appearance')
 subdir('semantics')
+if gio_unix_dep.found()
+  subdir('sync')
+endif
 subdir('ui')
 if get_option('tests')
   subdir('tests')

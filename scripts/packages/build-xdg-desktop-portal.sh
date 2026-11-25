@@ -85,6 +85,8 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
       grep -qxF 0004-audio-capture-portal.patch
     rpm -qpl "SRPMS/'"$nevr"'.src.rpm" |
       grep -qxF 0005-app-info-identify-luma-applications.patch
+    rpm -qpl "SRPMS/'"$nevr"'.src.rpm" |
+      grep -qxF 0006-luma-sync-portal-forwarder.patch
     test -f "RPMS/$architecture/'"$nevr"'.${architecture}.rpm"
     # The portal reads its impl files as the user: no build-workspace modes.
     while IFS= read -r rpm_path; do
@@ -99,6 +101,8 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     grep -qaF org.freedesktop.impl.portal.AudioCapture "$verify_dir/usr/libexec/xdg-desktop-portal"
     test -f "$verify_dir/usr/share/dbus-1/interfaces/org.freedesktop.portal.AudioCapture.xml"
     grep -qaF org.projectluma.AppPermissions1 "$verify_dir/usr/libexec/xdg-desktop-portal"
+    grep -qaF org.projectluma.impl.portal.Sync "$verify_dir/usr/libexec/xdg-desktop-portal"
+    test -f "$verify_dir/usr/share/dbus-1/interfaces/org.projectluma.portal.Sync.xml"
     rm -rf "$verify_dir"
   '
 
