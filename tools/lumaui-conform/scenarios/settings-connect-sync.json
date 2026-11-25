@@ -207,10 +207,10 @@
   },
   {
    "name": "sync-lower",
-   "about": "The same page scrolled 480 px, inside its range now that What syncs lists six rows (design-center 49153a5; at 600 Settings stops at its end, about 495, where the reference keeps moving): App data, Devices, Recovery key",
+   "about": "The same page scrolled 400 px, inside its range now that What syncs lists six rows (design-center 49153a5; at 600 Settings stops at its end, about 495, where the reference keeps moving), with What syncs' card whole: App data, Devices, Recovery key",
    "spec": [
     {
-     "eval": "(() => { document.querySelector('#stage .cfpage').style.marginTop = '-480px'; })()",
+     "eval": "(() => { document.querySelector('#stage .cfpage').style.marginTop = '-400px'; })()",
      "wait": 300
     }
    ],
@@ -218,7 +218,7 @@
     {
      "env": {
       "LUMA_SETTINGS_PAGE": "sync",
-      "LUMA_SETTINGS_SCROLL": "480"
+      "LUMA_SETTINGS_SCROLL": "400"
      }
     }
    ]
@@ -316,10 +316,10 @@
   },
   {
    "name": "newkey-lower",
-   "about": "The same page scrolled 440 px (the new-key page is shorter: no storage bar; inside its range with What syncs at six rows): the held-requests line under Devices, Replaced today · not saved yet",
+   "about": "The same page scrolled 380 px (the new-key page is shorter: no storage bar; inside its range with What syncs at six rows, its card whole): the held-requests line under Devices, Replaced today · not saved yet",
    "spec": [
     {
-     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.settings('newkey', 2); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; page.style.marginTop = '-440px'; })()",
+     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.settings('newkey', 2); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; page.style.marginTop = '-380px'; })()",
      "wait": 500
     }
    ],
@@ -329,7 +329,7 @@
       "LUMA_SETTINGS_PAGE": "sync",
       "LUMA_SETTINGS_SYNC_STATE": "newkey",
       "LUMA_SETTINGS_SYNC_HELD": "2",
-      "LUMA_SETTINGS_SCROLL": "440"
+      "LUMA_SETTINGS_SCROLL": "380"
      }
     }
    ]
