@@ -89,7 +89,7 @@ google-caveat-fonts-2.000-1.luma.1.fc44.noarch
 google-figtree-fonts-2.0.3-1.luma.4.fc44.noarch
 luma-audio-policy-0.1.0-1.luma.5.fc44.noarch
 luma-sound-theme-0.1.0-2.luma.1.fc44.noarch
-luma-background-0.1.0-1.luma.5.creator20261007.1.fc44.noarch
+luma-background-0.1.0-1.luma.6.fc44.noarch
 luma-backgrounds-0.2.0-1.luma.4.fc44.noarch
 luma-desktop-launcher-policy-0.1.0-31.fc44.noarch
 luma-cast-0.1.0-1.luma.4.fc44.noarch

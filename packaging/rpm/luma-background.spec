@@ -2,7 +2,7 @@
 
 Name:           luma-background
 Version:        0.1.0
-Release:        1.luma.5.creator20261007.1%{?dist}
+Release:        1.luma.6%{?dist}
 Summary:        Background activity for Luma apps: small agents that keep apps working
 License:        MPL-2.0
 URL:            https://projectluma.org/developer/kit/background-agents
@@ -142,6 +142,15 @@ grep -qx 'SystemdService=luma-background-wake.service' \
 %{_datadir}/polkit-1/actions/org.projectluma.background.policy
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.6
+- The Background portal backend has its own bus connection and answers only
+  xdg-desktop-portal, checked by process.
+- Apps read only their own agent and login item; AgentChanged is sent to the
+  app it concerns, the dock and Settings only.
+- An unreadable or malformed .flatpak-info is refused, not taken for a native
+  process; a Flatpak must be its signed deployment; a process in another
+  filesystem is never trusted by its executable.
+
 * Wed Oct 07 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.5
 - Keep the four native core services behind independently updated, signed UIs; retain trusted host declarations and capped managed units
 - Interface version 3 provides authenticated foreground leases without changing background decisions; disconnect, close and explicit stop release them

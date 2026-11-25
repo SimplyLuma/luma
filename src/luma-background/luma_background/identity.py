@@ -22,6 +22,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 
 from . import ids  # noqa: E402
 
+PORTAL_FRONTEND = "/usr/libexec/xdg-desktop-portal"
 UNIQUE_NAME = re.compile(r"^:[0-9]+\.[0-9]+$")
 TRUSTED_HOSTS = {
     # The shells that draw the dock menu, and Settings.
@@ -74,10 +75,14 @@ def unit_app(unit: str) -> str:
 
 class IdentityResolver:
     def __init__(self, connection: Gio.DBusConnection, *, proc: Path = Path("/proc"),
-                 extra_trusted: tuple[str, ...] = ()) -> None:
+                 extra_trusted: tuple[str, ...] = (), authenticate=None) -> None:
         self.connection = connection
         self.proc = proc
         self.trusted = dict(TRUSTED_HOSTS)
+        # A Flatpak is the signed deployment it says it is, or nothing:
+        # luma_installer.app_data_broker.authenticate, once per connection.
+        self._authenticate = authenticate
+        self._verified: dict[str, str] = {}
         for executable in extra_trusted:
             if executable.startswith("/"):
                 self.trusted.setdefault(executable, "")
@@ -96,14 +101,38 @@ class IdentityResolver:
         return uid, pid
 
     def _flatpak_app(self, pid: int) -> str:
+        """The Flatpak's app ID; "" for a process that is not one. Anything
+        but a plain absence fails closed: an unreadable or malformed
+        .flatpak-info is never taken for a native process."""
         parser = configparser.ConfigParser(interpolation=None)
         try:
             with (self.proc / str(pid) / "root/.flatpak-info").open("r", encoding="utf-8") as stream:
                 parser.read_file(stream)
-        except (OSError, configparser.Error, UnicodeError):
+        except FileNotFoundError:
             return ""
+        except (OSError, configparser.Error, UnicodeError) as error:
+            raise IdentityError("the caller's sandbox could not be read") from error
         name = parser.get("Application", "name", fallback="").strip()
-        return name if ids.is_app_id(name) else ""
+        if not ids.is_app_id(name):
+            raise IdentityError("the caller's sandbox names no application")
+        return name
+
+    def _same_host(self, pid: int, unit: str) -> bool:
+        """The caller sees the host's own filesystem (root and mount namespace).
+        Unreadable counts as foreign, except for GNOME Shell's own unit, whose
+        file capability makes it non-dumpable."""
+        process, own = self.proc / str(pid), self.proc / "self"
+        try:
+            root, host = (process / "root").stat(), (own / "root").stat()
+            return (root.st_dev, root.st_ino) == (host.st_dev, host.st_ino) and \
+                os.readlink(process / "ns/mnt") == os.readlink(own / "ns/mnt")
+        except PermissionError:
+            return bool(re.fullmatch(r"org\.gnome\.Shell@[a-z0-9-]+\.service", unit))
+        except OSError:
+            return False
+
+    def forget(self, sender: str) -> None:
+        self._verified.pop(sender, None)
 
     def _unit(self, pid: int) -> str:
         try:
@@ -146,8 +175,36 @@ class IdentityResolver:
         flatpak = self._flatpak_app(pid)
         unit = self._unit(pid)
         if flatpak:
+            if self._authenticate is not None and self._verified.get(sender) != flatpak:
+                try:
+                    verified = self._authenticate(self.connection, sender)
+                except Exception as error:  # noqa: BLE001 -- unsigned, altered, unknown: not admitted
+                    raise IdentityError("the application is not a signed Luma deployment") from error
+                if verified != flatpak:
+                    raise IdentityError("the application is not the deployment it names")
+                self._verified[sender] = flatpak
             return Caller(sender, pid, uid, flatpak, True, unit, "")
-        return Caller(sender, pid, uid, unit_app(unit), False, unit, self._executable(pid))
+        # A process in another filesystem is never named by its executable:
+        # inside its own root /usr/bin/gnome-control-center is anything.
+        executable = self._executable(pid) if self._same_host(pid, unit) else ""
+        return Caller(sender, pid, uid, unit_app(unit), False, unit, executable)
+
+    def is_portal_frontend(self, sender: str) -> bool:
+        """xdg-desktop-portal itself: the owner of org.freedesktop.portal.Desktop,
+        running the root-owned /usr/libexec/xdg-desktop-portal in its own unit
+        on the host's filesystem."""
+        try:
+            caller = self.resolve(sender)
+            owner = self.connection.call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                "GetNameOwner", GLib.Variant("(s)", ("org.freedesktop.portal.Desktop",)),
+                GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NONE, 2_000, None).unpack()[0]
+            program = os.stat(PORTAL_FRONTEND)
+        except (IdentityError, GLib.Error, OSError):
+            return False
+        return (not caller.sandboxed and caller.executable == PORTAL_FRONTEND
+                and caller.unit == "xdg-desktop-portal.service" and owner == sender
+                and program.st_uid == 0 and not program.st_mode & 0o022)
 
     def is_trusted_host(self, caller: Caller) -> bool:
         """The Shell, Phosh, or Settings: the places a person flips the switch."""
