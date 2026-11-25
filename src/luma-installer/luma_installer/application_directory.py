@@ -15,8 +15,14 @@ application with documents or addresses it picked (``launch_decision``):
 * a signed Luma app (another sandbox, decided by its signed system
   deployment) may be opened directly, with documents the caller shared through
   the document portal, or with none;
-* a program (by bytes or by name) is never handed over; an installer or
-  anything GIO calls executable always goes to the person;
+* a program (by bytes or by name, Wine and Java types included) is never
+  handed over, nor any document to a handler whose Exec is an interpreter or
+  Wine; installers, Android packages, torrents, Office documents with macros
+  and non-text executable types always go to the person;
+* only entries the system installed decide alone: one in the person's own
+  applications folder (browsers' web apps, game launchers) goes to the person;
+* a sibling is started with `flatpak run --system`, so a user installation of
+  the same ID never receives the documents;
 * one of Luma's own system apps may be opened with nothing to open;
 * anything else opens only once the person chooses it in the Open With
   dialog of Luma's portal (the AppChooser backend, verified as the root-owned
@@ -142,20 +148,52 @@ PROGRAM_TYPES = (
     'application/x-perl', 'application/x-ruby', 'application/x-ms-dos-executable',
     'application/x-msdownload', 'application/vnd.microsoft.portable-executable', 'application/x-msi',
     'application/x-ms-shortcut', 'application/x-bat', 'application/x-java-archive',
-    'application/x-java-jnlp-file')
+    'application/x-java-jnlp-file', 'application/x-java', 'application/x-ms-ne-executable',
+    'text/x-ms-regedit')
+#: Every Wine-registered type (application/x-wine-extension-*) is a program too.
+PROGRAM_PREFIXES = ('application/x-wine-extension-',)
+#: A handler that runs its document as code: never given one by an app.
+INTERPRETERS = re.compile(r'(wine(64)?(-preloader)?|java|mono|dotnet|python[0-9.]*|(ba|da|z|c|tc|k)?sh|perl[0-9.]*'
+                          r'|ruby[0-9.]*|node(js)?|gjs(-console)?)')
 #: Installers and anything GIO says can be executable: only the person decides.
 INSTALLER_TYPES = (
     'application/vnd.flatpak.ref', 'application/vnd.flatpak.repo', 'application/vnd.flatpak',
     'application/x-rpm', 'application/x-redhat-package-manager', 'application/vnd.debian.binary-package',
-    'application/x-deb', 'application/vnd.snap')
+    'application/x-deb', 'application/vnd.snap', 'application/vnd.android.package-archive',
+    'application/vnd.projectluma.android-package-set', 'application/x-bittorrent',
+    # Office documents that carry macros.
+    'application/vnd.ms-word.document.macroEnabled.12', 'application/vnd.ms-word.template.macroEnabled.12',
+    'application/vnd.ms-excel.sheet.macroEnabled.12', 'application/vnd.ms-excel.template.macroEnabled.12',
+    'application/vnd.ms-excel.sheet.binary.macroEnabled.12', 'application/vnd.ms-excel.addin.macroEnabled.12',
+    'application/vnd.ms-powerpoint.presentation.macroEnabled.12',
+    'application/vnd.ms-powerpoint.slideshow.macroEnabled.12',
+    'application/vnd.ms-powerpoint.template.macroEnabled.12')
 
 
 def _is_any(content_type, types):
-    return any(content_type == kind or Gio.content_type_is_a(content_type, kind) for kind in types)
+    lowered = content_type.lower()
+    return any(lowered == kind.lower() or Gio.content_type_is_a(content_type, kind) for kind in types)
 
 
 def is_program(content_type):
-    return bool(content_type) and _is_any(content_type, PROGRAM_TYPES)
+    # An Android package is a Java archive to shared-mime-info; it is listed
+    # to ask, which wins over the program types it descends from.
+    if not content_type or _is_any(content_type, INSTALLER_TYPES):
+        return False
+    return _is_any(content_type, PROGRAM_TYPES) or content_type.lower().startswith(PROGRAM_PREFIXES)
+
+
+def runs_documents(app):
+    """The entry's program is an interpreter or Wine, which would run a document as code."""
+    try:
+        argv = GLib.shell_parse_argv(app.get_string('Exec') or app.get_commandline() or '')[1]
+    except (GLib.Error, TypeError):
+        return True
+    while argv and (os.path.basename(argv[0]) == 'env' or ('=' in argv[0] and not argv[0].startswith('/'))):
+        argv = argv[1:]
+        while argv and argv[0].startswith('-'):
+            argv = argv[1:]
+    return not argv or bool(INTERPRETERS.fullmatch(os.path.basename(argv[0])))
 
 
 def needs_person(content_type):
@@ -212,8 +250,32 @@ def sibling_info(identity, *, resolve=None):
         return None
     if not path or not _root_owned(path):
         return None
-    info = Gio.DesktopAppInfo.new_from_filename(path)
-    return info if info is not None and info.get_string('X-Flatpak') == app_id else None
+    return system_flatpak_entry(path, app_id)
+
+
+def system_flatpak_entry(path, app_id):
+    """The deployment's entry, started from the system installation.
+
+    The export runs `flatpak run`, which prefers a user installation of the
+    same ID; with --system the documents reach the signed system copy only."""
+    keyfile = GLib.KeyFile()
+    try:
+        keyfile.load_from_file(path, GLib.KeyFileFlags.KEEP_TRANSLATIONS)
+        if keyfile.get_string('Desktop Entry', 'X-Flatpak') != app_id:
+            return None
+        argv = GLib.shell_parse_argv(keyfile.get_string('Desktop Entry', 'Exec'))[1]
+    except GLib.Error:
+        return None
+    if len(argv) < 3 or os.path.basename(argv[0]) != 'flatpak' or argv[1] != 'run' or app_id not in argv:
+        return None
+    exec_line = keyfile.get_string('Desktop Entry', 'Exec')
+    keyfile.set_string('Desktop Entry', 'Exec', exec_line.replace(' run ', ' run --system ', 1))
+    try:
+        # Activation by bus name would reach whichever installation runs.
+        keyfile.remove_key('Desktop Entry', 'DBusActivatable')
+    except GLib.Error:
+        pass
+    return Gio.DesktopAppInfo.new_from_keyfile(keyfile)
 
 
 def _deployed_entry(app_id):
@@ -266,10 +328,25 @@ def _handlers(content_type):
         return []
 
 
+def system_entry(app):
+    """An entry the system installed (root-owned, outside the person's own
+    folders): /usr/share/applications or a system Flatpak export. Entries in
+    ~/.local/share/applications are written by browsers' "install as app" and
+    game launchers, and by any app allowed there, so they never decide alone."""
+    filename = app.get_filename() if app is not None else None
+    if not filename:
+        return False
+    homes = [os.path.realpath(GLib.get_user_data_dir()), os.path.realpath(GLib.get_home_dir())]
+    real = os.path.realpath(filename)
+    if any(real == home or real.startswith(home + os.sep) or filename.startswith(home + os.sep) for home in homes):
+        return False
+    return _root_owned(real)
+
+
 def _web_default(identity, uris):
     for uri in uris:
         app = Gio.AppInfo.get_default_for_uri_scheme(urlsplit(uri).scheme)
-        if app is None or app.get_id() != identity:
+        if app is None or app.get_id() != identity or not system_entry(app):
             return False
     return bool(uris)
 
@@ -277,13 +354,17 @@ def _web_default(identity, uris):
 def _file_default(identity, kinds):
     for group in kinds:
         app = Gio.AppInfo.get_default_for_type(group[0] or group[-1], False) if (group[0] or group[-1]) else None
-        if app is None or app.get_id() != identity:
+        if app is None or app.get_id() != identity or not system_entry(app):
             return False
     return bool(kinds)
 
 
 def _sole_handler(identity, kinds):
-    return bool(kinds) and all(_handlers(group[0] or group[-1]) == [identity] for group in kinds)
+    for group in kinds:
+        apps = Gio.AppInfo.get_all_for_type(group[0] or group[-1]) if (group[0] or group[-1]) else []
+        if [app.get_id() for app in apps] != [identity] or not system_entry(apps[0]):
+            return False
+    return bool(kinds)
 
 
 def _bus(connection, method, value, signature):
@@ -389,13 +470,18 @@ def launch_for(connection, caller, identity, uris, cancellable=None):
     if app is None or not app.should_show():
         raise ValueError('This application is no longer installed.')
     kinds = [content_types(uri) for uri in values]
+    # Only an entry the system installed opens without the person.
+    direct = sibling is not None or system_entry(app)
     decision = launch_decision(caller, identity, values, sibling=sibling is not None,
-        system_app=system is not None, kinds=kinds, web_default=_web_default(identity, values),
-        sole_handler=_sole_handler(identity, kinds),
-        file_default=all(urlsplit(uri).scheme == 'file' for uri in values) and _file_default(identity, kinds))
+        system_app=system is not None, kinds=kinds, web_default=direct and _web_default(identity, values),
+        sole_handler=direct and _sole_handler(identity, kinds),
+        file_default=direct and all(urlsplit(uri).scheme == 'file' for uri in values)
+        and _file_default(identity, kinds))
     if decision == 'ask':
         identity = ask_person(connection, caller, identity, values, cancellable)
         app = _resolve(identity)
+    if values and app is not None and runs_documents(app):
+        raise ValueError('That app would run this document as a program.')
     print(f'luma-application-directory: {caller} opened {identity} ({decision}, {len(values)} documents)',
           file=sys.stderr, flush=True)
     return _launch(app, values)

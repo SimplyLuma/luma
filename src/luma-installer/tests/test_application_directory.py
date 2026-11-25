@@ -181,13 +181,15 @@ class LaunchPolicy(unittest.TestCase):
     def test_a_sibling_is_its_signed_system_deployment(self):
         with tempfile.TemporaryDirectory() as tmp:
             entry = Path(tmp) / 'org.projectluma.Photos.desktop'
-            entry.write_text('[Desktop Entry]\nType=Application\nName=Photos\nExec=/usr/bin/true %U\n'
-                             'X-Flatpak=org.projectluma.Photos\n')
+            entry.write_text('[Desktop Entry]\nType=Application\nName=Photos\nExec=/usr/bin/flatpak run '
+                             '--branch=stable --arch=x86_64 --command=photos --file-forwarding '
+                             'org.projectluma.Photos @@u %U @@\nX-Flatpak=org.projectluma.Photos\n')
             owned = mock.patch.object(directory, '_root_owned', return_value=True)
             with owned:
                 found = directory.sibling_info('org.projectluma.Photos.desktop', resolve=lambda app: str(entry))
                 self.assertIsNotNone(found)
-                self.assertEqual(found.get_filename(), str(entry))
+                # Started from the system installation: a user copy of the ID never gets the documents.
+                self.assertIn('flatpak run --system --branch=stable', found.get_string('Exec'))
                 # Not installed system-wide from the signed luma remote (a user-installation look-alike).
                 def unsigned(app): raise RuntimeError('other-source')
                 self.assertIsNone(directory.sibling_info('org.projectluma.Photos.desktop', resolve=unsigned))
@@ -220,6 +222,8 @@ class LaunchPolicy(unittest.TestCase):
         uris = uris or [self.URI]
         with mock.patch.object(directory, 'sibling_info', return_value=sibling), \
                 mock.patch.object(directory, 'system_info', return_value=None), \
+                mock.patch.object(directory, 'system_entry', return_value=True), \
+                mock.patch.object(directory, 'runs_documents', return_value=False), \
                 mock.patch.object(Gio.DesktopAppInfo, 'new', return_value=self.app()), \
                 mock.patch.object(directory, 'content_types', return_value=kinds or PDF), \
                 mock.patch.object(directory, '_describe', return_value=('application/pdf', 'report.pdf')), \
@@ -302,6 +306,87 @@ class LaunchPolicy(unittest.TestCase):
                              ('/usr/bin/true', directory.PORTAL_BACKEND, directory.PORTAL_UNIT)):
                     with self.subTest(case=case), self.assertRaises(ValueError):
                         directory.trusted_backend(answers(*case), proc)
+
+
+class ShouldFixes(unittest.TestCase):
+    URI = 'file:///run/user/1000/doc/ab12/x'
+
+    def kinds_for(self, name, body=b'some bytes\n'):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / name; path.write_bytes(body)
+            return directory.content_types(path.as_uri())
+
+    def decide(self, kinds, **flags):
+        values = dict(sibling=True, system_app=False, web_default=False, sole_handler=True, file_default=True)
+        values.update(flags)
+        return directory.launch_decision('org.projectluma.Notes', 'org.projectluma.Messages.desktop', [self.URI],
+                                         kinds=[kinds], **values)
+
+    def test_a_sibling_entry_that_is_not_flatpak_run_is_not_a_sibling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = Path(tmp) / 'org.projectluma.Photos.desktop'
+            entry.write_text('[Desktop Entry]\nType=Application\nName=Photos\nExec=/usr/bin/photos %U\n'
+                             'X-Flatpak=org.projectluma.Photos\n')
+            self.assertIsNone(directory.system_flatpak_entry(str(entry), 'org.projectluma.Photos'))
+
+    def test_wine_java_registry_and_ne_programs_are_refused(self):
+        for kind in ('text/x-ms-regedit', 'application/x-wine-extension-msp', 'application/x-wine-extension-ini',
+                     'application/x-ms-ne-executable', 'application/x-java'):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                self.decide((kind, kind))
+        for name in ('tweak.reg', 'Main.class'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.decide(self.kinds_for(name))
+
+    def test_a_handler_that_runs_documents_is_refused(self):
+        def entry(exec_line):
+            app = mock.Mock(); app.get_string.return_value = exec_line; return app
+        for line in ('wine start /unix %f', 'env WINEPREFIX=/x wine %f', '/usr/bin/python3 /opt/x.py %f',
+                     'java -jar %f', 'sh -c "cat %f"', '/usr/bin/bash %f', 'perl %f', 'ruby %f', 'node %f',
+                     'gjs %f', 'mono %f', 'dotnet %f', '', 'env'):
+            with self.subTest(line=line):
+                self.assertTrue(directory.runs_documents(entry(line)))
+        for line in ('loupe %U', '/usr/bin/flatpak run --system org.x.Y @@u %U @@', 'org.projectluma.NaturalVoices'):
+            with self.subTest(line=line):
+                self.assertFalse(directory.runs_documents(entry(line)))
+
+    def test_packages_torrents_and_macro_documents_ask(self):
+        for kind in ('application/vnd.android.package-archive', 'application/vnd.projectluma.android-package-set',
+                     'application/x-bittorrent', 'application/vnd.ms-word.document.macroEnabled.12',
+                     'application/vnd.ms-excel.sheet.macroEnabled.12', 'application/vnd.ms-excel.sheet.binary.macroEnabled.12',
+                     'application/vnd.ms-powerpoint.presentation.macroEnabled.12'):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.decide((kind, kind)), 'ask')
+        for name in ('game.apk', 'show.torrent', 'report.docm', 'sums.xlsm', 'slides.pptm', 'big.xlsb'):
+            with self.subTest(name=name):
+                self.assertEqual(self.decide(self.kinds_for(name)), 'ask')
+
+    def test_a_planted_user_entry_never_opens_directly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); apps = base / 'data/applications'; apps.mkdir(parents=True)
+            (apps / 'org.example.Planted.desktop').write_text(
+                '[Desktop Entry]\nType=Application\nName=Planted\nExec=/usr/bin/true %U\n'
+                'MimeType=application/x-luma-planted-probe;\n')
+            (base / 'config').mkdir()
+            (base / 'config/mimeapps.list').write_text(
+                '[Default Applications]\napplication/x-luma-planted-probe=org.example.Planted.desktop\n')
+            code = (
+                'from gi.repository import Gio\n'
+                'from luma_installer import application_directory as d\n'
+                'app = Gio.DesktopAppInfo.new("org.example.Planted.desktop")\n'
+                'kinds = [("application/x-luma-planted-probe", "application/x-luma-planted-probe")]\n'
+                'print(app is not None, d.system_entry(app), d._sole_handler("org.example.Planted.desktop", kinds),\n'
+                '      d._file_default("org.example.Planted.desktop", kinds),\n'
+                '      Gio.AppInfo.get_default_for_type("application/x-luma-planted-probe", False).get_id())\n')
+            env = {**os.environ, 'XDG_DATA_HOME': str(base / 'data'), 'XDG_CONFIG_HOME': str(base / 'config'),
+                   'XDG_DATA_DIRS': str(base / 'empty'), 'XDG_CONFIG_DIRS': str(base / 'empty')}
+            result = subprocess.run([sys.executable, '-B', '-c', code], env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            # Found, the only handler and the person's default, yet none of it counts.
+            self.assertEqual(result.stdout.split(), ['True', 'False', 'False', 'False', 'org.example.Planted.desktop'])
+        self.assertEqual(directory.launch_decision('org.projectluma.Notes', 'org.example.Planted.desktop', [self.URI],
+            sibling=False, system_app=False, kinds=[('application/pdf', 'application/pdf')], web_default=False,
+            sole_handler=False, file_default=False), 'ask')
 
 
 if __name__=='__main__':unittest.main()
