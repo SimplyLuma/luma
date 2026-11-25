@@ -967,6 +967,7 @@ class Squatting(FakeFlatpak, unittest.TestCase):
                   "org.project_luma.*": "see", "io.luma.Secrets.x": "talk",
                   # kept: its own namespace, a soft collision, talk to the desktop's public services
                   "com.example.App.Helper": "own", "org.gnome.Epiphany.WebAppProvider": "own",
+                  "org.freedesktop.FileManager1": "own",  # a file manager as "show in folder": disclosed, kept
                   "org.freedesktop.Notifications": "talk", "org.freedesktop.secrets": "talk",
                   "org.kde.StatusNotifierWatcher": "talk"}
         self.assertEqual(flatpak_guard.squatted("com.example.App", self.parser(policy), first_party=False),

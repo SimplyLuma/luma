@@ -247,7 +247,6 @@
         "org.freedesktop.Notifications",
         "org.freedesktop.ScreenSaver",
         "org.freedesktop.IBus",
-        "org.freedesktop.FileManager1",
         "org.freedesktop.systemd1",
         "org.freedesktop.Tracker3.",
         "org.freedesktop.LocalSearch3",
@@ -300,6 +299,7 @@
         "org.bluez.obex",
         "org.fedoraproject.Config.Printing",
         "org.flatpak.Authenticator.Oci",
+        "org.freedesktop.FileManager1",
         "org.gnome.BrowserConnector",
         "org.gnome.Epiphany.WebAppProvider",
         "org.gnome.NautilusPreviewer",
@@ -316,7 +316,7 @@
         "org.pulseaudio.Server",
         "org.sigxcpu.Feedback"
       ],
-      "why": "Names a session service answers to that an application from elsewhere may also legitimately carry (GNOME Web's org.gnome.Epiphany is above epiphany-runtime's WebAppProvider; Sushi is org.gnome.NautilusPreviewer; GameMode, and the other freedesktop.org projects' own IDs). Installable, and disclosed as full control: it can take over a system service name. services lists the session services a Luma session answers to outside the prefixes (a nightly's bus, running and activatable, Flatpak exports left out), so the answer is the same whether or not anything is running. On Flathub, 2026-11-24: org.gnome.Epiphany and nine freedesktop.org projects (Bustle, Piper, fwupd, appstream and others)."
+      "why": "Names a session service answers to that an application from elsewhere may also legitimately carry (GNOME Web's org.gnome.Epiphany is above epiphany-runtime's WebAppProvider; Sushi is org.gnome.NautilusPreviewer; GameMode, and the other freedesktop.org projects' own IDs). Installable, and disclosed as full control: it can take over a system service name. services lists the session services a Luma session answers to outside the prefixes (a nightly's bus, running and activatable, Flatpak exports left out), so the answer is the same whether or not anything is running. A file manager may be the person's \"show in folder\" handler (org.freedesktop.FileManager1): taken, it only answers those requests, so it is disclosed. On Flathub, 2026-11-24: org.gnome.Epiphany and nine freedesktop.org projects (Bustle, Piper, fwupd, appstream and others)."
     }
   },
   "context_keys": {
