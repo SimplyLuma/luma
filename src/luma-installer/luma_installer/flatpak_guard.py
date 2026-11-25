@@ -67,7 +67,13 @@ CONFIG = ("autostart", "systemd", "environment.d")
 # Not luma-viola and luma-native-messaging: Viola is given its own parts of those.
 RUNTIME = ("luma-permissions", "luma-sound", "luma-refused", "luma-installer-bus", "luma-apps", "luma-relay",
            "luma-shell", "luma-keyring", "luma-android", "luma-android-rdp", "luma-application-installer",
-           ".flatpak", ".dbus-proxy", "bus", "systemd", "keyring")
+           ".dbus-proxy", "bus", "systemd", "keyring")
+# Flatpak's instance records: flatpak binds each instance's record into this
+# folder at start, so covering it stops the start ("bwrap: Destination is not a
+# directory"). Never in the global override or the fail-closed list, or every
+# Flatpak stops starting. A bundle that declares it still has that declaration
+# taken away by name (declared_exclusions); only that bundle can then fail.
+RECORDS = (".flatpak",)
 
 
 def _homes() -> list[Path]:
@@ -80,7 +86,7 @@ def _homes() -> list[Path]:
     return found
 
 
-def guarded(*, uid: int | None = None) -> list[str]:
+def guarded(*, uid: int | None = None, records: bool = False) -> list[str]:
     """Every spelling of every guarded place, as ``--nofilesystem`` takes it."""
     uid = os.getuid() if uid is None else uid
     homes = _homes()
@@ -97,7 +103,7 @@ def guarded(*, uid: int | None = None) -> list[str]:
         paths += [f"xdg-config/{name}", f"~/.config/{name}", *[f"{home}/.config/{name}" for home in homes]]
         if config_home:
             paths.append(f"{config_home}/{name}")
-    for name in RUNTIME:
+    for name in (*RUNTIME, *(RECORDS if records else ())):
         paths += [f"xdg-run/{name}", *[f"{runtime}/{name}" for runtime in runtimes]]
     return list(dict.fromkeys(path.rstrip("/") for path in paths))
 
@@ -171,7 +177,7 @@ def _resolve(item: str, uid: int) -> str:
 
 def _guarded_roots(uid: int) -> list[str]:
     roots = []
-    for place in guarded(uid=uid):
+    for place in guarded(uid=uid, records=True):
         path = _resolve(place, uid)
         if path:
             roots.append(os.path.realpath(path))
@@ -1201,8 +1207,44 @@ def missing(path: Path | None = None) -> list[str]:
     return [place for place in guarded() if f"!{place}" not in entries]
 
 
+def record_covers(*, uid: int | None = None) -> set[str]:
+    """Every spelling of Flatpak's instance-record folder (see RECORDS)."""
+    return set(guarded(uid=uid, records=True)) - set(guarded(uid=uid))
+
+
+def drop_record_covers(path: Path | None = None) -> list[str]:
+    """Take out the instance-record covers an earlier guard wrote into the global
+    override (they stop every Flatpak from starting). Returns what was removed."""
+    path = path or global_override()
+    try:
+        text = path.read_text(encoding="utf-8")
+        parser = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+        parser.optionxform = str  # type: ignore[assignment]
+        parser.read_string(text)
+    except (OSError, UnicodeError, configparser.Error):
+        return []
+    entries = [item.strip() for item in parser.get("Context", "filesystems", fallback="").split(";") if item.strip()]
+    stale = {f"!{place}" for place in record_covers()}
+    removed = [item for item in entries if item.rstrip("/") in stale]
+    if not removed:
+        return []
+    kept = [item for item in entries if item not in removed]
+    if kept:
+        parser.set("Context", "filesystems", ";".join(kept) + ";")
+    else:
+        parser.remove_option("Context", "filesystems")
+    from io import StringIO
+    stream = StringIO()
+    parser.write(stream, space_around_delimiters=False)
+    temporary = path.with_name(f".{path.name}.luma-guard")
+    temporary.write_text(stream.getvalue(), encoding="utf-8")
+    os.replace(temporary, path)
+    return [item[1:] for item in removed]
+
+
 def assert_global(*, runner=subprocess.run, path: Path | None = None) -> list[str]:
     """Add whatever guarded place this person's global override lacks. Returns what was added."""
+    drop_record_covers(path)
     absent = missing(path)
     if not absent:
         return []
