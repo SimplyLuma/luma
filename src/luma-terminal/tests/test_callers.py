@@ -65,6 +65,42 @@ class Downloads(unittest.TestCase):
             self.assertTrue(callers.came_from_internet(str(outside), str(downloads)))
 
 
+class ProcessHandle(unittest.TestCase):
+    class Fds:
+        def __init__(self, descriptors, broken=False):
+            self.descriptors, self.broken = descriptors, broken
+
+        def get_length(self):
+            return len(self.descriptors)
+
+        def get(self, index):
+            if self.broken:
+                raise GLib.Error('invalid descriptor')
+            return self.descriptors[index]
+
+    def connection(self, values, fds):
+        connection = mock.Mock()
+        connection.call_with_unix_fd_list_sync.return_value = (
+            GLib.Variant('(a{sv})', ({'UnixUserID': GLib.Variant('u', os.getuid()),
+                                      'ProcessID': GLib.Variant('u', os.getpid()), **values},)), fds)
+        return connection
+
+    def test_a_named_but_undelivered_descriptor_makes_the_caller_a_sandbox(self):
+        for fds in (None, self.Fds([]), self.Fds([5], broken=True)):
+            with self.subTest(fds=fds):
+                caller = callers.resolve(self.connection({'ProcessFD': GLib.Variant('h', 0)}, fds), ':1.4')
+                self.assertTrue(caller.sandboxed)
+                self.assertFalse(caller.may_run)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'needs /proc')
+    def test_without_a_descriptor_the_pid_is_held_by_its_start_time(self):
+        with mock.patch.object(callers, 'classify', return_value=callers.Caller(':1.4', os.getpid(), False, '', True)):
+            self.assertFalse(callers.resolve(self.connection({}, None), ':1.4').sandboxed)
+            starts = iter(['1', '2'])
+            with mock.patch.object(callers, 'process_start', side_effect=lambda pid: next(starts)):
+                self.assertTrue(callers.resolve(self.connection({}, None), ':1.4').sandboxed)
+
+
 SERVICE = textwrap.dedent('''
     import json, sys
     sys.path.insert(0, sys.argv[1])

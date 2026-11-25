@@ -110,6 +110,9 @@ SHELL=/bin/bash XDG_DATA_HOME="$open_data" PYTHONPATH=$PWD GSK_RENDERER=cairo xv
 
 %changelog
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.12
+- Callers are held by their pidfd; a ProcessFD the bus names but doesn't
+  deliver makes the caller a sandbox; only a bus that offers none falls back
+  to the pid and its start time.
 - Open over D-Bus opens folders only, whoever sends it. Programs run through
   org.projectluma.Terminal1.RunProgram, which answers the host and the signed
   Files app only; any other app is refused. A program from the internet is

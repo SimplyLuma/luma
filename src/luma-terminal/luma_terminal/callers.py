@@ -124,6 +124,32 @@ def _pidfd_pid(fd: int) -> int:
     return 0
 
 
+def delivered_pidfd(values: dict, fds) -> int:
+    """-1 when the bus offers no ProcessFD (the pid is then held by its start
+    time); a ProcessFD named but not delivered is refused (PermissionError)."""
+    if "ProcessFD" not in values:
+        return -1
+    index = values["ProcessFD"]
+    try:
+        if (isinstance(index, bool) or not isinstance(index, int) or fds is None
+                or not 0 <= index < fds.get_length()):
+            raise PermissionError("the bus named a process descriptor it did not deliver")
+        descriptor = fds.get(index)
+    except GLib.Error as error:
+        raise PermissionError("the bus delivered an invalid process descriptor") from error
+    if not isinstance(descriptor, int) or descriptor < 0:
+        raise PermissionError("the bus delivered an invalid process descriptor")
+    return descriptor
+
+
+def process_start(pid: int, proc: Path = Path("/proc")) -> str | None:
+    text = _read(proc / str(pid) / "stat")
+    try:
+        return text.rsplit(")", 1)[1].split()[19] if text else None
+    except IndexError:
+        return None
+
+
 def _authenticate(connection: Gio.DBusConnection, sender: str) -> str:
     from luma_installer.app_data_broker import authenticate
     return authenticate(connection, sender)
@@ -139,18 +165,19 @@ def resolve(connection: Gio.DBusConnection, sender: str) -> Caller:
             "GetConnectionCredentials", GLib.Variant("(s)", (sender,)),
             GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE, 5000, None, None)
         values = result.unpack()[0]
-        pid, uid, index = values.get("ProcessID"), values.get("UnixUserID"), values.get("ProcessFD")
-        if isinstance(index, int) and fds is not None and 0 <= index < fds.get_length():
-            pidfd = fds.get(index)
+        pidfd = delivered_pidfd(values, fds)
+        pid, uid = values.get("ProcessID"), values.get("UnixUserID")
         if not isinstance(pid, int) or pid <= 0 or uid != os.getuid():
             return Caller(sender, 0, True)
-        if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+        # Held by its pidfd, or on a bus that offers none, its start time.
+        start = process_start(pid) if pidfd < 0 else None
+        if (_pidfd_pid(pidfd) != pid) if pidfd >= 0 else start is None:
             return Caller(sender, pid, True)
         caller = classify(sender, pid, facts(pid), lambda name: _authenticate(connection, name))
-        if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+        if (_pidfd_pid(pidfd) != pid) if pidfd >= 0 else process_start(pid) != start:
             return Caller(sender, pid, True)
         return caller
-    except GLib.Error:
+    except (GLib.Error, PermissionError):
         return Caller(sender, 0, True)
     finally:
         if pidfd >= 0:
