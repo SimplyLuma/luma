@@ -969,9 +969,13 @@ banners, offers and the overlay indicator draw icons as before. Tests: `icon-mas
 `0401-session-callers-held-by-pidfd.patch`: lumaSession's D-Bus callers
 (TakeRestore, Snapshot, GetSnapshot, Restore) are identified through
 GetConnectionCredentials' ProcessFD: another user is refused, and the pidfd
-must still refer to the caller's pid before and after its namespace, Flatpak
-info and app scope are read, so a pid reused mid-check is refused instead of
-read as the caller (as luma-shell-state does).
-`tests/gnome-shell/session-restore/caller-pidfd.sh` checks a live caller, one
-that exits mid-check and one whose pid is taken mid-check (ns_last_pid). The
-number is assigned at merge.
+must still refer to the caller's pid (not a zombie) before and after its
+namespace, Flatpak info and app scope are read, so a pid reused mid-check is
+refused instead of read as the caller (as luma-shell-state does). A caller
+whose details can't be read (a non-dumpable process) is refused by every
+method; a broker naming a ProcessFD it didn't send is refused; .flatpak-info
+must be a regular file. Refusals are ACCESS_DENIED and logged once.
+`tests/gnome-shell/session-restore/caller-pidfd.sh` covers a live caller,
+one that exits (or is left unreaped) mid-check, a pid taken mid-check
+(ns_last_pid; SKIP where /proc/sys is read-only), each unreadable detail, a
+broker without ProcessFD, and no fd left open. The number is assigned at merge.
