@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -606,12 +607,26 @@ class AptTest(unittest.TestCase):
         self.assertEqual(code, 100)
 
     def test_deb_goes_to_depot_installer(self):
+        # Without luma-appctl (an older image) the file opens on Valet's sheet.
         runner, calls = self.runner_for()
-        with tempfile.NamedTemporaryFile(suffix=".deb") as deb:
+        with mock.patch.object(apt, "APPCTL", "/nonexistent/luma-appctl"), \
+                tempfile.NamedTemporaryFile(suffix=".deb") as deb:
             code, text = self.capture(["install", deb.name], runner=runner, euid=1000)
         self.assertEqual(code, 0)
         self.assertEqual(calls[0][0], apt.INSTALLER)
         self.assertFalse(any(call[0] == apt.DNF for call in calls))
+
+    def test_deb_installs_without_waiting_on_the_sheet(self):
+        # ADR-052: a command never waits on the sheet; luma-appctl installs at the
+        # suggested level and the review is offered afterwards.
+        runner, calls = self.runner_for()
+        with tempfile.NamedTemporaryFile() as appctl, tempfile.NamedTemporaryFile(suffix=".deb") as deb, \
+                mock.patch.object(apt, "APPCTL", appctl.name):
+            code, text = self.capture(["install", deb.name], runner=runner, euid=1000)
+            self.assertEqual(code, 0)
+            self.assertEqual(calls[0], [appctl.name, "install", str(Path(deb.name).resolve())])
+        self.assertIn("installs .deb files as apps", text)
+        self.assertFalse(any(call[0] in (apt.DNF, apt.INSTALLER) for call in calls))
 
     def test_get_typo_is_understood_as_install(self):
         # sudo apt get Vivaldi

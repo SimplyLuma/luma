@@ -16,14 +16,16 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 from luma_appkit import AppIcon, BarAction, Card, ContentLitHeader, ProgressLine, apply_type, icons, install_lumaui
 from luma_appkit.action_center import make_control
-from luma_appkit.lumaui import mobile_form_factor, oklch_rgba
+from luma_appkit.lumaui import mobile_form_factor, oklch_rgba, tv_posture
 from luma_appkit.structure_adapt import WidthWatch
 from luma_appkit.widgets import add_style_builder
 
+from .valet_access import Access, AccessSheet
 from .valet_phone import ValetPhone
 
 
@@ -144,6 +146,7 @@ class ValetTicket(Gtk.Overlay):
                                          vscrollbar_policy=Gtk.PolicyType.EXTERNAL,
                                          propagate_natural_width=True, propagate_natural_height=True,
                                          has_frame=False, child=self.panels)
+        self.ticket_room = ticket_room
         self.layouts.add_named(ticket_room, "ticket")
 
         self.main = Gtk.Overlay(hexpand=True, vexpand=True)
@@ -228,6 +231,7 @@ class ValetTicket(Gtk.Overlay):
         self.notice.append(self.phase_label)
         self.middle.append(self.notice)
         permission_title = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.permission_title = permission_title
         self.permissions_heading = _label("Permissions", "label")
         permission_title.append(self.permissions_heading)
         self.permissions_hint = _label("Tap to allow or block", "caption")
@@ -236,6 +240,15 @@ class ValetTicket(Gtk.Overlay):
         self.permissions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.permissions.set_name("vl-permissions")
         self.middle.append(self.permissions)
+        # ADR-052 step 3: Files, Uses and the Never line replace the chip row (valet_access).
+        self.access: Access | None = None
+        self.access_sheet = AccessSheet()
+        self.access_sheet.set_visible(False)
+        # ap.css: the blocks are at most 600 wide; narrower windows tighten them.
+        self.access_clamp = Adw.Clamp(maximum_size=AccessSheet.MAX_WIDTH, tightening_threshold=AccessSheet.MAX_WIDTH,
+                                      child=self.access_sheet, halign=Gtk.Align.START)
+        self.access_clamp.set_visible(False)
+        self.middle.append(self.access_clamp)
         self.keep_choices = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         # TODO(kit-request valet-02-permission-choice.md): DT4 ChoiceChips.
         self.keep = Gtk.ToggleButton(label="Keep settings and data", active=True)
@@ -406,10 +419,16 @@ class ValetTicket(Gtk.Overlay):
         self.layouts.add_named(self.phone, "ticket-phone")
         self.layouts.set_visible_child_name("ticket")
         self._watch_phone_state()
+        # TV posture: Valet's phone column at TV scale, whatever the window's width.
+        self.tv = tv_posture()
+        if self.tv:
+            self.phone.set_tv(True)
         self.set_icon("application-x-executable")
         self.set_phase("ready", "Install")
         # v71: a window that crosses 560 px redraws in the other shape, either way.
         self._width_watch = WidthWatch(self, on_tier=lambda tier: self.set_phone(tier == "phone"))
+        if self.tv:
+            self.set_phone(True)
 
     def _advanced_toggled(self, button: Gtk.ToggleButton) -> None:
         opened = button.get_active()
@@ -435,6 +454,7 @@ class ValetTicket(Gtk.Overlay):
 
     def set_phone(self, phone: bool) -> None:
         """Draw as the phone page (under 560 px) or as the ticket; the state is the same."""
+        phone = phone or getattr(self, "tv", False)
         if phone == self.is_phone and self.layouts.get_visible_child_name() == ("ticket-phone" if phone else "ticket"):
             return
         opened = self.advanced.get_active()
@@ -490,7 +510,7 @@ class ValetTicket(Gtk.Overlay):
                        row["control"].get_active()) for row in self._choices),
                 self.keep_choices.get_visible(), self.keep.get_active(), self.keep.get_sensitive(),
                 self.stub_total.get_visible(), self.stub_total_label.get_label(), self.stub_total_value.get_label(),
-                self.advanced.get_visible(), self.advanced.get_sensitive())
+                self.advanced.get_visible(), self.advanced.get_sensitive(), self.access_key())
 
     def phone_bar_key(self) -> tuple:
         return (self.home.get_visible(), self.primary.get_visible(), self.primary.get_sensitive(),
@@ -667,6 +687,7 @@ class ValetTicket(Gtk.Overlay):
             self.permissions.remove(child)
         self._choices = []
         self.permissions_heading.set_visible(bool(choices))
+        self.permission_title.set_visible(bool(choices))
         self.permissions_hint.set_visible(bool(choices) and any(choice[3] for choice in choices))
         self._has_permissions = bool(choices)
 
@@ -700,6 +721,34 @@ class ValetTicket(Gtk.Overlay):
                                   "state": says_state, "control": desktop})
         self._queue_phone()
         self._update_layout()
+
+    def access_locked(self) -> bool:
+        """Once Install is pressed the sheet is a record: changes go to Settings (review mode excepted)."""
+        return self.access is not None and not self.access.review and self.phase != "ready"
+
+    def set_access(self, access: Access | None) -> None:
+        """The permission sheet (Files, Uses, Never), or None for the plain chip row."""
+        if self.access is not None and self._queue_phone in self.access.listeners:
+            self.access.listeners.remove(self._queue_phone)
+        self.access = access
+        if access is not None:
+            access.listeners.append(self._queue_phone)
+            self.set_permissions([])
+        self.access_sheet.set_access(access)
+        self.access_clamp.set_visible(access is not None)
+        self.access_clamp.set_sensitive(not self.access_locked())
+        # The sheet is taller than the old chip row: a short window scrolls it rather than clipping Install.
+        self.ticket_room.set_policy(Gtk.PolicyType.EXTERNAL,
+                                    Gtk.PolicyType.AUTOMATIC if access is not None else Gtk.PolicyType.EXTERNAL)
+        self.ticket_room.set_propagate_natural_height(access is None)
+        self._queue_phone()
+        self._update_layout()
+
+    def access_key(self) -> tuple:
+        a = self.access
+        if a is None:
+            return ()
+        return (id(a), a.review, a.level, tuple(a.folders), tuple(sorted(a.allowed.items())), a.device_granted)
 
     def _update_layout(self) -> None:
         """The ticket's own measures (v70); the phone page is laid out by `valet_phone`."""
@@ -741,6 +790,7 @@ class ValetTicket(Gtk.Overlay):
         `text` under the name and `action` in the bar (v71's sample: "Remove", not "Remove Harbor")."""
         self.phase = phase
         self.removing = removing
+        self.access_clamp.set_sensitive(not self.access_locked())
         self._phone_text = phone_text
         self._phone_action = phone_action
         self.primary_label.set_label(action)

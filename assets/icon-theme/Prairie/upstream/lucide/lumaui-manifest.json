@@ -20,6 +20,14 @@
       "gtk_symbolic_sha256": "76da13f6f70f8826deb057301f3463a61e2f95f53d852aa1be8c36e7e99f9185"
     },
     {
+      "lucide": "airplay",
+      "icon": "lumaui-airplay-symbolic",
+      "source": "upstream/lucide/lumaui/airplay.svg",
+      "sha256": "6d9ea57b9f0833ce780486e6edac9d9bc5c168dca99963ada2e6ffe82051a462",
+      "upstream_version": "0.460.0",
+      "gtk_symbolic_sha256": "b0bc2708b6998145d06e262f6f30ec2fba0aa47af2dfd92865579f1053b1e303"
+    },
+    {
       "lucide": "alarm-clock",
       "icon": "lumaui-alarm-clock-symbolic",
       "source": "upstream/lucide/lumaui/alarm-clock.svg",
@@ -170,7 +178,7 @@
       "icon": "lumaui-arrow-right-symbolic",
       "source": "upstream/lucide/lumaui/arrow-right.svg",
       "sha256": "75e3cc5b0970e196f4f4cf46a7f742a8f7cdec8c428dffe359a77201175dba68",
-      "upstream_version": "1.48.0",
+      "upstream_version": "1.39.0",
       "gtk_symbolic_sha256": "857f9c17cb6a392677d10cacdd5975127331a72da5d2c278b377564a2156d628"
     },
     {
@@ -1253,6 +1261,15 @@
       "gtk_symbolic_sha256": "446c1b2660a24c90b46b339c0643c4cd9d0b5fe45edd9480f72e600d837b0156"
     },
     {
+      "lucide": "layers-2",
+      "icon": "lumaui-layers-2-symbolic",
+      "source": "upstream/lucide/lumaui/layers-2.svg",
+      "sha256": "6dfac4c20e568faf63b7794fdf70127e937dfdc781b56f901103d3b32581aab1",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "a08d8899d73333a4d0f3094072d0247c97e1800b47990fe638558cb376aa0603",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/layers-2.svg"
+    },
+    {
       "lucide": "layout-dashboard",
       "icon": "lumaui-layout-dashboard-symbolic",
       "source": "upstream/lucide/lumaui/layout-dashboard.svg",
@@ -1554,7 +1571,7 @@
       "icon": "lumaui-monitor-smartphone-symbolic",
       "source": "upstream/lucide/lumaui/monitor-smartphone.svg",
       "sha256": "8e5bcf8a4c030bfe013e88d2a0cd0f519fc7c804141d50a2bf32454da20100b5",
-      "upstream_version": "1.48.0",
+      "upstream_version": "not stated in supplied SVG",
       "gtk_symbolic_sha256": "01aa67d9cb5c134fcc25b95fd44159c3499b400f002a936ce812638b0ae313ca"
     },
     {
@@ -1703,6 +1720,15 @@
       "sha256": "f99c0ca3045aafca1173a06e9b88e32e9170b91d1e78fc82661928c28eff993a",
       "upstream_version": "1.39.0",
       "gtk_symbolic_sha256": "b5b1de2134d15487909bbdfe1d5fd680d74b8524c6a724730d6c85a58d656727"
+    },
+    {
+      "lucide": "panel-top",
+      "icon": "lumaui-panel-top-symbolic",
+      "source": "upstream/lucide/lumaui/panel-top.svg",
+      "sha256": "dd2ae59737988f060d56eccd0e36c9db3149c8757b8cddf600cc981988bb98f4",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "d75a59c5641d2b3906cc87cc62bf8cba76f98ac43020e4ba632a2ad73924da80",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/panel-top.svg"
     },
     {
       "lucide": "paperclip",
@@ -2447,7 +2473,7 @@
       "icon": "lumaui-tablet-symbolic",
       "source": "upstream/lucide/lumaui/tablet.svg",
       "sha256": "d3f7609a62014154c728b774ce9410f9088773d0867411c12b8bf963b8645332",
-      "upstream_version": "1.48.0",
+      "upstream_version": "not stated in supplied SVG",
       "gtk_symbolic_sha256": "dbcd62fa35e7242eda8a791d678cbe373626b1aa8b5d0b8e39f6d65f76a19756"
     },
     {
@@ -2560,7 +2586,7 @@
       "icon": "lumaui-tv-symbolic",
       "source": "upstream/lucide/lumaui/tv.svg",
       "sha256": "1d47e5de7e912d21e1f431fdda9accd52095c3ad1e07d875bf89132232b2e97e",
-      "upstream_version": "1.48.0",
+      "upstream_version": "not stated in supplied SVG",
       "gtk_symbolic_sha256": "547ec673297366da1324723a1c6c7539de56c8fecbf9c26ffd12e0996e799fa2"
     },
     {

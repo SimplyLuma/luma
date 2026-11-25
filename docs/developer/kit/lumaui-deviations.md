@@ -165,6 +165,11 @@ Depot (`depot-redesign`) against the Design Center mockup:
 - `depot-specimen-panel`: FramedPicture draws a specimen's panel (round clip and drop shadow) in its own snapshot at the specimen's box, so the capture gives them to the Off and On panel itself; the mockup draws them on its parent at the same box. Radius and shadow of that panel only.
 - `depot-float-back-blur`: `no-backdrop-blur` for the item page's floating Back key over a picture, up to ΔE 5.
 
+## Settings Display over other apps (overlay-perms-*)
+
+- overlay-perms-lone-row: the list's Not allowed group holds one row. GTK clips that row with its group's 16 px corners and the comparator gives the clip, and the standard Settings group's filled well behind it, to the row; the reference's row is transparent over a hairline card. The two-row Allowed group draws the same way and is not reported.
+- overlay-perms-hero-wash: the reference is the page alone on a plain stage; Settings draws Apps' page wash (hue 300) behind the page, and in light the app hero's translucent well and its Open key take a little of it (up to ΔE 5).
+
 ## Charlie's phone (charlie-*, phone-no-key-hints)
 
 - charlie-island-one-control: v71 draws the list's title island (☰ | the mailbox) as one `<button>`, the island itself. LumaUI's TitleIsland draws the same island with ☰ a presentation square merged into the title button (one control for the keyboard and screen readers), so the measured control starts after ☰ and the island's surface (fill, 16 radius, shadow) is the island's. v71 draws ☰ and the grown island's ✕ in ways the capture does not read as glyphs. Nothing on screen differs. Phone captures of list, unread and mailboxes only.
@@ -176,3 +181,38 @@ Depot (`depot-redesign`) against the Design Center mockup:
 - charlie-info-rows: v71's Information lists its people as plain rows; LumaUI's DetailsRow is one control each (name and address), for the keyboard and screen readers.
 - charlie-photo-clip: v71 rounds a lone photo with its grid's 18 px clip (the photo inside is square); GTK clips the grid the same at the same box, and the comparator gives that clip to the photo.
 - charlie-open-key-wrap: v71's phone bar wraps its items (.crphbar flex-wrap) and, with a file picked, the Open key's glyph lands over its word: that bar is 8 px taller and its keys sit 4 px higher. LumaUI keeps the key on one line, as every other bar key.
+
+### Layer permissions status cell (Shell, pixel mode)
+
+`island-fill-shell-material` and `cell-text-aa` (`overlay-indicator`, states `cell-*`): the status island's fill is the Shell's own island material, so the cell is compared over its own pixels only (its icons and rings, the stack, the +N square); the antialiasing of the 16 px icons, the whole-pixel rings and the 9 px +N is accepted while the mean ΔE over those pixels stays at or under 3. Layer permissions design review 1.
+
+### Translucent shell material (layer permissions)
+
+`translucent-shell-material` (`overlay-offer-tv`) and `translucent-shell-material-tv-popover` (`overlay-indicator-tv`): the Shell's translucent material is canonical. The standard banner's surface, its button fills (white at 10% over the banner) and the badge ring are that material, so the TV offer is compared over the icon and badge art, the text and the button labels (the desktop and phone offer use the Connect Sync banner's keep-surface material: the banner surface is material with the tile kept as art, and edges are judged by which material each image shows; the badge ring is material up to its inner corner, `ring_radius` 5, so the ring colour that shows inside the badge's rounded corners is left out with the ring); the TV popover over the wallpaper is compared over its content (icons, text, buttons). The popover rows' app icons are art, left out of every score (`exclude_groups: artwork`), as on the mixer. On TV the banner's content-width actions follow their labels' advance (Pango vs Chromium, the desktop "Not now about 1 px wider" ruling at x1.5), so `banner-button-width-follows-label-tv` allows 7% of their edges over ΔE 10. Shell surfaces are judged by the shell rule of layer permissions review 3: mean ΔE ≤ 4.0 and no heat on fills (surfaces, wells, chips, icons, buttons), text and 1–2 px rims being edges (`scenario.pixel.fills`, `max_fill_over10` 0.5%).
+
+## Shell banner text
+
+- continue-banner-text-wrap: the Continue banner's body is set by Pango in the shell and by Chromium in the reference, and the two break and antialias it differently. At the 314 px line Chromium carries "2 apps" of the partial result to its second line, where the shell keeps it on the first, and the continued notice's dark-on-light text differs by its antialiasing alone. Conform lets these two light states' fill heat reach 0.75 %; their mean ΔE and every other state, light and dark, are judged as built.
+
+## App permissions (ADR-052 step 3)
+
+Pixel mode at 2x (`spec.scale`) against design-center `mockups/app-perms` (review 3: 2659aed; the banner at 42e7cbf); VM captures at 2x with `LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1`. App artwork (Valet's and Settings' tiles, the offer's tile) is left out of every score (`exclude_groups`). Text and glyph strokes (Lucide at LumaUI's 1.6) count as text: heat there is allowed and the verdict's mean leaves them out (`glyphs_as_text`, `mean_without_text`).
+- valet-keeps-its-header: spec section 1 keeps Valet's header and its main column's surface (the recessed card under the app's lit header wash); the reference draws its own header on a flat window fill, replaced in the comparison by Valet's measured surface. The sheet is compared over its blocks.
+- lumaui-controls-canonical: LumaUI's real controls are canonical (the radio dot's accent, the switch, button rims); their pixels are left out of the fill-heat check (`fill_exclude`), the mean still counts them.
+- shell-banner-as-built: the Shell banner's placement, type, badge and Not now width are accepted as built; its buttons are left out of the fill-heat check.
+- settings-page-wash: the page's top hue wash is Settings' own material; Settings is compared over its content, and the wash's band (the island's top 300 px) is left out.
+- shell-banner-as-built / material masks: the banner's surface, button fills and badge ring are translucent material and masked; text, the tile and badge art and the buttons' geometry count.
+- tv-tile-edge-and-not-now-box: at x1.5 the tile's sub-pixel edge ring is a rim; Not now's slightly wider box and its focus ring are edges.
+- phone-lip-buttons-over-the-home: on a phone the lip shows the home's widgets through the buttons' rims; their boxes are checked by position, not edge colour.
+- settings-card-rim-slip: light Settings' all-files card's bottom rim after a 1 px slip is an edge.
+- translucent-shell-material-folder-offer: the folder offer is the Shell's standard banner, whose material shows what is behind it; compared over its content (tile and badge, words, buttons). The Shell's banner metrics are canonical (layer-permissions review).
+
+## Settings Volume mixer (mixer-*)
+
+Settings › Sound › Volume mixer (`settings-volume-mixer`) against the Design Center reference page:
+
+- `mixer-group-wells`, `-chip`: Playing now and Other sounds are the standard Settings group, a filled well, where the reference draws hairline cards on the page; a row's plain output picker is its fill over that well.
+- `mixer-tiles-taller`, `-below`: the output tiles are the Sound page's own, about 2 px taller than the reference's; the hero is that much taller and what follows sits up to 4 px lower.
+- `sound-page-system-accent`, `sound-page-standard-slider`: accepted as built in design review 1 (21 Nov): Quick Options' Sound page takes the system accent and the Shell's standard slider. The page is compared in pixel mode, which applies no deviation list; these record the review's decision.
+- `media-row-pause-glyph`: the reference's compact pause glyph is two CSS bars the spec capture does not list as an icon; the row draws `lumaui-pause-filled` there.
+- `media-row-panel-chip`: the compact and touch play key is the toolkit's raised chip (`@luma_chip`); the reference's sheet uses the Shell's own sheet chip, a slightly darker grey.

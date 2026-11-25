@@ -1,11 +1,11 @@
 --- a/mutter.spec
 +++ b/mutter.spec
-@@ -29,13 +29,61 @@
+@@ -29,13 +29,62 @@
  
  Name:          mutter
  Version:       50.4
 -Release:       %autorelease
-+Release:       1.luma.32%{?dist}
++Release:       1.luma.33%{?dist}
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -58,12 +58,13 @@
 +Patch1042:     0043-wayland-Tell-who-a-client-is.patch
 +Patch1043:     0044-wayland-Let-another-protocol-give-an-xdg_popup-its-parent.patch
 +Patch1044:     0045-wayland-Implement-wlr-layer-shell.patch
++Patch1045:     0046-wayland-Name-Luma-capsule-and-store-applications.patch
 +Patch1046:     0047-constraints-A-window-that-keeps-its-shape-keeps-it-in-tiles.patch
 +Patch1047:     0048-Let-a-configure-handler-restore-a-window-in-any-state.patch
  
  
  BuildRequires: cvt
-@@ -169,6 +217,14 @@
+@@ -169,6 +218,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -78,7 +79,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -179,6 +235,29 @@
+@@ -179,6 +236,29 @@
  
  %find_lang %{name}
  
@@ -108,7 +109,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -200,6 +279,7 @@
+@@ -200,6 +280,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml

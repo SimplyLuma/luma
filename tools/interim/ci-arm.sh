@@ -44,6 +44,17 @@ for f in glob.glob(\"*_actions_artifacts_[0-9]*\"):
     if not f.endswith(\"_zip\") and json.load(open(f)).get(\"name\")==\"desktop-toolkit-x86_64\": skip.add(f+\"_zip\")
 print(\"\\n\".join(sorted(set(os.listdir(\".\"))-skip)))' | tar -c -T -" | vm bash -c 'tar -C ~/interim/gh-cache -x'
 printf '%s' "$record" | vm bash -c 'cat > ~/interim/ci.json'
+# An interim toolkit cohort the commit pins (scripts/os/admit-desktop-toolkit.py `interim`): its
+# aarch64 run directory, read-only in the jobs as on luma-build, for the admission to verify.
+vm bash -c 'rm -rf ~/interim/toolkit && mkdir -p ~/interim/toolkit'
+cohort=$("${SSH[@]}" "git -C /srv/dev-storage/git/luma.git show '$commit:scripts/os/admit-desktop-toolkit.py'" | python3 -c 'import ast,sys
+for node in ast.parse(sys.stdin.read()).body:
+    if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "interim" for t in node.targets):
+        value = ast.literal_eval(node.value); print(value["commit"] if value else "")')
+if [ -n "$cohort" ]; then
+  "${SSH[@]}" "cd $ART/$cohort && tar -c ci.json toolkit-cohort-aarch64.json desktop-toolkit-aarch64" | vm bash -c "mkdir -p ~/interim/toolkit/$cohort && tar -C ~/interim/toolkit/$cohort -x"
+  say "interim toolkit cohort ${cohort:0:8} (aarch64) copied to the VM"
+fi
 
 # The workflow's pinned aarch64 image (rootless podman in the VM).
 image=$(python3 -c 'import json,sys; r=json.loads(sys.stdin.read()); print(sorted({j["image"] for j in r["jobs"] if j["arch"]=="aarch64" and j["kind"]=="build"})[0])' <<< "$record")
@@ -53,7 +64,7 @@ for job in "${jobs[@]}"; do
   free=$(vm df -BG --output=avail / | tail -1 | tr -dc 0-9)
   [ "$free" -ge "$MIN_GIB" ] || { say "STOPPED: $VM down to ${free} GiB free before $job"; rc=3; break; }
   say "$job ..."
-  vm bash -c "rm -rf ~/interim/out/* && cd ~ && LUMA_INTERIM_WORK=~/interim/work LUMA_INTERIM_GH_CACHE=~/interim/gh-cache \
+  vm bash -c "rm -rf ~/interim/out/* && cd ~ && LUMA_INTERIM_WORK=~/interim/work LUMA_INTERIM_GH_CACHE=~/interim/gh-cache LUMA_INTERIM_ARTIFACTS=~/interim/toolkit \
     python3 -I ~/interim/tools/ci.py exec-job --record ~/interim/ci.json --job '$job' \
     --origin ~/interim/luma.git --work ~/interim/work --out ~/interim/out" || rc=1
   vm bash -c 'tar -C ~/interim/out -c .' | "${SSH[@]}" "mkdir -p $ART/$commit/.arm-in && tar -C $ART/$commit/.arm-in -x"

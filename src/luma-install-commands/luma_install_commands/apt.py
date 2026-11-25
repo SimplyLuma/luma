@@ -30,6 +30,7 @@ from . import debian_names, depot_catalog, depot_install
 DNF = os.environ.get("LUMA_APT_DNF", "/usr/bin/dnf")
 DNF5 = os.environ.get("LUMA_DNF5", "/usr/bin/dnf5")
 INSTALLER = os.environ.get("LUMA_APT_INSTALLER", "/usr/bin/luma-installer")
+APPCTL = os.environ.get("LUMA_APT_APPCTL", "/usr/bin/luma-appctl")
 
 APT_FAILURE = 100
 
@@ -217,11 +218,15 @@ def main(argv: list[str] | None = None, *, runner=subprocess.run, euid: int | No
             return APT_FAILURE
         if command == "install" and any(item.endswith(".deb") for item in request.packages):
             debs = [item for item in request.packages if item.endswith(".deb")]
-            say(f"Luma installs .deb files with its app installer; opening {', '.join(debs)} there.")
+            # A command never waits on a sheet (ADR-052): the app is installed at the
+            # level Luma suggests for it, and a notification offers the review after.
+            scripted = os.path.exists(APPCTL)
+            say(f"Luma installs .deb files as apps; installing {', '.join(debs)}." if scripted else
+                f"Luma installs .deb files with its app installer; opening {', '.join(debs)} there.")
             for deb in debs:
                 path = str(Path(deb).expanduser().resolve())
                 user = os.environ.get("SUDO_USER")
-                open_command = [INSTALLER, path]
+                open_command = [APPCTL, "install", path] if scripted else [INSTALLER, path]
                 if sudo and user:
                     open_command = ["/usr/sbin/runuser", "-u", user, "--", *open_command]
                 if runner(open_command).returncode != 0:

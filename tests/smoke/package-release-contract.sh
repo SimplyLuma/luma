@@ -303,3 +303,18 @@ for problem in problems:
 print(f"{'FAIL' if problems else 'PASS'}  release note fragments name pinned packages")
 sys.exit(1 if problems else 0)
 PY
+
+# The installer declares the release it is (app_host_compatibility.SUPPORTED_INSTALLER_RELEASE);
+# its %check refuses a package whose release differs, so a missed bump fails here first.
+python3 - "$repo_root" <<'PY'
+import re, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+spec = (root / "packaging/rpm/luma-application-installer.spec").read_text()
+release = int(re.search(r"^Release:\s*1\.luma\.(\d+)", spec, re.M).group(1))
+source = (root / "src/luma-installer/luma_installer/app_host_compatibility.py").read_text()
+declared = int(re.search(r"^SUPPORTED_INSTALLER_RELEASE\s*=\s*(\d+)", source, re.M).group(1))
+ok = declared == release
+print(f"{'PASS' if ok else 'FAIL'}  installer host declaration {declared} matches the spec release 1.luma.{release}")
+sys.exit(0 if ok else 1)
+PY
