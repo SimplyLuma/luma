@@ -275,35 +275,45 @@ def archive_launchers(rows: list[dict], appstream: dict[str, set[str]]) -> set[s
     return found
 
 
-def archive_host(package: c.PackageInfo, launchers: set[str], by_source: dict[str, set[str]]) -> str:
+ARCHIVE_ADD_ON = "in the archive, not in the request"
+
+
+def archive_host(package: c.PackageInfo, launchers: set[str], by_source: dict[str, set[str]],
+                 not_hosts: set[str] = frozenset()) -> str:
     """The application an inert package is made for, found in the whole archive when the request
     does not bring it: its source or a name prefix whose packages have a launcher, with the
-    package's own files in that application's directories (none at all: transitional)."""
-    if re.search(r"-(dev|dbg|doc)$", package.name):
+    package's own files mostly in that application's directories, or none at all when its name
+    starts with the application's (transitional). Never a library, headers, a program, or a
+    source with system parts (``not_hosts``)."""
+    if re.search(r"-(dev|dbg|doc)$", package.name) or re.match(r"^lib.*\d(t64)?$", package.name):
+        return ""
+    payload = [path for path in c._payload(package) if not path.startswith("/usr/include/")]
+    if any(path.startswith(c.BIN_DIRECTORIES) for path in payload):
         return ""
     parts = package.name.split("-")
     roots = [c._source(package)] + ["-".join(parts[:index]) for index in range(len(parts) - 1, 0, -1)]
-    payload = [path for path in c._payload(package) if not path.startswith("/usr/include/")]
     for root in dict.fromkeys(root for root in roots if root != package.name and len(root) > 2):
-        apps = sorted(name for name in by_source.get(root, set()) | {root} if name in launchers)
+        if root in not_hosts:
+            continue
+        apps = sorted(name for name in by_source.get(root, set()) | {root} if name in launchers and name != package.name)
         inside = [path for path in payload if re.search(rf"/{re.escape(root)}[-_/]", path)]
-        if apps and (2 * len(inside) > len(payload) or not c._payload(package)):
+        if apps and (2 * len(inside) > len(payload) if payload else package.name.startswith(root + "-")):
             return root if root in by_source.get(root, ()) else apps[0]
     return ""
 
 
 def with_archive_host(package: c.PackageInfo, result: c.Classification, launchers: set[str],
-                      by_source: dict[str, set[str]]) -> c.Classification:
+                      by_source: dict[str, set[str]], not_hosts: set[str] = frozenset()) -> c.Classification:
     """An inert workspace package made for an application the archive has: that application's add-on."""
     if result.kind != c.WORKSPACE or result.choices or result.refused or result.add_on_of:
         return result
-    host = archive_host(package, launchers, by_source)
+    host = archive_host(package, launchers, by_source, not_hosts)
     if not host:
         return result
     return dataclasses.replace(result, kind=c.APPLICATION, default=c.APPLICATION, add_on_of=host,
                                flags=result.flags + (c.APPLICATION_ADD_ON,),
-                               reasons=(f"data or plugins for the application {host} (in the archive, not in "
-                                        "the request): added to that application's tree",) + result.reasons)
+                               reasons=(f"data or plugins for the application {host} ({ARCHIVE_ADD_ON}): "
+                                        "added to that application's tree",) + result.reasons)
 
 
 def needs_file(row: dict, result: c.Classification) -> bool:
@@ -353,9 +363,16 @@ def curate(family: str, meta: Path, work: Path, names: list[str], commit: str) -
     by_source: dict[str, set[str]] = defaultdict(set)
     for name, fields in (bc.load_ubuntu(meta) if family == "deb" else bc.load_fedora(meta)).items():
         by_source[(fields.get("Source") or name).split()[0]].add(name)
+    not_hosts = set()  # sources and names with a system part, or a target that is not an application
+    for row in rows:
+        name, result = row["package"]["name"], results[row["package"]["name"]]
+        if result.kind in c.SYSTEM_KINDS:
+            not_hosts |= {name, c._source(info(row["package"]))}
+        elif row["package"]["name"] in launchers and result.default != c.APPLICATION:
+            not_hosts.add(name)
     for row in rows:
         name = row["package"]["name"]
-        results[name] = with_archive_host(info(row["package"]), results[name], launchers, by_source)
+        results[name] = with_archive_host(info(row["package"]), results[name], launchers, by_source, not_hosts)
     tags = debtags(meta) if family == "deb" else {}
     groups = comps_groups(meta) if family == "rpm" else {}
     if family == "rpm":
@@ -446,9 +463,10 @@ def popularity(meta: Path, family: str, names: list[str]) -> tuple[dict[str, flo
 
 
 def fill_add_on_of(reviewed: dict, candidate: dict) -> None:
-    """A reviewed "application" without a host takes the candidate's add_on_of (the decision stays)."""
+    """A reviewed "application" without a host takes the archive's add_on_of (the decision stays)."""
     if reviewed.get("kind") == candidate.get("kind") == c.APPLICATION and candidate.get("add_on_of") and \
-            not reviewed.get("add_on_of") and not reviewed.get("choices"):
+            not reviewed.get("add_on_of") and not reviewed.get("choices") and \
+            any(ARCHIVE_ADD_ON in reason for reason in candidate.get("reasons", ())):
         reviewed["add_on_of"] = candidate["add_on_of"]
 
 

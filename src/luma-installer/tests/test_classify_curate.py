@@ -40,6 +40,15 @@ class ArchiveHost(unittest.TestCase):
         self.assertEqual(self.host(package("libvlccore9", ("/usr/lib/x86_64-linux-gnu/libvlccore.so.9",), "vlc")), "")
         self.assertEqual(self.host(package("libvlc-dev", ("/usr/include/vlc/vlc.h",), "vlc")), "")
 
+    def test_programs_metapackages_and_system_sources_are_not_add_ons(self) -> None:
+        self.assertEqual(self.host(package("vlc-bin", ("/usr/bin/cvlc", "/usr/lib/x86_64-linux-gnu/vlc/vlc-cache-gen"),
+                                           "vlc")), "")
+        self.assertEqual(self.host(package("python3-all", (), "libreoffice")), "")  # no name prefix
+        self.assertEqual(curate.archive_host(package("vlc-plugin-visualization", (
+            "/usr/lib/x86_64-linux-gnu/vlc/plugins/a/b.so",), "vlc"), LAUNCHERS, BY_SOURCE, {"vlc"}), "")
+        self.assertEqual(curate.archive_host(package("icedtea-netx", ("/usr/share/icedtea-web/x.jar",), "icedtea-web"),
+                                             {"icedtea-netx"}, {"icedtea-web": {"icedtea-netx"}}), "")
+
     def test_no_launcher_no_host(self) -> None:
         self.assertEqual(curate.archive_host(package("vlc-plugin-visualization", (
             "/usr/lib/x86_64-linux-gnu/vlc/plugins/visualization/libvisual_plugin.so",), "vlc"), set(), BY_SOURCE), "")
@@ -55,10 +64,13 @@ class ArchiveHost(unittest.TestCase):
 
     def test_reviewed_application_takes_the_host(self) -> None:
         reviewed = {"kind": "application", "agreement": "reviewed"}
-        curate.fill_add_on_of(reviewed, {"kind": "application", "add_on_of": "marble"})
+        archive = {"kind": "application", "add_on_of": "marble", "reasons": [f"x ({curate.ARCHIVE_ADD_ON})"]}
+        curate.fill_add_on_of(reviewed, {"kind": "application", "add_on_of": "marble"})  # the request's: kept as is
+        self.assertNotIn("add_on_of", reviewed)
+        curate.fill_add_on_of(reviewed, archive)
         self.assertEqual(reviewed["add_on_of"], "marble")
         system = {"kind": "system-module", "agreement": "reviewed"}
-        curate.fill_add_on_of(system, {"kind": "application", "add_on_of": "marble"})
+        curate.fill_add_on_of(system, archive)
         self.assertNotIn("add_on_of", system)
 
 
