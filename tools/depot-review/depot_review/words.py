@@ -100,14 +100,42 @@ def _bus_words(names: list[str]) -> set[str]:
     return words
 
 
-def flatpak_reach(metadata_text: str) -> dict:
-    """What a Flatpak's metadata lets it reach.
+def merge_runtime(runtime_text: str, metadata_text: str) -> configparser.ConfigParser:
+    """The context an app gets: its runtime's [Context] and bus policies first, the app's on top,
+    as flatpak merges them (lists add up, a "!" entry takes one away; a bus name's policy is the app's)."""
+    merged = read_metadata(metadata_text)
+    if not runtime_text:
+        return merged
+    runtime = read_metadata(runtime_text)
+    if runtime.has_section("Context"):
+        if not merged.has_section("Context"):
+            merged.add_section("Context")
+        for key, value in runtime.items("Context"):
+            base = [item for item in value.split(";") if item]
+            mine = [item for item in merged.get("Context", key, fallback="").split(";") if item]
+            removed = {item[1:] for item in mine if item.startswith("!")}
+            combined = [item for item in base if item.split(":")[0] not in removed] + \
+                [item for item in mine if not item.startswith("!") and item not in base]
+            merged.set("Context", key, ";".join(combined) + ";")
+    for section in ("Session Bus Policy", "System Bus Policy"):
+        if runtime.has_section(section):
+            if not merged.has_section(section):
+                merged.add_section(section)
+            for name, value in runtime.items(section):
+                if not merged.has_option(section, name):
+                    merged.set(section, name, value)
+    return merged
 
-    Returns {"words": {word: [why, ...]}, "notes": [str], "keys": [entry]}.
-    `why` names the grant in the package, for the developer's message.
+
+def flatpak_reach(metadata_text: str, runtime_text: str | None = None) -> dict:
+    """What a Flatpak's metadata, on its runtime, lets it reach.
+
+    Returns {"words": {word: [why, ...]}, "notes": [str], "keys": [entry], "full_control": bool,
+    "runtime_read": bool}. `why` names the grant in the package, for the developer's message.
+    ``runtime_text``: the runtime's metadata; None when the reviewer could not read it.
     """
     module = _flatpak_permissions_module()
-    metadata = read_metadata(metadata_text)
+    metadata = merge_runtime(runtime_text or "", metadata_text)
     entries = module.compute(metadata)
     context = metadata["Context"] if metadata.has_section("Context") else {}
     sockets = [s for s in (context.get("sockets") or "").split(";") if s]
@@ -153,21 +181,28 @@ def flatpak_reach(metadata_text: str) -> dict:
             why += " (" + ", ".join(names) + ")"
         for word in mapped:
             add(word, why)
-    control = full_control(metadata)
+    reasons = full_control_reasons(metadata)
+    control = bool(reasons)
+    if runtime_text is None and "runtime=" in metadata_text:
+        notes.append("The runtime's own sandbox settings were not read; the installer reads them at install "
+                     "and Depot shows full control from then on.")
     if control:
-        notes.append("Full control: it can run anything on the person's account (a writable home or host, "
-                     "the session bus, or host commands). Depot and Settings say so before install.")
+        notes.append("Full control: it is given something beyond a sandbox's narrow grants ("
+                     + "; ".join(reasons[:6]) + (", ..." if len(reasons) > 6 else "")
+                     + "). Depot and Settings say so before install.")
     return {"words": {w: words[w] for w in WORDS if w in words}, "notes": notes, "keys": entries,
-            "full_control": control}
+            "full_control": control, "full_control_reasons": reasons, "runtime_read": runtime_text is not None}
 
 
-def full_control(metadata: configparser.ConfigParser) -> bool:
-    """The installer's own test (luma_installer.flatpak_guard.full_control, the source of the
-    permission store's luma/full-control), on the bundle's metadata."""
+def full_control_reasons(metadata: configparser.ConfigParser) -> list[str]:
+    """The installer's own test (luma_installer.flatpak_guard.full_control_reasons, the source of the
+    permission store's luma/full-control), on the bundle's metadata merged with its runtime's, for
+    the flatpak Luma ships today (``LUMA_FLATPAK=1`` in the environment: Luma's own)."""
+    import os
     import sys
     sys.path.insert(0, str(_REPO / "src/luma-installer"))
-    from luma_installer.flatpak_guard import full_control as installer_full_control
-    return installer_full_control(metadata)
+    from luma_installer.flatpak_guard import full_control_reasons as installer_reasons
+    return installer_reasons(metadata, with_luma_flatpak=os.environ.get("LUMA_FLATPAK") == "1")
 
 
 def package_reach(files: list[str], scripts: dict[str, str]) -> dict:

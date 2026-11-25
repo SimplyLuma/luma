@@ -235,6 +235,8 @@ install -D -m 0644 data/org.projectluma.AppPermissions1.service %{buildroot}%{_d
 install -D -m 0644 data/luma-refusal-watch.service %{buildroot}%{_unitdir}/luma-refusal-watch.service
 ln -s ../luma-refusal-watch.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-refusal-watch.service
 install -d -m 0000 %{buildroot}%{_datadir}/luma-installer/refused
+# The one list of narrow Flatpak grants: anything else is shown as full control (flatpak_guard).
+install -D -m 0644 data/flatpak-narrow-grants.json %{buildroot}%{_datadir}/luma-installer/flatpak-narrow-grants.json
 install -D -m 0755 bin/luma-seed-app-baseline %{buildroot}%{_bindir}/luma-seed-app-baseline
 install -D -m 0644 data/luma-app-baseline.service %{buildroot}%{_unitdir}/luma-app-baseline.service
 install -D -m 0644 data/luma-app-baseline-display-manager.conf \
@@ -382,6 +384,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/luma-refusal-watch.service
 %{_unitdir}/multi-user.target.wants/luma-refusal-watch.service
 %dir %attr(0000,root,root) %{_datadir}/luma-installer/refused
+%{_datadir}/luma-installer/flatpak-narrow-grants.json
 %{_bindir}/luma-seed-app-baseline
 %{_unitdir}/luma-app-baseline.service
 %{_unitdir}/graphical.target.wants/luma-app-baseline.service

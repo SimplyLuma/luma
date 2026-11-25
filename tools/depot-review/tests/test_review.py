@@ -61,10 +61,27 @@ class Words(unittest.TestCase):
             self.assertTrue(summary["full_control"])
             self.assertIn("full-control", {c["key"] for c in out})
             self.assertTrue(all(c["ok"] for c in out))  # shown, never failed
-        for context in ("filesystems=home:ro;\n", "filesystems=xdg-music;\n", ""):
+        for context in ("filesystems=xdg-music;\nsockets=wayland;fallback-x11;\ndevices=dri;\n", ""):
             reach = words.flatpak_reach("[Application]\nname=com.example.Calm\n[Context]\n" + context)
             self.assertFalse(reach["full_control"], context)
-        self.assertFalse(words.flatpak_reach(METADATA)["full_control"])
+        home_ro = words.flatpak_reach("[Application]\nname=com.example.Read\n[Context]\nfilesystems=home:ro;\n")
+        self.assertEqual(home_ro["full_control_reasons"], ["filesystem home:ro"])
+        # The session's PulseAudio and the whole keyring, with a stock flatpak.
+        reasons = words.flatpak_reach(METADATA)["full_control_reasons"]
+        self.assertIn("socket pulseaudio", reasons)
+        self.assertIn("session bus talk org.freedesktop.secrets", reasons)
+
+    def test_a_runtime_s_context_counts(self):
+        app = "[Application]\nname=com.example.Plain\nruntime=org.example.Odd/x86_64/1\n[Context]\nsockets=wayland;\n"
+        runtime = "[Runtime]\nname=org.example.Odd\n[Context]\nfilesystems=host-root;\n"
+        self.assertTrue(words.flatpak_reach(app, runtime)["full_control"])
+        self.assertFalse(words.flatpak_reach(app, "[Runtime]\nname=org.example.Odd\n")["full_control"])
+        unread = words.flatpak_reach(app, None)
+        self.assertFalse(unread["runtime_read"])
+        self.assertTrue(any("runtime" in note for note in unread["notes"]))
+        # The app takes a runtime grant away with "!".
+        self.assertFalse(words.flatpak_reach(app.replace("sockets=wayland;", "filesystems=!host-root;"),
+                                             runtime)["full_control"])
 
     def test_compare_names_missing_words(self):
         missing = words.compare(["Internet"], {"Internet": ["network"], "Camera": ["devices.camera"]})
