@@ -249,3 +249,16 @@ programs go to the host Terminal service with the same `Open` call as Open in
 Terminal, and Terminal 1.luma.10 or later runs them in a session in their
 folder. Scripts and dropping files onto a program have no host route and do
 nothing in the sandbox. The native build is unchanged.
+
+`0161-filer-restore-windows-and-tabs.patch` adopts LumaRestore (ADR-055,
+Developer Platform 1.luma.153). Every Filer window gets the restore key
+`filer-<n>`, the lowest n no other window has, before it is first shown.
+`save-window` stores the window's tab URIs in tab order (`tabs`, `as`) and
+the selected tab (`active`, `u`); a search tab stores the folder it
+searched. `save` stores Filer's one view (0048) as app state (`view`:
+`grid`, `list` or `columns`), and `restore` sets it before any window loads
+a location. `activate` calls `luma_restore_restore()` first, and
+`restore-window` re-creates each window with its key and tabs. A location
+that isn't reachable (a native folder that no longer exists, a non-native
+location without a mount) opens Home. Fixture and test runs don't take
+part. The Flatpak talks to `org.projectluma.Session` for it.
