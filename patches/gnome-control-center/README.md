@@ -613,3 +613,10 @@ reported, and the page keeps renewing its discovery lease until the adapter
 is powered (also after power returns from Quick Options). Test:
 `luma-settings-live-bluetooth` (its BlueZ keeps one agent and one discovery
 per sender; GNOME's panel holds both on the shared connection).
+
+`0129-lumaui-phone-scroll-hint-fade.patch`: on a phone a Settings page with
+more below its last visible row gave no sign that it scrolled, because
+overlay scroll bars are hidden at rest. A Bluetooth headset listed below the
+first few nearby devices was never seen. While the page can scroll down, its
+foot now fades darker (GTK's own `undershoot` indicator, styled in
+`luma-settings.css`); the fade goes at the end of the page. Phone width only.
