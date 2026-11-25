@@ -71,6 +71,50 @@ def _same_host(pid: int, proc: Path) -> bool:
         return False
 
 
+_RESOLVE_NO_MAGICLINKS, _RESOLVE_NO_SYMLINKS, _RESOLVE_BENEATH = 0x02, 0x04, 0x08
+_SYS_OPENAT2 = 437  # the same number on x86_64 and aarch64
+
+
+def _openat2(directory: int, path: str, flags: int, resolve: int) -> int:
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+
+    class OpenHow(ctypes.Structure):
+        _fields_ = [("flags", ctypes.c_uint64), ("mode", ctypes.c_uint64), ("resolve", ctypes.c_uint64)]
+
+    how = OpenHow(flags, 0, resolve)
+    libc.syscall.restype = ctypes.c_long
+    descriptor = libc.syscall(_SYS_OPENAT2, directory, path.encode(), ctypes.byref(how), ctypes.sizeof(how))
+    if descriptor < 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), path)
+    return descriptor
+
+
+def read_user_file(runtime: Path, uid: int, relative: str, limit: int = 65536) -> bytes:
+    """A small regular file under the user's runtime folder, read by root
+    without following anything the user made: the folder is opened and checked
+    to be theirs, the file is resolved beneath it with no symlink, opened
+    non-blocking (a FIFO can't hold the service) and must be a regular file
+    the user owns."""
+    folder = os.open(runtime / str(uid), os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        status = os.fstat(folder)
+        if not stat.S_ISDIR(status.st_mode) or status.st_uid != uid:
+            raise TransactionError("the runtime folder is not the user's")
+        descriptor = _openat2(folder, relative, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
+                              _RESOLVE_BENEATH | _RESOLVE_NO_SYMLINKS | _RESOLVE_NO_MAGICLINKS)
+    finally:
+        os.close(folder)
+    try:
+        status = os.fstat(descriptor)
+        if not stat.S_ISREG(status.st_mode) or status.st_uid != uid or status.st_size > limit:
+            raise TransactionError("the Flatpak instance record is not the user's")
+        return os.read(descriptor, limit + 1)
+    finally:
+        os.close(descriptor)
+
+
 def sandbox_child(info, text: str, proxy_pid: int, uid: int, *, runtime: Path = Path("/run/user"),
                   trusted_proxy=None, pipe=None) -> int:
     """The Mods sandbox behind Flatpak's D-Bus proxy, which is what the bus
@@ -85,21 +129,10 @@ def sandbox_child(info, text: str, proxy_pid: int, uid: int, *, runtime: Path = 
     instance = info.get("Instance", "instance-id", fallback="")
     if not instance.isdecimal():
         raise TransactionError("the caller is not a current Flatpak instance")
-    record = runtime / str(uid) / ".flatpak" / instance
-
-    def owned(path: Path) -> bytes:
-        descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
-        try:
-            status = os.fstat(descriptor)
-            if not stat.S_ISREG(status.st_mode) or status.st_uid != uid or status.st_size > 65536:
-                raise TransactionError("the Flatpak instance record is not the user's")
-            return os.read(descriptor, 65537)
-        finally:
-            os.close(descriptor)
-
-    if owned(record / "info").decode("utf-8", "replace") != text:
+    record = f".flatpak/{instance}"
+    if read_user_file(runtime, uid, f"{record}/info").decode("utf-8", "replace") != text:
         raise TransactionError("the Flatpak instance record differs from the caller's sandbox")
-    child = json.loads(owned(record / "bwrapinfo.json")).get("child-pid")
+    child = json.loads(read_user_file(runtime, uid, f"{record}/bwrapinfo.json")).get("child-pid")
     if not isinstance(child, int) or child <= 0:
         raise TransactionError("the Flatpak instance has no sandbox process")
     trusted_proxy(proxy_pid)

@@ -242,5 +242,47 @@ class ProxyAndSandbox(unittest.TestCase):
             authenticate_deployment(info, 'org.projectluma.Mods', self.admit())
 
 
+@unittest.skipUnless(sys.platform.startswith('linux'), 'needs openat2')
+class UserFilesReadByRoot(unittest.TestCase):
+    def setUp(self):
+        self.run_dir = Path(tempfile.mkdtemp(prefix='mods-run-'))
+        self.addCleanup(shutil.rmtree, self.run_dir, True)
+        self.record = self.run_dir / str(os.getuid()) / '.flatpak' / '1'
+        self.record.mkdir(parents=True)
+
+    def read(self, name='info'):
+        return system_service.read_user_file(self.run_dir, os.getuid(), f'.flatpak/1/{name}')
+
+    def test_a_regular_file_is_read(self):
+        (self.record / 'info').write_text('[Application]\nname=x\n')
+        self.assertEqual(self.read(), b'[Application]\nname=x\n')
+
+    def test_a_fifo_never_blocks_the_service(self):
+        os.mkfifo(self.record / 'info')
+        import time
+        started = time.monotonic()
+        with self.assertRaises((TransactionError, OSError)):
+            self.read()
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_symlinks_are_never_followed(self):
+        elsewhere = self.run_dir / 'elsewhere'
+        elsewhere.mkdir()
+        (elsewhere / 'info').write_text('[Application]\nname=org.projectluma.Mods\n')
+        (self.record / 'link').symlink_to(elsewhere / 'info')
+        with self.assertRaises(OSError):
+            self.read('link')
+        # A symlinked instance directory.
+        shutil.rmtree(self.record)
+        self.record.symlink_to(elsewhere)
+        with self.assertRaises(OSError):
+            self.read()
+
+    def test_a_runtime_folder_of_another_user_is_refused(self):
+        (self.record / 'info').write_text('x')
+        with self.assertRaises((TransactionError, OSError)):
+            system_service.read_user_file(self.run_dir, os.getuid() + 1, '.flatpak/1/info')
+
+
 if __name__ == '__main__':
     unittest.main()
