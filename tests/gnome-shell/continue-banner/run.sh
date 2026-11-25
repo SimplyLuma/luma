@@ -47,6 +47,7 @@ welcome-dialog-last-shown-version='999'
 
 [org/gnome/desktop/interface]
 enable-animations=false
+font-name='Figtree 11'
 color-scheme='$scheme'
 icon-theme='Prairie'
 
