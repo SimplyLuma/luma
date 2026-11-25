@@ -340,5 +340,10 @@
       <summary>Desktop window-control layout kept while Tablet or Mobile owns it</summary>
       <description>Tablet and Mobile hide window controls through org.gnome.desktop.wm.preferences button-layout. This keeps the layout to restore on Desktop; an empty string restores the system default and nothing means the presentation policy does not own the setting.</description>
     </key>
+    <key name="presentation-menubar-override" type="mi">
+      <default>nothing</default>
+      <summary>X11 menubar override kept while Tablet or Mobile owns it</summary>
+      <description>Tablet and Mobile show applications' menus in the shell's app drawer and set the xsettings override Gtk/ShellShowsMenubar to 1, so X11 GTK applications stop drawing their menubar. This keeps the value it replaced to restore on Desktop: -1 means there was no override, nothing means the shell does not own the setting.</description>
+    </key>
   </schema>
 </schemalist>
