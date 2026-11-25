@@ -61,7 +61,8 @@ def guarded(*, uid: int | None = None) -> list[str]:
     homes = _homes()
     data_home = os.environ.get("XDG_DATA_HOME") or ""
     config_home = os.environ.get("XDG_CONFIG_HOME") or ""
-    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}"
+    # flatpak's xdg-run is always /run/user/UID, whatever the environment says.
+    runtimes = list(dict.fromkeys([f"/run/user/{uid}", os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}"]))
     paths: list[str] = []
     for name in DATA:
         paths += [f"xdg-data/{name}", f"~/.local/share/{name}", *[f"{home}/.local/share/{name}" for home in homes]]
@@ -72,7 +73,7 @@ def guarded(*, uid: int | None = None) -> list[str]:
         if config_home:
             paths.append(f"{config_home}/{name}")
     for name in RUNTIME:
-        paths += [f"xdg-run/{name}", f"{runtime}/{name}"]
+        paths += [f"xdg-run/{name}", *[f"{runtime}/{name}" for runtime in runtimes]]
     return list(dict.fromkeys(path.rstrip("/") for path in paths))
 
 
@@ -91,7 +92,7 @@ def _resolve(item: str, uid: int) -> str:
     home = Path.home()
     data_home = os.environ.get("XDG_DATA_HOME") or str(home / ".local/share")
     config_home = os.environ.get("XDG_CONFIG_HOME") or str(home / ".config")
-    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}"
+    runtime = f"/run/user/{uid}"  # flatpak_get_real_xdg_runtime_dir
     for prefix, root in (("xdg-data/", data_home), ("xdg-config/", config_home), ("xdg-run/", runtime),
                          ("~/", str(home))):
         if item.startswith(prefix):
@@ -108,8 +109,11 @@ def _guarded_roots(uid: int) -> list[str]:
     return list(dict.fromkeys(roots))
 
 
-def declared_exclusions(declared: list[str], *, uid: int | None = None) -> list[str]:
-    """The declared filesystems that land in or below a guarded place, by the name the bundle used."""
+def declared_exclusions(declared: list[str], *, uid: int | None = None, unescape: bool = False) -> list[str]:
+    """The filesystems that land in or below a guarded place, by the name given.
+
+    With ``unescape``, names are flatpak's canonical ones (``merged_filesystems``)
+    and are read the way flatpak reads them."""
     uid = os.getuid() if uid is None else uid
     roots = _guarded_roots(uid)
     found = []
@@ -118,7 +122,7 @@ def declared_exclusions(declared: list[str], *, uid: int | None = None) -> list[
         if not item or item.startswith("!"):
             continue
         name = _base(item)
-        path = _resolve(name, uid)
+        path = _resolve(_unescape(name) if unescape else name, uid)
         if not path:
             continue
         real = os.path.realpath(path)
@@ -141,7 +145,7 @@ LUMA_REMOTE = "luma"
 
 def installed_metadata(data_home: Path | None = None) -> dict[str, str]:
     """Application ID -> its deployed metadata, user and system installations."""
-    return {app: texts[-1] for app, (texts, _shared) in installed(data_home).items()}
+    return {app: texts[-1] for app, (texts, _shared, _where) in installed(data_home).items()}
 
 
 def _origin(deploy: Path) -> str:
@@ -151,13 +155,15 @@ def _origin(deploy: Path) -> str:
         return ""
 
 
-def installed(data_home: Path | None = None) -> dict[str, tuple[list[str], tuple[str, ...]]]:
-    """Application ID -> (the metadata of each installed copy, what it may keep inside a guarded place).
+def installed(data_home: Path | None = None) -> dict[str, tuple[list[str], tuple[str, ...], list[str]]]:
+    """Application ID -> (the metadata of each installed copy, what it may keep inside a guarded
+    place, its installations: "system", "user").
 
     Metadata of both installations is joined: the person's override applies to
     either copy, so it must cover what either declares."""
     data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     found: dict[str, list[str]] = {}
+    where: dict[str, list[str]] = {}
     system_luma: set[str] = set()
     user_apps: set[str] = set()
     for base, system in ((SYSTEM_INSTALLATION, True), (data_home / "flatpak", False)):
@@ -170,6 +176,7 @@ def installed(data_home: Path | None = None) -> dict[str, tuple[list[str], tuple
                 found.setdefault(entry.name, []).append((entry / "current/active/metadata").read_text(encoding="utf-8"))
             except (OSError, UnicodeError):
                 continue
+            where.setdefault(entry.name, []).append("system" if system else "user")
             if system and _origin(entry / "current/active/deploy") == LUMA_REMOTE:
                 system_luma.add(entry.name)
             if not system:
@@ -177,33 +184,92 @@ def installed(data_home: Path | None = None) -> dict[str, tuple[list[str], tuple
     result = {}
     for app, texts in found.items():
         shared = FIRST_PARTY_SHARED.get(app, ()) if app in system_luma and app not in user_apps else ()
-        result[app] = (texts, shared)
+        result[app] = (texts, shared, where.get(app, []))
     return result
 
 
-def assert_applications(*, runner=subprocess.run, data_home: Path | None = None) -> dict[str, list[str]]:
-    """Take away, in each application's own override, what it declares inside a guarded place."""
-    from .flatpak_permissions import _APP_ID, filesystems_from_metadata
+def _unescape(key: str) -> str:
+    """flatpak writes ':' and '\\' in a path escaped with a backslash."""
+    out, escaped = [], False
+    for character in key:
+        if escaped or character != "\\":
+            out.append(character)
+            escaped = False
+        else:
+            escaped = True
+    return "".join(out)
+
+
+def merged_filesystems(app: str, installation: str, *, runner=subprocess.run) -> list[str]:
+    """What flatpak itself will give the application: runtime, metadata and every override
+    merged, each place in flatpak's own canonical spelling (``flatpak info --show-permissions``)."""
+    done = runner(["flatpak", "info", f"--{installation}", "--show-permissions", app],
+                  capture_output=True, text=True, timeout=30)
+    if done.returncode:
+        raise OSError(f"flatpak info {app}: {(done.stderr or '').strip()[-300:]}")
+    for line in (done.stdout or "").splitlines():
+        if line.startswith("filesystems="):
+            return [item for item in line.split("=", 1)[1].split(";") if item and not item.startswith("!")]
+    return []
+
+
+# Parents that reach Luma's places: the global override covers these children
+# for every Flatpak; an application given one gets the cover in its own
+# override too, so nothing it or anyone writes there can lift it.
+PARENTS = ("home", "host")
+CORE = tuple(f"xdg-data/{name}" for name in DATA) + tuple(f"xdg-config/{name}" for name in CONFIG)
+
+
+def guard_application(app: str, installations: list[str], shared: tuple[str, ...] = (), *,
+                      runner=subprocess.run, data_home: Path | None = None) -> list[str]:
+    """Take away, in the application's own override, what flatpak would give it inside a guarded place.
+
+    The places are read as flatpak merges and spells them (runtime, metadata,
+    every override), never parsed from the bundle's own text, so no spelling,
+    escape or runtime hides one; a name already taken away no longer shows,
+    so nothing is written twice."""
+    data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    merged = [key for installation in installations for key in merged_filesystems(app, installation, runner=runner)]
+    wanted = [key for key in declared_exclusions(merged, unescape=True) if key not in shared]
+    if any(_base(key) in PARENTS for key in merged):
+        present = set(current(data_home / "flatpak" / "overrides" / app))
+        wanted += [key for key in CORE if f"!{key}" not in present and key not in wanted]
+    if not wanted:
+        return []
+    done = runner(["flatpak", "override", "--user", *[f"--nofilesystem={key}" for key in wanted], app],
+                  capture_output=True, text=True, timeout=60)
+    if done.returncode:
+        raise OSError(f"flatpak override {app}: {(done.stderr or '').strip()[-300:]}")
+    return wanted
+
+
+def assert_applications(*, runner=subprocess.run, data_home: Path | None = None, store=None) -> dict[str, list[str]]:
+    """Every installed Flatpak: Luma's recorded access first (an override someone wrote
+    wider than it is put back: ``flatpak_permissions.reassert``), then the guard.
+    An application that fails is reported and the others are still guarded."""
+    from .flatpak_permissions import _APP_ID, reassert
     data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     added: dict[str, list[str]] = {}
-    for app, (metadata, shared) in installed(data_home).items():
+    failed: list[str] = []
+    for app, (_metadata, shared, installations) in installed(data_home).items():
         if not _APP_ID.fullmatch(app):
             continue
-        override = data_home / "flatpak" / "overrides" / app
-        # What it gets: its metadata, then the system's and this person's overrides for it.
-        effective = [item for text in metadata for item in filesystems_from_metadata(text)]
-        effective += [*current(SYSTEM_OVERRIDES / app), *current(override)]
-        wanted = [name for name in declared_exclusions(effective) if name not in shared]
-        present = set(current(override))
-        absent = [name for name in wanted if f"!{name}" not in present]
-        if not absent:
-            continue
-        done = runner(["flatpak", "override", "--user", *[f"--nofilesystem={name}" for name in absent], app],
-                      capture_output=True, text=True, timeout=60)
-        if done.returncode:
-            raise OSError(f"flatpak override {app}: {(done.stderr or '').strip()[-300:]}")
-        added[app] = absent
+        try:
+            reassert(app, store=store, runner=runner)
+            names = guard_application(app, installations, shared, runner=runner, data_home=data_home)
+            if names:
+                added[app] = names
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            print(f"luma-flatpak-guard: {app}: {error}", file=sys.stderr)
+            failed.append(app)
+    if failed:
+        raise OSError(f"not guarded: {', '.join(failed)}")
     return added
+
+
+def installations_of(app: str, data_home: Path | None = None) -> tuple[list[str], tuple[str, ...]]:
+    found = installed(data_home).get(app)
+    return (found[2], found[1]) if found else ([], ())
 
 
 def global_override(data_home: Path | None = None) -> Path:
@@ -240,11 +306,20 @@ def assert_global(*, runner=subprocess.run, path: Path | None = None) -> list[st
     return absent
 
 
+def _store():
+    """The permission store, for Luma's recorded access; None without a session."""
+    try:
+        from .app_permissions import Permissions, PortalStore
+        return Permissions(PortalStore())
+    except Exception:  # noqa: BLE001 - guarded all the same, only not put back to Luma's record
+        return None
+
+
 def refresh() -> None:
     """After Luma installs or updates a Flatpak: the guard, before it can start. Never raises."""
     try:
         assert_global()
-        assert_applications()
+        assert_applications(store=_store())
     except (OSError, subprocess.SubprocessError, ImportError) as error:
         print(f"luma-flatpak-guard: {error}", file=sys.stderr)
 
@@ -259,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"luma-flatpak-guard: {error}", file=sys.stderr)
         code = 1
     try:
-        for app, names in assert_applications().items():
+        for app, names in assert_applications(store=_store()).items():
             print(f"luma-flatpak-guard: kept from {app}: {', '.join(names)}")
     except (OSError, subprocess.SubprocessError) as error:
         print(f"luma-flatpak-guard: {error}", file=sys.stderr)
