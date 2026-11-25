@@ -71,7 +71,8 @@ class Records(unittest.TestCase):
 
     def test_apply_running_uses_no_value_a_record_names(self):
         with Session("Documents") as session:
-            record(session, APP, "1", {"pid": os.getpid(), "home": "/etc", "keeper": 1, "backend": "bwrap",
+            # (flatpak-live: the record's keeper only tells a restarted keeper apart: "stale", nothing applied)
+            record(session, APP, "1", {"pid": os.getpid(), "home": "/etc", "keeper": 77, "backend": "bwrap",
                                        "folders": ["Documents", "../../etc"]})
             applied = []
             with mock.patch.object(permission_views, "keeper_pid", return_value=0):
@@ -131,7 +132,8 @@ class Links(unittest.TestCase):
         with mock.patch.object(permission_views, "bind", side_effect=lambda source, target: binds.append(
                 (os.readlink(source) if source.startswith("/proc/self/fd/") else source,
                  os.readlink(target) if target.startswith("/proc/self/fd/") else target))), \
-                mock.patch.object(permission_views, "_open_stub", side_effect=lambda path, name: os.open(
+                mock.patch.object(permission_views, "_read_only"), \
+                mock.patch.object(permission_views, "_open_stub", side_effect=lambda path, name, *app: os.open(
                     "/", os.O_PATH | os.O_DIRECTORY)):
             permission_views.sync(entries)
         return binds
@@ -275,6 +277,7 @@ class RealMounts(unittest.TestCase):
                     if os.readlink(f"/proc/{{keeper.pid}}/ns/mnt") != os.readlink("/proc/self/ns/mnt"):
                         break
                     time.sleep(0.02)
+                v._is_keeper = lambda pid: True  # (flatpak-live: _enter checks the keeper's unit; this one has none)
                 v._enter(keeper.pid)
                 v.CLOSED_STUB = Path({str(root / "stub")!r})
                 view = os.environ["XDG_RUNTIME_DIR"] + "/luma-permissions/views/A/1/Documents"
