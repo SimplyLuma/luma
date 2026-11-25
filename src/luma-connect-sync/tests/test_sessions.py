@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Continue (ADR-055 §5): a device's session reaches the account's other
 computers and handhelds end-to-end encrypted, and never a TV."""
+import base64
 import json
 import os
 import pickle
@@ -93,6 +94,21 @@ class Sessions(Base):
         self.assertNotIn("tv", self.as_device(self.b).offer() or {}, "a computer gets the session, not the TV part")
         self.as_device(self.tv).decline(offer["id"])
         self.assertIsNone(self.as_device(self.tv).offer())
+
+    def test_tv_art_only_a_small_jpeg(self) -> None:
+        jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 64 + b"\xff\xd9"
+        art = base64.b64encode(jpeg).decode()
+        media = {"tv": True, "app": "org.projectluma.Tide.desktop", "item": "Night Drive"}
+        self.assertEqual(sessions.media_for_tv({**media, "art": art})["art"], art)
+        for bad in (base64.b64encode(b"<svg onload=x>").decode(), "not base64!",
+                    base64.b64encode(b"\xff\xd8\xff" + b"\x00" * sessions.ART_MAX + b"\xff\xd9").decode(), 7):
+            self.assertNotIn("art", sessions.media_for_tv({**media, "art": bad}))
+        snapshot = self.write_snapshot(self.a)
+        snapshot["media"] = {**media, "art": art}
+        (self.a.state / "luma" / "session" / "current.json").write_text(json.dumps(snapshot))
+        self.assertEqual(self.as_device(self.a).publish(), "published")
+        self.assertEqual(self.as_device(self.tv).offer()["media"]["art"], art)
+        self.assertNotIn(art, json.dumps(self.as_device(self.b).offer() or {}), "computers get no artwork")
 
     def test_tv_gets_nothing_without_a_tv_app(self) -> None:
         snapshot = self.write_snapshot(self.a)

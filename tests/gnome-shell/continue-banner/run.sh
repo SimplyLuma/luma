@@ -9,7 +9,8 @@
 #   run.sh OUTDIR
 #   POSTURE=phone run.sh OUTDIR   the phone forms: lip card offer and
 #                                  restoring, the result drawer (400x860)
-#   POSTURE=tv run.sh OUTDIR      the TV home's hero (1920x1080)
+#   POSTURE=tv run.sh OUTDIR      the TV home's hero (1920x1080); ART=file.jpg
+#                                 gives the item artwork (a JPEG under 96 KB)
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 out=$1
@@ -66,7 +67,7 @@ KEYFILE
   env -u DISPLAY -u WAYLAND_DISPLAY TZ="$tz" \
     XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" XDG_DATA_HOME="$out/data" \
     GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none NO_AT_BRIDGE=1 \
-    LUMA_BANNER_OUT="$out" LUMA_BANNER_MODE="$mode" LUMA_BANNER_POSTURE="$posture" \
+    LUMA_BANNER_OUT="$out" LUMA_BANNER_MODE="$mode" LUMA_BANNER_POSTURE="$posture" LUMA_BANNER_ART="${ART:-}" \
     dbus-run-session -- timeout 180 gnome-shell --headless --virtual-monitor "$monitor" \
       --automation-script="$here/$driver" >"$out/shell-$posture-$mode.log" 2>&1 || :
 done

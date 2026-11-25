@@ -109,9 +109,12 @@ async function tv() {
     const p = Main.presentation;
     p._snapshot({...(p._state ?? {}), posture: {effective: 'tv', selected: 'tv'}});
     await sleep(2500);
+    // The reference's item (mockups/luma-tv.html coast), with its artwork when ART is given.
+    const artFile = GLib.getenv('LUMA_BANNER_ART');
+    const art = artFile ? GLib.base64_encode(GLib.file_get_contents(artFile)[1]) : null;
     const shown = p._tv.setContinue({id: 'tp:1', name: 'ThinkPad', tv: true, media: {
-        app: 'org.projectluma.Tide.desktop', name: 'Tide', item: 'Night Drive', subtitle: 'Kavinsky · OutRun',
-        position: 168, length: 290}}, () => {});
+        app: 'org.projectluma.Tide.desktop', name: 'Tide', item: 'Coastline', subtitle: 'Episode 3 · The north shore',
+        kind: 'video', position: 2573, length: 4020, art}}, () => {});
     p._tv.showHome('home');
     await sleep(1500);
     records.push({shown, focus: p._tv._focus, apps: p._tv._apps.map(a => a.id)});

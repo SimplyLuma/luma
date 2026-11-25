@@ -17,6 +17,7 @@ Record (JSON, in the zone):
 A snapshot under 128 KB sits in the record; a larger one is a zone blob.
 """
 
+import base64
 import json
 import logging
 import os
@@ -39,6 +40,9 @@ ELIGIBLE = {"computer", "handheld"}
 #: where it was. Never a window, a document, another app's title or a sign-in.
 TV = "tv"
 MEDIA_FIELDS = {"app": 255, "name": 128, "item": 256, "subtitle": 256, "kind": 16}
+#: The item's artwork for the TV home's backdrop: a small JPEG the shell made
+#: from the player's own art, base64 in the snapshot.
+ART_MAX = 96 * 1024
 
 
 def snapshot_path() -> Path:
@@ -91,7 +95,23 @@ def media_for_tv(media) -> dict | None:
             out[field] = int(value)
     if out.get("kind") not in (None, "video", "audio"):
         out.pop("kind")
+    art = art_of(media.get("art"))
+    if art:
+        out["art"] = art
     return out
+
+
+def art_of(value) -> str | None:
+    """The artwork if it is a JPEG no larger than ART_MAX, else nothing."""
+    if not isinstance(value, str) or len(value) > (ART_MAX + 2) // 3 * 4:
+        return None
+    try:
+        data = base64.b64decode(value, validate=True)
+    except ValueError:
+        return None
+    if len(data) > ART_MAX or not data.startswith(b"\xff\xd8\xff") or not data.endswith(b"\xff\xd9"):
+        return None
+    return value
 
 
 def seal_tv(media: dict, taken: int, account: str, writer: str, readers: dict[str, bytes]) -> dict:
@@ -211,6 +231,9 @@ class Sessions:
         tvs = self._readers({TV}) if media else {}
         if not readers and not tvs:
             return "no_readers"
+        if isinstance(snapshot.get("media"), dict):
+            # The artwork is for a TV's backdrop; computers get the session without it.
+            snapshot["media"] = {k: v for k, v in snapshot["media"].items() if k != "art"}
         record, sealed = seal(snapshot, self.account.account, self.device, readers)
         if tvs:
             record["tv"] = seal_tv(media, int(record["taken"]), self.account.account, self.device, tvs)
