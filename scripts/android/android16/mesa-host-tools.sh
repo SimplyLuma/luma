@@ -29,6 +29,8 @@ if [ ! -x "$dest/asahi_clc" ]; then
   for i in "${!tools[@]}"; do cp "$b/${targets[$i]}" "$dest.tmp/"; done
   rm -rf "$dest" && mv "$dest.tmp" "$dest" && rm -rf "$b"
 fi
-for t in "${tools[@]}"; do ln -sf "$dest/$t" /usr/local/bin/$t; done
-/usr/local/bin/panfrost_compile 2>&1 | head -1 || true
+for t in "${tools[@]}"; do
+  if ldd "$dest/$t" | grep -q "not found"; then echo "$t: missing libraries in this image"; ldd "$dest/$t" | grep "not found"; exit 1; fi
+  ln -sf "$dest/$t" /usr/local/bin/$t
+done
 echo "MESA-HOST-TOOLS-OK $rev"
