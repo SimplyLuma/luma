@@ -48,7 +48,8 @@ CLIENT = textwrap.dedent("""
             seen = []
             loop = GLib.MainLoop()
             bus.signal_subscribe(NAME, NAME, "Changed", PATH, None, Gio.DBusSignalFlags.NONE,
-                lambda *a: (seen.append(a[5].unpack()[0]), loop.quit()))
+                lambda *a: (seen.append(a[5].unpack()[0]),
+                            len(seen) == 1 and GLib.timeout_add(1000, loop.quit)))
             print("READY", flush=True)
             GLib.timeout_add(8000, loop.quit)
             loop.run()
@@ -128,12 +129,13 @@ class ShellStateCallerTests(unittest.TestCase):
         cls.work = pathlib.Path(tempfile.mkdtemp(prefix="shell-state-callers-"))
         schemas = cls.work / "schemas"
         schemas.mkdir()
-        for path in pathlib.Path("/usr/share/glib-2.0/schemas").glob("*.gschema.xml"):
-            shutil.copy(path, schemas)
+        for pattern in ("*.gschema.xml", "*.enums.xml"):
+            for path in pathlib.Path("/usr/share/glib-2.0/schemas").glob(pattern):
+                shutil.copy(path, schemas)
         shutil.copy(SOURCE / "org.project_luma.shell-state.gschema.xml", schemas)
         if source.lookup("org.gnome.shell", True) is None:
             (schemas / "zz-test-gnome-shell.gschema.xml").write_text(STUB_SHELL_SCHEMA)
-        subprocess.run(["glib-compile-schemas", str(schemas)], check=True)
+        subprocess.run(["glib-compile-schemas", str(schemas)], check=True, capture_output=True)
         (cls.work / "client.py").write_text(CLIENT)
         # A fixture the service trusts through its own environment only.
         (cls.work / "trusted-client.py").write_text(CLIENT)
@@ -209,8 +211,7 @@ class ShellStateCallerTests(unittest.TestCase):
         after = self.snapshot("after_trusted")
         self.assertEqual(after["power"]["idle_delay_seconds"], 600)
         self.assertEqual(after["appearance"], "prefer-dark")
-        self.assertTrue(any(key.endswith("idle-delay") or key.startswith("power.")
-                            for key in self.report["watcher"]["Changed"]), self.report["watcher"])
+        self.assertIn("power.idle-delay", self.report["watcher"]["Changed"], self.report["watcher"])
 
 
 if __name__ == "__main__":

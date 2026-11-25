@@ -31,6 +31,31 @@ not use a user stylesheet, application wrapper, or second shell surface.
 diagnostics. Mutating operations validate desktop IDs and local wallpaper URIs
 before changing the canonical settings.
 
+## Who may change the state
+
+Reading is open to every session client: the `Presentation`, `Posture`,
+`InputCapabilities` and `Weather` properties, `GetSnapshot` and the `Changed`
+signal. Every setter changes the whole session, so it answers only GNOME
+Shell, Phosh, Settings (`gnome-control-center`) and `luma-shell-statectl`;
+anything else gets `org.freedesktop.DBus.Error.AccessDenied` and nothing
+changes. `ReportInputCapabilities` answers only the compositor.
+
+The caller is identified the way luma-background identifies a trusted host:
+from its process, never from its arguments or a bus name it chose. The bus
+reports the connection's process (held by a pidfd where the broker gives one,
+so it cannot be swapped during the check) and security label; a process in a
+Flatpak, a Luma application scope or domain, a snap or another filesystem
+namespace is refused whatever it runs. Otherwise its executable must be one of
+the programs above, from a root-owned location, and GNOME Shell and Phosh must
+also own their bus names (`org.gnome.Shell`, `sm.puri.Phosh`). A second bus
+name for the setters would add nothing: a Flatpak allowed to talk to a name
+reaches every object of the connection that owns it.
+
+Test harnesses that drive the state from a fixture name it in the service's
+own environment, `LUMA_SHELL_STATE_TRUSTED` (colon-separated absolute paths of
+an executable or a Python script). No caller can set it, and it never admits a
+sandbox.
+
 `reduce-transparency` is the accessibility preference: it makes Shell and
 application surfaces opaque. `backdrop-blur` (default true) is a device
 capability, not a user preference, and is not shown in Settings. Set it to

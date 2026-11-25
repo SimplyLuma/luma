@@ -450,8 +450,8 @@ class ShellStateService:
         except GLib.Error:
             return ""
 
-    def _credentials(self, sender: str) -> tuple[int, int, int]:
-        """(uid, pid, pidfd or -1) as the bus broker reports the connection."""
+    def _credentials(self, sender: str) -> tuple[int, int, int, str]:
+        """(uid, pid, pidfd or -1, security label) as the bus broker reports the connection."""
         result, fds = self._connection.call_with_unix_fd_list_sync(
             "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
             "GetConnectionCredentials", GLib.Variant("(s)", (sender,)),
@@ -461,7 +461,8 @@ class ShellStateService:
         if isinstance(index, int) and fds is not None and 0 <= index < fds.get_length():
             pidfd = fds.get(index)
         uid, pid = values.get("UnixUserID"), values.get("ProcessID")
-        return (uid if isinstance(uid, int) else -1), (pid if isinstance(pid, int) else 0), pidfd
+        label = bytes(values.get("LinuxSecurityLabel") or b"").rstrip(b"\0").decode("utf-8", "replace")
+        return (uid if isinstance(uid, int) else -1), (pid if isinstance(pid, int) else 0), pidfd, label
 
     def _authorize(self, sender: str, method: str) -> None:
         """Admit the shells, Settings and luma-shell-statectl; refuse the rest.
@@ -471,13 +472,16 @@ class ShellStateService:
         the broker gives one, so the process cannot be swapped mid-check."""
         reason, pid, pidfd = "", 0, -1
         try:
-            uid, pid, pidfd = self._credentials(sender)
+            uid, pid, pidfd, label = self._credentials(sender)
             if uid != os.getuid() or pid <= 0:
                 reason = "another user or no process"
             elif pidfd >= 0 and _pidfd_pid(pidfd) != pid:
                 reason = "process gone"
             else:
                 facts = caller_facts(pid)
+                if label:
+                    # The label the broker took when the caller connected.
+                    facts["label"] = label
                 required = admit_caller(facts, extra=self._extra_trusted)
                 if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
                     reason = "process gone"

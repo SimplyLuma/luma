@@ -2,7 +2,7 @@
 
 Name:           luma-shell-state
 Version:        0.2.0
-Release:        1.luma.41%{?dist}
+Release:        1.luma.42%{?dist}
 Summary:        Shared Project Luma shell-state contract
 License:        Apache-2.0
 URL:            https://project-luma.local/
@@ -174,6 +174,12 @@ PYTHONPYCACHEPREFIX=%{_builddir}/luma-state-check-pycache python3 -m py_compile 
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.42
+- Setters (favourites, Home, wallpaper, appearance, idle delay, presentation,
+  posture, Home layout, input capabilities) answer only GNOME Shell, Phosh,
+  Settings and luma-shell-statectl, identified by their process; sandboxed
+  callers get AccessDenied. Reading stays open.
+
 * Wed Nov 04 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.41
 - TV posture, TV input, idle delay and screen-edge keys; HDMI-CEC: every
   adapter joins the bus as a playback device with remote passthrough
