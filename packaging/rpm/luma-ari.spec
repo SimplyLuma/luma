@@ -2,7 +2,7 @@
 
 Name:           luma-ari
 Version:        0.1.0
-Release:        1.luma.23%{?dist}
+Release:        1.luma.22%{?dist}
 Summary:        Luma's assistant with local and connected models
 License:        Apache-2.0
 URL:            https://projectluma.org/apps/ari
@@ -88,7 +88,7 @@ PYTHONPATH=$PWD XDG_CONFIG_HOME="$native_home/config" XDG_DATA_HOME="$native_hom
 %{_userunitdir}/ari-daemon.service
 
 %changelog
-* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.23
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
 - Ari1's native path refuses Luma's launcher sandboxes: a caller in an
   app-luma-* scope, or a host xdg-dbus-proxy without a sandbox file.
 
