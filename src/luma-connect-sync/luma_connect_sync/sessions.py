@@ -17,6 +17,7 @@ Record (JSON, in the zone):
 A snapshot under 128 KB sits in the record; a larger one is a zone blob.
 """
 
+import base64
 import json
 import logging
 import os
@@ -35,6 +36,13 @@ FORMAT = 1
 TTL = 72 * 3600
 INLINE_MAX = 128 * 1024
 ELIGIBLE = {"computer", "handheld"}
+#: A TV gets only what was playing (ADR-055 §6): the media app, the item and
+#: where it was. Never a window, a document, another app's title or a sign-in.
+TV = "tv"
+MEDIA_FIELDS = {"app": 255, "name": 128, "item": 256, "subtitle": 256, "kind": 16}
+#: The item's artwork for the TV home's backdrop: a small JPEG the shell made
+#: from the player's own art, base64 in the snapshot.
+ART_MAX = 96 * 1024
 
 
 def snapshot_path() -> Path:
@@ -59,6 +67,75 @@ def _setting(key: str, default: bool = True) -> bool:
         return Gio.Settings(schema_id="org.projectluma.session").get_boolean(key)
     except Exception:  # noqa: BLE001 - no GSettings: the default
         return default
+
+
+def _tv_info(account: str, writer: str, reader: str, taken: int) -> bytes:
+    return lp("luma-continue-tv-key-v1", account, writer, reader, taken)
+
+
+def _tv_aad(account: str, writer: str, taken: int) -> bytes:
+    return lp("luma-continue-tv-v1", account, writer, taken)
+
+
+def media_for_tv(media) -> dict | None:
+    """What a TV may get of the snapshot's media: a media app with a TV
+    presentation, the item and its position; anything else is dropped."""
+    if not isinstance(media, dict) or media.get("tv") is not True:
+        return None
+    out = {}
+    for field, limit in MEDIA_FIELDS.items():
+        value = media.get(field)
+        if isinstance(value, str) and value.strip():
+            out[field] = value.strip()[:limit]
+    if not out.get("app", "").endswith(".desktop") or not out.get("item"):
+        return None
+    for field in ("position", "length"):
+        value = media.get(field)
+        if isinstance(value, (int, float)) and 0 <= value < 7 * 24 * 3600:
+            out[field] = int(value)
+    if out.get("kind") not in (None, "video", "audio"):
+        out.pop("kind")
+    art = art_of(media.get("art"))
+    if art:
+        out["art"] = art
+    return out
+
+
+def art_of(value) -> str | None:
+    """The artwork if it is a JPEG no larger than ART_MAX, else nothing."""
+    if not isinstance(value, str) or len(value) > (ART_MAX + 2) // 3 * 4:
+        return None
+    try:
+        data = base64.b64decode(value, validate=True)
+    except ValueError:
+        return None
+    if len(data) > ART_MAX or not data.startswith(b"\xff\xd8\xff") or not data.endswith(b"\xff\xd9"):
+        return None
+    return value
+
+
+def seal_tv(media: dict, taken: int, account: str, writer: str, readers: dict[str, bytes]) -> dict:
+    """The TV part of a record: the media alone, under its own content key."""
+    key = os.urandom(32)
+    nonce = os.urandom(24)
+    payload = json.dumps({"format": FORMAT, "taken": taken, "media": media}, separators=(",", ":")).encode()
+    sealed = sodium.encrypt(key, nonce, payload, _tv_aad(account, writer, taken))
+    return {"nonce": b64(nonce), "sealed": b64(sealed),
+            "keys": {device: b64(SUITE.encrypt(key, X25519PublicKey.from_public_bytes(pub), _tv_info(account, writer, device, taken)))
+                     for device, pub in sorted(readers.items())}}
+
+
+def unseal_tv(record: dict, account: str, reader: str, private) -> dict:
+    part = record.get("tv") or {}
+    wrapped = part.get("keys", {}).get(reader)
+    if not wrapped:
+        raise CryptoError("nothing of this session was shared with this TV")
+    taken = int(record["taken"])
+    key = SUITE.decrypt(unb64(wrapped), private, _tv_info(account, record["device"], reader, taken))
+    payload = json.loads(sodium.decrypt(key, unb64(part["nonce"]), unb64(part["sealed"]), _tv_aad(account, record["device"], taken)))
+    if payload.get("taken") != taken:
+        raise CryptoError("this TV part does not match its record")
+    return payload
 
 
 def seal(snapshot: dict, account: str, writer: str, readers: dict[str, bytes]) -> tuple[dict, bytes]:
@@ -89,6 +166,33 @@ def unseal(record: dict, sealed: bytes, account: str, reader: str, private) -> d
     return snapshot
 
 
+def document_of(title: str, app_name: str | None) -> str | None:
+    """The document a window shows, from its title: "Packing list — Notes" is
+    "Packing list"; a title that is only the app's name names no document."""
+    text = (title or "").strip()
+    name = (app_name or "").strip()
+    if name:
+        for separator in (" — ", " – ", " - ", " · "):
+            if text.endswith(separator + name):
+                text = text[: -len(separator + name)].strip()
+                break
+    if not text or text == name:
+        return None
+    return text[:120]
+
+
+def _focus(windows: list, info: dict) -> dict | None:
+    """The app that had focus (the topmost window when none did) and its document."""
+    if not windows:
+        return None
+    window = next((w for w in reversed(windows) if w.get("focus") and w.get("app")), None)
+    window = window or next((w for w in reversed(windows) if w.get("app")), None)
+    if window is None:
+        return None
+    return {"app": window["app"],
+            "document": document_of(window.get("title", ""), info.get(window["app"], {}).get("name"))}
+
+
 class Sessions:
     def __init__(self, engine, account, local, device: str, devices) -> None:
         self.engine = engine
@@ -97,11 +201,15 @@ class Sessions:
         self.device = device
         self.devices = devices          # callable: the Hub's device list (name, class, state)
 
-    def _readers(self) -> dict[str, bytes]:
+    def _readers(self, eligible=ELIGIBLE) -> dict[str, bytes]:
         classes = {d["device"]: d.get("class", "computer") for d in self.devices() if d.get("state") == "member"}
         members = self.account.members()
         return {device: unb64(keys["box"]) for device, keys in members.items()
-                if device != self.device and classes.get(device) in ELIGIBLE}
+                if device != self.device and classes.get(device) in eligible}
+
+    @property
+    def is_tv(self) -> bool:
+        return getattr(self.account, "device_class", "computer") == TV
 
     def publish(self, force: bool = False) -> str:
         """Write this device's session for the others. Returns what happened."""
@@ -114,12 +222,21 @@ class Sessions:
         taken = int(snapshot.get("taken") or 0)
         if not force and taken <= int(self.local.get("continue_published", 0)):
             return "current"
+        if self.is_tv:
+            return "none"   # a TV keeps no session for others
         if not snapshot.get("windows"):
             return self.withdraw()
         readers = self._readers()
-        if not readers:
+        media = media_for_tv(snapshot.get("media"))
+        tvs = self._readers({TV}) if media else {}
+        if not readers and not tvs:
             return "no_readers"
+        if isinstance(snapshot.get("media"), dict):
+            # The artwork is for a TV's backdrop; computers get the session without it.
+            snapshot["media"] = {k: v for k, v in snapshot["media"].items() if k != "art"}
         record, sealed = seal(snapshot, self.account.account, self.device, readers)
+        if tvs:
+            record["tv"] = seal_tv(media, int(record["taken"]), self.account.account, self.device, tvs)
         if len(sealed) <= INLINE_MAX:
             record["sealed"] = b64(sealed)
         else:
@@ -154,7 +271,8 @@ class Sessions:
             writer = value.get("device")
             if writer == self.device or writer not in members or name != writer:
                 continue
-            if int(value.get("expires", 0)) < now or self.device not in value.get("keys", {}):
+            keys = (value.get("tv") or {}).get("keys", {}) if self.is_tv else value.get("keys", {})
+            if int(value.get("expires", 0)) < now or self.device not in keys:
                 continue
             out.append(value)
         return sorted(out, key=lambda r: -int(r["taken"]))
@@ -164,8 +282,11 @@ class Sessions:
         return unseal(record, sealed, self.account.account, self.device, self.account.keys().box)
 
     def offer(self) -> dict | None:
-        """The newest other device's session, as the offer shows it, or None."""
+        """The newest other device's session, as the offer shows it, or None.
+        On a TV: what was playing there, for the home's hero ({tv: true, media})."""
         names = {d["device"]: d["name"] for d in self.devices()}
+        if self.is_tv:
+            return self._tv_offer(names)
         for record in self._records():
             if str(record["taken"]) in self.local.get("continue_declined", []):
                 continue
@@ -178,6 +299,7 @@ class Sessions:
             for window in reversed(snapshot.get("windows", [])):
                 if window.get("app") and window["app"] not in apps:
                     apps.append(window["app"])
+            info = {a["app"]: a for a in snapshot.get("apps", []) if a.get("app")}
             return {"id": f"{record['device']}:{record['taken']}", "device": record["device"],
                     "name": names.get(record["device"]) or snapshot.get("deviceName", ""),
                     "taken": record["taken"], "expires": record["expires"],
@@ -185,13 +307,40 @@ class Sessions:
                     "continuedFrom": snapshot.get("continuedFrom"),
                     # Each app's name and icon as the other device knew them.
                     "appInfo": {a["app"]: {"name": a.get("name"), "icon": a.get("icon")}
-                                for a in snapshot.get("apps", []) if a.get("app")}}
+                                for a in snapshot.get("apps", []) if a.get("app")},
+                    # A phone or tablet offers the app that had focus, with its document.
+                    "focus": _focus(snapshot.get("windows", []), info),
+                    # A computer in TV posture shows only this, in the TV home's hero.
+                    "media": media_for_tv(snapshot.get("media"))}
+        return None
+
+    def _tv_offer(self, names: dict) -> dict | None:
+        for record in self._records():
+            if str(record["taken"]) in self.local.get("continue_declined", []):
+                continue
+            try:
+                part = unseal_tv(record, self.account.account, self.device, self.account.keys().box)
+            except (CryptoError, ValueError, KeyError) as error:
+                log.warning("continue: what played on %s could not be opened: %s", record.get("device"), error)
+                continue
+            media = media_for_tv(dict(part.get("media") or {}, tv=True))
+            if media is None:
+                continue
+            return {"id": f"{record['device']}:{record['taken']}", "device": record["device"],
+                    "name": names.get(record["device"], ""), "taken": record["taken"],
+                    "expires": record["expires"], "tv": True, "media": media}
         return None
 
     def take(self, offer_id: str) -> dict:
-        """The full snapshot of an offer, named as this account knows the device."""
+        """The full snapshot of an offer, named as this account knows the device.
+        On a TV, only the offer's media."""
         device, _, taken = offer_id.partition(":")
         names = {d["device"]: d["name"] for d in self.devices()}
+        if self.is_tv:
+            offer = self._tv_offer(names)
+            if offer and offer["id"] == offer_id:
+                return {"tv": True, "media": offer["media"], "deviceName": offer["name"], "device": device}
+            raise KeyError(offer_id)
         for record in self._records():
             if record["device"] == device and str(record["taken"]) == taken:
                 snapshot = self._open(record)

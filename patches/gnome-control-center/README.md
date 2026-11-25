@@ -402,6 +402,17 @@ shows the list unless a page was asked for. A TV keeps its frame.
 `test-luma-window` covers open narrow, push/Back, widen, narrow again and a
 1180 px open.
 
+`0114-lumaui-settings-reopens-its-page.patch`: Settings adopts LumaRestore
+(ADR-055). Its LumaUI window has the restore key `settings` and saves the page
+it shows; restored or continued, the window opens on that page.
+
+`0116-lumaui-app-page-windows-group.patch` (on 0110): the app page's Windows
+group after On screen, "Reopen with your windows". Off adds the app's desktop
+ID to `org.projectluma.session excluded-apps` (restore after restart and
+Continue); an app with `X-Luma-Continue=false` (read from a Flatpak's deployed
+entry too) shows the row off and disabled. Fixture keys on the app's entry:
+`reopen`, `reopen_self`.
+
 `0109-lumaui-apps-display-over-other-apps.patch`: what apps may draw outside
 their windows (layer-shell surfaces; Mutter 0043–0045, gnome-shell 0393),
 read from the Shell's `org.projectluma.LayerShell1` (`Apps`, `Surfaces`,
