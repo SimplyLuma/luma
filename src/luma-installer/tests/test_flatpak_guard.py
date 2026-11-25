@@ -440,6 +440,56 @@ class FailClosed(FakeFlatpak, unittest.TestCase):
             self.assertIn("org.freedesktop.impl.portal.PermissionStore=none", text)
 
 
+class DefaultApps(FakeFlatpak, unittest.TestCase):
+    """The person's default applications: no application plants an entry or redirects "open with"."""
+
+    def test_applications_is_covered_for_every_flatpak(self):
+        with Session():
+            self.assertIn("xdg-data/applications", flatpak_guard.guarded())
+            self.assertIn("~/.local/share/applications", flatpak_guard.guarded())
+            self.assertIn("xdg-data/applications", flatpak_guard.CORE)
+
+    def test_an_application_that_can_write_them_gets_them_read_only(self):
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            self.install(data / "flatpak", "org.example.Exact", "xdg-config/mimeapps.list;")
+            self.install(data / "flatpak", "org.example.Desk", "~/.config/gnome-mimeapps.list:create;")
+            self.install(data / "flatpak", "org.example.Reader", "xdg-config/mimeapps.list:ro;")
+            self.install(data / "flatpak", "org.example.Plain", "xdg-download;")
+            self.install(data / "flatpak", "org.example.Shortcuts", "xdg-data/applications:create;")
+            runner, _calls = self.fake_flatpak(data, system)
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
+                flatpak_guard.assert_applications(runner=runner, data_home=data)
+            overrides = data / "flatpak/overrides"
+            for app in ("org.example.Exact", "org.example.Desk"):
+                override = flatpak_guard.current(overrides / app)
+                self.assertIn("xdg-config/mimeapps.list:ro", override, app)
+                self.assertIn("xdg-config/gnome-mimeapps.list:ro", override, app)
+            for app in ("org.example.Reader", "org.example.Plain"):
+                self.assertNotIn("xdg-config/mimeapps.list:ro", flatpak_guard.current(overrides / app), app)
+            self.assertIn("!xdg-data/applications", flatpak_guard.current(overrides / "org.example.Shortcuts"))
+            # Both lists exist, so the read-only binds do and no application can create one.
+            for name in ("mimeapps.list", "gnome-mimeapps.list"):
+                self.assertEqual((session.home / ".config" / name).read_text(), "[Default Applications]\n")
+
+    def test_a_list_the_person_has_is_never_rewritten(self):
+        with Session() as session:
+            (session.home / ".config").mkdir(parents=True, exist_ok=True)
+            (session.home / ".config/mimeapps.list").write_text("[Default Applications]\ntext/plain=x.desktop\n")
+            flatpak_guard.ensure_default_apps()
+            self.assertIn("text/plain=x.desktop", (session.home / ".config/mimeapps.list").read_text())
+
+    def test_locked_down_includes_them(self):
+        with Session() as session:
+            data = session.home / ".local/share"
+            calls = []
+            runner = lambda command, **_kw: calls.append(command) or subprocess.CompletedProcess(command, 0, "", "")
+            flatpak_guard.lock_down("org.example.Broken", data, runner=runner)
+            flat = " ".join(" ".join(call) for call in calls)
+            self.assertIn("--filesystem=xdg-config/mimeapps.list:ro", flat)
+            self.assertIn("--nofilesystem=xdg-data/applications", flat)
+
+
 class UserDirs(FakeFlatpak, unittest.TestCase):
     """Only the person and full-control applications may change where xdg-download lands."""
 
