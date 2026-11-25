@@ -28,6 +28,7 @@ from .store import DELETE_DROPPED, HELD, QUEUED, AppStore
 log = logging.getLogger("luma-connect-sync")
 DOWNLOAD_PER_CYCLE = 256 * 1024 * 1024
 DAY_MS = 86_400_000
+PURGE_CONFIRM_MS = 12 * 3_600_000
 
 
 class Stop(Exception):
@@ -157,9 +158,23 @@ class AppsCycle:
                 store.set_meta("stopped", entry["state"])
                 api.events.append((store.key, "StatusChanged", "", {}))
                 log.info("Luma %s an app; %d queued writes dropped", entry["state"], dropped)
+        # A purge deletes data everywhere, so it is acted on only when two verified registries, of different versions
+        # signed at least 12 hours apart, both list it; until then the app is only stopped (review M10).
+        seen = api.local.get("purge_seen", {})
+        listed = set()
         for entry in snapshot.apps:
-            if entry["state"] == "revoked" and entry["purge"]:
+            if entry["state"] != "revoked" or not entry["purge"]:
+                continue
+            key = f"{entry['owner']}\n{entry['app']}"
+            listed.add(key)
+            first = seen.get(key)
+            if first is None or snapshot.version < first["version"]:
+                seen[key] = {"version": snapshot.version, "issued_at": snapshot.issued_at}
+                continue
+            if snapshot.version != first["version"] and snapshot.issued_at - int(first["issued_at"]) >= PURGE_CONFIRM_MS:
                 self._purge(entry["owner"], entry["app"], reason="revoked")
+        seen = {k: v for k, v in seen.items() if k in listed}
+        api.local.put("purge_seen", seen)
 
     def _reoffer(self, store: AppStore, entry: dict) -> None:
         """Approved again: versions written while suspended or revoked go out through the outbox, keep-both against

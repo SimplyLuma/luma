@@ -351,6 +351,44 @@ class L4NoWritesForUnknownRevokedApps(AppsBase):
         self.assertIsNone(self.a.api.directory.get(self.keys.other_owner, "org.example.Never"))
 
 
+class M10PurgeNeedsTwoRegistries(AppsBase):
+    def zones_left(self) -> int:
+        return sum(1 for acct in self.fake.accounts.values() for z in acct["zones"].values() if (z.get("owner") or "").startswith("t"))
+
+    def test_a_purge_waits_for_a_second_registry_twelve_hours_later(self):
+        self.ready()
+        self.a.api.save(self.a.ctx(), "saves", [["s", b"x", ""]], {})
+        self.a.sync()
+        self.publish([self.entry(state="revoked", purge=True)])
+        self.refresh()
+        self.a.sync()
+        self.assertEqual(self.a.ctx().status, "revoked", "stopped at once")
+        self.assertGreater(self.zones_left(), 0, "but nothing deleted on one registry")
+        self.publish([self.entry(state="revoked", purge=True)], issued_offset=2 * 3_600_000)
+        self.refresh()
+        self.a.sync()
+        self.assertGreater(self.zones_left(), 0, "a second registry only 2 hours later isn't enough")
+        self.publish([self.entry(state="revoked", purge=True)], issued_offset=13 * 3_600_000)
+        self.refresh()
+        self.a.sync()
+        self.assertEqual(self.zones_left(), 0, "two registries 13 hours apart: purged")
+
+    def test_a_purge_withdrawn_in_between_never_happens(self):
+        self.ready()
+        self.a.api.save(self.a.ctx(), "saves", [["s", b"x", ""]], {})
+        self.a.sync()
+        self.publish([self.entry(state="revoked", purge=True)])
+        self.refresh()
+        self.a.sync()
+        self.publish([self.entry(state="suspended")], issued_offset=6 * 3_600_000)
+        self.refresh()
+        self.a.sync()
+        self.publish([self.entry(state="revoked", purge=True)], issued_offset=13 * 3_600_000)
+        self.refresh()
+        self.a.sync()
+        self.assertGreater(self.zones_left(), 0, "the count starts again after a registry without the purge")
+
+
 class L7RemovalIsCareful(AppsBase):
     def test_one_miss_or_an_unreadable_installation_removes_nothing(self):
         self.ready(self.a)

@@ -500,6 +500,12 @@ class Stopping(AppsBase):
         lease = self.a.api.lease(ctx, "saves", "paused", 60, False)
         self.assertTrue(lease["mine"])
         self.b.sync()
+        self.assertTrue(any((z.get("owner") or "").startswith("t") for acct in self.fake.accounts.values() for z in acct["zones"].values()),
+                        "one registry listing the purge stops the app but deletes nothing")
+        self.publish([self.entry(state="revoked", purge=True)], issued_offset=13 * 3_600_000)
+        self.refresh()
+        self.a.sync()
+        self.b.sync()
         self.assertFalse(any((z.get("owner") or "").startswith("t") for acct in self.fake.accounts.values() for z in acct["zones"].values()),
                          "every app zone is gone from the Hub")
         self.assertIsNone(self.b.api.get(self.b.ctx(), "saves", "kept"))

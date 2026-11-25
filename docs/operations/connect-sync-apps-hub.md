@@ -150,8 +150,11 @@ proof of anything. They are user-writable text.
 - Leaving `approved` (to `suspended` or `revoked`) stops the app at once on
   the device: no sends, no fetches, the outbox is dropped, `GetStatus`
   answers `revoked`. With `purge`, the device deletes the app's zones on the
-  Hub and its own mirror the next time it is online (through the app
-  directory, ADR-057 §1.5). The Hub can't find an app's zones itself.
+  Hub and its own mirror through the app directory (ADR-057 §1.5), but only
+  once two verified registries of different versions, whose `issued_at`
+  are at least 12 hours apart, both list the entry with `purge`; a registry
+  in between without it starts the count again. Until then the data stays.
+  The Hub can't find an app's zones itself.
 
 ## 3. The change hint
 
