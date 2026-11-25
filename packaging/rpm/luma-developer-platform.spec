@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.154%{?dist}
+Release:        1.luma.157%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -382,6 +382,14 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.157
+- ActionCenter light dismiss (Python and C) no longer claims the press: it
+  folds a grown bar and the press goes on to what is under it, so a drag that
+  starts there works (Photos' crop frame, a canvas).
+- ActionEditor(target=) and luma_action_editor_set_target(): the content an
+  editor works on in place; a press or Esc there does not fold it.
+  LUMAUI_API_LEVEL 16, LUMA_UI_API_LEVEL 13.
+
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
 - Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'
   On screen permissions.
