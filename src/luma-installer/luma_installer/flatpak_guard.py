@@ -372,7 +372,8 @@ def full_control(parser: configparser.ConfigParser) -> bool:
     still stop casual access, but they are best effort, not a boundary."""
     if "session-bus" in _list(parser, "sockets"):
         return True
-    if any(_split_mode(key)[0] in PARENTS and _split_mode(key)[1] != "ro" for key in _list(parser, "filesystems")):
+    if any((_split_mode(key)[0] in PARENTS or _split_mode(key)[0] == "~") and _split_mode(key)[1] != "ro"
+           for key in _list(parser, "filesystems")):
         return True
     if not parser.has_section("Session Bus Policy"):
         return False

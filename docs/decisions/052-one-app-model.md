@@ -88,7 +88,7 @@ Settings shows every application, workspace and system module the same way: orig
 
 | Arrives as | Result | Change from today |
 | --- | --- | --- |
-| Depot and Flathub Flatpak | Stays a Flatpak on disk | `home` and `host` requests become a Luma file level; protected paths are always excluded; nothing is redirected to temporary storage |
+| Depot and Flathub Flatpak | Stays a Flatpak on disk | `home` and `host` requests become a Luma file level; protected paths are always excluded; nothing is redirected to temporary storage. While Luma runs stock flatpak, a Flatpak granted a writable home or host, the session bus or host commands is shown as **full control**; Luma's flatpak, with a read-only home and each folder its own mount, removes that for home and host |
 | `.deb` with a window, `apt install` of an application | Application on Debian or Ubuntu, chosen from its dependencies | No podman image; no name translation |
 | `.rpm` with a window, `dnf install` of an application | Application on Fedora, Enterprise Linux or openSUSE | No system-image layering |
 | Command-line and development packages | Workspace | Tools see each other |
@@ -110,6 +110,7 @@ Settings shows every application, workspace and system module the same way: orig
 - The first windowed application on a release costs about 165 MB of download and 530–610 MB on disk (minimal root 115 MB, the rest graphics, sound and toolkit); later ones on the same release share it. Nothing is shared across releases, so each release in use pays this once. Measured on seven applications: 8.4 GB as capsules, 5.75 GB in the store. Phones show the cost before installing and collect unused files.
 - Luma owns current graphics drivers for each supported userland, the build sandbox, the dispatcher, the broker and the SELinux policy. It does not own distribution security fixes; it owns delivering them and saying when they stop.
 - An all-files application can read a person's documents. It cannot read keys, sessions or other applications' data, cannot persist at sign-in and cannot change the system.
+- Until Luma ships its own flatpak, a Flatpak with a writable home or host, the session bus or host commands is full control: Luma's exclusions for it are best effort, and Depot and Settings say so before install. Narrowing such an application to folders instead would send its saves to temporary storage.
 - Workspaces are trusted with the home folder, as a developer's shell always has been. They are the place to watch as software agents install tools on a person's behalf.
 - Snap conversion without snapd means implementing its interfaces and hooks. It may never be worth doing.
 

@@ -153,7 +153,21 @@ def flatpak_reach(metadata_text: str) -> dict:
             why += " (" + ", ".join(names) + ")"
         for word in mapped:
             add(word, why)
-    return {"words": {w: words[w] for w in WORDS if w in words}, "notes": notes, "keys": entries}
+    control = full_control(metadata)
+    if control:
+        notes.append("Full control: it can run anything on the person's account (a writable home or host, "
+                     "the session bus, or host commands). Depot and Settings say so before install.")
+    return {"words": {w: words[w] for w in WORDS if w in words}, "notes": notes, "keys": entries,
+            "full_control": control}
+
+
+def full_control(metadata: configparser.ConfigParser) -> bool:
+    """The installer's own test (luma_installer.flatpak_guard.full_control, the source of the
+    permission store's luma/full-control), on the bundle's metadata."""
+    import sys
+    sys.path.insert(0, str(_REPO / "src/luma-installer"))
+    from luma_installer.flatpak_guard import full_control as installer_full_control
+    return installer_full_control(metadata)
 
 
 def package_reach(files: list[str], scripts: dict[str, str]) -> dict:

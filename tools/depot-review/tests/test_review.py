@@ -51,6 +51,21 @@ class Words(unittest.TestCase):
                                     "filesystems=home;\ndevices=all;\n")
         self.assertEqual(set(reach["words"]), {"Screen", "Files", "Devices", "Camera"})
 
+    def test_full_control_is_flagged_from_the_installer_s_own_test(self):
+        for context in ("filesystems=home;\n", "filesystems=host;\n", "sockets=session-bus;\n",
+                        "\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n",
+                        "\n[Session Bus Policy]\norg.freedesktop.systemd1=talk\n"):
+            reach = words.flatpak_reach("[Application]\nname=com.example.Ide\n[Context]\n" + context)
+            self.assertTrue(reach["full_control"], context)
+            out, summary = checks.permission_checks([{"reach": reach}], [])
+            self.assertTrue(summary["full_control"])
+            self.assertIn("full-control", {c["key"] for c in out})
+            self.assertTrue(all(c["ok"] for c in out))  # shown, never failed
+        for context in ("filesystems=home:ro;\n", "filesystems=xdg-music;\n", ""):
+            reach = words.flatpak_reach("[Application]\nname=com.example.Calm\n[Context]\n" + context)
+            self.assertFalse(reach["full_control"], context)
+        self.assertFalse(words.flatpak_reach(METADATA)["full_control"])
+
     def test_compare_names_missing_words(self):
         missing = words.compare(["Internet"], {"Internet": ["network"], "Camera": ["devices.camera"]})
         self.assertEqual([m["word"] for m in missing], ["Camera"])
