@@ -8,12 +8,23 @@ an AppImage now opens through OpenURI like any other file, which hands it
 to Valet without the chooser, and Valet runs it. Other programs go to the
 host Terminal service's RunProgram (org.projectluma.Terminal1), which
 checks that the caller is the signed Filer; Terminal runs them in a
-session in their folder. No command is spawned inside the sandbox at all;
+session in their folder. Open in Terminal uses Terminal1's Open (the same
+shape as org.freedesktop.Application.Open), where Terminal knows the
+caller is Files and opens the person's own session; its plain Open treats
+the folder as an unknown app's choice. No command is spawned inside the sandbox at all;
 scripts and dropping files onto a program have no host route and do
-nothing there. The native (unsandboxed) build is unchanged.
+nothing there. The native (unsandboxed) build runs programs as before.
 
 SPDX-License-Identifier: GPL-3.0-or-later
 
+--- a/src/nautilus-dbus-launcher.c
++++ b/src/nautilus-dbus-launcher.c
+@@ -287,4 +287,4 @@
+     nautilus_dbus_launcher_create_proxy (self->data[NAUTILUS_DBUS_LAUNCHER_CONSOLE],
+                                          "org.projectluma.Terminal", "/org/projectluma/Terminal",
+-                                         "org.freedesktop.Application");
++                                         "org.projectluma.Terminal1");
+ }
 --- a/src/nautilus-files-view.c
 +++ b/src/nautilus-files-view.c
 @@ -6690,6 +6690,13 @@ action_run_in_terminal (GSimpleAction *action,

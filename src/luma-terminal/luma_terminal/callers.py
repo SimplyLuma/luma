@@ -35,6 +35,8 @@ RUN_XML = """<node><interface name="org.projectluma.Terminal1">
     <arg type="a{sv}" name="options" direction="in"/></method>
   <method name="OpenFolder"><arg type="s" name="uri" direction="in"/>
     <arg type="a{sv}" name="options" direction="in"/></method>
+  <method name="Open"><arg type="as" name="uris" direction="in"/>
+    <arg type="a{sv}" name="options" direction="in"/></method>
 </interface></node>"""
 #: A session an app opened at a folder of its choosing runs with git's
 #: repository-side code turned off (a prompt that runs `git status` there

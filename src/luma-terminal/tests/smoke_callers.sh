@@ -74,6 +74,14 @@ git -C $work/repo config core.fsmonitor $work/fsmonitor
 printf 'PROMPT_COMMAND="git status >/dev/null 2>&1"\n' > "\$HOME/.bashrc"
 METHOD=org.freedesktop.Application.Open ARGS=("['file://$work/repo']" '{}'); call "\${sandbox[@]}" || true
 check $work/ran-fsmonitor "FAIL a planted fsmonitor ran in an app's folder" "PASS a planted fsmonitor stays off in an app's folder"
+# Files' Open in Terminal (Terminal1.Open) from the host: the person's session.
+git init -q $work/repo2
+printf '#!/bin/sh\ntouch %s/ran-fsmonitor2\n' "$work" > $work/fsmonitor2; chmod 755 $work/fsmonitor2
+git -C $work/repo2 config core.fsmonitor $work/fsmonitor2
+METHOD=org.projectluma.Terminal1.Open ARGS=("['file://$work/repo2']" '{}'); call env || echo "FAIL Terminal1.Open refused the host"
+check $work/ran-fsmonitor2 "PASS Terminal1.Open from the host gives the person's own session" "FAIL Terminal1.Open was guarded"
+METHOD=org.projectluma.Terminal1.Open ARGS=("['file://$work/repo']" '{}'); call "\${sandbox[@]}" || true
+check $work/ran-fsmonitor "FAIL an app's Terminal1.Open ran the planted fsmonitor" "PASS an app's Terminal1.Open is guarded"
 cd "$SOURCE" && python3 -m luma_terminal $work/repo >/dev/null 2>&1; cd /
 check $work/ran-fsmonitor "PASS the person's own launch is unchanged (git runs as configured)" "FAIL the person's launch was guarded too"
 cd "$SOURCE" && python3 -m luma_terminal $work/program >/dev/null 2>&1; cd /

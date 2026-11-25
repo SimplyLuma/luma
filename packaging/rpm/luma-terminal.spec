@@ -122,6 +122,8 @@ SHELL=/bin/bash XDG_DATA_HOME="$open_data" PYTHONPATH=$PWD GSK_RENDERER=cairo xv
   starts with a line saying which app opened it and where, and runs with
   git's core.fsmonitor and hooks turned off for that session. The person's
   own launches (luma-terminal FOLDER goes to OpenFolder) are unchanged.
+- Terminal1.Open (the shape of org.freedesktop.Application.Open) is Files'
+  Open in Terminal: the host and the signed Files get a plain session.
 
 * Wed Nov 18 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.11
 - Package files are world-readable when the checkout has restrictive default ACLs.

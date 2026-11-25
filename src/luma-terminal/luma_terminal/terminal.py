@@ -1177,19 +1177,27 @@ class TerminalApplication(Adw.Application):
 
     def _run_call(self, connection, sender, _path, _interface, method, parameters, invocation) -> None:
         from .callers import resolve
-        if method not in {"RunProgram", "OpenFolder"}:
+        if method not in {"RunProgram", "OpenFolder", "Open"}:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
             return
         uri, _options = parameters.unpack()
         caller = resolve(connection, sender)
-        if method == "OpenFolder":
-            folder = Gio.File.new_for_uri(uri).get_path() if isinstance(uri, str) and uri.startswith("file:") else None
-            if not folder or not Path(folder).is_dir():
+        if method in {"OpenFolder", "Open"}:
+            # Files' Open in Terminal (Terminal1.Open, the shape of
+            # org.freedesktop.Application.Open) and launchers' folders. The
+            # host and the signed Files get the person's own session; any
+            # other app's folder gets the notice and git's guard.
+            uris = uri if method == "Open" else [uri]
+            folders = [Gio.File.new_for_uri(item).get_path() if isinstance(item, str) and item.startswith("file:")
+                       else None for item in uris[:16]]
+            if not folders or not all(folder and Path(folder).is_dir() for folder in folders):
                 invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "not a folder on this computer")
                 return
+            opened_by = None if caller.may_run else self._app_name(caller.app_id)
             self.hold()
             try:
-                self._open_path(folder, run=False, opened_by=self._app_name(caller.app_id) if caller.sandboxed else None)
+                for folder in folders:
+                    self._open_path(folder, run=False, opened_by=opened_by)
             finally:
                 self.release()
             invocation.return_value(None)
