@@ -665,118 +665,6 @@ fedora-45	kacst-decorative-fonts	2.0-38.fc45	no-vote-harm	yes	663	2	device-add-o
 fedora-45	kacst-digital-fonts	2.0-38.fc45	no-vote-harm	yes	664	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on	keep	part-8	
 fedora-45	kacst-farsi-fonts	2.0-38.fc45	no-vote-harm	yes	665	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on	keep	part-6	
 fedora-45	kacst-letter-fonts	2.0-38.fc45	no-vote-harm	yes	666	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on	keep	part-8	
-fedora-45	kacst-naskh-fonts	2.0-38.fc45	no-vote-harm	long-tail	667	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	kacst-office-fonts	2.0-38.fc45	no-vote-harm	long-tail	668	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	kacst-one-fonts	2.0-38.fc45	no-vote-harm	long-tail	669	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	kacst-pen-fonts	2.0-38.fc45	no-vote-harm	long-tail	670	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	kacst-poster-fonts	2.0-38.fc45	no-vote-harm	long-tail	671	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	kacst-qurn-fonts	2.0-38.fc45	no-vote-harm	long-tail	672	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	kacst-screen-fonts	2.0-38.fc45	no-vote-harm	long-tail	673	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	kacst-title-fonts	2.0-38.fc45	no-vote-harm	long-tail	674	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	kacst-titlel-fonts	2.0-38.fc45	no-vote-harm	long-tail	675	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	kdesvn	2.1.0-18.fc45	metadata-conflict	long-tail	676	2	choice	application	system-module|application	Installed as an application. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	conflict	appstream=application; borrowed-debtags=application; borrowed-section=workspace			
-fedora-45	khmer-os-handwritten-fonts	5.0-48.fc45	no-vote-harm	long-tail	677	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	khmer-os-muol-fonts-all	5.0-48.fc45	no-vote-harm	long-tail	678	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	kile	2.9.94-7.fc45	metadata-conflict	long-tail	679	2	application	application			conflict	appstream=application; borrowed-debtags=application; borrowed-section=workspace			
-fedora-45	kiten-devel	26.08.3-1.fc45	disagree	long-tail	680	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=workspace			
-fedora-45	labiryntowy-fonts	1.53-26.fc45	no-vote-harm	long-tail	681	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	liberation-narrow-fonts	1.07.6-20.fc45	disagree	long-tail	682	2	workspace	workspace			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
-fedora-45	libifp	1.0.0.2-60.fc45	no-vote-harm	long-tail	683	2	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (libifp-hotplug, linking libusb-compat-0.1); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
-fedora-45	libreoffice-opensymbol-fonts	26.8.3.1-2.fc45	no-vote-harm	long-tail	684	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	libreoffice-xsltfilter	26.8.3.1-2.fc45	no-vote-harm	long-tail	685	2	choice	application	application|workspace			comps(tie-breaker)=application			
-fedora-45	liquidio-firmware	20261019-1.fc45	no-vote-harm	long-tail	686	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	mariadb-server-utils	12.3.2-101.fc45	no-vote-harm	long-tail	687	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	megaglest	3.13.0-36.fc45	disagree	long-tail	688	2	workspace	workspace			application	borrowed-debtags=application; borrowed-section=application; comps(tie-breaker)=application			
-fedora-45	mgopen-cosmetica-fonts	0.20050515-48.fc45	no-vote-harm	long-tail	689	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	mgopen-modata-fonts	0.20050515-48.fc45	no-vote-harm	long-tail	690	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	mgopen-moderna-fonts	0.20050515-48.fc45	no-vote-harm	long-tail	691	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	milter-regex	2.7-21.fc45	no-vote-harm	long-tail	692	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	mlxsw_spectrum-firmware	20261019-1.fc45	no-vote-harm	long-tail	693	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	mnmlicons-fonts	1.1-26.fc45	no-vote-harm	long-tail	694	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	mona-sazanami-fonts	2.90-45.fc45	no-vote-harm	long-tail	695	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	moodle	5.2.5-1.fc45	no-vote-harm	long-tail	696	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: moodle.service (moodle)). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
-fedora-45	mplus-1p-fonts	056-26.fc45	no-vote-harm	long-tail	697	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	mrvlprestera-firmware	20261019-1.fc45	no-vote-harm	long-tail	698	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	ncview	2.1.11-8.fc45	disagree	long-tail	699	2	workspace	workspace			application	borrowed-debtags=application			
-fedora-45	netronome-firmware	20261019-1.fc45	no-vote-harm	long-tail	700	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	neverball	1.6.0-37.fc45	disagree	long-tail	701	2	workspace	workspace			application	borrowed-debtags=application; borrowed-section=application; comps(tie-breaker)=application			
-fedora-45	newscache	1.2-0.55.rc6.fc45	no-vote-harm	long-tail	702	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	newsx	1.6-49.fc45	no-vote-harm	long-tail	703	2	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (newsx) beside user commands (newsx-newsq): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
-fedora-45	opendkim	2.11.0-0.48.fc45	no-vote-harm	long-tail	704	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (system service opendkim.service (opendkim)). One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
-fedora-45	oxygen-mono-fonts	5.4.3-30.fc45	no-vote-harm	long-tail	705	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	oxygen-sans-fonts	5.4.3-30.fc45	no-vote-harm	long-tail	706	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	paktype-naqsh-fonts	6.0-14.fc45	no-vote-harm	long-tail	707	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	paktype-tehreer-fonts	6.0-14.fc45	no-vote-harm	long-tail	708	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	paratype-pt-serif-fonts	20141121-25.fc45	no-vote-harm	long-tail	709	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	pcsc-lite-ccid	1.8.4-1.fc45	no-vote-harm	long-tail	710	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
-fedora-45	pdns	5.1.5-1.fc45	no-vote-harm	long-tail	711	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: pdns.service (pdns)). One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
-fedora-45	pidgin-libnotify	0.14-40.fc45	disagree	long-tail	712	2	workspace	workspace			application	appstream=application; comps(tie-breaker)=application			
-fedora-45	pocketsphinx-plugin	5.1.0-3.fc45	no-vote-harm	long-tail	713	2	device-add-on	device-add-on				comps(tie-breaker)=application			
-fedora-45	postgresql-test	18.3-12.fc45	no-vote-harm	long-tail	714	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: postgresql.service (postgresql-server)). One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
-fedora-45	pptp	1.10.0-25.fc45	no-vote-harm	long-tail	715	2	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (pptp) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-fedora-45	printer-driver-brlaser	6.2.8-1.fc45	no-vote-harm	long-tail	716	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	proftpd	1.3.9e-3.fc45	no-vote-harm	long-tail	717	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	prosody	13.0.7-1.fc45	no-vote-harm	long-tail	718	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	ptouch-driver	1.7.1-4.fc45	no-vote-harm	long-tail	719	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	qcom-accel-firmware	20261019-1.fc45	no-vote-harm	long-tail	720	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	qed-firmware	20261019-1.fc45	no-vote-harm	long-tail	721	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	qgit	2.13-3.fc45	disagree	long-tail	722	2	application	application			workspace	appstream=application; borrowed-debtags=application; borrowed-section=workspace; comps=workspace			
-fedora-45	radeontop	1.4-17.fc45	no-vote-harm	long-tail	723	2	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (radeontop, linking libdrm); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
-fedora-45	rbldnsd	0.998b-21.fc45	disagree	long-tail	724	2	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (rbldnsd) beside user commands (rbldnsctl): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	system-module	borrowed-debtags=system-module; comps(tie-breaker)=system-module			
-fedora-45	rogue	5.4.5-45.fc45	no-vote-harm	long-tail	725	2	system-tool	system-tool				comps(tie-breaker)=application			
-fedora-45	rp-pppoe	4.0-9.fc45	no-vote-harm	long-tail	726	2	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (pppoe) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-fedora-45	rsh-server	0.17-114.fc45	no-vote-harm	long-tail	727	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	sane-backends-drivers-cameras	1.4.0-9.fc45	no-vote-harm	long-tail	728	2	device-add-on	device-add-on				comps(tie-breaker)=application			
-fedora-45	sazanami-gothic-fonts	0.20040629-51.fc45	disagree	long-tail	729	2	workspace	workspace			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
-fedora-45	sazanami-mincho-fonts	0.20040629-51.fc45	disagree	long-tail	730	2	workspace	workspace			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
-fedora-45	scim-gtk	1.4.18-15.fc45	disagree	long-tail	731	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
-fedora-45	scim-pinyin	0.5.92-32.fc45	disagree	long-tail	732	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
-fedora-45	scim-qt	1.4.18-15.fc45	disagree	long-tail	733	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
-fedora-45	scim-rawcode	1.4.18-15.fc45	disagree	long-tail	734	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
-fedora-45	senamirmir-washra-fonts-all	4.1-42.fc45	no-vote-harm	long-tail	735	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	sheepdog	1.0.1-27.fc45	no-vote-harm	long-tail	736	2	system-module	system-module							
-fedora-45	sil-gentium-alt-fonts	1.02-40.fc45	no-vote-harm	long-tail	737	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	silkscreen-fonts	1.0-35.fc45	no-vote-harm	long-tail	738	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	splix	2.0.1-7.fc45	no-vote-harm	long-tail	739	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	sqlgrey	1.8.0-35.fc45	no-vote-harm	long-tail	740	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	system-switch-mail-gui	2.0.1-28.fc45	no-vote-harm	long-tail	741	2	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (switchmail-gui.py runs without its polkit exec.path: what needs that privilege will not work (system-switch-mail-gui)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-fedora-45	telnet-server	0.17-97.fc45	disagree	long-tail	742	2	system-module	system-module			workspace	borrowed-debtags=workspace; borrowed-section=workspace; comps(tie-breaker)=system-module			
-fedora-45	terminus-fonts	4.49.1-33.fc45	no-vote-harm	long-tail	743	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	texlive-xdvi	svn62387-113.fc45	metadata-conflict	long-tail	744	2	workspace	workspace			conflict	borrowed-debtags=device-add-on; borrowed-section=workspace; comps(tie-breaker)=application			
-fedora-45	thonny	5.0.0-3.fc45	metadata-conflict	long-tail	745	2	application	application			conflict	appstream=application; borrowed-section=workspace			
-fedora-45	tigervnc-x11-server	1.16.2-9.fc45	no-vote-harm	long-tail	746	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	tiresias-info-fonts	1.0-40.fc45	no-vote-harm	long-tail	747	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	tiresias-info-z-fonts	1.0-40.fc45	no-vote-harm	long-tail	748	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	tiresias-key-v2-fonts	1.0-40.fc45	no-vote-harm	long-tail	749	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	tiresias-lp-fonts	1.0-40.fc45	no-vote-harm	long-tail	750	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	tiresias-pc-fonts	1.0-40.fc45	no-vote-harm	long-tail	751	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	tiresias-pc-z-fonts	1.0-40.fc45	no-vote-harm	long-tail	752	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	tiresias-sign-fonts	1.0-40.fc45	no-vote-harm	long-tail	753	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	tiresias-sign-z-fonts	1.0-40.fc45	no-vote-harm	long-tail	754	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	tlomt-sniglet-fonts	1.000-33.fc45	no-vote-harm	long-tail	755	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	tortoisehg	7.2.2-2.fc45	disagree	long-tail	756	2	application	application			workspace	appstream=application; borrowed-debtags=application; borrowed-section=workspace; comps=workspace			
-fedora-45	typespeed	0.6.5-35.fc45	disagree	long-tail	757	2	system-tool	system-tool			application	borrowed-debtags=workspace; borrowed-section=application; comps=application			
-fedora-45	ucs-miscfixed-fonts	0.3-38.fc45	no-vote-harm	long-tail	758	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	uim-gtk3	1.9.6-4.fc45	disagree	long-tail	759	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
-fedora-45	ularn	1.5p4-52.fc45	no-vote-harm	long-tail	760	2	system-tool	system-tool				comps(tie-breaker)=application			
-fedora-45	unbound	1.26.2-2.fc45	disagree	long-tail	761	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service unbound-keygen.service (unbound) stays inert in the workspace; to run it, install unbound as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	borrowed-debtags=system-module; comps(tie-breaker)=system-module			
-fedora-45	unifrakturmaguntia-fonts	0-0.25.20140706.fc45	no-vote-harm	long-tail	762	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	up-imapproxy	1.2.8-0.36.20250101svn15036.fc45	no-vote-harm	long-tail	763	2	workspace	workspace		Installed as a workspace package. It also carries a service (optional service imapproxy.service (up-imapproxy) stays inert in the workspace; to run it, install up-imapproxy as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
-fedora-45	vdr-streamdev-server	0.6.5-4.fc45	no-vote-harm	long-tail	764	2	system-module	system-module				comps(tie-breaker)=application			
-fedora-45	veusz	4.2.1-3.fc45	disagree	long-tail	765	2	application	application			workspace	borrowed-debtags=workspace			
-fedora-45	vim-X11	9.2.1302-2.fc45	metadata-conflict	long-tail	766	2	application	application			conflict	appstream=application; borrowed-debtags=workspace			
-fedora-45	vim-perl-support	5.4-6.fc45	disagree	long-tail	767	2	workspace	workspace			application	appstream=application			
-fedora-45	volumeicon	0.5.1-21.20230208gitb034dd1.fc45	no-vote-harm	long-tail	768	2	choice	workspace	system-module|workspace	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=application			
-fedora-45	wine-marlett-winefonts	11.21-1.fc45	disagree	long-tail	769	2	device-add-on	device-add-on			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
-fedora-45	wine-symbol-winefonts	11.21-1.fc45	disagree	long-tail	770	2	device-add-on	device-add-on			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
-fedora-45	woodardworks-laconic-shadow-fonts	001.001-34.fc45	no-vote-harm	long-tail	771	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	wqy-bitmap-fonts	1.0.0-0.32.rc1.fc45	no-vote-harm	long-tail	772	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	wqy-unibit-fonts	1.1.0-41.fc45	no-vote-harm	long-tail	773	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
-fedora-45	xpilot-ng-server	4.7.3-39.fc45	disagree	long-tail	774	2	system-module	system-module			application	appstream=application; comps(tie-breaker)=application			
-fedora-45	xteddy	2.2-28.fc45	disagree	long-tail	775	2	workspace	workspace			application	borrowed-debtags=application; borrowed-section=application; comps(tie-breaker)=application			
-fedora-45	ypserv	4.2-17.fc45	no-vote-harm	long-tail	776	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	znc	1.10.3-1.fc45	no-vote-harm	long-tail	777	2	system-module	system-module				comps(tie-breaker)=system-module			
-fedora-45	zvbi-fonts	0.2.46-1.fc45	disagree	long-tail	778	2	workspace	workspace			system-module	borrowed-debtags=system-module; comps(tie-breaker)=device-add-on			
 fedora-45	Maelstrom	4.0.2-1.fc45	audit	audit		2	application	application			application	appstream=application; comps(tie-breaker)=application	keep	part-6	
 fedora-45	PySolFC	3.6.1-1.fc45	audit	audit		6	application	application				comps(tie-breaker)=application	keep	part-8	
 fedora-45	a2jmidid	9-21.fc45	audit	audit		8	workspace	workspace					keep	part-6	
@@ -888,3 +776,243 @@ fedora-45	wvdial	1.61-39.fc45	audit	audit		2	workspace	workspace			workspace	bor
 fedora-45	xorg-x11-drv-evdev	2.11.0-5.fc45	audit	audit		4	workspace	workspace					system-module	part-6	
 fedora-45	xtide	2.16-2.fc45	audit	audit		2	application	application					keep	part-8	
 fedora-45	yanone-kaffeesatz-fonts	2.001-21.20200221git1da4935.fc45	audit	audit		2	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on	keep	part-6	
+fedora-45	bind-dyndb-ldap	11.11-18.fc45	no-vote-harm	yes	1	8	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	cyrus-sasl-devel	2.1.28-37.fc45	no-vote-harm	yes	2	8	workspace	workspace		Installed as a workspace package. It also carries a service (optional service saslauthd.service (cyrus-sasl) stays inert in the workspace; to run it, install cyrus-sasl as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+fedora-45	dbus-broker	37-9.fc45	no-vote-harm	yes	3	8	workspace	workspace		Installed as a workspace package. It also carries a service (optional service dbus-broker.service (dbus-broker) stays inert in the workspace; to run it, install dbus-broker as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+fedora-45	xorg-x11-drv-libinput	1.5.0-5.fc45	no-vote-harm	yes	4	8	system-module	system-module							
+fedora-45	cave9-mutante-fonts	0.4.1-16.fc45	no-vote-harm	yes	5	4	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	clamav-data	1.4.7-1.fc45	disagree	yes	6	4	application	application			workspace	borrowed-debtags=workspace; comps(tie-breaker)=system-module			
+fedora-45	denemo-emmentaler-fonts	2.6.0-22.fc45	disagree	yes	7	4	device-add-on	device-add-on			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
+fedora-45	firewall-applet	2.5.2-1.fc45	no-vote-harm	yes	8	4	choice	application	system-module|application	Installed as an application. It also carries a service (optional service firewalld.service (firewalld) stays inert in the workspace; to run it, install firewalld as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+fedora-45	freecol-shadowedblack-fonts	1.2.0-6.fc45	disagree	yes	9	4	device-add-on	device-add-on			application	borrowed-debtags=application; borrowed-section=application; comps(tie-breaker)=device-add-on			
+fedora-45	gcompris-qt-activities	26.2-1.fc45	disagree	yes	10	4	workspace	workspace			application	borrowed-debtags=application			
+fedora-45	glibc-all-langpacks	2.44-2.fc45	no-vote-harm	yes	11	4	device-add-on	device-add-on							
+fedora-45	haproxy	3.4.7-1.fc45	disagree	yes	12	4	workspace	workspace		Installed as a workspace package. It also carries a service (optional service haproxy.service (haproxy) stays inert in the workspace; to run it, install haproxy as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	borrowed-debtags=system-module			
+fedora-45	irqbalance	1.9.5-3.fc45	disagree	yes	13	4	workspace	workspace		Installed as a workspace package. It also carries a service (optional service irqbalance.service (irqbalance) stays inert in the workspace; to run it, install irqbalance as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	borrowed-debtags=system-module			
+fedora-45	openscad-MCAD	2021.01-34.fc45	disagree	yes	14	4	workspace	workspace			application	borrowed-debtags=application			
+fedora-45	postfix	3.11.7-1.fc45	disagree	yes	15	4	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service postfix.service (postfix) stays inert in the workspace; to run it, install postfix as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	borrowed-debtags=system-module; comps(tie-breaker)=system-module			
+fedora-45	sendmail-cf	8.18.2-6.fc45	disagree	yes	16	4	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service sendmail.service (sendmail) stays inert in the workspace; to run it, install sendmail as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	borrowed-debtags=system-module; comps(tie-breaker)=system-module			
+fedora-45	texmacs-fedora-fonts	2.1.4-5.fc45	no-vote-harm	yes	17	4	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	xorg-x11-drv-amdgpu	25.0.0-3.fc45	no-vote-harm	yes	18	4	system-module	system-module							
+fedora-45	xorg-x11-drv-ati	22.0.0-7.fc45	no-vote-harm	yes	19	4	system-module	system-module							
+fedora-45	xorg-x11-drv-nouveau	1.0.17-15.fc45	no-vote-harm	yes	20	4	system-module	system-module							
+fedora-45	xorg-x11-drv-openchrome	0.6.604^20230328git857d892-5.fc45	no-vote-harm	yes	21	4	system-module	system-module							
+fedora-45	xorg-x11-drv-qxl	0.1.6-10.fc45	no-vote-harm	yes	22	4	system-module	system-module							
+fedora-45	xorg-x11-drv-vmware	13.4.0-13.fc45	no-vote-harm	yes	23	4	system-module	system-module							
+fedora-45	evolution-bogofilter	3.62.1-1.fc45	disagree	yes	24	2	workspace	workspace			application	appstream=application; borrowed-debtags=application; comps(tie-breaker)=application			
+fedora-45	kacst-naskh-fonts	2.0-38.fc45	no-vote-harm	yes	25	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	kacst-office-fonts	2.0-38.fc45	no-vote-harm	yes	26	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	kacst-one-fonts	2.0-38.fc45	no-vote-harm	yes	27	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	kacst-pen-fonts	2.0-38.fc45	no-vote-harm	yes	28	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	kacst-poster-fonts	2.0-38.fc45	no-vote-harm	yes	29	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	kacst-qurn-fonts	2.0-38.fc45	no-vote-harm	yes	30	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	kacst-screen-fonts	2.0-38.fc45	no-vote-harm	yes	31	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	kacst-title-fonts	2.0-38.fc45	no-vote-harm	yes	32	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	kacst-titlel-fonts	2.0-38.fc45	no-vote-harm	yes	33	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	kdesvn	2.1.0-18.fc45	metadata-conflict	yes	34	2	choice	application	system-module|application	Installed as an application. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	conflict	appstream=application; borrowed-debtags=application; borrowed-section=workspace			
+fedora-45	khmer-os-handwritten-fonts	5.0-48.fc45	no-vote-harm	yes	35	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	khmer-os-muol-fonts-all	5.0-48.fc45	no-vote-harm	yes	36	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	kile	2.9.94-7.fc45	metadata-conflict	yes	37	2	application	application			conflict	appstream=application; borrowed-debtags=application; borrowed-section=workspace			
+fedora-45	kiten-devel	26.08.3-1.fc45	disagree	yes	38	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=workspace			
+fedora-45	labiryntowy-fonts	1.53-26.fc45	no-vote-harm	yes	39	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	liberation-narrow-fonts	1.07.6-20.fc45	disagree	yes	40	2	workspace	workspace			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	libifp	1.0.0.2-60.fc45	no-vote-harm	yes	41	2	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (libifp-hotplug, linking libusb-compat-0.1); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
+fedora-45	libreoffice-opensymbol-fonts	26.8.3.1-2.fc45	no-vote-harm	yes	42	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	libreoffice-xsltfilter	26.8.3.1-2.fc45	no-vote-harm	yes	43	2	choice	application	application|workspace			comps(tie-breaker)=application			
+fedora-45	liquidio-firmware	20261019-1.fc45	no-vote-harm	yes	44	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	mariadb-server-utils	12.3.2-101.fc45	no-vote-harm	yes	45	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service mariadb-extra.socket (mariadb-server) stays inert in the workspace; to run it, install mariadb-server as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
+fedora-45	megaglest	3.13.0-36.fc45	disagree	yes	46	2	workspace	workspace			application	borrowed-debtags=application; borrowed-section=application; comps(tie-breaker)=application			
+fedora-45	mgopen-cosmetica-fonts	0.20050515-48.fc45	no-vote-harm	yes	47	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	mgopen-modata-fonts	0.20050515-48.fc45	no-vote-harm	yes	48	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	mgopen-moderna-fonts	0.20050515-48.fc45	no-vote-harm	yes	49	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	milter-regex	2.7-21.fc45	no-vote-harm	yes	50	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	mlxsw_spectrum-firmware	20261019-1.fc45	no-vote-harm	yes	51	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	mnmlicons-fonts	1.1-26.fc45	no-vote-harm	yes	52	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	mona-sazanami-fonts	2.90-45.fc45	no-vote-harm	yes	53	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	moodle	5.2.5-1.fc45	no-vote-harm	yes	54	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: moodle.service (moodle)). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+fedora-45	mplus-1p-fonts	056-26.fc45	no-vote-harm	yes	55	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	mrvlprestera-firmware	20261019-1.fc45	no-vote-harm	yes	56	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	ncview	2.1.11-8.fc45	disagree	yes	57	2	workspace	workspace			application	borrowed-debtags=application			
+fedora-45	netronome-firmware	20261019-1.fc45	no-vote-harm	yes	58	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	neverball	1.6.0-37.fc45	disagree	yes	59	2	workspace	workspace			application	borrowed-debtags=application; borrowed-section=application; comps(tie-breaker)=application			
+fedora-45	newscache	1.2-0.55.rc6.fc45	no-vote-harm	yes	60	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	newsx	1.6-49.fc45	no-vote-harm	yes	61	2	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (newsx) beside user commands (newsx-newsq): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
+fedora-45	opendkim	2.11.0-0.48.fc45	no-vote-harm	yes	62	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	oxygen-mono-fonts	5.4.3-30.fc45	no-vote-harm	yes	63	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	oxygen-sans-fonts	5.4.3-30.fc45	no-vote-harm	yes	64	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	paktype-naqsh-fonts	6.0-14.fc45	no-vote-harm	yes	65	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	paktype-tehreer-fonts	6.0-14.fc45	no-vote-harm	yes	66	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	paratype-pt-serif-fonts	20141121-25.fc45	no-vote-harm	yes	67	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	pcsc-lite-ccid	1.8.4-1.fc45	no-vote-harm	yes	68	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	pdns	5.1.5-1.fc45	no-vote-harm	yes	69	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: pdns.service (pdns)). One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
+fedora-45	pdns-recursor	5.4.9-1.fc45	disagree	yes	70	2	workspace	workspace		Installed as a workspace package. It also carries a service (optional service pdns-recursor.service (pdns-recursor) stays inert in the workspace; to run it, install pdns-recursor as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	borrowed-debtags=system-module; comps(tie-breaker)=system-module			
+fedora-45	pocketsphinx-plugin	5.1.0-3.fc45	no-vote-harm	yes	71	2	device-add-on	device-add-on				comps(tie-breaker)=application			
+fedora-45	postgresql-test	18.3-12.fc45	no-vote-harm	yes	72	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service postgresql.service (postgresql-server) stays inert in the workspace; to run it, install postgresql-server as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
+fedora-45	pptp	1.10.0-25.fc45	no-vote-harm	yes	73	2	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (pptp) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+fedora-45	printer-driver-brlaser	6.2.8-1.fc45	no-vote-harm	yes	74	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	proftpd	1.3.9e-3.fc45	no-vote-harm	yes	75	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	prosody	13.0.7-1.fc45	no-vote-harm	yes	76	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	ptouch-driver	1.7.1-4.fc45	no-vote-harm	yes	77	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	qcom-accel-firmware	20261019-1.fc45	no-vote-harm	yes	78	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	qed-firmware	20261019-1.fc45	no-vote-harm	yes	79	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	qgit	2.13-3.fc45	disagree	yes	80	2	application	application			workspace	appstream=application; borrowed-debtags=application; borrowed-section=workspace; comps=workspace			
+fedora-45	radeontop	1.4-17.fc45	no-vote-harm	yes	81	2	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (radeontop, linking libdrm); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
+fedora-45	rbldnsd	0.998b-21.fc45	disagree	yes	82	2	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (rbldnsd) beside user commands (rbldnsctl): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	system-module	borrowed-debtags=system-module; comps(tie-breaker)=system-module			
+fedora-45	rogue	5.4.5-45.fc45	no-vote-harm	yes	83	2	system-tool	system-tool				comps(tie-breaker)=application			
+fedora-45	rp-pppoe	4.0-9.fc45	no-vote-harm	yes	84	2	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (pppoe) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+fedora-45	rsh-server	0.17-114.fc45	no-vote-harm	yes	85	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service rexec.socket (rsh-server) stays inert in the workspace; to run it, install rsh-server as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
+fedora-45	sane-backends-drivers-cameras	1.4.0-9.fc45	no-vote-harm	yes	86	2	device-add-on	device-add-on				comps(tie-breaker)=application			
+fedora-45	sazanami-gothic-fonts	0.20040629-51.fc45	disagree	yes	87	2	workspace	workspace			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	sazanami-mincho-fonts	0.20040629-51.fc45	disagree	yes	88	2	workspace	workspace			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	scim-gtk	1.4.18-15.fc45	disagree	yes	89	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
+fedora-45	scim-pinyin	0.5.92-32.fc45	disagree	yes	90	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
+fedora-45	scim-qt	1.4.18-15.fc45	disagree	yes	91	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
+fedora-45	scim-rawcode	1.4.18-15.fc45	disagree	yes	92	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
+fedora-45	senamirmir-washra-fonts-all	4.1-42.fc45	no-vote-harm	yes	93	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	sheepdog	1.0.1-27.fc45	no-vote-harm	yes	94	2	system-module	system-module							
+fedora-45	sil-gentium-alt-fonts	1.02-40.fc45	no-vote-harm	yes	95	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	silkscreen-fonts	1.0-35.fc45	no-vote-harm	yes	96	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	spamass-milter	0.4.0-33.fc45	disagree	yes	97	2	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service spamass-milter.service (spamass-milter) stays inert in the workspace; to run it, install spamass-milter as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	borrowed-debtags=system-module; comps(tie-breaker)=system-module			
+fedora-45	splix	2.0.1-7.fc45	no-vote-harm	yes	98	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	sqlgrey	1.8.0-35.fc45	no-vote-harm	yes	99	2	workspace	workspace		Installed as a workspace package. It also carries a service (optional service sqlgrey.service (sqlgrey) stays inert in the workspace; to run it, install sqlgrey as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
+fedora-45	system-switch-mail-gui	2.0.1-28.fc45	no-vote-harm	yes	100	2	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (switchmail-gui.py runs without its polkit exec.path: what needs that privilege will not work (system-switch-mail-gui)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+fedora-45	telnet-server	0.17-97.fc45	disagree	yes	101	2	system-module	system-module			workspace	borrowed-debtags=workspace; borrowed-section=workspace; comps(tie-breaker)=system-module			
+fedora-45	terminus-fonts	4.49.1-33.fc45	no-vote-harm	yes	102	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	texlive-xdvi	svn62387-113.fc45	metadata-conflict	yes	103	2	workspace	workspace			conflict	borrowed-debtags=device-add-on; borrowed-section=workspace; comps(tie-breaker)=application			
+fedora-45	thonny	5.0.0-3.fc45	metadata-conflict	yes	104	2	application	application			conflict	appstream=application; borrowed-section=workspace			
+fedora-45	tigervnc-x11-server	1.16.2-9.fc45	no-vote-harm	yes	105	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	tiresias-info-fonts	1.0-40.fc45	no-vote-harm	yes	106	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	tiresias-info-z-fonts	1.0-40.fc45	no-vote-harm	yes	107	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	tiresias-key-v2-fonts	1.0-40.fc45	no-vote-harm	yes	108	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	tiresias-lp-fonts	1.0-40.fc45	no-vote-harm	yes	109	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	tiresias-pc-fonts	1.0-40.fc45	no-vote-harm	yes	110	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	tiresias-pc-z-fonts	1.0-40.fc45	no-vote-harm	yes	111	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	tiresias-sign-fonts	1.0-40.fc45	no-vote-harm	yes	112	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	tiresias-sign-z-fonts	1.0-40.fc45	no-vote-harm	yes	113	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	tlomt-sniglet-fonts	1.000-33.fc45	no-vote-harm	yes	114	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	tortoisehg	7.2.2-2.fc45	disagree	yes	115	2	application	application			workspace	appstream=application; borrowed-debtags=application; borrowed-section=workspace; comps=workspace			
+fedora-45	typespeed	0.6.5-35.fc45	disagree	yes	116	2	system-tool	system-tool			application	borrowed-debtags=workspace; borrowed-section=application; comps=application			
+fedora-45	ucs-miscfixed-fonts	0.3-38.fc45	no-vote-harm	yes	117	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	uim-gtk3	1.9.6-4.fc45	disagree	yes	118	2	workspace	workspace			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
+fedora-45	ularn	1.5p4-52.fc45	no-vote-harm	yes	119	2	system-tool	system-tool				comps(tie-breaker)=application			
+fedora-45	unifrakturmaguntia-fonts	0-0.25.20140706.fc45	no-vote-harm	yes	120	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	up-imapproxy	1.2.8-0.36.20250101svn15036.fc45	no-vote-harm	yes	121	2	workspace	workspace		Installed as a workspace package. It also carries a service (optional service imapproxy.service (up-imapproxy) stays inert in the workspace; to run it, install up-imapproxy as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
+fedora-45	veusz	4.2.1-3.fc45	disagree	yes	122	2	application	application			workspace	borrowed-debtags=workspace			
+fedora-45	vim-X11	9.2.1302-2.fc45	metadata-conflict	yes	123	2	application	application			conflict	appstream=application; borrowed-debtags=workspace			
+fedora-45	vim-perl-support	5.4-6.fc45	disagree	yes	124	2	workspace	workspace			application	appstream=application			
+fedora-45	volumeicon	0.5.1-21.20230208gitb034dd1.fc45	no-vote-harm	yes	125	2	choice	workspace	system-module|workspace	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=application			
+fedora-45	warzone2100-sequences	4.7.0-1.fc45	disagree	yes	126	2	workspace	workspace			application	borrowed-debtags=application; borrowed-section=application; comps(tie-breaker)=application			
+fedora-45	wine-marlett-winefonts	11.21-1.fc45	disagree	yes	127	2	device-add-on	device-add-on			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
+fedora-45	wine-symbol-winefonts	11.21-1.fc45	disagree	yes	128	2	device-add-on	device-add-on			application	borrowed-debtags=application; comps(tie-breaker)=device-add-on			
+fedora-45	woodardworks-laconic-shadow-fonts	001.001-34.fc45	no-vote-harm	yes	129	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	wqy-bitmap-fonts	1.0.0-0.32.rc1.fc45	no-vote-harm	yes	130	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	wqy-unibit-fonts	1.1.0-41.fc45	no-vote-harm	yes	131	2	device-add-on	device-add-on				comps(tie-breaker)=device-add-on			
+fedora-45	xpilot-ng-server	4.7.3-39.fc45	disagree	yes	132	2	system-module	system-module			application	appstream=application; comps(tie-breaker)=application			
+fedora-45	xteddy	2.2-28.fc45	disagree	yes	133	2	workspace	workspace			application	borrowed-debtags=application; borrowed-section=application; comps(tie-breaker)=application			
+fedora-45	ypserv	4.2-17.fc45	no-vote-harm	yes	134	2	system-module	system-module				comps(tie-breaker)=system-module			
+fedora-45	znc	1.10.3-1.fc45	no-vote-harm	yes	135	2	workspace	workspace		Installed as a workspace package. It also carries a service (optional service znc.service (znc) stays inert in the workspace; to run it, install znc as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.		comps(tie-breaker)=system-module			
+fedora-45	zvbi-fonts	0.2.46-1.fc45	disagree	yes	136	2	workspace	workspace			system-module	borrowed-debtags=system-module; comps(tie-breaker)=device-add-on			
+fedora-45	MagicPoint	1.13a-46.fc45	audit	audit		2	workspace	workspace				comps(tie-breaker)=application			
+fedora-45	PySolFC-music	4.50-19.fc45	audit	audit		2	application	application				comps(tie-breaker)=application			
+fedora-45	abcde	2.9.3-21.fc45	audit	audit		2	workspace	workspace			workspace	borrowed-debtags=workspace; comps(tie-breaker)=application			
+fedora-45	alligator	26.08.3-1.fc45	audit	audit		2	application	application			application	appstream=application			
+fedora-45	alphabet-soup	1.1-44.fc45	audit	audit		2	application	application				comps(tie-breaker)=application			
+fedora-45	ant-jakartamail	1.10.15-40.fc45	audit	audit		4	workspace	workspace			workspace	borrowed-debtags=workspace; borrowed-section=workspace; comps(tie-breaker)=workspace			
+fedora-45	apa-new-athena-unicode-fonts	3.4-37.fc45	audit	audit		2	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	arp-scan	1.10.0-11.fc45	audit	audit		4	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (arp-fingerprint, linking libpcap); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	borrowed-debtags=workspace			
+fedora-45	astromenace	1.4.3-7.fc45	audit	audit		2	application	application			application	appstream=application; borrowed-debtags=application; borrowed-section=application; comps(tie-breaker)=application			
+fedora-45	avr-gcc	15.3.0-1.fc45	audit	audit		8	workspace	workspace							
+fedora-45	avra	1.4.2-13.fc45	audit	audit		4	workspace	workspace			workspace	borrowed-debtags=workspace			
+fedora-45	b43-fwcutter	021-1.fc45	audit	audit		4	workspace	workspace				comps(tie-breaker)=system-module			
+fedora-45	binutils-devel	2.47-1.fc45	audit	audit		8	workspace	workspace			workspace	borrowed-debtags=workspace; borrowed-section=workspace			
+fedora-45	bpg-algeti-fonts	2.005-32.fc45	audit	audit		2	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	bpg-dedaena-block-fonts	3.005-32.fc45	audit	audit		2	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	bpg-excelsior-caps-fonts	2.003-32.fc45	audit	audit		2	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	budgie-control-center	2.1.3-3.fc45	audit	audit		4	choice	application	application|system-module	Installed as an application. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	application	appstream=application			
+fedora-45	calligra-words	26.08.3-1.fc45	audit	audit		8	application	application			application	appstream=application; comps(tie-breaker)=application			
+fedora-45	clutter-gtk-devel	1.8.4-25.fc45	audit	audit		4	workspace	workspace				comps(tie-breaker)=workspace			
+fedora-45	compizconfig-python	0.8.18-24.fc45	audit	audit		16	workspace	workspace							
+fedora-45	cosmic-edit	1.11.0-2.fc45	audit	audit		4	application	application			application	appstream=application			
+fedora-45	dblatex	0.3.12-33.fc45	audit	audit		2	workspace	workspace							
+fedora-45	dos2unix	7.5.7-1.fc45	audit	audit		8	workspace	workspace			workspace	borrowed-debtags=workspace			
+fedora-45	expect	5.45.4-34.fc45	audit	audit		4	workspace	workspace			workspace	borrowed-debtags=workspace; borrowed-section=workspace; comps(tie-breaker)=workspace			
+fedora-45	fastx_toolkit	0.0.14-40.fc45	audit	audit		2	workspace	workspace							
+fedora-45	fontaine	0-41.svn70.fc45	audit	audit		4	workspace	workspace							
+fedora-45	foot	1.28.0-1.fc45	audit	audit		4	application	application			application	appstream=application			
+fedora-45	funguloids	1.06-53.fc45	audit	audit		2	application	application			application	appstream=application; borrowed-section=application; comps(tie-breaker)=application			
+fedora-45	gajim	2.7.0-1.fc45	audit	audit		2	application	application			application	appstream=application; borrowed-debtags=application; comps(tie-breaker)=application			
+fedora-45	gcolor3	2.4.0-17.fc45	audit	audit		4	application	application			application	appstream=application; comps(tie-breaker)=application			
+fedora-45	gdl	1.1.3-5.fc45	audit	audit		2	workspace	workspace							
+fedora-45	gnome-power-manager	50.0-6.fc45	audit	audit		4	application	application			application	appstream=application; borrowed-debtags=application			
+fedora-45	google-droid-sans-mono-fonts	20200215-25.fc45	audit	audit		8	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	gtk-v4l	0.4-36.20220522gitd3bcbc7.fc45	audit	audit		2	application	application				comps(tie-breaker)=application			
+fedora-45	hexedit	1.6-11.fc45	audit	audit		4	workspace	workspace			workspace	borrowed-debtags=workspace			
+fedora-45	hlint	3.10-13.fc45	audit	audit		4	workspace	workspace			workspace	borrowed-section=workspace			
+fedora-45	hydra	9.7-5.fc45	audit	audit		4	workspace	workspace							
+fedora-45	iftop	1.0-0.39.pre4.fc45	audit	audit		4	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (iftop, linking libpcap); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	borrowed-debtags=workspace			
+fedora-45	iptables-nft	1.8.13-3.fc45	audit	audit		4	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (arptables, linking libmnl); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	borrowed-debtags=workspace			
+fedora-45	japanese-bitmap-fonts	0.20080710-44.fc45	audit	audit		2	workspace	workspace				comps(tie-breaker)=device-add-on			
+fedora-45	java-25-openjdk-demo	25.0.5.0.8-3.1.fc45	audit	audit		4	workspace	workspace				comps(tie-breaker)=workspace			
+fedora-45	jsr-305	3.0.2-45.fc45	audit	audit		2	workspace	workspace				comps(tie-breaker)=workspace			
+fedora-45	junit	4.13.2-28.fc45	audit	audit		8	workspace	workspace			workspace	borrowed-debtags=workspace; borrowed-section=workspace; comps(tie-breaker)=workspace			
+fedora-45	kbruch	26.08.3-1.fc45	audit	audit		4	application	application			application	appstream=application; borrowed-debtags=application			
+fedora-45	kf6-kio-devel	6.32.0-1.fc45	audit	audit		8	workspace	workspace				comps(tie-breaker)=workspace			
+fedora-45	kf6-krunner-devel	6.32.0-1.fc45	audit	audit		4	workspace	workspace				comps(tie-breaker)=workspace			
+fedora-45	khmer-os-freehand-fonts	5.0-48.fc45	audit	audit		4	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	kid3	3.9.7-2.fc45	audit	audit		2	application	application			application	appstream=application; borrowed-debtags=application; comps(tie-breaker)=application			
+fedora-45	kmahjongg	26.08.3-1.fc45	audit	audit		4	application	application			application	appstream=application; borrowed-debtags=application; borrowed-section=application			
+fedora-45	kmail	26.08.3-1.fc45	audit	audit		8	application	application			application	appstream=application; borrowed-debtags=application			
+fedora-45	kongress	26.08.3-1.fc45	audit	audit		2	application	application			application	appstream=application			
+fedora-45	konversation	26.08.3-1.fc45	audit	audit		2	application	application			application	appstream=application; borrowed-debtags=application; comps(tie-breaker)=application			
+fedora-45	krecipes	2.1.0-24.fc43	audit	audit		2	application	application				comps(tie-breaker)=application			
+fedora-45	ktrip	26.08.3-1.fc45	audit	audit		2	application	application			application	appstream=application			
+fedora-45	libreoffice-ogltrans	26.8.3.1-2.fc45	audit	audit		6	workspace	workspace				comps(tie-breaker)=application			
+fedora-45	libtool	2.5.4-11.fc45	audit	audit		16	workspace	workspace			workspace	borrowed-debtags=workspace; borrowed-section=workspace; comps(tie-breaker)=workspace			
+fedora-45	liquidwar	5.6.5-24.fc45	audit	audit		2	application	application			application	borrowed-debtags=application; borrowed-section=application; comps(tie-breaker)=application			
+fedora-45	lockdev-devel	1.0.4-0.55.20111007git.fc45	audit	audit		4	workspace	workspace							
+fedora-45	lximage-qt	2.4.0-2.fc45	audit	audit		8	application	application			application	appstream=application			
+fedora-45	lxinput	0.3.6-4.fc45	audit	audit		4	application	application			application	borrowed-debtags=application			
+fedora-45	maxima-gui	5.50.0-1.fc45	audit	audit		2	application	application			application	appstream=application			
+fedora-45	merkuro	26.08.3-1.fc45	audit	audit		2	application	application			application	appstream=application			
+fedora-45	mingw32-glib2	2.89.3-1.fc45	audit	audit		6	workspace	workspace							
+fedora-45	mousepad	0.7.0-5.fc45	audit	audit		4	application	application			application	appstream=application; borrowed-debtags=application			
+fedora-45	mplus-2m-fonts	056-26.fc45	audit	audit		2	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	musescore	4.7.7-1.fc45	audit	audit		4	application	application			application	appstream=application; borrowed-debtags=application			
+fedora-45	naturette	1.3-35.fc45	audit	audit		2	application	application				comps(tie-breaker)=application			
+fedora-45	newt-devel	0.52.25-9.fc45	audit	audit		2	workspace	workspace							
+fedora-45	njam	1.25-50.fc45	audit	audit		2	application	application			application	borrowed-debtags=application; borrowed-section=application; comps(tie-breaker)=application			
+fedora-45	nm-connection-editor-desktop	1.36.0-8.fc45	audit	audit		4	application	application			application	appstream=application			
+fedora-45	nmap	7.92-12.fc45	audit	audit		4	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (nmap, linking libpcap); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	borrowed-debtags=workspace			
+fedora-45	nwipe	0.43-2.fc45	audit	audit		4	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (nwipe, linking libnvme); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	borrowed-debtags=workspace			
+fedora-45	perl-Plack	1.0057-1.fc45	audit	audit		8	workspace	workspace							
+fedora-45	perl-Verilog-Readmem	0.05-30.fc45	audit	audit		4	workspace	workspace							
+fedora-45	pipepanic	0.1.3-43.fc45	audit	audit		2	application	application				comps(tie-breaker)=application			
+fedora-45	plasma-integration	6.8.3-1.fc45	audit	audit		8	workspace	workspace							
+fedora-45	plasmatube	26.08.3-1.fc45	audit	audit		2	application	application			application	appstream=application			
+fedora-45	pluma	1.28.1-4.fc45	audit	audit		8	application	application			application	appstream=application			
+fedora-45	python3-cvxopt	1.3.3-5.fc45	audit	audit		2	workspace	workspace			workspace	borrowed-section=workspace			
+fedora-45	qmmp-plugin-pack	2.3.1-3.fc45	audit	audit		2	application	application			application	appstream=application; comps(tie-breaker)=application			
+fedora-45	qt6-qttools-devel	6.11.2-2.fc45	audit	audit		4	application	application				comps(tie-breaker)=workspace			
+fedora-45	redhat-rpm-config	345-5.fc45	audit	audit		24	workspace	workspace				comps(tie-breaker)=workspace			
+fedora-45	rpm-devel	6.1.0-1.fc45	audit	audit		4	workspace	workspace			workspace	borrowed-debtags=workspace			
+fedora-45	rubygem-jbuilder	2.13.0-4.fc45	audit	audit		4	workspace	workspace							
+fedora-45	rubygem-selenium-webdriver	4.34.0-4.fc45	audit	audit		4	workspace	workspace							
+fedora-45	sddm-conf	0.3.0-5.fc45	audit	audit		8	application	application							
+fedora-45	sil-charis-compact-fonts	5.000-19.fc45	audit	audit		2	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	ssldump	1.9-7.fc45	audit	audit		4	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (ssldump, linking libpcap); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	borrowed-debtags=workspace			
+fedora-45	sudo	1.9.17-18.p2.fc45	audit	audit		12	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	borrowed-debtags=workspace			
+fedora-45	sugar-toolkit-gtk3	0.121-15.fc45	audit	audit		48	workspace	workspace							
+fedora-45	synfigstudio	1.5.4-3.fc45	audit	audit		4	application	application			application	appstream=application			
+fedora-45	system-config-printer	1.5.18-20.fc45	audit	audit		4	application	application			application	appstream=application; borrowed-debtags=application; comps(tie-breaker)=system-module			
+fedora-45	tcpdump	4.99.6-5.fc45	audit	audit		8	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (tcpdump, linking libpcap); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	borrowed-debtags=workspace			
+fedora-45	thunderbird	158.0-2.fc45	audit	audit		4	application	application			application	borrowed-debtags=application; comps(tie-breaker)=application			
+fedora-45	tinysparql	3.12.0-2.fc45	audit	audit		4	workspace	workspace							
+fedora-45	tlwg-garuda-fonts	0.7.3-15.fc45	audit	audit		2	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	typetype-molot-fonts	1.000-25.fc45	audit	audit		4	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	un-core-dotum-fonts	1.0.2-0.51.080608.fc45	audit	audit		2	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	un-core-graphic-fonts	1.0.2-0.51.080608.fc45	audit	audit		2	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	vim-enhanced	9.2.1302-2.fc45	audit	audit		12	workspace	workspace			workspace	borrowed-debtags=workspace			
+fedora-45	vl-gothic-fonts	20230918-3.fc45	audit	audit		2	device-add-on	device-add-on			device-add-on	appstream=device-add-on; comps(tie-breaker)=device-add-on			
+fedora-45	vorbis-tools	1.4.3-7.fc45	audit	audit		10	workspace	workspace			workspace	borrowed-debtags=workspace; comps(tie-breaker)=application			
+fedora-45	woff	0.20091126-51.fc45	audit	audit		2	workspace	workspace							
+fedora-45	xdg-desktop-portal	1.22.1-2.fc45	audit	audit		20	workspace	workspace							

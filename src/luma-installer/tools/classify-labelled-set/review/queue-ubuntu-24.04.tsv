@@ -833,147 +833,6 @@ ubuntu-24.04	nethogs	0.8.7-2build2	no-vote-harm	yes	831	4759	system-tool	system-
 ubuntu-24.04	libnss-ldapd	0.9.12-4build1	no-vote-harm	yes	832	4724	system-module	system-module					workspace	adjudicator	adjudicated:d-pam-nss-fuse-choice; review part-4: system-module; curated entry is the choice workspace|system-module
 ubuntu-24.04	icedtea-netx	1.8.8-2ubuntu1	metadata-conflict	yes	833	4658	workspace	workspace			conflict	appstream=application; section=workspace	application	part-2	
 ubuntu-24.04	dovecot-sieve	1:2.3.21+dfsg1-2ubuntu6.5	no-vote-harm	yes	834	4657	system-module	system-module					workspace	part-4	unsure review: safe class taken
-ubuntu-24.04	gnuplot-x11	6.0.0+dfsg1-1ubuntu3	disagree	long-tail	835	4647	workspace	workspace			application	debtags=application			
-ubuntu-24.04	gsfonts-x11	2:20200910-8	disagree	long-tail	836	4639	workspace	workspace			device-add-on	debtags=device-add-on; section=device-add-on			
-ubuntu-24.04	git-gui	1:2.43.0-1ubuntu7.4	metadata-conflict	long-tail	837	4626	workspace	workspace			conflict	debtags=application; section=workspace			
-ubuntu-24.04	vprerex	1:6.5.1-1build4	disagree	long-tail	838	4602	application	application			workspace	section=workspace			
-ubuntu-24.04	ceph-fuse	19.2.3-0ubuntu0.24.04.3	no-vote-harm	long-tail	839	4574	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (system service ceph-fuse@.service (ceph-fuse)). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
-ubuntu-24.04	timidity	2.14.0-8.2ubuntu1	disagree	long-tail	840	4566	application	application			system-module	debtags=system-module			
-ubuntu-24.04	spamassassin	4.0.0-8ubuntu5	disagree	long-tail	841	4551	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: spamassassin-maintenance.service (spamassassin)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
-ubuntu-24.04	texlive-fonts-extra-doc	2023.20240207-1	disagree	long-tail	842	4543	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
-ubuntu-24.04	libfdk-aac2	2.0.2-3~ubuntu4	disagree	long-tail	843	4537	device-add-on	device-add-on			workspace	section=workspace			
-ubuntu-24.04	libguestfs-tools	1:1.52.0-5ubuntu3	disagree	long-tail	844	4514	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (libguestfs-make-fixed-appliance, linking librpm9t64); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	application	debtags=application			
-ubuntu-24.04	texlive-science-doc	2023.20240207-1	disagree	long-tail	845	4504	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
-ubuntu-24.04	xdg-desktop-portal-lxqt	0.5.0-0ubuntu6	disagree	long-tail	846	4502	device-add-on	device-add-on			workspace	section=workspace			
-ubuntu-24.04	ssh-askpass	1:1.2.4.1-16build2	disagree	long-tail	847	4481	workspace	workspace			application	debtags=application			
-ubuntu-24.04	tigervnc-standalone-server	1.13.1+dfsg-2build2	no-vote-harm	long-tail	848	4474	system-module	system-module							
-ubuntu-24.04	qemu-system-s390x	1:8.2.2+ds-0ubuntu1.18	no-vote-harm	long-tail	849	4461	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (optional service qemu-kvm.service (qemu-system-common) stays inert in the workspace; to run it, install qemu-system-common as a system module). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	spamc	4.0.0-8ubuntu5	disagree	long-tail	850	4443	workspace	workspace			system-module	debtags=system-module			
-ubuntu-24.04	autofs	5.1.9-1ubuntu4.1	disagree	long-tail	851	4409	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: autofs.service (autofs)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
-ubuntu-24.04	sssd-tools	2.9.4-1.1ubuntu6.9	no-vote-harm	long-tail	852	4374	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service sssd-autofs.service (sssd-common) stays inert in the workspace; to run it, install sssd-common as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
-ubuntu-24.04	gnome-session-flashback	1:3.52.1-2ubuntu1.1	no-vote-harm	long-tail	853	4360	system-module	system-module							
-ubuntu-24.04	latex-cjk-japanese-wadalab	0.20050817-18	metadata-conflict	long-tail	854	4350	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
-ubuntu-24.04	latex-cjk-chinese-arphic-bkai00mp	2.0	metadata-conflict	long-tail	855	4344	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
-ubuntu-24.04	console-data	2:1.12-9	disagree	long-tail	856	4340	workspace	workspace			device-add-on	debtags=device-add-on			
-ubuntu-24.04	latex-cjk-chinese-arphic-gkai00mp	2.0	metadata-conflict	long-tail	857	4339	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
-ubuntu-24.04	latex-cjk-chinese-arphic-bsmi00lp	2.0	metadata-conflict	long-tail	858	4338	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
-ubuntu-24.04	latex-cjk-chinese-arphic-gbsn00lp	2.0	metadata-conflict	long-tail	859	4338	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
-ubuntu-24.04	latex-cjk-all	4.8.5-1	metadata-conflict	long-tail	860	4295	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
-ubuntu-24.04	sssd-dbus	2.9.4-1.1ubuntu6.9	no-vote-harm	long-tail	861	4293	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service sssd-autofs.service (sssd-common) stays inert in the workspace; to run it, install sssd-common as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
-ubuntu-24.04	tcsh	6.24.10-4build1	disagree	long-tail	862	4263	system-module	system-module			workspace	debtags=workspace			
-ubuntu-24.04	texlive-lang-czechslovak	2023.20240207-1	metadata-conflict	long-tail	863	4263	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
-ubuntu-24.04	texlive-metapost-doc	2023.20240207-1	disagree	long-tail	864	4242	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
-ubuntu-24.04	libreoffice-l10n-ru	4:24.2.7-0ubuntu0.24.04.7	disagree	long-tail	865	4233	application	application			device-add-on	section=device-add-on			
-ubuntu-24.04	fortunes-min	1:1.99.1-7.3build1	metadata-conflict	long-tail	866	4226	workspace	workspace			conflict	debtags=workspace; section=application			
-ubuntu-24.04	guestmount	1:1.52.0-5ubuntu3	no-vote-harm	long-tail	867	4224	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (guestmount, linking librpm9t64); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	hunspell-it	1:24.2.1-1	no-vote-harm	long-tail	868	4206	device-add-on	device-add-on							
-ubuntu-24.04	fluidsynth	2.3.4-1build3	disagree	long-tail	869	4205	workspace	workspace			application	debtags=application			
-ubuntu-24.04	t1-cyrillic	4.18+num1	disagree	long-tail	870	4197	workspace	workspace			device-add-on	debtags=device-add-on; section=device-add-on			
-ubuntu-24.04	freeipmi-tools	1.6.13-3ubuntu0.2	no-vote-harm	long-tail	871	4195	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (bmc-config in sbin); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	xxkb	1.11.1-2build2	disagree	long-tail	872	4190	workspace	workspace			application	debtags=application			
-ubuntu-24.04	guestfish	1:1.52.0-5ubuntu3	no-vote-harm	long-tail	873	4177	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (guestfish, linking librpm9t64); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	mythes-ru	1:24.2.1-1	no-vote-harm	long-tail	874	4164	device-add-on	device-add-on							
-ubuntu-24.04	chkrootkit	0.58b-1	disagree	long-tail	875	4101	system-module	system-module			workspace	debtags=workspace			
-ubuntu-24.04	vnstat	2.12-1	disagree	long-tail	876	4093	system-module	system-module			workspace	debtags=workspace			
-ubuntu-24.04	t1-teams	4.18+num1	disagree	long-tail	877	4089	workspace	workspace			device-add-on	debtags=device-add-on; section=device-add-on			
-ubuntu-24.04	plymouth-themes	24.004.60-1ubuntu7.2	no-vote-harm	long-tail	878	4077	system-module	system-module							
-ubuntu-24.04	vbetool	1.1-5	disagree	long-tail	879	4076	system-tool	system-tool			workspace	debtags=workspace			
-ubuntu-24.04	pavucontrol-qt-l10n	1.4.0-0ubuntu6	disagree	long-tail	880	4073	workspace	workspace			device-add-on	section=device-add-on			
-ubuntu-24.04	telepathy-mission-control-5	1:5.16.5-2.1ubuntu7	disagree	long-tail	881	4061	choice	workspace	system-module|workspace	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
-ubuntu-24.04	texlive-games	2023.20240207-1	metadata-conflict	long-tail	882	4060	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
-ubuntu-24.04	slick-greeter	2.0.1-1build3	no-vote-harm	long-tail	883	4050	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (slick-greeter) beside user commands (slick-greeter-check-hidpi): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	libavcodec-extra	7:6.1.1-3ubuntu5	disagree	long-tail	884	4043	device-add-on	device-add-on			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	gnuchess	6.2.7-1+deb11u1build0.24.04.1	disagree	long-tail	885	4036	workspace	workspace			application	debtags=application; section=application			
-ubuntu-24.04	task-cyrillic-desktop	3.75ubuntu1	no-vote-harm	long-tail	886	4015	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	libpam-ldapd	0.9.12-4build1	no-vote-harm	long-tail	887	4010	system-module	system-module							
-ubuntu-24.04	psf-unifont	1:15.1.01-1build1	disagree	long-tail	888	4008	workspace	workspace			device-add-on	section=device-add-on			
-ubuntu-24.04	lightdm-settings	2.0.1-1	disagree	long-tail	889	4004	system-tool	system-tool			application	appstream=application			
-ubuntu-24.04	unifont	1:15.1.01-1build1	disagree	long-tail	890	3994	workspace	workspace			device-add-on	debtags=device-add-on; section=device-add-on			
-ubuntu-24.04	libreoffice-help-ru	4:24.2.7-0ubuntu0.24.04.7	disagree	long-tail	891	3993	application	application			workspace	section=workspace			
-ubuntu-24.04	prometheus-node-exporter-collectors	0.0~git20231018.f5c56e7-1	no-vote-harm	long-tail	892	3990	system-module	system-module							
-ubuntu-24.04	tlp	1.6.1-1ubuntu1	no-vote-harm	long-tail	893	3973	system-module	system-module							
-ubuntu-24.04	jackd	5+nmu1	disagree	long-tail	894	3970	workspace	workspace			system-module	debtags=system-module			
-ubuntu-24.04	xfce4-datetime-plugin	0.8.3-1build2	disagree	long-tail	895	3968	device-add-on	device-add-on			application	debtags=application			
-ubuntu-24.04	task-russian-desktop	3.75ubuntu1	no-vote-harm	long-tail	896	3948	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	mousetweaks	3.32.0-4build2	disagree	long-tail	897	3935	workspace	workspace			application	debtags=application			
-ubuntu-24.04	gnuchess-book	1.02-2.1	disagree	long-tail	898	3932	workspace	workspace			application	debtags=application; section=application			
-ubuntu-24.04	mkvtoolnix	82.0-1build2	disagree	long-tail	899	3914	workspace	workspace			application	debtags=application			
-ubuntu-24.04	msr-tools	1.3-5ubuntu0.1	no-vote-harm	long-tail	900	3889	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (rdmsr in sbin); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	erlang-base	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	long-tail	901	3862	system-module	system-module			workspace	section=workspace			
-ubuntu-24.04	k3b-i18n	23.08.5-0ubuntu5	disagree	long-tail	902	3859	workspace	workspace			device-add-on	section=device-add-on			
-ubuntu-24.04	texlive-publishers-doc	2023.20240207-1	disagree	long-tail	903	3855	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
-ubuntu-24.04	task-german-kde-desktop	3.75ubuntu1	no-vote-harm	long-tail	904	3844	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	timeshift	24.01.1-1build2	disagree	long-tail	905	3843	system-tool	system-tool			application	appstream=application			
-ubuntu-24.04	x11-xfs-utils	7.7+3	disagree	long-tail	906	3806	workspace	workspace			application	debtags=application			
-ubuntu-24.04	lxc	1:5.0.3-2ubuntu7.3	disagree	long-tail	907	3793	system-module	system-module			workspace	debtags=workspace			
-ubuntu-24.04	fcitx5-data	5.1.7-1build3	no-vote-harm	long-tail	908	3785	device-add-on	device-add-on							
-ubuntu-24.04	jackd2	1.9.21~dfsg-3ubuntu3	disagree	long-tail	909	3784	workspace	workspace			system-module	debtags=system-module			
-ubuntu-24.04	fcitx5-modules	5.1.7-1build3	no-vote-harm	long-tail	910	3782	device-add-on	device-add-on							
-ubuntu-24.04	wpolish	20240101-1	no-vote-harm	long-tail	911	3780	device-add-on	device-add-on							
-ubuntu-24.04	sysfsutils	2.1.1-6build1	disagree	long-tail	912	3773	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: sysfsutils.service (sysfsutils)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-tool	debtags=system-tool			
-ubuntu-24.04	gnome-shell-extension-appindicator	58-1ubuntu24.04.1	no-vote-harm	long-tail	913	3770	device-add-on	device-add-on							
-ubuntu-24.04	erlang-crypto	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	long-tail	914	3769	system-module	system-module			workspace	section=workspace			
-ubuntu-24.04	adwaita-qt	1.4.2-3build4	no-vote-harm	long-tail	915	3756	device-add-on	device-add-on							
-ubuntu-24.04	tlp-rdw	1.6.1-1ubuntu1	no-vote-harm	long-tail	916	3739	system-module	system-module							
-ubuntu-24.04	texlive-humanities-doc	2023.20240207-1	disagree	long-tail	917	3729	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
-ubuntu-24.04	libapache2-mod-fcgid	1:2.3.9-4	metadata-conflict	long-tail	918	3705	workspace	workspace			conflict	debtags=workspace; section=system-module			
-ubuntu-24.04	libqscintilla2-qt6-l10n	2.14.1+dfsg-1build3	disagree	long-tail	919	3677	workspace	workspace			device-add-on	section=device-add-on			
-ubuntu-24.04	glances	3.4.0.3+dfsg-1	disagree	long-tail	920	3672	system-module	system-module			workspace	debtags=workspace			
-ubuntu-24.04	sa-compile	4.0.0-8ubuntu5	no-vote-harm	long-tail	921	3669	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service spamassassin-maintenance.service (spamassassin) stays inert in the workspace; to run it, install spamassassin as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
-ubuntu-24.04	nut-client	2.8.1-3.1ubuntu2	no-vote-harm	long-tail	922	3664	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service ups-monitor (nut-client) stays inert in the workspace; to run it, install nut-client as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
-ubuntu-24.04	systemd-oomd	255.4-1ubuntu8.19	no-vote-harm	long-tail	923	3647	system-module	system-module							
-ubuntu-24.04	hplip-gui	3.23.12+dfsg0-0ubuntu5.4	no-vote-harm	long-tail	924	3631	choice	application	system-module|application	Installed as an application. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.					
-ubuntu-24.04	postgresql-contrib	16+257build1.1	no-vote-harm	long-tail	925	3624	system-module	system-module							
-ubuntu-24.04	nslcd-utils	0.9.12-4build1	no-vote-harm	long-tail	926	3599	system-module	system-module							
-ubuntu-24.04	aspell-pl	20150428-3.1	no-vote-harm	long-tail	927	3588	device-add-on	device-add-on							
-ubuntu-24.04	task-chinese-s	3.75ubuntu1	no-vote-harm	long-tail	928	3577	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	daemon	0.8.4-1	disagree	long-tail	929	3576	workspace	workspace			system-module	debtags=system-module			
-ubuntu-24.04	kompare	4:23.08.5-0ubuntu3	metadata-conflict	long-tail	930	3565	application	application			conflict	appstream=application; debtags=application; section=workspace			
-ubuntu-24.04	pm-utils	1.4.1-21	disagree	long-tail	931	3564	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (pm-hibernate) beside user commands (pm-is-supported): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	system-tool	debtags=system-tool			
-ubuntu-24.04	cmatrix	2.0-6	metadata-conflict	long-tail	932	3551	workspace	workspace			conflict	appstream=application; debtags=workspace			
-ubuntu-24.04	texlive-full	2023.20240207-1	disagree	long-tail	933	3524	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
-ubuntu-24.04	mythes-it	1:24.2.1-1	no-vote-harm	long-tail	934	3510	device-add-on	device-add-on							
-ubuntu-24.04	kio-audiocd	4:23.08.5-0ubuntu4	disagree	long-tail	935	3458	workspace	workspace			application	appstream=application			
-ubuntu-24.04	libreoffice-l10n-it	4:24.2.7-0ubuntu0.24.04.7	disagree	long-tail	936	3429	application	application			device-add-on	section=device-add-on			
-ubuntu-24.04	lldpd	1.0.18-1ubuntu0.1	disagree	long-tail	937	3420	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (system service lldpd.service (lldpd)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
-ubuntu-24.04	libpam-cgfs	1:5.0.3-2ubuntu7.3	no-vote-harm	long-tail	938	3411	system-module	system-module							
-ubuntu-24.04	task-italian-desktop	3.75ubuntu1	no-vote-harm	long-tail	939	3398	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	module-assistant	0.11.11ubuntu1	metadata-conflict	long-tail	940	3391	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (m-a) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	conflict	debtags=workspace; section=system-module			
-ubuntu-24.04	i3lock	2.14.1-1build2	disagree	long-tail	941	3380	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	application	debtags=application			
-ubuntu-24.04	adcli	0.9.2-1ubuntu2	no-vote-harm	long-tail	942	3364	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (adcli in sbin); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	i3-wm	4.23-1build2	disagree	long-tail	943	3357	system-module	system-module			application	debtags=application			
-ubuntu-24.04	libokteta-l10n	5:0.26.15-1build3	disagree	long-tail	944	3347	workspace	workspace			device-add-on	section=device-add-on			
-ubuntu-24.04	kcachegrind	4:23.08.5-0ubuntu3	metadata-conflict	long-tail	945	3319	application	application			conflict	appstream=application; debtags=application; section=workspace			
-ubuntu-24.04	slapd	2.6.10+dfsg-0ubuntu0.24.04.1	disagree	long-tail	946	3303	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (system service slapd (slapd)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
-ubuntu-24.04	apticron	1.2.8	no-vote-harm	long-tail	947	3300	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (apticron in sbin); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	jupyter-notebook	6.4.12-2.2ubuntu1	disagree	long-tail	948	3286	workspace	workspace			application	appstream=application			
-ubuntu-24.04	sngrep	1.8.0-1build2	no-vote-harm	long-tail	949	3264	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (sngrep, linking libpcap0.8t64); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	redis	5:7.0.15-1ubuntu0.24.04.5	no-vote-harm	long-tail	950	3263	system-module	system-module							
-ubuntu-24.04	frr	8.4.4-1.1ubuntu6.8	no-vote-harm	long-tail	951	3253	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: frr.service (frr)). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
-ubuntu-24.04	libreoffice-help-it	4:24.2.7-0ubuntu0.24.04.7	disagree	long-tail	952	3237	application	application			workspace	section=workspace			
-ubuntu-24.04	gsmartcontrol	1.1.4-1build2	disagree	long-tail	953	3220	system-tool	system-tool			application	appstream=application; debtags=application			
-ubuntu-24.04	texstudio-l10n	4.7.2+ds-2build3	disagree	long-tail	954	3215	application	application			device-add-on	section=device-add-on			
-ubuntu-24.04	micro	2.0.13-1	disagree	long-tail	955	3208	workspace	workspace			application	appstream=application			
-ubuntu-24.04	erlang-syntax-tools	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	long-tail	956	3207	system-module	system-module			workspace	section=workspace			
-ubuntu-24.04	kapptemplate	4:23.08.5-0ubuntu3	metadata-conflict	long-tail	957	3200	application	application			conflict	appstream=application; debtags=workspace; section=workspace			
-ubuntu-24.04	erlang-xmerl	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	long-tail	958	3199	system-module	system-module			workspace	section=workspace			
-ubuntu-24.04	frr-pythontools	8.4.4-1.1ubuntu6.8	no-vote-harm	long-tail	959	3192	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: frr.service (frr)). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
-ubuntu-24.04	python3-qtconsole	5.5.1-1	disagree	long-tail	960	3189	application	application			workspace	section=workspace			
-ubuntu-24.04	cowsay	3.03+dfsg2-8	metadata-conflict	long-tail	961	3146	workspace	workspace			conflict	debtags=workspace; section=application			
-ubuntu-24.04	sendmail-cf	8.18.1-2	disagree	long-tail	962	3143	workspace	workspace			system-module	debtags=system-module			
-ubuntu-24.04	gnugo	3.8-11build2	disagree	long-tail	963	3142	workspace	workspace			application	appstream=application; debtags=application; section=application			
-ubuntu-24.04	task-polish	3.75ubuntu1	no-vote-harm	long-tail	964	3137	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
-ubuntu-24.04	erlang-mnesia	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	long-tail	965	3136	system-module	system-module			workspace	section=workspace			
-ubuntu-24.04	erlang-runtime-tools	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	long-tail	966	3133	system-module	system-module			workspace	section=workspace			
-ubuntu-24.04	stockfish	16-1build1	disagree	long-tail	967	3130	workspace	workspace			application	debtags=application; section=application			
-ubuntu-24.04	printer-driver-cups-pdf	3.0.1-14ubuntu0.24.04.1	no-vote-harm	long-tail	968	3120	system-module	system-module							
-ubuntu-24.04	mosquitto	2.0.18-1build3	no-vote-harm	long-tail	969	3119	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (system service mosquitto.service (mosquitto)). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
-ubuntu-24.04	brightness-udev	0.5.1-3.1	no-vote-harm	long-tail	970	3116	device-request	device-request							
-ubuntu-24.04	erlang-asn1	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	long-tail	971	3108	system-module	system-module			workspace	section=workspace			
-ubuntu-24.04	squid-langpack	20220130-1	disagree	long-tail	972	3108	workspace	workspace			device-add-on	section=device-add-on			
-ubuntu-24.04	erlang-public-key	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	long-tail	973	3104	system-module	system-module			workspace	section=workspace			
-ubuntu-24.04	sendmail-base	8.18.1-2	disagree	long-tail	974	3101	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
-ubuntu-24.04	erlang-ssl	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	long-tail	975	3097	system-module	system-module			workspace	section=workspace			
 ubuntu-24.04	aptitude-doc-en	0.8.13-5ubuntu5	audit	audit		7800	workspace	workspace			workspace	section=workspace	keep	part-2	
 ubuntu-24.04	at	3.2.5-2.1ubuntu3	audit	audit		26205	system-module	system-module			system-module	debtags=system-module	keep	part-4	
 ubuntu-24.04	augeas-lenses	1.14.1-1build2	audit	audit		20325	workspace	workspace					keep	part-2	
@@ -1275,3 +1134,488 @@ ubuntu-24.04	xdg-utils	1.1.3-4.1ubuntu3	audit	audit		156992	workspace	workspace	
 ubuntu-24.04	xorgxrdp	1:0.9.19-1	audit	audit		9869	workspace	workspace					system-module	part-2	
 ubuntu-24.04	xserver-xorg-video-fbdev	1:0.5.0-2build2	audit	audit		137641	workspace	workspace			workspace	debtags=workspace	system-module	part-4	
 ubuntu-24.04	yelp-xsl	42.1-2ubuntu0.24.04.1	audit	audit		101971	workspace	workspace					application	part-2	
+ubuntu-24.04	readline-common	8.2-4build1	disagree	yes	1	299012	application	application			workspace	debtags=workspace			
+ubuntu-24.04	distro-info-data	2026.10.12-0ubuntu0.24.04.1	disagree	yes	2	281845	application	application			workspace	section=workspace			
+ubuntu-24.04	rsync	3.2.7-1ubuntu1.5	disagree	yes	3	160809	workspace	workspace		Installed as a workspace package. It also carries a service (optional service rsync (rsync) stays inert in the workspace; to run it, install rsync as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
+ubuntu-24.04	va-driver-all	2.20.0-2ubuntu0.2	no-vote-harm	yes	4	160628	device-add-on	device-add-on							
+ubuntu-24.04	i965-va-driver	2.4.1+dfsg1-1ubuntu0.2	disagree	yes	5	159853	device-add-on	device-add-on			workspace	debtags=workspace			
+ubuntu-24.04	discover-data	2.2013.01.13	disagree	yes	6	158407	application	application			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	intel-media-va-driver	24.1.0+dfsg1-1ubuntu0.2	no-vote-harm	yes	7	155191	device-add-on	device-add-on							
+ubuntu-24.04	libvdpau-va-gl1	0.4.2-1build2	disagree	yes	8	153912	device-add-on	device-add-on			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	vdpau-driver-all	1.5-2build1	no-vote-harm	yes	9	153135	device-add-on	device-add-on							
+ubuntu-24.04	xserver-common	2:21.1.12-1ubuntu1.9	no-vote-harm	yes	10	147026	system-module	system-module							
+ubuntu-24.04	xserver-xorg-input-all	1:7.7+23ubuntu3	no-vote-harm	yes	11	137871	system-module	system-module							
+ubuntu-24.04	xserver-xorg-video-radeon	1:22.0.0-1build1	no-vote-harm	yes	12	137226	system-module	system-module							
+ubuntu-24.04	xserver-xorg-video-ati	1:22.0.0-1build1	no-vote-harm	yes	13	137077	system-module	system-module							
+ubuntu-24.04	xserver-xorg-input-libinput	1.4.0-1ubuntu24.04.1	no-vote-harm	yes	14	137004	system-module	system-module							
+ubuntu-24.04	xserver-xorg-video-nouveau	1:1.0.17-2ubuntu0.1	no-vote-harm	yes	15	136636	system-module	system-module							
+ubuntu-24.04	xserver-xorg-video-vesa	1:2.6.0-1ubuntu0.1	disagree	yes	16	136620	system-module	system-module			workspace	debtags=workspace			
+ubuntu-24.04	xserver-xorg-input-wacom	1:1.2.0-1ubuntu2	disagree	yes	17	136100	system-module	system-module			workspace	debtags=workspace			
+ubuntu-24.04	xserver-xorg-video-amdgpu	23.0.0-1ubuntu0.24.04.1	no-vote-harm	yes	18	135939	system-module	system-module							
+ubuntu-24.04	xserver-xorg-legacy	2:21.1.12-1ubuntu1.9	no-vote-harm	yes	19	134522	system-module	system-module							
+ubuntu-24.04	xserver-xorg-video-vmware	1:13.4.0-1build1	disagree	yes	20	134334	system-module	system-module			workspace	debtags=workspace			
+ubuntu-24.04	xserver-xorg-video-qxl	0.1.6-1build1	disagree	yes	21	130775	system-module	system-module			workspace	debtags=workspace			
+ubuntu-24.04	libosinfo-l10n	1.11.0-2build3	disagree	yes	22	80368	application	application			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gnome-control-center-data	1:46.7-0ubuntu0.24.04.6	no-vote-harm	yes	23	76447	workspace	workspace		Installed as a workspace package. It also carries system parts (polkit rules: /usr/share/polkit-1/rules.d/gnome-control-center.rules (gnome-control-center-data)). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	proj-data	9.4.0-1build2	disagree	yes	24	41772	application	application			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gnustep-base-common	1.29.0-7ubuntu4	disagree	yes	25	41221	application	application			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	thunar-data	4.18.8-1build3	disagree	yes	26	36673	system-module	system-module			application	debtags=application			
+ubuntu-24.04	kwin-data	4:5.27.11-0ubuntu3	disagree	yes	27	35101	application	application			workspace	section=workspace			
+ubuntu-24.04	plasma-desktop-data	4:5.27.12-0ubuntu0.1	disagree	yes	28	34763	workspace	workspace		Installed as a workspace package. It also carries system parts (a D-Bus system service: /usr/share/dbus-1/system-services/org.kde.kcontrol.kcmclock.service (plasma-desktop-data)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	application	appstream=application			
+ubuntu-24.04	plasma-workspace-data	4:5.27.12-0ubuntu0.1	no-vote-harm	yes	29	34363	workspace	workspace		Installed as a workspace package. It also carries system parts (a D-Bus system service: /usr/share/dbus-1/system-services/org.kde.fontinst.service (plasma-workspace-data)). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	xfdesktop4-data	4.18.1-1build3	no-vote-harm	yes	30	34286	device-add-on	device-add-on							
+ubuntu-24.04	libccid	1.5.5-1	disagree	yes	31	29879	system-module	system-module			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gdbm-l10n	1.23-5.1build1	disagree	yes	32	21234	application	application			workspace	section=workspace			
+ubuntu-24.04	xapps-common	2.8.2-1build3	no-vote-harm	yes	33	19475	device-add-on	device-add-on							
+ubuntu-24.04	docutils-common	0.20.1+dfsg-3	disagree	yes	34	18964	application	application			workspace	section=workspace			
+ubuntu-24.04	emacs-common	1:29.3+1-1ubuntu2	disagree	yes	35	16099	workspace	workspace			application	appstream=application			
+ubuntu-24.04	gnuplot-data	6.0.0+dfsg1-1ubuntu3	disagree	yes	36	14314	application	application			workspace	section=workspace			
+ubuntu-24.04	qml-module-org-kde-purpose	5.115.0-0ubuntu4	disagree	yes	37	12704	application	application			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	ktexteditor-katepart	5.115.0-0ubuntu4	disagree	yes	38	11722	system-module	system-module			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gnome-software-plugin-flatpak	46.0-1ubuntu2	disagree	yes	39	11706	choice	workspace	system-module|workspace	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	application	appstream=application			
+ubuntu-24.04	engrampa-common	1.26.2-4	no-vote-harm	yes	40	11094	choice	workspace	system-module|workspace	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	gedit-plugins	46.0-2build3	no-vote-harm	yes	41	10638	device-add-on	device-add-on							
+ubuntu-24.04	network-manager-openvpn	1.10.2-4ubuntu0.2	disagree	yes	42	10632	system-module	system-module			workspace	debtags=workspace			
+ubuntu-24.04	ntpsec-ntpdate	1.2.2+dfsg1-4build2	disagree	yes	43	10485	system-module	system-module			workspace	debtags=workspace			
+ubuntu-24.04	mate-screensaver-common	1.26.2-1build2	no-vote-harm	yes	44	10160	system-module	system-module							
+ubuntu-24.04	mate-utils-common	1.26.1-1build4	no-vote-harm	yes	45	10110	choice	workspace	system-module|workspace	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	frei0r-plugins	1.8.0-1build3	disagree	yes	46	9661	application	application			workspace	debtags=workspace			
+ubuntu-24.04	rpm2cpio	4.18.2+dfsg-2.1build2	disagree	yes	47	9314	system-module	system-module			workspace	debtags=workspace			
+ubuntu-24.04	libnginx-mod-stream	1.24.0-2ubuntu7.21	disagree	yes	48	8295	workspace	workspace		Installed as a workspace package. It also carries a service (optional service nginx (nginx-common) stays inert in the workspace; to run it, install nginx-common as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	section=system-module			
+ubuntu-24.04	freetds-common	1.3.17+ds-2build3	disagree	yes	49	8201	application	application			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	cli-common	0.10+nmu1	disagree	yes	50	8151	application	application			workspace	section=workspace			
+ubuntu-24.04	libnginx-mod-http-geoip	1.24.0-2ubuntu7.21	disagree	yes	51	6298	workspace	workspace		Installed as a workspace package. It also carries a service (optional service nginx (nginx-common) stays inert in the workspace; to run it, install nginx-common as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	section=system-module			
+ubuntu-24.04	xfwm4-theme-breeze	0.1.0-6	no-vote-harm	yes	52	6296	device-add-on	device-add-on							
+ubuntu-24.04	libnginx-mod-mail	1.24.0-2ubuntu7.21	disagree	yes	53	6226	workspace	workspace		Installed as a workspace package. It also carries a service (optional service nginx (nginx-common) stays inert in the workspace; to run it, install nginx-common as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	section=system-module			
+ubuntu-24.04	libnginx-mod-http-image-filter	1.24.0-2ubuntu7.21	disagree	yes	54	6222	workspace	workspace		Installed as a workspace package. It also carries a service (optional service nginx (nginx-common) stays inert in the workspace; to run it, install nginx-common as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	section=system-module			
+ubuntu-24.04	libnginx-mod-http-xslt-filter	1.24.0-2ubuntu7.21	disagree	yes	55	6222	workspace	workspace		Installed as a workspace package. It also carries a service (optional service nginx (nginx-common) stays inert in the workspace; to run it, install nginx-common as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	section=system-module			
+ubuntu-24.04	xserver-xorg-input-synaptics	1.9.2-1ubuntu3	no-vote-harm	yes	56	5271	system-module	system-module							
+ubuntu-24.04	xserver-xorg-input-evdev	1:2.10.6-2build3	no-vote-harm	yes	57	5140	system-module	system-module							
+ubuntu-24.04	gnuplot-x11	6.0.0+dfsg1-1ubuntu3	disagree	yes	58	4647	workspace	workspace			application	debtags=application			
+ubuntu-24.04	gsfonts-x11	2:20200910-8	disagree	yes	59	4639	workspace	workspace			device-add-on	debtags=device-add-on; section=device-add-on			
+ubuntu-24.04	git-gui	1:2.43.0-1ubuntu7.4	metadata-conflict	yes	60	4626	workspace	workspace			conflict	debtags=application; section=workspace			
+ubuntu-24.04	monit	1:5.33.0-2build2	disagree	yes	61	4616	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service monit (monit) stays inert in the workspace; to run it, install monit as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
+ubuntu-24.04	vprerex	1:6.5.1-1build4	disagree	yes	62	4602	application	application			workspace	section=workspace			
+ubuntu-24.04	ceph-fuse	19.2.3-0ubuntu0.24.04.3	no-vote-harm	yes	63	4574	system-module	system-module							
+ubuntu-24.04	timidity	2.14.0-8.2ubuntu1	disagree	yes	64	4566	application	application			system-module	debtags=system-module			
+ubuntu-24.04	spamassassin	4.0.0-8ubuntu5	disagree	yes	65	4551	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: spamassassin-maintenance.service (spamassassin)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
+ubuntu-24.04	texlive-fonts-extra-doc	2023.20240207-1	disagree	yes	66	4543	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
+ubuntu-24.04	libfdk-aac2	2.0.2-3~ubuntu4	disagree	yes	67	4537	device-add-on	device-add-on			workspace	section=workspace			
+ubuntu-24.04	libguestfs-tools	1:1.52.0-5ubuntu3	disagree	yes	68	4514	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (libguestfs-make-fixed-appliance, linking librpm9t64); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	application	debtags=application			
+ubuntu-24.04	texlive-science-doc	2023.20240207-1	disagree	yes	69	4504	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
+ubuntu-24.04	xdg-desktop-portal-lxqt	0.5.0-0ubuntu6	disagree	yes	70	4502	device-add-on	device-add-on			workspace	section=workspace			
+ubuntu-24.04	ssh-askpass	1:1.2.4.1-16build2	disagree	yes	71	4481	workspace	workspace			application	debtags=application			
+ubuntu-24.04	tigervnc-standalone-server	1.13.1+dfsg-2build2	no-vote-harm	yes	72	4474	system-module	system-module							
+ubuntu-24.04	qemu-system-s390x	1:8.2.2+ds-0ubuntu1.18	no-vote-harm	yes	73	4461	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (optional service qemu-kvm.service (qemu-system-common) stays inert in the workspace; to run it, install qemu-system-common as a system module). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	spamc	4.0.0-8ubuntu5	disagree	yes	74	4443	workspace	workspace			system-module	debtags=system-module			
+ubuntu-24.04	xserver-xorg-input-mouse	1:1.9.3-1build2	disagree	yes	75	4439	system-module	system-module			workspace	debtags=workspace			
+ubuntu-24.04	autofs	5.1.9-1ubuntu4.1	disagree	yes	76	4409	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: autofs.service (autofs)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
+ubuntu-24.04	sssd-tools	2.9.4-1.1ubuntu6.9	no-vote-harm	yes	77	4374	system-module	system-module							
+ubuntu-24.04	gnome-session-flashback	1:3.52.1-2ubuntu1.1	no-vote-harm	yes	78	4360	system-module	system-module							
+ubuntu-24.04	latex-cjk-japanese-wadalab	0.20050817-18	metadata-conflict	yes	79	4350	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
+ubuntu-24.04	latex-cjk-chinese-arphic-bkai00mp	2.0	metadata-conflict	yes	80	4344	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
+ubuntu-24.04	console-data	2:1.12-9	disagree	yes	81	4340	workspace	workspace			device-add-on	debtags=device-add-on			
+ubuntu-24.04	latex-cjk-chinese-arphic-gkai00mp	2.0	metadata-conflict	yes	82	4339	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
+ubuntu-24.04	latex-cjk-chinese-arphic-bsmi00lp	2.0	metadata-conflict	yes	83	4338	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
+ubuntu-24.04	latex-cjk-chinese-arphic-gbsn00lp	2.0	metadata-conflict	yes	84	4338	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
+ubuntu-24.04	latex-cjk-all	4.8.5-1	metadata-conflict	yes	85	4295	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
+ubuntu-24.04	sssd-dbus	2.9.4-1.1ubuntu6.9	no-vote-harm	yes	86	4293	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service sssd (sssd-common) stays inert in the workspace; to run it, install sssd-common as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	texlive-lang-czechslovak	2023.20240207-1	metadata-conflict	yes	87	4263	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
+ubuntu-24.04	context-modules	20230730-2	disagree	yes	88	4262	application	application			workspace	section=workspace			
+ubuntu-24.04	texlive-metapost-doc	2023.20240207-1	disagree	yes	89	4242	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
+ubuntu-24.04	libreoffice-l10n-ru	4:24.2.7-0ubuntu0.24.04.7	disagree	yes	90	4233	application	application			device-add-on	section=device-add-on			
+ubuntu-24.04	fortunes-min	1:1.99.1-7.3build1	metadata-conflict	yes	91	4226	workspace	workspace			conflict	debtags=workspace; section=application			
+ubuntu-24.04	guestmount	1:1.52.0-5ubuntu3	no-vote-harm	yes	92	4224	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (guestmount, linking librpm9t64); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	hunspell-it	1:24.2.1-1	no-vote-harm	yes	93	4206	device-add-on	device-add-on							
+ubuntu-24.04	fluidsynth	2.3.4-1build3	disagree	yes	94	4205	workspace	workspace			application	debtags=application			
+ubuntu-24.04	kicad-libraries	7.0.11+dfsg-1build4	no-vote-harm	yes	95	4198	device-add-on	device-add-on							
+ubuntu-24.04	freeipmi-tools	1.6.13-3ubuntu0.2	no-vote-harm	yes	96	4195	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (bmc-config in sbin); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	xxkb	1.11.1-2build2	disagree	yes	97	4190	workspace	workspace			application	debtags=application			
+ubuntu-24.04	guestfish	1:1.52.0-5ubuntu3	no-vote-harm	yes	98	4177	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (guestfish, linking librpm9t64); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	mythes-ru	1:24.2.1-1	no-vote-harm	yes	99	4164	device-add-on	device-add-on							
+ubuntu-24.04	chkrootkit	0.58b-1	disagree	yes	100	4101	system-module	system-module			workspace	debtags=workspace			
+ubuntu-24.04	vnstat	2.12-1	disagree	yes	101	4093	system-module	system-module			workspace	debtags=workspace			
+ubuntu-24.04	plymouth-themes	24.004.60-1ubuntu7.2	no-vote-harm	yes	102	4077	device-add-on	device-add-on							
+ubuntu-24.04	vbetool	1.1-5	disagree	yes	103	4076	system-tool	system-tool			workspace	debtags=workspace			
+ubuntu-24.04	pavucontrol-qt-l10n	1.4.0-0ubuntu6	disagree	yes	104	4073	application	application			device-add-on	section=device-add-on			
+ubuntu-24.04	telepathy-mission-control-5	1:5.16.5-2.1ubuntu7	disagree	yes	105	4061	choice	workspace	system-module|workspace	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
+ubuntu-24.04	texlive-games	2023.20240207-1	metadata-conflict	yes	106	4060	workspace	workspace			conflict	debtags=device-add-on; section=workspace			
+ubuntu-24.04	slick-greeter	2.0.1-1build3	no-vote-harm	yes	107	4050	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (slick-greeter) beside user commands (slick-greeter-check-hidpi): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	libavcodec-extra	7:6.1.1-3ubuntu5	disagree	yes	108	4043	device-add-on	device-add-on			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gnuchess	6.2.7-1+deb11u1build0.24.04.1	disagree	yes	109	4036	workspace	workspace			application	debtags=application; section=application			
+ubuntu-24.04	task-cyrillic-desktop	3.75ubuntu1	no-vote-harm	yes	110	4015	device-add-on	device-add-on							
+ubuntu-24.04	libpam-ldapd	0.9.12-4build1	no-vote-harm	yes	111	4010	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service nslcd (nslcd) stays inert in the workspace; to run it, install nslcd as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	psf-unifont	1:15.1.01-1build1	disagree	yes	112	4008	workspace	workspace			device-add-on	section=device-add-on			
+ubuntu-24.04	lightdm-settings	2.0.1-1	disagree	yes	113	4004	system-tool	system-tool			application	appstream=application			
+ubuntu-24.04	unifont	1:15.1.01-1build1	disagree	yes	114	3994	workspace	workspace			device-add-on	debtags=device-add-on; section=device-add-on			
+ubuntu-24.04	libreoffice-help-ru	4:24.2.7-0ubuntu0.24.04.7	disagree	yes	115	3993	application	application			workspace	section=workspace			
+ubuntu-24.04	prometheus-node-exporter-collectors	0.0~git20231018.f5c56e7-1	no-vote-harm	yes	116	3990	system-module	system-module							
+ubuntu-24.04	tlp	1.6.1-1ubuntu1	no-vote-harm	yes	117	3973	system-module	system-module							
+ubuntu-24.04	jackd	5+nmu1	disagree	yes	118	3970	workspace	workspace			system-module	debtags=system-module			
+ubuntu-24.04	xfce4-datetime-plugin	0.8.3-1build2	disagree	yes	119	3968	device-add-on	device-add-on			application	debtags=application			
+ubuntu-24.04	task-russian-desktop	3.75ubuntu1	no-vote-harm	yes	120	3948	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	xserver-xorg-video-mga	1:2.0.0-1build1	disagree	yes	121	3948	system-module	system-module			workspace	debtags=workspace			
+ubuntu-24.04	mousetweaks	3.32.0-4build2	disagree	yes	122	3935	workspace	workspace			application	debtags=application			
+ubuntu-24.04	gnuchess-book	1.02-2.1	disagree	yes	123	3932	workspace	workspace			application	debtags=application; section=application			
+ubuntu-24.04	libnginx-mod-stream-geoip	1.24.0-2ubuntu7.21	disagree	yes	124	3922	workspace	workspace		Installed as a workspace package. It also carries a service (optional service nginx (nginx-common) stays inert in the workspace; to run it, install nginx-common as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	section=system-module			
+ubuntu-24.04	mkvtoolnix	82.0-1build2	disagree	yes	125	3914	workspace	workspace			application	debtags=application			
+ubuntu-24.04	msr-tools	1.3-5ubuntu0.1	no-vote-harm	yes	126	3889	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (rdmsr in sbin); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	erlang-base	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	yes	127	3862	system-module	system-module			workspace	section=workspace			
+ubuntu-24.04	k3b-i18n	23.08.5-0ubuntu5	disagree	yes	128	3859	application	application			device-add-on	section=device-add-on			
+ubuntu-24.04	texlive-publishers-doc	2023.20240207-1	disagree	yes	129	3855	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
+ubuntu-24.04	task-german-kde-desktop	3.75ubuntu1	no-vote-harm	yes	130	3844	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	timeshift	24.01.1-1build2	disagree	yes	131	3843	system-tool	system-tool			application	appstream=application			
+ubuntu-24.04	xserver-xorg-video-r128	6.12.1-1	no-vote-harm	yes	132	3812	system-module	system-module							
+ubuntu-24.04	x11-xfs-utils	7.7+3	disagree	yes	133	3806	workspace	workspace			application	debtags=application			
+ubuntu-24.04	fcitx5-data	5.1.7-1build3	no-vote-harm	yes	134	3785	device-add-on	device-add-on							
+ubuntu-24.04	jackd2	1.9.21~dfsg-3ubuntu3	disagree	yes	135	3784	workspace	workspace			system-module	debtags=system-module			
+ubuntu-24.04	fcitx5-modules	5.1.7-1build3	no-vote-harm	yes	136	3782	device-add-on	device-add-on							
+ubuntu-24.04	wpolish	20240101-1	no-vote-harm	yes	137	3780	device-add-on	device-add-on							
+ubuntu-24.04	sysfsutils	2.1.1-6build1	disagree	yes	138	3773	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: sysfsutils.service (sysfsutils)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-tool	debtags=system-tool			
+ubuntu-24.04	gnome-shell-extension-appindicator	58-1ubuntu24.04.1	no-vote-harm	yes	139	3770	device-add-on	device-add-on							
+ubuntu-24.04	erlang-crypto	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	yes	140	3769	system-module	system-module			workspace	section=workspace			
+ubuntu-24.04	adwaita-qt	1.4.2-3build4	no-vote-harm	yes	141	3756	device-add-on	device-add-on							
+ubuntu-24.04	tlp-rdw	1.6.1-1ubuntu1	no-vote-harm	yes	142	3739	system-module	system-module							
+ubuntu-24.04	texlive-humanities-doc	2023.20240207-1	disagree	yes	143	3729	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
+ubuntu-24.04	libnginx-mod-http-geoip2	1:3.4-5build2	disagree	yes	144	3710	application	application			system-module	section=system-module			
+ubuntu-24.04	libapache2-mod-fcgid	1:2.3.9-4	metadata-conflict	yes	145	3705	workspace	workspace			conflict	debtags=workspace; section=system-module			
+ubuntu-24.04	libqscintilla2-qt6-l10n	2.14.1+dfsg-1build3	disagree	yes	146	3677	workspace	workspace			device-add-on	section=device-add-on			
+ubuntu-24.04	sa-compile	4.0.0-8ubuntu5	no-vote-harm	yes	147	3669	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service spamassassin-maintenance.service (spamassassin) stays inert in the workspace; to run it, install spamassassin as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	nut-client	2.8.1-3.1ubuntu2	no-vote-harm	yes	148	3664	system-module	system-module							
+ubuntu-24.04	systemd-oomd	255.4-1ubuntu8.19	no-vote-harm	yes	149	3647	system-module	system-module							
+ubuntu-24.04	hplip-gui	3.23.12+dfsg0-0ubuntu5.4	no-vote-harm	yes	150	3631	choice	application	system-module|application	Installed as an application. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	postgresql-contrib	16+257build1.1	no-vote-harm	yes	151	3624	system-module	system-module							
+ubuntu-24.04	nslcd-utils	0.9.12-4build1	no-vote-harm	yes	152	3599	system-module	system-module							
+ubuntu-24.04	aspell-pl	20150428-3.1	no-vote-harm	yes	153	3588	device-add-on	device-add-on							
+ubuntu-24.04	task-chinese-s	3.75ubuntu1	no-vote-harm	yes	154	3577	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	daemon	0.8.4-1	disagree	yes	155	3576	workspace	workspace			system-module	debtags=system-module			
+ubuntu-24.04	kompare	4:23.08.5-0ubuntu3	metadata-conflict	yes	156	3565	application	application			conflict	appstream=application; debtags=application; section=workspace			
+ubuntu-24.04	pm-utils	1.4.1-21	disagree	yes	157	3564	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (pm-hibernate) beside user commands (pm-is-supported): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	system-tool	debtags=system-tool			
+ubuntu-24.04	cmatrix	2.0-6	metadata-conflict	yes	158	3551	workspace	workspace			conflict	appstream=application; debtags=workspace			
+ubuntu-24.04	libnginx-mod-stream-geoip2	1:3.4-5build2	disagree	yes	159	3547	application	application			system-module	section=system-module			
+ubuntu-24.04	texlive-full	2023.20240207-1	disagree	yes	160	3524	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (texmf runs without its setuid/setgid: what needs that privilege will not work (tex-common)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
+ubuntu-24.04	mythes-it	1:24.2.1-1	no-vote-harm	yes	161	3510	device-add-on	device-add-on							
+ubuntu-24.04	kio-audiocd	4:23.08.5-0ubuntu4	disagree	yes	162	3458	workspace	workspace			application	appstream=application			
+ubuntu-24.04	libreoffice-l10n-it	4:24.2.7-0ubuntu0.24.04.7	disagree	yes	163	3429	application	application			device-add-on	section=device-add-on			
+ubuntu-24.04	lldpd	1.0.18-1ubuntu0.1	disagree	yes	164	3420	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (system service lldpd.service (lldpd)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
+ubuntu-24.04	libpam-cgfs	1:5.0.3-2ubuntu7.3	no-vote-harm	yes	165	3411	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	xserver-xorg-video-openchrome	1:0.6.0-5	no-vote-harm	yes	166	3406	system-module	system-module							
+ubuntu-24.04	task-italian-desktop	3.75ubuntu1	no-vote-harm	yes	167	3398	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	module-assistant	0.11.11ubuntu1	metadata-conflict	yes	168	3391	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (m-a) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	conflict	debtags=workspace; section=system-module			
+ubuntu-24.04	i3lock	2.14.1-1build2	disagree	yes	169	3380	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	application	debtags=application			
+ubuntu-24.04	adcli	0.9.2-1ubuntu2	no-vote-harm	yes	170	3364	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (adcli in sbin); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	i3-wm	4.23-1build2	disagree	yes	171	3357	system-module	system-module			application	debtags=application			
+ubuntu-24.04	libokteta-l10n	5:0.26.15-1build3	disagree	yes	172	3347	application	application			device-add-on	section=device-add-on			
+ubuntu-24.04	kcachegrind	4:23.08.5-0ubuntu3	metadata-conflict	yes	173	3319	application	application			conflict	appstream=application; debtags=application; section=workspace			
+ubuntu-24.04	slapd	2.6.10+dfsg-0ubuntu0.24.04.1	disagree	yes	174	3303	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (system service slapd (slapd)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
+ubuntu-24.04	apticron	1.2.8	no-vote-harm	yes	175	3300	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (apticron in sbin); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	jupyter-notebook	6.4.12-2.2ubuntu1	disagree	yes	176	3286	workspace	workspace			application	appstream=application			
+ubuntu-24.04	sngrep	1.8.0-1build2	no-vote-harm	yes	177	3264	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (sngrep, linking libpcap0.8t64); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	redis	5:7.0.15-1ubuntu0.24.04.5	no-vote-harm	yes	178	3263	system-module	system-module							
+ubuntu-24.04	frr	8.4.4-1.1ubuntu6.8	no-vote-harm	yes	179	3253	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (a service named like the package: frr.service (frr)). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	libreoffice-help-it	4:24.2.7-0ubuntu0.24.04.7	disagree	yes	180	3237	application	application			workspace	section=workspace			
+ubuntu-24.04	gsmartcontrol	1.1.4-1build2	disagree	yes	181	3220	system-tool	system-tool			application	appstream=application; debtags=application			
+ubuntu-24.04	texstudio-l10n	4.7.2+ds-2build3	disagree	yes	182	3215	application	application			device-add-on	section=device-add-on			
+ubuntu-24.04	micro	2.0.13-1	disagree	yes	183	3208	workspace	workspace			application	appstream=application			
+ubuntu-24.04	erlang-syntax-tools	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	yes	184	3207	system-module	system-module			workspace	section=workspace			
+ubuntu-24.04	kapptemplate	4:23.08.5-0ubuntu3	metadata-conflict	yes	185	3200	application	application			conflict	appstream=application; debtags=workspace; section=workspace			
+ubuntu-24.04	erlang-xmerl	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	yes	186	3199	system-module	system-module			workspace	section=workspace			
+ubuntu-24.04	frr-pythontools	8.4.4-1.1ubuntu6.8	no-vote-harm	yes	187	3192	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service frr (frr) stays inert in the workspace; to run it, install frr as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	cowsay	3.03+dfsg2-8	metadata-conflict	yes	188	3146	workspace	workspace			conflict	debtags=workspace; section=application			
+ubuntu-24.04	sendmail-cf	8.18.1-2	disagree	yes	189	3143	workspace	workspace			system-module	debtags=system-module			
+ubuntu-24.04	gnugo	3.8-11build2	disagree	yes	190	3142	workspace	workspace			application	appstream=application; debtags=application; section=application			
+ubuntu-24.04	task-polish	3.75ubuntu1	no-vote-harm	yes	191	3137	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.					
+ubuntu-24.04	erlang-mnesia	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	yes	192	3136	system-module	system-module			workspace	section=workspace			
+ubuntu-24.04	erlang-runtime-tools	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	yes	193	3133	system-module	system-module			workspace	section=workspace			
+ubuntu-24.04	stockfish	16-1build1	disagree	yes	194	3130	workspace	workspace			application	debtags=application; section=application			
+ubuntu-24.04	printer-driver-cups-pdf	3.0.1-14ubuntu0.24.04.1	no-vote-harm	yes	195	3120	system-module	system-module							
+ubuntu-24.04	mosquitto	2.0.18-1build3	no-vote-harm	yes	196	3119	system-module	system-module							
+ubuntu-24.04	brightness-udev	0.5.1-3.1	no-vote-harm	yes	197	3116	device-request	device-request							
+ubuntu-24.04	erlang-asn1	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	yes	198	3108	system-module	system-module			workspace	section=workspace			
+ubuntu-24.04	squid-langpack	20220130-1	disagree	yes	199	3108	workspace	workspace			device-add-on	section=device-add-on			
+ubuntu-24.04	erlang-public-key	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	yes	200	3104	system-module	system-module			workspace	section=workspace			
+ubuntu-24.04	sendmail-base	8.18.1-2	disagree	yes	201	3101	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module			
+ubuntu-24.04	erlang-ssl	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	yes	202	3097	system-module	system-module			workspace	section=workspace			
+ubuntu-24.04	arch-test	0.21-1	audit	audit		11487	workspace	workspace							
+ubuntu-24.04	at-spi2-core	2.52.0-1build1	audit	audit		170730	workspace	workspace							
+ubuntu-24.04	autoconf-archive	20220903-3	audit	audit		3183	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	biber	2.19-2	audit	audit		5821	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	blt	2.5.3+dfsg-7build1	audit	audit		45607	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	chktex	1.7.8-1	audit	audit		4332	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	colord	1.4.7-1build2	audit	audit		139287	system-module	system-module			system-module	debtags=system-module			
+ubuntu-24.04	comerr-dev	2.1-1.47.0-2.4~exp1ubuntu4.1	audit	audit		19142	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	cpp-10	10.5.0-4ubuntu2.1	audit	audit		31131	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	debhelper	13.14.1ubuntu5	audit	audit		36274	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	debsecan	0.4.20.1	audit	audit		5068	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (debsecan-create-cron) beside user commands (debsecan): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
+ubuntu-24.04	deluge	2.1.2~dev0+20240121-1	audit	audit		4665	application	application			application	debtags=application			
+ubuntu-24.04	docker-compose	1.29.2-6ubuntu1	audit	audit		14427	workspace	workspace							
+ubuntu-24.04	drkonqi	5.27.11-0ubuntu3	audit	audit		34867	application	application			application	debtags=application			
+ubuntu-24.04	exif	0.6.22-3build1	audit	audit		14877	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	exiftran	2.10-4ubuntu4	audit	audit		3133	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	extrepo	0.13	audit	audit		5278	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	fcitx5	5.1.7-1build3	audit	audit		3693	choice	application	application|device-add-on		application	appstream=application			
+ubuntu-24.04	fonts-adf-accanthis	0.20190904-2	audit	audit		7933	device-add-on	device-add-on			device-add-on	section=device-add-on			
+ubuntu-24.04	fonts-inter	4.0+ds-1	audit	audit		8205	device-add-on	device-add-on			device-add-on	debtags=device-add-on; section=device-add-on			
+ubuntu-24.04	fonts-linuxlibertine	5.3.0-6	audit	audit		21252	device-add-on	device-add-on			device-add-on	debtags=device-add-on; section=device-add-on			
+ubuntu-24.04	fonts-lobster	2.0-2.1	audit	audit		8225	device-add-on	device-add-on			device-add-on	section=device-add-on			
+ubuntu-24.04	fonts-noto	20201225-2	audit	audit		43868	device-add-on	device-add-on			device-add-on	section=device-add-on			
+ubuntu-24.04	fonts-roboto	2:0~20170802-3	audit	audit		4835	device-add-on	device-add-on			device-add-on	section=device-add-on			
+ubuntu-24.04	fonts-tlwg-mono	1:0.7.3-1	audit	audit		5595	device-add-on	device-add-on			device-add-on	debtags=device-add-on; section=device-add-on			
+ubuntu-24.04	g++	4:13.2.0-7ubuntu1	audit	audit		157597	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gamemode	1.8.1-2build1	audit	audit		4079	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gcc-11-base	11.5.0-1ubuntu1~24.04.1	audit	audit		20010	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	gcc-13-base	13.3.0-6ubuntu2~24.04.1	audit	audit		5434	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	gedit-plugin-join-lines	46.0-2build3	audit	audit		9032	application	application			application	appstream=application			
+ubuntu-24.04	gir1.2-gdm-1.0	46.2-1ubuntu1~24.04.9	audit	audit		71914	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	gir1.2-gtk-4.0	4.14.5+ds-0ubuntu0.10	audit	audit		79658	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	gir1.2-gucharmap-2.90	1:15.1.3-1build1	audit	audit		10586	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gir1.2-harfbuzz-0.0	8.3.0-2build2	audit	audit		139117	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	gnome-font-viewer	46.0-1build1	audit	audit		76899	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	gnome-shell-common	46.0-0ubuntu6~24.04.17	audit	audit		73581	workspace	workspace							
+ubuntu-24.04	gpg	2.4.4-2ubuntu17.6	audit	audit		242903	workspace	workspace							
+ubuntu-24.04	grilo-plugins-0.3	0.3.16-1.1ubuntu6.1~24.04.1	audit	audit		75261	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	heif-gdk-pixbuf	1.17.6-1ubuntu4.10	audit	audit		56855	workspace	workspace							
+ubuntu-24.04	inetutils-telnet	2:2.5-3ubuntu4.2	audit	audit		232367	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	kcharselect	4:23.08.5-0ubuntu4	audit	audit		3394	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	kdepim-runtime	4:23.08.5-0ubuntu3	audit	audit		31404	choice	application	application|workspace		application	debtags=application			
+ubuntu-24.04	kicad-demos	7.0.11+dfsg-1build4	audit	audit		4111	workspace	workspace							
+ubuntu-24.04	latexdiff	1.3.2-1	audit	audit		4947	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	lftp	4.9.2-2ubuntu1.1	audit	audit		6549	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	lib32gomp1	14.2.0-4ubuntu2~24.04.1	audit	audit		6705	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libao-common	1.2.2+20180113-1.1ubuntu4	audit	audit		132604	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libapache2-mod-php	2:8.3+93ubuntu2	audit	audit		13579	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service (optional service phpsessionclean.service (php-common) stays inert in the workspace; to run it, install php-common as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	section=workspace			
+ubuntu-24.04	libaprutil1t64	1.6.3-1.1ubuntu7.1	audit	audit		77667	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libargon2-1	0~20190702+dfsg-4build1	audit	audit		229497	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libart-2.0-2	2.3.21-4	audit	audit		7838	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libasound2t64	1.2.11-1ubuntu0.3	audit	audit		127449	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libasprintf0v5	0.21-14ubuntu2	audit	audit		3614	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libatrilview3t64	1.26.2-3build2	audit	audit		23681	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libblas3	3.12.0-3build1.1	audit	audit		184396	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libblockdev-swap3	3.1.1-1ubuntu0.1	audit	audit		103609	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libcapi20-3t64	1:3.27-3.1build1	audit	audit		14209	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libcapture-tiny-perl	0.48-2	audit	audit		32025	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libcharls2	2.4.2-2build2	audit	audit		33221	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libclang-cpp19	1:19.1.1-1ubuntu1~24.04.2	audit	audit		22824	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libclass-isa-perl	0.36-7	audit	audit		22779	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libcmark0.30.2	0.30.2-6build1	audit	audit		65055	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libcups2t64	2.4.7-1.2ubuntu7.14	audit	audit		134424	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libcwidget4	0.5.18-6build1	audit	audit		34160	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libdbus-glib-1-2	0.112-3build2	audit	audit		77645	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libdigest-hmac-perl	1.04+dfsg-2	audit	audit		28092	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libdouble-conversion3	3.3.0-1build1	audit	audit		112990	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libebook-contacts-1.2-4t64	3.52.3-0ubuntu1.2	audit	audit		81529	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libenchant-2-2	2.3.3-2build2	audit	audit		124189	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libevdev2	1.13.1+dfsg-1build1	audit	audit		149033	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libexpat1-dev	2.6.1-2ubuntu0.6	audit	audit		89616	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfakekey0	0.3+git20170516-2build3	audit	audit		43131	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfcitx5config6	5.1.7-1build3	audit	audit		3978	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfdisk1	2.39.3-9ubuntu6.6	audit	audit		289747	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfilezilla-common	0.46.0-3.1ubuntu0.1	audit	audit		9229	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libflashrom1	1.3.0-2.1ubuntu2	audit	audit		98327	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libflite1	2.2-6build3	audit	audit		162759	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfreeipmi17	1.6.13-3ubuntu0.2	audit	audit		12734	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfuse2t64	2.9.9-8.1build1	audit	audit		47842	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libgavl2	2.0.0~svn6298-1build2	audit	audit		8292	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libgdk-pixbuf-2.0-0	2.42.10+dfsg-3ubuntu3.3	audit	audit		183394	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libgnome-desktop-3-20t64	44.0-5build2	audit	audit		59485	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libgnomekbd-common	3.28.1-1build3	audit	audit		42766	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libgpgmepp6t64	1.18.0-4.1ubuntu4	audit	audit		97375	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libgspell-1-2	1.12.2-1build4	audit	audit		30966	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libhtml-form-perl	6.11-1	audit	audit		176524	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libhttp-date-perl	6.06-1ubuntu0.24.04.1	audit	audit		196154	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libibumad3	50.0-2ubuntu0.2	audit	audit		13910	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libibus-1.0-dev	1.5.29-2	audit	audit		7890	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libidn12	1.42-1ubuntu0.1	audit	audit		175335	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libimecore0	1.1.5-1	audit	audit		3788	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libini-config5t64	0.6.2-2.1build1	audit	audit		3313	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libinih1	55-1ubuntu2	audit	audit		102746	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libio-socket-ssl-perl	2.085-1	audit	audit		183605	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libixml11t64	1:1.14.18-1.1ubuntu2	audit	audit		46966	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libjs-d3	3.5.17-4	audit	audit		4553	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libjson-glib-1.0-common	1.8.0-2build2	audit	audit		163056	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkasten4gui0	5:0.26.15-1build3	audit	audit		3331	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkdecorations2private10	4:5.27.11-0ubuntu2	audit	audit		6935	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libkf5codecs-data	5.115.0-0ubuntu5	audit	audit		43645	workspace	workspace							
+ubuntu-24.04	libkf5globalaccel-bin	5.115.0-0ubuntu5	audit	audit		41079	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5kiontlm5	5.115.0-0ubuntu6	audit	audit		41152	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5newstuffcore5	5.115.0-0ubuntu5	audit	audit		16785	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5newstuffwidgets5	5.115.0-0ubuntu5	audit	audit		8786	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5notifications5	5.115.0-0ubuntu6	audit	audit		41465	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkmldom1t64	1.3.0-12build1	audit	audit		28726	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libkmod2	31+20240202-2ubuntu7.2	audit	audit		297709	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	liblightcouch-java	0.2.0-1	audit	audit		8696	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	liblttng-ust1t64	2.13.7-1.1ubuntu2	audit	audit		52084	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	liblvm2cmd2.03	2.03.16-3ubuntu3.2	audit	audit		84536	workspace	workspace		Installed as a workspace package. It also carries a service (optional service dm-event.service (dmeventd) stays inert in the workspace; to run it, install dmeventd as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmath-calc-units-perl	1.07-2.1	audit	audit		3354	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmldbm-perl	2.05-4	audit	audit		22911	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmono-i18n4.0-cil	6.8.0.105+dfsg-3.6ubuntu2	audit	audit		7723	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmono-system-numerics4.0-cil	6.8.0.105+dfsg-3.6ubuntu2	audit	audit		7650	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmono-system-windows-forms4.0-cil	6.8.0.105+dfsg-3.6ubuntu2	audit	audit		5117	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmoox-handlesvia-perl	0.001009-2	audit	audit		4357	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmoox-types-mooselike-perl	0.29-2	audit	audit		4393	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmpg123-dev	1.32.5-1ubuntu1.1	audit	audit		4698	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmuffin0t64	6.0.1-2build2	audit	audit		8952	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libnamespace-autoclean-perl	0.29-2	audit	audit		27996	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libndctl6	77-2ubuntu2	audit	audit		37386	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libnet-ipv6addr-perl	1.02-1	audit	audit		25289	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libnetpbm11t64	2:11.05.02-1.1build1	audit	audit		52668	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libnextcloudsync0t64	3.11.0-1.1build4	audit	audit		4574	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libngtcp2-dev	0.12.1+dfsg-1+deb12u1build0.24.04.1	audit	audit		4334	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libnl-3-dev	3.7.0-0.3build1.1	audit	audit		7586	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libnl-route-3-200	3.7.0-0.3build1.1	audit	audit		184045	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libnotificationmanager1	4:5.27.12-0ubuntu0.1	audit	audit		34359	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libnss3	2:3.98-1ubuntu0.3	audit	audit		191488	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libogdi4.1	4.1.1+ds-3build1	audit	audit		35828	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libopenmpt0t64	0.7.3-1.1build3	audit	audit		112688	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libparallel-forkmanager-perl	2.02-1	audit	audit		3966	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libphonon4qt6-4t64	4:4.12.0-3.1build3	audit	audit		32406	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libplexus-sec-dispatcher-java	2.0-3	audit	audit		11518	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libproxy1-plugin-gsettings	0.5.4-4build1	audit	audit		25546	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libptexenc1	2023.20230311.66589-9build3	audit	audit		23783	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libqrcodegencpp1	1.8.0-1.2build1	audit	audit		15035	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libqt5script5	5.15.13+dfsg-1	audit	audit		15377	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libqt6core5compat6	6.4.2-4build3	audit	audit		49849	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libqt6positioningquick6	6.4.2-3build3	audit	audit		28286	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libqt6quick3druntimerender6	6.4.2-3build3	audit	audit		4443	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libqt6waylandcompositor6	6.4.2-5build3	audit	audit		62424	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libqt6wlshellintegration6	6.4.2-5build3	audit	audit		62428	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libregexp-pattern-license-perl	3.11.0-1	audit	audit		6930	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libreoffice-math	4:24.2.7-0ubuntu0.24.04.7	audit	audit		124299	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	libridl-java	4:24.2.7-0ubuntu0.24.04.7	audit	audit		5401	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	librttopo1	1.1.0-3build2	audit	audit		38824	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libsaxon-java	1:6.5.5-13	audit	audit		3475	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libsdl2-ttf-2.0-0	2.22.0+dfsg-1	audit	audit		12738	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libselinux1-dev	3.5-2ubuntu2.1	audit	audit		30450	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libservlet-api-java	4.0.1-2	audit	audit		19547	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libsigsegv2	2.14-1ubuntu2	audit	audit		90856	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libsm-dev	2:1.2.3-1build3	audit	audit		39906	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libsodium23	1.0.18-1ubuntu0.24.04.1	audit	audit		212158	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libspatialite8t64	5.1.0-3build1	audit	audit		31043	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libstring-license-perl	0.0.9-2ubuntu1	audit	audit		6374	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libsys-cpuaffinity-perl	1.13~03-2build3	audit	audit		6990	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libtag1v5-vanilla	1.13.1-1build1	audit	audit		47723	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libtaskmanager6	4:5.27.12-0ubuntu0.1	audit	audit		28376	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libtcl8.6	8.6.14+dfsg-1build1	audit	audit		84973	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libtemplate-perl	2.27-1ubuntu0.24.04.1	audit	audit		7112	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libthrowable-perl	1.001-2	audit	audit		4394	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libtimezonemap1	0.4.6-6ubuntu1	audit	audit		11844	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libtk-img	1:1.4.16+dfsg1-1build2	audit	audit		3800	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libtss2-tcti-mssim0t64	4.0.1-7.1ubuntu5.1	audit	audit		82830	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libvirt-daemon-driver-vbox	10.0.0-2ubuntu8.19	audit	audit		8857	workspace	workspace							
+ubuntu-24.04	libvpl2	2023.3.0-1build1	audit	audit		113876	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libvte-2.91-common	0.76.0-1ubuntu0.1	audit	audit		132806	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libvte-2.91-gtk4-0	0.76.0-1ubuntu0.1	audit	audit		4383	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libvterm0	0.3.3-2build1	audit	audit		10324	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libwayland-server0	1.22.0-2.1build1	audit	audit		181381	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libwebkitgtk-6.0-4	2.52.6-0ubuntu0.24.04.2	audit	audit		68925	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libwildmidi-config	0.4.3-1build3	audit	audit		6095	workspace	workspace							
+ubuntu-24.04	libwww-robotrules-perl	6.02-1	audit	audit		180680	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libxcb-shape0	1.15-1ubuntu2	audit	audit		175247	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libxcb-xv0	1.15-1ubuntu2	audit	audit		113400	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libxcb1	1.15-1ubuntu2	audit	audit		296613	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libxmlbeans-java	4.0.0-2	audit	audit		5225	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libxrandr-dev	2:1.5.2-2build1	audit	audit		21365	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libxrender1	1:0.9.10-1.1build1	audit	audit		216324	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libyaml-0-2	0.2.5-1build1	audit	audit		204556	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libyaml-cpp0.8	0.8.0+dfsg-6build1	audit	audit		9717	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libzopfli1	1.0.3-2	audit	audit		24141	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	lxhotkey-data	0.1.1-2build3	audit	audit		6398	workspace	workspace							
+ubuntu-24.04	lxmusic	0.4.7-2build2	audit	audit		4444	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	lxrandr	0.3.2-1.1build2	audit	audit		7333	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	manpages-de	4.21.0-2	audit	audit		26484	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	manpages-dev	6.7-2	audit	audit		167015	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	manpages-pt-br	4.21.0-2	audit	audit		15255	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	mate-desktop	1.26.2-1.1build3	audit	audit		11093	application	application							
+ubuntu-24.04	mlock	8:2007f~dfsg-7build3	audit	audit		10768	workspace	workspace							
+ubuntu-24.04	moreutils	0.69-1	audit	audit		11479	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	munin-plugins-core	2.0.75-1ubuntu1	audit	audit		5564	workspace	workspace							
+ubuntu-24.04	nagios-nrpe-server	4.1.0-1ubuntu3	audit	audit		5143	system-module	system-module			system-module	debtags=system-module			
+ubuntu-24.04	ncurses-term	6.4+20240113-1ubuntu2.2	audit	audit		292913	workspace	workspace							
+ubuntu-24.04	netcat-openbsd	1.226-1ubuntu2	audit	audit		35300	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	node-ansi-escapes	5.0.0+really.4.3.1-1	audit	audit		20369	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-cjs-module-lexer	1.2.3+dfsg-1	audit	audit		27707	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-deep-equal	2.2.3+~cs43.15.94-1	audit	audit		19815	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-iferr	1.0.2+~1.0.2-1	audit	audit		21078	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-inherits	2.0.4-6	audit	audit		22431	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-ini	3.0.1-2	audit	audit		21596	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-ip-regex	4.3.0+~4.1.1-1	audit	audit		20543	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-merge-stream	2.0.0+~1.1.2-2	audit	audit		20446	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-regenerator-transform	0.15.2+~0.10.8-1	audit	audit		19384	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-validate-npm-package-license	3.0.4-2	audit	audit		21820	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-wcwidth.js	1.0.2-2	audit	audit		22148	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	openssh-server	1:9.6p1-3ubuntu13.20	audit	audit		246261	system-module	system-module			system-module	debtags=system-module			
+ubuntu-24.04	os-prober	1.81ubuntu4	audit	audit		286584	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	phonon4qt5-backend-vlc	0.12.0-3build3	audit	audit		13030	workspace	workspace							
+ubuntu-24.04	phonon4qt6-backend-vlc	0.12.0-3build3	audit	audit		32253	workspace	workspace							
+ubuntu-24.04	php-composer-class-map-generator	1.1.0-2	audit	audit		3718	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	pigz	2.8-1	audit	audit		74654	workspace	workspace							
+ubuntu-24.04	pim-data-exporter	4:23.08.5-0ubuntu3	audit	audit		29617	application	application			application	appstream=application			
+ubuntu-24.04	plasma-welcome	5.27.11-0ubuntu3.2	audit	audit		22722	choice	application	application|device-add-on		application	appstream=application			
+ubuntu-24.04	pluma-common	1.26.1-2build3	audit	audit		10402	application	application							
+ubuntu-24.04	postgresql-client	16+257build1.1	audit	audit		8487	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	pylint	3.0.3-2	audit	audit		5648	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	python3-aiodns	3.1.1-1	audit	audit		10280	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-argcomplete	3.1.4-1ubuntu0.1	audit	audit		24203	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-cachetools	5.3.0-2	audit	audit		3459	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-certbot	2.9.0-1	audit	audit		22541	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-cryptography	41.0.7-4ubuntu0.4	audit	audit		148160	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-debugpy	1.8.0+ds-4ubuntu4	audit	audit		5301	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-fasteners	0.18-2	audit	audit		15792	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-hyperframe	6.0.0-1	audit	audit		43938	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-inflect	7.0.0-1	audit	audit		62439	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-influxdb	5.3.1-6	audit	audit		3506	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-jsonschema-specifications	2023.12.1-1	audit	audit		14140	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-kerberos	1.1.14-3.1build9	audit	audit		7499	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-levenshtein	0.25.1-2	audit	audit		3327	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-matplotlib-inline	0.1.6-2	audit	audit		14449	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-nacl	1.5.0-4build1	audit	audit		25704	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-nbconvert	6.5.3-5	audit	audit		5060	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pure-eval	0.2.2-1	audit	audit		14450	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pyasyncore	1.0.2-2	audit	audit		44400	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pynvim	0.5.0-1	audit	audit		10641	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pyqt5.qtsql	5.15.10+dfsg-1build6	audit	audit		3889	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pyqt6.qtquick	6.6.1-2build4	audit	audit		8845	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pyside2.qtprintsupport	5.15.13-1	audit	audit		5121	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pyside2.qtwebenginewidgets	5.15.13-1	audit	audit		5112	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pyside2.qtxml	5.15.13-1	audit	audit		5547	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-qtconsole	5.5.1-1	audit	audit		3189	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-rlpycairo	0.3.0-3	audit	audit		9597	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-snowballstemmer	2.2.0-4build1	audit	audit		8038	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-soupsieve	2.5-1	audit	audit		62734	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-speechd	0.12.0~rc2-2build3	audit	audit		126683	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-tornado	6.4.0-1ubuntu0.8	audit	audit		43384	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-websockets	10.4-1	audit	audit		27886	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-werkzeug	3.0.1-3ubuntu0.2	audit	audit		7744	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-wxgtk4.0	4.2.1+dfsg-3build2	audit	audit		9067	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	qmake6	6.4.2+dfsg-21.1build5	audit	audit		5160	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	qml-module-qtquick-controls2	5.15.13+dfsg-1	audit	audit		43235	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	qml-module-qtquick-shapes	5.15.13+dfsg-1ubuntu0.1	audit	audit		13538	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	qml6-module-qt-labs-folderlistmodel	6.4.2+dfsg-4build3	audit	audit		38980	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	qml6-module-qtquick-controls	6.4.2+dfsg-4build3	audit	audit		45039	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	qpdfview-djvu-plugin	0.5.0+ds-4build4	audit	audit		7727	application	application							
+ubuntu-24.04	qsynth	0.9.13-1build3	audit	audit		4299	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	qt5-qmltooling-plugins	5.15.13+dfsg-1ubuntu0.1	audit	audit		3962	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	qt6-documentation-tools	6.4.2-3build3	audit	audit		4334	workspace	workspace							
+ubuntu-24.04	r-cran-survival	3.5-8-1	audit	audit		6160	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	rpcsvc-proto	1.4.2-0ubuntu7	audit	audit		142751	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	rtmpdump	2.4+20151223.gitfa8646d.1-2build7	audit	audit		10264	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (rtmpgw) beside user commands (rtmpdump): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
+ubuntu-24.04	s-nail	14.9.24-2build2	audit	audit		4540	workspace	workspace							
+ubuntu-24.04	sgml-base	1.31	audit	audit		191794	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (install-sgmlcatalog in sbin); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
+ubuntu-24.04	smbclient	2:4.19.5+dfsg-4ubuntu9.8	audit	audit		61058	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	debtags=workspace			
+ubuntu-24.04	sysbench	1.0.20+ds-6build2	audit	audit		5422	workspace	workspace							
+ubuntu-24.04	tali	1:40.9-1build2	audit	audit		36623	application	application			application	appstream=application; debtags=application; section=application			
+ubuntu-24.04	tcllib	1.21+dfsg-1	audit	audit		4674	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	texlive-lang-english	2023.20240207-1	audit	audit		6168	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	texlive-lang-french	2023.20240207-1	audit	audit		5798	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	texlive-lang-german	2023.20240207-1	audit	audit		6404	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	texlive-pstricks	2023.20240207-1	audit	audit		7740	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	texlive-publishers	2023.20240207-1	audit	audit		5472	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	tix	8.4.3-13	audit	audit		11308	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	upower	1.90.3-1	audit	audit		137928	system-module	system-module			system-module	debtags=system-module			
+ubuntu-24.04	vlc-plugin-qt	3.0.20-3build6	audit	audit		44984	workspace	workspace							
+ubuntu-24.04	wine64	9.0~repack-4build3	audit	audit		15832	workspace	workspace							
+ubuntu-24.04	wireplumber	0.4.17-1ubuntu4.1	audit	audit		104708	workspace	workspace							
+ubuntu-24.04	xfce4-goodies	4.18.2build1	audit	audit		30261	application	application			application	debtags=application			
+ubuntu-24.04	xfonts-utils	1:7.7+6build3	audit	audit		171019	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (update-fonts-alias) beside user commands (bdftopcf): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
+ubuntu-24.04	xxd	2:9.1.0016-1ubuntu7.20	audit	audit		91322	workspace	workspace							
+ubuntu-24.04	yudit-common	3.1.0-1	audit	audit		6407	application	application							
