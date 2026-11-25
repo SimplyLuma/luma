@@ -701,6 +701,8 @@ class SetupWindow(Gtk.ApplicationWindow):
         keys.connect("key-released", self._key_released)
         self.add_controller(keys)
         self.connect("notify::default-height", lambda *_a: self._fit())
+        self._page_size = 0.0
+        self.body.get_vadjustment().connect("changed", self._body_resized)
         self.connect("realize", lambda *_a: GLib.idle_add(lambda: (self._fit(), False)[1]))
         if frame is not None:
             self._finishing = True
@@ -773,11 +775,40 @@ class SetupWindow(Gtk.ApplicationWindow):
         height = (self.get_height() or self.get_default_size()[1]) / factor
         if height <= 0:
             return
-        room = height - (48 if self.phone else 40) - 60 - 72
+        # What the sheet needs besides the body (grab, header, footer), measured: the footer's height
+        # differs per page and on a phone it is about 160, so fixed guesses overflowed a short window.
+        others = 0
+        child = self.sheet.get_first_child()
+        while child is not None:
+            if child is not self.body and child.get_visible():
+                others += child.measure(Gtk.Orientation.VERTICAL, -1)[0]
+            child = child.get_next_sibling()
+        room = height - (48 if self.phone else 40) - others
         self.body.set_max_content_height(max(200, room))
         if not self.phone:
             width = self.get_width() / factor
             self.sheet.set_size_request(min(720, max(320, width - 32)) if width else 720, -1)
+
+    def _body_resized(self, adjustment: Gtk.Adjustment) -> None:
+        """The body got taller or shorter (keyboard up, window resized): GTK scrolls only on a focus
+        change, so the focused field could be left outside the visible part."""
+        if adjustment.get_page_size() != self._page_size:
+            self._page_size = adjustment.get_page_size()
+            GLib.idle_add(lambda: (self._reveal_focus(), False)[1])
+
+    def _reveal_focus(self) -> None:
+        focus = self.get_focus()
+        if focus is None or not focus.is_ancestor(self.stack):
+            return
+        ok, bounds = focus.compute_bounds(self.stack)
+        if not ok:
+            return
+        adjustment = self.body.get_vadjustment()
+        top, bottom = bounds.get_y() - 12, bounds.get_y() + bounds.get_height() + 12
+        if top < adjustment.get_value():
+            adjustment.set_value(top)
+        elif bottom > adjustment.get_value() + adjustment.get_page_size():
+            adjustment.set_value(bottom - adjustment.get_page_size())
 
     # -- pages -------------------------------------------------------------------------
     @property
