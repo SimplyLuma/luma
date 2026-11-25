@@ -35,6 +35,11 @@ def install(report):
         transaction.add_default_dependency_sources()
         def ready(tx):
             operations = tx.get_operations()
+            from .flatpak_guard import reserved_apps
+            refused = reserved_apps(operations)
+            if refused:
+                progress_state["reserved"] = refused
+                return False
             aggregate.expect(len(operations),
                              sum(op.get_download_size() or 0 for op in operations))
             return not (controller and controller.cancelled.is_set())
@@ -77,6 +82,9 @@ def install(report):
             transaction.run(cancellation)
 
         except GLib.Error as error:
+            if progress_state.get("reserved"):
+                from .backends import RESERVED_REFUSAL
+                raise InstallerError(RESERVED_REFUSAL) from error
             if cancellation.is_cancelled() and progress_state["started"] == 0:
                 raise Cancelled("Installation cancelled.") from error
             if error.matches(Flatpak.error_quark(), Flatpak.Error.REF_NOT_FOUND):
