@@ -419,10 +419,22 @@ def _open_stub(path: str, name: str, app: str = "") -> int:
     return open_beneath(runtime_dir(), _under(path, runtime_dir()))
 
 
+# statvfs f_flag -> mount flag, for the flags a bind remount must keep (a user namespace may not
+# clear a flag its mount was locked with: EPERM).
+# (ST_NOSUID 2, ST_NODEV 4, ST_NOEXEC 8, ST_NOATIME 1024, ST_NODIRATIME 2048, ST_RELATIME 4096)
+_KEPT_FLAGS = ((2, _MS_NOSUID), (4, _MS_NODEV), (8, _MS_NOEXEC), (1024, 1024), (2048, 2048), (4096, 1 << 21))
+
+
 def _read_only(target: int) -> None:
-    """The mount on ``target`` read-only: an application cannot change, label or fill its stub."""
-    _check(_libc().mount(None, _fd_path(target).encode(), None, _MS_REMOUNT | _MS_BIND | _MS_RDONLY, None),
-           "read-only stub")
+    """The mount on ``target`` read-only: an application cannot change, label or fill its stub. Its
+    other flags are kept (the image's closed stub comes from a mount a keeper may not loosen)."""
+    path = _fd_path(target)
+    kept = os.statvfs(path).f_flag
+    flags = _MS_REMOUNT | _MS_BIND | _MS_RDONLY
+    for found, flag in _KEPT_FLAGS:
+        if kept & found:
+            flags |= flag
+    _check(_libc().mount(None, path.encode(), None, flags, None), "read-only stub")
 
 
 def _same_fd(one: int, other: int) -> bool:
