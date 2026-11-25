@@ -207,10 +207,10 @@
   },
   {
    "name": "sync-lower",
-   "about": "The same page scrolled 400 px, inside its range now that What syncs lists six rows (design-center 49153a5; at 600 Settings stops at its end, about 495, where the reference keeps moving), with What syncs' card whole: App data, Devices, Recovery key",
+   "about": "The same page scrolled 413 px, inside its range now that What syncs lists six rows (design-center 49153a5; at 600 Settings stops at its end, about 495, where the reference keeps moving). The window's top edge cuts What syncs' card between Apps installed's line and App data's title, clear of both, so both sides name the card after the same first row; Recovery key stays whole: App data, Devices, Recovery key",
    "spec": [
     {
-     "eval": "(() => { document.querySelector('#stage .cfpage').style.marginTop = '-400px'; })()",
+     "eval": "(() => { document.querySelector('#stage .cfpage').style.marginTop = '-413px'; })()",
      "wait": 300
     }
    ],
@@ -218,7 +218,7 @@
     {
      "env": {
       "LUMA_SETTINGS_PAGE": "sync",
-      "LUMA_SETTINGS_SCROLL": "400"
+      "LUMA_SETTINGS_SCROLL": "413"
      }
     }
    ]
@@ -316,10 +316,10 @@
   },
   {
    "name": "newkey-lower",
-   "about": "The same page scrolled 380 px (the new-key page is shorter: no storage bar; inside its range with What syncs at six rows, its card whole): the held-requests line under Devices, Replaced today · not saved yet",
+   "about": "The same page scrolled 363 px (the new-key page is shorter: no storage bar; inside its range with What syncs at six rows; the top edge cuts What syncs' card clear of any row title): the held-requests line under Devices, Replaced today · not saved yet",
    "spec": [
     {
-     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.settings('newkey', 2); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; page.style.marginTop = '-380px'; })()",
+     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.settings('newkey', 2); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; page.style.marginTop = '-363px'; })()",
      "wait": 500
     }
    ],
@@ -329,7 +329,7 @@
       "LUMA_SETTINGS_PAGE": "sync",
       "LUMA_SETTINGS_SYNC_STATE": "newkey",
       "LUMA_SETTINGS_SYNC_HELD": "2",
-      "LUMA_SETTINGS_SCROLL": "380"
+      "LUMA_SETTINGS_SCROLL": "363"
      }
     }
    ]
