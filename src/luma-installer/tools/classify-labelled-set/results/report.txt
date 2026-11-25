@@ -1,13 +1,16 @@
 Labelled set: 953 requests (fedora 308, ubuntu 645); 10 names missing from the release; 0 unlabelled.
-Agreement: 940/953 = 98.64% (fedora 303/308, ubuntu 637/645). Gate: >= 98 %.
+Agreement: 938/953 = 98.43% (fedora 302/308, ubuntu 636/645). Gate: >= 98 %.
+Counting the labeller's alternative kind too: 938/953 = 98.43%.
 Applications classified as system modules or system tools: 0 (gate: 0).
 Non-system packages silently classified as system modules or system tools: 0 (gate: 0).
-Choices (the person picks): 108; agreeing (label among the candidates): 104.
-Agreement with ADR-052's literal rules (the ADR column where a label disputes them): 926/953 = 97.17%.
-Rows where the label differs from ADR-052's literal rules: 34; the classifier follows the label in 14.
+Packages with a launcher put in a workspace or device add-on: 0 (gate: 0).
+Read from the package file (not only indices): 951/953.
+Choices (the person picks): 126; agreeing (label among the candidates): 122.
+Agreement with ADR-052's literal rules (the ADR column where a label disputes them): 924/953 = 96.96%.
+Rows where the label differs from ADR-052's literal rules: 34; the classifier follows the label in 13.
 
 Label distribution: workspace 599, system-module 142, application 128, device-add-on 53, system-tool 25, source 3, device-request 3
-Disagreements by (label -> classifier): system-module->workspace 3, system-tool->application 2, device-add-on->workspace 2, system-module->choice 2, workspace->device-add-on 1, system-tool->choice 1, workspace->application 1, workspace->choice 1
+Disagreements by (label -> classifier): system-module->workspace 3, system-tool->application 3, device-add-on->workspace 2, workspace->application 2, system-module->choice 2, workspace->device-add-on 1, system-tool->choice 1, workspace->choice 1
 
 Disagreements:
   ubuntu:init: label system-module, classifier workspace [ADR rules: workspace] [label note: a meta for the host's init; its member is host-provided, so nothing of its own is judged]
@@ -19,6 +22,9 @@ Disagreements:
       - maintenance or boot-image hook /usr/share/initramfs-tools/hooks/fuse stays inert (fuse3)
       - a mount helper: /sbin/mount.fuse (fuse3)
       - system parts beside what a person uses directly: the person chooses
+  ubuntu:wireshark: label system-tool, classifier application
+      - launcher org.wireshark.Wireshark.desktop runs a program from the package (wireshark)
+      - its commands (wireshark) start in its sandbox
   ubuntu:rpi-imager: label system-tool, classifier application [ADR rules: application] [label note: ADR names rpi-imager a system tool, but it has no exec.path, setuid or pkexec launcher; it uses udisks2]
       - launcher org.raspberrypi.rpi-imager.desktop runs a program from the package (rpi-imager)
       - its commands (rpi-imager) start in its sandbox
@@ -35,8 +41,11 @@ Disagreements:
       - optional service wg-quick@.service (wireguard-tools) stays inert in the workspace; to run it, install wireguard-tools as a system module
       - administration commands (wg) beside no sbin location: the person chooses
   fedora:xdg-desktop-portal: label system-module, classifier workspace [ADR rules: workspace] [label note: the portal frontend: session infrastructure with user units only]
-      - a desktop component (/usr/lib/systemd/user/xdg-desktop-portal-rewrite-launchers.service): it changes the desktop for everyone
+      - a desktop component (/usr/share/dbus-1/services/org.freedesktop.impl.portal.PermissionStore.service): it changes the desktop for everyone
       - the image carries it; this copy serves the workspace
+  fedora:dnf5-plugins: label workspace, classifier application
+      - maintenance or boot-image hook /usr/lib/systemd/system/dnf-makecache.service stays inert (dnf5)
+      - data or plugins for the application dnf5: added to that application's tree
   fedora:fedora-release-workstation: label system-module, classifier workspace [ADR rules: workspace] [label note: an empty variant package; its content is in base packages]
       - transitional: no files of its own, brings fedora-release-common
       - a typed package command: the workspace
