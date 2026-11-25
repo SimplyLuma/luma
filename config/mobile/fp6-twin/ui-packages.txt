@@ -4,6 +4,3 @@
 
 gdm-1:50.2-1.fc44
 wlr-randr-0:0.5.0-3.fc44
-# The twin has no Luma package pool: it keeps Fedora's flatpak (the physical
-# layer installs Luma's, see compose-fp6-rootfs.sh).
-flatpak-1.18.1-1.fc44
