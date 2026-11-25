@@ -628,6 +628,9 @@ class NotesWindow(AppWindow):
             self.sidebar_list.select_row(row)
         return row
 
+    def save_state(self) -> dict:
+        return {"note": self.current.id} if self.current is not None else {}
+
     def _select_row_for(self, note_id: str) -> None:
         row = self.note_rows.get(note_id)
         if row is None:
@@ -1806,11 +1809,34 @@ class NotesApplication(Adw.Application):
         Adw.Application.do_startup(self)
         install_appkit()
         _install_notes_style()
+        # The note shown and the files open come back after a restart and on
+        # other devices (ADR-055).
+        from luma_appkit import restore
+        restore.enable(self, self._restore_window)
+
+    def _restore_window(self, key: str, state: dict) -> None:
+        if key.startswith("file:"):
+            from .notes_file import TextFileWindow
+            window = TextFileWindow(self, Gio.File.new_for_uri(key[len("file:"):]))
+            window.restore_state(state)
+        else:
+            from .notes_lumaui import NotesLumaWindow
+            window = NotesLumaWindow(self)
+            if state.get("note"):
+                window._select_row_for(state["note"])
+        window.restore_key = key
+        window.present()
 
     def do_activate(self) -> None:
+        from luma_appkit import restore
+        if not self.get_windows() and restore.restore(self):
+            return
         from .notes_lumaui import NotesLumaWindow
         window = next((window for window in self.get_windows() if isinstance(window, NotesWindow)), None)
-        (window or NotesLumaWindow(self)).present()
+        if window is None:
+            window = NotesLumaWindow(self)
+            window.restore_key = "main"
+        window.present()
 
     def do_open(self, files, _n_files, _hint) -> None:
         if os.environ.get("LUMA_NOTES_FIXTURE"):
@@ -1820,7 +1846,10 @@ class NotesApplication(Adw.Application):
         for file in files:
             window = next((window for window in self.get_windows()
                            if isinstance(window, TextFileWindow) and window.file.equal(file)), None)
-            (window or TextFileWindow(self, file)).present()
+            if window is None:
+                window = TextFileWindow(self, file)
+                window.restore_key = "file:" + file.get_uri()
+            window.present()
 
     def _active_window_changed(self, *_arguments) -> None:
         window = self.get_active_window()

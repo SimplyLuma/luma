@@ -879,6 +879,17 @@ tile's accessible name; sharing that window still shows it. Screen tiles
 leave such windows out of their clones, so a screen preview shows what the
 screen share will. Tests: `tests/mutter/window-capture`. Shell .197.
 
+`0383-app-permissions-folder-offer-and-review.patch` (ADR-052 step 3): a
+`Refused(app, folder)` from `org.projectluma.AppPermissions1` becomes the
+standard notification banner from the app's source, the Settings icon as the
+Shell's badge (`lumaShellBadge`), "Music folder" / "Let Tide use your Music
+folder?", Allow and Not now (`AnswerOffer`; dismiss is Not now). On a TV the
+same banner at x1.5, top right, focus on Not now. `ReviewRequested` becomes
+Valet's "Kiln installed" notification whose Review runs `luma-install
+--review`. `lumaPermissionOffer.showOffer()` is the offer surface the layer
+permission offer (0381) can share. Tests: `tests/gnome-shell/app-permissions-policy.js`.
+Shell .208.
+
 `0385-notification-lip-ink-on-the-phone.patch`: the phone presentation
 paints the notification lip in the Dock's dark palette in every appearance
 mode (`src/luma-shell-presentation/presentation.css`) and turns the lip's
@@ -952,3 +963,5 @@ the plate helper follows group transforms (Prairie r42 draws the r40 art
 the tile's size in layout so a clip that sizes to its child stays the tile;
 banners, offers and the overlay indicator draw icons as before. Tests: `icon-mask-policy.js`, `app-icon-plate.js`
 (in `%check`); conform `shelf-dock` (pixel mode, against shelf-2). Shell .206.
+
+`0399-st-clamp-negative-margins-and-padding.patch`: StThemeNode stores margins and padding unsigned, so a negative value (`margin-left: -2px`) read back as 4294967294 px and the actor asked for a ~4.3e9 px width; its parent then laid out at 0 px (Connect Sync's phone page, #543). Clutter margins can't be negative, so St clamps a negative margin or padding to 0. `src/st/test-theme.c` covers both. Shell .207.

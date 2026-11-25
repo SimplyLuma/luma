@@ -41,14 +41,14 @@ Design: design-center 4933aaa, mockups/overlay-perms.
  js/ui/lumaLayerShell.js               | 191 +++------
  js/ui/lumaLayerShellIndicator.js      | 575 ++++++++++++++++++++++++++
  js/ui/lumaLayerShellIndicatorModel.js | 134 ++++++
- js/ui/messageList.js                  |  31 +-
+ js/ui/messageList.js                  |  19 +-
  js/ui/panel.js                        |  64 ++-
- 7 files changed, 981 insertions(+), 143 deletions(-)
+ 7 files changed, 972 insertions(+), 140 deletions(-)
  create mode 100644 js/ui/lumaLayerShellIndicator.js
  create mode 100644 js/ui/lumaLayerShellIndicatorModel.js
 
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 73ebd59..df3547f 100644
+index 0ee675c..9f9390d 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
 @@ -2705,7 +2705,10 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
@@ -63,7 +63,7 @@ index 73ebd59..df3547f 100644
  .luma-notification-lip .notification-banner.luma-lip-card .luma-notification-tile .message-source-icon,
  .luma-notification-lip .notification-banner.luma-lip-card .luma-notification-tile .luma-notification-tile-image { icon-size: 34px; }
  .luma-notification-lip .notification-banner.luma-lip-card .luma-notification-tile-glyph {
-@@ -3287,3 +3290,125 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+@@ -3314,3 +3317,125 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
  .luma-dockf-applications .luma-dockf-cell-name { height: 34px; }
  
  .luma-dockf-applications .luma-dockf-grid { padding: 12px; spacing: 8px; }
@@ -190,7 +190,7 @@ index 73ebd59..df3547f 100644
 +/* The remote's focus is a white ring; the fill and ink stay as they are. */
 +.luma-ov-toast-tv .luma-ov-toast-actions .luma-ov-toast-button:focus { box-shadow: 0 0 0 4.5px #ffffff; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index 3f728c2..46446ac 100644
+index dd70305..77d1f25 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
 @@ -101,6 +101,8 @@
@@ -1196,7 +1196,7 @@ index 0000000..d9ca0e1
 +    return posture === 'tv' ? 'not-now' : null;
 +}
 diff --git a/js/ui/messageList.js b/js/ui/messageList.js
-index 9922cf5..98ccd28 100644
+index 4c3c3f6..98ccd28 100644
 --- a/js/ui/messageList.js
 +++ b/js/ui/messageList.js
 @@ -22,8 +22,11 @@ const MAX_NOTIFICATION_BUTTONS = 3;
@@ -1221,22 +1221,9 @@ index 9922cf5..98ccd28 100644
                  clip.add_effect_with_name('luma-tile-mask', mask);
              } catch (error) {
                  // Without a shader path the tile still clips its own fill.
-@@ -835,17 +838,30 @@ export const Message = GObject.registerClass({
-         // the app's full-colour tile, as does a symbolic image file: a glyph
-         // drawn at tile size is what made a mail notification's icon look
-         // tiny on its card.
--        const showImage = !!image && isPicture(image);
-+        const showImage = !!image && isPicture(image) && !this._lumaShellBadge;
-         this._tileImage.gicon = showImage ? image : null;
-         this._tileImage.visible = showImage;
-         sourceIcon.visible = !showImage;
--        this._appBadgeIcon.gicon = sourceIcon.gicon;
--        this._appBadge.visible = showImage;
-+        // The Shell's own badge on an app's tile (the Settings icon on a
-+        // permission offer). Only the Shell sets it: no notification an app
-+        // sends can carry it.
-+        this._appBadgeIcon.gicon = this._lumaShellBadge ?? sourceIcon.gicon;
-+        this._appBadge.visible = showImage || !!this._lumaShellBadge;
+@@ -845,10 +848,20 @@ export const Message = GObject.registerClass({
+         this._appBadgeIcon.gicon = this._lumaShellBadge ?? sourceIcon.gicon;
+         this._appBadge.visible = showImage || !!this._lumaShellBadge;
          syncAppIconPlate(this._appBadgeIcon, this._appBadgeClip, 16);
 +        // The Shell's badge sits 2 px inside the tile's corner (its ring
 +        // flush with the tile), as the standard banner's; an app's own badge
@@ -1256,23 +1243,6 @@ index 9922cf5..98ccd28 100644
          const glyph = !showImage && isGlyphIcon(sourceIcon.gicon);
          this._tileGlyph = glyph;
          this._tileShowsImage = showImage;
-@@ -1017,6 +1033,7 @@ class NotificationMessage extends Message {
-         super(notification.source);
- 
-         this.notification = notification;
-+        this._lumaShellBadge = notification.lumaShellBadge ?? null;
- 
-         notification.connectObject(
-             'action-added', (_, action) => this._addAction(action),
-@@ -1063,6 +1080,8 @@ class NotificationMessage extends Message {
- 
-     useCardLayout() {
-         super.useCardLayout();
-+        if (this._lumaShellBadge)
-+            this._syncTile();
-         this._syncActionButtons();
-         this._syncInlineReplyStyle();
-         this._header.closeButton.visible = this.canClose();
 diff --git a/js/ui/panel.js b/js/ui/panel.js
 index 6f4052a..7dfb0f1 100644
 --- a/js/ui/panel.js

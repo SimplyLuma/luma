@@ -73,6 +73,12 @@ _MS_BIND = 4096
 _MS_REC = 16384
 _MS_SHARED = 1 << 20
 _MNT_DETACH = 2
+_UMOUNT_NOFOLLOW = 8
+_SYS_OPENAT2 = 437  # the same number on x86_64 and aarch64
+_RESOLVE_NO_MAGICLINKS = 0x02
+_RESOLVE_NO_SYMLINKS = 0x04
+_RESOLVE_BENEATH = 0x08
+_BACKENDS = ("bwrap", "podman")
 
 
 def runtime_dir() -> Path:
@@ -112,22 +118,33 @@ def selinux_refusals() -> bool:
 
 def stub(folder: str) -> Path:
     """The refusal stub for one folder name, made if needed."""
-    if selinux_refusals():
+    if selinux_refusals() and plain(folder):
         root = runtime_dir() / "luma-refused"
         path = root / folder
+        label = f"unconfined_u:object_r:{REFUSED_TYPE}:s0".encode()
         try:
-            root.mkdir(mode=0o755, exist_ok=True)
-            path.mkdir(mode=0o755, exist_ok=True)
+            # Anything in the runtime directory may have been replaced by a link.
             for item in (root, path):
-                label = f"unconfined_u:object_r:{REFUSED_TYPE}:s0".encode()
-                if os.getxattr(item, "security.selinux").rstrip(b"\0") != label:
-                    os.setxattr(item, "security.selinux", label)
-            info = path.lstat()
-            if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not any(path.iterdir()):
+                try:
+                    item.mkdir(mode=0o755)
+                except FileExistsError:
+                    pass
+                info = item.lstat()
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                    return CLOSED_STUB
+            for item in (root, path):
+                if os.getxattr(item, "security.selinux", follow_symlinks=False).rstrip(b"\0") != label:
+                    os.setxattr(item, "security.selinux", label, follow_symlinks=False)
+            if not any(path.iterdir()):
                 return path
         except OSError:
             pass
     return CLOSED_STUB
+
+
+def plain(name: object) -> bool:
+    """A visible top-level folder name: no separator, not hidden, not "." or ".."."""
+    return isinstance(name, str) and bool(name) and "/" not in name and "\0" not in name and not name.startswith(".")
 
 
 def view_root(app: str, instance: str) -> Path:
@@ -156,7 +173,59 @@ def bind(source: str, target: str) -> None:
 
 
 def unmount(target: str) -> None:
-    _check(_libc().umount2(target.encode(), _MNT_DETACH), f"unmount {target}")
+    _check(_libc().umount2(target.encode(), _MNT_DETACH | _UMOUNT_NOFOLLOW), f"unmount {target}")
+
+
+class _OpenHow(ctypes.Structure):
+    _fields_ = [("flags", ctypes.c_uint64), ("mode", ctypes.c_uint64), ("resolve", ctypes.c_uint64)]
+
+
+def openat2(directory: int, path: str, flags: int, resolve: int) -> int:
+    libc = _libc()
+    libc.syscall.restype = ctypes.c_long
+    how = _OpenHow(flags, 0, resolve)
+    result = libc.syscall(ctypes.c_long(_SYS_OPENAT2), ctypes.c_int(directory), path.encode(), ctypes.byref(how),
+                          ctypes.c_size_t(ctypes.sizeof(how)))
+    if result < 0:
+        error = ctypes.get_errno()
+        raise OSError(error, f"open {path}: {os.strerror(error)}")
+    return int(result)
+
+
+def open_beneath(root: str | Path, relative: str, *, create: bool = False) -> int:
+    """An O_PATH descriptor of ``root/relative`` reached without following any link and
+    without leaving ``root``; with ``create``, missing folders on the way are made."""
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC
+    resolve = _RESOLVE_BENEATH | _RESOLVE_NO_SYMLINKS | _RESOLVE_NO_MAGICLINKS
+    descriptor = os.open(str(root), flags | os.O_NOFOLLOW)
+    try:
+        for part in [part for part in relative.split("/") if part]:
+            if part in (".", ".."):
+                raise OSError(22, f"{relative}: not a plain path")
+            if create:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=descriptor)
+                except FileExistsError:
+                    pass
+            following = openat2(descriptor, part, flags, resolve)
+            os.close(descriptor)
+            descriptor = following
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def _fd_path(descriptor: int) -> str:
+    return f"/proc/self/fd/{descriptor}"
+
+
+def _under(path: str, root: Path) -> str:
+    """``path`` relative to ``root``; refused if it is not plainly below it."""
+    relative = os.path.relpath(path, str(root))
+    if relative.startswith("..") or os.path.isabs(relative) or "/../" in f"/{relative}/":
+        raise OSError(1, f"{path} is not under {root}")
+    return relative
 
 
 def make_shared(target: str) -> None:
@@ -188,32 +257,77 @@ def sync(entries: list[dict[str, object]], *, share_root: str = "") -> list[str]
 
     ``entries``: {"view": path, "stub": path, "real": path, "granted": bool}.
     The stub stays at the bottom; a grant is the real folder on top of it.
-    Returns what changed.
+    Every folder is opened without following links and bound from its
+    descriptor: an application that can write to the runtime directory cannot
+    point a view, a stub or a grant anywhere else. Returns what changed.
     """
     changed: list[str] = []
+    runtime, person = runtime_dir(), home()
     if share_root:
-        if mount_points().get(share_root, 0) == 0:
-            bind(share_root, share_root)
-            make_shared(share_root)
+        share = open_beneath(runtime, _view_path(share_root), create=True)
+        try:
+            if mount_points().get(share_root, 0) == 0:
+                bind(_fd_path(share), share_root)
+                make_shared(share_root)
+        finally:
+            os.close(share)
     for entry in entries:
         view, stub_path, real = str(entry["view"]), str(entry["stub"]), str(entry["real"])
         granted = bool(entry.get("granted"))
-        Path(view).mkdir(mode=0o700, parents=True, exist_ok=True)
+        name = os.path.basename(real)
+        if not plain(name) or real != str(person / name) or os.path.basename(view) != name:
+            raise OSError(1, f"refused view entry for {name!r}")
+        relative = _view_path(view)
         for _ in range(8):
-            stacked = mount_points().get(view, 0)
-            top_real = stacked > 0 and _same(view, real)
-            if stacked == 0:
-                bind(stub_path, view)
-                changed.append(f"stub {view}")
-            elif granted and not top_real:
-                bind(real, view)
-                changed.append(f"grant {view}")
-            elif not granted and top_real:
-                unmount(view)
-                changed.append(f"revoke {view}")
-            else:
-                break
+            target = open_beneath(runtime, relative, create=True)
+            try:
+                stacked = mount_points().get(view, 0)
+                real_fd = open_beneath(person, name)
+                try:
+                    top_real = stacked > 0 and _same_fd(target, real_fd)
+                    if stacked == 0:
+                        source = _open_stub(stub_path, name)
+                        try:
+                            bind(_fd_path(source), _fd_path(target))
+                        finally:
+                            os.close(source)
+                        changed.append(f"stub {view}")
+                    elif granted and not top_real:
+                        bind(_fd_path(real_fd), _fd_path(target))
+                        changed.append(f"grant {view}")
+                    elif not granted and top_real:
+                        unmount(view)
+                        changed.append(f"revoke {view}")
+                    else:
+                        break
+                finally:
+                    os.close(real_fd)
+            finally:
+                os.close(target)
     return changed
+
+
+def _view_path(path: str) -> str:
+    """A path below ``$XDG_RUNTIME_DIR/luma-permissions/views``, relative to the runtime directory."""
+    relative = _under(path, runtime_dir())
+    if not relative.startswith("luma-permissions/views/"):
+        raise OSError(1, f"{path} is not a view")
+    return relative
+
+
+def _open_stub(path: str, name: str) -> int:
+    """The stub for ``name``: the image's closed one, or the labelled one in the runtime directory."""
+    if path == str(CLOSED_STUB):
+        return os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    refused = runtime_dir() / "luma-refused"
+    if path != str(refused / name):
+        raise OSError(1, f"refused stub {path}")
+    return open_beneath(runtime_dir(), f"luma-refused/{name}")
+
+
+def _same_fd(one: int, other: int) -> bool:
+    a, b = os.fstat(one), os.fstat(other)
+    return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
 
 
 def _enter(pid: int) -> None:
@@ -289,7 +403,7 @@ class View:
     def __init__(self, app: str, instance: str, granted: set[str], *, backend: str = "bwrap",
                  root: Path | None = None) -> None:
         self.app, self.instance, self.backend = app, instance, backend
-        self.home = root or home()
+        self.home = root or home()  # ``root`` only in tests; never from a record (from_record)
         self.granted = set(granted)
         self.folders = folders(self.home)
         self.root = view_root(app, instance)
@@ -303,10 +417,10 @@ class View:
     def prepare(self) -> bool:
         """Lay the stubs out in the keeper. False: no keeper, use ``static_binds``."""
         self._sweep()
-        for name in self.folders:
-            (self.root / name).mkdir(mode=0o700, parents=True, exist_ok=True)
         stubs_only = self.entries(set() if self.backend == "bwrap" else self.granted)
         try:
+            for name in self.folders:
+                os.close(open_beneath(runtime_dir(), _view_path(str(self.root / name)), create=True))
             if self.backend == "podman":
                 run_in_podman(stubs_only, str(self.root))
                 return True
@@ -323,21 +437,17 @@ class View:
         """Views of starts that ended without closing them (a killed launcher)."""
         parent = self.root.parent
         for state_path in sorted(parent.glob("*.json")) if parent.is_dir() else []:
-            try:
-                state = json.loads(state_path.read_text())
-            except (OSError, ValueError):
-                state = {}
-            if not isinstance(state, dict):
-                state = {}
+            state = read_record(state_path)
+            if state is None:
+                continue
             try:
                 os.kill(int(state["pid"]), 0)
                 continue
             except (OSError, ValueError, KeyError, TypeError):
                 pass
-            stale = View(self.app, state_path.stem, set(), backend=str(state.get("backend") or "bwrap"), root=self.home)
-            stale.folders = [name for name in state.get("folders") or [] if isinstance(name, str)]
-            stale.keeper = int(state.get("keeper") or 0)
-            stale.close()
+            stale = from_record(self.app, state_path.stem, set(), state)
+            if stale is not None:
+                stale.close()
 
     def static_binds(self) -> list[tuple[str, str]]:
         return [(str(self.home / name) if name in self.granted else str(stub(name)), str(self.home / name))
@@ -383,11 +493,24 @@ class View:
         return []
 
     def record(self) -> None:
-        """What a running start is, for the permission service to find."""
+        """What a running start is, for the permission service to find (which takes from it
+        only the start, its kind and its folders: ``from_record``)."""
         state = {"app": self.app, "instance": self.instance, "backend": self.backend, "keeper": self.keeper,
                  "pid": os.getpid(), "home": str(self.home), "folders": self.folders}
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        (self.root.parent / f"{_component(self.instance)}.json").write_text(json.dumps(state))
+        descriptor = open_beneath(runtime_dir(), _view_path(str(self.root.parent)), create=True)
+        try:
+            name = f"{_component(self.instance)}.json"
+            try:
+                os.unlink(name, dir_fd=descriptor)
+            except FileNotFoundError:
+                pass
+            # A fresh, private file: never written through a link left there.
+            handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                             dir_fd=descriptor)
+            with os.fdopen(handle, "w") as stream:
+                stream.write(json.dumps(state))
+        finally:
+            os.close(descriptor)
 
     def close(self) -> None:
         try:
@@ -454,11 +577,48 @@ def gate(view: View, command: list[str]) -> int:
 def gate_main(arguments: list[str]) -> int:
     split = arguments.index("--")
     state = json.loads(arguments[split - 1])
-    view = View(str(state["app"]), str(state["instance"]), set(state.get("granted") or []),
-                root=Path(str(state["home"])))
-    view.folders = [name for name in state.get("folders") or [] if isinstance(name, str)]
-    view.keeper = int(state.get("keeper") or 0)
+    granted = state.get("granted") if isinstance(state.get("granted"), list) else []
+    view = from_record(str(state["app"]), str(state["instance"]), {name for name in granted if plain(name)},
+                       {**state, "backend": "bwrap"})
+    assert view is not None
     return gate(view, arguments[split + 1:])
+
+
+def read_record(path: Path) -> dict[str, object] | None:
+    """A start's record, read without following a link; None when it is not one."""
+    try:
+        handle = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(handle)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 65536:
+            return None
+        state = json.loads(os.read(handle, 65536).decode("utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    finally:
+        os.close(handle)
+    return state if isinstance(state, dict) else None
+
+
+def from_record(app: str, instance: str, granted: set[str], state: dict[str, object]) -> "View | None":
+    """A running start as this side knows it.
+
+    A record lives in the runtime directory, where an application given that
+    folder could rewrite it. So only which start it is, its kind (bubblewrap
+    or podman) and which folders it showed are taken from it, and of those
+    only visible folders of this person's home folder. The home folder and the
+    keeper are found here."""
+    backend = str(state.get("backend") or "bwrap")
+    if backend not in _BACKENDS:
+        return None
+    view = View(app, instance, {name for name in granted if plain(name)}, backend=backend)
+    present = set(view.folders)
+    listed = state.get("folders")
+    view.folders = [name for name in (listed if isinstance(listed, list) else []) if plain(name) and name in present]
+    view.keeper = keeper_pid(start=False) if backend == "bwrap" else 0
+    return view
 
 
 def running(app: str) -> list[dict[str, object]]:
@@ -466,12 +626,12 @@ def running(app: str) -> list[dict[str, object]]:
     root = runtime_dir() / "luma-permissions" / "views" / _component(app)
     found = []
     for path in sorted(root.glob("*.json")) if root.is_dir() else []:
+        state = read_record(path)
         try:
-            state = json.loads(path.read_text())
-            os.kill(int(state["pid"]), 0)
+            os.kill(int(state["pid"]), 0)  # type: ignore[index]
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        found.append(state)
+        found.append({**state, "instance": path.stem})  # type: ignore[dict-item]
     return found
 
 
@@ -479,14 +639,11 @@ def apply_running(app: str, granted: set[str]) -> list[str]:
     """Make every running start of ``app`` match ``granted`` now."""
     changed: list[str] = []
     for state in running(app):
-        view = View(app, str(state["instance"]), granted, backend=str(state.get("backend") or "bwrap"),
-                    root=Path(str(state.get("home") or home())))
-        view.folders = [name for name in state.get("folders") or [] if isinstance(name, str)]
-        view.keeper = int(state.get("keeper") or 0)
-        if view.backend == "bwrap" and not view.keeper:
+        view = from_record(app, str(state["instance"]), granted, state)
+        if view is None or (view.backend == "bwrap" and not view.keeper):
             continue
         try:
-            changed.extend(view.apply(granted))
+            changed.extend(view.apply(view.granted))
         except OSError:
             continue
     return changed
@@ -495,6 +652,10 @@ def apply_running(app: str, granted: set[str]) -> list[str]:
 def _release(entries: list[dict[str, object]]) -> None:
     for entry in entries:
         view = str(entry["view"])
+        try:
+            os.close(open_beneath(runtime_dir(), _view_path(view)))
+        except OSError:
+            continue  # not a view reached without links: never unmount it
         for _ in range(8):
             if mount_points().get(view, 0) == 0:
                 break

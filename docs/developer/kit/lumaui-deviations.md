@@ -193,3 +193,16 @@ Depot (`depot-redesign`) against the Design Center mockup:
 ## Shell banner text
 
 - continue-banner-text-wrap: the Continue banner's body is set by Pango in the shell and by Chromium in the reference, and the two break and antialias it differently. At the 314 px line Chromium carries "2 apps" of the partial result to its second line, where the shell keeps it on the first, and the continued notice's dark-on-light text differs by its antialiasing alone. Conform lets these two light states' fill heat reach 0.75 %; their mean ΔE and every other state, light and dark, are judged as built.
+
+## App permissions (ADR-052 step 3)
+
+Pixel mode at 2x (`spec.scale`) against design-center `mockups/app-perms` (review 3: 2659aed; the banner at 42e7cbf); VM captures at 2x with `LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1`. App artwork (Valet's and Settings' tiles, the offer's tile) is left out of every score (`exclude_groups`). Text and glyph strokes (Lucide at LumaUI's 1.6) count as text: heat there is allowed and the verdict's mean leaves them out (`glyphs_as_text`, `mean_without_text`).
+- valet-keeps-its-header: spec section 1 keeps Valet's header and its main column's surface (the recessed card under the app's lit header wash); the reference draws its own header on a flat window fill, replaced in the comparison by Valet's measured surface. The sheet is compared over its blocks.
+- lumaui-controls-canonical: LumaUI's real controls are canonical (the radio dot's accent, the switch, button rims); their pixels are left out of the fill-heat check (`fill_exclude`), the mean still counts them.
+- shell-banner-as-built: the Shell banner's placement, type, badge and Not now width are accepted as built; its buttons are left out of the fill-heat check.
+- settings-page-wash: the page's top hue wash is Settings' own material; Settings is compared over its content, and the wash's band (the island's top 300 px) is left out.
+- shell-banner-as-built / material masks: the banner's surface, button fills and badge ring are translucent material and masked; text, the tile and badge art and the buttons' geometry count.
+- tv-tile-edge-and-not-now-box: at x1.5 the tile's sub-pixel edge ring is a rim; Not now's slightly wider box and its focus ring are edges.
+- phone-lip-buttons-over-the-home: on a phone the lip shows the home's widgets through the buttons' rims; their boxes are checked by position, not edge colour.
+- settings-card-rim-slip: light Settings' all-files card's bottom rim after a 1 px slip is an edge.
+- translucent-shell-material-folder-offer: the folder offer is the Shell's standard banner, whose material shows what is behind it; compared over its content (tile and badge, words, buttons). The Shell's banner metrics are canonical (layer-permissions review).

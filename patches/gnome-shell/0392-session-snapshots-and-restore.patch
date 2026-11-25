@@ -85,7 +85,7 @@ index 0000000..0d47b91
 +  </schema>
 +</schemalist>
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index a21d539..a771c23 100644
+index 8a298ea..7b99618 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
 @@ -94,6 +94,7 @@
@@ -1155,7 +1155,7 @@ index 0000000..502e3a9
 +    }
 +}
 diff --git a/js/ui/main.js b/js/ui/main.js
-index e74fd28..17a9ee6 100644
+index 9cccec0..79f9fd1 100644
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
 @@ -37,6 +37,7 @@ import * as LookingGlass from './lookingGlass.js';
@@ -1164,9 +1164,9 @@ index e74fd28..17a9ee6 100644
  import * as LumaWindowWatch from './lumaWindowWatch.js';
 +import * as LumaSession from './lumaSession.js';
  import * as LumaShare from './lumaShare.js';
+ import * as LumaAppPermissions from './lumaAppPermissions.js';
  import * as NotificationDaemon from './notificationDaemon.js';
- import * as WindowAttentionHandler from './windowAttentionHandler.js';
-@@ -72,6 +73,7 @@ export let overview = null;
+@@ -73,6 +74,7 @@ export let overview = null;
  export let lumaSearch = null;
  export let lumaWindowCorners = null;
  export let lumaWindowWatch = null;
@@ -1174,7 +1174,7 @@ index e74fd28..17a9ee6 100644
  export let lumaShare = null;
  export let runDialog = null;
  export let lookingGlass = null;
-@@ -280,6 +282,16 @@ async function _initializeUI() {
+@@ -289,6 +291,16 @@ async function _initializeUI() {
      if (LoginManager.canLock())
          screenShield = new ScreenShield.ScreenShield();
  

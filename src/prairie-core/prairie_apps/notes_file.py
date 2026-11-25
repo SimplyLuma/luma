@@ -134,6 +134,13 @@ class TextFileWindow(AppWindow):
             self.buffer.set_enable_undo(True)
             self.editor.set_editable(True)
             self.status.set_label("Saved")
+            unsaved = getattr(self, "_restored_text", None)
+            if unsaved is not None:
+                # Text not saved before a restart or on another device: the
+                # file stays as it is on disk until it is saved.
+                self.buffer.set_text(unsaved)
+                self.buffer.set_modified(True)
+                self._restored_text = None
             self._modified()
             self.editor.grab_focus()
         except (GLib.Error, UnicodeError, ValueError) as error:
@@ -150,6 +157,23 @@ class TextFileWindow(AppWindow):
         if not self.closed:
             self.status.set_label("Couldn’t open")
             self._error("Couldn’t open file", str(error))
+
+    def save_state(self) -> dict:
+        text = self.documents()[0]["unsaved"]
+        return {"unsaved": text} if text is not None else {}
+
+    def restore_state(self, state: dict) -> None:
+        if isinstance(state.get("unsaved"), str):
+            self._restored_text = state["unsaved"]
+
+    def documents(self) -> list[dict]:
+        text = None
+        if self.buffer.get_modified():
+            text = self.buffer.get_text(self.buffer.get_start_iter(), self.buffer.get_end_iter(), False)
+            if len(text) > 4 * 1024 * 1024:
+                text = None
+        return [{"uri": self.file.get_uri(), "title": self.file.get_basename(),
+                 "dirty": self.buffer.get_modified(), "unsaved": text}]
 
     def _modified(self, *_):
         dirty = self.buffer.get_modified()
