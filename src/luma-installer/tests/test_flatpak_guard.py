@@ -2,6 +2,7 @@
 """A Flatpak that declares Luma's own folders reaches neither the permission
 backups nor the records of running applications (flatpak_guard,
 permission_views)."""
+import configparser
 import json
 import os
 import shutil
@@ -648,6 +649,62 @@ class FirstParty(unittest.TestCase):
         self.assertEqual(flatpak_guard._openpgp_fingerprint(self.KEY),
                          hashlib.sha1(b"\x99" + len(body).to_bytes(2, "big") + body).hexdigest().upper())
         self.assertEqual(flatpak_guard._openpgp_fingerprint(b"junk"), "")
+
+
+class RealImage(unittest.TestCase):
+    """The system installation exactly as a nightly ships it (fixtures/flatpak-image): the luma
+    remote applied from remotes.d, its keyring, and Luma's own applications deployed from it."""
+
+    IMAGE = Path(__file__).resolve().parent / "fixtures/flatpak-image/system"
+    DEFINITION = Path(__file__).resolve().parent.parent / "data/luma.flatpakrepo"
+    OWN = ("org.projectluma.Phone", "org.projectluma.Depot", "com.rhyme.viola", "io.luma.Monitor",
+           "org.gnome.Nautilus", "org.projectluma.Charlie", "org.projectluma.Connect", "org.projectluma.Calendar")
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.data = Path(directory.name) / "data"
+        self.data.mkdir()
+        for patch in (mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", self.IMAGE),
+                      mock.patch.object(flatpak_guard, "LUMA_REMOTE_DEFINITIONS", (self.DEFINITION,)),
+                      mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.data)})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def metadata(self, app):
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        parser.optionxform = str
+        parser.read_string((self.IMAGE / "app" / app / "current/active/metadata").read_text())
+        return parser
+
+    def test_the_shipped_remote_is_pinned(self):
+        self.assertEqual(flatpak_guard._remote_definition(),
+                         ("https://dl.simplyluma.com/repo", "069E001599679B49042FE40885FCC398C02A8BEE"))
+        self.assertTrue(flatpak_guard.luma_remote_pinned())
+
+    def test_the_image_s_static_remote_is_the_same_definition(self):
+        with mock.patch.object(flatpak_guard, "LUMA_REMOTE_DEFINITIONS",
+                               (Path("/nonexistent/luma.flatpakrepo"), self.DEFINITION)):
+            self.assertTrue(flatpak_guard.luma_remote_pinned())
+        with mock.patch.object(flatpak_guard, "LUMA_REMOTE_DEFINITIONS", (Path("/nonexistent/luma.flatpakrepo"),)):
+            self.assertFalse(flatpak_guard.luma_remote_pinned())
+
+    def test_luma_s_own_applications_stay_first_party(self):
+        for app in self.OWN:
+            self.assertTrue(flatpak_guard.luma_origin(app, self.data), app)
+            self.assertFalse(flatpak_guard.full_control(self.metadata(app), app, first_party=True, services=[]), app)
+        # The Phone keeps its shared folder and Depot its manifest: no protected-path exclusions.
+        for app in ("org.projectluma.Phone", "org.projectluma.Depot"):
+            self.assertEqual(flatpak_permissions.exclusions(app, ["home"]), [], app)
+
+    def test_without_luma_s_origin_the_same_bundle_is_disclosed(self):
+        # The same metadata from anywhere else talks to Luma's services and is in its namespace.
+        for app in self.OWN:
+            self.assertTrue(flatpak_guard.full_control(self.metadata(app), app, first_party=False, services=[]), app)
+        (self.data / "flatpak/app/org.projectluma.Phone").mkdir(parents=True)  # a same-named user copy
+        self.assertFalse(flatpak_guard.luma_origin("org.projectluma.Phone", self.data))
+        with mock.patch.object(flatpak_guard, "LUMA_REMOTE_DEFINITIONS", (Path("/nonexistent/luma.flatpakrepo"),)):
+            self.assertFalse(flatpak_guard.luma_origin("org.projectluma.Depot", self.data))
 
 
 class LumaNames(FakeFlatpak, unittest.TestCase):
