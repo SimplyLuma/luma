@@ -3,6 +3,8 @@
 """Interim CI on luma-build while GitHub Actions is unavailable.
 
   ci.py run --commit SHA [--base SHA]     source checks + package builds for SHA
+  ci.py toolkit --commit SHA              an interim toolkit cohort built from SHA
+  ci.py cohort-pin --commit SHA [--write F] [--partial]  the "interim" pin for that cohort
   ci.py record --commit SHA --job NAME --status pass|fail
   ci.py show --commit SHA
 
@@ -17,9 +19,16 @@
     selects no build here (interim jobs use their own steps), except changed
     run steps of desktop-packages.yml.
 x86_64 jobs run here. aarch64 jobs are written out as pending; ci-arm.sh runs
-them in the Mac's native ARM VM and records them. A change that needs a new
-toolkit cohort (desktop-toolkit.yml paths) is refused: that cohort can only be
-admitted from a GitHub run.
+them in the Mac's native ARM VM and records them. A change to the toolkit cohort's
+inputs (desktop-toolkit.yml paths) fails admission until a cohort built from it is
+pinned: `toolkit` builds that cohort from a branch commit as the workflow's
+incremental dispatch does (GTK, Adwaita and fonts reused from the pinned GitHub run,
+authenticated by its archive digest; the platform rebuilt), on both CPUs, and writes
+ARTIFACTS/<sha>/toolkit-cohort-<arch>.json: the commit, tree, image, steps, the
+reused providers' receipt and the SHA-256 of every uploaded file. merge-branch.sh
+builds it from a release commit that moves a toolkit package and pins those record
+digests in config/os/desktop-toolkit-cohort.json ("interim") on top; admission takes
+the cohort only from this run directory, mounted read-only in every job.
 
 Artifacts land in ARTIFACTS/<sha>/<artifact name>/ with the paths the GitHub
 upload kept, so tools/nightly-preflight.py --artifacts finds a pin's RPM under
@@ -193,12 +202,17 @@ def package_jobs(src, base, changed, full=False):
     # GitHub rebuilds the toolkit cohort for these paths (inputs.env among them). Interim CI
     # cannot build a cohort that a GitHub run must admit, so it proves the pinned cohort still
     # admits instead: the admission fails closed when a toolkit input really changed.
+    interim = json.loads((src / 'config/os/desktop-toolkit-cohort.json').read_text()).get('interim') \
+        if (src / 'config/os/desktop-toolkit-cohort.json').exists() else None
     if triggered(load(src, 'desktop-toolkit.yml'), changed):
         for arch in ('x86_64', 'aarch64'):
-            jobs.append({'name': f'desktop-toolkit/admission/{arch}', 'kind': 'check', 'arch': 'x86_64',
+            # A CPU whose interim cohort is still owed (pinned --partial): pending with the ARM jobs.
+            owed = bool(interim) and arch not in interim['records']
+            jobs.append({'name': f'desktop-toolkit/admission/{arch}', 'kind': 'check', 'arch': arch if owed else 'x86_64',
                          'image': CHECK_IMAGE, 'env': {'LUMA_TARGET_ARCHITECTURE': arch},
                          'steps': [{'name': f'Pinned toolkit cohort still admits ({arch}); a changed toolkit '
-                                    'input needs a GitHub toolkit run', 'run': admit + ' --output /tmp/toolkit'}]})
+                                    'input needs a new cohort (a GitHub run, or ci.py toolkit and its pin)',
+                                    'run': admit + ' --output /tmp/toolkit'}]})
     revision = 'mkdir -p build && git -c safe.directory="$PWD" rev-parse HEAD > build/SOURCE-REVISION'
 
     # Desktop packages: fixed jobs, recipes and uploads read from the workflow.
@@ -294,6 +308,52 @@ def package_jobs(src, base, changed, full=False):
     return jobs
 
 
+def toolkit_jobs(src):
+    """desktop-toolkit.yml's incremental dispatch, on both CPUs."""
+    values = inputs_env(src)
+    images = {'x86_64': values['FEDORA_RPM_BUILD_CONTAINER'], 'aarch64': values['FEDORA_RPM_BUILD_CONTAINER_AARCH64']}
+    run = '\n'.join([
+        'python3 scripts/os/admit-desktop-toolkit.py --architecture "$LUMA_TARGET_ARCHITECTURE" --providers-only',
+        'dnf5 -y install build/packages/gtk4/RPMS/"$LUMA_TARGET_ARCHITECTURE"/gtk4-*.rpm build/packages/figtree-fonts/RPMS/noarch/*.rpm',
+        'bash scripts/packages/build-luma-developer-platform.sh',
+        'git -c safe.directory="$PWD" rev-parse HEAD > build/SOURCE-REVISION'])
+    return [{'name': f'desktop-toolkit/build/{arch}', 'kind': 'build', 'arch': arch, 'image': images[arch],
+             'toolkit_cohort': True,
+             'env': {'LUMA_TARGET_ARCHITECTURE': arch, 'LUMA_RPM_BUILDER_DIRECT': '1', 'RPM_BUILD_NCPUS': NCPUS},
+             'steps': [{'name': 'Reuse the pinned GitHub providers, build the platform', 'run': run}],
+             'artifact': f'desktop-toolkit-{arch}',
+             'paths': ['build/packages/**/RPMS/', 'build/packages/**/SRPMS/', 'build/packages/**/SHA256SUMS',
+                       'build/SOURCE-REVISION', 'build/REUSED-TOOLKIT-PROVIDERS.json']}
+            for arch in ('x86_64', 'aarch64')]
+
+
+def cohort_record(out, record, job):
+    """toolkit-cohort-<arch>.json for a passed toolkit build; its digest goes into the job's result."""
+    import hashlib
+    # collect() keeps the checkout's build/ prefix; GitHub's upload drops it (the admission's layout).
+    artifact = f'{job["artifact"]}/build'
+    stored = out / artifact
+    files = {}
+    for path in sorted(stored.rglob('*')):
+        if path.is_symlink():
+            raise SystemExit(f'refused: symlink in the toolkit upload: {path}')
+        if path.is_file():
+            files[str(path.relative_to(stored))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    revision = (stored / 'SOURCE-REVISION').read_text().strip()
+    if revision != record['commit']:
+        raise SystemExit(f'refused: toolkit upload built {revision}, not {record["commit"]}')
+    providers = stored / 'REUSED-TOOLKIT-PROVIDERS.json'
+    cohort = {'schema': 'org.projectluma.interim-toolkit-cohort/v1', 'commit': record['commit'], 'tree': record['tree'],
+              'architecture': job['arch'], 'job': job['name'], 'image': job['image'], 'env': job['env'],
+              'steps': job['steps'], 'artifact': artifact, 'built': job['result'].get('finished'),
+              'log': job['result'].get('log'),
+              'providers': json.loads(providers.read_text()) if providers.exists() else None, 'files': files}
+    body = (json.dumps(cohort, indent=2, sort_keys=True) + '\n').encode()
+    (out / f'toolkit-cohort-{job["arch"]}.json').write_bytes(body)
+    job['result']['cohort_record_sha256'] = hashlib.sha256(body).hexdigest()
+    job['result']['cohort_rpms'] = sum(1 for name in files if name.endswith('.rpm'))
+
+
 def job_script(job):
     """The job as one bash script, run in the checkout inside its container."""
     lines = ['#!/bin/bash', 'set -uo pipefail', 'export LANG=C.UTF-8', 'cd "$JOB_SRC"',
@@ -348,6 +408,8 @@ def run_job(job, commit, origin, workdir, out):
            '-v', f'{HERE}/gh:/opt/interim-gh/gh:ro', '-v', f'{HERE}/sync-noop:/opt/interim-gh/sync:ro',
            '-v', f'{GH_CACHE}:/opt/interim-gh/cache:ro',
            '-e', f'JOB_SRC={src}', '-e', 'LUMA_INTERIM_GH_CACHE=/opt/interim-gh/cache']
+    if ARTIFACTS.is_dir():  # interim toolkit cohorts, admitted read-only (ci-arm.sh copies the pinned one)
+        cmd += ['-v', f'{ARTIFACTS}:/opt/interim-artifacts:ro', '-e', 'LUMA_INTERIM_TOOLKIT=/opt/interim-artifacts']
     for key, value in job.get('env', {}).items():
         cmd += ['-e', f'{key}={value}']
     cmd += [job['image'], 'bash', str(script)]
@@ -390,7 +452,9 @@ def coverage(out, record):
     """Where each newly pinned NEVRA was built, or why it has no build yet."""
     built = {rpm.name[:-4]: str(rpm.relative_to(out).parts[0]) for rpm in out.glob('*/**/*.rpm')}
     pending = any(job.get('result', {}).get('status') == 'pending' for job in record['jobs'])
-    record['pins'] = {nevra: built.get(nevra) or ('pending' if pending else 'unbuilt (no interim job; build on the server)')
+    # An epoch is in the pin (NetworkManager-1:1.56.1-...) but never in the RPM's file name.
+    file_name = lambda nevra: re.sub(r'-\d+:', '-', nevra, count=1)
+    record['pins'] = {nevra: built.get(file_name(nevra)) or ('pending' if pending else 'unbuilt (no interim job; build on the server)')
                       for nevra in record.get('new_pins', [])}
 
 
@@ -531,6 +595,69 @@ def finish(out, record, keep=()):
     return 0 if record['status'] == 'pass' else 2 if record['status'] == 'pending' else 1
 
 
+def cmd_toolkit(args):
+    """An interim toolkit cohort from a commit: x86_64 here, aarch64 left pending for ci-arm.sh."""
+    commit = sh('git', '-C', str(REPO), 'rev-parse', '--verify', f'{args.commit}^{{commit}}').strip()
+    out = ARTIFACTS / commit
+    if (out / 'ci.json').exists():
+        raise SystemExit(f'refused: {out} already holds a CI run; a cohort gets its own commit')
+    out.mkdir(parents=True)
+    workdir = WORK / f'toolkit-{commit[:12]}'
+    shutil.rmtree(workdir, ignore_errors=True)
+    workdir.mkdir(parents=True)
+    os.umask(0o022)
+    try:
+        src = workdir / 'src'
+        sh('git', 'clone', '-q', '--no-checkout', str(REPO), str(src))
+        sh('git', '-C', str(src), 'checkout', '-q', '--detach', commit)
+        record = {'schema': 'org.projectluma.interim-ci/v1', 'commit': commit, 'base': None, 'kind': 'toolkit',
+                  'tree': sh('git', '-C', str(src), 'rev-parse', f'{commit}^{{tree}}').strip(),
+                  'subject': sh('git', '-C', str(src), 'log', '-1', '--format=%s', commit).strip(),
+                  'started': now(), 'jobs': toolkit_jobs(src)}
+        for job in record['jobs']:
+            if job['arch'] != os.uname().machine:
+                job['result'] = {'status': 'pending', 'reason': f'{job["arch"]} runs in the ARM VM (ci-arm.sh)'}
+        save(out, record)
+        for job in record['jobs']:
+            if 'result' in job:
+                continue
+            print(f'{now()} {job["name"]} ...', flush=True)
+            job['result'] = run_job(job, commit, workdir / 'src', workdir, out)
+            if job['result']['status'] == 'pass':
+                cohort_record(out, record, job)
+            print(f'{now()} {job["name"]} {job["result"]["status"]}', flush=True)
+            save(out, record)
+        return finish(out, record)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def cmd_cohort_pin(args):
+    """The admission pin for a passed interim toolkit cohort: "interim" in
+    config/os/desktop-toolkit-cohort.json. Both CPUs, or with --partial the
+    ones that passed (the others stay owed: their admission refuses)."""
+    record = json.loads((ARTIFACTS / args.commit / 'ci.json').read_text())
+    if record.get('kind') != 'toolkit':
+        raise SystemExit(f'{args.commit[:12]} is not an interim toolkit cohort run')
+    records = {}
+    for job in record['jobs']:
+        result = job.get('result', {})
+        if result.get('status') == 'pass' and result.get('cohort_record_sha256'):
+            records[job['arch']] = result['cohort_record_sha256']
+        elif not (args.partial and result.get('status') == 'pending'):
+            raise SystemExit(f'{job["name"]}: {result.get("status", "not run")} (both CPUs must pass first)')
+    if not records:
+        raise SystemExit('no CPU of this cohort passed')
+    pin = {'commit': record['commit'], 'records': dict(sorted(records.items()))}
+    if args.write:
+        path = Path(args.write)
+        data = json.loads(path.read_text())
+        data['interim'] = pin
+        path.write_text(json.dumps(data, indent=2) + '\n')
+    print(json.dumps(pin, sort_keys=True))
+    return 0
+
+
 def cmd_record(args):
     out = ARTIFACTS / args.commit
     record = json.loads((out / 'ci.json').read_text())
@@ -545,6 +672,8 @@ def cmd_record(args):
     if result['status'] == 'pass' and hit[0]['kind'] == 'build':
         if not list((out / hit[0]['artifact']).rglob('*.rpm')):
             raise SystemExit(f'refused: {out / hit[0]["artifact"]} holds no RPMs')
+        if hit[0].get('toolkit_cohort'):
+            cohort_record(out, record, hit[0])
     return finish(out, record, keep={args.job})
 
 
@@ -599,13 +728,20 @@ def main():
     ex.add_argument('--origin', required=True, help='git repo holding the commit')
     ex.add_argument('--work', required=True)
     ex.add_argument('--out', required=True)
+    toolkit = sub.add_parser('toolkit')
+    toolkit.add_argument('--commit', required=True)
+    pin = sub.add_parser('cohort-pin')
+    pin.add_argument('--commit', required=True)
+    pin.add_argument('--write', help='config/os/desktop-toolkit-cohort.json to write the pin into')
+    pin.add_argument('--partial', action='store_true', help='pin the CPUs that passed; pending ones stay owed')
     show = sub.add_parser('show')
     show.add_argument('--commit', required=True)
     show.add_argument('--json', action='store_true')
     args = parser.parse_args()
-    if args.command == 'show' or args.command == 'record':
+    if args.command in ('show', 'record', 'cohort-pin'):
         args.commit = sh('git', '-C', str(REPO), 'rev-parse', '--verify', f'{args.commit}^{{commit}}').strip()
-    return {'run': cmd_run, 'record': cmd_record, 'show': cmd_show, 'exec-job': cmd_exec_job}[args.command](args)
+    return {'run': cmd_run, 'toolkit': cmd_toolkit, 'cohort-pin': cmd_cohort_pin, 'record': cmd_record, 'show': cmd_show,
+            'exec-job': cmd_exec_job}[args.command](args)
 
 
 if __name__ == '__main__':

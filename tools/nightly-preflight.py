@@ -14,7 +14,8 @@ that set it.
 With --artifacts DIR (or LUMA_INTERIM_ARTIFACTS), a pin is first looked up in
 DIR/<commit>/<artifact>/, the layout tools/interim/ci.py writes for the main
 commit that set it, before GitHub is asked. Interim merges set pins in their
-merge commits, which GitHub has never seen.
+merge commits, which GitHub has never seen. Toolkit RPMs (the platform) are
+looked up in the interim toolkit cohort config/os/desktop-toolkit-cohort.json pins.
 
 The installer media's Atlas pin (config/os/media.env) is checked too. No CI
 job builds Atlas, so it is never fetched: a missing one is reported with the
@@ -125,13 +126,49 @@ def fetch(run_id, nevra, out, wanted):
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(['gh', 'run', 'download', str(run_id), '--repo', REPO, '-n', name, '-D', tmp],
                            check=True, capture_output=True)
-            hits = [p for p in Path(tmp).rglob(f'{nevra}.rpm')]
+            hits = [p for p in Path(tmp).rglob(f'{file_name(nevra)}.rpm')]
+            names = {file_name(n) for n in wanted}
             for rpm in Path(tmp).rglob('*.rpm'):
                 # Other missing pins from the same build come along at no extra cost.
-                if rpm.name[:-4] in wanted and not (out / rpm.name).exists():
+                if rpm.name[:-4] in names and not (out / rpm.name).exists():
                     rpm.replace(out / rpm.name)
             if hits:
                 return name
+    return None
+
+
+def file_name(nevra):
+    """The RPM's file name for a pin (an epoch, as in NetworkManager-1:1.56.1-..., is not in it)."""
+    return re.sub(r'-\d+:', '-', nevra, count=1)
+
+
+def cached_cohort(cache, nevra, out, wanted):
+    """A toolkit cohort RPM held only in the offline gh cache (tools/interim/gh-snapshot.sh): the
+    snapshotted desktop-toolkit-* archives, each checked against the digest GitHub recorded for it."""
+    import zipfile
+    arch = nevra.rsplit('.', 1)[1]
+    names = {file_name(n) + '.rpm' for n in wanted}
+    for meta in sorted(Path(cache).glob('*_actions_artifacts_[0-9]*')):
+        if meta.name.endswith('_zip'):
+            continue
+        archive = meta.with_name(meta.name + '_zip')
+        try:
+            record = json.loads(meta.read_text())
+        except (OSError, ValueError):
+            continue
+        name = record.get('name', '')
+        if not archive.exists() or not name.startswith('desktop-toolkit-') or (arch != 'noarch' and not name.endswith(arch)):
+            continue
+        if 'sha256:' + hashlib.sha256(archive.read_bytes()).hexdigest() != record.get('digest'):
+            continue
+        with zipfile.ZipFile(archive) as z:
+            members = {Path(m).name: m for m in z.namelist() if m.endswith('.rpm') and '..' not in Path(m).parts}
+            if file_name(nevra) + '.rpm' not in members:
+                continue
+            for base, member in members.items():
+                if base in names and not (out / base).exists():
+                    (out / base).write_bytes(z.read(member))
+            return f'{name} (run artifact {record.get("id")})'
     return None
 
 
@@ -144,13 +181,36 @@ def interim_artifact(artifacts, commit, nevra, out, wanted):
     for directory in sorted(base.iterdir()):
         if not directory.is_dir() or (arch != 'noarch' and not directory.name.endswith(arch)):
             continue
-        hits = list(directory.rglob(f'{nevra}.rpm'))
+        hits = list(directory.rglob(f'{file_name(nevra)}.rpm'))
         if hits:
+            names = {file_name(n) for n in wanted}
             for rpm in directory.rglob('*.rpm'):
-                if rpm.name[:-4] in wanted and not (out / rpm.name).exists():
+                if rpm.name[:-4] in names and not (out / rpm.name).exists():
                     shutil.copy2(rpm, out / rpm.name)
             return directory.name
     return None
+
+
+def interim_chain(root, commit, sha):
+    """commit, then the interim forge's release and cohort commits right above it
+    on sha's first-parent line."""
+    chain = [commit]
+    after = run('git', '-C', str(root), 'rev-list', '--first-parent', '--reverse', f'{commit}..{sha}').split()
+    for child in after:
+        parent, author = run('git', '-C', str(root), 'log', '-1', '--format=%P%n%ae', child).splitlines()[:2]
+        if parent.split()[0] != chain[-1] or author != 'interim-release@luma-build.invalid':
+            break
+        chain.append(child)
+    return chain
+
+
+def interim_cohort(root, sha):
+    """The interim toolkit cohort (tools/interim/ci.py toolkit) config/os/desktop-toolkit-cohort.json pins at sha."""
+    done = subprocess.run(['git', '-C', str(root), 'show', f'{sha}:config/os/desktop-toolkit-cohort.json'],
+                          capture_output=True, text=True)
+    if done.returncode:
+        return None
+    return (json.loads(done.stdout).get('interim') or {}).get('commit')
 
 
 def main():
@@ -177,7 +237,7 @@ def main():
     setters = {nevra: setter(args.root, args.sha, nevra) for nevra in missing}
     unresolved = []
     for nevra in missing:
-        if (args.out / f'{nevra}.rpm').exists():
+        if (args.out / f'{file_name(nevra)}.rpm').exists():
             print(f'have    {nevra} (fetched with a sibling)')
             continue
         commit = setters[nevra]
@@ -186,9 +246,25 @@ def main():
         # change's run can hold an RPM of the same NEVRA built from other source.
         wanted = {n for n, c in setters.items() if c == commit}
         if commit and args.artifacts:
-            source = interim_artifact(Path(args.artifacts), commit, nevra, args.out, wanted)
-            if source:
-                print(f'fetched {nevra} from interim CI {commit[:8]} ({source})')
+            # A release commit's pins are built by CI on the commit main moved to: the
+            # release commit, or the cohort commit the forge put on top of it.
+            for built in interim_chain(args.root, commit, args.sha):
+                source = interim_artifact(Path(args.artifacts), built, nevra, args.out, wanted)
+                if source:
+                    print(f'fetched {nevra} from interim CI {built[:8]} ({source})')
+                    break
+            # The toolkit cohort's RPMs (the platform) live in the interim run that built it.
+            cohort = interim_cohort(args.root, args.sha)
+            if not source and cohort:
+                source = interim_artifact(Path(args.artifacts), cohort, nevra, args.out, set(missing))
+                if source:
+                    print(f'fetched {nevra} from the interim toolkit cohort {cohort[:8]} ({source})')
+            # A GitHub cohort's RPMs (the platform) when only the offline gh cache holds them.
+            cache = os.environ.get('LUMA_INTERIM_GH_CACHE') or str(Path(args.artifacts).parent / 'cache/gh')
+            if not source and Path(cache).is_dir():
+                source = cached_cohort(cache, nevra, args.out, set(missing))
+                if source:
+                    print(f'fetched {nevra} from the gh cache ({source})')
         try:
             for run_id in runs(args.root, commit) if commit and not source else []:
                 source = fetch(run_id, nevra, args.out, wanted)
