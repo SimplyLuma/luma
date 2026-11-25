@@ -164,9 +164,24 @@
       "org.kde.KWin",
       "org.kde.plasma",
       "io.luma.",
-      "org.projectluma."
+      "org.projectluma.",
+      "org.gtk.vfs",
+      "org.a11y.",
+      "ca.desrt.dconf",
+      "org.gnome.OnlineAccounts",
+      "org.gnome.evolution",
+      "org.gnome.SessionManager",
+      "org.gnome.ScreenSaver",
+      "org.gnome.Mutter",
+      "org.gnome.DisplayManager",
+      "org.gnome.Identity",
+      "org.kde.kded",
+      "org.kde.kwalletd",
+      "org.kde.kglobalaccel",
+      "com.canonical.",
+      "org.ayatana."
     ],
-    "why": "Flatpak lets an application own its ID and every name below it, and no override takes that away. An ID inside these namespaces would own names the desktop, the portals, the keyring or Luma's brokers answer to. Luma's own applications are trusted only by origin: installed system-wide from the luma remote whose URL and key match the installer's own copy (luma.flatpakrepo)."
+    "why": "Flatpak lets an application own its ID and every name below it, and no override takes that away. An ID inside these namespaces would own names the desktop, the portals, the keyring or Luma's brokers answer to. Luma's own applications are trusted only by origin: installed system-wide from the luma remote whose URL and key match the installer's own copy (luma.flatpakrepo). The list names the session's own services, including those started on demand (gvfs, accessibility, dconf, online accounts, evolution-data-server); any other session service found on the bus when the guard runs counts too (flatpak_guard.session_service_names). Not every org.gnome.* ID: GNOME's own applications on Flathub use org.gnome.<App>, which owns only names below itself."
   },
   "context_keys": {
     "filesystems": "Checked entry by entry.",

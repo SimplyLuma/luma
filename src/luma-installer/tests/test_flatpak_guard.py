@@ -579,6 +579,16 @@ class NarrowGrants(unittest.TestCase):
                                                             "org.projectluma.Notes", with_luma_flatpak=False,
                                                             first_party=True), [])
         self.assertEqual(self.reasons("sockets=wayland;", app="org.gnome.Calculator"), [])
+        for app in ("org.gtk.vfs.Daemon", "org.a11y.Bus", "ca.desrt.dconf", "org.gnome.OnlineAccounts",
+                    "org.gnome.evolution.dataserver.Sources5", "com.canonical.Unity", "org.ayatana.Indicator"):
+            self.assertTrue(self.reasons("sockets=wayland;", app=app), app)
+        # Any session service on the bus: an ID equal to or a prefix of its name.
+        parser = flatpak_permissions._keyfile("[Context]\nsockets=wayland;\n")
+        for app in ("org.example.Daemon", "org.example"):
+            self.assertTrue(flatpak_guard.full_control_reasons(parser, app, with_luma_flatpak=False,
+                                                               services=["org.example.Daemon.Sub"]), app)
+        self.assertFalse(flatpak_guard.full_control_reasons(parser, "org.example.Other", with_luma_flatpak=False,
+                                                            services=["org.example.Daemon"]))
 
 
 class FirstParty(unittest.TestCase):
@@ -622,7 +632,8 @@ class FirstParty(unittest.TestCase):
 
     def test_anything_else_is_not_luma_s_own(self):
         for kwargs in ({"url": "https://example.com/repo/"}, {"key": self.OTHER}, {"verify": "false"},
-                       {"origin": "flathub"}, {"user": True}):
+                       {"origin": "flathub"}, {"user": True}, {"key": self.KEY + self.OTHER},
+                       {"url": "https://dl.simplyluma.com/repo/\ngpgkeypath=/tmp/k"}):
             found, excluded = self.first_party(**kwargs)
             self.assertEqual(found, {"io.luma.Monitor": False, "org.projectluma.Notes": False}, kwargs)
             self.assertIn("--nofilesystem=~/.ssh", excluded, kwargs)  # the full protected-path exclusions
@@ -637,6 +648,29 @@ class FirstParty(unittest.TestCase):
         self.assertEqual(flatpak_guard._openpgp_fingerprint(self.KEY),
                          hashlib.sha1(b"\x99" + len(body).to_bytes(2, "big") + body).hexdigest().upper())
         self.assertEqual(flatpak_guard._openpgp_fingerprint(b"junk"), "")
+
+
+class LumaNames(FakeFlatpak, unittest.TestCase):
+    def test_a_luma_name_without_luma_s_origin_gets_the_protected_exclusions(self):
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            self.install(data / "flatpak", "org.projectluma.Notes", "home;")  # a user copy, after Luma's apply
+            runner, _calls = self.fake_flatpak(data, system)
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
+                flatpak_guard.assert_applications(runner=runner, data_home=data)
+            override = flatpak_guard.current(data / "flatpak/overrides/org.projectluma.Notes")
+            self.assertIn("!~/.ssh", override)
+            self.assertIn("!~/.local/share/keyrings", override)
+            self.assertIn("~/.bashrc:ro", override)
+
+    def test_valet_refuses_a_reserved_id(self):
+        from luma_installer import backends
+        from luma_installer.errors import InstallerError
+        report = mock.Mock(kind="flatpak", title="X", details={"Application ID": "org.freedesktop.impl.portal.Evil"})
+        with mock.patch.dict(sys.modules, {"luma_installer.flatpak_backend": mock.Mock()}) as _modules:
+            with self.assertRaises(InstallerError):
+                backends._install_flatpak(report)
+            sys.modules["luma_installer.flatpak_backend"].install.assert_not_called()
 
 
 class ReadOnlySocket(unittest.TestCase):

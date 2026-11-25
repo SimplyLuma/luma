@@ -305,6 +305,11 @@ def _install_flatpak(report: PackageReport) -> str:
         })
     else:
         flatpak_id = report.details.get("Application ID", report.title)
+        from .flatpak_guard import reserved_id
+        if report.kind == "flatpak" and reserved_id(str(flatpak_id)):  # a local bundle; a remote's ref is judged by origin
+            # The same refusal as Depot's review: an app owns every name below its ID.
+            raise InstallerError("This app's ID is inside a namespace the desktop, its portals, its keyring or Luma "
+                                 "answer to, so it isn't installed.")
         from .flatpak_backend import install as install_flatpak_transaction
         install_flatpak_transaction(report)
         from .flatpak_guard import refresh as guard_flatpaks
