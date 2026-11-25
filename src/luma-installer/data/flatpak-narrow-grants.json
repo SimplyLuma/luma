@@ -142,6 +142,53 @@
         }
       }
     },
+    "talk_bound": {
+      "names": {
+        "org.projectluma.ClockHost1": {
+          "bound_to": "org.projectluma.Clock",
+          "for_bound": "narrow",
+          "why": "Clock's alarms and timers: every caller but the signed Clock is refused (the reference caller check); Clock passes only fixed alarm and timer plans, no paths or commands."
+        },
+        "org.projectluma.MailHost1": {
+          "bound_to": "org.projectluma.Charlie",
+          "for_bound": "narrow",
+          "why": "Charlie's own mail accounts, sync and sending, and its keyring entries: every caller but the signed Charlie is refused; attachments arrive as bytes, never host paths. It opens the default browser at the provider's sign-in page the service builds (only the client ID comes from Charlie)."
+        },
+        "org.projectluma.ViolaHost1": {
+          "bound_to": "com.rhyme.viola",
+          "for_bound": "narrow",
+          "why": "Viola's private displays: every caller but the signed Viola is refused; Viola gets up to four headless displays (a private mutter and bus each, started with fixed arguments), reachable only through its own xdg-run/luma-viola."
+        },
+        "org.projectluma.ModProfiles1": {
+          "bound_to": "org.projectluma.Mods",
+          "for_bound": "narrow",
+          "requires": {
+            "package": "luma-mods",
+            "version": "0.1.0-1.luma.25"
+          },
+          "why": "Mods' own state and the one validated shell preference it manages (dock appearance): every caller but the signed Mods is refused, checked before any work is queued (requires: the release with that order)."
+        },
+        "org.projectluma.MonitorHost1": {
+          "bound_to": "io.luma.Monitor",
+          "for_bound": "tier1",
+          "line": "sees and can stop any program you run",
+          "why": "Every caller but the signed Monitor is refused. Monitor itself samples every process, reads their open files and can force any of them to quit."
+        },
+        "org.projectluma.Ari1": {
+          "bound_to": "org.projectluma.Ari",
+          "for_bound": "tier1",
+          "line": "runs tools that change your settings, applications and programs",
+          "why": "Every caller but the signed Ari (or a native program of the session) is refused. Ari itself drives tool servers over settings, processes, applications and installs."
+        },
+        "org.projectluma.DepotHost1": {
+          "bound_to": "org.projectluma.Depot",
+          "for_bound": "tier1",
+          "line": "installs, changes and removes applications, system packages and firmware",
+          "why": "Every caller but the signed Depot is refused. Depot itself installs, updates, reverts and removes applications, launches them, resets system package overrides and installs firmware."
+        }
+      },
+      "why": "Luma services that admit exactly one signed application (the reference caller check) and refuse every other caller: for every other application the name is inert, so narrow. For the one it serves, its own line decides: narrow (its own data), or a capability disclosed (tier1: it can act as you outside its sandbox)."
+    },
     "talk_with_luma_flatpak": {
       "names": [
         "org.freedesktop.secrets"
@@ -165,6 +212,12 @@
         "org.freedesktop.Avahi"
       ],
       "why": "Battery state and local network name lookup: read-only answers about the device."
+    },
+    "capabilities": {
+      "org.freedesktop.UDisks2": {
+        "line": "manages your drives: sees every disk; mounts, unlocks, formats, ejects and powers off removable drives, and mounts disk images, without asking (opening a drive directly, or changing internal disks, asks for an administrator password)",
+        "why": "UDisks2 identifies no application: polkit answers for the person's active session. On Luma (udisks2's own policy, no local rules, 2026-11-25): yes for filesystem-mount, encrypted-unlock, modify-device, loop-setup, eject-media, power-off-drive, rescan; auth_admin_keep for open-device, *-system, *-other-seat. Disclosed, not narrow."
+      }
     }
   },
   "shared": {
@@ -274,5 +327,14 @@
     "shared": "Checked entry by entry.",
     "persistent": "Folders inside its own data folder.",
     "unset-environment": "Variables removed from its own environment."
+  },
+  "acts_as_you": {
+    "session_bus": {
+      "org.projectluma.Terminal": {
+        "line": "runs any program as you",
+        "why": "Terminal opens any folder and runs any program it is handed (Filer's Run), for any caller: an application that can talk to it can run anything as you."
+      }
+    },
+    "why": "Names that let any caller act as the person outside the sandbox: tier 1 for every application that can talk to them, and the guard keeps only its covers (flatpak_guard.HOST_CONTROL)."
   }
 }

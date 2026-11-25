@@ -809,8 +809,7 @@ class RealImage(unittest.TestCase):
         with mock.patch.dict(flatpak_guard._VERSIONS, {"luma-shell-state": ""}):  # an image without the check
             self.assertEqual(flatpak_guard.full_control_reasons(self.metadata("io.luma.Monitor"), "io.luma.Monitor",
                                                                 with_luma_flatpak=True, first_party=True),
-                             ["session bus talk org.project_luma.ShellState1",
-                              "session bus talk org.projectluma.MonitorHost1"])
+                             ["session bus talk org.project_luma.ShellState1", "acts as you outside its sandbox: sees and can stop any program you run"])
 
     def test_every_scoped_luma_service_says_why(self):
         scoped = flatpak_guard.narrow_grants()["session_bus"]["talk_scoped_to_caller"]["names"]
@@ -826,7 +825,7 @@ class RealImage(unittest.TestCase):
         for version in ("", "0.2.0-1.luma.41.fc44", "0.1.9-1.luma.60.fc44"):  # absent, or before the check
             self.assertIn("session bus talk org.project_luma.ShellState1", reasons(version), version)
         for version in ("0.2.0-1.luma.42.fc44", "0.2.0-1.luma.43.fc44", "0.3.0-1.luma.1.fc44"):
-            self.assertEqual(reasons(version), ["session bus talk org.projectluma.MonitorHost1"], version)
+            self.assertEqual(reasons(version), ["acts as you outside its sandbox: sees and can stop any program you run"], version)
 
     def test_the_installed_version_is_asked_of_rpm_once(self):
         calls = []
@@ -840,6 +839,50 @@ class RealImage(unittest.TestCase):
         with mock.patch.dict(flatpak_guard._VERSIONS, {}, clear=True), \
                 mock.patch.object(flatpak_guard.subprocess, "run", side_effect=OSError("no rpm")):
             self.assertEqual(flatpak_guard._installed_version("luma-shell-state"), "")
+
+    def test_tiers_of_luma_s_own_applications(self):
+        # 2026-11-25, shell state checked: tier 1 only where it can act as you outside its sandbox.
+        apps = sorted(path.name for path in (self.IMAGE / "app").iterdir())
+        with mock.patch.dict(flatpak_guard._VERSIONS, {"luma-shell-state": "0.2.0-1.luma.42.fc44",
+                                                       "luma-mods": "0.1.0-1.luma.24.fc44"}):
+            tiers = {app: flatpak_guard.disclosure_tier(self.metadata(app), app, first_party=True) for app in apps}
+        self.assertEqual(sorted(app for app, tier in tiers.items() if tier == 1),
+                         ["io.luma.Monitor", "org.gnome.Nautilus", "org.projectluma.Ari", "org.projectluma.Depot"])
+        self.assertEqual(sum(tier == 2 for tier in tiers.values()), 19)
+
+    def test_a_bound_service_is_inert_for_everyone_else(self):
+        parse = flatpak_permissions._keyfile
+        def tier(app, name, bus="Session"):
+            parser = parse(f"[Context]\nsockets=wayland;\n\n[{bus} Bus Policy]\n{name}=talk\n")
+            return flatpak_guard.disclosure_tier(parser, app, first_party=True), flatpak_guard.full_control_reasons(
+                parser, app, with_luma_flatpak=True, first_party=True)
+        for name, owner in (("org.projectluma.MonitorHost1", "io.luma.Monitor"), ("org.projectluma.Ari1", "org.projectluma.Ari"),
+                            ("org.projectluma.DepotHost1", "org.projectluma.Depot")):
+            self.assertEqual(tier("org.example.Other", name), (0, []), name)
+            self.assertEqual(tier(owner, name)[0], 1, name)
+            self.assertTrue(tier(owner, name)[1][0].startswith(flatpak_guard.TIER1_PREFIX), name)
+        for name, owner in (("org.projectluma.ClockHost1", "org.projectluma.Clock"), ("org.projectluma.MailHost1", "org.projectluma.Charlie"),
+                            ("org.projectluma.ViolaHost1", "com.rhyme.viola")):
+            self.assertEqual(tier("org.example.Other", name), (0, []), name)
+            self.assertEqual(tier(owner, name), (0, []), name)
+        # A name no service binds stays full control, and Terminal is tier 1 for anyone.
+        self.assertEqual(tier("org.example.Other", "org.projectluma.Background1")[0], 2)
+        self.assertEqual(tier("org.example.Other", "org.projectluma.Terminal"),
+                         (1, [flatpak_guard.TIER1_PREFIX + "runs any program as you"]))
+        self.assertTrue(flatpak_guard.escapes(parse("[Session Bus Policy]\norg.projectluma.Terminal=talk\n")))
+        # UDisks2: its own line, tier 2.
+        found = tier("org.example.Disks", "org.freedesktop.UDisks2", bus="System")
+        self.assertEqual(found[0], 2)
+        self.assertTrue(found[1][0].startswith("manages your drives"))
+
+    def test_mods_profiles_narrow_only_with_the_check_first(self):
+        parser = flatpak_permissions._keyfile("[Session Bus Policy]\norg.projectluma.ModProfiles1=talk\n")
+        for version, expected in (("", ["session bus talk org.projectluma.ModProfiles1"]),
+                                  ("0.1.0-1.luma.24.creator20261007.1.fc44", ["session bus talk org.projectluma.ModProfiles1"]),
+                                  ("0.1.0-1.luma.25.fc44", [])):
+            with mock.patch.dict(flatpak_guard._VERSIONS, {"luma-mods": version}):
+                self.assertEqual(flatpak_guard.full_control_reasons(parser, "org.projectluma.Mods", with_luma_flatpak=True,
+                                                                    first_party=True), expected, version)
 
     def test_user_dirs_read_only_is_narrow_and_writable_is_not(self):
         parse = flatpak_permissions._keyfile
@@ -857,7 +900,7 @@ class RealImage(unittest.TestCase):
         with mock.patch.dict(flatpak_guard._VERSIONS, {"luma-shell-state": "0.2.0-1.luma.42.fc44"}):
             found = {app: flatpak_guard.full_control_reasons(self.metadata(app), app, with_luma_flatpak=True,
                                                              first_party=True) for app in apps}
-        self.assertEqual(found["io.luma.Monitor"], ["session bus talk org.projectluma.MonitorHost1"])
+        self.assertEqual(found["io.luma.Monitor"], ["acts as you outside its sandbox: sees and can stop any program you run"])
         self.assertEqual(found["org.projectluma.Viewer"], ["session bus talk org.projectluma.ApplicationDirectory1"])
         self.assertFalse(any("ShellState1" in reason for reasons in found.values() for reason in reasons))
         self.assertEqual(sum(bool(reasons) for reasons in found.values()), 23)
