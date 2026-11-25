@@ -366,7 +366,8 @@ class Declarations(FakeFlatpak, unittest.TestCase):
             self.install(system, "org.projectluma.Phone", "xdg-data/luma/phone:create;xdg-data/luma/x;", origin="luma")
             runner, _calls = self.fake_flatpak(data, system)
             deploy = system / "app/org.projectluma.Phone/current/active/deploy"
-            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system), \
+                    mock.patch.object(flatpak_guard, "luma_remote_pinned", return_value=True):
                 self.assertEqual(self.places(flatpak_guard.assert_applications(runner=runner, data_home=data)),
                                  {"org.projectluma.Phone": ["xdg-data/luma/x"]})
                 deploy.write_bytes(b"flathub\0rest")  # same name, another origin
@@ -514,12 +515,14 @@ class NarrowGrants(unittest.TestCase):
 
     def test_filesystems(self):
         narrow = ["xdg-documents", "xdg-download/Sub:create", "xdg-music:ro", "~/.var/app/org.example.App/x",
-                  "xdg-run/pipewire-0", "xdg-config/kdeglobals:ro", "xdg-data/fonts:ro", "/media", "/run/media/x"]
+                  "xdg-run/pipewire-0:ro", "xdg-run/speech-dispatcher:ro", "xdg-config/kdeglobals:ro", "xdg-data/fonts:ro",
+                  "/media", "/run/media/x"]
         self.assertEqual(self.reasons("filesystems=" + ";".join(narrow) + ";"), [])
         for key in ("home", "home:ro", "host", "host-root", "host-os:ro", "host-etc", "/home", "/var/home",
                     "~/.local", "~/.local/share", "~/.config", "xdg-config", "xdg-data", "xdg-config/kdeglobals",
                     "~/.var/app/org.other.App", "/tmp", "xdg-run/gvfsd", "xdg-run/dconf", "/var/run/user/1000",
-                    "~/Projects", "xdg-cache"):
+                    "~/Projects", "xdg-cache", "xdg-run/pipewire-0", "xdg-run/pipewire-0:create",
+                    "xdg-run/speech-dispatcher", "xdg-run/gamescope-0:create"):
             self.assertEqual(self.reasons(f"filesystems={key};"), [f"filesystem {key}"], key)
 
     def test_sockets_devices_features_shared(self):
@@ -551,6 +554,118 @@ class NarrowGrants(unittest.TestCase):
         self.assertEqual(self.reasons("", system="org.freedesktop.NetworkManager=talk"),
                          ["system bus talk org.freedesktop.NetworkManager"])
         self.assertEqual(self.reasons("", system="org.freedesktop.UPower=see"), ["system bus see org.freedesktop.UPower"])
+
+    def test_screen_lock_is_not_narrow(self):
+        self.assertEqual(self.reasons("", bus="org.gnome.ScreenSaver=talk"), ["session bus talk org.gnome.ScreenSaver"])
+        self.assertEqual(self.reasons("", bus="org.freedesktop.ScreenSaver=talk"), [])
+
+    def test_unknown_context_keys_are_full_control(self):
+        self.assertEqual(self.reasons("persistent=.app;\nunset-environment=X;"), [])
+        self.assertEqual(self.reasons("something-new=x;"), ["context key something-new"])
+
+    def test_a_user_folder_the_person_put_above_a_cover(self):
+        with Session() as session:
+            (session.home / ".config").mkdir()
+            (session.home / ".config/user-dirs.dirs").write_text('XDG_DOCUMENTS_DIR="$HOME/.local"\n')
+            self.assertEqual(self.reasons("filesystems=xdg-documents;"), ["filesystem xdg-documents"])
+
+    def test_reserved_ids_are_full_control_unless_luma_s_own(self):
+        for app in ("io.luma.Secrets", "org.freedesktop.impl.portal", "org.gnome.Shell", "org.gnome.Shell.Extensions",
+                    "org.gnome.SettingsDaemon.X", "org.gnome.keyring.Y", "org.kde.KWin", "org.kde.plasmashell",
+                    "org.projectluma.Depot", "org.freedesktop.Bustle", "org.freedesktop"):
+            self.assertEqual(self.reasons("sockets=wayland;", app=app), [f"application ID {app} is in a reserved namespace"],
+                             app)
+        self.assertEqual(flatpak_guard.full_control_reasons(flatpak_permissions._keyfile("[Context]\nsockets=wayland;\n"),
+                                                            "org.projectluma.Notes", with_luma_flatpak=False,
+                                                            first_party=True), [])
+        self.assertEqual(self.reasons("sockets=wayland;", app="org.gnome.Calculator"), [])
+
+
+class FirstParty(unittest.TestCase):
+    """Luma's own applications are trusted by origin only: the pinned luma remote, system-wide."""
+
+    KEY = bytes([0x99, 0x00, 0x0A, 0x04, 0x01, 0x02, 0x03, 0x04, 0x01, 0x00, 0x08, 0xFF, 0x01])
+    OTHER = bytes([0x99, 0x00, 0x0A, 0x04, 0x09, 0x09, 0x09, 0x09, 0x01, 0x00, 0x08, 0xFF, 0x01])
+
+    def layout(self, root, *, url="https://dl.simplyluma.com/repo/", key=None, verify="true", origin="luma", user=False):
+        import base64
+        system = root / "system"
+        (system / "repo").mkdir(parents=True)
+        (system / "repo/config").write_text(f'[remote "luma"]\nurl={url}\ngpg-verify={verify}\n')
+        (system / "repo/luma.trustedkeys.gpg").write_bytes(key or self.KEY)
+        definition = root / "luma.flatpakrepo"
+        definition.write_text("[Flatpak Repo]\nUrl=https://dl.simplyluma.com/repo/\nGPGKey="
+                              + base64.b64encode(self.KEY).decode() + "\n")
+        for app in ("io.luma.Monitor", "org.projectluma.Notes"):
+            active = system / "app" / app / "current/active"
+            active.mkdir(parents=True)
+            (active / "deploy").write_bytes(origin.encode() + b"\0x")
+            if user:
+                (root / "data/flatpak/app" / app).mkdir(parents=True)
+        return system, definition
+
+    def first_party(self, **kwargs):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            system, definition = self.layout(root, **kwargs)
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system), \
+                    mock.patch.object(flatpak_guard, "LUMA_REMOTE_DEFINITIONS", (definition,)):
+                found = {app: flatpak_guard.luma_origin(app, root / "data") for app in ("io.luma.Monitor", "org.projectluma.Notes")}
+                with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(root / "data")}):
+                    excluded = flatpak_permissions.exclusions("io.luma.Monitor", ["home"])
+            return found, excluded
+
+    def test_the_pinned_remote_system_wide(self):
+        found, excluded = self.first_party()
+        self.assertEqual(found, {"io.luma.Monitor": True, "org.projectluma.Notes": True})
+        self.assertEqual(excluded, [])  # its signed manifest's access stands
+
+    def test_anything_else_is_not_luma_s_own(self):
+        for kwargs in ({"url": "https://example.com/repo/"}, {"key": self.OTHER}, {"verify": "false"},
+                       {"origin": "flathub"}, {"user": True}):
+            found, excluded = self.first_party(**kwargs)
+            self.assertEqual(found, {"io.luma.Monitor": False, "org.projectluma.Notes": False}, kwargs)
+            self.assertIn("--nofilesystem=~/.ssh", excluded, kwargs)  # the full protected-path exclusions
+        # A sideloaded bundle with a Luma name and no system copy at all.
+        with Session() as session:
+            self.assertFalse(flatpak_guard.luma_origin("io.luma.Fake", session.home / ".local/share"))
+            self.assertIn("--nofilesystem=~/.ssh", flatpak_permissions.exclusions("org.projectluma.Fake", ["home"]))
+
+    def test_the_fingerprint_is_openpgp_v4(self):
+        import hashlib
+        body = self.KEY[3:]
+        self.assertEqual(flatpak_guard._openpgp_fingerprint(self.KEY),
+                         hashlib.sha1(b"\x99" + len(body).to_bytes(2, "big") + body).hexdigest().upper())
+        self.assertEqual(flatpak_guard._openpgp_fingerprint(b"junk"), "")
+
+
+class ReadOnlySocket(unittest.TestCase):
+    @unittest.skipUnless(LINUX, "Linux")
+    def test_a_socket_connects_through_a_read_only_bind(self):
+        import socket as sockets
+        bwrap = shutil.which("bwrap")
+        if not bwrap:
+            if os.environ.get("LUMA_REQUIRE_FLATPAK_E2E") == "1":
+                self.fail("bwrap is needed")
+            self.skipTest("needs bwrap")
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "s.sock")
+            server = sockets.socket(sockets.AF_UNIX, sockets.SOCK_STREAM)
+            server.bind(path)
+            server.listen(1)
+            done = subprocess.Popen([bwrap, "--unshare-user", "--dev-bind", "/", "/", "--ro-bind", path, path, sys.executable,
+                                     "-c", f"import socket,os; s=socket.socket(socket.AF_UNIX); s.connect({path!r}); s.send(b'ok');"
+                                           f"\ntry:\n os.unlink({path!r}); print('removed')\nexcept OSError as e: print('kept', e.errno)"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            server.settimeout(10)
+            connection, _ = server.accept()
+            self.assertEqual(connection.recv(2), b"ok")
+            out, err = done.communicate(timeout=30)
+            if done.returncode and os.environ.get("LUMA_REQUIRE_FLATPAK_E2E") != "1" and "bwrap" in err:
+                self.skipTest(err[-200:])
+            self.assertIn("kept", out)  # it connects, and cannot be replaced
+            server.close()
+
 
     def test_unknown_or_unreadable_is_full_control(self):
         parser = flatpak_permissions._keyfile("[Context]\nsockets=wayland;\n\n[Something New]\nx=y\n")

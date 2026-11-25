@@ -202,7 +202,11 @@ class Flatpak(unittest.TestCase):
         self.assertIn("--nofilesystem=host", host)
         self.assertIn("--filesystem=home", host)
         self.assertEqual(flatpak_permissions.exclusions("org.example.Player", ["xdg-music"]), [])
-        self.assertEqual(flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]), [])
+        # Luma's own application keeps its manifest's access only by origin, never by its name.
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=True):
+            self.assertEqual(flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]), [])
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=False):
+            self.assertIn("--nofilesystem=~/.ssh", flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]))
 
     def test_never_narrower_than_the_bundle(self):
         calls = []
