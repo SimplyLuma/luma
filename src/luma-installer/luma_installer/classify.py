@@ -1524,7 +1524,8 @@ def _members(request: Request) -> tuple[tuple[str, tuple[str, ...]], ...]:
         if member is None:
             continue
         rest = tuple(package for package in request.dependencies if package.name != name)
-        kind = classify(Request(member, rest, request.arrival, request.release, request.origin)).kind
+        kind = classify(Request(member, rest, request.arrival, request.release, request.origin,
+                                curated=request.curated)).kind
         grouped.setdefault(kind, []).append(name)
     return tuple((kind, tuple(names)) for kind, names in grouped.items())
 
