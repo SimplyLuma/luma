@@ -357,7 +357,10 @@ done
         self.emit(f"a: a setting and a document in {SETTING_APP}, a sign-in through the secret portal in {app}", stored == "True", stored)
         closed = time.monotonic()
         def arrived() -> bool:
-            setting = self.sandbox("b", SETTING_APP, "gsettings get org.gnome.TextEditor style-variant", check=False).strip()
+            # Read from the app's settings file, never by running the app: a probe every few seconds is a run of the
+            # app, and the watcher (rightly) waits for it to be quiet before applying anything.
+            keyfile = f"{HOME}/.var/app/{SETTING_APP}/config/glib-2.0/settings/keyfile"
+            setting = self.ssh("b", f"sed -n 's/^style-variant=//p' {keyfile} 2>/dev/null", check=False).strip()
             document = self.ssh("b", f"cat {HOME}/.var/app/{DOC_APP}/data/org.gnome.TextEditor/drafts/proof-draft 2>/dev/null", check=False).strip()
             return setting == "'dark'" and document == canary
         ok, seconds = self.wait("state", arrived, 600, 5)
