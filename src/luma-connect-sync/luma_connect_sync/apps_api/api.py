@@ -15,6 +15,7 @@ cycle (``cycle.py``). What a write does depends on the app's status:
 from __future__ import annotations
 
 import json
+import os
 import logging
 import secrets
 import threading
@@ -27,9 +28,9 @@ from .. import crypto
 from . import assets as asset_io
 from . import directory as dirmod
 from . import identity, model
-from .limits import (MAX_ASSETS_PER_RECORD, MAX_INLINE_ASSET, MAX_LEASE_SECONDS, MAX_LEASES, MAX_LIST, MAX_ON_DEMAND_ASSET,
-                     MAX_RECORDS_PER_CALL, OUTBOX_CAP, REREQUESTS_PER_DAY, ApiError, CallGate, check_base, check_label,
-                     check_name, check_value)
+from .limits import (MAX_ASSETS_PER_RECORD, MAX_HELD_PER_APP, MAX_INLINE_ASSET, MAX_LEASE_SECONDS, MAX_LEASES, MAX_LIST,
+                     MAX_ON_DEMAND_ASSET, MAX_RECORDS_PER_CALL, OPEN_BYTES, OUTBOX_CAP, REREQUESTS_PER_DAY, ApiError, Bucket,
+                     CallGate, check_base, check_label, check_name, check_value)
 from .store import DELETE_DROPPED, DELETED, HELD, QUEUED, AppStore
 
 log = logging.getLogger("luma-connect-sync")
@@ -59,17 +60,28 @@ class Ctx:
 
 
 def app_version(caller: identity.Caller) -> str:
-    """The app's own version, from the release list in the metainfo it ships (for the daily report's context)."""
+    """The app's own version, from the release list in the metainfo it ships (for the daily report's context).
+
+    The file is the app's: it is read beneath app-path without following any link, only if it is a regular
+    file, and at most 200 KB of it (review M8).
+    """
     import re
-    for name in (f"{caller.app}.metainfo.xml", f"{caller.app}.appdata.xml"):
-        for folder in ("share/metainfo", "share/appdata"):
-            try:
-                text = (caller.app_path / folder / name).read_text(errors="replace")[:200_000]
-            except OSError:
-                continue
-            match = re.search(r'<release\b[^>]*\bversion="([0-9A-Za-z.+~_-]{1,64})"', text)
-            if match:
-                return match.group(1)
+    from . import beneath
+    try:
+        root = beneath.open_dir(caller.app_path)
+    except OSError:
+        return "0"
+    try:
+        for name in (f"{caller.app}.metainfo.xml", f"{caller.app}.appdata.xml"):
+            for folder in ("share/metainfo", "share/appdata"):
+                data = beneath.read_regular(root, f"{folder}/{name}", 200_000)
+                if not data:
+                    continue
+                match = re.search(rb'<release\b[^>]*\bversion="([0-9A-Za-z.+~_-]{1,64})"', data)
+                if match:
+                    return match.group(1).decode()
+    finally:
+        os.close(root)
     return "0"
 
 
@@ -146,6 +158,7 @@ class AppsApi:
         self.directory = dirmod.Directory(engine)
         self.status_seen: dict[str, str] = {}
         self.cycle = None
+        self.open_budget: dict[str, Bucket] = {}
 
     def attach(self, sync) -> None:
         """Signed in (or the Sync object was rebuilt): use its Hub, account and device from now on."""
@@ -209,9 +222,13 @@ class AppsApi:
                         for entry in version.get("a", {}).values():
                             f = source.file(entry["id"])
                             if f:
-                                dest = target.file_path(entry["id"])
-                                Path(f["path"]).replace(dest)
-                                target.add_file(entry["id"], dest, f["size"], f["sha256"], f["kind"])
+                                src_dir, dst_dir = source.files_fd(), target.files_fd()
+                                try:
+                                    os.rename(f["asset"], f["asset"], src_dir_fd=src_dir, dst_dir_fd=dst_dir)
+                                finally:
+                                    os.close(src_dir)
+                                    os.close(dst_dir)
+                                target.add_file(entry["id"], f["size"], f["sha256"], f["kind"])
                 target.put_row(label, row["name"], pending=op, flags=QUEUED)
         self.forget_store(f"key:{fingerprint}", app)
 
@@ -278,7 +295,11 @@ class AppsApi:
             if ident.state == "approved" and ident.fingerprint:
                 self._migrate(ident.fingerprint, ident.owner, caller.app)
             store = self.store(ident.owner, caller.app)
-            store.set_meta("seen", {"installation": str(caller.installation), "commit": caller.commit, "at": self.wall()})
+            seen = store.meta("seen") or {}
+            # Written when the installation changes and at most hourly, never on every call (review M7).
+            if seen.get("commit") != caller.commit or seen.get("installation") != str(caller.installation) \
+                    or self.wall() - int(seen.get("at", 0)) > 3_600_000:
+                store.set_meta("seen", {"installation": str(caller.installation), "commit": caller.commit, "at": self.wall()})
             if store.meta("version_commit") != caller.commit:
                 store.set_meta("version_commit", caller.commit)
                 store.set_meta("app_version", app_version(caller))
@@ -367,10 +388,11 @@ class AppsApi:
         return ApiError(kind, message, limit)
 
     def _check_room(self, ctx: Ctx, mode: str, label: str, *, new_record: bool, record_bytes: int, op_bytes: int,
-                    asset_bytes: int = 0) -> None:
-        if mode == "local":
-            return
+                    asset_bytes: int = 0, held_bytes: int = 0) -> None:
+        """The app's limits, in every mode: a revoked app's local-only data is bounded too (review L1)."""
         usage, limits = self._usage(ctx), self._limits(ctx)
+        if held_bytes and ctx.store.held_bytes() + held_bytes > MAX_HELD_PER_APP:
+            raise self._refuse(ctx, "quota", "This app keeps as many on-demand files here as it may.", "held_bytes")
         if label not in ctx.store.labels() and usage["zones"] + 1 > limits["zones"]:
             raise self._refuse(ctx, "quota", "This app has as many zones as it may have.", "zones")
         if new_record and usage["records"] + 1 > limits["records"]:
@@ -379,7 +401,7 @@ class AppsApi:
             raise self._refuse(ctx, "quota", "This app's records are using all their space.", "record_bytes")
         if asset_bytes and usage["asset_bytes"] + asset_bytes > limits["asset_bytes"]:
             raise self._refuse(ctx, "quota", "This app's files are using all their space.", "asset_bytes")
-        if usage["outbox_bytes"] + op_bytes > OUTBOX_CAP:
+        if mode != "local" and usage["outbox_bytes"] + op_bytes > OUTBOX_CAP:
             raise self._refuse(ctx, "quota", "This app has too much waiting to sync.", "outbox_bytes")
 
     @staticmethod
@@ -419,14 +441,16 @@ class AppsApi:
             return "queued" if decision_outcome == "saved" else decision_outcome
         return decision_outcome
 
-    def _store_ctx(self, ctx: Ctx, label: str) -> tuple[str, str]:
+    def _store_ctx(self, ctx: Ctx, label: str, write: bool = False) -> tuple[str, str]:
+        """Status and mode for a call on ``label``. Only a write creates the zone, after the zone limit (review L1)."""
         check_label(label)
         status = self.zone_status(ctx, label)
         mode = self.mode(status)
         if ctx.store is None:
             raise ApiError("refused", "This app's publisher can't be verified, so Sync keeps nothing for it.")
-        zone = ctx.store.zone(label, create=False)
-        if zone is None:
+        if write and ctx.store.zone(label, create=False) is None:
+            if len(ctx.store.labels()) + 1 > self._limits(ctx)["zones"]:
+                raise self._refuse(ctx, "quota", "This app has as many zones as it may have.", "zones")
             ctx.store.zone(label, epoch=dirmod.Directory.epoch(self.directory.get(ctx.owner, ctx.app), label))
         return status, mode
 
@@ -451,7 +475,7 @@ class AppsApi:
         return out
 
     def save(self, ctx: Ctx, label: str, records: list, options: dict) -> list[dict]:
-        _status, mode = self._store_ctx(ctx, label)
+        _status, mode = self._store_ctx(ctx, label, write=True)
         if not isinstance(records, list) or not records:
             raise ApiError("invalid", "Save takes at least one record.")
         if len(records) > MAX_RECORDS_PER_CALL:
@@ -501,7 +525,7 @@ class AppsApi:
         return results
 
     def delete(self, ctx: Ctx, label: str, items: list) -> list[dict]:
-        _status, mode = self._store_ctx(ctx, label)
+        _status, mode = self._store_ctx(ctx, label, write=True)
         if not isinstance(items, list) or not items or len(items) > MAX_RECORDS_PER_CALL:
             raise ApiError("invalid" if not items else "too_large", "Delete takes 1 to 100 (name, base) pairs.")
         checked = [(check_name(n), check_base(b)) for n, b in items]
@@ -560,15 +584,20 @@ class AppsApi:
 
     # ------------------------------------------------------------ assets
     def put_asset(self, ctx: Ctx, label: str, record: str, name: str, fd: int, base: str, options: dict) -> dict:
-        _status, mode = self._store_ctx(ctx, label)
+        _status, mode = self._store_ctx(ctx, label, write=True)
         record, name, base = check_name(record), check_name(name), check_base(base)
         on_demand = bool(options.get("on_demand"))
         cap = MAX_ON_DEMAND_ASSET if on_demand else MAX_INLINE_ASSET
         store = ctx.store
         asset_id = secrets.token_hex(16)
-        dest = store.file_path(asset_id)
+        # The limits are checked against the descriptor's size before a byte is copied (review L1).
+        announced = asset_io.size_of(fd)
+        if announced > cap:
+            raise self._refuse(ctx, "too_large", "The asset is larger than allowed.", "asset_bytes")
+        self._check_room(ctx, mode, label, new_record=False, record_bytes=0, op_bytes=0,
+                         asset_bytes=0 if on_demand else announced, held_bytes=announced if on_demand else 0)
         try:
-            size, digest = asset_io.copy_in(fd, dest, cap)
+            size, digest = asset_io.copy_in(fd, store, asset_id, cap)
         except ApiError as error:
             if error.kind == "too_large":
                 raise self._refuse(ctx, "too_large", "The asset is larger than allowed.", "asset_bytes") from None
@@ -580,7 +609,7 @@ class AppsApi:
                 top = model.current(view)
                 if (top["i"] if top else "") != base:
                     self.metrics.add(ctx.owner, ctx.app, "health", "conflicts")
-                    dest.unlink(missing_ok=True)
+                    store.unlink(asset_id)
                     return {"name": record, "outcome": "conflict", "record": self.record_out(ctx, row, record)}
                 assets = dict(top.get("a", {})) if top else {}
                 if name not in assets and len(assets) >= MAX_ASSETS_PER_RECORD:
@@ -595,25 +624,25 @@ class AppsApi:
                 new = model.version(value, self.device, self.hlc.now(), assets=assets, supersedes=self._inherited(row, base))
                 decision = model.decide_put(view, base, new, fail_on_conflict=True)
                 if decision.outcome != "saved":
-                    dest.unlink(missing_ok=True)
+                    store.unlink(asset_id)
                     return {"name": record, "outcome": decision.outcome, "record": self.record_out(ctx, row, record)}
                 op = self._compose(row, decision.new, mode)
                 size_after = self._size(decision.versions)
                 self._check_room(ctx, mode, label, new_record=not view, record_bytes=max(0, size_after - (row or {}).get("size", 0)),
                                  op_bytes=len(json.dumps(op)) - len(json.dumps((row or {}).get("pending") or {})),
                                  asset_bytes=0 if on_demand else max(0, size - old_size))
-                store.add_file(asset_id, dest, size, digest, "held" if on_demand else "spool")
+                store.add_file(asset_id, size, digest, "held" if on_demand else "spool")
                 row = store.put_row(label, record, pending=op, flags=(row or {}).get("flags", 0) & ~(DELETE_DROPPED | DELETED)
                                     | (0 if mode == "local" else QUEUED), size=size_after)
         except BaseException:
             if store.file(asset_id) is None:
-                dest.unlink(missing_ok=True)
+                store.unlink(asset_id)
             raise
         self._note(ctx)
         return {"name": record, "outcome": self._outcome("saved", mode), "record": self.record_out(ctx, row, record)}
 
     def remove_asset(self, ctx: Ctx, label: str, record: str, name: str, base: str) -> dict:
-        _status, mode = self._store_ctx(ctx, label)
+        _status, mode = self._store_ctx(ctx, label, write=True)
         record, name, base = check_name(record), check_name(name), check_base(base)
         store = ctx.store
         with store.lock:
@@ -666,7 +695,10 @@ class AppsApi:
                 "flags": self.asset_flags(ctx.store, entry)}
         local = ctx.store.file(entry["id"])
         if local:
-            return "here", info, asset_io.sealed_copy(local["path"])
+            bucket = self.open_budget.setdefault(ctx.store.key, Bucket(*OPEN_BYTES))
+            if not bucket.take(int(local["size"])):
+                raise self._refuse(ctx, "rate_limited", "This app opened too many asset bytes this hour.", "open_bytes")
+            return "here", info, asset_io.private_copy(ctx.store, entry["id"])
         holder, where = self._where(ctx, entry)
         if holder:
             info.update(holder=holder, where=where)
@@ -732,7 +764,7 @@ class AppsApi:
                 "mine": lease["holder"] == self.device, "active": True}
 
     def lease(self, ctx: Ctx, label: str, record: str, seconds: int, take_over: bool) -> dict:
-        _status, mode = self._store_ctx(ctx, label)
+        _status, mode = self._store_ctx(ctx, label, write=True)
         record = check_name(record)
         if not isinstance(seconds, int) or seconds < 1 or seconds > MAX_LEASE_SECONDS:
             raise ApiError("invalid", "A lease lasts 1 to 3600 seconds.")
@@ -751,7 +783,7 @@ class AppsApi:
         return out
 
     def release(self, ctx: Ctx, label: str, record: str) -> dict:
-        _status, mode = self._store_ctx(ctx, label)
+        _status, mode = self._store_ctx(ctx, label, write=True)
         record = check_name(record)
         store, now = ctx.store, self.wall()
         with store.lock:
@@ -769,7 +801,7 @@ class AppsApi:
 
     # ------------------------------------------------------------ siblings and zones
     def resolve_siblings(self, ctx: Ctx, label: str, record: str, keep: str) -> dict:
-        _status, mode = self._store_ctx(ctx, label)
+        _status, mode = self._store_ctx(ctx, label, write=True)
         record, keep = check_name(record), check_base(keep)
         store = ctx.store
         with store.lock:
@@ -788,7 +820,7 @@ class AppsApi:
 
     def delete_zone(self, ctx: Ctx, label: str) -> None:
         """The app's own data in this zone, on every device; the Hub keeps it 30 days in the bin (§9.2)."""
-        _status, mode = self._store_ctx(ctx, label)
+        _status, mode = self._store_ctx(ctx, label, write=True)
         store = ctx.store
         with store.lock:
             epoch = store.zone(label, create=False)["epoch"]

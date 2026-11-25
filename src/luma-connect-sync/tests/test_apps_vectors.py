@@ -116,5 +116,25 @@ class PrivacyPass(unittest.TestCase):
             tk.load_key(plain)
 
 
+class Reports(unittest.TestCase):
+    def test_ldp_constants_and_estimator(self):
+        from luma_connect_sync.apps_api import metrics
+        v = json.loads((V / "reports/reports.json").read_text())["ldp"]
+        self.assertEqual((v["epsilon"], v["buckets"]), (metrics.LDP_EPSILON, metrics.LDP_BUCKETS))
+        for value, bucket in v["bucket_of"]:
+            self.assertEqual(metrics.ldp_bucket(value), bucket, value)
+        for got, want in zip(metrics.ldp_estimate(v["estimator_example"]["counts"]), v["estimator_example"]["estimate"]):
+            self.assertAlmostEqual(got, want, places=5)
+
+    def test_valid_reports_are_what_the_device_sends(self):
+        from luma_connect_sync.apps_api import metrics
+        reports = json.loads((V / "reports/reports.json").read_text())
+        for body in reports["valid"]:
+            self.assertEqual(set(body), {"v", "day", "owner", "app", "context", "estimate", "health", "reads"})
+            self.assertIn(body["estimate"]["field"], metrics.LDP_FIELDS)
+            self.assertTrue(set(body["reads"]) <= set(metrics.READ_METHODS))
+            self.assertTrue(set(body["health"]["refusals"]) <= set(metrics.API_REFUSALS))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -85,6 +85,22 @@ class ImplOnTheBus(AppsBase):
         (status,), _ = self.call(self.frontend, "GetStatus", "", (), "(a{sv})")
         self.assertEqual(status["status"], "available")
 
+    def test_the_portal_check_reads_the_peer_through_its_pidfd(self):
+        """A recycled PID can't pass: the unit is read through the peer's pidfd, alive before and after (review)."""
+        from luma_connect_sync.apps_api import dbus as impl
+        fake = Path(tempfile.mkdtemp(dir=self.root))
+        child = subprocess.Popen(["sleep", "30"])
+        pidfd = os.pidfd_open(child.pid)
+        (fake / str(child.pid)).mkdir()
+        (fake / str(child.pid) / "cgroup").write_text("0::/user.slice/user@1000.service/app.slice/xdg-desktop-portal.service\n")
+        self.assertEqual(impl.pidfd_unit(pidfd, fake), "xdg-desktop-portal.service")
+        child.kill()
+        child.wait()
+        self.assertEqual(impl.pidfd_unit(pidfd, fake), "", "a dead process (whose PID may be reused) names no unit")
+        os.close(pidfd)
+        unit = self.portal.peer_unit(self.frontend.get_unique_name())
+        self.assertIsInstance(unit, str)
+
     def test_a_caller_whose_sandbox_names_another_app_is_refused(self):
         kit.flatpak_info(self.proc, os.getpid(), "org.example.Other", self.a.callers[APP].app_path, self.a.callers[APP].commit)
         with self.assertRaises(GLib.Error) as caught:

@@ -591,9 +591,10 @@ class Hostile(AppsBase):
         self.a.sync()
         status = self.a.api.get_status(self.a.ctx())
         self.assertEqual(status["usage"]["limited_by"], "rate_writes", "over the lowered rate, writes wait in the outbox")
+        from luma_connect_sync.apps_api.limits import MAX_QUEUED_CALLS
         gate = self.a.api.gate
         key = ctx.store.key
-        for _ in range(4):
+        for _ in range(MAX_QUEUED_CALLS):
             gate.enter(key)
         with self.assertRaises(ApiError) as caught:
             gate.enter(key)
@@ -614,6 +615,7 @@ class Removal(AppsBase):
         self.a.sync()
         del self.a.installed[APP]
         self.a.sync()
+        self.a.sync()                       # removal needs two cycles without the app (review L7)
         self.assertEqual(self.a.api.known_stores(), [])
         record = self.a.api.directory.get(self.keys.owner, APP)
         self.assertFalse(record["devices"][self.a.dev.hub.device]["on"])

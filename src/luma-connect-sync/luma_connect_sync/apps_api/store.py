@@ -26,10 +26,11 @@ import os
 import secrets
 import shutil
 import sqlite3
+import stat
 import threading
 from pathlib import Path
 
-from . import model
+from . import beneath, model
 from .limits import ApiError
 
 DELETED, QUEUED, HELD, DELETE_DROPPED = 1, 2, 4, 8
@@ -66,9 +67,13 @@ class AppStore:
                 pending INTEGER NOT NULL DEFAULT 0, take_over INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(label, record));
             CREATE TABLE IF NOT EXISTS files(asset TEXT PRIMARY KEY, path TEXT NOT NULL, size INTEGER NOT NULL,
                 sha256 TEXT NOT NULL, kind TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS totals(id INTEGER PRIMARY KEY CHECK (id = 1), records INTEGER NOT NULL,
+                record_bytes INTEGER NOT NULL, assets INTEGER NOT NULL, asset_bytes INTEGER NOT NULL, held INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS zones(label TEXT PRIMARY KEY, created INTEGER NOT NULL, token INTEGER NOT NULL DEFAULT 0,
                 deleted INTEGER NOT NULL DEFAULT 0, epoch INTEGER NOT NULL DEFAULT 0);
         """)
+        if self.db.execute("SELECT 1 FROM totals").fetchone() is None:
+            self.recount()
         if self.meta("epoch") is None:
             self.set_meta("epoch", secrets.token_hex(8))
             self.set_meta("seq", 0)
@@ -125,6 +130,7 @@ class AppStore:
             self.db.execute("DELETE FROM leases WHERE label=?", (label,))
             self.db.execute("DELETE FROM zones WHERE label=?", (label,))
             self.db.execute("COMMIT")
+            self.recount()
         return sorted(assets)
 
     def reset_zone(self, label: str, epoch: int) -> None:
@@ -179,13 +185,47 @@ class AppStore:
             versions = []
         return versions
 
+    @classmethod
+    def contribution(cls, row: dict | None) -> tuple[int, int, int, int, int]:
+        """(records, record bytes, assets, inline asset bytes, held) one row adds to the app's usage."""
+        if row is None:
+            return 0, 0, 0, 0, 0
+        versions = cls.view(row)
+        held = 1 if row.get("flags", 0) & HELD else 0
+        if not versions:
+            return 0, 0, 0, 0, held
+        seen: dict[str, int] = {}
+        for item in versions:
+            for entry in item.get("a", {}).values():
+                if not entry.get("o"):
+                    seen[str(entry.get("id"))] = int(entry.get("s", 0))
+        return 1, int(row.get("size", 0)), len(seen), sum(seen.values()), held
+
+    def recount(self) -> None:
+        """Usage totals from every row (once, and after a zone is dropped); writes keep them up to date by delta."""
+        with self.lock:
+            totals = [0, 0, 0, 0, 0]
+            for hub, pending, flags, size in self.db.execute("SELECT hub, pending, flags, size FROM records").fetchall():
+                part = self.contribution({"hub": json.loads(hub), "pending": json.loads(pending) if pending else None,
+                                          "flags": flags, "size": size})
+                totals = [a + b for a, b in zip(totals, part)]
+            self.db.execute("INSERT INTO totals VALUES(1,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET records=excluded.records,"
+                            "record_bytes=excluded.record_bytes, assets=excluded.assets, asset_bytes=excluded.asset_bytes,"
+                            "held=excluded.held", totals)
+
     def put_row(self, label: str, name: str, **fields) -> dict:
-        """Change a record row; any change takes the next sequence number."""
+        """Change a record row; any change takes the next sequence number, and the usage totals move by the
+        difference (no scan of every record per write, review M7)."""
         with self.lock:
             self.db.execute("BEGIN IMMEDIATE")
             try:
-                old = self.row(label, name) or {"hub": [], "hub_version": 0, "hub_at": 0, "pending": None, "local": [], "flags": 0, "size": 0}
+                found = self.row(label, name)
+                old = found or {"hub": [], "hub_version": 0, "hub_at": 0, "pending": None, "local": [], "flags": 0, "size": 0}
                 new = {**old, **fields}
+                delta = [b - a for a, b in zip(self.contribution(found), self.contribution(new))]
+                if any(delta):
+                    self.db.execute("UPDATE totals SET records=records+?, record_bytes=record_bytes+?, assets=assets+?,"
+                                    "asset_bytes=asset_bytes+?, held=held+? WHERE id=1", delta)
                 seq = self._next_seq()
                 self.db.execute(
                     "INSERT INTO records(label,name,hub,hub_version,hub_at,pending,local,flags,seq,size) VALUES(?,?,?,?,?,?,?,?,?,?) "
@@ -251,23 +291,9 @@ class AppStore:
     def usage(self) -> dict:
         """What this app holds, from the device's view: record bytes, asset bytes, live records, zones, held writes."""
         with self.lock:
-            rows = self.db.execute("SELECT hub, pending, local, flags, size FROM records").fetchall()
+            records, record_bytes, assets, asset_bytes, held = self.db.execute(
+                "SELECT records, record_bytes, assets, asset_bytes, held FROM totals WHERE id=1").fetchone()
             zones = self.db.execute("SELECT COUNT(*) FROM zones WHERE deleted=0").fetchone()[0]
-        record_bytes = asset_bytes = records = assets = held = 0
-        for hub, pending, local, flags, size in rows:
-            versions = self.view({"hub": json.loads(hub), "pending": json.loads(pending) if pending else None})
-            if versions:
-                records += 1
-                record_bytes += size
-                seen = set()
-                for item in versions:
-                    for entry in item.get("a", {}).values():
-                        if entry.get("id") not in seen and not entry.get("o"):
-                            seen.add(entry.get("id"))
-                            asset_bytes += int(entry.get("s", 0))
-                            assets += 1
-            if flags & HELD:
-                held += 1
         return {"record_bytes": record_bytes, "asset_bytes": asset_bytes, "records": records, "assets": assets,
                 "zones": zones, "held": held, "outbox_bytes": self.outbox_bytes()}
 
@@ -315,34 +341,81 @@ class AppStore:
         return [(label, self.lease(label, record)) for label, record in rows]
 
     # ------------------------------------------------------------ asset files
-    def file_path(self, asset: str) -> Path:
-        return self.folder / "files" / asset
+    # Every file is named by its asset id (32 hex, checked) and opened beneath this store's files/ directory with
+    # openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS); no id from another device ever becomes a path (review H2).
+    def files_fd(self) -> int:
+        """A new descriptor of files/ (the caller closes it)."""
+        return beneath.open_dir(self.folder / "files")
 
-    def add_file(self, asset: str, path: Path, size: int, sha256: str, kind: str) -> None:
+    @staticmethod
+    def file_name(asset: str) -> str:
+        if not isinstance(asset, str) or not model.HEX32.fullmatch(asset):
+            raise ValueError("not an asset id")
+        return asset
+
+    def open_file(self, asset: str, flags: int = os.O_RDONLY, mode: int = 0o600) -> int:
+        folder = self.files_fd()
+        try:
+            return beneath.open_beneath(folder, self.file_name(asset), flags, mode)
+        finally:
+            os.close(folder)
+
+    def add_file(self, asset: str, size: int, sha256: str, kind: str) -> None:
+        self.file_name(asset)
         with self.lock:
             self.db.execute("INSERT INTO files VALUES(?,?,?,?,?,0) ON CONFLICT(asset) DO UPDATE SET path=excluded.path,"
-                            "size=excluded.size, sha256=excluded.sha256, kind=excluded.kind", (asset, str(path), size, sha256, kind))
+                            "size=excluded.size, sha256=excluded.sha256, kind=excluded.kind", (asset, asset, size, sha256, kind))
+
+    def set_kind(self, asset: str, kind: str) -> None:
+        with self.lock:
+            self.db.execute("UPDATE files SET kind=? WHERE asset=?", (kind, asset))
 
     def file(self, asset: str) -> dict | None:
-        with self.lock:
-            row = self.db.execute("SELECT path, size, sha256, kind, pinned FROM files WHERE asset=?", (asset,)).fetchone()
-        if row is None or not Path(row[0]).is_file():
+        try:
+            name = self.file_name(asset)
+        except ValueError:
             return None
-        return {"path": Path(row[0]), "size": row[1], "sha256": row[2], "kind": row[3], "pinned": bool(row[4])}
+        with self.lock:
+            row = self.db.execute("SELECT size, sha256, kind, pinned FROM files WHERE asset=?", (name,)).fetchone()
+        if row is None:
+            return None
+        folder = self.files_fd()
+        try:
+            info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        except OSError:
+            return None
+        finally:
+            os.close(folder)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        return {"asset": name, "size": row[0], "sha256": row[1], "kind": row[2], "pinned": bool(row[3])}
 
     def set_pinned(self, asset: str, pinned: bool) -> None:
         with self.lock:
             self.db.execute("UPDATE files SET pinned=? WHERE asset=?", (int(pinned), asset))
 
+    def unlink(self, name: str) -> None:
+        folder = self.files_fd()
+        try:
+            os.unlink(beneath.check_name(name), dir_fd=folder)
+        except OSError:
+            pass
+        finally:
+            os.close(folder)
+
     def drop_file(self, asset: str) -> None:
+        try:
+            name = self.file_name(asset)
+        except ValueError:
+            return
         with self.lock:
-            row = self.db.execute("SELECT path FROM files WHERE asset=?", (asset,)).fetchone()
-            self.db.execute("DELETE FROM files WHERE asset=?", (asset,))
-        if row:
-            try:
-                os.unlink(row[0])
-            except OSError:
-                pass
+            self.db.execute("DELETE FROM files WHERE asset=?", (name,))
+        self.unlink(name)
+
+    def held_bytes(self) -> int:
+        """On-demand bytes held on this device (never on the Hub); a device-local cap applies (review L1)."""
+        with self.lock:
+            return int(self.db.execute("SELECT COALESCE(SUM(size),0) FROM files WHERE kind='held'").fetchone()[0])
 
     def spool_bytes(self) -> int:
         """Inline asset bytes waiting in the spool, not yet on the Hub; they count against the inline quota."""

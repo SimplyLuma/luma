@@ -43,10 +43,14 @@ IN_FLIGHT = 4
 CALL_DEADLINE = 10.0                   # seconds for any call
 COPY_DEADLINE = 120.0                  # seconds to copy one inline asset into the spool
 REREQUESTS_PER_DAY = 3
+MAX_HELD_PER_APP = 32 * 1000 ** 3      # on-demand bytes one app may keep on this device (review L1)
+OPEN_BYTES = (4 * 1024 ** 3, 4 * 1024 ** 3)   # bytes of private asset copies handed to one app, per hour and burst (M9)
+MAX_QUEUED_CALLS = 16                  # calls one app may have waiting or running in the service (review M7)
 
 # The names the report uses (connect-sync-apps-hub.md §6).
 REFUSALS = ("record_bytes", "asset_bytes", "zones", "records", "outbox_bytes", "transit_bytes", "relay_bytes_month",
-            "apps_total", "rate_writes", "rate_bytes", "rate_calls", "in_flight", "leases", "rerequests")
+            "apps_total", "rate_writes", "rate_bytes", "rate_calls", "in_flight", "leases", "rerequests", "held_bytes",
+            "open_bytes")
 ERRORS = ("invalid", "too_large", "bad_descriptor", "timed_out", "not_found", "refused", "quota", "rate_limited", "failed")
 
 
@@ -142,7 +146,8 @@ class Bucket:
 
 
 class CallGate:
-    """Per app: at most 4 calls in flight and 600 a minute (§5.2). Over either, the call is refused at once."""
+    """Per app: at most 600 calls a minute and 16 waiting or running (4 of them run at once, on the app's own workers),
+    checked before any work on the call, the caller's identity included (§5.2, review M7). Over either, refused at once."""
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -152,8 +157,8 @@ class CallGate:
     def enter(self, app_key: str) -> None:
         with self.lock:
             bucket = self.minute.setdefault(app_key, Bucket(CALLS_PER_MINUTE * 60, CALLS_PER_MINUTE))
-            if self.in_flight.get(app_key, 0) >= IN_FLIGHT:
-                raise ApiError("rate_limited", "Too many calls at once; wait for one to answer.", "in_flight")
+            if self.in_flight.get(app_key, 0) >= MAX_QUEUED_CALLS:
+                raise ApiError("rate_limited", "Too many calls waiting; wait for one to answer.", "in_flight")
             if not bucket.take(1):
                 raise ApiError("rate_limited", "Too many calls this minute.", "rate_calls")
             self.in_flight[app_key] = self.in_flight.get(app_key, 0) + 1

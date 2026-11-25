@@ -260,7 +260,8 @@ def verify_signatures(commit: Commit, keyring: bytes) -> list[str]:
             sig = Path(home) / f"sig{index}"
             sig.write_bytes(signature)
             try:
-                result = subprocess.run(["gpgv", "--homedir", home, "--status-fd", "1", "--keyring", str(ring), str(sig), str(data)],
+                result = subprocess.run(["gpgv", "--homedir", home, "--weak-digest", "SHA1", "--status-fd", "1", "--keyring", str(ring),
+                                         str(sig), str(data)],
                                         capture_output=True, timeout=GPGV_TIMEOUT, check=False, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
             except (OSError, subprocess.SubprocessError):
                 continue

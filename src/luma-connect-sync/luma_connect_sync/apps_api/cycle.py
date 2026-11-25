@@ -97,9 +97,8 @@ class AppsCycle:
                 self._sync_store(store, entry, len(busy), summary)
                 api.limited.pop(store.key, None)
             except Stop as stop:
+                # Shown in GetStatus; never counted in the report: the Hub sees when this device's writes stop (review C1).
                 api.limited[store.key] = stop.limit
-                if stop.limit in ("record_bytes", "asset_bytes", "zones", "records", "apps_total"):
-                    api.metrics.refusal(owner, app, stop.limit)
             except HubError as error:
                 if isinstance(error, Offline) or error.status == 429 or error.code in ("rekey_pending", "stale_generation"):
                     raise
@@ -213,6 +212,10 @@ class AppsCycle:
         record = api.directory.get(owner, app)
         if (owner, app) in self.purged_seen:
             return
+        if record is None and (owner, app) not in api.known_stores():
+            # Nothing of this app on this account: no directory record to write, no zone to delete (review L4).
+            self.purged_seen.add((owner, app))
+            return
         if record and int(record.get("purged", {}).get("v", 0)) and record.get("purged", {}).get("why") == reason:
             self.purged_seen.add((owner, app))
             if (owner, app) in api.known_stores() and reason == "revoked":
@@ -252,7 +255,7 @@ class AppsCycle:
     def _prefetch_installed(self) -> None:
         """A device fetches the zones of apps installed on it (§1.5), even before the app first calls."""
         api = self.api
-        installed = self.installed()
+        installed = self.installed() or {}
         for (owner, app), record in list(api.directory.cache.items()):
             if app not in installed or (owner, app) in api.known_stores() or not self._approved_entry(owner, app):
                 continue
@@ -503,7 +506,7 @@ class AppsCycle:
                     for asset in item.get("a", {}).values():
                         local = store.file(asset["id"])
                         if local and local["kind"] == "spool":
-                            store.add_file(asset["id"], local["path"], local["size"], local["sha256"], "cache")
+                            store.set_kind(asset["id"], "cache")
             raced = model.current(hub) is not None and not any(model.current(hub)["i"] in v.get("x", []) for v in versions)
             if raced:
                 api.metrics.add(store.owner, store.app, "health", "siblings_created")
@@ -540,7 +543,7 @@ class AppsCycle:
                     changed = True
                     continue
                 self._allow(store, entry, busy, int(asset["s"]))
-                ids, fillers, sent = asset_io.upload(self.engine, zone, local["path"], int(asset["s"]), model.unb64(asset["salt"]))
+                ids, fillers, sent = asset_io.upload(self.engine, zone, store, asset["id"], int(asset["s"]), model.unb64(asset["salt"]))
                 self.budget.spend(store.key, 0, sent)
                 self.api.metrics.add(store.owner, store.app, "usage", "hub_up_bytes", sent)
                 asset = {**asset, "p": ids, "f": fillers}
@@ -605,14 +608,13 @@ class AppsCycle:
                         continue
                     if int(asset["s"]) > budget:
                         return
-                    dest = store.file_path(asset["id"])
                     try:
-                        received = asset_io.download(self.engine, zone, asset, dest)
+                        received = asset_io.download(self.engine, zone, asset, store)
                     except (ValueError, CryptoError, OSError) as error:
                         log.info("An app asset couldn't be fetched: %s", error)
                         continue
                     budget -= int(asset["s"])
-                    store.add_file(asset["id"], dest, int(asset["s"]), asset["h"], "cache")
+                    store.add_file(asset["id"], int(asset["s"]), asset["h"], "cache")
                     if store.meta(f"pin:{asset['id']}"):
                         store.set_pinned(asset["id"], True)
                     self.api.metrics.add(store.owner, store.app, "usage", "hub_down_bytes", received)
@@ -620,22 +622,69 @@ class AppsCycle:
                                                                                 "done": int(asset["s"]), "total": int(asset["s"])}))
 
     # ------------------------------------------------------------ cleanup (§9)
+    def _installed_here(self, installed: dict, now: int) -> None:
+        """Every approved-owner app installed here is listed as installed in the directory, refreshed daily, whatever
+        its sync state: off, suspended, offered or with no registry (review H1). Abandonment is "installed nowhere"."""
+        api = self.api
+        for owner, app in api.known_stores():
+            if not owner.startswith("flatpak:") or app not in installed:
+                continue
+            record = api.directory.get(owner, app)
+            mine = (record or {}).get("devices", {}).get(api.device, {})
+            if mine.get("on") and now - int(mine.get("t", 0)) < DAY_MS:
+                continue
+            api.directory.update(owner, app, lambda rec: rec["devices"].__setitem__(
+                api.device, {"on": True, "t": now, "class": api.device_class}))
+
+    def _abandoned(self, owner: str, app: str, record: dict, now: int) -> bool:
+        """Installed nowhere for 30 days: every device of the account that listed the app says it was removed, the
+        last of them more than 30 days ago. Never while the person switched it off, Luma suspended it, or there is
+        no current registry (review H1)."""
+        api = self.api
+        if dirmod.Directory.off(record) or int(record.get("purged", {}).get("v", 0)):
+            return False
+        current = api.registry.current(now)
+        if current is None:
+            return False
+        entry = current.entry(owner, app)
+        if entry is not None and entry["state"] == "suspended":
+            return False
+        members = set(api.devices())
+        entries = {d: e for d, e in record.get("devices", {}).items() if not members or d in members or d == api.device}
+        if not entries or any(e.get("on") for e in entries.values()):
+            return False
+        return now - max(int(e.get("t", 0)) for e in entries.values()) > dirmod.ABANDONED_DAYS * DAY_MS
+
     def _cleanup(self) -> None:
         api = self.api
         installed = self.installed()
         now = api.wall()
+        if installed is None:
+            return                      # the installations couldn't be read: nothing is assumed removed (review L7)
+        misses = api.local.get("apps_missing", {})
         for owner, app in api.known_stores():
+            key = f"{owner}\n{app}"
             if app in installed:
+                misses.pop(key, None)
                 continue
+            # Two cycles in a row without the app before anything goes (review L7).
+            misses[key] = misses.get(key, 0) + 1
+            if misses[key] < 2:
+                continue
+            misses.pop(key, None)
             # Removed from this device: its mirror, cache, outbox and leases go; the zones stay for the other devices.
-            api.forget_store(owner, app)
+            # Versions written here while the app was stopped (local-only) are the person's data and stay.
+            store = api.store(owner, app)
+            store.purge_synced()
+            if not any(row["pending"].get("local") for _l, row in store.pending()):
+                api.forget_store(owner, app)
             api.metrics.forget(owner, app)
+            log.info("An app was removed from this device; its synced copies here were dropped")
             if owner.startswith("flatpak:") and api.directory.get(owner, app):
                 api.directory.update(owner, app, lambda rec: rec["devices"].__setitem__(api.device, {"on": False, "t": now}))
+        api.local.put("apps_missing", misses)
+        self._installed_here(installed, now)
         for (owner, app), record in list(api.directory.cache.items()):
-            if int(record.get("purged", {}).get("v", 0)) and not any(int((z.get("bin") or {}).get(e, {}).get("at", 0)) for z in
-                                                                      record.get("zones", {}).values() for e in (z.get("bin") or {})):
-                pass
             # The bin: zones deleted by the app more than 30 days ago are removed for good (§9.2).
             for label, zones in record.get("zones", {}).items():
                 for epoch, item in (zones.get("bin") or {}).items():
@@ -646,12 +695,9 @@ class AppsCycle:
                             rec["zones"][label]["bin"][epoch] = {"state": "purged", "at": rec["zones"][label]["bin"][epoch].get("at", 0),
                                                                  "t": now}
                         api.directory.update(owner, app, change)
-            # On no device for 30 days: its zones go (§9.4).
-            if record.get("devices") and not dirmod.Directory.installed_somewhere(record, now) \
-                    and not int(record.get("purged", {}).get("v", 0)):
-                last = max(int(d.get("t", 0)) for d in record["devices"].values())
-                if now - last > dirmod.ABANDONED_DAYS * DAY_MS:
-                    self._purge(owner, app, reason="abandoned")
+            # Installed nowhere for 30 days: its zones go (§9.4).
+            if self._abandoned(owner, app, record, now):
+                self._purge(owner, app, reason="abandoned")
 
     # ------------------------------------------------------------ Settings (management interface)
     def delete_synced(self, owner: str, app: str) -> None:
@@ -681,11 +727,13 @@ class AppsCycle:
         api.permissions.set(app, "on" if on else "off")
 
 
-def _installed_flatpaks() -> dict[str, tuple[Path, str]]:
-    """App id → (installation, active commit), from the installations' own folders."""
+def _installed_flatpaks() -> dict[str, tuple[Path, str]] | None:
+    """App id → (installation, active commit), from the installations' own folders; None when one couldn't be read."""
     out: dict[str, tuple[Path, str]] = {}
     for root in identity.installations():
         apps = root / "app"
+        if not apps.exists():
+            continue
         try:
             for app_dir in apps.iterdir():
                 for arch in app_dir.iterdir():
@@ -696,7 +744,8 @@ def _installed_flatpaks() -> dict[str, tuple[Path, str]]:
                             if identity.COMMIT.fullmatch(commit):
                                 out.setdefault(app_dir.name, (root, commit))
         except OSError:
-            continue
+            log.warning("A Flatpak installation couldn't be read; no app is taken as removed this cycle")
+            return None
     return out
 
 

@@ -54,6 +54,17 @@ def unit_of(pid: int, proc: Path = PROC) -> str:
     return line.split("::", 1)[-1].rstrip("/").rsplit("/", 1)[-1]
 
 
+def pidfd_unit(pidfd: int, proc: Path = PROC) -> str:
+    """The unit of the process a pidfd names: alive, with the same pid, before and after its cgroup is read."""
+    pid = identity.pid_of(pidfd)
+    if not pid or not identity.alive(pidfd):
+        return ""
+    unit = unit_of(pid, proc)
+    if not identity.alive(pidfd) or identity.pid_of(pidfd) != pid:
+        return ""
+    return unit
+
+
 # ---------------------------------------------------------------- marshalling
 
 def v_device(device: dict | None) -> GLib.Variant:
@@ -125,6 +136,7 @@ class AppsPortal:
         self.pools: dict[tuple, ThreadPoolExecutor] = {}
         self.subs: dict[str, dict] = {}               # app connection -> {"key", "caller", "zones"}
         self.portal_owner = ""
+        self.verified_portal = ""
 
     # ------------------------------------------------------------ registration
     def register(self, connection: Gio.DBusConnection) -> None:
@@ -139,6 +151,7 @@ class AppsPortal:
         name, _old, new = params.unpack()
         if name == PORTAL_NAME:
             self.portal_owner = new
+            self.verified_portal = ""
         elif name.startswith(":") and not new:
             with self.lock:
                 self.subs.pop(name, None)
@@ -151,21 +164,42 @@ class AppsPortal:
         except GLib.Error:
             return ""
 
-    def _pid(self, sender: str) -> int:
+    def peer_unit(self, sender: str) -> str:
+        """The systemd unit a bus peer runs in, read through its pidfd (GetConnectionCredentials' ProcessFD) and checked
+        to be the same live process before and after the read, so a recycled PID can't pass (review follow-up)."""
         try:
-            return int(self.connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                                                 "GetConnectionUnixProcessID", GLib.Variant("(s)", (sender,)), GLib.VariantType("(u)"),
-                                                 Gio.DBusCallFlags.NONE, 2000, None).unpack()[0])
+            result, fds = self.connection.call_with_unix_fd_list_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionCredentials",
+                GLib.Variant("(s)", (sender,)), GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, 2000, None, None)
         except GLib.Error:
-            return 0
+            return ""
+        credentials = result.unpack()[0]
+        if "ProcessFD" not in credentials or fds is None:
+            log.error("The bus gives no ProcessFD for %s; the caller can't be checked safely", sender)
+            return ""
+        try:
+            pidfd = fds.get(credentials["ProcessFD"])
+        except GLib.Error:
+            return ""
+        try:
+            return pidfd_unit(pidfd, self.proc)
+        finally:
+            os.close(pidfd)
 
     def portal_peer(self, sender: str) -> bool:
-        """The sender is org.freedesktop.portal.Desktop's owner and runs in xdg-desktop-portal.service."""
+        """The sender is org.freedesktop.portal.Desktop's owner and runs in xdg-desktop-portal.service.
+
+        Checked once per portal connection and remembered until the name changes hands, so a call costs no bus
+        round trips on the main loop (review M7).
+        """
+        if sender and sender == self.verified_portal:
+            return True
         if self._current_portal() != sender:
             return False
-        if self.trust_any_portal:
-            return True
-        return unit_of(self._pid(sender), self.proc) == PORTAL_UNIT
+        if not self.trust_any_portal and self.peer_unit(sender) != PORTAL_UNIT:
+            return False
+        self.verified_portal = sender
+        return True
 
     # ------------------------------------------------------------ calls
     def _call(self, connection, sender, path, interface, method, parameters, invocation) -> None:
@@ -229,6 +263,16 @@ class AppsPortal:
             reply(invocation.return_dbus_error, f"{ERROR}.TimedOut", "The call ran past its deadline.")
             return False
 
+        api_now = self.api_provider()
+        gate_key = "\n".join(map(str, pool_key))
+        if api_now is not None:
+            try:
+                api_now.gate.enter(gate_key)       # before any work on the call, identity included (review M7)
+            except ApiError as error:
+                if extra_fd >= 0:
+                    os.close(extra_fd)
+                invocation.return_dbus_error(f"{ERROR}.RateLimited", f"{error.limit}: {error}")
+                return
         deadline = COPY_DEADLINE + CALL_DEADLINE if method == "PutAsset" else CALL_DEADLINE
         source = GLib.timeout_source_new(int(deadline * 1000))
         source.set_callback(lambda *_: timeout())
@@ -237,14 +281,10 @@ class AppsPortal:
         def run() -> None:
             api = self.api_provider()
             ctx = None
-            entered = False
             try:
                 if api is None:
                     raise ApiError("failed", "Sync for apps isn't ready on this device.")
                 ctx = api.context(caller)
-                if ctx.store is not None:
-                    api.gate.enter(ctx.store.key)
-                    entered = True
                 variant, out_fds = self._dispatch(api, ctx, method, args, extra_fd, sender)
                 if ctx.store is not None:
                     api.metrics.call(ctx.owner, ctx.app, method)
@@ -275,11 +315,13 @@ class AppsPortal:
                         os.close(extra_fd)
                     except OSError:
                         pass
-                if entered:
-                    api.gate.leave(ctx.store.key)
+                if api_now is not None:
+                    api_now.gate.leave(gate_key)
         try:
             pool.submit(run)
         except RuntimeError:
+            if api_now is not None:
+                api_now.gate.leave(gate_key)
             reply(invocation.return_dbus_error, f"{ERROR}.Failed", "The service is stopping.")
 
     def _dispatch(self, api, ctx, method: str, args: list, fd: int, portal_sender: str) -> tuple[GLib.Variant | None, list[int]]:
@@ -289,9 +331,12 @@ class AppsPortal:
             raise ApiError("refused", "This app's publisher can't be verified, so Sync keeps nothing for it.")
         if method == "Subscribe":
             zones = [str(z) for z in args[0]][:64]
+            limit = api._limits(ctx)["zones"]
             for label in zones:
                 api.zone_status(ctx, check_label(label))      # a bad label is refused before it is remembered
-                if ctx.store.zone(label, create=False) is None:
+                # Only labels Luma approved, and only within the zone limit, become zones here (review L1).
+                approved = ctx.entry is not None and label in ctx.entry["labels"]
+                if approved and ctx.store.zone(label, create=False) is None and len(ctx.store.labels()) < limit:
                     ctx.store.zone(label, epoch=dirmod.Directory.epoch(api.directory.get(ctx.owner, ctx.app), label))
             with self.lock:
                 entry = self.subs.setdefault(ctx.caller.sender, {"key": ctx.store.key, "caller": ctx.caller, "zones": set()})

@@ -187,52 +187,64 @@ def main(out: Path) -> None:
             {"why": "replay of rounds[0] after it was redeemed", "token": rounds[0]["token"], "answer": 409},
         ]})
 
-    # ------------------------------------------------------------ reports
-    latency = {k: 0 for k in ("le_1s", "le_5s", "le_30s", "le_60s", "le_300s", "le_900s", "le_3600s", "le_21600s", "le_86400s", "gt_86400s")}
-    report = {"v": 1, "day": "2026-11-23", "owner": owners["a"], "app": "org.example.Game",
-              "context": {"class": "tv", "arch": "aarch64", "app_version": "1.4.2", "luma_version": "44.20261124"},
-              "usage": {"record_bytes_peak": 48128, "asset_bytes_peak": 9437184, "records": 37, "assets": 4, "hub_up_bytes": 1310720,
-                        "hub_down_bytes": 2097152, "peer_bytes": 0, "relay_bytes": 0, "transit_bytes": 0, "writes": 12,
-                        "calls": {"FetchChanges": 9, "GetStatus": 3, "Lease": 2, "PutAsset": 1, "Save": 12}},
-              "health": {"conflicts": 1, "siblings_created": 1, "siblings_resolved": 1, "too_many_siblings": 0, "held_writes": 0,
-                         "refusals": {"rate_calls": 1}, "errors": {"invalid": 2}, "outbox_peak_bytes": 4096,
-                         "latency": {**latency, "le_5s": 7, "le_3600s": 1}}}
-    minimal = {**report, "context": {**report["context"], "class": "computer", "arch": "x86_64"},
-               "usage": {**{k: 0 for k in report["usage"] if k != "calls"}, "calls": {}},
-               "health": {**{k: 0 for k in report["health"] if k not in ("refusals", "errors", "latency")}, "refusals": {}, "errors": {},
-                          "latency": latency}}
+    # ------------------------------------------------------------ reports (v2, review C1: usage only as randomized buckets)
+    report = {"v": 2, "day": "2026-11-23", "owner": owners["a"], "app": "org.example.Game",
+              "context": {"class": "tv", "arch": "aarch64", "app_version": "1.4.2", "luma_version": "44.2026w48"},
+              "estimate": {"field": "record_bytes", "bucket": 7},
+              "health": {"conflicts": 1, "siblings_resolved": 1, "too_many_siblings": 0, "held_writes": 0,
+                         "refusals": {"rate_calls": 1}, "errors": {"invalid": 2}},
+              "reads": {"FetchChanges": 9, "GetStatus": 3}}
+    minimal = {**report, "context": {**report["context"], "class": "computer", "arch": "x86_64", "luma_version": "44"},
+               "estimate": {"field": "latency_s", "bucket": 0},
+               "health": {"conflicts": 0, "siblings_resolved": 0, "too_many_siblings": 0, "held_writes": 0, "refusals": {}, "errors": {}},
+               "reads": {}}
 
     def variant(why: str, change, answer: int = 400) -> dict:
         body = json.loads(json.dumps(report))
         change(body)
         return {"why": why, "body": body, "answer": answer}
     invalid = [
+        variant("v1 (exact usage) is withdrawn", lambda r: r.__setitem__("v", 1)),
+        variant("exact usage is refused", lambda r: r.__setitem__("usage", {"writes": 37})),
         variant("unknown top-level field", lambda r: r.__setitem__("device", "abc")),
-        variant("unknown usage field", lambda r: r["usage"].__setitem__("zone", 1)),
-        variant("negative count", lambda r: r["usage"].__setitem__("writes", -1)),
-        variant("count over 2^53-1", lambda r: r["usage"].__setitem__("writes", 2 ** 53)),
-        variant("float count", lambda r: r["usage"].__setitem__("writes", 1.5)),
-        variant("unknown method in calls", lambda r: r["usage"]["calls"].__setitem__("OpenSocket", 1)),
-        variant("unknown refusal", lambda r: r["health"]["refusals"].__setitem__("cpu", 1)),
+        variant("unknown estimate field", lambda r: r["estimate"].__setitem__("field", "zones")),
+        variant("bucket out of range", lambda r: r["estimate"].__setitem__("bucket", 16)),
+        variant("negative bucket", lambda r: r["estimate"].__setitem__("bucket", -1)),
+        variant("negative count", lambda r: r["health"].__setitem__("conflicts", -1)),
+        variant("count over 2^53-1", lambda r: r["health"].__setitem__("conflicts", 2 ** 53)),
+        variant("float count", lambda r: r["health"].__setitem__("conflicts", 1.5)),
+        variant("a write method in reads", lambda r: r["reads"].__setitem__("Save", 1)),
+        variant("the send budget's refusal", lambda r: r["health"]["refusals"].__setitem__("rate_writes", 1)),
         variant("unknown error kind", lambda r: r["health"]["errors"].__setitem__("oops", 1)),
         variant("bad class", lambda r: r["context"].__setitem__("class", "watch")),
         variant("bad arch", lambda r: r["context"].__setitem__("arch", "riscv64")),
+        variant("exact nightly id as luma_version", lambda r: r["context"].__setitem__("luma_version", "44.20261124.3")),
         variant("bad app_version", lambda r: r["context"].__setitem__("app_version", "1.0 beta")),
         variant("day too old (today - 8)", lambda r: r.__setitem__("day", "2026-11-16")),
         variant("day in the future", lambda r: r.__setitem__("day", "2026-11-26")),
-        variant("missing latency bucket", lambda r: r["health"]["latency"].pop("gt_86400s")),
-        variant("v is 2", lambda r: r.__setitem__("v", 2)),
         variant("unknown app", lambda r: r.__setitem__("app", "org.example.Unknown"), 404),
         variant("app under another owner", lambda r: r.__setitem__("owner", owners["c"]), 404),
     ]
-    write(out / "reports/reports.json", {"today_for_checks": "2026-11-24", "valid": [report, minimal], "invalid": invalid,
-                                         "valid_for_revoked_or_suspended": "a report for org.example.Notes or org.example.Recipes "
-                                                                           "is accepted (any state in the registry)"})
+    import math
+    eps, k = 2.0, 16
+    p_true = math.exp(eps) / (math.exp(eps) + k - 1)
+    q_other = 1 / (math.exp(eps) + k - 1)
+    counts = [0] * k
+    counts[3], counts[8] = 300, 120
+    for j in range(k):
+        counts[j] += 18
+    estimate = [round((c - sum(counts) * q_other) / (p_true - q_other), 6) for c in counts]
+    write(out / "reports/reports.json", {
+        "today_for_checks": "2026-11-24", "valid": [report, minimal], "invalid": invalid,
+        "valid_for_revoked_or_suspended": "a report for org.example.Notes or org.example.Recipes is accepted (any state in the registry)",
+        "ldp": {"epsilon": eps, "buckets": k, "p": round(p_true, 9), "q": round(q_other, 9),
+                "bucket_of": [[0, 0], [1, 1], [3, 1], [4, 2], [15, 2], [16, 3], [1000, 5], [1000000000000, 15]],
+                "estimator_example": {"counts": counts, "estimate": estimate}}})
     write(out / "manifest.json", {
         "made_by": "src/luma-connect-sync/tests/make_apps_vectors.py", "contract": "docs/operations/connect-sync-apps-hub.md",
         "test_only": "every key here is a throwaway test key",
         "files": {"owner/cases.json": "§1 owner derivation", "apps-registry/": "§2 signed registry, its test key, invalid variants",
-                  "privacy-pass/": "§5 RFC 9578 type 2 rounds and invalid tokens", "reports/reports.json": "§6 valid and invalid reports"}})
+                  "privacy-pass/": "§5 RFC 9578 type 2 rounds and invalid tokens", "reports/reports.json": "§6 report v2: valid and invalid bodies, the LDP constants and an estimator example"}})
     print(f"wrote {out}")
 
 

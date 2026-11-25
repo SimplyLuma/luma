@@ -84,6 +84,9 @@ class Device:
                            permissions=Permissions(self.permissions), settings=lambda: self.settings,
                            devices=lambda: base.devices())
         self.cycle = AppsCycle(self.api, installed=lambda: self.installed, metered=lambda: self.metered)
+        # The test token key counts as published a week ago (a device uses a key only then, review M1).
+        import time as _time
+        self.api.metrics._put_kv("token_keys_seen", {Keys.get().token_id: int(_time.time() * 1000) - 8 * DAY})
         self.callers: dict[str, identity.Caller] = {}
 
     def install(self, app: str = APP, signer: dict | None = None, *, system: bool = True, signed: bool = True,

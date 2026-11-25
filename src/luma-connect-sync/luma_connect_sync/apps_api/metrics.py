@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import math
 import os
 import platform
 import random
@@ -38,6 +39,9 @@ USAGE_PEAKS = ("record_bytes_peak", "asset_bytes_peak", "records", "assets")
 HEALTH_SUMS = ("conflicts", "siblings_created", "siblings_resolved", "too_many_siblings", "held_writes")
 VERSION = re.compile(r"[0-9A-Za-z.+~_-]{1,64}")
 MAX_AGE_DAYS = 7
+TOKEN_KEY_AGE_MS = 7 * 86_400_000          # a token key is used only once it has been public this long (M1)
+TOKEN_KEY_LIFETIME_MS = 30 * 86_400_000    # and only if it is valid at least this long
+TOKEN_KEYS_AT_ONCE = 2
 
 
 def today(now: float | None = None) -> str:
@@ -52,15 +56,72 @@ def empty() -> dict:
 
 
 def luma_version() -> str:
+    """The Luma release, coarsened to its base and ISO week ("44.2026w48"): an exact nightly id would narrow a report
+    to a handful of devices (review M2)."""
+    raw = "0"
     try:
         for line in Path("/etc/os-release").read_text().splitlines():
             if line.startswith(("IMAGE_VERSION=", "VERSION_ID=")):
                 value = line.split("=", 1)[1].strip().strip('"')
                 if VERSION.fullmatch(value):
-                    return value
+                    raw = value
+                    if line.startswith("IMAGE_VERSION="):
+                        break
     except OSError:
         pass
-    return "0"
+    return coarse_version(raw)
+
+
+def coarse_version(raw: str) -> str:
+    base = raw.split(".", 1)[0] if raw else "0"
+    base = base if re.fullmatch(r"[0-9A-Za-z]{1,16}", base) else "0"
+    match = re.search(r"(20\d{2})(\d{2})(\d{2})", raw)
+    if match:
+        try:
+            year, week, _ = datetime(int(match.group(1)), int(match.group(2)), int(match.group(3))).isocalendar()
+            return f"{base}.{year}w{week:02d}"
+        except ValueError:
+            pass
+    return base
+
+
+# ---------------------------------------------------------------- local differential privacy (review C1)
+# Every quantity the Hub could also compute for a (device, app tag) is reported only as a log-4 bucket (16 buckets:
+# 0, then 1 + floor(log4(q)), capped at 15), for ONE field chosen at random per report, through k-ary randomized
+# response with epsilon = 2: the true bucket with probability p = e^2 / (e^2 + 15) ~ 0.330, each other bucket with
+# q = 1 / (e^2 + 15) ~ 0.0447. The Hub estimates each field's distribution over n reports for that field as
+# (count_j - n q) / (p - q) per bucket (connect-sync-apps-hub.md section 6).
+LDP_FIELDS = ("record_bytes", "asset_bytes", "records", "assets", "hub_up_bytes", "hub_down_bytes", "writes", "outbox_bytes",
+              "write_calls", "latency_s")
+LDP_BUCKETS = 16
+LDP_EPSILON = 2.0
+# Refusals answered to an app's call; the send budget's (rate_writes, rate_bytes) shape what the Hub sees, so they stay out.
+API_REFUSALS = tuple(r for r in REFUSALS if r not in ("rate_writes", "rate_bytes"))
+WRITE_METHODS = ("Save", "Delete", "PutAsset", "RemoveAsset", "Lease", "Release", "ResolveSiblings", "DeleteZone")
+READ_METHODS = ("GetStatus", "Subscribe", "FetchChanges", "Get", "List", "OpenAsset", "RequestAsset", "PinAsset", "EvictAsset")
+
+
+def ldp_bucket(value: float) -> int:
+    if value <= 0:
+        return 0
+    return min(LDP_BUCKETS - 1, 1 + int(math.floor(math.log(value, 4) + 1e-9)))
+
+
+def randomized_response(bucket: int, epsilon: float = LDP_EPSILON, rng: random.Random | None = None) -> int:
+    rng = rng or random.SystemRandom()
+    p = math.exp(epsilon) / (math.exp(epsilon) + LDP_BUCKETS - 1)
+    if rng.random() < p:
+        return bucket
+    other = rng.randrange(LDP_BUCKETS - 1)
+    return other if other < bucket else other + 1
+
+
+def ldp_estimate(counts: list[int], epsilon: float = LDP_EPSILON) -> list[float]:
+    """The Hub's unbiased estimate of how many devices fell in each bucket, from the reported buckets' counts."""
+    n = sum(counts)
+    p = math.exp(epsilon) / (math.exp(epsilon) + LDP_BUCKETS - 1)
+    q = 1 / (math.exp(epsilon) + LDP_BUCKETS - 1)
+    return [(c - n * q) / (p - q) for c in counts]
 
 
 def arch() -> str:
@@ -145,19 +206,43 @@ class Metrics:
         self._update(owner, app, lambda d: d.__setitem__("context", {"app_version": version}))
 
     # ------------------------------------------------------------ reports
-    def report_body(self, day: str, owner: str, app: str) -> dict:
+    def report_body(self, day: str, owner: str, app: str, rng: random.Random | None = None) -> dict:
+        """Report v2 (review C1). Nothing in it can be matched to what the Hub sees per device or app tag:
+        - one usage field, picked at random, as a randomized-response bucket (see LDP_* above);
+        - health the Hub can't observe at all, exactly: conflicts and resolutions decided on this device, writes
+          held here, refusals and errors answered to the app, and calls that only read the device's copy.
+        """
+        rng = rng or random.SystemRandom()
         with self.lock:
             data = self._data(owner, app, day)
-        usage = {k: int(data["usage"].get(k, 0)) for k in USAGE_PEAKS + USAGE_SUMS}
-        usage["calls"] = {k: int(v) for k, v in sorted(data["usage"]["calls"].items()) if k in METHODS}
-        health = {k: int(data["health"].get(k, 0)) for k in HEALTH_SUMS}
-        health["refusals"] = {k: int(v) for k, v in sorted(data["health"]["refusals"].items()) if k in REFUSALS}
-        health["errors"] = {k: int(v) for k, v in sorted(data["health"]["errors"].items()) if k in ERRORS}
-        health["outbox_peak_bytes"] = int(data["health"].get("outbox_peak_bytes", 0))
-        health["latency"] = {k: int(data["health"]["latency"].get(k, 0)) for k in [n for n, _ in LATENCY] + ["gt_86400s"]}
+        u, h = data["usage"], data["health"]
+        calls = u.get("calls", {})
+        latency = h.get("latency", {})
+        arrivals = sum(int(v) for v in latency.values())
+        median = 0
+        if arrivals:
+            seen = 0
+            for name, limit in [*LATENCY, ("gt_86400s", 172800)]:
+                seen += int(latency.get(name, 0))
+                if seen * 2 >= arrivals:
+                    median = limit
+                    break
+        truth = {"record_bytes": u.get("record_bytes_peak", 0), "asset_bytes": u.get("asset_bytes_peak", 0),
+                 "records": u.get("records", 0), "assets": u.get("assets", 0), "hub_up_bytes": u.get("hub_up_bytes", 0),
+                 "hub_down_bytes": u.get("hub_down_bytes", 0), "writes": u.get("writes", 0),
+                 "outbox_bytes": h.get("outbox_peak_bytes", 0), "write_calls": sum(int(calls.get(m, 0)) for m in WRITE_METHODS),
+                 "latency_s": median}
+        field = LDP_FIELDS[rng.randrange(len(LDP_FIELDS))]
+        estimate = {"field": field, "bucket": randomized_response(ldp_bucket(float(truth[field])), rng=rng)}
+        health = {"conflicts": int(h.get("conflicts", 0)), "siblings_resolved": int(h.get("siblings_resolved", 0)),
+                  "too_many_siblings": int(h.get("too_many_siblings", 0)), "held_writes": int(h.get("held_writes", 0)),
+                  "refusals": {k: int(v) for k, v in sorted(h.get("refusals", {}).items()) if k in API_REFUSALS},
+                  "errors": {k: int(v) for k, v in sorted(h.get("errors", {}).items()) if k in ERRORS}}
+        reads = {m: int(calls.get(m, 0)) for m in READ_METHODS if calls.get(m)}
         context = {"class": self.device_class, "arch": arch(), "app_version": data.get("context", {}).get("app_version", "0"),
                    "luma_version": luma_version()}
-        return {"v": 1, "day": day, "owner": owner, "app": app, "context": context, "usage": usage, "health": health}
+        return {"v": 2, "day": day, "owner": owner, "app": app, "context": context, "estimate": estimate, "health": health,
+                "reads": reads}
 
     def schedule(self, approved, now: float | None = None) -> int:
         """Days that have ended get one report per app that ran, each due at its own random time in the next 24 hours."""
@@ -178,8 +263,14 @@ class Metrics:
         return added
 
     def due(self, now: float | None = None) -> list[tuple[str, str, str]]:
+        """Reports due now. Ones overdue by more than ten minutes (the device slept) each get a new random time over
+        the next 24 hours instead of going out together, which would say they come from one device (review M2)."""
         now = now if now is not None else time.time()
         with self.lock:
+            late = self.db.execute("SELECT day, owner, app FROM reports WHERE state='due' AND due<?", (now - 600,)).fetchall()
+            for day, owner, app in late:
+                self.db.execute("UPDATE reports SET due=? WHERE day=? AND owner=? AND app=?",
+                                (now + random.uniform(600, 86400), day, owner, app))
             return [tuple(r) for r in self.db.execute("SELECT day, owner, app FROM reports WHERE state='due' AND due<=? ORDER BY due",
                                                       (now,)).fetchall()]
 
@@ -206,11 +297,42 @@ class Metrics:
             row = self.db.execute("SELECT value FROM kv WHERE key='tokens_day'").fetchone()
         return bool(row) and json.loads(row[0]) == today()
 
+    def _kv(self, key: str, default=None):
+        with self.lock:
+            row = self.db.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def _put_kv(self, key: str, value) -> None:
+        with self.lock:
+            self.db.execute("INSERT INTO kv VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
+
+    def eligible_keys(self, snapshot, now_ms: int | None = None) -> list[dict]:
+        """Token keys this device will use (review M1): listed in a verified registry for at least 7 days, valid now,
+        valid for at least 30 days in all, at most two valid at once, and each new key overlapping the last one used,
+        so a Hub can't hand a few devices a key of their own and recognise their reports by it."""
+        now = now_ms if now_ms is not None else int(time.time() * 1000)
+        seen = self._kv("token_keys_seen", {})
+        for key in snapshot.tokens.get("keys", []):
+            seen.setdefault(key["id"], now)
+        self._put_kv("token_keys_seen", seen)
+        valid = snapshot.token_keys(now)
+        if len(valid) > TOKEN_KEYS_AT_ONCE:
+            return []
+        last = self._kv("token_key_last")
+        out = []
+        for key in valid:
+            if key["not_after"] - key["not_before"] < TOKEN_KEY_LIFETIME_MS or now - int(seen.get(key["id"], now)) < TOKEN_KEY_AGE_MS:
+                continue
+            if last and key["id"] != last["id"] and key["not_before"] > int(last["not_after"]):
+                continue
+            out.append(key)
+        return out
+
     def fetch_tokens(self, hub, snapshot) -> int:
-        """Ask for exactly 64 tokens under the registry's current key and keep those whose signatures check out."""
+        """Ask for exactly 64 tokens under an eligible registry key and keep those whose signatures check out."""
         if snapshot is None or self.fetched_today():
             return 0
-        keys = snapshot.token_keys()
+        keys = self.eligible_keys(snapshot)
         if not keys:
             return 0
         entry = max(keys, key=lambda k: k["not_before"])
@@ -235,10 +357,11 @@ class Metrics:
                 self.db.execute("INSERT INTO tokens(day, key_id, token) VALUES(?,?,?)",
                                 (today(), entry["id"], base64.urlsafe_b64encode(token).rstrip(b"=").decode()))
             self.db.execute("INSERT INTO kv VALUES('tokens_day',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(today()),))
+        self._put_kv("token_key_last", {"id": entry["id"], "not_after": entry["not_after"]})
         return len(kept)
 
     def _take_token(self, snapshot) -> str | None:
-        valid = {k["id"] for k in snapshot.token_keys()} if snapshot else set()
+        valid = {k["id"] for k in snapshot.token_keys()} if snapshot else set()   # tokens were only made under eligible keys
         with self.lock:
             self.db.execute("DELETE FROM tokens WHERE day<>?", (today(),))
             row = self.db.execute("SELECT id, key_id, token FROM tokens ORDER BY RANDOM() LIMIT 1").fetchone()

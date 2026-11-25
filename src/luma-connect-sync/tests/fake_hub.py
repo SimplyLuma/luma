@@ -61,6 +61,8 @@ class Refused(Exception):
 
 APP_TAG = re.compile(r"t[0-9a-f]{32}")
 APP_DEFAULTS = {"record_bytes": 100 * 1000 ** 2, "asset_bytes": 1000 ** 3, "zones": 16, "records": 100_000}
+REPORT_FIELDS = {"record_bytes", "asset_bytes", "records", "assets", "hub_up_bytes", "hub_down_bytes", "writes", "outbox_bytes",
+                 "write_calls", "latency_s"}
 REPORT_METHODS = {"GetStatus", "Subscribe", "Save", "Delete", "FetchChanges", "Get", "List", "PutAsset", "RemoveAsset", "OpenAsset",
                   "RequestAsset", "PinAsset", "EvictAsset", "Lease", "Release", "ResolveSiblings", "DeleteZone"}
 
@@ -483,21 +485,22 @@ class FakeHub:
             raise Refused(413, "too_large")
         try:
             report = json.loads(body)
-            assert set(report) == {"v", "day", "owner", "app", "context", "usage", "health"} and report["v"] == 1
-            assert set(report["usage"]["calls"]) <= REPORT_METHODS
+            assert set(report) == {"v", "day", "owner", "app", "context", "estimate", "health", "reads"} and report["v"] == 2
+            assert set(report["reads"]) <= REPORT_METHODS
+            assert report["estimate"]["field"] in REPORT_FIELDS and 0 <= report["estimate"]["bucket"] < 16
         except (ValueError, AssertionError, KeyError, TypeError):
             raise Refused(400, "bad_report") from None
         if (report["owner"], report["app"]) not in self.registry_apps:
             raise Refused(404, "unknown_app")
         ctx = report["context"]
         cell = (report["app"], report["day"], ctx["class"], ctx["arch"], ctx["app_version"], ctx["luma_version"])
-        agg = self.aggregates.setdefault(cell, {"devices": 0, "writes": 0, "hub_up_bytes": 0, "record_bytes_peak": 0, "calls": {}})
+        agg = self.aggregates.setdefault(cell, {"devices": 0, "estimates": {}, "conflicts": 0, "reads": {}})
         agg["devices"] += 1
-        agg["writes"] += report["usage"]["writes"]
-        agg["hub_up_bytes"] += report["usage"]["hub_up_bytes"]
-        agg["record_bytes_peak"] = max(agg["record_bytes_peak"], report["usage"]["record_bytes_peak"])
-        for method, n in report["usage"]["calls"].items():
-            agg["calls"][method] = agg["calls"].get(method, 0) + n
+        counts = agg["estimates"].setdefault(report["estimate"]["field"], [0] * 16)
+        counts[report["estimate"]["bucket"]] += 1
+        agg["conflicts"] += report["health"]["conflicts"]
+        for method, n in report["reads"].items():
+            agg["reads"][method] = agg["reads"].get(method, 0) + n
         return 204, b""
 
     @staticmethod

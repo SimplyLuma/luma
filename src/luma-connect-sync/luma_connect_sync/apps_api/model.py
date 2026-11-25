@@ -16,6 +16,7 @@ devices merging their sets never bring back a version one of them replaced.
 from __future__ import annotations
 
 import base64
+import re
 import secrets
 import threading
 import time
@@ -196,23 +197,76 @@ def record_body(versions: list[dict]) -> dict:
     return {"k": FORMAT, "vs": versions}
 
 
+HEX32 = re.compile(r"[0-9a-f]{32}")
+HEX64 = re.compile(r"[0-9a-f]{64}")
+DEVICE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+B64URL = re.compile(r"[A-Za-z0-9_-]*")
+MAX_PIECES = 16_384                # 16 GB in 1 MiB pieces
+
+
+def _int(value, top: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= top
+
+
+def valid_asset(name: object, entry: object) -> bool:
+    """An asset entry from another device: every field checked, so nothing in it can become a path or a surprise (review H2)."""
+    from .limits import ApiError, MAX_ON_DEMAND_ASSET, check_name
+    try:
+        check_name(name)
+    except ApiError:
+        return False
+    if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not HEX32.fullmatch(entry["id"]):
+        return False
+    if not _int(entry.get("s"), MAX_ON_DEMAND_ASSET) or not isinstance(entry.get("h"), str) or not HEX64.fullmatch(entry["h"]):
+        return False
+    salt = entry.get("salt")
+    if not isinstance(salt, str) or not B64URL.fullmatch(salt) or len(salt) != 22:
+        return False
+    if not isinstance(entry.get("o", False), bool):
+        return False
+    pieces = entry.get("p")
+    if pieces is not None and (not isinstance(pieces, list) or len(pieces) > MAX_PIECES
+                               or not all(isinstance(x, str) and HEX64.fullmatch(x) for x in pieces)):
+        return False
+    fillers = entry.get("f", [])
+    if not isinstance(fillers, list) or len(fillers) > MAX_PIECES or not all(isinstance(x, str) and HEX64.fullmatch(x) for x in fillers):
+        return False
+    holder = entry.get("d")
+    return holder is None or (isinstance(holder, str) and bool(DEVICE.fullmatch(holder)))
+
+
+def valid_version(item: object) -> bool:
+    if not isinstance(item, dict) or not isinstance(item.get("i"), str) or not HEX32.fullmatch(item["i"]):
+        return False
+    if not isinstance(item.get("v"), str) or len(item["v"]) > 400_000 or not B64URL.fullmatch(item["v"]):
+        return False
+    if not isinstance(item.get("w"), str) or (item["w"] and not DEVICE.fullmatch(item["w"])):
+        return False
+    if not _int(item.get("t"), 1 << 53) or not _int(item.get("c"), 1 << 53):
+        return False
+    supersedes = item.get("x", [])
+    if not isinstance(supersedes, list) or len(supersedes) > 64 or not all(isinstance(x, str) and HEX32.fullmatch(x) for x in supersedes):
+        return False
+    if "r" in item and not (isinstance(item["r"], str) and DEVICE.fullmatch(item["r"])):
+        return False
+    assets = item.get("a", {})
+    return isinstance(assets, dict) and len(assets) <= 32 and all(valid_asset(n, e) for n, e in assets.items())
+
+
 def parse_record(value: object) -> list[dict]:
-    """The versions in a record value, or ValueError for anything malformed (a forged or broken record is ignored)."""
+    """The versions in a record value; a version that isn't exactly well formed is dropped (review H2), and anything
+    that isn't an app record at all raises ValueError (a forged or broken record is ignored)."""
     if not isinstance(value, dict) or value.get("k") != FORMAT or not isinstance(value.get("vs"), list):
         raise ValueError("not an app record")
     versions = value["vs"]
     if len(versions) > MAX_VERSIONS:
         raise ValueError("too many versions")
-    seen = set()
+    out, seen = [], set()
     for item in versions:
-        if not isinstance(item, dict) or not isinstance(item.get("i"), str) or len(item["i"]) != 32 or item["i"] in seen:
-            raise ValueError("a malformed version")
-        if not isinstance(item.get("v"), str) or not isinstance(item.get("w"), str) \
-                or not isinstance(item.get("t"), int) or not isinstance(item.get("c"), int) \
-                or not isinstance(item.get("a", {}), dict) or not isinstance(item.get("x", []), list):
-            raise ValueError("a malformed version")
-        seen.add(item["i"])
-    return versions
+        if valid_version(item) and item["i"] not in seen:
+            seen.add(item["i"])
+            out.append(item)
+    return out
 
 
 def lease_body(holder: str, until: int, clock: tuple[int, int]) -> dict:

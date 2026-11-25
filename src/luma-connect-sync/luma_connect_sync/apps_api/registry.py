@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
+import os
+import stat
 import hashlib
 import hmac
 import json
@@ -29,6 +32,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .limits import DEFAULT_LIMITS, LABEL
 
+log = logging.getLogger("luma-connect-sync")
 REGISTRY_URL = "https://dl.simplyluma.com/sync/apps/v1/registry.json"
 PUBLIC_KEY_PATH = Path("/usr/share/luma-connect-sync/registry.pub")
 # An administrator's key in /etc replaces the image's (test devices, a private deployment). Only a root-owned file
@@ -53,13 +57,22 @@ class RegistryError(ValueError):
 
 
 def _system_key() -> str:
+    """The registry key: a root-owned administrator key in /etc that no one else can write, else the image's.
+
+    Neither may be a symlink (review L2). The override is logged every time it is used.
+    """
     try:
-        info = ADMIN_KEY_PATH.stat()
-        folder = ADMIN_KEY_PATH.parent.stat()
-        if info.st_uid == 0 and folder.st_uid == 0 and not (info.st_mode | folder.st_mode) & 0o022:
+        info = os.lstat(ADMIN_KEY_PATH)
+        folder = os.lstat(ADMIN_KEY_PATH.parent)
+        if stat.S_ISREG(info.st_mode) and stat.S_ISDIR(folder.st_mode) and info.st_uid == 0 and folder.st_uid == 0 \
+                and not (info.st_mode | folder.st_mode) & 0o022:
+            log.warning("The app registry key is the administrator's (%s), not the image's", ADMIN_KEY_PATH)
             return ADMIN_KEY_PATH.read_text()
     except OSError:
         pass
+    info = os.lstat(PUBLIC_KEY_PATH)
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("the registry key isn't a regular file")
     return PUBLIC_KEY_PATH.read_text()
 
 
@@ -192,44 +205,54 @@ def parse(body: bytes) -> Snapshot:
             raise RegistryError(f"bad {name}")
     if not isinstance(data.get("apps"), list) or not isinstance(data.get("tokens"), dict):
         raise RegistryError("bad apps or tokens")
+    # The file is authenticated as a whole; what this device can't read in it is skipped piece by piece, never the
+    # file (review M6): one entry a newer Hub writes differently must not stop every revocation reaching the device.
     apps: list[dict] = []
     seen: set[tuple[str, str]] = set()
+    skipped = 0
     for raw in data["apps"]:
         if not isinstance(raw, dict):
-            raise RegistryError("bad app entry")
+            skipped += 1
+            continue
         owner, app, state = raw.get("owner"), raw.get("app"), raw.get("state")
         if not isinstance(owner, str) or not OWNER.fullmatch(owner) or not isinstance(app, str) or not app or len(app) > 255 \
-                or state not in STATES:
-            raise RegistryError("bad app entry")
-        if (owner, app) in seen:
-            raise RegistryError("a duplicate app entry")
+                or state not in STATES or (owner, app) in seen:
+            skipped += 1
+            continue
         seen.add((owner, app))
         keyring, fingerprints = b"", set()
         for key in raw.get("keys") or []:
-            material = _unb64url(key)
-            if len(material) > 256 * 1024:
-                raise RegistryError("a publisher key is too large")
-            fingerprints.add(primary_fingerprint(material))
-            keyring += material
+            try:
+                material = _unb64url(key)
+                if len(material) > 256 * 1024:
+                    raise RegistryError("a publisher key is too large")
+                fingerprints.add(primary_fingerprint(material))
+                keyring += material
+            except (RegistryError, ValueError, binascii.Error, IndexError):
+                skipped += 1            # a key this device can't use; the entry (a revocation, say) still applies
         labels = raw.get("labels") or []
-        if not isinstance(labels, list) or not all(isinstance(lbl, str) and LABEL.fullmatch(lbl) for lbl in labels):
-            raise RegistryError("bad labels")
+        labels = [lbl for lbl in labels if isinstance(lbl, str) and LABEL.fullmatch(lbl)] if isinstance(labels, list) else []
         limits = dict(DEFAULT_LIMITS)
-        for name, value in (raw.get("limits") or {}).items():
+        raw_limits = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}
+        for name, value in raw_limits.items():
             if name in LIMIT_FIELDS and isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 limits[name] = min(value, ACCOUNT_CAPS[name])
-        apps.append({"owner": owner, "app": app, "state": state, "purge": bool(raw.get("purge")), "labels": sorted(set(labels)),
+        changed = raw.get("changed_at")
+        apps.append({"owner": owner, "app": app, "state": state, "purge": raw.get("purge") is True, "labels": sorted(set(labels)),
                      "limits": limits, "keyring": keyring, "fingerprints": frozenset(fingerprints),
-                     "changed_at": int(raw.get("changed_at") or 0)})
+                     "changed_at": changed if isinstance(changed, int) and not isinstance(changed, bool) else 0})
     keys = []
-    for raw in data["tokens"].get("keys") or []:
+    raw_keys = data["tokens"].get("keys") if isinstance(data["tokens"].get("keys"), list) else []
+    for raw in raw_keys:
         try:
             spki = _unb64url(raw["spki"])
             if hashlib.sha256(spki).hexdigest() != raw["id"]:
                 raise RegistryError("a token key id doesn't match its key")
             keys.append({"id": raw["id"], "spki": spki, "not_before": int(raw["not_before"]), "not_after": int(raw["not_after"])})
-        except (KeyError, TypeError, ValueError) as error:
-            raise RegistryError("bad token key") from error
+        except (KeyError, TypeError, ValueError, RegistryError):
+            skipped += 1
+    if skipped:
+        log.warning("The app registry has %d entries or keys this device can't read; they are skipped", skipped)
     tokens = {"issuer": str(data["tokens"].get("issuer") or ""), "keys": keys}
     snapshot = Snapshot(data["version"], data["issued_at"], data["expires_at"], apps, tokens)
     for entry in apps:
@@ -264,10 +287,39 @@ class Registry:
         return self.snapshot.version if self.snapshot else -1
 
     def _state(self) -> dict:
+        """The version floor, for the key it was reached under: another key starts its own floor (review L2). A floor
+        is never lower than the registry kept on disk, so a lost or torn state file can't allow a rollback (L3)."""
         try:
-            return json.loads((self.folder / "state.json").read_text())
+            state = json.loads((self.folder / "state.json").read_text())
+            if self.public is None or state.get("key") != self.public[0].hex() or not isinstance(state.get("highest"), int):
+                state = {}
         except (OSError, ValueError):
-            return {}
+            state = {}
+        kept = self._kept_version()
+        if kept > state.get("highest", -1):
+            state = {**state, "highest": kept}
+        return state
+
+    def _kept_version(self) -> int:
+        """The version of the registry stored here, if it verifies under the current key (else -1)."""
+        try:
+            body = (self.folder / "registry.json").read_bytes()
+            signature = (self.folder / "registry.json.minisig").read_bytes()
+            if self.public is None:
+                return -1
+            comment = verify_minisign(self.public, body, signature)
+            return int(comment.split(":", 1)[1]) if comment.startswith("registry:") else -1
+        except (OSError, RegistryError, ValueError, UnicodeDecodeError):
+            return -1
+
+    def _put_state(self, highest: int) -> None:
+        """Written to a temporary file and renamed, so a torn write can never reset the floor (review L3)."""
+        tmp = self.folder / ".state.json.tmp"
+        with open(tmp, "w") as out:
+            out.write(json.dumps({"highest": highest, "key": self.public[0].hex() if self.public else ""}))
+            out.flush()
+            os.fsync(out.fileno())
+        tmp.replace(self.folder / "state.json")
 
     def _load(self) -> None:
         body, sig = self.folder / "registry.json", self.folder / "registry.json.minisig"
@@ -288,7 +340,7 @@ class Registry:
         with self.lock:
             for name, data in (("registry.json", body), ("registry.json.minisig", signature)):
                 (self.folder / name).write_bytes(data)
-            (self.folder / "state.json").write_text(json.dumps({"highest": snapshot.version}))
+            self._put_state(snapshot.version)
             self.snapshot = snapshot
 
     def _verify(self, body: bytes, signature: bytes, *, floor: int, allow_equal: bool) -> Snapshot:
@@ -319,7 +371,7 @@ class Registry:
                 tmp = self.folder / f".{name}.tmp"
                 tmp.write_bytes(data)
                 tmp.replace(self.folder / name)
-            (self.folder / "state.json").write_text(json.dumps({"highest": snapshot.version}))
+            self._put_state(snapshot.version)
             self.snapshot = snapshot
             return snapshot
 

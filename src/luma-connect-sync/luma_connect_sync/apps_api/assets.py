@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 from .. import crypto
+from . import beneath
 from .limits import COPY_DEADLINE, ApiError
 
 PIECE = 1024 * 1024
@@ -80,61 +81,97 @@ def check_descriptor(fd: int) -> os.stat_result:
     return info
 
 
-def copy_in(fd: int, destination: Path, cap: int, deadline: float = COPY_DEADLINE) -> tuple[int, str]:
-    """Copy the descriptor's bytes into ``destination``: (size, sha256). The app's descriptor offset is untouched."""
+def size_of(fd: int) -> int:
+    """The descriptor's size after the checks, before any copy (quotas are checked against it first, review L1)."""
+    return check_descriptor(fd).st_size
+
+
+def _write_all(out: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        view = view[os.write(out, view):]
+
+
+def copy_in(fd: int, store, asset: str, cap: int, deadline: float = COPY_DEADLINE) -> tuple[int, str]:
+    """Copy the descriptor's bytes into the store's file for ``asset``: (size, sha256). The app's offset is untouched."""
     info = check_descriptor(fd)
     if info.st_size > cap:
         raise ApiError("too_large", "The asset is larger than allowed.", "")
-    room = os.statvfs(destination.parent)
+    room = os.statvfs(store.folder)
     if room.f_bavail * room.f_frsize < info.st_size + RESERVE:
         raise ApiError("quota", "There isn't room on this device for the asset.", "")
     sealed = seals(fd) is not None
     started = time.monotonic()
     digest = hashlib.sha256()
     size = 0
-    tmp = destination.with_suffix(".part")
-    out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+    name = store.file_name(asset)
+    tmp = name + ".part"
+    folder = store.files_fd()
     try:
-        while True:
-            if time.monotonic() - started > deadline:
-                raise ApiError("timed_out", "Copying the asset took too long.")
-            chunk = os.pread(fd, PIECE, size)
-            if not chunk:
-                break
-            size += len(chunk)
-            if size > cap:
-                raise ApiError("too_large", "The asset is larger than allowed.")
-            digest.update(chunk)
-            view = memoryview(chunk)
-            while view:
-                view = view[os.write(out, view):]
-        os.fsync(out)
-        after = os.fstat(fd)
-        if not sealed and (after.st_size != size or after.st_mtime_ns != info.st_mtime_ns or after.st_size != info.st_size):
-            raise ApiError("bad_descriptor", "The asset changed while it was copied.")
-    except BaseException:
+        out = beneath.open_beneath(folder, tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+        try:
+            while True:
+                if time.monotonic() - started > deadline:
+                    raise ApiError("timed_out", "Copying the asset took too long.")
+                chunk = os.pread(fd, PIECE, size)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > cap:
+                    raise ApiError("too_large", "The asset is larger than allowed.")
+                digest.update(chunk)
+                _write_all(out, chunk)
+            os.fsync(out)
+            after = os.fstat(fd)
+            if not sealed and (after.st_size != size or after.st_mtime_ns != info.st_mtime_ns or after.st_size != info.st_size):
+                raise ApiError("bad_descriptor", "The asset changed while it was copied.")
+        except BaseException:
+            os.close(out)
+            store.unlink(tmp)
+            raise
         os.close(out)
-        tmp.unlink(missing_ok=True)
-        raise
-    os.close(out)
-    tmp.replace(destination)
+        os.replace(tmp, name, src_dir_fd=folder, dst_dir_fd=folder)
+    finally:
+        os.close(folder)
     return size, digest.hexdigest()
 
 
-def sealed_copy(path: Path, name: str = "luma-sync-asset") -> int:
-    """A read-only descriptor of a sealed memfd holding a copy of ``path``. The caller owns it."""
-    fd = os.memfd_create(name, os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+SMALL_COPY = 4 * 1024 * 1024     # copies up to this size are sealed memfds; larger ones are private files on disk (M9)
+
+
+def private_copy(store, asset: str) -> int:
+    """A read-only descriptor of a private copy of the asset, never of the service's own file (§3.4).
+
+    Up to 4 MiB: a sealed memfd. Larger: an unnamed file (O_TMPFILE) on the store's disk, a reflink where the
+    filesystem has them, reopened read-only, so open copies don't sit in memory (review M9).
+    """
+    source = store.open_file(asset, os.O_RDONLY)
     try:
-        with open(path, "rb") as source:
-            while chunk := source.read(PIECE):
-                view = memoryview(chunk)
-                while view:
-                    view = view[os.write(fd, view):]
-        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, SEALS_NEEDED | fcntl.F_SEAL_SEAL)
-        reader = os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC)
+        size = os.fstat(source).st_size
+        if size <= SMALL_COPY:
+            fd = os.memfd_create("luma-sync-asset", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+            try:
+                os.sendfile(fd, source, 0, size) if size else None
+                fcntl.fcntl(fd, fcntl.F_ADD_SEALS, SEALS_NEEDED | fcntl.F_SEAL_SEAL)
+                return os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC)
+            finally:
+                os.close(fd)
+        fd = os.open(store.folder, os.O_RDWR | os.O_TMPFILE | os.O_CLOEXEC, 0o400)
+        try:
+            try:
+                fcntl.ioctl(fd, 0x40049409, source)          # FICLONE: share the blocks, copy on write
+            except OSError:
+                done = 0
+                while done < size:
+                    sent = os.sendfile(fd, source, done, min(size - done, 1 << 30))
+                    if sent <= 0:
+                        break
+                    done += sent
+            return os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC)
+        finally:
+            os.close(fd)
     finally:
-        os.close(fd)
-    return reader
+        os.close(source)
 
 
 # ---------------------------------------------------------------- pieces
@@ -148,18 +185,21 @@ def piece_plan(size: int) -> tuple[int, int, int]:
     return real, max(0, total - real), SALT + PIECE
 
 
-def upload(engine, zone: str, path: Path, size: int, salt: bytes) -> tuple[list[str], list[str], int]:
+def upload(engine, zone: str, store, asset: str, size: int, salt: bytes) -> tuple[list[str], list[str], int]:
     """Seal and upload an asset's pieces: (piece ids, filler ids, bytes sent)."""
     real, fillers, pad_to = piece_plan(size)
     ids, filler_ids, sent = [], [], 0
-    with open(path, "rb") as source:
-        for _ in range(real):
-            data = salt + source.read(PIECE)
+    source = store.open_file(asset, os.O_RDONLY)
+    try:
+        for index in range(real):
+            data = salt + os.pread(source, PIECE, index * PIECE)
             blob, _gen, sealed = engine.seal_blob(zone, data, pad_to)
             if blob in engine.missing(zone, [blob]):
                 engine.upload(zone, blob, sealed)
                 sent += len(sealed)
             ids.append(blob)
+    finally:
+        os.close(source)
     for _ in range(fillers):
         data = secrets.token_bytes(SALT + 32)
         blob, _gen, sealed = engine.seal_blob(zone, data, pad_to)
@@ -169,26 +209,38 @@ def upload(engine, zone: str, path: Path, size: int, salt: bytes) -> tuple[list[
     return ids, filler_ids, sent
 
 
-def download(engine, zone: str, entry: dict, destination: Path) -> int:
-    """Fetch, check and assemble an asset's pieces into ``destination``; the bytes received."""
+def download(engine, zone: str, entry: dict, store) -> int:
+    """Fetch, check and assemble an asset's pieces into the store's file for its id; the bytes received."""
     salt = crypto.unb64(entry["salt"])
+    name = store.file_name(entry["id"])
+    tmp = name + ".part"
     digest = hashlib.sha256()
-    received = 0
-    tmp = destination.with_suffix(".part")
-    with open(tmp, "wb") as out:
-        for blob in entry.get("p") or []:
-            data = engine.get_blob(zone, blob)
-            received += len(data)
-            if not data.startswith(salt):
-                raise ValueError("an asset piece belongs to another asset")
-            chunk = data[SALT:]
-            digest.update(chunk)
-            out.write(chunk)
-        out.flush()
-        os.fsync(out.fileno())
-    if digest.hexdigest() != entry["h"] or tmp.stat().st_size != int(entry["s"]):
-        tmp.unlink(missing_ok=True)
-        raise ValueError("an asset didn't match its hash")
-    os.chmod(tmp, 0o600)
-    tmp.replace(destination)
+    received = written = 0
+    folder = store.files_fd()
+    try:
+        out = beneath.open_beneath(folder, tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+        try:
+            for blob in entry.get("p") or []:
+                data = engine.get_blob(zone, blob)
+                received += len(data)
+                if not data.startswith(salt):
+                    raise ValueError("an asset piece belongs to another asset")
+                chunk = data[SALT:]
+                written += len(chunk)
+                if written > int(entry["s"]):
+                    raise ValueError("an asset is larger than its entry says")
+                digest.update(chunk)
+                _write_all(out, chunk)
+            os.fsync(out)
+        finally:
+            os.close(out)
+        if digest.hexdigest() != entry["h"] or written != int(entry["s"]):
+            store.unlink(tmp)
+            raise ValueError("an asset didn't match its hash")
+        os.replace(tmp, name, src_dir_fd=folder, dst_dir_fd=folder)
+    except BaseException:
+        store.unlink(tmp)
+        raise
+    finally:
+        os.close(folder)
     return received
