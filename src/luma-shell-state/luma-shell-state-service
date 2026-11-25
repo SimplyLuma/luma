@@ -20,6 +20,8 @@ from luma_shell_state import (
     LUMA_GTK3_THEMES,
     admit_caller,
     caller_facts,
+    delivered_pidfd,
+    process_start,
     sandbox_reason,
     build_snapshot,
     detect_renderer,
@@ -462,9 +464,7 @@ class ShellStateService:
             "GetConnectionCredentials", GLib.Variant("(s)", (sender,)),
             GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE, 5000, None, None)
         values = result.unpack()[0]
-        pidfd, index = -1, values.get("ProcessFD")
-        if isinstance(index, int) and fds is not None and 0 <= index < fds.get_length():
-            pidfd = fds.get(index)
+        pidfd = delivered_pidfd(values, fds)
         uid, pid = values.get("UnixUserID"), values.get("ProcessID")
         label = bytes(values.get("LinuxSecurityLabel") or b"").rstrip(b"\0").decode("utf-8", "replace")
         return (uid if isinstance(uid, int) else -1), (pid if isinstance(pid, int) else 0), pidfd, label
@@ -492,9 +492,12 @@ class ShellStateService:
         reason, pid, pidfd = "", 0, -1
         try:
             uid, pid, pidfd, label = self._credentials(sender)
+            # Without a pidfd (a bus that offers none) the pid is held by its
+            # start time, read before and after the check.
+            start = process_start(pid) if pidfd < 0 and pid > 0 else None
             if uid != os.getuid() or pid <= 0:
                 reason = "another user or no process"
-            elif pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+            elif (_pidfd_pid(pidfd) != pid) if pidfd >= 0 else start is None:
                 reason = "process gone"
             else:
                 facts = caller_facts(pid)
@@ -502,7 +505,7 @@ class ShellStateService:
                     # The label the broker took when the caller connected.
                     facts["label"] = label
                 required = admit_caller(facts, extra=self._extra_trusted)
-                if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+                if (_pidfd_pid(pidfd) != pid) if pidfd >= 0 else process_start(pid) != start:
                     reason = "process gone"
                 elif required is None:
                     reason = sandbox_reason(facts) or "not the shell or Settings"
@@ -510,6 +513,8 @@ class ShellStateService:
                     reason = f"does not own {required}"
         except GLib.Error as error:
             reason = f"no credentials: {error.message}"
+        except PermissionError as error:
+            reason = str(error)
         finally:
             if pidfd >= 0:
                 os.close(pidfd)
