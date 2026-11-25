@@ -227,10 +227,13 @@ async function work() {
     await qtCase(p);
     // The dock's long press opens the same drawer for that app (Mobile has no drag there).
     if (mode === 'mobile') {
+        new Gio.Settings({schema_id: 'org.gnome.shell'}).set_strv('favorite-apps', ['org.example.Tessera.desktop']);
+        await until(() => p._state?.favorites?.includes('org.example.Tessera.desktop'), 4000);
         p.showHome();
-        await sleep(300);
-        const docked = p._home.get_children().find(c => c.has_style_class_name?.('luma-converged-dock'))?.get_children()[0];
-        const hold = docked?.get_actions().find(a => a instanceof Clutter.LongPressGesture);
+        await sleep(600);
+        const find = actor => actor.has_style_class_name?.('luma-converged-dock') ? actor
+            : actor.get_children().map(find).find(Boolean) ?? null;
+        const hold = find(p._home)?.get_children().flatMap(c => c.get_actions()).find(a => a.name === 'LumaAppHold');
         hold?.emit('recognize');
         check('Mobile: a long press on a dock icon opens its drawer', Boolean(hold) && am.isOpen, am.drawer?.describe().actions);
         am.close();

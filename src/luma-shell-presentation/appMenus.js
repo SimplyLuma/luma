@@ -585,6 +585,7 @@ export class HandheldAppMenus {
         this.close(false);
         this.drawer = new AppDrawer(this, {window, app, focusMenus});
         this.chip.add_style_pseudo_class('checked');
+        this.home._updateStatusStyle();
         return this.drawer;
     }
 
@@ -607,12 +608,13 @@ export class HandheldAppMenus {
         this._otherSource?.destroy();
         this._otherSource = null;
         this.chip?.remove_style_pseudo_class('checked');
+        this.home._updateStatusStyle();
     }
 
     // Long-press on a Home dock icon or a switcher card where nothing else
     // owns the press (Mobile; Tablet's drags call hold from attachDrag).
     attachHold(actor, callback) {
-        const hold = new Clutter.LongPressGesture();
+        const hold = new Clutter.LongPressGesture({name: 'LumaAppHold'});
         hold.connect('recognize', () => callback());
         actor.add_action(hold);
         return hold;

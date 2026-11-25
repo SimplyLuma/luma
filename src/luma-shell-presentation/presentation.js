@@ -1039,7 +1039,9 @@ export class Presentation {
         const hint = this._statusActions?.get_action_state('luma-status-ink')?.deep_unpack();
         const treatment = this._settings.get_user_value('surface-treatment')?.deep_unpack();
         const darkSurface = treatment ? treatment === 'dark' : this._state?.appearance === 'prefer-dark';
-        this._statusInk = this._home.visible ? 'light' :
+        // The app drawer runs under the status bar: its surface sets the ink.
+        const drawer = this._appMenus?.drawer;
+        this._statusInk = drawer ? (drawer.light ? 'dark' : 'light') : this._home.visible ? 'light' :
             ['light', 'dark'].includes(hint) ? hint : this._sampledInk?.all ?? (darkSurface ? 'light' : 'dark');
         this._status.set_style(`padding: 0 ${this._safeStatus?.right ?? this._statusInset ?? 24}px 0 ${this._safeStatus?.left ?? this._statusInset ?? 24}px;` +
             `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};`);

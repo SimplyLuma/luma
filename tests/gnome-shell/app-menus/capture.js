@@ -27,10 +27,12 @@ async function until(fn, ms = 10000) {
 async function shot(name) {
     Gio._promisify(Shell.Screenshot.prototype, 'screenshot_stage_to_content');
     Gio._promisify(Shell.Screenshot, 'composite_to_stream');
-    const [content, scale] = await new Shell.Screenshot().screenshot_stage_to_content();
+    const [content] = await new Shell.Screenshot().screenshot_stage_to_content();
     const stream = Gio.File.new_for_path(`${out}/${name}.png`).replace(null, false, Gio.FileCreateFlags.NONE, null);
-    await Shell.Screenshot.composite_to_stream(content.get_texture(), 0, 0,
-        global.stage.width, global.stage.height, scale, null, 0, 0, 1, stream);
+    // The texture is in device pixels (2x on a phone): keep them all.
+    const texture = content.get_texture();
+    await Shell.Screenshot.composite_to_stream(texture, 0, 0,
+        texture.get_width(), texture.get_height(), 1, null, 0, 0, 1, stream);
     stream.close(null);
 }
 function desktopFile(id, name, icon) {
@@ -51,7 +53,7 @@ async function work() {
     const p = Main.presentation, am = p._appMenus;
     await until(() => p.mode !== 'desktop');
     const form = p.mode === 'tablet' ? 'tablet' : 'phone';
-    St.Settings.get().enable_animations = false;
+    St.Settings.get().inhibit_animations();
     desktopFile('org.example.Tessera', 'Tessera', 'applications-graphics');
     desktopFile('org.example.Bookshelf', 'Bookshelf', 'accessories-dictionary');
     await sleep(800);
