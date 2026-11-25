@@ -85,6 +85,9 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 - A change to a synced setting wakes a cycle within a second.
 - Engine.save_many: one request for many records of a zone.
 - The first cycle after Sync is turned on says Syncing.
+- luma-sync setup and revoke --new-recovery-key claim the --words-file
+  before the key is made: a file that exists or can't be created leaves Sync
+  as it was, so a recovery key is never made with nowhere to go.
 
 * Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.4
 - Every run of an app is seen, however short: Flatpak instances are tracked
