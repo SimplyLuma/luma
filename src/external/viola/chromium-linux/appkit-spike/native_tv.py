@@ -147,7 +147,7 @@ class TvChrome:
         self.chrome = chrome
         self.host = chrome.host
         self.address = TvAddress(self.edit_address)
-        self.zoom = Gtk.Label(label='125%')
+        self.zoom = Gtk.Label(label='100%')
         self.zoom.add_css_class('lumaui-tv-quiet')
         self.zoom.add_css_class('viola-tv-zoom')
         self.hold_source = 0
@@ -171,6 +171,10 @@ class TvChrome:
     def items(self, state):
         chrome = self.chrome
         self.address.show_page(state, getattr(self.host, 'favicons', None))
+        services = self.host.services
+        if services:
+            # The page's own zoom, from the retained browser menu (the label is never a guess).
+            self.host.submit(lambda: zoom_value(services), self.show_zoom)
         tabs = TvTabs(len(chrome.tabs()), chrome.show_tabs)
         for widget in (self.address, self.zoom):
             parent = widget.get_parent()
