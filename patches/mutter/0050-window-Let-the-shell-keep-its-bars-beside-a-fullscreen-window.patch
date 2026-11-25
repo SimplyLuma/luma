@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Wed, 25 Nov 2026 12:00:00 -0600
+Subject: [PATCH] window: Let the shell keep its bars beside a fullscreen
+ window
+
+Luma's Tablet and Mobile presentations place every window fullscreen and
+draw a status bar and a home gesture bar over the screen's edges. An
+application that does not inset itself draws its header under the clock.
+Unfullscreening those windows would give GTK clients client-side title
+bars and shadows.
+
+meta_window_set_fullscreen_insets() keeps the top and bottom of the
+monitor clear of a window while it stays fullscreen, unless its client
+asked for fullscreen itself (MetaWindow:client-fullscreen, 0049), so a game
+or a video still covers the monitor. The insets come off the monitor area
+the fullscreen constraint fills, before the on-screen keyboard inset
+(0025); half the monitor always stays. 0 and 0, the default, keep
+upstream behaviour.
+---
+ src/core/constraints.c    |  2 ++
+ src/core/window-private.h |  8 ++++++
+ src/core/window.c         | 57 +++++++++++++++++++++++++++++++++++++++
+ src/meta/window.h         |  5 ++++
+ 4 files changed, 72 insertions(+)
+
+diff --git a/src/core/constraints.c b/src/core/constraints.c
+index 1f25d4c..3beca30 100644
+--- a/src/core/constraints.c
++++ b/src/core/constraints.c
+@@ -527,6 +527,8 @@ setup_constraint_info (MetaBackend         *backend,
+       if (meta_window_is_fullscreen (window))
+         {
+           meta_window_adjust_fullscreen_monitor_rect (window, &info->entire_monitor);
++          /* The shell's own bars stay beside a window it made full screen. */
++          meta_window_apply_fullscreen_insets (window, &info->entire_monitor);
+           /* A full-screen window ends above an on-screen keyboard. */
+           meta_display_apply_input_panel_inset (window->display,
+                                                 logical_monitor->number,
+diff --git a/src/core/window-private.h b/src/core/window-private.h
+index 505b340..58bc5a0 100644
+--- a/src/core/window-private.h
++++ b/src/core/window-private.h
+@@ -320,6 +320,12 @@ struct _MetaWindow
+    * alone. */
+   gboolean client_fullscreen;
+ 
++  /* Luma: what a fullscreen window keeps clear at the top and bottom of its
++   * monitor while its client has not asked for fullscreen itself
++   * (meta_window_set_fullscreen_insets()). */
++  int fullscreen_inset_top;
++  int fullscreen_inset_bottom;
++
+   MetaLogicalMonitorId *preferred_logical_monitor;
+ 
+   /* Area to cover when in fullscreen mode.  If _NET_WM_FULLSCREEN_MONITORS has
+@@ -707,6 +713,8 @@ void        meta_window_queue_auto_maximize (MetaWindow       *window);
+ void        meta_window_make_fullscreen_internal (MetaWindow    *window);
+ void        meta_window_set_client_fullscreen (MetaWindow *window,
+                                                gboolean    fullscreen);
++void        meta_window_apply_fullscreen_insets (MetaWindow   *window,
++                                                 MtkRectangle *rect);
+ void        meta_window_update_fullscreen_monitors (MetaWindow         *window,
+                                                     MetaLogicalMonitor *top,
+                                                     MetaLogicalMonitor *bottom,
+diff --git a/src/core/window.c b/src/core/window.c
+index 02cfcb8..2843aa7 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -7801,6 +7801,12 @@ meta_window_set_client_fullscreen (MetaWindow *window,
+   window->client_fullscreen = fullscreen;
+   g_object_notify_by_pspec (G_OBJECT (window),
+                             obj_props[PROP_CLIENT_FULLSCREEN]);
++
++  /* The fullscreen insets apply only while the client has not asked. */
++  if (!window->constructing && !window->override_redirect &&
++      meta_window_is_fullscreen (window) &&
++      (window->fullscreen_inset_top > 0 || window->fullscreen_inset_bottom > 0))
++    meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
+ }
+ 
+ /**
+@@ -7819,6 +7825,57 @@ meta_window_get_client_fullscreen (MetaWindow *window)
+   return window->client_fullscreen;
+ }
+ 
++/**
++ * meta_window_set_fullscreen_insets:
++ * @window: a #MetaWindow
++ * @top: what to keep clear at the top of the monitor, in layout coordinates
++ * @bottom: what to keep clear at the bottom of the monitor
++ *
++ * Keeps the top and bottom of its monitor clear of @window while it is
++ * fullscreen and its client has not asked for fullscreen itself
++ * (#MetaWindow:client-fullscreen). A shell that places every window
++ * fullscreen keeps its own bars beside those windows this way, while an
++ * application that asked for fullscreen (a game, a video) still covers the
++ * monitor. The window stays fullscreen; 0 and 0, the default, cover the
++ * monitor.
++ */
++void
++meta_window_set_fullscreen_insets (MetaWindow *window,
++                                   int         top,
++                                   int         bottom)
++{
++  g_return_if_fail (META_IS_WINDOW (window));
++
++  top = MAX (top, 0);
++  bottom = MAX (bottom, 0);
++  if (window->fullscreen_inset_top == top &&
++      window->fullscreen_inset_bottom == bottom)
++    return;
++
++  window->fullscreen_inset_top = top;
++  window->fullscreen_inset_bottom = bottom;
++  if (!window->override_redirect && meta_window_is_fullscreen (window) &&
++      !window->client_fullscreen)
++    meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
++}
++
++/* Takes the fullscreen insets off @rect, the monitor area fullscreen @window
++ * fills. Half the monitor always stays. */
++void
++meta_window_apply_fullscreen_insets (MetaWindow   *window,
++                                     MtkRectangle *rect)
++{
++  int top, bottom;
++
++  if (window->client_fullscreen)
++    return;
++
++  top = MIN (window->fullscreen_inset_top, rect->height / 4);
++  bottom = MIN (window->fullscreen_inset_bottom, rect->height / 4);
++  rect->y += top;
++  rect->height -= top + bottom;
++}
++
+ void
+ meta_window_set_transient_for (MetaWindow *window,
+                                MetaWindow *parent)
+diff --git a/src/meta/window.h b/src/meta/window.h
+index 386943c..aed4797 100644
+--- a/src/meta/window.h
++++ b/src/meta/window.h
+@@ -339,6 +339,11 @@ gboolean    meta_window_is_hidden_from_capture  (MetaWindow *window);
+ META_EXPORT
+ gboolean    meta_window_get_client_fullscreen   (MetaWindow *window);
+ 
++META_EXPORT
++void        meta_window_set_fullscreen_insets   (MetaWindow *window,
++                                                 int         top,
++                                                 int         bottom);
++
+ META_EXPORT
+ void        meta_window_delete             (MetaWindow  *window,
+                                             guint32      timestamp);

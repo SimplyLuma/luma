@@ -29,9 +29,10 @@ export async function testRealSplit(p, check, sleep, shot, source, platform) {
     const notes = await mapped('Notes');
     const fits = () => {
         const m = Main.layoutManager.primaryMonitor, l = photos.get_frame_rect(), r = notes.get_frame_rect();
+        const li = p.windowInsets(photos), ri = p.windowInsets(notes);
         return p._tasks.active?.left === photos && p._tasks.active?.right === notes &&
-            l.x === m.x && l.y === m.y && l.width === Math.round(m.width/2) && l.height === m.height &&
-            r.x === l.x+l.width && r.y === m.y && r.x+r.width === m.x+m.width && r.height === m.height;
+            l.x === m.x && l.y === m.y + li.top && l.width === Math.round(m.width/2) && l.height === m.height - li.top - li.bottom &&
+            r.x === l.x+l.width && r.y === m.y + ri.top && r.x+r.width === m.x+m.width && r.height === m.height - ri.top - ri.bottom;
     };
     for (let n = 0; n < 60 && !fits(); n++) await sleep(50);
     const rect = w => { const r = w.get_frame_rect(); return {x:r.x,y:r.y,width:r.width,height:r.height,min:w.get_min_size(),max:w.get_max_size(),id:p._tasks._appId(w),fullscreen:w.is_fullscreen()}; };

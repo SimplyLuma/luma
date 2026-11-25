@@ -17,7 +17,7 @@ import {peekNotificationLip} from 'resource:///org/gnome/shell/ui/lumaNotificati
 import {QuickMenuToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {SwipeTracker} from 'resource:///org/gnome/shell/ui/swipeTracker.js';
 import {barsStepAside, displayDensity, hiddenFromHome, homeLayout, inkFor, pageProgress, statusGlyph,
-    visiblePageRange} from './layout.js';
+    visiblePageRange, windowInsets} from './layout.js';
 import {bottomInset} from './keycap.js';
 import {bottomCornerClearance, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
 import {HandheldPowerButton} from './powerButton.js';
@@ -54,6 +54,26 @@ function move(actor, parent) {
 // for fullscreen. An older Mutter has no such property.
 function clientFullscreen(window) {
     return Boolean(window?.get_client_fullscreen?.());
+}
+
+// Mutter 0050: a fullscreen window keeps the Shell's bars clear. An older
+// Mutter has no fullscreen insets; windows then cover the screen as before.
+function setInsets(window, {top, bottom}) {
+    if (typeof window?.set_fullscreen_insets === 'function') window.set_fullscreen_insets(top, bottom);
+}
+
+// Which application a window belongs to, for remembering LumaUI ones.
+function appKey(window) {
+    return window?.get_wm_class?.() || window?.get_gtk_application_id?.() || null;
+}
+
+// Whether a window insets itself for the status bar (LumaUI): its window
+// actions include luma-status-ink. Until they load, a window of an
+// application already seen as LumaUI counts as one.
+function lumaUI(window, saved, known) {
+    const actions = saved?.lumaActions;
+    if (actions?.has_action('luma-status-ink')) return true;
+    return Boolean(known?.has(appKey(window)) && !actions?.list_actions().length);
 }
 
 function button(name, onClick, styleClass = '') {
@@ -121,6 +141,8 @@ export class Presentation {
         this._windows = new Map();
         this._initialWindows = new Map();
         this._homeMinimized = new Set();
+        // Applications seen as LumaUI (windowInsets()), by appKey().
+        this._lumaApps = new Set();
         this._lastFocusedWindow = global.display.focus_window;
         this._statusWindowSignals = [];
         this._statusActionSignals = [];
@@ -288,11 +310,16 @@ export class Presentation {
             this._editor.cancel();
             this._refreshDisplayGeometry();
             this._refreshDensity();
+            this._syncAllInsets();
             this._tasks.layout();
             this._queueRebuild();
         });
         const themeContext = St.ThemeContext.get_for_stage(global.stage);
-        this._connect(themeContext, 'notify::scale-factor', () => this._queueRebuild());
+        this._connect(themeContext, 'notify::scale-factor', () => {
+            this._syncAllInsets();
+            this._tasks.layout();
+            this._queueRebuild();
+        });
         this._connect(themeContext, 'notify::font', () => this._queueRebuild());
         this._connect(global.display, 'window-created', (_display, window) => {
             this._watchInitialConfigure(window);
@@ -702,6 +729,8 @@ export class Presentation {
         this._releaseStatus();
         this._restoreMobileLockPanel();
         for (const [window, saved] of this._windows) {
+            this._unwatchLumaUI(saved);
+            setInsets(window, {top: 0, bottom: 0});
             if (!window.get_compositor_private()) continue;
             window.disconnect(saved.unmanagedId);
             window.disconnect(saved.identityId);
@@ -792,9 +821,12 @@ export class Presentation {
         // The client must draw its first buffer at its real fullscreen size.
         // Changing fullscreen at map is already too late: GTK has painted its
         // remembered windowed size and will expose it before the resize reply.
+        // An application that does not inset itself gets the area between
+        // the status bar and the home gesture bar (windowInsets()).
+        const {top, bottom} = this.windowInsets(window);
         config.set_is_fullscreen(true);
-        config.set_position(monitor.x, monitor.y);
-        config.set_size(monitor.width, monitor.height);
+        config.set_position(monitor.x, monitor.y + top);
+        config.set_size(monitor.width, monitor.height - top - bottom);
     }
 
     _manage(window) {
@@ -808,6 +840,8 @@ export class Presentation {
                 window.disconnect(this._windows.get(window).identityId);
                 const kept = this._windows.get(window);
                 kept.keepIds?.forEach(id => window.disconnect(id));
+                this._unwatchLumaUI(kept);
+                setInsets(window, {top: 0, bottom: 0});
                 if (kept.keepSource) GLib.source_remove(kept.keepSource);
                 this._tasks.unmanaged(window);
                 this._windows.delete(window);
@@ -834,12 +868,87 @@ export class Presentation {
             // takes the whole screen.
             if (typeof window.get_client_fullscreen === 'function') {
                 this._windows.get(window).keepIds.push(window.connect('notify::client-fullscreen', () => {
+                    this._syncInsets(window);
                     if (clientFullscreen(window) && this._tasks.groupFor(window)) this._tasks.fill(window);
                 }));
             }
+            this._watchLumaUI(window, this._windows.get(window));
         }
+        // Insets first, so the window's first fullscreen size has them.
+        this._syncInsets(window);
         if (!this._tasks.manage(window)) window.make_fullscreen();
         return true;
+    }
+
+    // Stage pixels a Shell-placed window keeps clear of the screen's edges:
+    // Tablet and Mobile put a window that does not inset itself (not LumaUI)
+    // and did not ask for fullscreen between the status bar and the home
+    // gesture bar. Both bars span the primary display.
+    windowInsets(window) {
+        const saved = this._windows.get(window);
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        // A window not yet placed (its first configure) has no monitor yet.
+        const monitor = window.get_monitor();
+        const handheld = saved && !this._destroyed && (monitor < 0 || monitor === Main.layoutManager.primaryIndex);
+        return windowInsets(handheld ? this.mode : 'desktop', {lumaui: lumaUI(window, saved, this._lumaApps),
+            clientFullscreen: clientFullscreen(window), status: STATUS_HEIGHT * scale, gesture: GESTURE_HEIGHT * scale});
+    }
+
+    _syncInsets(window) {
+        if (typeof window?.set_fullscreen_insets !== 'function') return;
+        const saved = this._windows.get(window);
+        if (saved?.lumaActions?.has_action('luma-status-ink')) {
+            const app = appKey(window);
+            if (app) this._lumaApps.add(app);
+        }
+        const before = saved?.insets;
+        const insets = this.windowInsets(window);
+        setInsets(window, insets);
+        if (saved) saved.insets = insets;
+        // A side-by-side pair is placed by the Shell, not Mutter.
+        const active = this._tasks?.active;
+        if (before && (before.top !== insets.top || before.bottom !== insets.bottom) &&
+            active && (active.left === window || active.right === window))
+            this._tasks.layout(this._tasks._layoutSplit);
+    }
+
+    _syncAllInsets() {
+        for (const window of this._windows.keys()) this._syncInsets(window);
+    }
+
+    // LumaUI windows keep clear of the status bar themselves; each exports
+    // the luma-status-ink window action. The action group loads
+    // asynchronously, so a window counts as not inset until it is known
+    // (or until its application was seen as LumaUI before).
+    _watchLumaUI(window, saved) {
+        const bind = () => {
+            this._unwatchActions(saved);
+            const name = window.get_gtk_unique_bus_name?.(), path = window.get_gtk_window_object_path?.();
+            if (name && path) {
+                const actions = Gio.DBusActionGroup.get(Gio.DBus.session, name, path);
+                saved.lumaActions = actions;
+                saved.lumaActionIds = ['action-added', 'action-removed'].map(signal =>
+                    actions.connect(signal, () => this._syncInsets(window)));
+            }
+            this._syncInsets(window);
+        };
+        saved.lumaIds = ['notify::gtk-unique-bus-name', 'notify::gtk-window-object-path']
+            .map(signal => window.connect(signal, bind));
+        saved.lumaWindow = window;
+        bind();
+    }
+
+    _unwatchActions(saved) {
+        saved.lumaActionIds?.forEach(id => saved.lumaActions.disconnect(id));
+        saved.lumaActionIds = [];
+        saved.lumaActions = null;
+    }
+
+    _unwatchLumaUI(saved) {
+        if (!saved) return;
+        this._unwatchActions(saved);
+        saved.lumaIds?.forEach(id => saved.lumaWindow.disconnect(id));
+        saved.lumaIds = [];
     }
 
     // Tablet and Mobile give the screen to an application that asked for

@@ -25,8 +25,10 @@ export async function testTabletTasks(p, check, sleep, shot, mode) {
     const fits = () => {
         const left = tasks.active.left.get_frame_rect(), right = tasks.active.right.get_frame_rect();
         const m = Main.layoutManager.primaryMonitor;
-        return left.x === m.x && right.x + right.width === m.x + m.width &&
-            left.x + left.width === right.x && left.height === m.height && right.height === m.height;
+        // Clients that do not inset themselves sit between the bars.
+        const height = window => { const {top, bottom} = p.windowInsets(window); return m.height - top - bottom; };
+        return left.x === m.x && right.x + right.width === m.x + m.width && left.x + left.width === right.x &&
+            left.height === height(tasks.active.left) && right.height === height(tasks.active.right);
     };
     check('pair uses two real non-overlapping client allocations', fits());
     check('paired clients keep identities and leave fullscreen', !a.is_fullscreen() && !b.is_fullscreen() && a.get_compositor_private() && b.get_compositor_private());

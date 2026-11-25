@@ -570,9 +570,13 @@ export class TabletTasks {
             if (window.get_maximize_flags()) window.unmaximize();
             const x = side === 'left' ? m.x : m.x + seam + gap / 2;
             const width = side === 'left' ? seam - gap / 2 : m.width - seam - gap / 2;
+            // As full-screen windows: one that does not inset itself sits
+            // between the status bar and the home gesture bar.
+            const {top, bottom} = this.home.windowInsets?.(window) ?? {top: 0, bottom: 0};
+            const y = m.y + top, h = Math.min(height, m.height - bottom) - top;
             const rect = window.get_frame_rect();
-            if (rect.x !== Math.round(x) || rect.y !== m.y || rect.width !== Math.round(width) || rect.height !== height)
-                window.move_resize_frame(false, Math.round(x), m.y, Math.round(width), height);
+            if (rect.x !== Math.round(x) || rect.y !== y || rect.width !== Math.round(width) || rect.height !== h)
+                window.move_resize_frame(false, Math.round(x), y, Math.round(width), h);
         }
         this._seam.set_position(m.x + seam - 22 * this.home._scale, m.y + 44 * this.home._scale);
         this._seam.set_size(44 * this.home._scale, m.height - 72 * this.home._scale);
