@@ -804,15 +804,16 @@ index 3360429..b40e253 100644
      }
  
 diff --git a/js/ui/lumaSession.js b/js/ui/lumaSession.js
-index e1f7dae..9d357ab 100644
+index abdcb46..eb8c9e8 100644
 --- a/js/ui/lumaSession.js
 +++ b/js/ui/lumaSession.js
-@@ -13,14 +13,19 @@
+@@ -13,15 +13,20 @@
  //   journalctl --user -b -g luma-session
  
  import Clutter from 'gi://Clutter';
 +import GdkPixbuf from 'gi://GdkPixbuf';
  import Gio from 'gi://Gio';
+ import GioUnix from 'gi://GioUnix';
  import GLib from 'gi://GLib';
  import Meta from 'gi://Meta';
  import Shell from 'gi://Shell';
@@ -826,9 +827,9 @@ index e1f7dae..9d357ab 100644
 +import {flatpakTv} from './lumaPresentation/tvModel.js';
 +import {ContinueBanner, appGicon, handheldForm, rememberApps, snapshotApps} from './lumaContinue.js';
  
- export const FORMAT = 1;
- const SCHEMA = 'org.projectluma.session';
-@@ -32,6 +37,8 @@ const SAVE_TIMEOUT_MS = 500;
+ Gio._promisify(Gio.DBusConnection.prototype, 'call_with_unix_fd_list');
+ 
+@@ -35,6 +40,8 @@ const SAVE_TIMEOUT_MS = 500;
  const MORE_WINDOWS_MS = 3000;
  const SLEEP_BUDGET_MS = 2000;
  const CONTINUE_TTL_S = 72 * 3600;
@@ -837,7 +838,7 @@ index e1f7dae..9d357ab 100644
  
  const SessionIface = `<node>
    <interface name="org.projectluma.Session1">
-@@ -308,8 +315,9 @@ function sameApp(a, b) {
+@@ -312,8 +319,9 @@ function sameApp(a, b) {
      return norm(a) !== '' && norm(a) === norm(b);
  }
  
@@ -848,7 +849,7 @@ index e1f7dae..9d357ab 100644
          this._settings = null;
          try {
              this._settings = new Gio.Settings({schema_id: SCHEMA});
-@@ -479,9 +487,116 @@ export class LumaSession {
+@@ -483,9 +491,116 @@ export class LumaSession {
              windows,
              apps: [...apps.values()],
              continuedFrom: this._continuedFrom ?? null,
@@ -965,7 +966,7 @@ index e1f7dae..9d357ab 100644
      async snapshot(reason) {
          if (this._frozen)
              return null;
-@@ -641,13 +756,18 @@ export class LumaSession {
+@@ -682,13 +797,18 @@ export class LumaSession {
          this.restore(snapshot, 'restore');
      }
  
@@ -986,7 +987,7 @@ index e1f7dae..9d357ab 100644
          // Over an existing session, a new workspace after the last one.
          let base = 0;
          if (busy) {
-@@ -656,7 +776,7 @@ export class LumaSession {
+@@ -697,7 +817,7 @@ export class LumaSession {
              if (last && last.list_windows().filter(isRestorable).length === 0)
                  base -= 1;
          }
@@ -995,7 +996,7 @@ index e1f7dae..9d357ab 100644
          while (wm.get_n_workspaces() < needed)
              wm.append_new_workspace(false, global.get_current_time());
  
-@@ -668,7 +788,7 @@ export class LumaSession {
+@@ -709,7 +829,7 @@ export class LumaSession {
          const folded = new Set((snapshot.monitors ?? []).filter(m => !here.has(identity(m)) &&
              (snapshot.monitors ?? []).length > current.length).map(m => m.index));
          const restoring = {
@@ -1004,7 +1005,7 @@ index e1f7dae..9d357ab 100644
              started: GLib.get_monotonic_time(),
              apps: new Map(),
              result: {mode, windows: slots.length, placed: 0, missing: [], late: [], failed: [], moved: []},
-@@ -681,8 +801,15 @@ export class LumaSession {
+@@ -722,8 +842,15 @@ export class LumaSession {
              this._continuedFrom = {device: snapshot.device, taken: snapshot.taken,
                  at: Math.floor(Date.now() / 1000)};
              this._banner ??= new ContinueBanner();
@@ -1022,7 +1023,7 @@ index e1f7dae..9d357ab 100644
          }
          this._restoring = restoring;
  
-@@ -831,7 +958,9 @@ export class LumaSession {
+@@ -872,7 +999,9 @@ export class LumaSession {
          });
          const target = this._target(slot);
          slot.target = target;
@@ -1033,7 +1034,7 @@ index e1f7dae..9d357ab 100644
              log(`${slot.app}: restored by its client`);
          } else if (!config) {
              this._placeShown(window, slot, target);
-@@ -859,9 +988,9 @@ export class LumaSession {
+@@ -900,9 +1029,9 @@ export class LumaSession {
              else
                  window.change_workspace_by_index(restoring.base + slot.workspace, false);
          }
@@ -1045,7 +1046,7 @@ index e1f7dae..9d357ab 100644
              window.minimize();
          const late = restoring === this._late;
          if (late) {
-@@ -875,7 +1004,7 @@ export class LumaSession {
+@@ -916,7 +1045,7 @@ export class LumaSession {
              }, this);
          }
          log(`${slot.app}: window ${slot.index} placed${target.exact ? ' exactly' : ''}`);
@@ -1054,7 +1055,7 @@ index e1f7dae..9d357ab 100644
              this._banner?.placed(slot.app);
          this._openMoreWindows(slot);
          this._checkRestoreDone();
-@@ -956,7 +1085,7 @@ export class LumaSession {
+@@ -997,7 +1126,7 @@ export class LumaSession {
          // A fresh server time: a restore runs from a timeout, with no event
          // whose time would let the activation through.
          const time = global.display.get_current_time_roundtrip();
@@ -1063,7 +1064,7 @@ index e1f7dae..9d357ab 100644
              wm.get_workspace_by_index(active).activate(time);
          const focus = slots.find(s => s.focus && s.window && !s.window.minimized);
          if (focus) {
-@@ -988,12 +1117,17 @@ export class LumaSession {
+@@ -1029,12 +1158,17 @@ export class LumaSession {
                  return GLib.SOURCE_REMOVE;
              });
          }
@@ -1084,7 +1085,7 @@ index e1f7dae..9d357ab 100644
      }
  
      // Restored apps present their windows as they come up and can take the
-@@ -1050,6 +1184,56 @@ export class LumaSession {
+@@ -1091,6 +1225,56 @@ export class LumaSession {
          });
      }
  
@@ -1141,7 +1142,7 @@ index e1f7dae..9d357ab 100644
      // Stop: nothing more starts; what is open stays.
      stopRestore() {
          const restoring = this._restoring;
-@@ -1082,6 +1266,12 @@ export class LumaSession {
+@@ -1123,6 +1307,12 @@ export class LumaSession {
          }
          if (!offer || Main.sessionMode.isLocked)
              return;
@@ -1154,7 +1155,7 @@ index e1f7dae..9d357ab 100644
          const own = readJson(GLib.build_filenamev([this._dir, 'current.json']));
          const continuedHere = offer.continuedFrom?.device === this._device;
          if (!continuedHere && own?.taken && offer.taken <= own.taken)
-@@ -1105,6 +1295,33 @@ export class LumaSession {
+@@ -1146,6 +1336,33 @@ export class LumaSession {
          const call = (method, args, type = null) => Gio.DBus.session.call('org.projectluma.ConnectSync1',
              '/org/projectluma/ConnectSync1', 'org.projectluma.ConnectSync1', method, args,
              type ? new GLib.VariantType(type) : null, Gio.DBusCallFlags.NO_AUTO_START, 120000, null);
