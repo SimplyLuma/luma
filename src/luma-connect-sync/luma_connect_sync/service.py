@@ -68,7 +68,7 @@ def sandboxed(pid: int, proc: Path = PROC) -> str:
 
 # Methods that hand out keys or take a recovery key answer only the shell, Settings and a person's terminal (review M4).
 TRUSTED_ONLY = {"ConfirmJoin", "AcknowledgeRecoveryKey", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
-                "DeleteAllSyncedData"}
+                "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
 TRUSTED_UNITS = ("org.gnome.Shell@", "gnome-shell", "org.gnome.Settings", "gnome-control-center", "org.projectluma.Settings",
                  "app-gnome-org.gnome.Settings", "luma-settings")
 
@@ -108,15 +108,12 @@ class Service:
 
     # ------------------------------------------------------------ background work
     def _closed(self, apps: set[str]) -> None:
-        from . import portal_secrets
+        # The watcher calls once these apps are quiet (closed QUIET_SECONDS ago, or holding newer state that
+        # waited on them); its own helpers' runs never count (quiet.Helpers).
         now = time.monotonic()
-        # A sign-in helper this service ran under the app's id is not the person closing the app.
-        apps = {app for app in apps if now - portal_secrets.HELPER_RUNS.get(app, -1e9) > 10}
-        if not apps:
-            return
         for app in apps:
             self.closed_at[app] = now
-        threading.Timer(appdata.QUIET_SECONDS + 1, self.wake.set).start()
+        self.wake.set()
 
     def worker(self) -> None:
         while not self.stop.is_set():
@@ -133,6 +130,9 @@ class Service:
     def poller(self) -> None:
         attempt = 0
         while not self.stop.is_set():
+            if not self.sync.account.activated():
+                self.stop.wait(30)          # nothing to wait for on the Hub until Sync is turned on here
+                continue
             try:
                 seq = self.sync.hub.wait(self.seq, IDLE_WAIT)
                 attempt = 0
@@ -380,6 +380,27 @@ class Service:
         info = self.sync.appdata.info(app)
         return self._json(row or {"app": app, "state": "ready" if info.get("state") == "synced" else info.get("state", "none"),
                                   "progress": info.get("progress")})
+
+    # Continue (ADR-055 §5)
+    def m_GetContinueOffer(self, _sender):
+        """The newest unexpired session of another device shared with this one: {id, device, name, taken, expires, windows, apps}, or null."""
+        return self._json(self.sync.sessions.offer())
+
+    def m_TakeContinue(self, _sender, offer_id):
+        """The offer's whole snapshot, after one sync cycle so closed-app data is current."""
+        self.sync.cycle()
+        return self._json(self.sync.sessions.take(offer_id))
+
+    def m_DeclineContinue(self, _sender, offer_id):
+        self.sync.sessions.decline(offer_id)
+        return None
+
+    def m_PublishContinue(self, _sender):
+        return self._json({"result": self.sync.sessions.publish()})
+
+    def m_ClearContinue(self, _sender):
+        self.sync.sessions.clear()
+        return None
 
     def m_ListConflicts(self, _sender):
         """{recent: conflicts merged on this device, versions: {app: [labelled siblings kept in the app's zone]}}"""

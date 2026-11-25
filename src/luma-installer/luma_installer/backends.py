@@ -636,7 +636,9 @@ def _export_container_icon(container: str, icon: str, application_id: str) -> st
         "podman", "exec", container, "sh", "-c",
         "find /usr/share/icons /usr/share/pixmaps -type f "
         f"\\( -name '{icon}.svg' -o -name '{icon}.png' -o -name '{icon}.xpm' \\) "
-        "2>/dev/null",
+        # A package that ships no artwork may leave either folder missing: find then
+        # exits 1, which is no reason to fail the install (the theme's icon is used).
+        "2>/dev/null; exit 0",
     ])
     source = _best_icon_path(result.stdout.splitlines())
     if not source:

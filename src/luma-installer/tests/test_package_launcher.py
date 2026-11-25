@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from luma_installer.backends import (LAUNCHER_METADATA_VERSION, _container_desktop,
-                                     refresh_capsule_launcher)
+                                     _export_container_icon, refresh_capsule_launcher)
 from luma_installer.errors import InstallerError
 
 class PackageLaunchers(unittest.TestCase):
@@ -171,6 +171,14 @@ class PackageLaunchers(unittest.TestCase):
                 refresh_capsule_launcher(record)
         run.assert_not_called()
         write.assert_not_called()
+
+class ContainerIcon(unittest.TestCase):
+    def test_no_artwork_folders_keeps_the_theme_icon(self):
+        # find exits 1 when /usr/share/pixmaps is missing; the lookup must not fail the install.
+        with patch('luma_installer.backends._run', return_value=SimpleNamespace(stdout='')) as run:
+            self.assertEqual(_export_container_icon('c', 'accessories-text-editor', 'app'), 'accessories-text-editor')
+        self.assertTrue(run.call_args[0][0][-1].endswith('; exit 0'))
+
 
 class LaunchAfterFailedMigration(unittest.TestCase):
     def test_an_unmigratable_record_still_opens(self):
