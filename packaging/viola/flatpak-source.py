@@ -12,10 +12,10 @@ from pathlib import Path
 import tarfile
 
 ENGINE_INPUTS = {
-    'x86_64': ('viola-native-engine-0.2.10-native49.tar.zst',
-               '0c13d14abb79a2cf37ddb6078b0cdca33251581c4c927dfafe605d8148feb519', 49),
-    'aarch64': ('viola-native-engine-0.2.10-native50.tar.zst',
-                'd98d245781b28c6b1837ea4f911448cd2d4d26670aeb3ae4c99d2be986381785', 50),
+    'x86_64': ('viola-native-engine-0.2.10-native52.tar.zst',
+               'e7b3b4ef8d88e627c644d518234085b513ec621a432ffeaceec1642ed396e00d', 52),
+    'aarch64': ('viola-native-engine-0.2.10-native53.tar.zst',
+                '1ca9e4b35399db0092b7c7c9724c96d9886c20ac92848fbaef0b6589eb6d48ea', 53),
 }
 
 
