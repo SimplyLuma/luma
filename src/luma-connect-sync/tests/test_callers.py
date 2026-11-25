@@ -207,5 +207,25 @@ class TestMachines(unittest.TestCase):
             self.assertEqual(callers.extra_callers(self.root / "none", service_file="/etc/passwd", environment=environment), ())
 
 
+class UnitFile(unittest.TestCase):
+    """Sandboxing options in a user unit give the service its own user namespace (systemd adds PrivateUsers), where
+    every caller's /proc entries are unreadable: the real Shell and Settings would be refused. Measured under the
+    user manager: the unit as shipped runs in the host namespace and reads the caller; with ProtectSystem and
+    PrivateTmp it reads nothing."""
+
+    NAMESPACING = ("PrivateUsers", "ProtectSystem", "ProtectHome", "PrivateTmp", "PrivateDevices", "PrivateNetwork",
+                   "PrivateIPC", "PrivateMounts", "ProtectKernel", "ProtectControlGroups", "ProtectHostname", "ProtectClock",
+                   "ProtectProc", "ProcSubset", "ReadOnlyPaths", "ReadWritePaths", "InaccessiblePaths", "ExecPaths",
+                   "NoExecPaths", "TemporaryFileSystem", "BindPaths", "BindReadOnlyPaths", "RootDirectory", "RootImage",
+                   "MountAPIVFS", "LogsDirectory", "StateDirectory", "CacheDirectory", "RuntimeDirectory", "ConfigurationDirectory",
+                   "DynamicUser", "NetworkNamespacePath", "IPCNamespacePath")
+
+    def test_the_service_shares_the_session_namespaces(self) -> None:
+        unit = (HERE.parent / "data/luma-connect-syncd.service").read_text()
+        settings = [line.split("=", 1)[0].strip() for line in unit.splitlines() if "=" in line and not line.lstrip().startswith("#")]
+        for key in settings:
+            self.assertFalse(key.startswith(self.NAMESPACING), f"{key} would hide every caller from callers.py")
+
+
 if __name__ == "__main__":
     unittest.main()
