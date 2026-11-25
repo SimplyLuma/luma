@@ -58,6 +58,21 @@ class Ctx:
         return self.store.key if self.store else f"unverified:{self.app}"
 
 
+def app_version(caller: identity.Caller) -> str:
+    """The app's own version, from the release list in the metainfo it ships (for the daily report's context)."""
+    import re
+    for name in (f"{caller.app}.metainfo.xml", f"{caller.app}.appdata.xml"):
+        for folder in ("share/metainfo", "share/appdata"):
+            try:
+                text = (caller.app_path / folder / name).read_text(errors="replace")[:200_000]
+            except OSError:
+                continue
+            match = re.search(r'<release\b[^>]*\bversion="([0-9A-Za-z.+~_-]{1,64})"', text)
+            if match:
+                return match.group(1)
+    return "0"
+
+
 class Permissions:
     """The ADR-052 permission row ``luma / sync``: on, off or absent (§4.1)."""
 
@@ -264,6 +279,10 @@ class AppsApi:
                 self._migrate(ident.fingerprint, ident.owner, caller.app)
             store = self.store(ident.owner, caller.app)
             store.set_meta("seen", {"installation": str(caller.installation), "commit": caller.commit, "at": self.wall()})
+            if store.meta("version_commit") != caller.commit:
+                store.set_meta("version_commit", caller.commit)
+                store.set_meta("app_version", app_version(caller))
+            self.metrics.context(ident.owner, caller.app, store.meta("app_version") or "0")
             if status == "offered" and not self.local.get(f"apps_offered:{caller.app}"):
                 self.local.put(f"apps_offered:{caller.app}", self.wall())
                 try:

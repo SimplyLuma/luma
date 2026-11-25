@@ -126,6 +126,20 @@ class Reports(AppsBase):
             self.a.api.metrics.fetch_tokens(self.a.dev.hub, self.a.api.registry.current())
         self.assertEqual(self.a.api.metrics.tokens_today(), 0, "nothing can be reported under a partitioning key")
 
+    def test_the_report_names_the_apps_own_version(self):
+        caller = self.a.install()
+        folder = caller.app_path / "share/metainfo"
+        folder.mkdir(parents=True)
+        (folder / f"{APP}.metainfo.xml").write_text('<component><releases><release version="1.4.2" date="2026-11-01"/>'
+                                                    '<release version="1.4.1"/></releases></component>')
+        self.a.allow()
+        self.a.sync()
+        self.a.api.save(self.a.ctx(), "saves", [["s", b"x", ""]], {})
+        day = today()
+        body = self.a.api.metrics.report_body(day, self.keys.owner, APP)
+        self.assertEqual(body["context"]["app_version"], "1.4.2")
+        self.assertIn(body["context"]["arch"], ("x86_64", "aarch64"))
+
     def test_unapproved_and_unverified_apps_are_never_reported(self):
         self.publish([])
         self.refresh()

@@ -263,8 +263,17 @@ class Service:
         if not on:
             self._require(sender, MANAGE_ACTION)
         self.sync.set_setting(enabled=on)
+        self._apps_status_changed()
         self.wake.set()
         return None
+
+    def _apps_status_changed(self) -> None:
+        """Every app that subscribed hears StatusChanged when something it can't see changed its status."""
+        api = self.apps[0]
+        if api is not None:
+            with api.lock:
+                api.events.extend((key, "StatusChanged", "", {}) for key in list(api.status_seen))
+            self.portal.flush()
 
     def m_SetCategory(self, _sender, category, on):
         self.sync.set_setting(category=category, on=on)
@@ -480,6 +489,7 @@ class Service:
         _api, cycle = self._apps_ready()
         with self.sync.exclusive():
             cycle.set_enabled(owner, app, bool(on))
+        self._apps_status_changed()
         self.wake.set()
         return None
 
@@ -560,7 +570,7 @@ class Service:
         if sender != owner:
             return
         api.permissions.set(app, "on" if action == "allow" else "off")
-        api.events.extend((key, "StatusChanged", "", {}) for key in list(api.status_seen))
+        self._apps_status_changed()
         self.wake.set()
 
     # ------------------------------------------------------------ callers and polkit
