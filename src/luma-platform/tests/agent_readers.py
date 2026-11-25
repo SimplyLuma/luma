@@ -62,11 +62,16 @@ class Classify(unittest.TestCase):
         os.symlink('mnt:[1]', self.base / 'ns/mnt')
         self.assertIsNone(self.classify())
 
-    def test_the_shell_reads_everything_when_it_holds_its_name(self):
-        (self.base / 'cgroup').write_text('0::/user.slice/user@1000.service/session.slice/org.gnome.Shell@wayland.service\n')
-        # Unreadable (non-dumpable): neither a root nor a sandbox file can be seen.
-        self.assertEqual(self.classify(owns_shell=lambda: True), agent_readers.ALL)
-        self.assertIsNone(self.classify(owns_shell=lambda: False))
+    def test_an_unreadable_caller_in_the_shells_unit_reads_nothing(self):
+        # Non-dumpable in org.gnome.Shell@x, holding org.gnome.Shell: what any
+        # host program can arrange. Neither its root nor a sandbox file can be read.
+        (self.base / 'cgroup').write_text('0::/user.slice/user@1000.service/session.slice/org.gnome.Shell@x.service\n')
+        (self.base / 'root').mkdir()
+        (self.base / 'root').chmod(0)
+        self.addCleanup((self.base / 'root').chmod, 0o755)
+        from unittest import mock
+        with mock.patch.object(agent_readers, 'sandbox_name', return_value=None):
+            self.assertIsNone(self.classify())
 
 
 class LauncherSandboxes(Classify):

@@ -4,8 +4,10 @@
 An agent's Values (unread counts, link state, account status) used to be a
 property anyone could Get and a PropertiesChanged everyone heard. Now:
 
-* the person's own programs (a host process in this session's filesystem:
-  the Shell's dock, Settings, the app's native UI) read every value. That is
+* the person's own programs (a host process in this session's filesystem
+  whose /proc entries can be read: the Shell's dock, Settings, the app's
+  native UI) read every value; an unreadable (non-dumpable) process reads
+  nothing. That is
   same-user trust, not a boundary: such a program can read the app's files;
 * the app's own sandbox (a Flatpak whose /.flatpak-info, written by flatpak
   and bound read-only into its D-Bus proxy, names the agent's app; for a
@@ -75,15 +77,6 @@ def sandbox_name(pid: int, proc: Path = Path("/proc")) -> str | None:
     return parser.get("Application", "name", fallback="") or None
 
 
-def _shell_unit(pid: int, proc: Path) -> bool:
-    try:
-        lines = (proc / str(pid) / "cgroup").read_text().strip().splitlines()
-    except OSError:
-        return False
-    leaf = lines[-1].rstrip("/").rsplit("/", 1)[-1] if lines else ""
-    return re.fullmatch(r"org\.gnome\.Shell@[A-Za-z0-9_-]+\.service", leaf) is not None
-
-
 def _launcher_sandbox(pid: int, proc: Path) -> bool:
     """A process Luma's own launchers sandbox, whatever its filesystem looks
     like: one in an app-luma-* scope (store apps, capsules, AppImages), or a
@@ -112,15 +105,13 @@ def _signed_luma_app(app_id: str) -> bool:
 
 
 def classify(app_id: str, bound: frozenset[str], *, pid: int, proc: Path = Path("/proc"),
-             authenticate: Callable[[], str] | None = None,
-             owns_shell: Callable[[], bool] | None = None) -> str | None:
+             authenticate: Callable[[], str] | None = None) -> str | None:
     """ALL, SHARED or None for the process behind a reader."""
     name = sandbox_name(pid, proc)
     if name is None or (name == "" and not _same_host(pid, proc)):
-        # GNOME Shell is non-dumpable (a file capability): unreadable, it is
-        # still the Shell when it runs in its own unit and holds its name.
-        if _shell_unit(pid, proc) and owns_shell is not None and owns_shell():
-            return ALL
+        # Unreadable or in another filesystem: nothing. gnome-shell is
+        # dumpable (no file capability), and a unit named like the Shell's or
+        # org.gnome.Shell (owned with replacement allowed) proves nothing.
         return None
     if name == "":
         return None if _launcher_sandbox(pid, proc) else ALL
@@ -196,8 +187,7 @@ class Readers:
             if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
                 return None
             scope = classify(self.app_id, self.bound, pid=pid, proc=self.proc,
-                             authenticate=lambda: _authenticate(self.connection, sender),
-                             owns_shell=lambda: self._owner("org.gnome.Shell") == sender)
+                             authenticate=lambda: _authenticate(self.connection, sender))
             if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
                 return None
             return scope
