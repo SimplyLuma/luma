@@ -441,8 +441,37 @@ def reassert(app_id: str, *, store=None, runner=subprocess.run) -> bool:
     return rewritten
 
 
-def forget(app_id: str) -> None:
+def forget(app_id: str, *, installed: bool | None = None, runner=subprocess.run) -> None:
+    """The application was removed: nothing of Luma's about it stays.
+
+    Its override goes back to the person's own, narrowed to what the bundle
+    declares, while a copy of it is still installed (another installation or
+    branch); with the application gone there is nothing to keep it for, and
+    Luma's override is deleted. Then the backup, Luma's state and any guard
+    lock-down record go."""
+    if not _APP_ID.fullmatch(app_id):
+        return
+    root = _data_home()
+    override = root / "flatpak" / "overrides" / app_id
+    backup_path = root / "luma/installer/permission-backups" / f"{app_id}.json"
+    if installed is None:
+        from .flatpak_guard import installed as installed_apps
+        installed = app_id in installed_apps(root)
     try:
-        _state_path(app_id).unlink()
-    except FileNotFoundError:
-        pass
+        backup = json.loads(backup_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        backup = None
+    if isinstance(backup, dict) and "original_override" in backup:
+        if installed:
+            original = narrow_override(backup.get("original_override"), declared_metadata(app_id, runner))
+            if original:
+                _write_atomically(override, original)
+            else:
+                override.unlink(missing_ok=True)
+        else:
+            override.unlink(missing_ok=True)
+    elif not installed:
+        override.unlink(missing_ok=True)
+    for path in (backup_path, _state_path(app_id),
+                 root / "luma/installer/flatpak-guard/locked" / f"{app_id}.json"):
+        path.unlink(missing_ok=True)

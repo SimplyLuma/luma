@@ -598,6 +598,7 @@ def assert_applications(*, runner=subprocess.run, data_home: Path | None = None,
             failed.append(app)
         raise OSError(f"not guarded (flatpak list failed): {', '.join(failed) or 'none found'}") from error
     shared_of = {app: shared for app, (_texts, shared, _where) in known.items()}
+    forget_removed(set(by_app) | set(known), data_home)
     for app, entries in sorted(by_app.items()):
         if not _APP_ID.fullmatch(app):
             continue
@@ -613,6 +614,21 @@ def assert_applications(*, runner=subprocess.run, data_home: Path | None = None,
     if failed:
         raise OSError(f"not guarded: {', '.join(failed)}")
     return added
+
+
+def forget_removed(present: set[str], data_home: Path) -> list[str]:
+    """Applications removed by any tool: Luma's override, backup and records about them go
+    (``flatpak_permissions.forget``); nothing is written for an application that is gone."""
+    from .flatpak_permissions import forget
+    gone = []
+    for root in (data_home / "luma/installer/permission-backups", data_home / "luma/installer/flatpak-guard/locked"):
+        for path in sorted(root.glob("*.json")) if root.is_dir() else []:
+            app = path.name[:-len(".luma.json")] if path.name.endswith(".luma.json") else path.stem
+            if app not in present and app not in gone:
+                gone.append(app)
+    for app in gone:
+        forget(app, installed=False)
+    return gone
 
 
 DEFAULT_USER_DIRS = """XDG_DESKTOP_DIR="$HOME/Desktop"
