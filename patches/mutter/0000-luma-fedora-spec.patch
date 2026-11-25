@@ -1,17 +1,18 @@
 --- a/mutter.spec
 +++ b/mutter.spec
-@@ -29,13 +29,67 @@
+@@ -29,7 +29,7 @@
  
  Name:          mutter
- Version:       50.4
+ Version:       50.6
 -Release:       %autorelease
-+Release:       1.luma.38%{?dist}
++Release:       1.luma.39%{?dist}
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
- License:       GPL-2.0-or-later
+@@ -37,6 +37,59 @@
  URL:           http://www.gnome.org
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
+ Patch:         0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
 +Source1:       ext-background-effect-v1.xml
 +Source2:       default-monitor-scale.py
 +Source3:       luma-window-shape-v1.xml
@@ -48,7 +49,6 @@
 +Patch1028:     0029-stage-impl-Clip-compact-damage-with-the-scissor-alone.patch
 +Patch1029:     0030-backends-native-Probe-input-again-when-a-session-starts-inactive.patch
 +Patch1030:     0031-wayland-Let-the-compositor-drag-data-to-clients.patch
-+Patch1031:     0032-wayland-Send-a-configure-without-resizing-when-a-resize-ends.patch
 +Patch1032:     0033-wayland-Let-a-client-keep-its-window-at-an-aspect-ratio.patch
 +Patch1033:     0034-screen-cast-Crop-window-streams-to-the-window-frame.patch
 +Patch1034:     0035-screen-cast-Pause-screen-casts-while-the-session-is-locked.patch
@@ -69,7 +69,7 @@
  
  
  BuildRequires: cvt
-@@ -169,6 +223,14 @@
+@@ -170,6 +223,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -84,7 +84,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -179,6 +241,29 @@
+@@ -180,6 +241,29 @@
  
  %find_lang %{name}
  
@@ -114,7 +114,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -200,6 +285,7 @@
+@@ -201,6 +285,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
