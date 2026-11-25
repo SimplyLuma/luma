@@ -497,7 +497,10 @@ def _covers(rule: str, name: str) -> bool:
 # of the person's account whatever else it is given (flatpak-spawn --host,
 # units). Luma does not take them away (applications like an IDE exist to use
 # them): it says so, as the "full control" level, and the guard is moot.
-HOST_CONTROL = ("org.freedesktop.Flatpak", "org.freedesktop.systemd1")
+HOST_CONTROL = ("org.freedesktop.Flatpak", "org.freedesktop.systemd1",
+                # Opens a folder or runs a program it is handed, for any caller (narrow grants:
+                # acts_as_you).
+                "org.projectluma.Terminal")
 # Names no application may reach unless it already has full control: the
 # permission store (its own grants, the microphone) and the portals' backends.
 STORE_NAMES = ("org.freedesktop.impl.portal.PermissionStore", "org.freedesktop.impl.portal.*")
@@ -701,6 +704,9 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
     reasons += [f"feature {name}" for name in _list(parser, "features") if name not in grants.get("features", {})]
     reasons += [f"shared {name}" for name in _list(parser, "shared") if name not in grants.get("shared", {})]
     session = grants.get("session_bus", {})
+    bound = _bound_names(session.get("talk_bound", {}), app)
+    capabilities = grants.get("system_bus", {}).get("capabilities", {})
+    acts = grants.get("acts_as_you", {}).get("session_bus", {})
     talk = [*session.get("talk", {}).get("names", []),
             *(session.get("talk_with_luma_flatpak", {}).get("names", []) if luma else []),
             *_scoped_names(session.get("talk_scoped_to_caller", {}))]
@@ -719,6 +725,16 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
                 continue
             if policy == "own" and _name_allowed(rule, allowed_own, app):
                 continue
+            if bus == "session" and policy in ("talk", "own") and rule in acts:
+                reasons.append(TIER1_PREFIX + (acts[rule].get("line") or rule))
+                continue
+            if bus == "session" and policy == "talk" and rule in bound:
+                if bound[rule]:
+                    reasons.append(bound[rule])
+                continue
+            if bus == "system" and policy == "talk" and rule in capabilities:
+                reasons.append(capabilities[rule].get("line") or f"system bus talk {rule}")
+                continue
             reasons.append(f"{bus} bus {policy} {rule}")
     for section in parser.sections():
         if section in grants.get("known_sections", {}):
@@ -730,6 +746,38 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
         if section == "USB Devices" or section.startswith("Policy "):
             reasons.append(f"{section}")
     return reasons
+
+
+TIER1_PREFIX = "acts as you outside its sandbox: "
+
+
+def _bound_names(group: dict, app: str) -> dict[str, str]:
+    """name -> "" (narrow here) or the line it is disclosed with, for the services bound to one
+    application (``talk_bound``): inert for every other application; for the one it serves, its
+    own line (narrow, or a tier 1 capability). A requirement not met: not listed (full control)."""
+    found: dict[str, str] = {}
+    for name, entry in group.get("names", {}).items():
+        need = entry.get("requires")
+        if need and not _at_least(_installed_version(need.get("package", "")), need.get("version", "")):
+            continue
+        if app != entry.get("bound_to") or entry.get("for_bound") == "narrow":
+            found[name] = ""
+        elif entry.get("for_bound") == "tier1":
+            found[name] = TIER1_PREFIX + (entry.get("line") or name)
+    return found
+
+
+def disclosure_tier(parser: configparser.ConfigParser, app: str = "", *, first_party: bool = False) -> int:
+    """1: it can act as you outside its sandbox (``escapes``, or a service that does so for it);
+    2: it is given something beyond the narrow grants (its lines: ``full_control_reasons``);
+    0: narrow."""
+    try:
+        reasons = full_control_reasons(parser, app, first_party=first_party)
+    except Exception:  # noqa: BLE001 - unparsable: full control
+        return 1
+    if escapes(parser) or any(reason.startswith(TIER1_PREFIX) for reason in reasons):
+        return 1
+    return 2 if reasons else 0
 
 
 def full_control(parser: configparser.ConfigParser, app: str = "", *, first_party: bool = False) -> bool:
