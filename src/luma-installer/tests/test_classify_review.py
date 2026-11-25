@@ -8,7 +8,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools/classify-labelled-set"))
+TOOLS = Path(__file__).resolve().parent.parent / "tools/classify-labelled-set"
+if not (TOOLS / "review_queue.py").is_file():  # the package build carries the installer, not the labelling tools
+    raise unittest.SkipTest("tools/classify-labelled-set is not in this tree")
+sys.path.insert(0, str(TOOLS))
 import review_queue  # noqa: E402
 
 from luma_installer import classify as c  # noqa: E402
