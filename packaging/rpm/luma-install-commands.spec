@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 Name:           luma-install-commands
 Version:        0.1.0
-Release:        1.luma.6%{?dist}
+Release:        1.luma.7%{?dist}
 Summary:        dnf, yum, apt and Flathub on Luma, without hurdles
 License:        MPL-2.0
 URL:            https://projectluma.org
@@ -131,6 +131,11 @@ fi
 %{_presetdir}/60-luma-snapd-seeded.preset
 
 %changelog
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.7
+- apt install FILE.deb installs it with luma-appctl at the suggested
+  permissions; the review is offered afterwards (ADR-052). Without
+  luma-appctl the file still opens in the installer.
+
 * Thu Sep 17 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.6
 - A package name typed where the command goes ("apt-get Vivaldi", "apt
   Vivaldi", "dnf vivaldi", with no install/get verb at all) is understood as

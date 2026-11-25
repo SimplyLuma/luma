@@ -879,6 +879,17 @@ tile's accessible name; sharing that window still shows it. Screen tiles
 leave such windows out of their clones, so a screen preview shows what the
 screen share will. Tests: `tests/mutter/window-capture`. Shell .197.
 
+`0383-app-permissions-folder-offer-and-review.patch` (ADR-052 step 3): a
+`Refused(app, folder)` from `org.projectluma.AppPermissions1` becomes the
+standard notification banner from the app's source, the Settings icon as the
+Shell's badge (`lumaShellBadge`), "Music folder" / "Let Tide use your Music
+folder?", Allow and Not now (`AnswerOffer`; dismiss is Not now). On a TV the
+same banner at x1.5, top right, focus on Not now. `ReviewRequested` becomes
+Valet's "Kiln installed" notification whose Review runs `luma-install
+--review`. `lumaPermissionOffer.showOffer()` is the offer surface the layer
+permission offer (0381) can share. Tests: `tests/gnome-shell/app-permissions-policy.js`.
+Shell .208.
+
 `0385-notification-lip-ink-on-the-phone.patch`: the phone presentation
 paints the notification lip in the Dock's dark palette in every appearance
 mode (`src/luma-shell-presentation/presentation.css`) and turns the lip's
@@ -935,3 +946,22 @@ Test: `tests/gnome-shell/app-icon-plate.js` (in `%check`). Shell .201.
 `0396-banner-lead-icon-draws-the-file.patch`: a banner's lead icon is the app icon's file drawn 1:1 in its 34 px slot (whole canvas: plate, margin and ambient shadow), as the banner designs draw it. `Message.setDrawsIconCanvas(true)` on every lip card skips the 0389 plate scale and tile mask for an icon with a plate. Shell .205.
 
 `0397-banner-cards-cast-their-drop-shadow.patch`: a banner card (the notification lip's surface grown into a card) casts the banner designs' drop shadow, `0 18px 40px -18px rgba(0,0,0,.35)`. The surface clips its own painting, shadow included, so the shadow is a sibling widget (`luma-lip-drop-shadow`) behind it with the same box and corners; the island and pill states have none. Shell .205.
+
+`0398-dock-icon-tiles-as-shelf-2.patch`: the dock's icon tiles as the
+approved shelf-2: a 40 px tile (`DASH_TILE_SIZE`) with an 8 px gap
+(`DASH_TILE_GAP`), an app icon drawn through `syncAppIconPlate` with its
+icon bin as the masked clip, so its plate is the tile, cut as shelf-2's
+squircle (30%, CSS corner-shape: squircle) and lit as its
+`data-icon="lit"` (top sheen, bottom shade, 1 px white top rim, 0.5 px
+white ring, 1 px dark bottom rim, each following the corner). An icon
+without a plate sits on the dock's own gradient plate; the show-apps
+glyph keeps its mask. `LumaIconMask` gains `squircle` and `lit` uniforms,
+set on every paint from the effect's `squircle`/`lit` fields (off unless the
+dock sets them; the GL program is shared, so an unset uniform would leak). For the dock's tiles only (`syncAppIconPlate(..., dock)`)
+the plate helper follows group transforms (Prairie r42 draws the r40 art
+1.12 times about the centre: plate 963.2 of 1024), and a plated icon keeps
+the tile's size in layout so a clip that sizes to its child stays the tile;
+banners, offers and the overlay indicator draw icons as before. Tests: `icon-mask-policy.js`, `app-icon-plate.js`
+(in `%check`); conform `shelf-dock` (pixel mode, against shelf-2). Shell .206.
+
+`0399-st-clamp-negative-margins-and-padding.patch`: StThemeNode stores margins and padding unsigned, so a negative value (`margin-left: -2px`) read back as 4294967294 px and the actor asked for a ~4.3e9 px width; its parent then laid out at 0 px (Connect Sync's phone page, #543). Clutter margins can't be negative, so St clamps a negative margin or padding to 0. `src/st/test-theme.c` covers both. Shell .207.

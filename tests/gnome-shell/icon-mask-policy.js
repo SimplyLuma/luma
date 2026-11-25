@@ -22,14 +22,24 @@ const source = read(args[0]);
 
 // The fragment code this test evaluates, line for line.
 const code = source.match(/const ICON_MASK_CODE = `([^`]*)`/)?.[1] ?? '';
+const declarations = source.match(/const ICON_MASK_DECLARATIONS = `([^`]*)`/)?.[1] ?? '';
 for (const line of [
     'vec2 point = cogl_tex_coord_in[0].st * mask_extent + mask_origin;',
     'float r = radius * min(mask_size.x, mask_size.y);',
-    'vec2 edge = min(point, mask_size - point);',
-    'float corner = length(max(vec2(r) - edge, vec2(0.0)));',
-    'cogl_color_out *= 1.0 - smoothstep(r - 0.5, r + 0.5, corner);',
+    'float cover = luma_icon_cover(point, mask_size, r, squircle);',
+    'if (lit > 0.5) {',
+    'cogl_color_out *= cover;',
 ])
     assert(code.includes(line), `ICON_MASK_CODE has "${line}"`);
+for (const line of [
+    'uniform float squircle;',
+    'uniform float lit;',
+    'vec2 edge = min(p, size - p);',
+    'vec2 inset = max(vec2(r) - edge, vec2(0.0));',
+    'float corner = mix(length(inset), sqrt(sqrt(dot(inset2, inset2))), sq);',
+    'return (1.0 - smoothstep(r - 0.5, r + 0.5, corner)) * clamp(min(edge.x, edge.y) + 0.5, 0.0, 1.0);',
+])
+    assert(declarations.includes(line), `ICON_MASK_DECLARATIONS has "${line}"`);
 assert(/class LumaIconMask[\s\S]*?vfunc_paint_target[\s\S]*?setActorMapping\(this, 'mask'\)/.test(source),
     'LumaIconMask maps its texture to actor pixels before painting');
 assert(/class LumaRoundedClip[\s\S]*?setActorMapping\(this, 'clip'\)/.test(source),
@@ -69,23 +79,27 @@ const smoothstep = (a, b, x) => {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
     return t * t * (3 - 2 * t);
 };
-// The fragment code, one axis pair at a time.
-function coverage(u, radius, extent, size, origin) {
+// The fragment code (luma_icon_cover), one axis pair at a time.
+function coverage(u, radius, extent, size, origin, squircle = 0) {
     const point = u.map((v, i) => v * extent[i] + origin[i]);
     const r = radius * Math.min(size[0], size[1]);
     const edge = point.map((p, i) => Math.min(p, size[i] - p));
-    const corner = Math.hypot(...edge.map(e => Math.max(r - e, 0)));
-    return 1 - smoothstep(r - 0.5, r + 0.5, corner);
+    const inset = edge.map(e => Math.max(r - e, 0));
+    const round = Math.hypot(...inset);
+    const quartic = Math.sqrt(Math.sqrt(inset[0] ** 4 + inset[1] ** 4));
+    const corner = round + (quartic - round) * squircle;
+    return (1 - smoothstep(r - 0.5, r + 0.5, corner)) *
+        Math.min(1, Math.max(0, Math.min(...edge) + 0.5));
 }
 
 // Coverage per actor pixel, sampling the texture at its texel centres.
-function mask(size, radius, volume) {
+function mask(size, radius, volume, squircle = 0) {
     const m = uniforms({size, volume});
     const out = new Map();
     for (let ty = 0; ty < m.texture; ty++) {
         for (let tx = 0; tx < m.texture; tx++) {
             const c = coverage([(tx + 0.5) / m.texture, (ty + 0.5) / m.texture],
-                radius, m.mask_extent, m.mask_size, m.mask_origin);
+                radius, m.mask_extent, m.mask_size, m.mask_origin, squircle);
             out.set(`${tx + m.mask_origin[0]},${ty + m.mask_origin[1]}`, c);
         }
     }
@@ -126,6 +140,22 @@ for (let y = 0; y < SIZE; y++) {
 assert(tight.get('10,0') === 1 && tight.get('9,0') < 1, 'the top edge is straight from 10 px in');
 // The arc's midpoint (45 degrees) sits r(1 - 1/sqrt 2) = 2.93 px in.
 assert(tight.get('2,2') < 0.5 && tight.get('3,3') > 0.5, 'the arc crosses the diagonal at 2.9 px');
+
+// The dock's squircle (shelf-2, 30% of 40): fuller than a circle of the same
+// radius, the same at every corner, and the corner pixel still cut.
+const squircle = mask(40, 0.3, {x: 0, size: 40}, 1);
+const circle = mask(40, 0.3, {x: 0, size: 40});
+assert(squircle.get('0,0') === 0, 'the squircle cuts the corner pixel');
+assert(squircle.get('3,3') > circle.get('3,3') && squircle.get('2,2') >= circle.get('2,2'),
+    'the squircle is fuller than the circle along the diagonal');
+for (let y = 0; y < 40; y++) {
+    for (let x = 0; x < 40; x++) {
+        const c = squircle.get(`${x},${y}`);
+        assert(Math.abs(c - squircle.get(`${39 - x},${39 - y}`)) < 1e-9 &&
+            Math.abs(c - squircle.get(`${y},${x}`)) < 1e-9, `the squircle corners match at ${x},${y}`);
+    }
+}
+assert(squircle.get('12,0') === 1 && squircle.get('20,20') === 1, 'the squircle is straight past its radius');
 
 // At display scale 2 the extent is in logical pixels.
 const hi = uniforms({size: SIZE, volume: {x: 0, size: SIZE}, scale: 2});

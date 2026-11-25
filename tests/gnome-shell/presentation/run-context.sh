@@ -8,6 +8,9 @@ chmod 700 "$XDG_RUNTIME_DIR"
 cp /source/src/luma-shell-state/*.gschema.xml /tmp/context-schemas/
 glib-compile-schemas --strict /tmp/context-schemas
 export GSETTINGS_SCHEMA_DIR=/tmp/context-schemas GSETTINGS_BACKEND=keyfile
+# Setters answer only the Shell and Settings; the contract fixture drives the
+# presentation itself, so the service (not the fixture) names it trusted.
+export LUMA_SHELL_STATE_TRUSTED=/out/context-contract
 dbus-run-session -- bash -c '
   python3 /source/src/luma-shell-state/luma-shell-state-service > /out/context-state.log 2>&1 &
   state=$!
