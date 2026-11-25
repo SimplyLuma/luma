@@ -118,6 +118,12 @@
       ],
       "why": "Notifications, tray icons, the global menu, keeping the screen awake, dock badges and KDE's settings-changed signals: each answers the caller about itself, or carries only signals, and runs nothing."
     },
+    "talk_scoped_to_caller": {
+      "names": {
+        "org.projectluma.AppData1": "Luma's first-launch data hand-off. It takes no arguments: it verifies the caller's Flatpak instance against its installed signed deployment and refuses any app not on its own list; for a listed app it moves only that app's mapped native store into that app's own ~/.var/app/ID. It reads no other app's data and runs nothing the caller chooses."
+      },
+      "why": "Luma services that verify the caller's identity themselves and act only on the caller's own data. Not here: org.project_luma.ShellState1 (any caller sets favourites, wallpaper, appearance, idle delay and home layout for the whole session), org.projectluma.ApplicationDirectory1 (Launch starts any installed application, host ones included, with documents the caller picks), org.projectluma.Shell.Remote (ShowQuickPanel is answered for any caller at any time)."
+    },
     "talk_with_luma_flatpak": {
       "names": [
         "org.freedesktop.secrets"
@@ -153,7 +159,8 @@
     "per-app-dev-shm": "Shared memory between its own instances only."
   },
   "known_sections": {
-    "X-DConf": "Flatpak copies the application's own dconf settings (its migrate-path, which must match its ID) into its own store once; it grants nothing."
+    "X-DConf": "Flatpak copies the application's own dconf settings (its migrate-path, which must match its ID) into its own store once; it grants nothing.",
+    "X-Luma": "Luma's compatibility declarations (min-host-* and app-data-schema): read only by the installer to refuse an install or channel change the host cannot serve; nothing reads them to grant anything."
   },
   "reserved_ids": {
     "prefixes": [
