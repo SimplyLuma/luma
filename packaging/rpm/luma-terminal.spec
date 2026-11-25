@@ -110,6 +110,9 @@ SHELL=/bin/bash XDG_DATA_HOME="$open_data" PYTHONPATH=$PWD GSK_RENDERER=cairo xv
 
 %changelog
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.12
+- A program typed into a new session waits until the shell has drawn its
+  prompt; a shell that never settles gets the path typed plain, without paste
+  markers, and still no Return for a downloaded program.
 - Callers are held by their pidfd; a ProcessFD the bus names but doesn't
   deliver makes the caller a sandbox; only a bus that offers none falls back
   to the pid and its start time.

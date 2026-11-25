@@ -157,7 +157,9 @@ class TerminalWindow(AppWindow):
         self._spawn_generation: dict[int, int] = {}
         self._child_pids: dict[int, int] = {}
         self._spawn_cancellables: dict[int, Gio.Cancellable] = {}
-        self._pending_input: dict[int, str] = {}
+        # A program to type once a new session's shell is reading: (path, confirm).
+        self._pending_input: dict[int, tuple[str, bool]] = {}
+        self._prompt_gates: dict[int, object] = {}
         # Sessions an app opened at a folder: pane -> (the app, the folder).
         self._opened_by: dict[int, tuple[str, str]] = {}
         if opened_by and initial_directory:
@@ -444,6 +446,15 @@ class TerminalWindow(AppWindow):
         terminal.connect("notify::current-directory-uri", lambda vte, _p, pid=pane.id:
                          self._cwd_changed(pid, vte.get_current_directory_uri()))
         terminal.connect("child-exited", lambda _vte, _status, pid=pane.id: self._child_exited(pid))
+        # A new session's shell is reading once it has drawn its prompt: its
+        # output (the prompt), its prompt mark where the shell sends one
+        # (vte.sh's OSC 7 at each prompt, VTE's shell-precmd) and then quiet.
+        terminal.connect("contents-changed", lambda _vte, pid=pane.id: self._shell_output(pid))
+        terminal.connect("notify::current-directory-uri", lambda _vte, _p, pid=pane.id: self._shell_output(pid))
+        try:
+            terminal.connect("shell-precmd", lambda _vte, pid=pane.id: self._shell_output(pid))
+        except TypeError:
+            pass  # a VTE without shell integration signals
         terminal.connect("selection-changed", lambda vte, pid=pane.id:
                          self._selection_changed(pid, vte))
         focus = Gtk.EventControllerFocus()
@@ -642,7 +653,7 @@ class TerminalWindow(AppWindow):
                 self._child_pids[pane.id] = pid
                 pending = self._pending_input.pop(pane.id, None)
                 if pending:
-                    _vte.feed_child(pending.encode())
+                    self._type_when_ready(pane.id, _vte, *pending)
 
         if self.profile and self.profile.container not in ("", "session"):
             Toast.show(self.host, "This Ptyxis container profile needs its own launcher", kind="warning")
@@ -677,6 +688,9 @@ class TerminalWindow(AppWindow):
 
     def _child_exited(self, pane_id: int) -> None:
         self._child_pids.pop(pane_id, None)
+        gate = self._prompt_gates.pop(pane_id, None)
+        if gate is not None:
+            gate.cancel()
         if not self._closing and pane_id in self.pane_views:
             self._close_pane(pane_id)
 
@@ -987,14 +1001,36 @@ class TerminalWindow(AppWindow):
         status remain visible. Input waits for the session's shell to start.
         With `confirm` it is only typed: the person presses Return to run it.
         """
-        command = typed_command(path, confirm=confirm).decode()
+        typed_command(path, confirm=confirm)  # refuses a name with control characters
         pane_id = self.model.active_pane_id
-        if pane_id in self._child_pids:
-            terminal = self.terminals.get(pane_id)
-            if terminal is not None:
-                terminal.feed_child(command.encode())
+        terminal = self.terminals.get(pane_id)
+        if pane_id in self._child_pids and pane_id not in self._prompt_gates and terminal is not None:
+            terminal.feed_child(typed_command(path, confirm=confirm))
+        elif pane_id in self._child_pids and terminal is not None:
+            self._type_when_ready(pane_id, terminal, path, confirm)
         else:
-            self._pending_input[pane_id] = command
+            self._pending_input[pane_id] = (path, confirm)
+
+    def _type_when_ready(self, pane_id: int, terminal, path: str, confirm: bool) -> None:
+        """Type the program once the session's shell is reading (PromptGate):
+        a bracketed paste at its prompt, or, if it never settles, the plain
+        quoted path; Return only when the person is not to press it."""
+        from .callers import PromptGate
+        previous = self._prompt_gates.pop(pane_id, None)
+        if previous is not None:
+            previous.cancel()
+
+        def deliver(ready: bool) -> None:
+            self._prompt_gates.pop(pane_id, None)
+            if pane_id in self._child_pids:
+                terminal.feed_child(typed_command(path, confirm=confirm, bracketed=ready))
+
+        self._prompt_gates[pane_id] = PromptGate(deliver)
+
+    def _shell_output(self, pane_id: int) -> None:
+        gate = self._prompt_gates.get(pane_id)
+        if gate is not None:
+            gate.output()
 
     def new_session(self, directory: str | None = None, opened_by: str | None = None) -> None:
         self._reset_selection()

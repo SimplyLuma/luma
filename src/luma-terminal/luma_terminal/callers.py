@@ -206,13 +206,79 @@ def plain_path(path: str) -> bool:
     return not any(ord(character) < 32 or ord(character) == 127 for character in path)
 
 
-def typed_command(path: str, *, confirm: bool) -> bytes:
+def typed_command(path: str, *, confirm: bool, bracketed: bool = True) -> bytes:
     """What is typed at the prompt for a program: its quoted path inside a
     bracketed paste, so the shell inserts it literally, then Return unless
+    the person is to press it. Without ``bracketed`` (a shell that never
+    showed its prompt) the quoted path is typed plain: no paste markers the
+    terminal's line discipline would echo as text, and still no Return when
     the person is to press it."""
     if not plain_path(path):
         raise ValueError("a program name with control characters is not typed")
-    return ("\x1b[200~" + shlex.quote(path) + "\x1b[201~" + ("" if confirm else "\n")).encode()
+    quoted = shlex.quote(path)
+    text = "\x1b[200~" + quoted + "\x1b[201~" if bracketed else quoted
+    return (text + ("" if confirm else "\n")).encode()
+
+
+class PromptGate:
+    """Holds what is typed into a new session until its shell is reading.
+
+    A shell reads its first line only after it has started and drawn its
+    prompt; bytes fed earlier reach the terminal's line discipline, which
+    echoes them (a bracketed paste as "^[[200~...^[[201~"). The gate opens
+    once the shell has shown something (its prompt mark, ``prompt``, or any
+    output, ``output``) and then stayed quiet for ``idle_ms``; ``deliver(True)``
+    is then called once. If nothing settles within ``timeout_ms``,
+    ``deliver(False)``: the caller types without bracketed-paste markers."""
+
+    def __init__(self, deliver, *, idle_ms: int = 150, timeout_ms: int = 5000,
+                 timeout_add=None, source_remove=None) -> None:
+        self._deliver = deliver
+        self._idle_ms = idle_ms
+        self._add = timeout_add or GLib.timeout_add
+        self._remove = source_remove or GLib.source_remove
+        self._idle = 0
+        self._done = False
+        self._timeout = self._add(timeout_ms, self._expired)
+
+    @property
+    def done(self) -> bool:
+        return self._done
+
+    def output(self) -> None:
+        """The shell wrote something: wait for it to stay quiet."""
+        if self._done:
+            return
+        if self._idle:
+            self._remove(self._idle)
+        self._idle = self._add(self._idle_ms, self._settled)
+
+    prompt = output
+
+    def cancel(self) -> None:
+        self._finish()
+
+    def _finish(self) -> bool:
+        if self._done:
+            return False
+        self._done = True
+        for source in (self._idle, self._timeout):
+            if source:
+                self._remove(source)
+        self._idle = self._timeout = 0
+        return True
+
+    def _settled(self) -> bool:
+        self._idle = 0
+        if self._finish():
+            self._deliver(True)
+        return False
+
+    def _expired(self) -> bool:
+        self._timeout = 0
+        if self._finish():
+            self._deliver(False)
+        return False
 
 
 def guarded_environment(environment: dict[str, str] | None = None) -> list[str]:

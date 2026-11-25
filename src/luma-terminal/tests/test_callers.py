@@ -101,6 +101,72 @@ class ProcessHandle(unittest.TestCase):
                 self.assertTrue(callers.resolve(self.connection({}, None), ':1.4').sandboxed)
 
 
+class Timers:
+    """GLib.timeout_add and source_remove, driven by hand."""
+
+    def __init__(self):
+        self.now, self.next, self.sources = 0, 1, {}
+
+    def add(self, ms, callback):
+        source, self.next = self.next, self.next + 1
+        self.sources[source] = (self.now + ms, callback)
+        return source
+
+    def remove(self, source):
+        self.sources.pop(source, None)
+
+    def advance(self, ms):
+        self.now += ms
+        for source, (due, callback) in sorted(self.sources.items(), key=lambda item: item[1][0]):
+            if source in self.sources and due <= self.now:
+                del self.sources[source]
+                callback()
+
+
+class WaitsForThePrompt(unittest.TestCase):
+    def gate(self):
+        timers, delivered = Timers(), []
+        gate = callers.PromptGate(delivered.append, idle_ms=150, timeout_ms=5000,
+                                  timeout_add=timers.add, source_remove=timers.remove)
+        return gate, timers, delivered
+
+    def test_nothing_is_typed_before_the_shell_has_drawn_its_prompt(self):
+        gate, timers, delivered = self.gate()
+        timers.advance(1000)
+        self.assertEqual(delivered, [])
+
+    def test_it_is_typed_once_the_prompt_has_settled(self):
+        gate, timers, delivered = self.gate()
+        gate.output(); timers.advance(100)
+        gate.prompt(); timers.advance(100)  # still drawing: the quiet starts again
+        self.assertEqual(delivered, [])
+        timers.advance(60)
+        self.assertEqual(delivered, [True])
+        gate.output(); timers.advance(6000)
+        self.assertEqual(delivered, [True], 'once only')
+
+    def test_a_shell_that_never_settles_gets_plain_typing(self):
+        gate, timers, delivered = self.gate()
+        timers.advance(5000)
+        self.assertEqual(delivered, [False])
+        gate, timers, delivered = self.gate()
+        for _ in range(60):
+            gate.output(); timers.advance(100)  # output that never stops
+        self.assertEqual(delivered, [False])
+
+    def test_a_cancelled_gate_types_nothing(self):
+        gate, timers, delivered = self.gate()
+        gate.output(); gate.cancel(); timers.advance(6000)
+        self.assertEqual(delivered, [])
+
+    def test_plain_typing_has_no_paste_markers_and_no_return_when_confirming(self):
+        plain = callers.typed_command("/home/a/Downloads/run me", confirm=True, bracketed=False)
+        self.assertEqual(plain, b"'/home/a/Downloads/run me'")
+        self.assertNotIn(b'\x1b', plain)
+        self.assertNotIn(b'\n', plain)
+        self.assertEqual(callers.typed_command('/usr/bin/true', confirm=False, bracketed=False), b'/usr/bin/true\n')
+
+
 SERVICE = textwrap.dedent('''
     import json, sys
     sys.path.insert(0, sys.argv[1])
