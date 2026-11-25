@@ -29,12 +29,16 @@ index aaebe86..6b4b5e4 100644
  import {displayExclusions, statusInsets, surfaceInsets} from './lumaPresentation/safeAreas.js';
  
  const MORPH_TIME = 460;
-@@ -175,6 +175,21 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+@@ -175,6 +175,25 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
      get dnd() { return !this._settings.get_boolean('show-banners'); }
      get isOpen() { return this._state === 'tray'; }
      get state() { return this._state; }
 +    get steppedAside() {
-+        return lipStepsAside(this._stepAside, {critical: this._current?.urgency === MessageTray.Urgency.CRITICAL});
++        return this._asideFor(this._current);
++    }
++
++    _asideFor(notification) {
++        return lipStepsAside(this._stepAside, {critical: notification?.urgency === MessageTray.Urgency.CRITICAL});
 +    }
 +
 +    // Tablet and Mobile hand the screen to an application that asked for
@@ -51,16 +55,15 @@ index aaebe86..6b4b5e4 100644
  
      _watch(source) {
          if (this._sources.has(source)) return;
-@@ -231,6 +246,8 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+@@ -231,6 +250,7 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
      // identity and notification policy have been resolved by the daemon.
      receive(notification, quiet = false) {
          if (mobileLock() && (!notificationsAvailable() || !notification.source.policy.showInLockScreen)) return;
-+        if (lipStepsAside(this._stepAside, {critical: notification.urgency === MessageTray.Urgency.CRITICAL}))
-+            quiet = true;
++        if (this._asideFor(notification)) quiet = true;
          this._fresh = true;
          this._breaths = BREATHS;
          this._queueSync();
-@@ -461,7 +478,8 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+@@ -461,7 +481,8 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
          const monitor = Main.layoutManager.primaryMonitor;
          if (!monitor) return;
          this.visible = notificationsAvailable() &&
