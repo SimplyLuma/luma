@@ -178,7 +178,11 @@ glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 - Setters (favourites, Home, wallpaper, appearance, idle delay, presentation,
   posture, Home layout, input capabilities) answer only GNOME Shell, Phosh,
   Settings and luma-shell-statectl, identified by their process; sandboxed
-  callers get AccessDenied. Reading stays open.
+  callers get AccessDenied. This stops sandboxed apps, not the person's own
+  unsandboxed programs.
+- Other callers read only appearance, presentation and posture; the Changed
+  signal goes to the shells only; the Weather property drops the place name.
+- luma-shell-statectl runs isolated (python3 -I).
 
 * Wed Nov 04 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.41
 - TV posture, TV input, idle delay and screen-edge keys; HDMI-CEC: every

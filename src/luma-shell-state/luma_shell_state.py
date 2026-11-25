@@ -602,12 +602,20 @@ def encode_snapshot(snapshot: Mapping[str, Any]) -> str:
     return json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
-# Who may change the session. Reading (properties, GetSnapshot, Changed) is
-# open; every setter changes the whole session (favourites, wallpaper, idle
-# delay, presentation), so only the shells, Settings and this package's own
-# command answer. The check follows luma-background's identity resolver: the
-# caller's process as the bus and the kernel report it, never its arguments or
-# a bus name it asked for. A sandboxed process is refused whatever it runs.
+# Who may change the session. Reading the presentation (properties, a reduced
+# GetSnapshot) is open; every setter changes the whole session (favourites,
+# wallpaper, idle delay, presentation), so only the shells, Settings and this
+# package's own command answer, and only they read the full snapshot. The
+# check follows luma-background's identity resolver: the caller's process as
+# the bus and the kernel report it, never its arguments or a bus name it asked
+# for. A sandboxed process is refused whatever it runs.
+#
+# What this does not do: it cannot keep out the person's own unsandboxed
+# programs. They run as the same user, so they can run luma-shell-statectl,
+# rewrite their own command line, or send a call and then exec one of these
+# programs; they can also write the same GSettings keys directly. The check is
+# the boundary for sandboxed apps (Flatpak, Luma's app sandboxes, snaps),
+# which reach the bus through a filtering proxy and are refused here.
 TRUSTED_EXECUTABLES = {
     # Executable -> the well-known name the calling connection must also own.
     "/usr/bin/gnome-shell": "org.gnome.Shell",
@@ -619,6 +627,26 @@ TRUSTED_SCRIPTS = frozenset({"/usr/bin/luma-shell-statectl"})
 SCRIPT_INTERPRETER = re.compile(r"/usr/bin/python3(?:\.[0-9]+)?")
 SANDBOX_CGROUP_MARKERS = ("/app-flatpak-", "/app-luma-", "/snap.")
 SANDBOX_LABEL_MARKERS = ("luma_application.process", ":container_t:")
+# GNOME Shell's own unit, or the login session scope a Shell started by a
+# display manager without user units runs in.
+SHELL_UNIT = re.compile(r"org\.gnome\.Shell@[A-Za-z0-9_-]+\.service|session-[A-Za-z0-9]+\.scope")
+# What a caller outside the trusted set reads: how the desktop looks and which
+# form it takes. Nothing personal: no wallpaper path, apps, layouts, idle
+# delay or input method.
+PUBLIC_SNAPSHOT_KEYS = ("schema_version", "renderer", "appearance", "presentation", "posture")
+
+
+def fixture_trust(service_file: str | Path, environment: Mapping[str, str]) -> tuple[str, ...]:
+    """LUMA_SHELL_STATE_TRUSTED for a service run from a source tree (test
+    harnesses); the installed service under /usr never reads it."""
+    if Path(service_file).resolve().is_relative_to("/usr"):
+        return ()
+    return tuple(path for path in environment.get("LUMA_SHELL_STATE_TRUSTED", "").split(":")
+                 if path.startswith("/"))
+
+
+def public_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: snapshot[key] for key in PUBLIC_SNAPSHOT_KEYS if key in snapshot}
 
 
 def _read_text(path: Path) -> str | None:
@@ -641,7 +669,7 @@ def _root_owned(path: str) -> bool:
 
 def caller_facts(pid: int, proc: Path = Path("/proc")) -> dict[str, Any]:
     """What the kernel says about a caller. None marks what it would not show
-    (a non-dumpable process such as GNOME Shell with its file capability)."""
+    (a non-dumpable process)."""
     base, own = proc / str(pid), proc / "self"
     facts: dict[str, Any] = {"cgroup": _read_text(base / "cgroup") or ""}
     label = _read_text(base / "attr/current")
@@ -669,13 +697,21 @@ def caller_facts(pid: int, proc: Path = Path("/proc")) -> dict[str, Any]:
     except OSError:
         facts["exe"] = None
     command = _read_text(base / "cmdline") or ""
-    facts["argv"] = command.split("\0")[:2]
-    facts["comm"] = (_read_text(base / "comm") or "").strip()
+    facts["argv"] = command.split("\0")[:3]
     return facts
 
 
+def _unit(facts: Mapping[str, Any]) -> str:
+    lines = (facts.get("cgroup") or "").strip().splitlines()
+    return lines[-1].split("::", 1)[-1].rstrip("/").rsplit("/", 1)[-1] if lines else ""
+
+
+def _hidden(facts: Mapping[str, Any]) -> bool:
+    return None in (facts.get("flatpak"), facts.get("same_root"), facts.get("same_mnt"), facts.get("exe"))
+
+
 def sandbox_reason(facts: Mapping[str, Any]) -> str:
-    """Why the caller is an application in a sandbox, or ""."""
+    """Why the caller is (or must be taken for) an application in a sandbox, or ""."""
     cgroup = facts.get("cgroup") or ""
     if any(marker in cgroup for marker in SANDBOX_CGROUP_MARKERS):
         return "application scope"
@@ -685,6 +721,10 @@ def sandbox_reason(facts: Mapping[str, Any]) -> str:
         return "flatpak"
     if facts.get("same_root") is False or facts.get("same_mnt") is False:
         return "another filesystem namespace"
+    # A process can hide itself (prctl non-dumpable); only the Shell's own
+    # unit is allowed to be unreadable.
+    if _hidden(facts) and not SHELL_UNIT.fullmatch(_unit(facts)):
+        return "unreadable process"
     return ""
 
 
@@ -693,26 +733,26 @@ def admit_caller(facts: Mapping[str, Any], *, trusted: Mapping[str, str] = TRUST
     """The bus name the caller must own to change the session ("" for none),
     or None when it may not.
 
-    ``extra`` is the service's own LUMA_SHELL_STATE_TRUSTED list (test
-    fixtures); a caller cannot set it, and it never admits a sandbox."""
+    ``extra`` is the fixture list a service run from a source tree reads from
+    LUMA_SHELL_STATE_TRUSTED; it never admits a sandbox."""
     if sandbox_reason(facts):
         return None
     extra = {path for path in extra if path.startswith("/")}
     exe, argv = facts.get("exe"), list(facts.get("argv") or [])
-    hidden = None in (facts.get("flatpak"), facts.get("same_root"), facts.get("same_mnt"), exe)
-    if hidden:
-        # Only GNOME Shell is non-dumpable here, and it must hold its own bus
-        # name, which nothing in a sandbox can own.
-        if argv and argv[0].rsplit("/", 1)[-1] == "gnome-shell" and facts.get("comm") == "gnome-shell":
-            return "org.gnome.Shell"
-        return None
+    if _hidden(facts):
+        # Only the Shell's unit gets here (sandbox_reason). Nothing about the
+        # process itself is trusted: it must hold org.gnome.Shell, which a
+        # sandbox cannot own and gnome-shell holds without replacement.
+        return "org.gnome.Shell"
     if exe in extra:
         return ""
     if exe in trusted and _root_owned(exe):
         return trusted[exe]
-    if len(argv) > 1 and SCRIPT_INTERPRETER.fullmatch(exe or "") and _root_owned(exe):
-        if argv[1] in extra:
+    if SCRIPT_INTERPRETER.fullmatch(exe or "") and _root_owned(exe):
+        if len(argv) > 1 and argv[1] in extra:
             return ""
-        if argv[1] in set(scripts) and _root_owned(argv[1]):
+        # The installed command runs isolated (#!/usr/bin/python3 -I): no
+        # PYTHONPATH, no user site-packages.
+        if len(argv) > 2 and argv[1] == "-I" and argv[2] in set(scripts) and _root_owned(argv[2]):
             return ""
     return None

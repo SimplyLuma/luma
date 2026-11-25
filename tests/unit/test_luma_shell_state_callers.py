@@ -45,15 +45,20 @@ CLIENT = textwrap.dedent("""
         if method == "Get":
             out["Get"] = call("Get", "(ss)", [NAME, "Presentation"], "org.freedesktop.DBus.Properties")
         elif method == "WaitChanged":
-            seen = []
+            # args: a well-known name to own first (the Shell's), or none.
+            seen, properties = [], []
             loop = GLib.MainLoop()
-            bus.signal_subscribe(NAME, NAME, "Changed", PATH, None, Gio.DBusSignalFlags.NONE,
-                lambda *a: (seen.append(a[5].unpack()[0]),
-                            len(seen) == 1 and GLib.timeout_add(1000, loop.quit)))
+            if args:
+                bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                              "RequestName", GLib.Variant("(su)", (args[0], 4)), None, 0, 5000, None)
+            bus.signal_subscribe(None, NAME, "Changed", PATH, None, Gio.DBusSignalFlags.NONE,
+                lambda *a: seen.append(json.loads(a[5].unpack()[1])))
+            bus.signal_subscribe(None, "org.freedesktop.DBus.Properties", "PropertiesChanged", PATH, None,
+                Gio.DBusSignalFlags.NONE, lambda *a: properties.append(sorted(a[5].unpack()[1])))
             print("READY", flush=True)
-            GLib.timeout_add(8000, loop.quit)
+            GLib.timeout_add(3000, loop.quit)
             loop.run()
-            out["Changed"] = seen
+            out["Changed"], out["PropertiesChanged"] = seen, properties
         else:
             out[method] = call(method, signature, args)
     print(json.dumps(out), flush=True)
@@ -83,19 +88,23 @@ DRIVER_PY = textwrap.dedent("""
             raise SystemExit(f"{prefix} failed: {result.stderr}")
         return json.loads(result.stdout.strip().splitlines()[-1])
     reads = [["GetSnapshot", None, None], ["Get", None, None]]
-    report = {"before": run([], client, [["GetSnapshot", None, None]])}
+    full = [["GetSnapshot", None, None]]
+    report = {"before": run([], trusted, full)}
     report["plain"] = run([], client, setters + reads)
-    report["after_plain"] = run([], client, [["GetSnapshot", None, None]])
+    report["after_plain"] = run([], trusted, full)
     for name, prefix in json.loads(os.environ["SANDBOXES"]).items():
         report["sandbox:" + name] = run(prefix, trusted, setters + reads)
-    report["after_sandbox"] = run([], client, [["GetSnapshot", None, None]])
-    watcher = subprocess.Popen([sys.executable, client, json.dumps([["WaitChanged", None, None]])],
-                               stdout=subprocess.PIPE, text=True)
-    assert watcher.stdout.readline().strip() == "READY"
+    report["after_sandbox"] = run([], trusted, full)
+    watchers = {key: subprocess.Popen([sys.executable, client, json.dumps([["WaitChanged", None, names]])],
+                                      stdout=subprocess.PIPE, text=True)
+                for key, names in (("app", None), ("shell", ["org.gnome.Shell"]))}
+    for watcher in watchers.values():
+        assert watcher.stdout.readline().strip() == "READY"
     time.sleep(0.3)
     report["trusted"] = run([], trusted, [["SetIdleDelay", "(u)", [600]], ["SetAppearance", "(s)", ["prefer-dark"]]])
-    report["watcher"] = json.loads(watcher.communicate(timeout=20)[0].strip().splitlines()[-1])
-    report["after_trusted"] = run([], client, [["GetSnapshot", None, None]])
+    for key, watcher in watchers.items():
+        report["watcher:" + key] = json.loads(watcher.communicate(timeout=20)[0].strip().splitlines()[-1])
+    report["after_trusted"] = run([], trusted, full)
     print(json.dumps(report))
 """)
 
@@ -198,12 +207,17 @@ class ShellStateCallerTests(unittest.TestCase):
             self.assertRefused(self.report["sandbox:" + name])
         self.assertEqual(self.snapshot("before"), self.snapshot("after_sandbox"))
 
-    def test_everyone_reads(self):
+    def test_everyone_reads_the_presentation_and_nothing_personal(self):
         keys = ["plain"] + ["sandbox:" + name for name in self.sandboxes]
         for key in keys:
             self.assertTrue(self.report[key]["GetSnapshot"]["ok"], key)
             self.assertTrue(self.report[key]["Get"]["ok"], key)
             self.assertIn(self.report[key]["Get"]["value"][0], {"desktop", "tablet", "mobile"})
+            read = self.snapshot(key)
+            self.assertEqual(set(read), {"schema_version", "renderer", "appearance", "presentation", "posture"}, key)
+        full = self.snapshot("before")
+        for personal in ("favorites", "home_apps", "wallpaper", "power", "home_layouts", "input"):
+            self.assertIn(personal, full)
 
     def test_a_trusted_caller_changes_the_session_and_everyone_hears(self):
         self.assertTrue(self.report["trusted"]["SetIdleDelay"]["ok"], self.report["trusted"])
@@ -211,7 +225,11 @@ class ShellStateCallerTests(unittest.TestCase):
         after = self.snapshot("after_trusted")
         self.assertEqual(after["power"]["idle_delay_seconds"], 600)
         self.assertEqual(after["appearance"], "prefer-dark")
-        self.assertIn("power.idle-delay", self.report["watcher"]["Changed"], self.report["watcher"])
+        # The full snapshot goes to the Shell's name only; apps get PropertiesChanged.
+        shell, app = self.report["watcher:shell"], self.report["watcher:app"]
+        self.assertTrue(any(item["power"]["idle_delay_seconds"] == 600 for item in shell["Changed"]), shell)
+        self.assertEqual(app["Changed"], [], app)
+        self.assertTrue(app["PropertiesChanged"], app)
 
 
 if __name__ == "__main__":

@@ -31,54 +31,46 @@ not use a user stylesheet, application wrapper, or second shell surface.
 diagnostics. Mutating operations validate desktop IDs and local wallpaper URIs
 before changing the canonical settings.
 
-## Who may change the state
+## Who may change and read the state
 
-Reading is open to every session client: the `Presentation`, `Posture`,
-`InputCapabilities` and `Weather` properties, `GetSnapshot` and the `Changed`
-signal. Every setter changes the whole session, so it answers only GNOME
-Shell, Phosh, Settings (`gnome-control-center`) and `luma-shell-statectl`;
-anything else gets `org.freedesktop.DBus.Error.AccessDenied` and nothing
-changes. `ReportInputCapabilities` answers only the compositor.
+Every setter changes the whole session, so it answers only GNOME Shell,
+Phosh, Settings (`gnome-control-center`) and `luma-shell-statectl`; anything
+else gets `org.freedesktop.DBus.Error.AccessDenied` and nothing changes.
+`ReportInputCapabilities` answers only the compositor.
 
 The caller is identified the way luma-background identifies a trusted host:
 from its process, never from its arguments or a bus name it chose. The bus
 reports the connection's process (held by a pidfd where the broker gives one,
-so it cannot be swapped during the check) and security label; a process in a
-Flatpak, a Luma application scope or domain, a snap or another filesystem
-namespace is refused whatever it runs. Otherwise its executable must be one of
-the programs above, from a root-owned location, and GNOME Shell and Phosh must
-also own their bus names (`org.gnome.Shell`, `sm.puri.Phosh`). A second bus
-name for the setters would add nothing: a Flatpak allowed to talk to a name
-reaches every object of the connection that owns it.
+so a pid cannot be reused during the check) and security label. A process in
+a Flatpak, a Luma application scope or domain, a snap or another filesystem
+namespace is refused whatever it runs, and so is a process that hides its
+/proc entries, unless it sits in GNOME Shell's own unit and owns
+`org.gnome.Shell`. Otherwise its executable must be one of the programs
+above, from a root-owned location; GNOME Shell and Phosh must also own their
+bus names (`org.gnome.Shell`, `sm.puri.Phosh`), and `luma-shell-statectl` runs
+isolated (`python3 -I`). A second bus name for the setters would add nothing:
+a Flatpak allowed to talk to a name reaches every object of the connection
+that owns it.
 
-Test harnesses that drive the state from a fixture name it in the service's
-own environment, `LUMA_SHELL_STATE_TRUSTED` (colon-separated absolute paths of
-an executable or a Python script). No caller can set it, and it never admits a
-sandbox.
+This is the boundary for sandboxed apps, which reach the bus through a
+filtering proxy. It does not keep out the person's own unsandboxed programs:
+they run as the same user, so they can run `luma-shell-statectl`, rewrite
+their command line, send a call and then exec one of the programs above, or
+write the same GSettings keys directly.
 
-`reduce-transparency` is the accessibility preference: it makes Shell and
-application surfaces opaque. `backdrop-blur` (default true) is a device
-capability, not a user preference, and is not shown in Settings. Set it to
-false on hardware where live backdrop blur is costly (for example a linear
-scanout whose tiles the driver converts on the CPU): Shell surfaces then keep
-their translucent fill and only lose the blur behind it. A device sets it with
-a schema override, for example
-`/usr/share/glib-2.0/schemas/90_luma-device.gschema.override` containing
-`[org.project_luma.shell-state]` and `backdrop-blur=false`, so the login
-screen follows it too.
+Reading: the `Presentation`, `Posture`, `InputCapabilities` and `Weather`
+(reading and condition, not the place's name) properties are open, with
+`PropertiesChanged`. `GetSnapshot` gives the full snapshot to the callers
+above and to everyone else only `schema_version`, `renderer`, `appearance`,
+`presentation` and `posture`: no wallpaper path, favourite or Home apps,
+Home layouts, idle delay or input method. The `Changed` signal, which carries
+the full snapshot, is sent only to the owners of `org.gnome.Shell` and
+`sm.puri.Phosh`.
 
-Dash spacing uses `shelf-padding` (integer, 4–24 logical pixels, default 14).
-It controls content insets, floating screen-edge gaps and island separation;
-inter-icon spacing remains independent. The additive snapshot field is `shelf.padding`.
-
-Home Screen preferences apply to both Mobile and Tablet Home. `home-columns`
-and `home-rows` use zero for automatic density; manual counts are bounded by
-available space. `home-icon-size` changes artwork within usable touch targets,
-and `home-show-labels` controls visual app names without removing accessible
-names. Grid positions remain in `home-layouts`, keyed by presentation and grid
-size, so switching density can return to a saved arrangement. Resetting Home
-preferences never clears saved layouts. Desktop presentation does not consume
-these keys.
+Test harnesses that drive the state from a fixture name it in
+`LUMA_SHELL_STATE_TRUSTED` (colon-separated absolute paths of an executable or
+a Python script). Only a service run from a source tree reads it; the
+installed service never does, and it never admits a sandbox.
 
 ## Posture (TV Mode)
 

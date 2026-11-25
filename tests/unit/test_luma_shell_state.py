@@ -484,9 +484,12 @@ class CallerAdmissionTests(unittest.TestCase):
             cgroup="0::/user.slice/user@1000.service/app.slice/app-gnome-org.gnome.Settings-4242.scope")), "")
 
     def test_statectl_is_admitted_only_as_the_installed_script(self):
-        statectl = self.facts(exe="/usr/bin/python3.14", argv=["/usr/bin/python3", "/usr/bin/luma-shell-statectl"])
+        statectl = self.facts(exe="/usr/bin/python3.14",
+                              argv=["/usr/bin/python3", "-I", "/usr/bin/luma-shell-statectl"])
         self.assertEqual(state.admit_caller(statectl), "")
-        self.assertIsNone(state.admit_caller({**statectl, "argv": ["/usr/bin/python3", "/home/a/luma-shell-statectl"]}))
+        # Not isolated: PYTHONPATH and user site-packages would load first.
+        self.assertIsNone(state.admit_caller({**statectl, "argv": ["/usr/bin/python3", "/usr/bin/luma-shell-statectl"]}))
+        self.assertIsNone(state.admit_caller({**statectl, "argv": ["/usr/bin/python3", "-I", "/home/a/luma-shell-statectl"]}))
         self.assertIsNone(state.admit_caller({**statectl, "argv": ["/usr/bin/python3", "-c"]}))
         self.assertIsNone(state.admit_caller({**statectl, "exe": "/home/a/python3"}))
 
@@ -508,14 +511,35 @@ class CallerAdmissionTests(unittest.TestCase):
             self.assertIsNone(state.admit_caller(facts))
             self.assertIsNone(state.admit_caller(facts, extra=("/usr/bin/gnome-control-center",)))
 
-    def test_a_hidden_process_passes_only_as_the_shell_holding_its_name(self):
-        hidden = self.facts(exe=None, flatpak=None, same_root=None, same_mnt=None)
-        self.assertEqual(state.admit_caller({**hidden, "argv": ["/usr/bin/gnome-shell"], "comm": "gnome-shell"}),
+    def test_a_hidden_process_is_a_sandbox_unless_it_is_the_shell_unit(self):
+        hidden = self.facts(exe=None, flatpak=None, same_root=None, same_mnt=None, argv=["/usr/bin/gnome-shell"])
+        shell = "0::/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@wayland.service\n"
+        self.assertEqual(state.admit_caller({**hidden, "cgroup": shell}), "org.gnome.Shell")
+        self.assertEqual(state.admit_caller({**hidden, "cgroup": "0::/user.slice/user-1000.slice/session-3.scope"}),
                          "org.gnome.Shell")
-        self.assertIsNone(state.admit_caller({**hidden, "argv": ["/usr/bin/gnome-control-center"],
-                                              "comm": "gnome-control-c"}))
-        self.assertIsNone(state.admit_caller({**hidden, "argv": ["/usr/bin/gnome-shell"], "comm": "gnome-shell",
-                                              "cgroup": "0::/app.slice/app-flatpak-org.x.Y-1.scope"}))
+        # A process that made itself unreadable elsewhere (argv says gnome-shell) is a sandbox.
+        self.assertEqual(state.sandbox_reason(hidden), "unreadable process")
+        self.assertIsNone(state.admit_caller(hidden))
+        self.assertIsNone(state.admit_caller({**hidden, "cgroup": "0::/app.slice/app-flatpak-org.x.Y-1.scope"}))
+        for one in ("flatpak", "same_root", "same_mnt"):
+            partly = {**self.facts(exe="/usr/bin/gnome-control-center"), one: None}
+            self.assertEqual(state.sandbox_reason(partly), "unreadable process", one)
+
+    def test_fixture_trust_only_for_a_service_run_from_source(self):
+        environment = {"LUMA_SHELL_STATE_TRUSTED": "/src/tests/client.py:relative"}
+        self.assertEqual(state.fixture_trust("/usr/libexec/luma-shell-state-service", environment), ())
+        self.assertEqual(state.fixture_trust("/srv/tree/src/luma-shell-state/luma-shell-state-service", environment),
+                         ("/src/tests/client.py",))
+        self.assertEqual(state.fixture_trust("/srv/tree/x", {}), ())
+
+    def test_untrusted_readers_get_no_personal_state(self):
+        full = {"schema_version": 2, "renderer": "gnome", "appearance": "prefer-dark",
+                "presentation": {"effective": "desktop"}, "posture": {"effective": "desktop"},
+                "favorites": ["a.desktop"], "home_apps": ["a.desktop"], "wallpaper": {"uri": "file:///home/a/x.png"},
+                "power": {"idle_delay_seconds": 300}, "input": {"method": "x"}, "home_layouts": {"m": {}},
+                "shelf": {}, "mobile": {}}
+        self.assertEqual(state.public_snapshot(full), {key: full[key] for key in
+                         ("schema_version", "renderer", "appearance", "presentation", "posture")})
 
     def test_fixture_trust_comes_only_from_the_service_environment(self):
         fixture = self.facts(exe="/usr/bin/python3.14", argv=["python3", "/src/tests/client.py"])

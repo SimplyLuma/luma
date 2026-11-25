@@ -24,6 +24,7 @@ from luma_shell_state import (
     build_snapshot,
     detect_renderer,
     encode_snapshot,
+    fixture_trust,
     gtk_theme_for_appearance,
     normalize_app_ids,
     normalize_appearance,
@@ -36,6 +37,7 @@ from luma_shell_state import (
     normalize_presentation,
     normalize_capabilities,
     normalize_home_layout,
+    public_snapshot,
     posture_state,
     presentation_state,
     read_device_posture,
@@ -130,9 +132,9 @@ class ShellStateService:
         self._wm = Gio.Settings.new("org.gnome.desktop.wm.preferences")
         self._capabilities = {}
         self._posture_source = 0
-        # Test fixtures only: the service's own environment, which no caller sets.
-        self._extra_trusted = tuple(
-            path for path in os.environ.get("LUMA_SHELL_STATE_TRUSTED", "").split(":") if path.startswith("/"))
+        # Test fixtures only: honoured when the service runs from a source tree,
+        # never by the installed service.
+        self._extra_trusted = fixture_trust(__file__, os.environ)
         self._refusals_logged = set()
         self._profile = read_presentation_profile()
         self._device_posture = read_device_posture()
@@ -189,7 +191,8 @@ class ShellStateService:
         value = data.get("value") or ""
         if not value or value == "\u2014":
             return {}
-        return {key: str(data.get(key) or "") for key in ("value", "description", "title", "unit")}
+        # No "title": it is the place's name, a location the app was not given.
+        return {key: str(data.get(key) or "") for key in ("value", "description", "unit")}
 
     def _on_weather_changed(self) -> None:
         weather = self._read_weather()
@@ -427,13 +430,15 @@ class ShellStateService:
             self._sync_gtk3_theme()
         if self._connection is None:
             return
-        self._connection.emit_signal(
-            None,
-            OBJECT_PATH,
-            INTERFACE,
-            "Changed",
-            GLib.Variant("(ss)", (f"{group}.{key}", self.snapshot())),
-        )
+        # The full snapshot goes only to the shells that draw it; apps follow
+        # the presentation through PropertiesChanged.
+        snapshot = None
+        for name in ("org.gnome.Shell", "sm.puri.Phosh"):
+            owner = self._name_owner(name)
+            if owner:
+                snapshot = snapshot or self.snapshot()
+                self._connection.emit_signal(owner, OBJECT_PATH, INTERFACE, "Changed",
+                                             GLib.Variant("(ss)", (f"{group}.{key}", snapshot)))
         self._connection.emit_signal(None, OBJECT_PATH,
             "org.freedesktop.DBus.Properties", "PropertiesChanged",
             GLib.Variant("(sa{sv}as)", (INTERFACE, self._context_properties(), [])))
@@ -465,11 +470,25 @@ class ShellStateService:
         return (uid if isinstance(uid, int) else -1), (pid if isinstance(pid, int) else 0), pidfd, label
 
     def _authorize(self, sender: str, method: str) -> None:
-        """Admit the shells, Settings and luma-shell-statectl; refuse the rest.
+        """Admit the shells, Settings and luma-shell-statectl; refuse the rest."""
+        reason, pid = self._refusal(sender)
+        if not reason:
+            return
+        key = (sender, method)
+        if key not in self._refusals_logged and len(self._refusals_logged) < 256:
+            self._refusals_logged.add(key)
+            print(f"luma-shell-state: refused {method} from {sender} (pid {pid}): {reason}",
+                  file=sys.stderr, flush=True)
+        raise AccessDenied(f"{method} is only for the shell and Settings")
+
+    def _refusal(self, sender: str) -> tuple[str, int]:
+        """("", pid) for the shells, Settings and luma-shell-statectl, else (why, pid).
 
         Identity is the caller's process (cgroup, security label, filesystem
         namespace, executable from a root-owned path), held by a pidfd where
-        the broker gives one, so the process cannot be swapped mid-check."""
+        the broker gives one, so a pid cannot be reused mid-check. This keeps
+        out sandboxed apps; it cannot keep out the person's own unsandboxed
+        programs (see luma_shell_state.TRUSTED_EXECUTABLES)."""
         reason, pid, pidfd = "", 0, -1
         try:
             uid, pid, pidfd, label = self._credentials(sender)
@@ -494,14 +513,7 @@ class ShellStateService:
         finally:
             if pidfd >= 0:
                 os.close(pidfd)
-        if not reason:
-            return
-        key = (sender, method)
-        if key not in self._refusals_logged and len(self._refusals_logged) < 256:
-            self._refusals_logged.add(key)
-            print(f"luma-shell-state: refused {method} from {sender} (pid {pid}): {reason}",
-                  file=sys.stderr, flush=True)
-        raise AccessDenied(f"{method} is only for the shell and Settings")
+        return reason, pid
 
     def _report_capabilities(self, sender: str, payload: str) -> None:
         # Only the compositor's bus identity can describe native seat posture.
@@ -535,7 +547,10 @@ class ShellStateService:
                 self._authorize(_sender, method_name)
             values = parameters.unpack()
             if method_name == "GetSnapshot":
-                invocation.return_value(GLib.Variant("(s)", (self.snapshot(),)))
+                snapshot = self.snapshot()
+                if self._refusal(_sender)[0]:
+                    snapshot = encode_snapshot(public_snapshot(json.loads(snapshot)))
+                invocation.return_value(GLib.Variant("(s)", (snapshot,)))
             elif method_name == "SetFavorites":
                 self._shell.set_strv("favorite-apps", normalize_app_ids(values[0]))
                 invocation.return_value(None)
