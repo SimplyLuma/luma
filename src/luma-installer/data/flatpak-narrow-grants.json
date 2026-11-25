@@ -63,6 +63,17 @@
       ],
       "why": "Read-only theme, font and toolkit settings, so the application looks like the rest of the desktop. Read-only: nothing it can change, nothing secret, nothing that starts a program."
     },
+    "user_dirs_read_only": {
+      "keys": [
+        "xdg-config/user-dirs.dirs",
+        "xdg-config/user-dirs.locale"
+      ],
+      "subfolders": false,
+      "modes": [
+        "ro"
+      ],
+      "why": "Read-only, it says only where the person's document folders are (and their language); the guard itself gives these files read-only to every application that could write them."
+    },
     "removable_media": {
       "keys": [
         "/media",
