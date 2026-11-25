@@ -98,7 +98,10 @@ class GlobalOverride(unittest.TestCase):
         self.assertIn("WantedBy=default.target", service)
         self.assertIn("PathChanged=%h/.local/share/flatpak/overrides/global", path)
         self.assertIn("WantedBy=default.target", path)
-        spec = (Path(__file__).resolve().parents[3] / "packaging/rpm/luma-application-installer.spec").read_text()
+        spec_path = Path(__file__).resolve().parents[3] / "packaging/rpm/luma-application-installer.spec"
+        if not spec_path.is_file():
+            self.skipTest("the spec is not beside this source tree (package build)")
+        spec = spec_path.read_text()
         for line in ("default.target.wants/luma-flatpak-guard.service", "default.target.wants/luma-flatpak-guard.path"):
             self.assertIn(line, spec)
 
