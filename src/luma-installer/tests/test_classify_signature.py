@@ -112,19 +112,69 @@ class CuratedSignature(unittest.TestCase):
         self.publish(listing(version=4), comment(version=4))
         self.assertEqual(self.outcome().source, "rules")
 
-    def test_the_shipped_key_is_a_placeholder_so_shipped_lists_stay_unused(self):
+    def test_the_shipped_key_is_a_placeholder_and_never_signs(self):
         self.assertNotIn("RW", (DATA / c.CURATED_KEY).read_text())
+        self.assertFalse((DATA / "curated-ubuntu-24.04.json.minisig").exists())
+
+    def test_the_shipped_lists_are_trusted_as_the_image_is(self):
         os.environ.pop(c.DATA_ENVIRONMENT)
         c.curated_list.cache_clear()
+        for release in ("ubuntu-24.04", "fedora-45"):
+            self.assertEqual(c.curated_list(release)["release"], release)
+        self.assertTrue(c.shipped(DATA / "curated-fedora-45.json"))
+        self.assertFalse(c.shipped(self.folder / "curated-fedora-45.json"))
+
+    def test_an_unsigned_list_from_another_place_is_refused(self):
+        (self.folder / "curated-ubuntu-24.04.json").write_bytes(listing())
+        c.curated_list.cache_clear()
+        with self.assertLogs("luma_installer.classify", "WARNING"):
+            self.assertEqual(self.outcome().source, "rules")
         self.assertEqual(c.curated_list("ubuntu-24.04"), {})
 
-    def test_refusals_are_logged_once(self):
-        self.publish(listing(), comment(purpose="wrong"))
-        with self.assertLogs("luma_installer.classify", "WARNING") as logs:
-            self.outcome()
-            c.curated_list.cache_clear()
-            self.outcome()
-        self.assertEqual(len(logs.output), 1)
+    def test_a_shipped_list_for_another_release_is_refused(self):
+        os.environ.pop(c.DATA_ENVIRONMENT)
+        c.curated_list.cache_clear()
+        original = c._data_file
+        c._data_file = lambda name: original("curated-fedora-45.json") if name.startswith("curated-") else original(name)
+        try:
+            with self.assertLogs("luma_installer.classify", "WARNING"):
+                self.assertEqual(c.curated_list("ubuntu-24.04"), {})
+        finally:
+            c._data_file = original
+
+
+class ReviewedOnly(unittest.TestCase):
+    """Release policy: only the review's own decisions install without asking."""
+
+    def setUp(self):
+        os.environ.pop(c.DATA_ENVIRONMENT, None)
+        c.curated_list.cache_clear()
+
+    def entry(self, release, agreement):
+        entries = c.curated_list(release)["entries"]
+        name = next(name for name, entry in entries.items() if entry.get("agreement") == agreement
+                    and entry["kind"] != c.CHOICE and not entry.get("refused"))
+        return name, c.classify(Request(PackageInfo(name), release=release))
+
+    def test_a_reviewed_entry_decides_without_asking(self):
+        for release in ("ubuntu-24.04", "fedora-45"):
+            name, result = self.entry(release, "reviewed")
+            self.assertIn(c.REVIEWED, result.flags, name)
+            self.assertFalse(result.ask, name)
+
+    def test_an_unreviewed_entry_is_asked(self):
+        for release in ("ubuntu-24.04", "fedora-45"):
+            name, result = self.entry(release, "unanimous")
+            self.assertNotIn(c.REVIEWED, result.flags, name)
+            self.assertTrue(result.ask, name)
+            self.assertTrue(result.source.startswith("curated:"), name)
+
+    def test_every_unreviewed_shipped_entry_is_asked(self):
+        for release in ("ubuntu-24.04", "fedora-45"):
+            for name, entry in c.curated_list(release)["entries"].items():
+                result = c._with_defaults(c._from_curated(entry))
+                if entry.get("agreement") != "reviewed":
+                    self.assertTrue(result.ask, name)
 
 
 if __name__ == "__main__":

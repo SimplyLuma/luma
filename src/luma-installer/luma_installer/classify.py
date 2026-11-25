@@ -955,7 +955,7 @@ def _with_defaults(result: Classification) -> Classification:
         default = next((kind for kind in SAFE_DEFAULTS if kind in result.choices), result.choices[0])
         ask = result.ask or default not in SAFE_DEFAULTS
     else:
-        default, ask = result.kind, False
+        default, ask = result.kind, result.ask  # only an unreviewed list entry asks here (_from_curated)
     notice = result.notice
     if not notice and default in (WORKSPACE, APPLICATION, CONSOLE_APPLICATION):
         alternative = next((kind for kind in result.choices if kind in SYSTEM_KINDS), "")
@@ -1128,18 +1128,39 @@ def _version_floor(release: str, version: int) -> None:
             pass
 
 
+def shipped(path: Path) -> bool:
+    """Whether PATH is one of the classifier's own data files: in the image's directory
+    (installed by the installer package) or beside this module. The image is their trust root."""
+    try:
+        folder = path.resolve().parent
+    except OSError:
+        return False
+    return any(folder == directory.resolve() for directory in DATA_DIRECTORIES)
+
+
 @lru_cache(maxsize=None)
 def curated_list(release: str) -> dict:
-    """The curated list for a release, verified ({} when there is none or it is refused).
+    """The curated list for a release ({} when there is none or it is refused).
 
-    data/classify/curated-<release>.json is used only when curated-<release>.json.minisig
-    verifies against the pinned data/classify/depot-classify.pub (verify_curated). Any failure
-    ignores the list, logs once, and the rules decide."""
+    The list the installer package ships (data/classify/curated-<release>.json, installed in
+    the image) is trusted as the image is, unsigned. A list from anywhere else (LUMA_CLASSIFY_DATA)
+    is used only when curated-<release>.json.minisig verifies against the pinned
+    depot-classify.pub (verify_curated); any failure ignores it, logs once, and the rules decide."""
     if os.environ.get(CURATED_ENVIRONMENT) == "0":
         return {}
     path = _data_file(f"curated-{release}.json")
     if path is None:
         return {}
+    if shipped(path):
+        import json
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("format") != 1 or data.get("release") != release:
+                raise CuratedListRefused("the list is for another release or format")
+            return data
+        except (OSError, ValueError, CuratedListRefused) as error:
+            _log_once(release, str(error))
+            return {}
     key = _data_file(CURATED_KEY)
     try:
         if key is None:
@@ -1156,14 +1177,21 @@ def curated_entry(release: str, name: str) -> dict | None:
     return curated_list(release).get("entries", {}).get(name)
 
 
+REVIEWED = "reviewed"  # a list entry the review decided (curate.py --keep): its outcome is installed without asking
+
+
 def _from_curated(entry: dict) -> Classification:
+    """A list entry's outcome. Only a reviewed entry decides silently; any other entry (the
+    classifier and the metadata agreeing, unreviewed) is asked, its kind the suggestion."""
     kind = entry["kind"]
     choices = tuple(entry.get("choices", ()))
+    reviewed = entry.get("agreement") == REVIEWED
     return Classification(kind, (f"curated list ({entry.get('source', 'curated')}): {kind}",) +
-                          tuple(entry.get("reasons", ())), tuple(entry.get("flags", ())) + ("curated",),
+                          tuple(entry.get("reasons", ())),
+                          tuple(entry.get("flags", ())) + ("curated",) + ((REVIEWED,) if reviewed else ()),
                           add_on=entry.get("add_on", ""), add_on_of=entry.get("add_on_of", ""),
                           refused=entry.get("refused", ""), choices=choices, notice=entry.get("notice", ""),
-                          source="curated:" + entry.get("source", "curated"))
+                          ask=not reviewed, source="curated:" + entry.get("source", "curated"))
 
 
 def _classify(request: Request) -> Classification:

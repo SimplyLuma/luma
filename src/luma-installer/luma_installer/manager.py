@@ -390,6 +390,9 @@ def main(argv: list[str] | None = None) -> int:
     installing = subparsers.add_parser("install", help="install a package file without waiting on the sheet; "
                                        "its suggested permissions apply and a review is offered afterwards")
     installing.add_argument("package")
+    installing.add_argument("--as", dest="as_kind", metavar="KIND",
+                            help="for a package without a launcher: install it as this kind "
+                                 "(console-application, system-module, system-tool), the answer Luma would ask for")
     updating = subparsers.add_parser("update")
     updating.add_argument("application_id")
     removing = subparsers.add_parser("remove")
@@ -442,6 +445,14 @@ def main(argv: list[str] | None = None) -> int:
             from . import backends
             from .inspectors import inspect_package
             report = inspect_package(Path(values.package))
+            if report.placement:
+                report = _answer_placement(report, values.as_kind)
+                if report is None:
+                    return 1
+            elif values.as_kind:
+                print("error: --as is only for a .deb or .rpm without a launcher; this one installs as an app",
+                      file=sys.stderr)
+                return 1
             print(backends.install(report, from_command_line=True))
             return 0
         if values.action == "remove":
@@ -453,6 +464,44 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 2
+
+
+def _answer_placement(report, as_kind, *, interactive=None, read=input):
+    """A placed package's answer (placement.py): --as, the person at the terminal, or the
+    reviewed default. Without one nothing is installed: one line, and the failure code."""
+    from . import placement
+    placed = placement.Placement.from_json(report.placement)
+    if placed.unavailable:
+        print(f"Luma: {report.title} can't be installed yet. {placed.unavailable}", file=sys.stderr)
+        return None
+    if interactive is None:
+        interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    kind = as_kind or ("" if placed.ask else placed.default)
+    if not kind and interactive:
+        for number, option in enumerate(placed.options, 1):
+            print(f"  {number}. {option.label}" + (" (suggested)" if option.kind == placed.default else ""))
+        if placed.notice:
+            print(f"Luma: {placed.notice}", file=sys.stderr)
+        answer = read(f"How should {report.title} be installed? [1-{len(placed.options)}, Enter cancels] ").strip()
+        if answer.isdigit() and 1 <= int(answer) <= len(placed.options):
+            kind = placed.options[int(answer) - 1].kind
+        else:
+            print("Luma: nothing was installed.", file=sys.stderr)
+            return None
+    if not kind:
+        offered = ", ".join(option.kind for option in placed.options)
+        print(f"Luma: {report.title} needs your answer before it is installed ({offered}). Open it in Files, "
+              f"or run luma-appctl install --as {placed.default or placed.options[0].kind} {report.path}",
+              file=sys.stderr)
+        return None
+    try:
+        placed = placement.choose(placed, kind)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return None
+    if placed.notice and not interactive:
+        print(f"Luma: {placed.notice}", file=sys.stderr)
+    return placement.report_for(report, placed)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import platform
 import re
 import struct
 import subprocess
+import tarfile
 from pathlib import Path
 
 from .errors import InstallerError
@@ -285,6 +286,15 @@ def inspect_package(path: Path) -> PackageReport:
         inspector = {"rpm": _rpm, "deb": _deb, "appimage": _appimage, "snap": _snap, "portable": _portable}.get(kind)
         if inspector is None: raise InstallerError("The package format has no inspector.")
         report = enrich(inspector(path, size, digest))
+    if kind in {"deb", "rpm"}:
+        # Without a launcher, the classifier places it (placement.py); with one, today's route.
+        from . import placement
+        try:
+            placed = placement.for_file(path, kind)
+        except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
+            raise InstallerError(f"Luma could not read what this package contains: {error}") from error
+        if placed is not None:
+            report = placement.report_for(report, placed)
     if fingerprint(path)[1] != digest:
         raise InstallerError("The package changed during inspection. Open it again.")
     if kind not in {"android", "windows", "snap", "flatpakrepo"}:
