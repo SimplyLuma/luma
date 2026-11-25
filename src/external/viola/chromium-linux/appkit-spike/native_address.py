@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from gi.repository import Gdk, GLib, Gtk, Pango
 from luma_appkit import Command, CommandGroup, CommandRegistry
 from luma_appkit.menus import Menu
+from native_address_focus import AddressEdit
 
 
 class SuggestionMenu(Menu):
@@ -48,6 +49,11 @@ class NativeAddress:
         self.timer = None
         self.generation = 0
         self.restoring_focus = False
+        # The edit a suggestion popover was opened for. Showing and replacing
+        # the popover moves GTK focus out of the field and back after this
+        # code has returned; that late focus-enter must restore this edit,
+        # not select the whole address as a fresh focus does.
+        self.edit_in_progress = None
         self.search_destination = None
         self.search_texture = None
         self.input_metrics = {'key_presses': 0, 'key_releases': 0, 'held_repeats': 0, 'paste_requests': 0, 'insertions': 0, 'inserted_characters': 0}
@@ -187,6 +193,7 @@ class NativeAddress:
             return
         selection = self.host.address.get_selection_bounds()
         position = self.host.address.get_position()
+        self.edit_in_progress = AddressEdit.capture(self.host.address, self.host.new_tab_pending)
         self.dismiss_popup()
         if not isinstance(items, list):
             return
@@ -297,7 +304,23 @@ class NativeAddress:
             popup, self.popup = self.popup, None
             popup.popdown()
 
+    def resume_edit(self):
+        """Put back the edit in progress after a popover focus round trip.
+
+        Returns True when the focus-enter belonged to that round trip."""
+        edit = self.edit_in_progress
+        if edit is None or edit.text != self.host.address.get_text():
+            return False
+        address = self.host.address
+        if len(edit.selection) == 2:
+            start, end = edit.selection
+            address.select_region(end, start) if edit.position == start else address.select_region(start, end)
+        else:
+            address.select_region(edit.position, edit.position)
+        return True
+
     def close(self):
+        self.edit_in_progress = None
         self.generation += 1
         self.search_destination = self.search_texture = None
         self.refresh_icon()
