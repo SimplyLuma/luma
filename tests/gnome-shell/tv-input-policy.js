@@ -109,7 +109,7 @@ assert(/if \(action === 'home'\) this\._home\(\);\s*else if \(action === 'pause'
 assert(/pause: \(\) => this\._quick\?\.toggle\('start'\)/.test(home) &&
     /showQuickPanel: \(\) => this\._quick\?\.open\('app'\)/.test(home), 'the TV home wires both');
 assert(/<method name="ShowQuickPanel"\/>/.test(service) &&
-    /ShowQuickPanelAsync\(_params, invocation\) \{[\s\S]*?!ownsWindow\(caller, global\.display\.focus_window\)\) \{[\s\S]*?ACCESS_DENIED[\s\S]*?this\._showQuickPanel\?\.\(\);/.test(service),
+    /ShowQuickPanelAsync\(_params, invocation\) \{[\s\S]*?!actsForFocusedApp\(caller, global\.display\.focus_window, Main\.modalCount,\s*global\.stage\.key_focus, global\.stage\)\) \{[\s\S]*?ACCESS_DENIED[\s\S]*?this\._showQuickPanel\?\.\(\);/.test(service),
     "an app's bar clock opens the quick panel over the app (D-Bus), and only the focused app's");
 assert(/some\(claim => ownsWindow\(claim\.caller, focused\)\)/.test(service) && !/claim\.pid === pid/.test(service),
     "a claim is the claimant's application's, not its bus process's (a Flatpak's is xdg-dbus-proxy)");

@@ -131,9 +131,9 @@ assert(/const levels = this\._tv && !pad/.test(keyboard), 'the TV layout only in
 assert(/_completionAllowed\(\) \{\s*\/\/[^\n]*\n\s*return !this\._tv &&/.test(keyboard), 'no suggestion strip on a TV');
 assert(/org\.projectluma\.Shell\.Keyboard1/.test(keyboard) && /SetActionLabel/.test(keyboard) &&
     /name="Height" type="u"/.test(keyboard), 'the application contract');
-assert(/SetActionLabelAsync\(\[label\], invocation\) \{[\s\S]*?callerIdentity\(invocation\.get_sender\(\)\)[\s\S]*?if \(!ownsWindow\(caller, window\)\) \{[\s\S]*?ACCESS_DENIED[\s\S]*?this\._labels\.set\(window, String\(label\)\)/.test(keyboard) &&
+assert(/SetActionLabelAsync\(\[label\], invocation\) \{[\s\S]*?callerIdentity\(invocation\.get_sender\(\)\)[\s\S]*?if \(!actsForFocusedApp\(caller, window, Main\.modalCount, global\.stage\.key_focus, global\.stage\)\) \{[\s\S]*?ACCESS_DENIED[\s\S]*?this\._labels\.set\(window, String\(label\)\)/.test(keyboard) &&
     !/SetActionLabel\(label\) \{/.test(keyboard),
-    'only the application that owns the focused window labels its action key');
+    'only the application that owns the focused window labels its action key, never over a Shell modal');
 
 // A Shell surface over a window (the quick panel opened by Start, the app switcher) takes the
 // keys for a while: the keyboard steps away with its keys (OK included) and the window gets it

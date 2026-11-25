@@ -16,6 +16,10 @@ cp /usr/share/glib-2.0/schemas/*.xml /tmp/tvr-schemas/
 cp "$S/src/luma-shell-state/"*.gschema.xml /tmp/tvr-schemas/
 glib-compile-schemas /tmp/tvr-schemas 2>/dev/null
 printf '[org/gnome/shell]\nwelcome-dialog-last-shown-version=%s\n' "'999'" > "$HOME/.config/glib-2.0/settings/keyfile"
+# A native app the window tracker knows by its desktop ID.
+mkdir -p "$HOME/.local/share/applications"
+printf '[Desktop Entry]\nType=Application\nName=Native TV app\nExec=true\nStartupWMClass=org.example.NativeTv\n' \
+  > "$HOME/.local/share/applications/org.example.NativeTv.desktop"
 export GSETTINGS_SCHEMA_DIR=/tmp/tvr-schemas GSETTINGS_BACKEND=keyfile
 export LIBGL_ALWAYS_SOFTWARE=1 LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1 GDK_BACKEND=wayland
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/tmp/tvr-run/system-bus

@@ -21,7 +21,7 @@ import {ACTIVITY_KEY, AXIS, BUTTON, DIRECTIONS, REMOTE_KEYS, TV_KEYS, activityDu
     hatDirection, holdsHome, padIdentity, repeatDelay, stickDirection, translates} from './tvInputModel.js';
 import {homePress} from './tvQuickPanelModel.js';
 import {homeSecondPress} from './tvAppSwitcherModel.js';
-import {callerIdentity, ownsWindow} from './callerWindow.js';
+import {actsForFocusedApp, callerIdentity, ownsWindow} from './callerWindow.js';
 
 const BUS_NAME = 'org.projectluma.Shell.Remote';
 const OBJECT_PATH = '/org/projectluma/Shell/Remote';
@@ -506,7 +506,8 @@ export class TvInput {
     // Shell dialog.
     ShowQuickPanelAsync(_params, invocation) {
         callerIdentity(invocation.get_sender()).then(caller => {
-            if (this._destroyed || Main.modalCount > 0 || !ownsWindow(caller, global.display.focus_window)) {
+            if (this._destroyed || !actsForFocusedApp(caller, global.display.focus_window, Main.modalCount,
+                global.stage.key_focus, global.stage)) {
                 invocation.return_error_literal(Gio.DBusError, Gio.DBusError.ACCESS_DENIED,
                     'Only the focused app can open the quick panel');
                 return;
