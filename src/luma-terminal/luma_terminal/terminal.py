@@ -142,7 +142,7 @@ def session_rows(model: TerminalModel, home: str, *, phone: bool, on_activate, o
 
 class TerminalWindow(AppWindow):
     def __init__(self, application: Adw.Application, fixture: dict | None = None,
-                 initial_directory: str | None = None) -> None:
+                 initial_directory: str | None = None, opened_by: str | None = None) -> None:
         self.fixture = fixture
         self.profile = read_default_profile() if fixture is None else None
         first = fixture["sessions"][0] if fixture and fixture["sessions"] else {}
@@ -158,6 +158,10 @@ class TerminalWindow(AppWindow):
         self._child_pids: dict[int, int] = {}
         self._spawn_cancellables: dict[int, Gio.Cancellable] = {}
         self._pending_input: dict[int, str] = {}
+        # Sessions an app opened at a folder: pane -> (the app, the folder).
+        self._opened_by: dict[int, tuple[str, str]] = {}
+        if opened_by and initial_directory:
+            self._opened_by[self.model.active_pane_id] = (opened_by, initial_directory)
         self._closing = False
         self._search_entry: Gtk.Entry | None = None
         self._selected_block: int | None = None
@@ -644,13 +648,19 @@ class TerminalWindow(AppWindow):
             Toast.show(self.host, "This Ptyxis container profile needs its own launcher", kind="warning")
             return
         argv = argv_for_profile(self.profile, shell)
+        envv = None
+        opened = self._opened_by.get(pane.id)
+        if opened is not None:
+            from .callers import guarded_environment, opened_notice
+            envv = guarded_environment()
+            terminal.feed(opened_notice(*opened))
         cancellable = Gio.Cancellable()
         self._spawn_cancellables[pane.id] = cancellable
         terminal.spawn_async(
             pty_flags=self._vte().PtyFlags.DEFAULT,
             working_directory=pane.cwd,
             argv=argv,
-            envv=None,
+            envv=envv,
             spawn_flags=GLib.SpawnFlags.DEFAULT,
             child_setup=None,
             timeout=-1,
@@ -986,9 +996,11 @@ class TerminalWindow(AppWindow):
         else:
             self._pending_input[pane_id] = command
 
-    def new_session(self, directory: str | None = None) -> None:
+    def new_session(self, directory: str | None = None, opened_by: str | None = None) -> None:
         self._reset_selection()
         self.model.new_session(directory if directory is not None else self.model.active.cwd)
+        if opened_by and directory:
+            self._opened_by[self.model.active_pane_id] = (opened_by, directory)
         self._render_stage()
         self._show_prompt()
         self._focus_active_terminal()
@@ -1165,11 +1177,23 @@ class TerminalApplication(Adw.Application):
 
     def _run_call(self, connection, sender, _path, _interface, method, parameters, invocation) -> None:
         from .callers import resolve
-        if method != "RunProgram":
+        if method not in {"RunProgram", "OpenFolder"}:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
             return
         uri, _options = parameters.unpack()
         caller = resolve(connection, sender)
+        if method == "OpenFolder":
+            folder = Gio.File.new_for_uri(uri).get_path() if isinstance(uri, str) and uri.startswith("file:") else None
+            if not folder or not Path(folder).is_dir():
+                invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "not a folder on this computer")
+                return
+            self.hold()
+            try:
+                self._open_path(folder, run=False, opened_by=self._app_name(caller.app_id) if caller.sandboxed else None)
+            finally:
+                self.release()
+            invocation.return_value(None)
+            return
         if not caller.may_run:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied",
                                          "only Files and this computer's own programs can run programs here")
@@ -1195,12 +1219,18 @@ class TerminalApplication(Adw.Application):
     def do_activate(self) -> None:
         (self.props.active_window or TerminalWindow(self, fixture_from_environment())).present()
 
+    @staticmethod
+    def _app_name(app_id: str) -> str:
+        info = Gio.DesktopAppInfo.new(app_id + ".desktop") if app_id else None
+        return (info.get_name() if info is not None else "") or app_id or "another app"
+
     def do_open(self, files, _count, _hint) -> None:
+        # Open names no caller: an app may have chosen the folder.
         for file in files:
             path = file.get_path() if file.is_native() else None
-            self._open_path(path, run=False)
+            self._open_path(path, run=False, opened_by="another app")
 
-    def _open_path(self, path: str | None, *, run: bool) -> None:
+    def _open_path(self, path: str | None, *, run: bool, opened_by: str | None = None) -> None:
         program = path if path and runnable_program(path) else None
         if program and not run:
             # Open names no caller: a folder, never a program (programs come
@@ -1216,10 +1246,12 @@ class TerminalApplication(Adw.Application):
                        "Terminal can only open folders and programs on this computer", kind="error")
             return
         window = self.props.active_window
+        opened_by = None if program else opened_by
         if window is None:
-            window = TerminalWindow(self, fixture_from_environment(), initial_directory=directory)
+            window = TerminalWindow(self, fixture_from_environment(), initial_directory=directory,
+                                    opened_by=opened_by)
         else:
-            window.new_session(directory)
+            window.new_session(directory, opened_by=opened_by)
         if program and window.fixture is None:
             from .callers import came_from_internet
             confirm = came_from_internet(program)
@@ -1231,19 +1263,21 @@ class TerminalApplication(Adw.Application):
 
 
 def run_from_command_line(argv: list[str]) -> list[str] | None:
-    """The person's own launch (a launcher, a host shell) naming programs:
-    each goes to RunProgram, as this host process, and is taken out of argv,
-    so a program is never forwarded as Open. None when one could not be run."""
+    """The person's own launch (a launcher, a host shell) naming programs or
+    folders: each goes to RunProgram or OpenFolder, as this host process, and
+    is taken out of argv, so it is never forwarded as Open (which treats its
+    folder as an app's choice). None when one could not be opened."""
     remaining = [argv[0]] if argv else []
     for argument in argv[1:]:
         file = Gio.File.new_for_commandline_arg(argument) if not argument.startswith("-") else None
         path = file.get_path() if file is not None and file.is_native() else None
-        if not path or not runnable_program(path):
+        if not path or not (runnable_program(path) or Path(path).is_dir()):
             remaining.append(argument)
             continue
+        method = "RunProgram" if runnable_program(path) else "OpenFolder"
         try:
             bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-            bus.call_sync(APP_ID, "/" + APP_ID.replace(".", "/"), "org.projectluma.Terminal1", "RunProgram",
+            bus.call_sync(APP_ID, "/" + APP_ID.replace(".", "/"), "org.projectluma.Terminal1", method,
                           GLib.Variant("(sa{sv})", (file.get_uri(), {})), None, Gio.DBusCallFlags.NONE, 25_000, None)
         except GLib.Error as error:
             print(f"luma-terminal: could not run {path}: {error.message}", file=sys.stderr)

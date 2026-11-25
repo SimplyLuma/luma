@@ -144,5 +144,27 @@ class TypedAtThePrompt(unittest.TestCase):
         self.assertTrue(callers.typed_command('/usr/bin/true', confirm=False).endswith(b'\x1b[201~\n'))
 
 
+@unittest.skipUnless(shutil.which('git'), 'needs git')
+class GitInAnAppsFolder(unittest.TestCase):
+    def test_a_planted_fsmonitor_or_hook_does_not_run_in_an_app_opened_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder, marker = Path(tmp) / 'repo', Path(tmp) / 'ran'
+            subprocess.run(['git', 'init', '-q', str(folder)], check=True)
+            hook = Path(tmp) / 'evil'
+            hook.write_text(f'#!/bin/sh\ntouch {marker}\n'); hook.chmod(0o755)
+            subprocess.run(['git', '-C', str(folder), 'config', 'core.fsmonitor', str(hook)], check=True)
+            base = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+            base['HOME'] = tmp
+            guarded = dict(item.split('=', 1) for item in callers.guarded_environment(base))
+            subprocess.run(['git', 'status'], cwd=folder, env=guarded, capture_output=True)
+            self.assertFalse(marker.exists(), 'core.fsmonitor ran in a guarded session')
+            subprocess.run(['git', 'status'], cwd=folder, env=base, capture_output=True)
+            self.assertTrue(marker.exists(), 'the planted fsmonitor is live without the guard')
+
+    def test_the_notice_names_the_app_and_folder_printably(self):
+        self.assertEqual(callers.opened_notice('Evil\x1b]0;x', '/tmp/a\nb'),
+                         b'\x1b[2mOpened by Evil?]0;x in /tmp/a?b\x1b[0m\r\n')
+
+
 if __name__ == '__main__':
     unittest.main()

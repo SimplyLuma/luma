@@ -67,6 +67,15 @@ b"; do
   if call env; then echo "FAIL a name with a control character was accepted"; else echo "PASS a name with a control character is refused"; fi
 done
 check $work/ran-bad "FAIL a control-character program ran" "PASS no control-character program ran"
+# A git-aware prompt in a folder an app chose: its planted fsmonitor stays off.
+git init -q $work/repo
+printf '#!/bin/sh\ntouch %s/ran-fsmonitor\n' "$work" > $work/fsmonitor; chmod 755 $work/fsmonitor
+git -C $work/repo config core.fsmonitor $work/fsmonitor
+printf 'PROMPT_COMMAND="git status >/dev/null 2>&1"\n' > "\$HOME/.bashrc"
+METHOD=org.freedesktop.Application.Open ARGS=("['file://$work/repo']" '{}'); call "\${sandbox[@]}" || true
+check $work/ran-fsmonitor "FAIL a planted fsmonitor ran in an app's folder" "PASS a planted fsmonitor stays off in an app's folder"
+cd "$SOURCE" && python3 -m luma_terminal $work/repo >/dev/null 2>&1; cd /
+check $work/ran-fsmonitor "PASS the person's own launch is unchanged (git runs as configured)" "FAIL the person's launch was guarded too"
 cd "$SOURCE" && python3 -m luma_terminal $work/program >/dev/null 2>&1; cd /
 check $work/ran-program "PASS luma-terminal PROGRAM runs it through RunProgram" "FAIL luma-terminal PROGRAM did not run it"
 kill \$(jobs -p) 2>/dev/null || true

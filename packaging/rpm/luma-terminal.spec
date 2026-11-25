@@ -118,6 +118,10 @@ SHELL=/bin/bash XDG_DATA_HOME="$open_data" PYTHONPATH=$PWD GSK_RENDERER=cairo xv
   PROGRAM hands the program to RunProgram from the launching process. A
   program name with a control character is refused, and a program is typed
   inside a bracketed paste.
+- A session an app opened at a folder (Open, or OpenFolder from a sandbox)
+  starts with a line saying which app opened it and where, and runs with
+  git's core.fsmonitor and hooks turned off for that session. The person's
+  own launches (luma-terminal FOLDER goes to OpenFolder) are unchanged.
 
 * Wed Nov 18 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.11
 - Package files are world-readable when the checkout has restrictive default ACLs.

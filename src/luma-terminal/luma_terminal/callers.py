@@ -33,7 +33,15 @@ FILER = "org.gnome.Nautilus"
 RUN_XML = """<node><interface name="org.projectluma.Terminal1">
   <method name="RunProgram"><arg type="s" name="uri" direction="in"/>
     <arg type="a{sv}" name="options" direction="in"/></method>
+  <method name="OpenFolder"><arg type="s" name="uri" direction="in"/>
+    <arg type="a{sv}" name="options" direction="in"/></method>
 </interface></node>"""
+#: A session an app opened at a folder of its choosing runs with git's
+#: repository-side code turned off (a prompt that runs `git status` there
+#: would otherwise run the folder's core.fsmonitor or hooks), for that
+#: session only, through git's own environment configuration.
+GUARDED_GIT = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "",
+               "GIT_CONFIG_KEY_1": "core.hooksPath", "GIT_CONFIG_VALUE_1": "/dev/null"}
 SANDBOX_CGROUP_MARKERS = ("/app-flatpak-", "/app-luma-", "/snap.")
 SANDBOX_LABEL_MARKERS = ("luma_application.process", ":container_t:")
 
@@ -176,3 +184,19 @@ def typed_command(path: str, *, confirm: bool) -> bytes:
     if not plain_path(path):
         raise ValueError("a program name with control characters is not typed")
     return ("\x1b[200~" + shlex.quote(path) + "\x1b[201~" + ("" if confirm else "\n")).encode()
+
+
+def guarded_environment(environment: dict[str, str] | None = None) -> list[str]:
+    """The environment for a session an app opened: the person's, plus GUARDED_GIT."""
+    values = dict(os.environ if environment is None else environment)
+    values.update(GUARDED_GIT)
+    return [f"{key}={value}" for key, value in values.items()]
+
+
+def printable(text: str) -> str:
+    return "".join(character if character.isprintable() else "?" for character in text)
+
+
+def opened_notice(opener: str, folder: str) -> bytes:
+    """The one line a session an app opened starts with."""
+    return f"\x1b[2mOpened by {printable(opener)} in {printable(folder)}\x1b[0m\r\n".encode()
