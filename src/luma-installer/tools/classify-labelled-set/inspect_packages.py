@@ -47,6 +47,7 @@ CURRENT = {"deb": 2, "rpm": 3}  # the version each family's reader last changed 
 MAX_SIZE = 400 * 1024 * 1024
 LOAD_LIMIT = float(os.environ.get("INSPECT_LOAD_LIMIT", "56"))
 WORKERS = int(os.environ.get("INSPECT_WORKERS", "4"))
+RATE = os.environ.get("INSPECT_RATE", "8M")  # per worker: the download cap
 
 
 def desktop_entry(path: str, text: str) -> dict | None:
@@ -202,8 +203,13 @@ def wanted_packages(corpora: list[Path]) -> dict[str, dict]:
 
 def main() -> int:
     facts_path, corpora = Path(sys.argv[1]), [Path(item) for item in sys.argv[2:]]
+    return read_all(facts_path, wanted_packages(corpora))
+
+
+def read_all(facts_path: Path, wanted: dict[str, dict]) -> int:
+    """Read every wanted package not read yet into FACTS_PATH; returns the bytes downloaded."""
     facts = json.loads(facts_path.read_text()) if facts_path.exists() else {}
-    todo = {key: data for key, data in wanted_packages(corpora).items()
+    todo = {key: data for key, data in wanted.items()
             if facts.get(key, {}).get("v", 0) < CURRENT[data["family"]] and "error" not in facts.get(key, {"v": 0})}
     print(f"{len(todo)} packages to read ({len(facts)} already read)", flush=True)
     work = facts_path.parent / "inspect-work"
@@ -221,8 +227,8 @@ def main() -> int:
                 time.sleep(30)
             target = work / f"{threading.get_ident()}-{Path(download['url']).name}"
             try:
-                subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", str(target), download["url"]], check=True,
-                               timeout=900)
+                subprocess.run(["curl", "-fsSL", "--retry", "3", "--limit-rate", RATE, "-o", str(target),
+                                download["url"]], check=True, timeout=1800)
                 digest = hashlib.sha256(target.read_bytes()).hexdigest()
                 if download.get("sha256") and len(download["sha256"]) == 64 and digest != download["sha256"]:
                     raise ValueError("checksum mismatch")
@@ -242,9 +248,11 @@ def main() -> int:
         list(pool.map(read, todo.items()))
     facts_path.write_text(json.dumps(facts))
     errors = sum(1 for value in facts.values() if "error" in value)
-    print(f"read {len(facts)} packages, {errors} not read", flush=True)
-    return 0
+    volume = sum(data["download"].get("size", 0) for key, data in todo.items() if "error" not in facts.get(key, {}))
+    print(f"read {len(facts)} packages, {errors} not read; downloaded {volume >> 20} MiB this run", flush=True)
+    return volume
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
+    sys.exit(0)

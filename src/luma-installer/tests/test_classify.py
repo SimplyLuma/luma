@@ -25,6 +25,7 @@ def app(name: str, *files: str, **options) -> PackageInfo:
 
 
 def run(top: PackageInfo, *dependencies: PackageInfo, **options) -> c.Classification:
+    options.setdefault("curated", False)  # these tests are about the rules
     return c.classify(Request(top, tuple(dependencies), **options))
 
 
@@ -720,13 +721,15 @@ class Round4(unittest.TestCase):
             c.curated_list.cache_clear()
             c.data_sections.cache_clear()
             try:
-                curated = run(package("ripgrep", "/usr/bin/rg"), release="ubuntu-24.04")
+                curated = run(package("ripgrep", "/usr/bin/rg"), release="ubuntu-24.04", curated=True)
                 self.assertEqual((curated.kind, curated.source), (c.CONSOLE_APPLICATION, "curated:review"))
-                self.assertEqual(run(package("ripgrep", "/usr/bin/rg"), release="fedora-45").kind, c.WORKSPACE)
-                self.assertEqual(run(package("other", "/usr/bin/other"), release="ubuntu-24.04").source, "rules")
+                self.assertEqual(run(package("ripgrep", "/usr/bin/rg"), release="fedora-45", curated=True).kind,
+                                 c.WORKSPACE)
+                self.assertEqual(run(package("other", "/usr/bin/other"), release="ubuntu-24.04", curated=True).source,
+                                 "rules")
                 rules = c.classify(Request(package("ripgrep", "/usr/bin/rg"), release="ubuntu-24.04", curated=False))
                 self.assertEqual(rules.kind, c.WORKSPACE)
-                vendor = run(package("ripgrep", "/usr/bin/rg"), release="ubuntu-24.04", origin="vendor")
+                vendor = run(package("ripgrep", "/usr/bin/rg"), release="ubuntu-24.04", origin="vendor", curated=True)
                 self.assertEqual(vendor.source, "rules")
             finally:
                 del os.environ[c.DATA_ENVIRONMENT]
