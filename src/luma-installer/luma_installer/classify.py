@@ -238,8 +238,10 @@ _UNIT_NAME = re.compile(r"/([^/]+)\.(service|socket|timer)$")
 
 # Rule 1: (label, patterns). Order is the order reasons are listed in.
 SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("kernel modules", ("/lib/modules/*.ko", "/lib/modules/*.ko.*", "/usr/lib/modules/*.ko",
-                        "/usr/lib/modules/*.ko.*")),
+    # A kernel module sits under /lib/modules or /usr/lib/modules and ends in .ko, .ko.xz,
+    # .ko.zst or .ko.gz: never a "tutor1.ko" tutorial or a "po.ko.js.gz" translation.
+    ("kernel modules", tuple(f"{root}/*.ko{ending}" for root in ("/lib/modules", "/usr/lib/modules")
+                             for ending in ("", ".xz", ".zst", ".gz"))),
     ("DKMS or akmod sources", ("/usr/src/*/dkms.conf", "/usr/src/akmods/*")),
     ("an init script", ("/etc/init.d/*", "/etc/rc.d/init.d/*")),
     ("a D-Bus system service", ("/usr/share/dbus-1/system-services/*", "/usr/share/dbus-1/system.d/*",

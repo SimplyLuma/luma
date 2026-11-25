@@ -709,6 +709,18 @@ class Round4(unittest.TestCase):
     # The curated list's use (signed, by name, release, origin) is tested in test_classify_signature.
 
 
+class KernelModulePaths(unittest.TestCase):
+    def test_only_modules_under_the_modules_tree_with_a_module_ending_count(self):
+        vim = package("vim-common", "/usr/share/vim/vim91/tutor/tutor1.ko", "/usr/bin/xxd")
+        self.assertNotIn(c.KERNEL_MODULE, run(vim).flags)
+        cockpit = package("cockpit-ws", "/usr/share/cockpit/base1/po.ko.js.gz", "/usr/libexec/cockpit-ws")
+        self.assertNotIn(c.KERNEL_MODULE, run(cockpit).flags)
+        for path in ("/usr/lib/modules/6.12.0/extra/v4l2loopback.ko.xz", "/lib/modules/6.8.0-45-generic/updates/x.ko",
+                     "/usr/lib/modules/6.12.0/extra/y.ko.zst", "/lib/modules/6.8.0/z.ko.gz"):
+            self.assertIn(c.KERNEL_MODULE, run(package("some-kmod", path)).flags, path)
+        self.assertNotIn(c.KERNEL_MODULE, run(package("odd", "/usr/lib/modules/6.12.0/foo.ko.js")).flags)
+
+
 class HardCases(unittest.TestCase):
     """Every row of the amendment's hard-case table."""
 

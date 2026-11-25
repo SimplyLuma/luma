@@ -119,7 +119,9 @@ def block(name: str, version: str, fields: dict, description: str, files: list[s
         ("session D-Bus services", ("/usr/share/dbus-1/services/*",)),
         ("system D-Bus services/policy", ("/usr/share/dbus-1/system-services/*", "/usr/share/dbus-1/system.d/*",
                                           "/etc/dbus-1/system.d/*")),
-        ("kernel modules/DKMS", ("*.ko", "*.ko.*", "/usr/src/*/dkms.conf")),
+        ("kernel modules/DKMS", tuple(f"{root}/*.ko{ending}" for root in ("/lib/modules", "/usr/lib/modules")
+                                      for ending in ("", ".xz", ".zst", ".gz"))
+         + ("/usr/src/*/dkms.conf", "/usr/src/akmods/*")),
         ("sbin programs", ("/usr/sbin/*", "/sbin/*")),
     )
     for label, patterns in groups:
