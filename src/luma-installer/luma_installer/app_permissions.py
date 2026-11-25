@@ -1129,10 +1129,18 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:  # noqa: BLE001 - the broker is optional to the store
             print(f"luma-app-permissions: native messaging broker: {error}", file=sys.stderr)
 
-    Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE, acquired, None,
-                     lambda *_: loop.quit())
+    failed = {"code": 0}
+
+    def lost(*_args) -> None:
+        # Taken outright or not at all: a holder already there would answer
+        # in this service's place.
+        print(f"luma-app-permissions: the bus name {BUS_NAME} is held by another process", file=sys.stderr)
+        failed["code"] = 1
+        loop.quit()
+
+    Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE, acquired, None, lost)
     loop.run()
-    return 0
+    return failed["code"]
 
 
 if __name__ == "__main__":
