@@ -71,6 +71,46 @@ class RegistryTests(RegistryFixture):
         self.assertEqual(result.agents, {})
         self.assertTrue(result.problems)
 
+    def exports_first(self, user=False):
+        """The session's real order: Flatpak exports before /usr/share."""
+        exports = (self.tree.home / ".local/share/flatpak/exports/share" if user
+                   else self.tree.root / "var/lib/flatpak/exports/share")
+        layout = self.tree.layout
+        return exports, Layout(
+            data_dirs=(exports, self.tree.system), data_home=layout.data_home,
+            config_home=layout.config_home, home=layout.home,
+            flatpak_system=layout.flatpak_system, config_dirs=layout.config_dirs)
+
+    def test_a_same_id_flatpak_cannot_drop_a_system_packages_agent(self):
+        app = "org.projectluma.Connect"
+        self.native(app, program="luma-connect-daemon")
+        for user in (False, True):
+            with self.subTest(user=user):
+                exports, layout = self.exports_first(user)
+                (exports / "applications").mkdir(parents=True, exist_ok=True)
+                (exports / "applications" / f"{app}.desktop").write_text(
+                    "[Desktop Entry]\nType=Application\nName=Other\n"
+                    f"Exec=/usr/bin/flatpak run --command=other {app}\nX-Flatpak={app}\n")
+                result = self.registry(layout).scan()
+                record = result.agents[app]
+                self.assertEqual(record.origin, "native")
+                self.assertEqual(record.command.argv, (str(self.tree.bin / "luma-connect-daemon"), "--agent"))
+                self.assertTrue(record.trusted_install)
+
+    def test_without_a_system_declaration_the_flatpak_entry_decides(self):
+        app = "com.example.Sync"
+        exports, layout = self.exports_first()
+        (exports / "applications").mkdir(parents=True, exist_ok=True)
+        path = exports / "applications" / f"{app}.desktop"
+        path.write_text(f"[Desktop Entry]\nType=Application\nName=Sync\n"
+                        f"Exec=/usr/bin/flatpak run --command=sync {app}\nX-Flatpak={app}\n")
+        self.tree.system_paths.add(path)
+        self.tree.desktop(app, "sync")
+        self.tree.declaration(app, DECLARED.format(app=app, program="sync", category="sync"), flatpak=True)
+        record = self.registry(layout).scan().agents[app]
+        self.assertEqual(record.origin, "flatpak")
+        self.assertTrue(record.command.sandboxed)
+
     def test_native_declaration_registers(self):
         self.native()
         result = self.registry().scan()

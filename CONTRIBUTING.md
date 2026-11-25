@@ -8,6 +8,8 @@ For code changes, keep the scope focused, explain the resulting behavior, and ru
 
 Preserve upstream notices and license terms. New original source follows the defaults in LICENSE.md; add an SPDX license identifier and the correct copyright attribution. Contributors must have the right to submit their changes. Do not add someone else's sign-off or claim tests you did not run.
 
+Package releases are assigned when a change merges (docs/decisions/056-release-at-merge.md). Change the package's source and leave its `Release:`, its pins in `config/desktop/inputs.env` and `config/desktop/packages.txt`, and `config/os/desktop-toolkit-cohort.json` as they are on main. Write a new `%changelog` entry's release as `@RELEASE@` (`- 0.1.0-@RELEASE@`) and a floor on another package's new release as `@RELEASE:<package>@`. Set a release by hand only for a new package, a Version update, or a release shape the Source checks say cannot be counted. Merge with a merge commit or a squash, whichever fits the history.
+
 Never commit credentials, user databases, private device captures, VM disks, installer images, generated packages or caches. Build and release signing credentials stay outside the source tree. See SECURITY.md for reporting sensitive problems.
 
 The main branch starts with one public baseline commit. Subsequent changes use ordinary reviewable commits and pull requests; source history is not rewritten to conceal later changes.
