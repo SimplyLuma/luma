@@ -124,12 +124,17 @@ def cmd_check(args):
                   f'in {package.release_file} cannot be counted; set the next release by hand')
         else:
             print(f'PASS {name}: {pr.plain(before)} -> {pr.plain(pr.bump(before))} at merge ({hits[0]})')
+    # A copy of a spec patch carries the package's own Release.
+    for name, path, value, release in pr.copies_out_of_step(head, found):
+        failures += 1
+        print(f'FAIL {name}: {path} sets Release {value}; it must be {release}, as '
+              f'{found[name].release_file} sets it (both are written at merge, ADR-056)')
     # Every token must name a package the tree releases.
     current = pr.releases(head, found)
-    for path in sorted({p.release_file for p in found.values()} |
+    for path in sorted({p for package in found.values() for p in (package.release_file, *package.copies)} |
                        {p for p in head.files('packaging/rpm/') if p.endswith('.spec')}):
         for match in pr.TOKEN.finditer(head.read(path) or ''):
-            owner = next((p.name for p in found.values() if p.release_file == path), None)
+            owner = next((p.name for p in found.values() if path == p.release_file or path in p.copies), None)
             target = match.group(1) or owner
             if target not in current:
                 failures += 1

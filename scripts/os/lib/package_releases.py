@@ -29,6 +29,11 @@ THROUGH = 'Release-through'
 # with it: {package: (path, pattern whose group 1 precedes the luma number)}.
 DERIVED = {'luma-application-installer': ('src/luma-installer/luma_installer/app_host_compatibility.py',
                                           re.compile(r'^(SUPPORTED_INSTALLER_RELEASE\s*=\s*)\d+$', re.M))}
+# Copies of a package's spec patch that a build applies in its place (Filer's
+# RPM and Flatpak builds apply the complete successor of its series spec patch):
+# {package: [path]}. Their Release line and tokens are written with the
+# package's release, and an edit to anything else is a source change.
+COPIES = {'nautilus': ['packaging/nautilus/filer-spec-complete.patch']}
 TOKEN = re.compile(r'@RELEASE(?::([A-Za-z0-9._+-]+))?@')
 ARCH = r'(?:x86_64|aarch64|noarch|src)'
 NEVRA = re.compile(r'^(?P<name>.+)-(?P<version>(?:\d+:)?[^-]+)-(?P<release>[^-]+?)(?P<dist>\.fc\d+)?\.(?P<arch>' + ARCH + r')$')
@@ -106,6 +111,7 @@ class Package:
     group: str | None = None   # config/os/desktop-build-groups.json group
     binaries: set[str] = field(default_factory=set)
     version: str | None = None
+    copies: list[str] = field(default_factory=list)   # COPIES present in the tree
 
 
 def _field(text: str, key: str, series: bool) -> re.Match | None:
@@ -226,6 +232,8 @@ def packages(tree: Tree) -> dict[str, Package]:
     for package in found.values():
         if package.series:
             package.binaries = {package.name}
+        package.copies = [path for path in COPIES.get(package.name, []) if tree.read(path) is not None]
+        package.paths += [path for path in package.copies if path not in package.paths]
     return found
 
 
@@ -258,12 +266,26 @@ def normal(text: str | None, series: bool) -> str | None:
 
 
 def sources_changed(package: Package, base: Tree, head: Tree, changed: list[str]) -> list[str]:
-    hits = [p for p in changed if p != package.release_file and counts_as_source(p) and
+    written = [package.release_file, *package.copies]
+    hits = [p for p in changed if p not in written and counts_as_source(p) and
             any(p == s or (s.endswith('/') and p.startswith(s)) for s in package.paths)]
-    if package.release_file in changed and normal(base.read(package.release_file), package.series) != \
-            normal(head.read(package.release_file), package.series):
-        hits.insert(0, package.release_file)
+    for path in reversed(written):
+        if path in changed and normal(base.read(path), package.series) != normal(head.read(path), package.series):
+            hits.insert(0, path)
     return hits
+
+
+def copies_out_of_step(tree: Tree, found: dict[str, Package]) -> list[tuple[str, str, str | None, str | None]]:
+    """(package, copy, its Release, the package's) for every copy whose
+    Release is not the package's own."""
+    out = []
+    for name, package in sorted(found.items()):
+        release = release_of(tree.read(package.release_file), package.series)
+        for path in package.copies:
+            value = release_of(tree.read(path), package.series)
+            if value != release:
+                out.append((name, path, value, release))
+    return out
 
 
 def release_moved(package: Package, base: Tree, head: Tree) -> bool:
@@ -310,12 +332,12 @@ def rewrite(path: str, text: str, assigned: dict[str, str], found: dict[str, Pac
     assigned maps package -> new written release (with %{?dist} where the file
     has it). current holds every package's release in the tree before."""
     final = {**current, **{name: plain(value) for name, value in assigned.items()}}
-    owner = next((p for p in found.values() if p.release_file == path), None)
+    owner = next((p for p in found.values() if path == p.release_file or path in p.copies), None)
     if owner and owner.name in assigned:
         match = _field(text, 'Release', owner.series)
         if match:
             text = text[:match.start('value')] + assigned[owner.name] + text[match.end('value'):]
-    if path.startswith('packaging/rpm/') or re.fullmatch(r'patches/[^/]+/0000-luma-fedora-spec\.patch', path):
+    if owner or path.startswith('packaging/rpm/') or re.fullmatch(r'patches/[^/]+/0000-luma-fedora-spec\.patch', path):
         def token(match: re.Match) -> str:
             name = match.group(1) or (owner.name if owner else None)
             if name not in final:
@@ -428,7 +450,7 @@ def apply(root: Path, assigned: dict[str, str], tree: Tree | None = None) -> lis
     tree = tree or Tree(root)
     found = packages(tree)
     current = releases(tree, found)
-    targets = set(PIN_FILES) | {p.release_file for p in found.values()}
+    targets = set(PIN_FILES) | {p for package in found.values() for p in (package.release_file, *package.copies)}
     targets |= {p for p in tree.files('packaging/rpm/') if p.endswith('.spec')}
     targets |= {path for path, _ in DERIVED.values()}
     changed = []

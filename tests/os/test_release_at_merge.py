@@ -241,6 +241,26 @@ class Apply(unittest.TestCase):
         pr.apply(repo.root, {'luma-foo': '1.luma.6%{?dist}'})
         self.assertEqual(repo.read(compat), 'X = 1\nSUPPORTED_INSTALLER_RELEASE = 112\n')
 
+    def test_spec_patch_copy_gets_the_release(self):
+        repo = Repo()
+        series = 'patches/nautilus/0000-luma-fedora-spec.patch'
+        copy = 'packaging/nautilus/filer-spec-complete.patch'
+        patch = SHELL_PATCH.replace('gnome-shell', 'nautilus').replace('50.3', '50.2.2').replace('1.luma.202', '1.luma.79')
+        whole = patch + '+Patch1100:      0100-x.patch\n+Requires: nautilus-extensions = %{version}-@RELEASE@\n'
+        repo.commit('filer', {series: patch, copy: whole, 'patches/nautilus/0001-x.patch': 'one\n'})
+        base = repo.git('rev-parse', 'HEAD')
+        # Its Release and tokens are not source; anything else in it is.
+        repo.commit('release only', {copy: whole.replace('1.luma.79', '1.luma.80')})
+        self.assertEqual(pr.pending(repo.root, base, 'HEAD'), {})
+        repo.commit('copy edit', {copy: whole.replace('0100-x', '0101-y')})
+        self.assertEqual(pr.pending(repo.root, base, 'HEAD')['nautilus']['sources'], [copy])
+        pr.apply(repo.root, {'nautilus': '1.luma.80%{?dist}'})
+        self.assertIn('+Release:        1.luma.80%{?dist}\n', repo.read(series))
+        text = repo.read(copy)
+        self.assertIn('+Release:        1.luma.80%{?dist}\n', text)
+        self.assertIn('%{version}-1.luma.80\n', text)
+        self.assertIn('0101-y', text)
+
     def test_admission_reads_a_source_as_its_build_did(self):
         repo = Repo()
         source = repo.git('rev-parse', 'HEAD')
@@ -389,6 +409,25 @@ class Range(unittest.TestCase):
             self.assertIn(verdict, out.getvalue())
             self.assertIn('@RELEASE:luma-nothing@ names no package', out.getvalue())
         del os.environ['LUMA_CONTRACT_TODAY']
+
+
+    def test_check_spec_patch_copy_in_step(self):
+        repo = self.repo
+        series = 'patches/nautilus/0000-luma-fedora-spec.patch'
+        copy = 'packaging/nautilus/filer-spec-complete.patch'
+        patch = SHELL_PATCH.replace('gnome-shell', 'nautilus').replace('50.3', '50.2.2').replace('1.luma.202', '1.luma.79')
+        base = repo.commit('filer', {series: patch, copy: patch})
+        repo.commit('fix', {'patches/nautilus/0001-x.patch': 'one\n'})
+        args = type('A', (), {'base': base, 'head': 'HEAD'})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ram.cmd_check(args), 0, out.getvalue())
+        self.assertIn('PASS nautilus: 1.luma.79 -> 1.luma.80 at merge', out.getvalue())
+        repo.commit('copy by hand', {copy: patch.replace('1.luma.79', '1.luma.80')})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ram.cmd_check(args), 1)
+        self.assertIn(f'FAIL nautilus: {copy} sets Release 1.luma.80%{{?dist}}; it must be 1.luma.79', out.getvalue())
 
 
 class Workflows(unittest.TestCase):
