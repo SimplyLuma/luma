@@ -150,6 +150,8 @@ grep -qx 'SystemdService=luma-background-wake.service' \
 - An unreadable or malformed .flatpak-info is refused, not taken for a native
   process; a Flatpak must be its signed deployment; a process in another
   filesystem is never trusted by its executable.
+- A same-ID Flatpak exported ahead of a system package's desktop entry no
+  longer stops that package's declared agent being generated.
 - Both bus names are owned with DO_NOT_QUEUE; if either is taken the service
   exits with an error instead of running beside the holder.
 
