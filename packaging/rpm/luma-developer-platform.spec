@@ -177,7 +177,7 @@ python3 - <<'PY_CHECK'
 import json
 from pathlib import Path
 rows = [json.loads(line) for line in Path("%{_vpath_builddir}/meson-logs/testlog.json").read_text().splitlines() if line.strip()]
-expected = {"luma-developer-platform:" + name for name in ("semantics", "background-agent", "context", "adopted-context", "media-fader", "scaffold", "application-icon", "window-frame", "welcome", "application-menu", "native-app-updates", "empty-state", "save-sheet", "surface-policy", "surface-backdrop", "window-shape", "window-capture", "restore", "reorder-hint", "media-transport-lcd", "timeline", "mobile-identity", "hidden-width-watch", "first-frame-width", "tv-island")}
+expected = {"luma-developer-platform:" + name for name in ("semantics", "luma-sync", "luma-sync-gi", "background-agent", "context", "adopted-context", "media-fader", "scaffold", "application-icon", "window-frame", "welcome", "application-menu", "native-app-updates", "empty-state", "save-sheet", "surface-policy", "surface-backdrop", "window-shape", "window-capture", "restore", "reorder-hint", "media-transport-lcd", "timeline", "mobile-identity", "hidden-width-watch", "first-frame-width", "tv-island")}
 names = {row["name"] for row in rows}
 # Platform checks, plus LumaUI-1's own part tests, token check and C/Python parity.
 lumaui = {name for name in names if name.startswith("luma-developer-platform:lumaui-")}
@@ -347,6 +347,8 @@ done
 %{_libdir}/girepository-1.0/LumaAppearance-1.typelib
 %{_libdir}/libluma-semantics-1.so.0*
 %{_libdir}/libluma-ui-1.so.0*
+%{_libdir}/libluma-sync-1.so.0*
+%{_libdir}/girepository-1.0/LumaSync-1.typelib
 %{_libdir}/girepository-1.0/LumaSemantics-1.typelib
 %{_libdir}/girepository-1.0/LumaUI-1.typelib
 %{_datadir}/dbus-1/interfaces/org.projectluma.SemanticBroker1.xml
@@ -368,10 +370,13 @@ done
 %{_datadir}/gir-1.0/LumaAppearance-1.gir
 %{_libdir}/libluma-semantics-1.so
 %{_libdir}/libluma-ui-1.so
+%{_libdir}/libluma-sync-1.so
+%{_libdir}/pkgconfig/luma-sync-1.pc
 %{_libdir}/pkgconfig/luma-semantics-1.pc
 %{_libdir}/pkgconfig/luma-ui-1.pc
 %{_datadir}/gir-1.0/LumaSemantics-1.gir
 %{_datadir}/gir-1.0/LumaUI-1.gir
+%{_datadir}/gir-1.0/LumaSync-1.gir
 %{_datadir}/luma-platform/
 
 %files sdk
@@ -382,6 +387,12 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- LumaSyncStore (libluma-sync-1, LumaSync-1): an app's own records, assets
+  and leases on every device of the person's account through the Sync
+  portal (ADR-057), on GIO alone; without the portal everything works from
+  the app's data folder (status unavailable).
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.156
 - Phone sheets: save prompts, app questions and delete confirmations rise
   from the action bar's place on phones, tablets and the Fold; a swipe down
