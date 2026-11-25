@@ -24,7 +24,14 @@ from .valet_access import NEVER, install_access_style
 from .valet_kind import UNCHANGED, Sheet
 
 _AMBER = oklch_rgba(0.75, 0.13, 75)
+# v73 --fill-1 (luma-73.css); @luma_fill is lighter (.038 dark, .04 light)
+_FILL1_LIGHT = oklch_rgba(0.2, 0.01, 265, .05)
+_FILL1_DARK = "rgba(255, 255, 255, 0.06)"
 _STYLE = f"""
+/* ak.css boxes on --fill-1 */
+.valet-kind-plain, .valet-kind-no, .valet-kind-svc, .valet-kind-cmd {{ background: {_FILL1_LIGHT}; }}
+.luma-treatment-dark .valet-kind-plain, .luma-treatment-dark .valet-kind-no, .luma-treatment-dark .valet-kind-svc,
+.luma-treatment-dark .valet-kind-cmd {{ background: {_FILL1_DARK}; }}
 /* ak.css .ak-ctl: the Full control tag, the Full access mark's amber with cpu */
 .valet-kind-ctl {{ padding: 1px 7px 1px 5px; border-radius: 6px; border-spacing: 4px; margin-right: 3px;
   color: {oklch_rgba(0.5, 0.12, 65)}; background: {oklch_rgba(0.75, 0.13, 75, .2)}; }}
@@ -34,10 +41,10 @@ _STYLE = f"""
 .valet-kind-line > label {{ font-size: 12.5px; line-height: 17px; color: @luma_muted; }}
 .valet-kind-file {{ margin-top: 3px; font-size: 12px; line-height: 16px; color: @luma_muted; }}
 /* .vlic.ak-plain: a package that won't be installed, no colour */
-.valet-kind-plain {{ background: @luma_fill; box-shadow: inset 0 0 0 1px @luma_border; }}
+.valet-kind-plain {{ box-shadow: inset 0 0 0 1px @luma_border; }}
 .valet-kind-plain > image {{ color: @luma_muted; }}
 /* .ak-no: one neutral card */
-.valet-kind-no {{ margin-top: 22px; padding: 14px 16px 13px; border-radius: 14px; background: @luma_fill; }}
+.valet-kind-no {{ margin-top: 22px; padding: 14px 16px 13px; border-radius: 14px; }}
 .valet-kind-no-head {{ border-spacing: 8px; }}
 .valet-kind-no-head > image {{ -gtk-icon-size: 16px; color: @luma_muted; }}
 .valet-kind-no-head > label {{ font-size: 14px; line-height: 20px; font-weight: 650; color: @luma_ink; }}
@@ -49,9 +56,8 @@ _STYLE = f"""
 .valet-kind-note > image {{ -gtk-icon-size: 15px; color: @luma_muted; margin-top: 1px; }}
 .valet-kind-note > label {{ font-size: 12.5px; line-height: 18px; color: @luma_ink_secondary; }}
 /* .ap-opt.ak-f: a full-control card's glyphs in amber */
-.valet-level.full image, .valet-phone-row.full > box > image {{ color: {oklch_rgba(0.55, 0.12, 65)}; }}
-.luma-treatment-dark .valet-level.full image, .luma-treatment-dark .valet-phone-row.full > box > image {{
-  color: {oklch_rgba(0.82, 0.12, 75)}; }}
+.valet-level.full image {{ color: {oklch_rgba(0.55, 0.12, 65)}; }}
+.luma-treatment-dark .valet-level.full image {{ color: {oklch_rgba(0.82, 0.12, 75)}; }}
 /* .ak-conseq: the Full access box, with cpu */
 .valet-kind-conseq {{ margin-top: 28px; padding: 13px 15px 12px; border-radius: 14px;
   background: {oklch_rgba(0.75, 0.13, 75, .1)}; box-shadow: inset 0 0 0 1px {oklch_rgba(0.75, 0.13, 75, .25)}; }}
@@ -59,7 +65,9 @@ _STYLE = f"""
 .valet-kind-conseq-head > image {{ -gtk-icon-size: 15px; color: {oklch_rgba(0.55, 0.12, 65)}; }}
 .luma-treatment-dark .valet-kind-conseq-head > image {{ color: {oklch_rgba(0.82, 0.12, 75)}; }}
 .valet-kind-conseq-head > label {{ font-size: 13px; line-height: 19px; font-weight: 650; color: @luma_ink; }}
-.valet-kind-conseq label.item, .valet-kind-conseq label.dot {{ font-size: 12.5px; line-height: 18px; color: @luma_ink_secondary; }}
+.valet-kind-conseq label.item {{ font-size: 12.5px; line-height: 18px; color: @luma_ink_secondary; }}
+/* li::marker: Chromium's 4 px disc, centred 7 px into the 20 px gutter and 9.3 px below the line top; a • glyph sat 3 px right and drew 2.6 px */
+.valet-kind-conseq .disc {{ margin: 7px 0 0 5px; min-width: 4px; min-height: 4px; border-radius: 999px; background: @luma_ink_secondary; }}
 .valet-kind-conseq .items {{ margin-top: 6px; border-spacing: 2px; }}
 .valet-kind-conseq label.after {{ margin-top: 8px; font-size: 12.5px; line-height: 18px; color: @luma_muted; }}
 /* .ak-done: the command is the result */
@@ -70,7 +78,7 @@ _STYLE = f"""
 .valet-kind-ok.wait > image {{ color: {oklch_rgba(0.55, 0.12, 65)}; }}
 .luma-treatment-dark .valet-kind-ok.wait > image {{ color: {oklch_rgba(0.82, 0.12, 75)}; }}
 /* .ak-svc: the service row after a full-control install */
-.valet-kind-svc {{ margin-top: 12px; padding: 11px 16px; border-radius: 12px; border-spacing: 12px; background: @luma_fill; }}
+.valet-kind-svc {{ margin-top: 12px; padding: 11px 16px; border-radius: 12px; border-spacing: 12px; }}
 .valet-kind-svc > image {{ -gtk-icon-size: 17px; color: @luma_muted; }}
 .valet-kind-svc label.name {{ font-family: "IBM Plex Mono", monospace; font-size: 14px; line-height: 20px; font-weight: 500; color: @luma_ink; }}
 .valet-kind-svc label.state {{ font-size: 12.5px; line-height: 18px; color: @luma_muted; }}
@@ -83,14 +91,15 @@ _STYLE = f"""
 .valet-phone .valet-kind-one .valet-access-heading {{ margin: 0 4px 9px; }}
 .valet-phone .valet-kind-route {{ margin: 0 4px; }}
 .valet-kind-ok > label {{ font-size: 14px; line-height: 20px; font-weight: 650; color: @luma_ink; }}
-.valet-kind-cmd {{ margin-top: 12px; padding: 10px 10px 10px 16px; border-radius: 12px; border-spacing: 10px; background: @luma_fill; }}
+.valet-kind-cmd {{ margin-top: 12px; padding: 10px 10px 10px 16px; border-radius: 12px; border-spacing: 10px; }}
 .valet-kind-cmd > label.cmd {{ font-family: "IBM Plex Mono", monospace; font-size: 17px; line-height: 22px; font-weight: 500; color: @luma_ink; }}
 .valet-kind-cmd > label.more {{ font-size: 12.5px; color: @luma_muted; }}
 .valet-kind-done > label.quiet {{ margin-top: 8px; font-size: 12.5px; line-height: 18px; color: @luma_muted; }}
 /* the primary while no route is chosen: dimmed (.ak-bar .bt.key.off), never hidden */
 .valet-kind-off {{ opacity: .45; }}
 /* phone (.ap-ph): the em on its own line, the boxes on the 4 px inset */
-.valet-kind-phem {{ margin: 4px 4px 0; font-size: 12px; line-height: 17px; color: @luma_muted; }}
+/* .ak-phem sits 4 px under an 18.2 px .vlp-h; Valet's heading line is 19 */
+.valet-kind-phem {{ margin: 3px 4px 0; font-size: 12px; line-height: 17px; color: @luma_muted; }}
 .valet-phone .valet-kind-note {{ margin: 14px 4px 0; }}
 .valet-phone .valet-kind-conseq {{ margin: 16px 4px 0; }}
 .valet-phone .valet-kind-done {{ margin: 18px 4px 0; }}
@@ -208,10 +217,14 @@ def _conseq(sheet: Sheet, phone: bool) -> Gtk.Box:
     for text in sheet.consequences[1:]:
         # ul { padding-left: 20px }: the disc in the 20 px gutter, the words after it.
         item = Gtk.Box(spacing=0)
-        dot = _label("•", "dot", xalign=0.6)
-        dot.set_valign(Gtk.Align.START)
-        dot.set_size_request(20, -1)
-        item.append(dot)
+        gutter = Gtk.Box()
+        gutter.set_size_request(20, -1)
+        disc = Gtk.Box()
+        disc.add_css_class("disc")
+        disc.set_halign(Gtk.Align.START)
+        disc.set_valign(Gtk.Align.START)
+        gutter.append(disc)
+        item.append(gutter)
         words = _label(text, "item", wrap=True)
         words.set_hexpand(True)
         item.append(words)

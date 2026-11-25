@@ -26,6 +26,7 @@ from luma_appkit import (ActionCenter, AppIcon, BarAction, BarProgress, ScrollVi
                          apply_type, icons)
 from luma_appkit import lumaui_tokens as kit_tokens
 from luma_appkit.structure_adapt import WidthWatch
+from luma_appkit.lumaui import oklch_rgba
 from luma_appkit.widgets import add_style_builder
 
 #: Below this window width Valet draws the phone page (v71 `vlNarrow`: under 560; the kit's phone tier).
@@ -128,6 +129,15 @@ button.valet-phone-row.choice { min-height: 42px; }
   --lumaui-ac-control-padding-x: 18px; --lumaui-ac-icon: 24px; }
 .lumaui-action-center.valet-tv button.lumaui-bar-button { font-size: 19.5px; }
 .lumaui-action-center.valet-tv box.lumaui-ac-row.word-pair button.lumaui-bar-button.text { min-width: 81px; }
+"""
+# ak.css .vlp-row.ak-f: a full-control row's glyph in amber. It lives with the row glyph rule above:
+# GTK takes the first provider that sets a property, so the kind sheet's own style can't recolour it.
+_STYLE += f"""
+.valet-phone-row.full > box > image {{ color: {oklch_rgba(0.55, 0.12, 65)}; }}
+.luma-treatment-dark .valet-phone-row.full > box > image {{ color: {oklch_rgba(0.82, 0.12, 75)}; }}
+/* v71 .vlp-row's rule is --hair; @luma_hairline has no dark value, so it drew a dark line on the dark well */
+.luma-treatment-dark .valet-phone-row {{ box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.075); }}
+.luma-treatment-dark .valet-phone-row:last-child {{ box-shadow: none; }}
 """
 _style_loaded: set[int] = set()
 

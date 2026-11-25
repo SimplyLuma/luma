@@ -1,7 +1,7 @@
 {
  "app": "app-model-kind",
  "title": "App model: Valet's sheet for a package file without a launcher",
- "about": "Valet's kind sheet (ADR-052 step 4 wiring; app-model-steps45 SPEC S4) against design-center ec8ff07 mockups/app-model-45/kind.html. Pixel mode, as app-perms-install: the app PNGs are 2x crops of the real Valet window (LUMA_VALET_STATE=kind-<state>, tests/fixtures/valet-kind.json), captured by this scenario's gtk section with LUMAUI_CONFORM_PNG_SCALE=2 and cropped at the main column's content origin (desktop) or the phone column's (phone) to the reference's #stage. The reference's flat window fill is replaced with Valet's main-column surface as measured in the capture. Glyphs at LumaUI's 1.6 stroke. Valet keeps its own header and its action row at the window's foot (valet-keeps-its-header): the verdict is over the sheet's body; the header's kind line, tag and the bar are checked in the screenshots and tests/test_valet_kind.py.",
+ "about": "Valet's kind sheet (ADR-052 step 4 wiring; app-model-steps45 SPEC S4) against design-center ec8ff07 mockups/app-model-45/kind.html. Pixel mode, as app-perms-install: the app PNGs are 2x crops of the real Valet window (LUMA_VALET_STATE=kind-<state>, tests/fixtures/valet-kind.json), captured by this scenario's gtk section with LUMAUI_CONFORM_PNG_SCALE=2 and cropped at the main column's content origin (desktop) or the phone column's (phone) to the reference's #stage. The reference's flat window fill is replaced with Valet's main-column surface as measured in the capture. Glyphs at LumaUI's 1.6 stroke. Valet keeps its own header and its action row at the window's foot (valet-keeps-its-header): the verdict is over the sheet's body; the header's kind line, tag and the bar are checked in the screenshots and tests/test_valet_kind.py. On a phone the reference's #stage is a flex item of .win (luma-73.css display: flex) and shrink-wraps a short sheet (full-pick 290 px, a done sheet 220-350 px) while ask's list fills the 368 px column of the 400 px .vlph window; the scenario lets #stage fill that column (flex: 1 1 auto), as the phone page does, so the lists and cards measure at the column's width in every state.",
  "spec": {
   "root": "design-center",
   "url": "mockups/app-model-45/kind.html?state=ask",
@@ -21,6 +21,9 @@
    {
     "eval": "(() => { const d = document.documentElement.dataset, ph = d.posture === 'phone'; document.querySelector('#w-valet').style.background = d.mode === 'light' ? (ph ? 'rgb(236, 238, 241)' : 'rgb(220, 222, 225)') : (ph ? 'rgb(32, 33, 37)' : 'rgb(28, 27, 31)'); })()",
     "wait": 100
+   },
+   {
+    "eval": "/* phone-column */ (() => { if (document.documentElement.dataset.posture === 'phone') document.getElementById('stage').style.flex = '1 1 auto'; })()"
    }
   ],
   "scale": 2
