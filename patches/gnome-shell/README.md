@@ -965,3 +965,17 @@ banners, offers and the overlay indicator draw icons as before. Tests: `icon-mas
 (in `%check`); conform `shelf-dock` (pixel mode, against shelf-2). Shell .206.
 
 `0399-st-clamp-negative-margins-and-padding.patch`: StThemeNode stores margins and padding unsigned, so a negative value (`margin-left: -2px`) read back as 4294967294 px and the actor asked for a ~4.3e9 px width; its parent then laid out at 0 px (Connect Sync's phone page, #543). Clutter margins can't be negative, so St clamps a negative margin or padding to 0. `src/st/test-theme.c` covers both. Shell .207.
+
+`0402-passwordless-accounts-lock.patch`: every lock locks, also for an
+account without a password. ScreenShield.lock() used to set the session
+locked only when the account had a password, so for one without, the shield
+went down at the first user activity, LockedHint stayed false, and `loginctl
+lock-sessions`, `loginctl lock-session` and ScreenSaver.Lock (Super+L, via
+gnome-settings-daemon) didn't lock. Now the unlock dialog of an account
+without a password stays on the curtain on every form, and lifting it
+(click, key, scroll or swipe) deactivates the shield with no authentication
+prompt. `tests/gnome-shell/session-restore/passwordless-lock.sh` (as root in
+the dev container: a user with a password and one without, under
+fake-logind) checks each route locks with LockedHint, that activity keeps it
+locked, and that a click asks for the password or, without one, enters.
+The number is assigned at merge.
