@@ -63,10 +63,12 @@ def _pidfd_pid(fd: int) -> int:
 
 
 def _same_host(pid: int, proc: Path) -> bool:
+    # Compared with init, not this service: PrivateTmp and ProtectSystem give
+    # the service a mount namespace of its own, which no caller shares.
     try:
-        root, host = (proc / str(pid) / "root").stat(), (proc / "self/root").stat()
+        root, host = (proc / str(pid) / "root").stat(), (proc / "1/root").stat()
         return ((root.st_dev, root.st_ino) == (host.st_dev, host.st_ino)
-                and os.readlink(proc / str(pid) / "ns/mnt") == os.readlink(proc / "self/ns/mnt"))
+                and os.readlink(proc / str(pid) / "ns/mnt") == os.readlink(proc / "1/ns/mnt"))
     except OSError:
         return False
 

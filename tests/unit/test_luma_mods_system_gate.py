@@ -23,15 +23,15 @@ class Proc:
     def __init__(self):
         self.root = Path(tempfile.mkdtemp(prefix='mods-proc-'))
         self.pid = 4321
-        (self.root / 'self/ns').mkdir(parents=True)
-        os.symlink('/', self.root / 'self/root')
-        os.symlink(os.readlink('/proc/self/ns/mnt'), self.root / 'self/ns/mnt')
+        (self.root / '1/ns').mkdir(parents=True)
+        os.symlink('/', self.root / '1/root')
+        os.symlink('mnt:[4026531841]', self.root / '1/ns/mnt')
         self.base = self.root / str(self.pid)
         (self.base / 'ns').mkdir(parents=True)
 
     def host(self, exe='/usr/bin/python3', script='/usr/bin/luma-mods'):
         os.symlink('/', self.base / 'root')
-        os.symlink(os.readlink('/proc/self/ns/mnt'), self.base / 'ns/mnt')
+        os.symlink('mnt:[4026531841]', self.base / 'ns/mnt')
         os.symlink(exe, self.base / 'exe')
         (self.base / 'cmdline').write_bytes(b'/usr/bin/python3\0' + script.encode() + b'\0')
 
