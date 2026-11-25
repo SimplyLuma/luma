@@ -118,7 +118,16 @@ class Sync:
         """Nothing new on the Hub since the last full cycle, and nothing new here: skip the cycle entirely."""
         if remote_seq is None or remote_seq != self.local.get("cycle_seq"):
             return False
+        if self.waiting_and_quiet():
+            return False
         return self.local_fingerprint() == self.local.get("cycle_local")
+
+    def waiting_and_quiet(self) -> bool:
+        """Newer state waited on an app that is quiet now (it may have closed while the last cycle ran)."""
+        for app in appdata.targets(self.hub.device):
+            if self.appdata.info(app).get("state") == "waiting" and (self.watcher.quiet(app) if self.watcher else app not in quiet_points.running()):
+                return True
+        return False
 
     def cycle(self, *, only_app: str | None = None, remote_seq: int | None = None) -> dict:
         settings = self.settings()
@@ -137,6 +146,9 @@ class Sync:
             except HubError as error:
                 if error.status == 401:
                     return self._record("revoked", "This device was removed from Luma Connect.")
+                if error.code == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
+                    return self._record("attention", "Sync isn't open to this account yet. Everything on this device stays.",
+                                        code="not_enabled")
                 raise
             except SyncStateError as error:
                 return self._record("attention", str(error), code=error.code)
@@ -241,6 +253,7 @@ class Sync:
     # ------------------------------------------------------------ app data
     def sync_appdata(self, only_app: str | None = None) -> None:
         targets = appdata.targets(self.hub.device)
+        waiting: set[str] = set()
         for app, target in sorted(targets.items()):
             if only_app and app != only_app:
                 continue
@@ -257,8 +270,12 @@ class Sync:
                     raise
                 log.info("%s: waiting for its zone key to be replaced", app)
                 continue
+            if state == "waiting" and not quiet:
+                waiting.add(app)
             if state != before:
                 self.emit("RestoreChanged", app)
+        if waiting and self.watcher is not None:
+            self.watcher.wait_for(waiting)      # applied when each is quiet, whether or not its close is seen
 
     # ------------------------------------------------------------ joins (existing devices)
     def _joins(self) -> None:
@@ -309,8 +326,8 @@ class Sync:
             attention = {"reason": "new_recovery_key", "at": replaced.get("at"),
                          "detail": "Your recovery key was replaced when the device that kept it was removed. "
                                    "Write down the new one; the old words no longer work."}
-        elif last.get("code") == "keys_unreadable":
-            attention = {"reason": "keys_unreadable", "detail": last.get("detail", "")}
+        elif last.get("code") in {"keys_unreadable", "not_enabled"}:
+            attention = {"reason": last["code"], "detail": last.get("detail", "")}
         elif last.get("code") == "quota":
             attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}
         conflicts = [c for c in self.local.get("conflicts", []) if time.time() - c["at"] < 86400]
