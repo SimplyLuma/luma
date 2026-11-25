@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep Luma's records from every Flatpak when Flatpak's overrides change
+Documentation=https://simplyluma.com/apps
+
+[Path]
+PathChanged=%h/.local/share/flatpak/overrides/global
+PathChanged=%h/.local/share/flatpak/overrides
+Unit=luma-flatpak-guard.service
+
+[Install]
+WantedBy=default.target
