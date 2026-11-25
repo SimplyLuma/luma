@@ -79,6 +79,23 @@ class GlobalOverride(unittest.TestCase):
             self.assertEqual(flatpak_guard.assert_global(runner=runner, path=override), ["xdg-run/luma-permissions"])
             self.assertIn("~/Projects", flatpak_guard.current(override))
 
+    def test_flatpak_instance_records_stay_out_of_the_global_override(self):
+        with Session() as session:
+            override = session.home / ".local/share/flatpak/overrides/global"
+            override.parent.mkdir(parents=True, exist_ok=True)
+            uid = os.getuid()
+            override.write_text("[Context]\nfilesystems=~/Projects;!xdg-run/.flatpak;!/run/user/%d/.flatpak;!xdg-data/luma;\n"
+                                "\n[Session Bus Policy]\norg.example.X=none\n" % uid)
+
+            def runner(command, **_keywords):
+                return subprocess.CompletedProcess(command, 0, "", "")
+            added = flatpak_guard.assert_global(runner=runner, path=override)
+            self.assertFalse([place for place in added if place.endswith("/.flatpak")])
+            entries = flatpak_guard.current(override)
+            self.assertEqual(entries, ["~/Projects", "!xdg-data/luma"])
+            self.assertIn("org.example.X=none", override.read_text())
+            self.assertIn("xdg-run/.flatpak", flatpak_guard.guarded())  # still taken from any app that asks
+
     @unittest.skipUnless(shutil.which("flatpak"), "needs flatpak")
     def test_flatpak_takes_them_in_a_global_override(self):
         with Session() as session:
@@ -87,8 +104,10 @@ class GlobalOverride(unittest.TestCase):
                 flatpak_guard.assert_global()
                 shown = subprocess.run(["flatpak", "override", "--user", "--show"], capture_output=True, text=True,
                                        env=env).stdout
-            for place in ("xdg-data/luma", "xdg-run/luma-permissions", "xdg-run/.flatpak", "~/.local/share/luma"):
+            for place in ("xdg-data/luma", "xdg-run/luma-permissions", "xdg-run/.dbus-proxy", "~/.local/share/luma"):
                 self.assertIn(f"!{place};", shown)
+            # flatpak binds every sandbox's instance record there: removed globally, nothing starts.
+            self.assertNotIn("!xdg-run/.flatpak;", shown)
             self.assertEqual(flatpak_guard.missing(session.home / ".local/share/flatpak/overrides/global"), [])
 
     def test_units_run_at_sign_in_and_on_every_change(self):

@@ -1196,13 +1196,47 @@ def current(path: Path) -> list[str]:
     return [item.strip() for item in value.split(";") if item.strip()]
 
 
+# flatpak binds each sandbox's own instance record under xdg-run/.flatpak. Removed in the global
+# override, that folder is hidden from every sandbox and the bind fails ("bwrap: Destination is not
+# a directory"), so no Flatpak starts. It stays out of the global override; a grant of it is still
+# taken away per application (cancellations; luma_strip_filesystems in Luma's flatpak).
+OPEN_IN_GLOBAL = (".flatpak",)
+
+
+def global_places(*, uid: int | None = None) -> list[str]:
+    """The guarded places the global override removes: all but flatpak's own instance records."""
+    return [place for place in guarded(uid=uid) if place.rsplit("/", 1)[-1] not in OPEN_IN_GLOBAL]
+
+
 def missing(path: Path | None = None) -> list[str]:
     entries = set(current(path or global_override()))
-    return [place for place in guarded() if f"!{place}" not in entries]
+    return [place for place in global_places() if f"!{place}" not in entries]
+
+
+def _drop_stale(path: Path) -> list[str]:
+    """Take out removals an earlier guard wrote that stop every Flatpak from starting."""
+    stale = {f"!{place}" for place in guarded()} - {f"!{place}" for place in global_places()}
+    entries = current(path)
+    if not stale.intersection(entries):
+        return []
+    parser = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    parser.optionxform = str  # type: ignore[assignment]
+    parser.read_string(path.read_text(encoding="utf-8"))
+    kept = [entry for entry in entries if entry not in stale]
+    parser.set("Context", "filesystems", "".join(f"{entry};" for entry in kept))
+    temporary = path.with_name(f".{path.name}.luma")
+    with temporary.open("w", encoding="utf-8") as stream:
+        parser.write(stream, space_around_delimiters=False)
+    os.replace(temporary, path)
+    return [entry for entry in entries if entry in stale]
 
 
 def assert_global(*, runner=subprocess.run, path: Path | None = None) -> list[str]:
     """Add whatever guarded place this person's global override lacks. Returns what was added."""
+    try:
+        _drop_stale(path or global_override())
+    except (OSError, UnicodeError, configparser.Error):
+        pass
     absent = missing(path)
     if not absent:
         return []
