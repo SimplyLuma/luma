@@ -335,6 +335,7 @@ export class TvPresentation {
         // Home: the hero carries what another device was playing (Continue).
         this._hero = new TvContinueHero(this);
         this._pages.home.add_child(this._hero.actor);
+        this._home.insert_child_above(this._hero.backdrop, this._backdrop);
         if (this._continue) this._hero.set(this._continue.offer, this._continue.play);
         // Apps: the grid of wide tiles, or the empty state.
         this._grid = new St.Widget({layout_manager: new Clutter.FixedLayout()});
@@ -415,6 +416,7 @@ export class TvPresentation {
         this._home.set_position(monitor.x, monitor.y);
         this._home.set_size(monitor.width, monitor.height);
         this._backdrop.set_size(monitor.width, monitor.height);
+        this._hero.backdrop.set_size(monitor.width, monitor.height);
         for (const page of PAGES) this._pages[page].set_size(monitor.width, monitor.height);
         this._track.set_position(layout.safe_x * u, bar.top * u);
         this._track.set_height(bar.height * u);
@@ -743,6 +745,7 @@ export class TvPresentation {
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 onComplete: () => { if (!on && this._page !== name) actor.hide(); }});
         }
+        this._hero?.showBackdrop(page === 'home', TOKENS.motion.page_ms);
     }
 
     _items() {
