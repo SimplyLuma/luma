@@ -60,7 +60,8 @@ from . import lumaui_tokens as tokens  # noqa: E402
 # 14: AppWindow.set_hidden_from_capture() and .hidden_from_capture (C luma_window_set_hidden_from_capture).
 # 15: luma_appkit.restore (enable, restore, reason); AppWindow.restore_key, save_state(), restore_state(),
 #     documents() (C LumaRestore, luma_window_set_restore_key).
-LUMAUI_API_LEVEL = 15
+# 16: ActionEditor(target=) (C luma_action_editor_set_target): an editor bound to the content it edits.
+LUMAUI_API_LEVEL = 16
 
 _PACKAGE = Path(__file__).resolve().parent
 _portable_installed: set[int] = set()
