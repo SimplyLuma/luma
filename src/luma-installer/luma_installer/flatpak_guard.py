@@ -343,41 +343,26 @@ def luma_origin(app: str, data_home: Path | None = None) -> bool:
     return deploy.exists() and _origin(deploy) == LUMA_REMOTE and luma_remote_pinned()
 
 
-def reserved_id(app: str, grants: dict | None = None, services: list[str] | None = None) -> bool:
-    """An ID that would own names others answer to: inside a reserved namespace (``reserved_ids``
-    in the list), or equal to or a prefix of a session service's name (``services``)."""
-    prefixes = (grants or narrow_grants()).get("reserved_ids", {}).get("prefixes", [])
+def reserved_id(app: str, grants: dict | None = None) -> bool:
+    """An ID that would own names others answer to: inside a reserved namespace, or equal to or
+    above a session service's name (``reserved_ids`` in the list). From the list only, never from
+    what happens to be on the bus, so it is the same whether or not anything is running."""
+    reserved = (grants or narrow_grants()).get("reserved_ids", {})
+    prefixes = reserved.get("prefixes", [])
     if any(app == prefix.rstrip(".") or app.startswith(prefix) or prefix.startswith(app + ".") for prefix in prefixes):
         return True
-    return any(name == app or name.startswith(app + ".") for name in services or [])
+    return any(name == app or name.startswith(app + ".") for name in reserved.get("services", []))
 
 
-_SERVICES: list[list[str]] = []
-
-
-def session_service_names(data_home: Path | None = None) -> list[str]:
-    """Well-known names on the session bus, running or activatable, that no Flatpak provides
-    (a Flatpak's own exported services are its own names)."""
-    if _SERVICES:
-        return _SERVICES[0]
-    names: set[str] = set()
-    try:
-        import gi
-        gi.require_version("Gio", "2.0")
-        from gi.repository import Gio, GLib
-        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        for method in ("ListNames", "ListActivatableNames"):
-            reply = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method,
-                                  None, GLib.VariantType("(as)"), Gio.DBusCallFlags.NONE, 5000, None)
-            names |= {name for name in reply.unpack()[0] if not name.startswith(":")}
-    except Exception:  # noqa: BLE001 - the static list still applies
-        names = set()
-    data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    exported = set()
-    for root in (data_home / "flatpak/exports/share/dbus-1/services", SYSTEM_INSTALLATION / "exports/share/dbus-1/services"):
-        exported |= {path.stem for path in root.glob("*.service")} if root.is_dir() else set()
-    _SERVICES.append(sorted(names - exported - {"org.freedesktop.DBus"}))
-    return _SERVICES[0]
+def reserved_apps(operations) -> list[str]:
+    """Applications in a transaction whose IDs are reserved (flatpak_guard.reserved_id), whatever
+    the bundle or reference said its name was."""
+    found = []
+    for op in operations:
+        parts = (op.get_ref() or "").split("/")
+        if len(parts) >= 2 and parts[0] == "app" and reserved_id(parts[1]):
+            found.append(parts[1])
+    return found
 
 
 def installed_metadata(data_home: Path | None = None) -> dict[str, str]:
@@ -618,8 +603,7 @@ def _filesystem_narrow(key: str, app: str, grants: dict) -> bool:
 
 
 def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
-                         with_luma_flatpak: bool | None = None, first_party: bool = False,
-                         services: list[str] | None = None) -> list[str]:
+                         with_luma_flatpak: bool | None = None, first_party: bool = False) -> list[str]:
     """Why an application is full control: every grant it effectively has that is not on the list
     of narrow grants (``narrow_grants``). Empty: it is not. Unreadable or unknown: full control."""
     grants = narrow_grants()
@@ -631,7 +615,7 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
     reasons: list[str] = []
     if not app:
         reasons.append("no application ID")
-    elif reserved_id(app, grants, services) and not first_party:
+    elif reserved_id(app, grants) and not first_party:
         reasons.append(f"application ID {app} is in a reserved namespace")
     if parser.has_section("Context"):
         reasons += [f"context key {key}" for key, _value in parser.items("Context")
@@ -677,14 +661,13 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
     return reasons
 
 
-def full_control(parser: configparser.ConfigParser, app: str = "", *, first_party: bool = False,
-                 services: list[str] | None = None) -> bool:
+def full_control(parser: configparser.ConfigParser, app: str = "", *, first_party: bool = False) -> bool:
     """Not full control only when every grant it effectively has is a narrow one (``narrow_grants``):
     a document folder, its own data, the display, the GPU and the like. Anything else (home, host,
     any other path, the session bus, a wildcard, host commands, devices=all, anything unknown) can
     reach outside its sandbox or round Luma's covers, and is disclosed as full control, whoever made it."""
     try:
-        return bool(full_control_reasons(parser, app, first_party=first_party, services=services))
+        return bool(full_control_reasons(parser, app, first_party=first_party))
     except Exception:  # noqa: BLE001 - unparsable: full control
         return True
 
@@ -875,7 +858,7 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         places += found_places
         names += found_names
         first = luma_origin(app, data_home)
-        control = control or full_control(parser, app, first_party=first, services=session_service_names(data_home))
+        control = control or full_control(parser, app, first_party=first)
         from .flatpak_permissions import FIRST_PARTY
         if not first and app.startswith(FIRST_PARTY):
             # A Luma name without Luma's origin (a user copy that appeared later, a sideloaded bundle) gets
