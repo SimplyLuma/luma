@@ -4,11 +4,13 @@
 Shell: one graphical session (c1) of the current user, its Lock and Unlock
 signals, LockedHint, and the Manager calls the Shell makes at start-up.
 
-  fake-logind.py [--lock-after SECONDS] [--log FILE]
+  fake-logind.py [--lock-after SECONDS] [--log FILE] [--uid UID --user NAME]
 
 With /run/systemd/seats present the Shell takes logind as there and builds
 its screen shield. --lock-after emits what `loginctl lock-sessions` emits
-(Lock on every session) so a test can see whether the Shell locks."""
+(Lock on every session) so a test can see whether the Shell locks. --uid and
+--user make the session another user's (the stand-in itself runs as root,
+which owns org.freedesktop.login1)."""
 import argparse
 import os
 import sys
@@ -23,6 +25,7 @@ XML = """<node>
   <method name="GetUser"><arg type="u" direction="in"/><arg type="o" direction="out"/></method>
   <method name="ListSessions"><arg type="a(susso)" direction="out"/></method>
   <method name="LockSessions"/>
+  <method name="LockSession"><arg type="s" direction="in"/></method>
   <method name="UnlockSessions"/>
   <method name="Inhibit"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="h" direction="out"/></method>
   <method name="CanSuspend"><arg type="s" direction="out"/></method>
@@ -57,6 +60,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--lock-after", type=float, default=0)
     parser.add_argument("--log", default="")
+    parser.add_argument("--uid", type=int, default=os.getuid())
+    parser.add_argument("--user", default=os.environ.get("USER", "root"))
     args = parser.parse_args()
     log = open(args.log, "a") if args.log else sys.stderr
     info = Gio.DBusNodeInfo.new_for_xml(XML)
@@ -79,10 +84,11 @@ def main() -> int:
         if method in ("GetSession", "GetSessionByPID"):
             inv.return_value(GLib.Variant("(o)", (SESSION,)))
         elif method == "GetUser":
-            inv.return_value(GLib.Variant("(o)", (f"/org/freedesktop/login1/user/_{os.getuid()}",)))
+            inv.return_value(GLib.Variant("(o)", (f"/org/freedesktop/login1/user/_{args.uid}",)))
         elif method == "ListSessions":
-            inv.return_value(GLib.Variant("(a(susso))", ([("c1", os.getuid(), os.environ.get("USER", "root"), "seat0", SESSION)],)))
-        elif method == "LockSessions":
+            inv.return_value(GLib.Variant("(a(susso))", ([("c1", args.uid, args.user, "seat0", SESSION)],)))
+        elif method in ("LockSessions", "LockSession"):
+            # `loginctl lock-sessions`, or `loginctl lock-session c1`: Lock on the session.
             emit_all("Lock")
             inv.return_value(None)
         elif method == "UnlockSessions":
@@ -116,7 +122,7 @@ def main() -> int:
     bus.register_object("/org/freedesktop/login1", iface["org.freedesktop.login1.Manager"], manager, None, None)
     for path in session_paths():
         bus.register_object(path, iface["org.freedesktop.login1.Session"], session_call, session_prop, None)
-    for path in (f"/org/freedesktop/login1/user/_{os.getuid()}", "/org/freedesktop/login1/user/self"):
+    for path in (f"/org/freedesktop/login1/user/_{args.uid}", "/org/freedesktop/login1/user/self"):
         bus.register_object(path, iface["org.freedesktop.login1.User"], None, user_prop, None)
     # GDM's manager: the Shell builds its screen shield only under a display manager it knows.
     bus.register_object("/org/gnome/DisplayManager/Manager", iface["org.gnome.DisplayManager.Manager"],

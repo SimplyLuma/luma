@@ -1013,3 +1013,17 @@ must be a regular file. Refusals are ACCESS_DENIED and logged once.
 one that exits (or is left unreaped) mid-check, a pid taken mid-check
 (ns_last_pid; SKIP where /proc/sys is read-only), each unreadable detail, a
 broker without ProcessFD, and no fd left open. The number is assigned at merge.
+
+`0402-passwordless-accounts-lock.patch`: every lock locks, also for an
+account without a password. ScreenShield.lock() used to set the session
+locked only when the account had a password, so for one without, the shield
+went down at the first user activity, LockedHint stayed false, and `loginctl
+lock-sessions`, `loginctl lock-session` and ScreenSaver.Lock (Super+L, via
+gnome-settings-daemon) didn't lock. Now the unlock dialog of an account
+without a password stays on the curtain on every form, and lifting it
+(click, key, scroll or swipe) deactivates the shield with no authentication
+prompt. `tests/gnome-shell/session-restore/passwordless-lock.sh` (as root in
+the dev container: a user with a password and one without, under
+fake-logind) checks each route locks with LockedHint, that activity keeps it
+locked, and that a click asks for the password or, without one, enters.
+The number is assigned at merge.
