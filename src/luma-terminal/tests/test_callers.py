@@ -49,6 +49,38 @@ class Classify(unittest.TestCase):
             self.assertFalse(callers.classify(':1.4', 9, flatpak('org.gnome.Nautilus'), authenticate).may_run)
 
 
+class OfficialOrigin(unittest.TestCase):
+    """Files is the signed Filer only as the installer's authenticate() decides it:
+    the system installation's luma remote, its pinned key, a signed deployed commit.
+    Driven through callers.py's own wrapper (_authenticate) into the installer."""
+
+    def setUp(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'luma-installer'))
+        try:
+            from luma_installer import app_data_broker, native_app_roles  # noqa: F401
+        except ImportError as error:
+            self.skipTest(f'the installer is not importable here: {error}')
+        self.broker, self.roles = app_data_broker, native_app_roles
+
+    def classify(self, authenticate):
+        with mock.patch.object(self.broker, 'authenticate', authenticate):
+            return callers.classify(':1.4', 9, flatpak('org.gnome.Nautilus'),
+                                    lambda sender: callers._authenticate(None, sender))
+
+    def test_the_official_signed_filer_may_run_programs(self):
+        caller = self.classify(lambda _connection, _sender: 'org.gnome.Nautilus')
+        self.assertEqual((caller.app_id, caller.may_run), ('org.gnome.Nautilus', True))
+
+    def test_the_same_id_from_another_origin_may_not(self):
+        for problem in (self.roles.RoleProblem('other-source', 'org.gnome.Nautilus comes from other'),
+                        self.roles.RoleProblem('unsigned', 'no maintained Luma signature'),
+                        self.roles.RoleProblem('source-invalid', 'the luma remote fails its checks')):
+            with self.subTest(code=problem.code):
+                caller = self.classify(mock.Mock(side_effect=problem))
+                self.assertTrue(caller.sandboxed)
+                self.assertFalse(caller.may_run)
+
+
 class Downloads(unittest.TestCase):
     def test_a_downloaded_program_waits_for_return(self):
         with tempfile.TemporaryDirectory() as tmp:
