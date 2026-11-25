@@ -27,6 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
+sys.path.insert(0, str(HERE))
 from luma_installer import classify as c  # noqa: E402
 
 PRIVILEGED = (c.SYSTEM_MODULE, c.SYSTEM_TOOL)
@@ -40,17 +41,14 @@ def info(data: dict) -> c.PackageInfo:
                              tuple(entry.get("categories") or ())) for entry in data.get("desktop", ())),
         tuple(c.Policy(policy["path"], tuple(policy["exec_paths"]) if policy.get("exec_paths") is not None else None)
               for policy in data.get("policies", ())),
-        tuple(data.get("setuid", ())), tuple(data.get("capabilities", ())))
+        tuple(data.get("setuid", ())), tuple(data.get("capabilities", ())),
+        tuple((item["path"], item.get("exec", "")) for item in data.get("autostart", ())),
+        tuple((item["path"], item.get("exec", "")) for item in data.get("session_services", ())))
 
 
 def labels(path: Path) -> dict[str, tuple[str, str, str]]:
-    out = {}
-    for line in path.read_text().splitlines():
-        if line.startswith(("#", "id\t")) or not line.strip():
-            continue
-        parts = line.split("\t") + ["", "", ""]
-        out[parts[0]] = (parts[1], parts[2], parts[3])
-    return out
+    import labels as label_files
+    return {key: (value.expected, value.adr, value.note, value.alt) for key, value in label_files.read(path).items()}
 
 
 def main() -> int:
@@ -93,12 +91,16 @@ def main() -> int:
         return kind == result.kind or (result.kind == c.CHOICE and kind in result.choices)
 
     agree = [item for item in judged if matches(item[2][0], item[1])]
+    lenient = [item for item in judged if matches(item[2][0], item[1]) or (item[2][3] and matches(item[2][3], item[1]))]
     wrong = [item for item in judged if not matches(item[2][0], item[1])]
     choices = [item for item in judged if item[1].kind == c.CHOICE]
     seen = {row["id"] for row, _, _ in rows}
     not_in_corpus = sorted(set(expected) - seen - set(missing))
     app_privileged = [item for item in judged if item[2][0] == c.APPLICATION and item[1].kind in PRIVILEGED]
     silent = [item for item in judged if item[2][0] not in PRIVILEGED and item[1].kind in PRIVILEGED]
+    windowless = [item for item in judged if c.GUI_LAUNCHER in item[1].flags
+                  and item[1].kind in (c.WORKSPACE, c.CONSOLE_APPLICATION, c.DEVICE_ADD_ON)]
+    inspected = sum(1 for row, _, _ in judged if row["package"].get("inspected"))
     adr_rows = [item for item in judged if item[2][1] not in ("", "-")]
     by_family = Counter(row["id"].split(":")[0] for row, _, _ in judged)
     agree_family = Counter(row["id"].split(":")[0] for row, _, _ in agree)
@@ -113,9 +115,14 @@ def main() -> int:
         f"{len(missing)} names missing from the release; {len(unlabelled)} unlabelled.",
         f"Agreement: {len(agree)}/{len(judged)} = {rate:.2%} "
         f"({', '.join(f'{k} {agree_family[k]}/{v}' for k, v in sorted(by_family.items()))}). Gate: >= 98 %.",
+        f"Counting the labeller's alternative kind too: {len(lenient)}/{len(judged)} = "
+        f"{len(lenient) / max(len(judged), 1):.2%}.",
         f"Applications classified as system modules or system tools: {len(app_privileged)} (gate: 0).",
         f"Non-system packages silently classified as system modules or system tools: {len(silent)} (gate: 0)"
         + (": " + ", ".join(row["id"] for row, _, _ in silent) if silent else "."),
+        f"Packages with a launcher put in a workspace or device add-on: {len(windowless)} (gate: 0)"
+        + (": " + ", ".join(row["id"] for row, _, _ in windowless) if windowless else "."),
+        f"Read from the package file (not only indices): {inspected}/{len(judged)}.",
         f"Choices (the person picks): {len(choices)}; agreeing (label among the candidates): "
         f"{sum(1 for item in choices if item in agree)}.",
         f"Agreement with ADR-052's literal rules (the ADR column where a label disputes them): "
@@ -139,8 +146,8 @@ def main() -> int:
     if not_in_corpus:
         report += ["", "Labelled but not in the corpus (not scored): " + ", ".join(not_in_corpus)]
     (out / "report.txt").write_text("\n".join(report) + "\n")
-    print("\n".join(report[:10]))
-    return 0 if rate >= 0.98 and not app_privileged and not silent else 1
+    print("\n".join(report[:12]))
+    return 0 if rate >= 0.98 and not app_privileged and not silent and not windowless else 1
 
 
 if __name__ == "__main__":

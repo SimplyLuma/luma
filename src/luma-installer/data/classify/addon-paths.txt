@@ -17,7 +17,7 @@
 #            trees and workspace, loaded by the applications' libsane
 # [session]  native code loaded into the session (input-method engines,
 #            Files and Shell extensions, portal backends). Toolkit modules
-#            (GTK, GIO, pixbuf loaders, Qt plugins) are not: they load into
+#            (GTK, GIO, pixbuf loaders, Qt platform plugins) are not: they load into
 #            applications, which have their own trees, so a typed request for
 #            one is a workspace package:
 #            device-wide only as an image-signed system module after an
@@ -47,6 +47,16 @@
 /usr/share/locale-langpack/*
 /usr/share/gnome/help-langpack/*
 /usr/share/X11/xkb/*
+# desktop themes and branding (colour schemes, Plasma themes, window decorations' data)
+/usr/share/color-schemes/*
+/usr/share/plasma/look-and-feel/*
+/usr/share/plasma/desktoptheme/*
+/usr/share/aurorae/*
+/usr/share/lxqt/themes/*
+/usr/share/lxqt/graphics/*
+/usr/share/lxqt/palettes/*
+/usr/share/lxqt/wallpapers/*
+/usr/share/konsole/*.colorscheme
 
 [fonts]
 /usr/share/fonts/*
@@ -86,6 +96,17 @@
 /usr/lib/*/qt*/plugins/kf*/kfileitemaction/*
 /usr/lib/*/qt*/plugins/kf*/thumbcreator/*
 /usr/lib/*/qt*/plugins/dolphin/*
+# Plasma widgets, widget styles, window decorations and settings modules of the desktop
+/usr/share/plasma/plasmoids/*
+/usr/lib*/qt*/plugins/plasma/applets/*
+/usr/lib/*/qt*/plugins/plasma/applets/*
+/usr/lib*/qt*/plugins/plasma/kcms/*
+/usr/lib/*/qt*/plugins/plasma/kcms/*
+/usr/lib*/qt*/plugins/styles/*
+/usr/lib/*/qt*/plugins/styles/*
+/usr/lib*/qt*/plugins/org.kde.kdecoration*/*
+/usr/lib/*/qt*/plugins/org.kde.kdecoration*/*
+/usr/lib*/qt*/qml/org/kde/plasma/*
 # Secret Service providers
 /usr/share/dbus-1/services/org.freedesktop.secrets.service
 # input methods, Files and Shell extensions, portal backends

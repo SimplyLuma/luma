@@ -28,7 +28,10 @@
 #             modems, tracing). A command-line package whose commands are all in
 #             sbin and that links one of these is a command-line system tool:
 #             it needs real root, which a workspace's sudo (mapped root) is not.
-#             Commands only in sbin without one of these are a choice.
+#             Commands only in sbin without one of these, and commands
+#             elsewhere that link one (lsusb, aptitude), are a choice. Package
+#             managers' libraries are here: a tool that changes packages acts on
+#             the system.
 #
 # One fnmatch pattern per line; [dropped], [optional] and [hints] match
 # absolute paths, [admin-libraries] package names.
@@ -120,3 +123,9 @@ device-mapper-libs
 cryptsetup-libs
 e2fsprogs-libs
 libgudev*
+libapt-pkg*
+libapt-inst*
+libdnf*
+librpm*
+libzypp*
+libalpm*

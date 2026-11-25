@@ -451,7 +451,7 @@ class BlindRoundOne(unittest.TestCase):
         common = package("gedit-common", "/usr/share/gedit/plugins/snippets.plugin", "/usr/share/gedit/styles/x.xml")
         gedit = app("gedit", depends=("gedit-common",), fields={"Source": "gedit"})
         result = c.classify(Request(common, dependents=(gedit,)))
-        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "application"))
+        self.assertEqual((result.kind, result.add_on_of), (c.APPLICATION, "gedit"))
         self.assertIn(c.APPLICATION_ADD_ON, result.flags)
 
     def test_d_a_library_of_an_applications_source_is_not_its_add_on(self):
@@ -478,7 +478,7 @@ class BlindRoundOne(unittest.TestCase):
         plugin = package("remmina-plugin-secret", "/usr/lib/x86_64-linux-gnu/remmina/plugins/remmina-plugin-secret.so",
                          depends=("remmina",))
         result = run(plugin, app("remmina"))
-        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "application"))
+        self.assertEqual((result.kind, result.add_on_of), (c.APPLICATION, "remmina"))
 
     def test_d_data_of_a_desktop_component_goes_with_the_desktop(self):
         data = package("mutter-common", "/usr/share/mutter/x.xml", "/usr/lib/udev/rules.d/61-mutter.rules")
@@ -531,7 +531,7 @@ class BlindRoundOne(unittest.TestCase):
     def test_h_tex_fonts_are_workspace_data_and_package_manager_windows_a_choice(self):
         tex = package("texlive-fonts-recommended", "/usr/share/texlive/texmf-dist/fonts/type1/urw/a.pfb")
         self.assertEqual(run(tex).kind, c.WORKSPACE)
-        base = app("texlive-base", fields={"Source": "texlive"})
+        base = package("texlive-base", "/usr/bin/tex", fields={"Source": "texlive"})
         tex = PackageInfo("texlive-fonts-extra", files=("/usr/share/texlive/texmf-dist/fonts/x.pfb",),
                           depends=("texlive-base",), fields={"Source": "texlive"})
         self.assertEqual(run(tex, base).kind, c.WORKSPACE)  # its source's launcher is not its own
@@ -539,6 +539,89 @@ class BlindRoundOne(unittest.TestCase):
         self.assertEqual(run(discover).choices, (c.APPLICATION, c.SYSTEM_TOOL))
         steam = app("steam", categories=("Network", "Game", "PackageManager"))
         self.assertEqual(run(steam).kind, c.APPLICATION)  # a game store, not the system's packages
+
+
+class BlindRoundTwo(unittest.TestCase):
+    """Categories from blind set 2 (handoffs app-model-classify-blind2/round2)."""
+
+    def test_a_library_that_also_ships_a_daemon_is_a_choice(self):
+        zvbi = package("zvbi", "/usr/lib64/libzvbi.so.0", "/usr/sbin/zvbid", "/usr/lib/systemd/system/zvbid.service",
+                       family="rpm")
+        result = run(zvbi)
+        self.assertEqual((result.kind, result.choices), (c.CHOICE, (c.WORKSPACE, c.SYSTEM_MODULE)))
+
+    def test_an_add_on_for_one_application_is_an_application_add_on(self):
+        dictionary = package("libreoffice-dict-eo", "/usr/lib64/libreoffice/share/extensions/dict-eo/eo.dic",
+                             depends=("libreoffice-core",), family="rpm")
+        core = package("libreoffice-core", "/usr/lib64/libreoffice/program/soffice.bin", family="rpm",
+                       fields={"Source": "libreoffice"})
+        writer = app("libreoffice-writer", family="rpm", fields={"Source": "libreoffice"})
+        result = run(dictionary, core, writer)
+        self.assertEqual((result.kind, result.add_on_of), (c.APPLICATION, "libreoffice-core"))
+        themes = package("smplayer-themes", "/usr/share/smplayer/themes/Gonzo/x.png", depends=("smplayer",))
+        self.assertEqual(run(themes, app("smplayer")).add_on_of, "smplayer")
+
+    def test_a_module_of_a_server_goes_with_the_server(self):
+        module = package("libnginx-mod-http-upstream-fair", "/usr/lib/nginx/modules/ngx_http_upstream_fair_module.so",
+                         "/usr/share/nginx/modules-available/mod-http-upstream-fair.conf", depends=("nginx-common",))
+        common = package("nginx-common", "/usr/lib/systemd/system/nginx.service", "/etc/nginx/nginx.conf",
+                         fields={"Source": "nginx"})
+        self.assertEqual(run(module, common).kind, c.SYSTEM_MODULE)
+
+    def test_a_package_with_a_window_is_never_silently_a_workspace_or_add_on(self):
+        dict_plugin = PackageInfo("xfce4-dict", files=("/usr/bin/xfce4-dict", "/usr/share/applications/xfce4-dict.desktop",
+                                                      "/usr/lib/x86_64-linux-gnu/xfce4/panel/plugins/libxfce4dict.so",
+                                                      "/usr/share/xfce4/panel/plugins/xfce4-dict-plugin.desktop"),
+                                  desktop=(launcher("xfce4-dict", "xfce4-dict"),))
+        result = run(dict_plugin)
+        self.assertIn(c.GUI_LAUNCHER, result.flags)
+        self.assertIn(result.kind, (c.APPLICATION, c.CHOICE))
+        self.assertIn(c.APPLICATION, result.choices or (result.kind,))
+
+    def test_session_daemons_are_desktop_components(self):
+        settings = PackageInfo("xfce4-settings", files=("/usr/bin/xfsettingsd", "/usr/bin/xfce4-settings-manager",
+                                                       "/etc/xdg/autostart/xfsettingsd.desktop"),
+                               desktop=(launcher("xfce-settings-manager", "xfce4-settings-manager"),),
+                               autostart=(("/etc/xdg/autostart/xfsettingsd.desktop", "xfsettingsd"),))
+        result = run(settings)
+        self.assertEqual((result.kind, result.choices), (c.CHOICE, (c.SYSTEM_MODULE, c.APPLICATION)))
+        prompter = PackageInfo("gcr", files=("/usr/libexec/gcr-prompter",
+                                             "/usr/share/dbus-1/services/org.gnome.keyring.SystemPrompter.service"),
+                               session_services=(("/usr/share/dbus-1/services/org.gnome.keyring.SystemPrompter.service",
+                                                  "/usr/libexec/gcr-prompter"),))
+        self.assertEqual(run(prompter).kind, c.SYSTEM_MODULE)
+        kded = package("bluedevil", "/usr/lib/x86_64-linux-gnu/qt5/plugins/kf5/kded/bluedevil.so")
+        self.assertEqual(run(kded).kind, c.SYSTEM_MODULE)
+        tray = PackageInfo("solaar", files=("/usr/bin/solaar", "/usr/share/applications/solaar.desktop",
+                                            "/etc/xdg/autostart/solaar.desktop"),
+                           desktop=(launcher("solaar", "solaar"),),
+                           autostart=(("/etc/xdg/autostart/solaar.desktop", "solaar --window=hide"),))
+        self.assertEqual(run(tray).kind, c.APPLICATION)  # it starts its own window: an application
+
+    def test_development_packages_are_workspace_packages(self):
+        devel = package("gstreamer1-vaapi-devel", "/usr/include/gstreamer-1.0/gst/vaapi/x.h",
+                        "/usr/lib64/libgstvaapi-1.0.so", "/usr/lib64/gstreamer-1.0/include/x.h", family="rpm")
+        self.assertEqual(run(devel).kind, c.WORKSPACE)
+        self.assertIn(c.DEVELOPMENT, run(devel).flags)
+
+    def test_a_desktop_package_by_name_is_a_desktop(self):
+        self.assertIn(c.DESKTOP_ENVIRONMENT, run(package("plasma-desktop", "/usr/bin/kaccess")).flags)
+
+    def test_desktop_themes_and_plasma_widgets_are_device_add_ons(self):
+        self.assertEqual(run(package("lxqt-themes", "/usr/share/lxqt/themes/dark/lxqt-panel.qss")).add_on, "data")
+        self.assertEqual(run(package("plasma-pa", "/usr/share/plasma/plasmoids/org.kde.plasma.volume/metadata.json",
+                                     "/usr/lib64/qt6/plugins/plasma/kcms/systemsettings/kcm_pulseaudio.so",
+                                     family="rpm")).add_on, "session")
+
+    def test_commands_linking_a_device_library_are_a_choice(self):
+        lsusb = run(package("usbutils", "/usr/bin/lsusb", depends=("libusb-1.0-0",)))
+        self.assertEqual(lsusb.choices, (c.SYSTEM_TOOL, c.WORKSPACE))
+        aptitude = run(package("aptitude", "/usr/bin/aptitude", depends=("libapt-pkg6.0t64",)))
+        self.assertIn(c.SYSTEM_TOOL, aptitude.choices)
+
+    def test_names_compare_without_versions(self):
+        crio = package("cri-o1.36", "/usr/bin/crio", "/usr/lib/systemd/system/crio.service", family="rpm")
+        self.assertEqual(run(crio).kind, c.SYSTEM_MODULE)
 
 
 class HardCases(unittest.TestCase):

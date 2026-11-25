@@ -32,6 +32,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
+sys.path.insert(0, str(HERE))
 from luma_installer import classify  # noqa: E402
 
 UBUNTU_BASELINE = ("libgl1", "libegl1", "libgles2", "libgbm1", "libvulkan1", "libpulse0", "libasound2-plugins",
@@ -121,14 +122,18 @@ def deb_resolver(packages: dict[str, dict]):
 
 
 def same_source_dependents(targets, sources: dict[str, str], depends) -> dict[str, list[str]]:
-    """For each target, the packages of its source that depend on it directly."""
+    """For each target, the packages of its source that depend on it, directly or through others of its source."""
     by_source: dict[str, list[str]] = defaultdict(list)
     for name, source in sources.items():
         by_source[source].append(name)
     out = {}
     for name in targets:
         siblings = [other for other in by_source.get(sources.get(name, name), ()) if other != name]
-        out[name] = sorted(other for other in siblings if name in depends(other))
+        found, frontier = set(), {name}
+        while frontier and len(found) < 20:  # through the source's own chain (writer -> core -> data)
+            frontier = {other for other in siblings if other not in found and set(depends(other)) & frontier}
+            found |= frontier
+        out[name] = sorted(found)
     return out
 
 
@@ -193,6 +198,11 @@ def rich_first(name: str) -> str:
     return name
 
 
+FEDORA_BASES = {"releases": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/",
+                "updates": "https://dl.fedoraproject.org/pub/fedora/linux/updates/45/Everything/x86_64/"}
+UBUNTU_BASE = "http://archive.ubuntu.com/ubuntu/"
+
+
 def load_fedora(meta: Path) -> dict[str, dict]:
     packages: dict[str, dict] = {}
     for tag in ("releases", "updates"):
@@ -214,6 +224,9 @@ def load_fedora(meta: Path) -> dict[str, dict]:
                 "Group": fmt.findtext("rpm:group", namespaces=NS) or "",
                 "requires": requires, "provides": provides,
                 "primary_files": [item.text for item in fmt.findall("c:file", NS)],
+                "download": {"url": FEDORA_BASES[tag] + element.find("c:location", NS).get("href"),
+                             "sha256": element.findtext("c:checksum", namespaces=NS) or "",
+                             "size": int(element.find("c:size", NS).get("package") or 0)},
             }
     return packages
 
@@ -452,6 +465,8 @@ def package_info(name: str, fields: dict, family: str, files: list[str], depends
         "depends": depends, "files": files, "desktop": desktop, "policies": policies,
         "setuid": sorted(path for path in files if usr_merged(path) in privileged_paths),
         "capabilities": sorted(path for path in files if usr_merged(path) in capability_paths),
+        "download": fields.get("download") or ({"url": UBUNTU_BASE + fields["Filename"], "sha256": fields.get("SHA256", ""),
+                                                 "size": int(fields.get("Size") or 0)} if fields.get("Filename") else {}),
     }
 
 
@@ -540,22 +555,40 @@ def build_fedora(meta: Path, extra: list[str], facts: dict, only: bool = False) 
     return rows
 
 
+def apply_facts(rows: list[dict], facts: dict) -> None:
+    """Replace index-derived facts with what the package itself holds (see inspect_packages.py)."""
+    def apply(info: dict) -> None:
+        fact = facts.get(f"{info['family']}:{info['name']}:{info['version']}")
+        if not fact or "error" in fact:
+            info["inspected"] = False
+            return
+        info["inspected"] = True
+        for key in ("desktop", "policies", "setuid", "capabilities", "scripts", "autostart", "session_services"):
+            info[key] = fact.get(key, [])
+    for row in rows:
+        if row.get("missing"):
+            continue
+        for info in [row["package"], *row["dependencies"], *row.get("dependents", ())]:
+            apply(info)
+
+
 def main() -> None:
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("meta", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--ids", type=Path)
+    parser.add_argument("--facts", type=Path, help="package facts from inspect_packages.py: they replace the "
+                        "index-derived launcher, policy and privilege facts")
     arguments = parser.parse_args()
     meta, out = arguments.meta, arguments.out
     extra = {"ubuntu": [], "fedora": []}
     if arguments.ids:
-        for line in arguments.ids.read_text().splitlines():
-            ident = line.split("\t", 1)[0].strip()
-            if ":" in ident and not ident.startswith("#"):
-                family, name = ident.split(":", 1)
-                if family in extra and name not in extra[family]:
-                    extra[family].append(name)
+        import labels
+        for ident in labels.read(arguments.ids):
+            family, name = ident.split(":", 1)
+            if family in extra and name not in extra[family]:
+                extra[family].append(name)
     else:
         section = ""
         for line in (HERE / "corpus-extra.txt").read_text().splitlines():
@@ -567,6 +600,8 @@ def main() -> None:
     facts = code_facts(meta)
     only = bool(arguments.ids)
     rows = build_ubuntu(meta, extra["ubuntu"], facts, only) + build_fedora(meta, extra["fedora"], facts, only)
+    if arguments.facts:
+        apply_facts(rows, json.loads(arguments.facts.read_text()))
     out.write_text(json.dumps({"rows": rows}, indent=None))
     print(f"{len(rows)} requests -> {out}")
 
