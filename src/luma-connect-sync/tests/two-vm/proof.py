@@ -414,18 +414,20 @@ done
         before = len(json.loads(self.cli("b", "conflicts") or "[]"))
         for name in ("a", "b"):
             self.user(name, "systemctl --user stop luma-connect-syncd")
-        self.sandbox("a", DOC_APP, f'echo "conflict: a" > "{path}"')
+        # Text new to both devices each time: the same words as b's last synced copy would be no change at all.
+        nonce = secrets.token_hex(4)
+        self.sandbox("a", DOC_APP, f'echo "conflict: a {nonce}" > "{path}"')
         time.sleep(2)
-        self.sandbox("b", DOC_APP, f'echo "conflict: b, newer" > "{path}"')
+        self.sandbox("b", DOC_APP, f'echo "conflict: b, newer {nonce}" > "{path}"')
         self.user("a", "systemctl --user start luma-connect-syncd")
         time.sleep(45)
         self.user("b", "systemctl --user start luma-connect-syncd")
         real = f"{HOME}/.var/app/{DOC_APP}/data/org.gnome.TextEditor/drafts/proof-draft"
         ok, _ = self.wait("merge", lambda: len(json.loads(self.cli("b", "conflicts") or "[]")) > before, 240, 5)
         kept = self.ssh("b", f"find {HOME}/.local/share/luma/connect-sync/versions -type f -newermt @{since} "
-                             f"-exec grep -l 'conflict: a' {{}} + 2>/dev/null | head -1", check=False).strip()
-        self.emit("both changed: b keeps its newer copy and a's copy under versions/", ok and bool(kept) and "conflict: b" in self.ssh("b", f"cat {real}"), kept)
-        ok, seconds = self.wait("a converges", lambda: "conflict: b" in self.ssh("a", f"cat {real}"), 240, 5)
+                             f"-exec grep -l 'conflict: a {nonce}' {{}} + 2>/dev/null | head -1", check=False).strip()
+        self.emit("both changed: b keeps its newer copy and a's copy under versions/", ok and bool(kept) and f"conflict: b, newer {nonce}" in self.ssh("b", f"cat {real}"), kept)
+        ok, seconds = self.wait("a converges", lambda: f"conflict: b, newer {nonce}" in self.ssh("a", f"cat {real}"), 240, 5)
         self.emit("a converges on the merged result", ok, f"{seconds:.0f} s")
 
     def s_revoke(self) -> None:
