@@ -32,6 +32,7 @@ class DataFiles(unittest.TestCase):
     def test_every_data_file_says_what_it_is_and_loads(self):
         folder = Path(c.__file__).resolve().parent.parent / "data/classify"
         names = sorted(path.name for path in folder.iterdir())
+        names = [name for name in names if name.endswith(".txt")]
         self.assertEqual(names, ["addon-paths.txt", "host-provided.txt", "inert-integration.txt", "kmod-map.txt",
                                  "signed-list.txt", "snap-transitional.txt", "system-tool.txt"])
         for name in names:
@@ -668,6 +669,69 @@ class PackageFacts(unittest.TestCase):
                          "/usr/share/dbus-1/system-services/org.kde.filesharing.samba.service",
                          "/usr/share/dbus-1/system.d/org.kde.filesharing.samba.conf")
         self.assertEqual(run(helper).choices, (c.DEVICE_ADD_ON, c.SYSTEM_MODULE))
+
+
+class Round4(unittest.TestCase):
+    """The udev-only rule, outcome fields (DEFAULT-RULE) and the curated list."""
+
+    def test_udev_only_packages_are_device_requests_never_system_modules(self):
+        tpm = package("tpm-udev", "/usr/lib/udev/rules.d/60-tpm-udev.rules", "/usr/lib/systemd/system/tpm-udev.service",
+                      "/usr/lib/sysusers.d/tpm-udev.conf")
+        self.assertEqual(run(tpm).kind, c.DEVICE_REQUEST)
+        names = package("net-naming-sysattrs", "/usr/lib/udev/hwdb.d/50-net-naming-sysattr-allowlist.hwdb",
+                        "/usr/lib/dracut/modules.d/70net-naming-sysattrs/module-setup.sh", family="rpm")
+        result = run(names)
+        self.assertEqual(result.kind, c.DEVICE_REQUEST)
+        self.assertTrue(result.device_rules)
+        daemon = package("udev-daemon", "/usr/lib/udev/rules.d/90-x.rules", "/usr/sbin/xd",
+                         "/usr/lib/systemd/system/xd.service")
+        self.assertNotEqual(run(daemon).kind, c.DEVICE_REQUEST)
+
+    def test_default_and_ask_follow_the_default_rule(self):
+        tools = run(package("e2fsprogs", "/usr/sbin/mke2fs", "/usr/bin/chattr", "/usr/share/man/man8/mke2fs.8.gz"))
+        self.assertEqual((tools.kind, tools.default, tools.ask), (c.CHOICE, c.WORKSPACE, False))
+        self.assertIn("system tool", tools.notice)
+        self.assertIn("undo", tools.notice)
+        plain = run(package("ripgrep", "/usr/bin/rg"))
+        self.assertEqual((plain.default, plain.ask, plain.notice), (c.WORKSPACE, False, ""))
+        server = run(package("tailscale", "/usr/sbin/tailscaled", "/lib/systemd/system/tailscaled.service"))
+        self.assertEqual((server.default, server.ask), (c.SYSTEM_MODULE, False))
+        only_system = c._with_defaults(c.Classification(c.CHOICE, ("x",), choices=(c.SYSTEM_TOOL, c.SYSTEM_MODULE)))
+        self.assertEqual((only_system.default, only_system.ask), (c.SYSTEM_TOOL, True))
+
+    def test_an_optional_service_installed_to_the_workspace_has_a_notice(self):
+        svn = run(package("subversion", "/usr/bin/svn", "/usr/bin/svnserve", "/usr/lib/systemd/system/svnserve.service",
+                          family="rpm"))
+        self.assertEqual(svn.default, c.WORKSPACE)
+        self.assertIn("a system module", svn.notice)
+
+    def test_the_curated_list_decides_first_for_its_release(self):
+        import json
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("addon-paths.txt", "host-provided.txt", "inert-integration.txt", "kmod-map.txt",
+                         "signed-list.txt", "snap-transitional.txt", "system-tool.txt"):
+                (Path(folder) / name).write_text((Path(c.__file__).resolve().parent.parent / "data/classify" / name).read_text())
+            (Path(folder) / "curated-ubuntu-24.04.json").write_text(json.dumps({
+                "format": 1, "release": "ubuntu-24.04", "classifier_version": c.CLASSIFIER_VERSION,
+                "entries": {"ripgrep": {"kind": c.CONSOLE_APPLICATION, "source": "review"}}}))
+            os.environ[c.DATA_ENVIRONMENT] = folder
+            c.curated_list.cache_clear()
+            c.data_sections.cache_clear()
+            try:
+                curated = run(package("ripgrep", "/usr/bin/rg"), release="ubuntu-24.04")
+                self.assertEqual((curated.kind, curated.source), (c.CONSOLE_APPLICATION, "curated:review"))
+                self.assertEqual(run(package("ripgrep", "/usr/bin/rg"), release="fedora-45").kind, c.WORKSPACE)
+                self.assertEqual(run(package("other", "/usr/bin/other"), release="ubuntu-24.04").source, "rules")
+                rules = c.classify(Request(package("ripgrep", "/usr/bin/rg"), release="ubuntu-24.04", curated=False))
+                self.assertEqual(rules.kind, c.WORKSPACE)
+                vendor = run(package("ripgrep", "/usr/bin/rg"), release="ubuntu-24.04", origin="vendor")
+                self.assertEqual(vendor.source, "rules")
+            finally:
+                del os.environ[c.DATA_ENVIRONMENT]
+                c.curated_list.cache_clear()
+                c.data_sections.cache_clear()
 
 
 class HardCases(unittest.TestCase):

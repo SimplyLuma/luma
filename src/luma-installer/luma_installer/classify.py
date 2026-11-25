@@ -53,6 +53,9 @@ CHOICE = "choice"  # signals conflict or confidence is low: the person chooses a
 KINDS = (APPLICATION, CONSOLE_APPLICATION, WORKSPACE, SYSTEM_MODULE, SYSTEM_TOOL, DEVICE_ADD_ON,
          DEVICE_REQUEST, SOURCE, CHOICE)
 
+# The rules' version: recorded in curated lists, reports and records.
+CLASSIFIER_VERSION = "2026.11.25.4"
+
 # How the request arrived (section 2, rule 7).
 COMMAND = "command"            # apt/dnf typed or run by the person's own script
 COMMAND_FILE = "command-file"  # apt install ./x.deb, dnf install ./x.rpm typed
@@ -147,6 +150,7 @@ class Request:
     image_has_name: bool = False
     in_depot: bool = False
     dependents: tuple[PackageInfo, ...] = ()  # packages of the same source that depend on this one
+    curated: bool = True          # consult the curated list first (data/classify/curated-<release>.json)
 
 
 @dataclass(frozen=True)
@@ -162,10 +166,15 @@ class Classification:
     refused: str = ""         # non-empty: refused, with the reason
     fallback: str = ""        # the alternative when the kind cannot be completed
     choices: tuple[str, ...] = ()  # kind "choice": the candidate kinds, most likely first
+    default: str = ""         # what is installed without asking (DEFAULT-RULE): never a system kind for a choice
+    ask: bool = False         # the person is asked before anything is installed
+    notice: str = ""          # shown after an install whose package also carries a service or root tool
+    source: str = "rules"     # "rules", or "curated:<entry source>"
 
     def to_json(self) -> dict[str, object]:
         out: dict[str, object] = {"kind": self.kind, "reasons": list(self.reasons)}
-        for name in ("flags", "module", "add_on", "add_on_of", "device_rules", "refused", "fallback", "choices"):
+        for name in ("flags", "module", "add_on", "add_on_of", "device_rules", "refused", "fallback", "choices",
+                     "default", "ask", "notice", "source"):
             value = getattr(self, name)
             if value:
                 out[name] = list(value) if isinstance(value, tuple) else value
@@ -296,7 +305,14 @@ DISPLAY_MANAGER_UNITS = ("display-manager", "gdm", "gdm3", "lightdm", "sddm", "l
                          "ly", "nodm", "cosmic-greeter", "plasmalogin")
 LOGIN_SHELLS = ("bash", "zsh", "fish", "tcsh", "csh", "ksh", "ksh93", "mksh", "dash", "yash", "nushell", "nu",
                 "xonsh", "elvish", "rbash", "posh", "rc", "es")
-DEVICE_RULE_PATTERNS = ("/lib/udev/rules.d/*.rules", "/usr/lib/udev/rules.d/*.rules", "/etc/udev/rules.d/*.rules")
+DEVICE_RULE_PATTERNS = ("/lib/udev/rules.d/*.rules", "/usr/lib/udev/rules.d/*.rules", "/etc/udev/rules.d/*.rules",
+                        "/lib/udev/hwdb.d/*.hwdb", "/usr/lib/udev/hwdb.d/*.hwdb", "/etc/udev/hwdb.d/*.hwdb")
+# A udev-only package: rules, hwdb data and udev's own helpers, with what only installs them
+# (an initramfs or dracut copy, a unit that triggers udev). No daemon: a device request.
+UDEV_ONLY = ("/lib/udev/*", "/usr/lib/udev/*", "/etc/udev/*", "/usr/lib/dracut/modules.d/*",
+             "/usr/share/initramfs-tools/*", "/usr/lib/systemd/system/*", "/lib/systemd/system/*",
+             "/usr/lib/systemd/network/*.link", "/lib/systemd/network/*.link", "/usr/lib/sysusers.d/*",
+             "/usr/lib/tmpfiles.d/*")
 SOURCE_PATTERNS = ("/etc/apt/sources.list.d/*", "/etc/apt/trusted.gpg.d/*", "/usr/share/keyrings/*",
                    "/usr/lib/fedora-third-party/*", "/etc/default/fedora-third-party", "/usr/share/dnf5/repos.d/*",
                    "/usr/share/flatpak/*.filter",
@@ -842,17 +858,98 @@ ADD_ON_REASONS = {"data": "data-only add-on: for the person under ~/.local/share
 def classify(request: Request) -> Classification:
     """The class of a request: see the module documentation and ADR-052 Amendment 1, section 2.
 
-    A meta-package is a record of what it brought: its members are classified one by one
-    (``parts``); the meta's own kind is judged over all of them together, so a meta that
-    brings a system module is one (the privileged member decides what needs asking)."""
+    The curated list for the request's release decides first, by package name, for packages
+    from the distribution; the rules below decide the long tail. A meta-package is a record of
+    what it brought: its members are classified one by one (``parts``); the meta's own kind is
+    judged over all of them together. Every result carries ``default`` and ``ask``
+    (DEFAULT-RULE) and, when it installs a package that also carries a service or a tool
+    needing root, a ``notice`` with the one-tap alternative."""
+    if request.curated and request.origin == "distribution" and request.release:
+        entry = curated_entry(request.release, request.package.name)
+        if entry is not None:
+            return _with_defaults(_from_curated(entry))
     result = _classify(request)
     kinds = {kind for kind, _ in result.parts}
     if result.kind in (SYSTEM_MODULE, SYSTEM_TOOL) and not (result.refused or result.module) \
             and APP_SERVICE_SPLIT not in result.flags and APPLICATION in kinds:
-        return Classification(CHOICE, result.reasons + ("a meta-package that brings applications and system "
-                                                        "parts: the person chooses",), result.flags, result.parts,
-                              fallback=result.fallback, choices=(result.kind, APPLICATION))
-    return result
+        result = Classification(CHOICE, result.reasons + ("a meta-package that brings applications and system "
+                                                          "parts: the person chooses",), result.flags, result.parts,
+                                fallback=result.fallback, choices=(result.kind, APPLICATION))
+    return _with_defaults(result)
+
+
+# DEFAULT-RULE (fixed 2026-11-25): a choice installs the first sandboxed kind among its
+# candidates; it asks only when every candidate is a system kind.
+SAFE_DEFAULTS = (APPLICATION, WORKSPACE, CONSOLE_APPLICATION, DEVICE_ADD_ON)
+SYSTEM_KINDS = (SYSTEM_MODULE, SYSTEM_TOOL)
+NOTICE_FLAGS = (OPTIONAL_SERVICE, PRIVILEGE_DROPPED, CLI_ADMIN)
+
+
+def _with_defaults(result: Classification) -> Classification:
+    import dataclasses
+    if result.kind == CHOICE:
+        default = next((kind for kind in SAFE_DEFAULTS if kind in result.choices), result.choices[0])
+        ask = default not in SAFE_DEFAULTS
+    else:
+        default, ask = result.kind, False
+    notice = result.notice
+    if not notice and default in (WORKSPACE, APPLICATION, CONSOLE_APPLICATION):
+        alternative = next((kind for kind in result.choices if kind in SYSTEM_KINDS), "")
+        if not alternative and OPTIONAL_SERVICE in result.flags:
+            alternative = SYSTEM_MODULE
+        if not alternative and PRIVILEGE_DROPPED in result.flags:
+            alternative = SYSTEM_TOOL
+        if alternative:
+            what = next((reason for reason in result.reasons if reason.startswith(
+                ("optional service", "system service", "a service named", "administration commands",
+                 "command-line administration")) or "runs without its" in reason), "")
+            notice = (f"Installed as {_KIND_WORDS[default]}. It also carries "
+                      + ("a service" if alternative == SYSTEM_MODULE else "a tool that needs root")
+                      + (f" ({what})" if what else "")
+                      + f". One tap on its page installs it as {_KIND_WORDS[alternative]} instead; undo returns it "
+                      "to how it is now.")
+    return dataclasses.replace(result, default=default, ask=ask, notice=notice)
+
+
+_KIND_WORDS = {APPLICATION: "an application", WORKSPACE: "a workspace package",
+               CONSOLE_APPLICATION: "a console application", DEVICE_ADD_ON: "a device add-on",
+               SYSTEM_MODULE: "a system module", SYSTEM_TOOL: "a system tool", DEVICE_REQUEST: "a device request",
+               SOURCE: "a source"}
+
+
+# -- the curated list -----------------------------------------------------------------------
+
+CURATED_ENVIRONMENT = "LUMA_CLASSIFY_CURATED"
+
+
+@lru_cache(maxsize=None)
+def curated_list(release: str) -> dict:
+    """The curated list for a release ({} when there is none): data/classify/curated-<release>.json."""
+    import json
+    if os.environ.get(CURATED_ENVIRONMENT) == "0":
+        return {}
+    path = _data_file(f"curated-{release}.json")
+    if path is None:
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if data.get("format") == 1 and data.get("release") == release else {}
+
+
+def curated_entry(release: str, name: str) -> dict | None:
+    return curated_list(release).get("entries", {}).get(name)
+
+
+def _from_curated(entry: dict) -> Classification:
+    kind = entry["kind"]
+    choices = tuple(entry.get("choices", ()))
+    return Classification(kind, (f"curated list ({entry.get('source', 'curated')}): {kind}",) +
+                          tuple(entry.get("reasons", ())), tuple(entry.get("flags", ())) + ("curated",),
+                          add_on=entry.get("add_on", ""), add_on_of=entry.get("add_on_of", ""),
+                          refused=entry.get("refused", ""), choices=choices, notice=entry.get("notice", ""),
+                          source="curated:" + entry.get("source", "curated"))
 
 
 def _classify(request: Request) -> Classification:
@@ -908,6 +1005,15 @@ def _classify(request: Request) -> Classification:
             facts.flag(META_PACKAGE)
             facts.because(f"meta-package: no files of its own; members classified one by one ({len(top.depends)})")
             members = _members(request)
+
+    # A udev-only package (rules and hwdb data, no daemon) is a device request, never a system module.
+    rules_only = _any(own_payload, DEVICE_RULE_PATTERNS)
+    if rules_only and all(_matches(path, UDEV_ONLY) for path in own_payload) and \
+            not any(path.startswith(BIN_DIRECTORIES) or _daemon_program(path) and "/udev/" not in path
+                    for path in own_payload if not _matches(path, ("/lib/udev/*", "/usr/lib/udev/*"))):
+        facts.flag(DEVICE_RULES)
+        facts.because(f"udev rules and hardware data only ({rules_only[0]}): a device request")
+        return result(DEVICE_REQUEST, device_rules=tuple(rules_only))
 
     # Kernel modules: never built on the device; the kmod map names Luma's build.
     kmod_files = _any(_files(packages), SYSTEM_MARKERS[0][1] + SYSTEM_MARKERS[1][1])

@@ -57,6 +57,7 @@ def main() -> int:
     parser.add_argument("corpus", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--expectations", type=Path, default=HERE / "expectations.tsv")
+    parser.add_argument("--curated", action="store_true", help="let the curated list decide first (default: the rules)")
     arguments = parser.parse_args()
     corpus, out = arguments.corpus, arguments.out
     out.mkdir(parents=True, exist_ok=True)
@@ -68,14 +69,15 @@ def main() -> int:
             continue
         request = c.Request(info(row["package"]), tuple(info(dep) for dep in row["dependencies"]),
                             arrival=c.COMMAND, release=row["release"],
-                            dependents=tuple(info(dep) for dep in row.get("dependents", ())))
+                            dependents=tuple(info(dep) for dep in row.get("dependents", ())),
+                            curated=arguments.curated)
         result = c.classify(request)
         label = expected.get(row["id"])
         if label is None:
             unlabelled.append(row["id"])
         rows.append((row, result, label))
 
-    lines = ["id\tkind\texpected\tadr\tagree\tflags\trefused\treasons"]
+    lines = ["id\tkind\texpected\tadr\tagree\tflags\trefused\treasons\tdefault\task\tnotice"]
     for row, result, label in rows:
         kind = result.kind
         if result.kind == c.CHOICE:
@@ -83,7 +85,8 @@ def main() -> int:
         lines.append("\t".join([row["id"], kind, label[0] if label else "", label[1] if label else "",
                                 "yes" if label and (label[0] == result.kind or label[0] in result.choices) else "no",
                                 ",".join(result.flags),
-                                result.refused, " | ".join(result.reasons[:4])]))
+                                result.refused, " | ".join(result.reasons[:4]), result.default,
+                                "yes" if result.ask else "", result.notice]))
     (out / "results.tsv").write_text("\n".join(lines) + "\n")
 
     judged = [(row, result, label) for row, result, label in rows if label]
@@ -98,8 +101,12 @@ def main() -> int:
     not_in_corpus = sorted(set(expected) - seen - set(missing))
     app_privileged = [item for item in judged if item[2][0] == c.APPLICATION and item[1].kind in PRIVILEGED]
     silent = [item for item in judged if item[2][0] not in PRIVILEGED and item[1].kind in PRIVILEGED]
-    windowless = [item for item in judged if c.GUI_LAUNCHER in item[1].flags
-                  and item[1].kind in (c.WORKSPACE, c.CONSOLE_APPLICATION, c.DEVICE_ADD_ON)]
+    windowless = [item for item in judged if c.GUI_LAUNCHER in item[1].flags and item[1].default != c.APPLICATION]
+    by_default = [item for item in judged if item[1].default == item[2][0]]
+    by_default_alt = [item for item in judged if item[1].default in (item[2][0], item[2][3])]
+    asked = [item for item in judged if item[1].ask]
+    breakage = [item for item in judged if item[2][0] in PRIVILEGED
+                and item[1].default in (c.WORKSPACE, c.APPLICATION, c.CONSOLE_APPLICATION) and not item[1].notice]
     inspected = sum(1 for row, _, _ in judged if row["package"].get("inspected"))
     adr_rows = [item for item in judged if item[2][1] not in ("", "-")]
     by_family = Counter(row["id"].split(":")[0] for row, _, _ in judged)
@@ -120,7 +127,12 @@ def main() -> int:
         f"Applications classified as system modules or system tools: {len(app_privileged)} (gate: 0).",
         f"Non-system packages silently classified as system modules or system tools: {len(silent)} (gate: 0)"
         + (": " + ", ".join(row["id"] for row, _, _ in silent) if silent else "."),
-        f"Packages with a launcher put in a workspace or device add-on: {len(windowless)} (gate: 0)"
+        f"With DEFAULT-RULE applied (a choice agrees when its default is the label): {len(by_default)}/{len(judged)} = "
+        f"{len(by_default) / max(len(judged), 1):.2%} strict, {len(by_default_alt) / max(len(judged), 1):.2%} with the "
+        f"labeller's alternative; asked {len(asked)}/{len(judged)} = {len(asked) / max(len(judged), 1):.2%}.",
+        f"Silent breakage (labelled system module or tool, installed as workspace or application without a notice): "
+        f"{len(breakage)} (gate: 0)" + (": " + ", ".join(row["id"] for row, _, _ in breakage) if breakage else "."),
+        f"Packages with a launcher whose default is not application: {len(windowless)} (gate: 0)"
         + (": " + ", ".join(row["id"] for row, _, _ in windowless) if windowless else "."),
         f"Read from the package file (not only indices): {inspected}/{len(judged)}.",
         f"Choices (the person picks): {len(choices)}; agreeing (label among the candidates): "
@@ -146,8 +158,8 @@ def main() -> int:
     if not_in_corpus:
         report += ["", "Labelled but not in the corpus (not scored): " + ", ".join(not_in_corpus)]
     (out / "report.txt").write_text("\n".join(report) + "\n")
-    print("\n".join(report[:12]))
-    return 0 if rate >= 0.98 and not app_privileged and not silent and not windowless else 1
+    print("\n".join(report[:14]))
+    return 0 if rate >= 0.98 and not app_privileged and not silent and not windowless and not breakage else 1
 
 
 if __name__ == "__main__":
