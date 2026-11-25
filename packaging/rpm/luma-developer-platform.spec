@@ -387,6 +387,14 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- LumaContext and the appkit session read the presentation from the Settings
+  portal's org.projectluma.presentation namespace first, then ShellState1,
+  then the environment, so sandboxed apps get Tablet and Mobile without a
+  talk-name. New status-height and gesture-height properties
+  (luma_context_get_status_height, luma_context_get_gesture_height;
+  AppContext.status_height, AppContext.gesture_height).
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.157
 - LumaSyncStore (libluma-sync-1, LumaSync-1): an app's own records, assets
   and leases on every device of the person's account through the Sync
