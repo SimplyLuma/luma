@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.7%{?dist}
+Release:        1.luma.9%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -87,6 +87,15 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.9
+- GetState says whether the account has Sync, whether this device is a member,
+  its name and when the recovery key was saved; GetRestore rows name the device
+  each app came from and, while its data comes over, its size.
+- A removed device's attention says when the removal was first seen.
+- ListConflicts lists the copies kept on this device; UseVersion puts one back.
+- ProbeAccount: one look at the account when the person turns Sync on (the
+  service is inert until then), so Settings knows to join or set up.
+
 * Wed Nov 25 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.7
 - Sync for apps (ADR-057): org.projectluma.impl.portal.Sync for the Sync
   portal; app identity from the deployed commit's signature against the

@@ -447,6 +447,7 @@ class FakeHub:
             self.changed.notify_all()
 
     def issue_tokens(self, device: str, data: dict):
+        from apps_testkit import RawRsa
         from luma_connect_sync.apps_api import tokens as tk
         if not self.collecting:
             return 200, {"collecting": False}       # config.sync.apps.reports off
@@ -461,7 +462,7 @@ class FakeHub:
         responses = []
         for r in requests:
             try:
-                responses.append(b64(tk.blind_sign(self.token_key, unb64(r))))
+                responses.append(b64(tk.blind_sign(self.token_key, unb64(r), RawRsa.for_key(self.token_key))))
             except tk.TokenError:
                 responses.append(b64(secrets.token_bytes(tk.NK)))   # a dishonest Hub answers anyway
 
@@ -573,5 +574,6 @@ def serve(hub: FakeHub, port: int = 0) -> ThreadingHTTPServer:
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # shutdown() waits for the loop's next poll; the default half second was paid by every test's tearDown.
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return server

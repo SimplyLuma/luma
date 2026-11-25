@@ -204,16 +204,25 @@ def parse_token(token: bytes) -> tuple[int, bytes, bytes, bytes, bytes]:
 
 # ---------------------------------------------------------------- the issuer's side (the Hub; tests and vectors)
 
-def blind_sign(private: rsa.RSAPrivateKey, request: bytes) -> bytes:
-    """RFC 9474 §4.3 BlindSign, with the check that the signature opens back to the message."""
+def blind_sign(private: rsa.RSAPrivateKey, request: bytes, raw=None) -> bytes:
+    """RFC 9474 §4.3 BlindSign, with the check that the signature opens back to the message.
+
+    ``raw`` (bytes -> bytes, m^d mod n) lets a caller bring a faster RSA primitive (the tests' fake Hub uses
+    OpenSSL); the default is the CRT form in Python. Either way the result is checked against m.
+    """
     if len(request) != 3 + NK or struct.unpack(">H", request[:2])[0] != TOKEN_TYPE:
         raise TokenError("bad token request")
     numbers = private.private_numbers()
-    n, d, e = numbers.public_numbers.n, numbers.d, numbers.public_numbers.e
+    n, e = numbers.public_numbers.n, numbers.public_numbers.e
     m = int.from_bytes(request[3:], "big")
     if m >= n:
         raise TokenError("bad token request")
-    s = pow(m, d, n)
+    if raw is not None:
+        s = int.from_bytes(raw(request[3:]), "big")
+    else:
+        p, q = numbers.p, numbers.q
+        s1, s2 = pow(m, numbers.dmp1, p), pow(m, numbers.dmq1, q)
+        s = s2 + q * ((numbers.iqmp * (s1 - s2)) % p)
     if pow(s, e, n) != m:
         raise TokenError("signing failed")
     return _i2osp(s, NK)

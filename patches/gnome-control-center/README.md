@@ -390,6 +390,66 @@ through a weak `cc_luma_view_on_screen_render`), Used recently, Remove with
 the stray-document sheet; and Apps › Apps that can use all your files.
 Without the service an app's page keeps its older rows. Release .79.
 
+`0111-lumaui-luma-connect-sync.patch` (ADR-054; design-center 38858a5,
+`mockups/connect-sync`): **Luma account › Sync** ("‹ Luma Connect"), read from
+luma-connect-syncd (`org.projectluma.ConnectSync1`) by a new adapter, `sync`,
+as CFSYNC (`GetState`, `ListApps`, `ListDevices`, again on `StateChanged` and
+`AppsChanged`; an unchanged reading redraws nothing). The hero has the state tile, the state and its
+line, the main switch and the storage bar ("1.8 GB of 5 GB", by kind beside
+it, not on a phone); under it "Only your devices can read what syncs. Luma
+can't." What syncs has a switch per ADR-054 category (`SetCategory`); App
+data the four biggest apps with "size · state", "Uses Luma Connect" and
+Delete synced data (`DeleteAppData`, polkit) for apps on the Sync API, and
+"All N apps" (page `sync-apps`); Devices a class icon, "Class · synced …" and
+Remove… with its confirm (`RemoveDevice`, polkit; a new recovery key comes
+back when the removed device held it and is shown once); Recovery key's
+Show… calls `RevealRecoveryKey` (polkit) and opens the key read-only.
+Turning the switch on on the first device calls `BeginSetup` and shows the
+key: 24 numbered words (4 columns, 3 on a phone), Save as a file… and
+Print…, no Copy; Continue waits for "I've saved my recovery key somewhere
+safe"; Cancel, Esc and the scrim call `CancelSetup` and leave Sync off; step 2
+asks for three words, each green when it matches, and Turn on Sync
+(`FinishSetup`, `SetEnabled`) waits for all three. On a device joining an
+account that has Sync, it calls `RequestJoin` and shows the code in two wells
+with the devices that can approve (`JoinChanged`, `GetJoin`), or the recovery
+key field ("18 of 24 words", `JoinWithRecoveryKey`). Turning it off asks
+first (`SetEnabled(false)`, polkit). The Shell's links open the page with
+`('users', ['sync'])` and the join sheet with `('users', ['sync', 'join'])`.
+A phone draws the sheet as a bottom drawer with stacked 44 px actions; a TV
+at 1.5 times with the remote on Cancel. Fixtures carry CFSYNC
+(`tests/fixtures/settings-connect-sync.json`) and may name `luma-v4-*`
+artwork; `LUMA_SETTINGS_SYNC_SHEET=show|ticked|confirm|join|enter|key` shows
+one sheet alone for conform. Test: luma-settings-connect-sync (words; a
+stand-in luma-connect-syncd on a private bus: the tick gates Continue, Cancel
+leaves Sync off, three words gate Turn on Sync, SetCategory). Needs
+the platform with Prairie cloud-off, cloud-alert and laptop.
+
+Re-review B3/S1/B2 (design-center f10cf9b): the joining device asks "Does
+your other device show the same code?" with It doesn't match and Same code
+(`ConfirmJoin`); Same code waits on "Choose Approve on your other device",
+It doesn't match stops at "Stopped: the codes didn't match" with Change
+password… and Start again. A `new_recovery_key` attention shows New
+recovery key in the hero and "Replaced … · not saved yet" on the recovery
+key row; Show new key… (`RevealRecoveryKey`, polkit) opens the new words,
+and Done waits for "I've saved my new recovery key and thrown away the old
+one" (`AcknowledgeRecoveryKey`). `join_requests_held` adds a line under
+Devices. `('users', ['sync', 'newkey'])` opens the new key. Fixture:
+`LUMA_SETTINGS_SYNC_SHEET=wait|tampered|newkey|newkey-ticked`,
+`LUMA_SETTINGS_SYNC_STATE=newkey`, `LUMA_SETTINGS_SYNC_HELD=N`; needs
+Prairie loader-circle.
+
+Review 1 (design-center daccee5): the hero says Off / Waiting for approval
+with the switch off; a removed device shows Removed from Sync with Sign in
+again… (Luma Connect's sign-in, then the join sheet) and the rest of the page
+dimmed to 45% and inert; Not approved has Use recovery key instead and Ask
+again (`RequestJoin`); the read-only key has its own words and Done; Show
+versions opens Sync › {App} (page `sync-versions`, `('users', ['sync',
+'versions', APP])`) with the copies `ListConflicts` keeps and Use this one…
+(`UseVersion`, after a confirm); `('users', ['sync', 'remove', DEVICE])` opens
+that device's Remove confirm (the recovery-key banner's Remove…). Words and
+codes go only to a `luma-connect-syncd.service` owner of the bus name (wire
+format 2).
+
 `0112-lumaui-settings-list-first-at-phone-width.patch`: the window chose its
 layout once, from the device identity, so a computer's window at phone width
 (a phone shell, a narrow tile, a 400 px VM) kept the two panes, and their
@@ -438,3 +498,12 @@ Windows group with "Reopen windows after restart" (Lucide `rotate-ccw`),
 bound to `org.projectluma.session` `reopen-windows`, the shell's session
 restore (ADR-055, gnome-shell 0392). Without that schema the group is left
 out. Control center .78.
+
+`0115-lumaui-sync-continue-group.patch` (on 0111): Luma Connect › Sync gets the
+device-local Continue group between What syncs and App data: "Offer windows
+from my other devices" (`continue-offer`), "Let my other devices continue from
+this <device>" (`continue-share`; off withdraws this device's record through
+`ConnectSync1.PublishContinue`), Saved windows with Clear
+(`ConnectSync1.ClearContinue`, no confirm), and the TV note. Fixture state is
+`CFSYNC.continue {offer, share, windows, saved}`.
+
