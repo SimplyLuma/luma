@@ -600,3 +600,119 @@ def build_snapshot(
 
 def encode_snapshot(snapshot: Mapping[str, Any]) -> str:
     return json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+# Who may change the session. Reading (properties, GetSnapshot, Changed) is
+# open; every setter changes the whole session (favourites, wallpaper, idle
+# delay, presentation), so only the shells, Settings and this package's own
+# command answer. The check follows luma-background's identity resolver: the
+# caller's process as the bus and the kernel report it, never its arguments or
+# a bus name it asked for. A sandboxed process is refused whatever it runs.
+TRUSTED_EXECUTABLES = {
+    # Executable -> the well-known name the calling connection must also own.
+    "/usr/bin/gnome-shell": "org.gnome.Shell",
+    "/usr/bin/phosh": "sm.puri.Phosh",
+    "/usr/libexec/phosh": "sm.puri.Phosh",
+    "/usr/bin/gnome-control-center": "",
+}
+TRUSTED_SCRIPTS = frozenset({"/usr/bin/luma-shell-statectl"})
+SCRIPT_INTERPRETER = re.compile(r"/usr/bin/python3(?:\.[0-9]+)?")
+SANDBOX_CGROUP_MARKERS = ("/app-flatpak-", "/app-luma-", "/snap.")
+SANDBOX_LABEL_MARKERS = ("luma_application.process", ":container_t:")
+
+
+def _read_text(path: Path) -> str | None:
+    """The file's text; "" if absent; None if the kernel will not show it."""
+    try:
+        return path.read_bytes().decode("utf-8", "replace")
+    except PermissionError:
+        return None
+    except OSError:
+        return ""
+
+
+def _root_owned(path: str) -> bool:
+    try:
+        info = os.stat(path)
+    except OSError:
+        return False
+    return info.st_uid == 0 and not info.st_mode & 0o022
+
+
+def caller_facts(pid: int, proc: Path = Path("/proc")) -> dict[str, Any]:
+    """What the kernel says about a caller. None marks what it would not show
+    (a non-dumpable process such as GNOME Shell with its file capability)."""
+    base, own = proc / str(pid), proc / "self"
+    facts: dict[str, Any] = {"cgroup": _read_text(base / "cgroup") or ""}
+    label = _read_text(base / "attr/current")
+    facts["label"] = (label or "").strip("\0\n ")
+    try:
+        (base / "root/.flatpak-info").open("rb").close()
+        facts["flatpak"] = True
+    except FileNotFoundError:
+        facts["flatpak"] = False
+    except OSError:
+        facts["flatpak"] = None
+    try:
+        root, host = (base / "root").stat(), (own / "root").stat()
+        facts["same_root"] = (root.st_dev, root.st_ino) == (host.st_dev, host.st_ino)
+    except OSError:
+        facts["same_root"] = None
+    try:
+        facts["same_mnt"] = os.readlink(base / "ns/mnt") == os.readlink(own / "ns/mnt")
+    except OSError:
+        facts["same_mnt"] = None
+    try:
+        # A binary replaced by an update reads "PATH (deleted)"; PATH lies in a
+        # root-owned directory, so it was the same program.
+        facts["exe"] = os.readlink(base / "exe").removesuffix(" (deleted)")
+    except OSError:
+        facts["exe"] = None
+    command = _read_text(base / "cmdline") or ""
+    facts["argv"] = command.split("\0")[:2]
+    facts["comm"] = (_read_text(base / "comm") or "").strip()
+    return facts
+
+
+def sandbox_reason(facts: Mapping[str, Any]) -> str:
+    """Why the caller is an application in a sandbox, or ""."""
+    cgroup = facts.get("cgroup") or ""
+    if any(marker in cgroup for marker in SANDBOX_CGROUP_MARKERS):
+        return "application scope"
+    if any(marker in (facts.get("label") or "") for marker in SANDBOX_LABEL_MARKERS):
+        return "application domain"
+    if facts.get("flatpak"):
+        return "flatpak"
+    if facts.get("same_root") is False or facts.get("same_mnt") is False:
+        return "another filesystem namespace"
+    return ""
+
+
+def admit_caller(facts: Mapping[str, Any], *, trusted: Mapping[str, str] = TRUSTED_EXECUTABLES,
+                 scripts: Iterable[str] = TRUSTED_SCRIPTS, extra: Iterable[str] = ()) -> str | None:
+    """The bus name the caller must own to change the session ("" for none),
+    or None when it may not.
+
+    ``extra`` is the service's own LUMA_SHELL_STATE_TRUSTED list (test
+    fixtures); a caller cannot set it, and it never admits a sandbox."""
+    if sandbox_reason(facts):
+        return None
+    extra = {path for path in extra if path.startswith("/")}
+    exe, argv = facts.get("exe"), list(facts.get("argv") or [])
+    hidden = None in (facts.get("flatpak"), facts.get("same_root"), facts.get("same_mnt"), exe)
+    if hidden:
+        # Only GNOME Shell is non-dumpable here, and it must hold its own bus
+        # name, which nothing in a sandbox can own.
+        if argv and argv[0].rsplit("/", 1)[-1] == "gnome-shell" and facts.get("comm") == "gnome-shell":
+            return "org.gnome.Shell"
+        return None
+    if exe in extra:
+        return ""
+    if exe in trusted and _root_owned(exe):
+        return trusted[exe]
+    if len(argv) > 1 and SCRIPT_INTERPRETER.fullmatch(exe or "") and _root_owned(exe):
+        if argv[1] in extra:
+            return ""
+        if argv[1] in set(scripts) and _root_owned(argv[1]):
+            return ""
+    return None

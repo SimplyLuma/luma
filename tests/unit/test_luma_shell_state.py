@@ -458,5 +458,82 @@ class ShellStateModelTests(unittest.TestCase):
         self.assertIn("<default>'automatic'</default>", block)
         self.assertIn('<choice value="tv"/>', block)
 
+
+class CallerAdmissionTests(unittest.TestCase):
+    """Setters answer the shells, Settings and luma-shell-statectl, never a sandbox."""
+
+    HOST = {"cgroup": "0::/user.slice/user-1000.slice/user@1000.service/app.slice/x.scope\n",
+            "label": "unconfined_u:unconfined_r:unconfined_t:s0", "flatpak": False,
+            "same_root": True, "same_mnt": True, "comm": "x"}
+
+    def setUp(self):
+        original = state._root_owned
+        state._root_owned = lambda path: path.startswith("/usr/")
+        self.addCleanup(setattr, state, "_root_owned", original)
+
+    def facts(self, **values):
+        return {**self.HOST, **values}
+
+    def test_shell_and_settings_are_admitted(self):
+        self.assertEqual(state.admit_caller(self.facts(exe="/usr/bin/gnome-shell", argv=["/usr/bin/gnome-shell"])),
+                         "org.gnome.Shell")
+        self.assertEqual(state.admit_caller(self.facts(exe="/usr/libexec/phosh", argv=["/usr/libexec/phosh"])),
+                         "sm.puri.Phosh")
+        self.assertEqual(state.admit_caller(self.facts(
+            exe="/usr/bin/gnome-control-center", argv=["gnome-control-center"],
+            cgroup="0::/user.slice/user@1000.service/app.slice/app-gnome-org.gnome.Settings-4242.scope")), "")
+
+    def test_statectl_is_admitted_only_as_the_installed_script(self):
+        statectl = self.facts(exe="/usr/bin/python3.14", argv=["/usr/bin/python3", "/usr/bin/luma-shell-statectl"])
+        self.assertEqual(state.admit_caller(statectl), "")
+        self.assertIsNone(state.admit_caller({**statectl, "argv": ["/usr/bin/python3", "/home/a/luma-shell-statectl"]}))
+        self.assertIsNone(state.admit_caller({**statectl, "argv": ["/usr/bin/python3", "-c"]}))
+        self.assertIsNone(state.admit_caller({**statectl, "exe": "/home/a/python3"}))
+
+    def test_other_host_programs_are_refused(self):
+        for exe in ("/usr/bin/python3.14", "/usr/bin/gjs-console", "/home/a/gnome-shell", "/usr/bin/bash"):
+            self.assertIsNone(state.admit_caller(self.facts(exe=exe, argv=[exe, "/tmp/x"])), exe)
+
+    def test_a_sandbox_is_refused_whatever_it_runs(self):
+        settings = self.facts(exe="/usr/bin/gnome-control-center", argv=["/usr/bin/gnome-control-center"])
+        for change, reason in (
+                ({"flatpak": True}, "flatpak"),
+                ({"cgroup": "0::/user.slice/user@1000.service/app.slice/app-flatpak-org.x.Y-12.scope"}, "application scope"),
+                ({"cgroup": "0::/user.slice/user@1000.service/app.slice/app-luma-x-12.scope"}, "application scope"),
+                ({"label": "system_u:system_r:luma_application.process:s0:c1,c2"}, "application domain"),
+                ({"same_mnt": False}, "another filesystem namespace"),
+                ({"same_root": False}, "another filesystem namespace")):
+            facts = {**settings, **change}
+            self.assertEqual(state.sandbox_reason(facts), reason)
+            self.assertIsNone(state.admit_caller(facts))
+            self.assertIsNone(state.admit_caller(facts, extra=("/usr/bin/gnome-control-center",)))
+
+    def test_a_hidden_process_passes_only_as_the_shell_holding_its_name(self):
+        hidden = self.facts(exe=None, flatpak=None, same_root=None, same_mnt=None)
+        self.assertEqual(state.admit_caller({**hidden, "argv": ["/usr/bin/gnome-shell"], "comm": "gnome-shell"}),
+                         "org.gnome.Shell")
+        self.assertIsNone(state.admit_caller({**hidden, "argv": ["/usr/bin/gnome-control-center"],
+                                              "comm": "gnome-control-c"}))
+        self.assertIsNone(state.admit_caller({**hidden, "argv": ["/usr/bin/gnome-shell"], "comm": "gnome-shell",
+                                              "cgroup": "0::/app.slice/app-flatpak-org.x.Y-1.scope"}))
+
+    def test_fixture_trust_comes_only_from_the_service_environment(self):
+        fixture = self.facts(exe="/usr/bin/python3.14", argv=["python3", "/src/tests/client.py"])
+        self.assertIsNone(state.admit_caller(fixture))
+        self.assertEqual(state.admit_caller(fixture, extra=("/src/tests/client.py",)), "")
+        self.assertIsNone(state.admit_caller(fixture, extra=("relative/client.py",)))
+
+    def test_caller_facts_read_this_process(self):
+        import os
+        facts = state.caller_facts(os.getpid())
+        if not pathlib.Path("/proc/self/ns/mnt").exists():
+            self.skipTest("no procfs")
+        self.assertTrue(facts["same_mnt"])
+        self.assertTrue(facts["same_root"])
+        self.assertFalse(facts["flatpak"])
+        self.assertEqual(state.sandbox_reason(facts), "")
+        self.assertTrue(facts["exe"].startswith("/"))
+
+
 if __name__ == "__main__":
     unittest.main()

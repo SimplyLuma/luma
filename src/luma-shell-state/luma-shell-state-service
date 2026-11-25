@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import json
 from pathlib import Path
@@ -17,6 +18,9 @@ from gi.repository import Gio, GLib
 from luma_shell_state import (
     InvalidState,
     LUMA_GTK3_THEMES,
+    admit_caller,
+    caller_facts,
+    sandbox_reason,
     build_snapshot,
     detect_renderer,
     encode_snapshot,
@@ -43,6 +47,27 @@ from luma_shell_state import (
 BUS_NAME = "org.project_luma.ShellState1"
 OBJECT_PATH = "/org/project_luma/ShellState1"
 INTERFACE = BUS_NAME
+ACCESS_DENIED = "org.freedesktop.DBus.Error.AccessDenied"
+# Everything that changes the session. Reading stays open to every caller.
+SETTERS = frozenset({
+    "SetFavorites", "SetHomeApps", "SetWallpaper", "SetAppearance", "SetIdleDelay",
+    "SetPresentation", "SetPosture", "SetHomeLayout", "ReportInputCapabilities",
+})
+
+
+class AccessDenied(Exception):
+    pass
+
+
+def _pidfd_pid(fd: int) -> int:
+    """The process a pidfd refers to; 0 once it has exited."""
+    try:
+        for line in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
+            if line.startswith("Pid:"):
+                return max(int(line.split()[1]), 0)
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
 
 INTROSPECTION_XML = """
 <node>
@@ -105,6 +130,10 @@ class ShellStateService:
         self._wm = Gio.Settings.new("org.gnome.desktop.wm.preferences")
         self._capabilities = {}
         self._posture_source = 0
+        # Test fixtures only: the service's own environment, which no caller sets.
+        self._extra_trusted = tuple(
+            path for path in os.environ.get("LUMA_SHELL_STATE_TRUSTED", "").split(":") if path.startswith("/"))
+        self._refusals_logged = set()
         self._profile = read_presentation_profile()
         self._device_posture = read_device_posture()
         self._fold = read_fold_posture()
@@ -412,15 +441,69 @@ class ShellStateService:
     def _return_error(self, invocation: Gio.DBusMethodInvocation, error: Exception) -> None:
         invocation.return_dbus_error(f"{INTERFACE}.InvalidState", str(error))
 
+    def _name_owner(self, name: str) -> str:
+        try:
+            return self._connection.call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                "GetNameOwner", GLib.Variant("(s)", (name,)),
+                GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NONE, 1000, None).unpack()[0]
+        except GLib.Error:
+            return ""
+
+    def _credentials(self, sender: str) -> tuple[int, int, int]:
+        """(uid, pid, pidfd or -1) as the bus broker reports the connection."""
+        result, fds = self._connection.call_with_unix_fd_list_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+            "GetConnectionCredentials", GLib.Variant("(s)", (sender,)),
+            GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE, 5000, None, None)
+        values = result.unpack()[0]
+        pidfd, index = -1, values.get("ProcessFD")
+        if isinstance(index, int) and fds is not None and 0 <= index < fds.get_length():
+            pidfd = fds.get(index)
+        uid, pid = values.get("UnixUserID"), values.get("ProcessID")
+        return (uid if isinstance(uid, int) else -1), (pid if isinstance(pid, int) else 0), pidfd
+
+    def _authorize(self, sender: str, method: str) -> None:
+        """Admit the shells, Settings and luma-shell-statectl; refuse the rest.
+
+        Identity is the caller's process (cgroup, security label, filesystem
+        namespace, executable from a root-owned path), held by a pidfd where
+        the broker gives one, so the process cannot be swapped mid-check."""
+        reason, pid, pidfd = "", 0, -1
+        try:
+            uid, pid, pidfd = self._credentials(sender)
+            if uid != os.getuid() or pid <= 0:
+                reason = "another user or no process"
+            elif pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+                reason = "process gone"
+            else:
+                facts = caller_facts(pid)
+                required = admit_caller(facts, extra=self._extra_trusted)
+                if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+                    reason = "process gone"
+                elif required is None:
+                    reason = sandbox_reason(facts) or "not the shell or Settings"
+                elif required and self._name_owner(required) != sender:
+                    reason = f"does not own {required}"
+        except GLib.Error as error:
+            reason = f"no credentials: {error.message}"
+        finally:
+            if pidfd >= 0:
+                os.close(pidfd)
+        if not reason:
+            return
+        key = (sender, method)
+        if key not in self._refusals_logged and len(self._refusals_logged) < 256:
+            self._refusals_logged.add(key)
+            print(f"luma-shell-state: refused {method} from {sender} (pid {pid}): {reason}",
+                  file=sys.stderr, flush=True)
+        raise AccessDenied(f"{method} is only for the shell and Settings")
+
     def _report_capabilities(self, sender: str, payload: str) -> None:
         # Only the compositor's bus identity can describe native seat posture.
         # Ordinary clients can choose a mode, but cannot impersonate hardware.
-        owner = self._connection.call_sync(
-            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-            "GetNameOwner", GLib.Variant("(s)", ("org.gnome.Shell",)),
-            GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NONE, 1000, None)
-        if owner.unpack()[0] != sender:
-            raise InvalidState("only the compositor may report input capabilities")
+        if self._name_owner("org.gnome.Shell") != sender:
+            raise AccessDenied("only the compositor may report input capabilities")
         if len(payload) > 4096:
             raise InvalidState("capability report is too large")
         capabilities = normalize_capabilities(json.loads(payload))
@@ -444,6 +527,8 @@ class ShellStateService:
         invocation: Gio.DBusMethodInvocation,
     ) -> None:
         try:
+            if method_name in SETTERS:
+                self._authorize(_sender, method_name)
             values = parameters.unpack()
             if method_name == "GetSnapshot":
                 invocation.return_value(GLib.Variant("(s)", (self.snapshot(),)))
@@ -492,6 +577,8 @@ class ShellStateService:
                 invocation.return_dbus_error(
                     f"{INTERFACE}.UnknownMethod", f"unknown method: {method_name}"
                 )
+        except AccessDenied as error:
+            invocation.return_dbus_error(ACCESS_DENIED, str(error))
         except (InvalidState, TypeError, ValueError, GLib.Error) as error:
             self._return_error(invocation, error)
 
