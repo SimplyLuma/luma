@@ -213,8 +213,9 @@ class LaunchPolicy(unittest.TestCase):
         self.assertEqual(path, '/var/lib/flatpak/app/org.projectluma.Photos/x86_64/stable/abc/'
                                'export/share/applications/org.projectluma.Photos.desktop')
 
-    def app(self, filename='/usr/share/applications/org.example.Host.desktop'):
+    def app(self, filename='/usr/share/applications/org.example.Host.desktop', flatpak=''):
         app = mock.Mock(); app.should_show.return_value = True; app.get_filename.return_value = filename
+        app.get_string.side_effect = lambda key: flatpak if key == 'X-Flatpak' else None
         return app
 
     def launch(self, connection, identity='org.example.Host.desktop', uris=None, *, sibling=None, kinds=None,
@@ -276,6 +277,60 @@ class LaunchPolicy(unittest.TestCase):
             connection = mock.Mock()
             ok, launched = self.launch(connection, sibling=sibling, sole=sole)
             self.assertTrue(ok); launched.assert_called_once(); connection.call_sync.assert_not_called()
+
+    def doc(self, doc_id, name):
+        return f'file:///run/user/{os.getuid()}/doc/{doc_id}/{name}'
+
+    def grants(self, connection):
+        return [call[0][4].unpack() for call in connection.call_sync.call_args_list
+                if call[0][3] == 'GrantPermissions']
+
+    def test_the_opening_sandbox_is_granted_each_document_read_only(self):
+        connection = mock.Mock()
+        photos = self.app('/var/lib/flatpak/app/x/export/share/applications/org.projectluma.Photos.desktop',
+                          flatpak='org.projectluma.Photos')
+        uris = [self.doc('ab12', 'a.pdf'), self.doc('cd34', 'b.pdf'), self.doc('ab12', 'a.pdf')]
+        ok, launched = self.launch(connection, uris=uris, sibling=photos)
+        self.assertTrue(ok); launched.assert_called_once()
+        self.assertEqual(self.grants(connection), [('ab12', 'org.projectluma.Photos', ['read']),
+                                                   ('cd34', 'org.projectluma.Photos', ['read'])])
+        self.assertEqual(connection.call_sync.call_args[0][:3], directory.DOCUMENTS)
+
+    def test_a_failed_grant_launches_nothing(self):
+        connection = mock.Mock()
+        connection.call_sync.side_effect = GLib.Error('no document portal')
+        photos = self.app('/var/lib/flatpak/app/x/export/share/applications/org.projectluma.Photos.desktop',
+                          flatpak='org.projectluma.Photos')
+        with mock.patch.object(directory, '_launch') as launched, self.assertRaises(ValueError):
+            self.launch(connection, uris=[self.doc('ab12', 'a.pdf')], sibling=photos)
+        launched.assert_not_called()
+
+    def test_the_app_the_person_picks_is_granted_before_it_starts(self):
+        def call(destination, path, interface, method, parameters, *rest):
+            if method == 'ChooseApplication':
+                return GLib.Variant('(ua{sv})', (0, {'choice': GLib.Variant('s', 'org.example.Chosen')}))
+            return GLib.Variant('()', ())
+        connection = mock.Mock(); connection.call_sync.side_effect = call
+        chosen = self.app('/var/lib/flatpak/exports/share/applications/org.example.Chosen.desktop', flatpak='org.example.Chosen')
+        with mock.patch.object(directory, '_resolve', return_value=chosen):
+            ok, launched = self.launch(connection, uris=[self.doc('ef56', 'c.pdf')])
+        self.assertTrue(ok); launched.assert_called_once()
+        self.assertEqual(self.grants(connection), [('ef56', 'org.example.Chosen', ['read'])])
+
+    def test_a_host_app_and_web_addresses_need_no_grant(self):
+        self.assertEqual(directory.grant_documents(mock.Mock(), self.app(), [self.doc('ab12', 'a.pdf')]), [])
+        flatpak = self.app(flatpak='org.example.App')
+        self.assertEqual(directory.grant_documents(mock.Mock(), flatpak, [self.WEB, 'file:///home/a/x.pdf']), [])
+        self.assertIsNone(directory.document_id(self.doc('../x', 'y')))
+
+    def test_an_absent_app_is_no_longer_installed(self):
+        with mock.patch.object(Gio.DesktopAppInfo, 'new', side_effect=TypeError('constructor returned NULL')):
+            self.assertIsNone(directory.desktop_app('org.example.Gone.desktop'))
+            with mock.patch.object(directory, 'sibling_info', return_value=None), \
+                    mock.patch.object(directory, 'system_info', return_value=None), \
+                    mock.patch.object(directory, 'validate_uris', side_effect=lambda values, *a, **k: list(values)), \
+                    self.assertRaisesRegex(ValueError, 'no longer installed'):
+                directory.launch_for(mock.Mock(), 'org.projectluma.Viewer', 'org.example.Gone.desktop', [])
 
     def test_trusted_backend_is_the_root_owned_program_in_its_unit(self):
         with tempfile.TemporaryDirectory() as tmp:

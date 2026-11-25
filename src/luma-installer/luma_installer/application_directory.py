@@ -14,7 +14,12 @@ application with documents or addresses it picked (``launch_decision``):
   that can open it (n_choices == 1): common documents never ask "which app?";
 * a signed Luma app (another sandbox, decided by its signed system
   deployment) may be opened directly, with documents the caller shared through
-  the document portal, or with none;
+  the document portal, or with none, whatever their type (an unknown type
+  included): it is a first-party sandbox, not a host program. Programs are
+  still refused and installers still go to the person;
+* the app that opens documents is granted read access to each of them in the
+  document portal first (the caller's grant names the caller only); if that
+  fails nothing is launched;
 * a program (by bytes or by name, Wine and Java types included) is never
   handed over, nor any document to a handler whose Exec is an interpreter or
   Wine; installers, Android packages, torrents, Office documents with macros
@@ -310,6 +315,9 @@ def launch_decision(caller, identity, uris, *, sibling, system_app, kinds, web_d
         raise ValueError('Apps can open only Luma apps this way.')
     if any(needs_person(kind) for group in kinds for kind in group if not kind.startswith('x-scheme-handler/')):
         return 'ask'
+    # Policy: a signed sibling (a first-party sandbox) opens any other document
+    # directly, an unknown type included; programs were refused and installers
+    # sent to the person above.
     if sibling:
         return 'launch'
     if all(urlsplit(uri).scheme in WEB_SCHEMES for uri in uris) and web_default:
@@ -505,9 +513,55 @@ def _describe(uri):
         return Gio.content_type_guess(name, None)[0] or '', name
 
 
+def desktop_app(identity):
+    """GIO's entry for an installed ID; None when there is none (PyGObject
+    raises TypeError for the NULL constructor result)."""
+    try:
+        return Gio.DesktopAppInfo.new(identity)
+    except TypeError:
+        return None
+
+
+DOCUMENTS = ('org.freedesktop.portal.Documents', '/org/freedesktop/portal/documents',
+             'org.freedesktop.portal.Documents')
+
+
+def document_id(uri, uid=None):
+    """The document portal ID of a /run/user/UID/doc/ID/... file URI, else None."""
+    parts = urlsplit(uri)
+    if parts.scheme != 'file':
+        return None
+    prefix = f'/run/user/{os.getuid() if uid is None else uid}/doc/'
+    path = unquote(parts.path)
+    if not path.startswith(prefix):
+        return None
+    doc = path[len(prefix):].split('/', 1)[0]
+    return doc if re.fullmatch(r'[A-Za-z0-9_-]{1,64}', doc) else None
+
+
+def grant_documents(connection, app, uris):
+    """Grant the app about to open ``uris`` read access to each document.
+
+    A sandboxed target sees only the documents granted to its own ID; the
+    caller's grant names the caller. Read only: Launch asks for nothing more.
+    A host program reads the portal's files as they are and needs no grant.
+    Any failure raises: nothing may be launched with documents it can't open."""
+    target = (app.get_string('X-Flatpak') or '') if app is not None else ''
+    docs = sorted({doc for doc in (document_id(uri) for uri in uris) if doc})
+    if not target or not docs:
+        return []
+    for doc in docs:
+        try:
+            connection.call_sync(*DOCUMENTS, 'GrantPermissions', GLib.Variant('(ssas)', (doc, target, ['read'])),
+                                 None, Gio.DBusCallFlags.NONE, 5000, None)
+        except GLib.Error as error:
+            raise ValueError('The documents could not be shared with that app.') from error
+    return docs
+
+
 def _resolve(identity):
     """The entry to start: a signed sibling's own, a Luma system app's, else GIO's."""
-    return sibling_info(identity) or system_info(identity) or Gio.DesktopAppInfo.new(identity)
+    return sibling_info(identity) or system_info(identity) or desktop_app(identity)
 
 
 def launch_for(connection, caller, identity, uris, cancellable=None):
@@ -516,7 +570,7 @@ def launch_for(connection, caller, identity, uris, cancellable=None):
     values = validate_uris(uris)
     sibling = sibling_info(identity)
     system = None if sibling else system_info(identity)
-    app = sibling or system or Gio.DesktopAppInfo.new(identity)
+    app = sibling or system or desktop_app(identity)
     if app is None or not app.should_show():
         raise ValueError('This application is no longer installed.')
     kinds = [content_types(uri) for uri in values]
@@ -532,6 +586,9 @@ def launch_for(connection, caller, identity, uris, cancellable=None):
         app = _resolve(identity)
     if values and app is not None and runs_documents(app):
         raise ValueError('That app would run this document as a program.')
+    if app is None or not app.should_show():
+        raise ValueError('This application is no longer installed.')
+    grant_documents(connection, app, values)
     print(f'luma-application-directory: {caller} opened {identity} ({decision}, {len(values)} documents)',
           file=sys.stderr, flush=True)
     return _launch(app, values)
@@ -539,7 +596,7 @@ def launch_for(connection, caller, identity, uris, cancellable=None):
 
 def launch_application(identity, uris):
     validate_id(identity)
-    return _launch(Gio.DesktopAppInfo.new(identity), validate_uris(uris))
+    return _launch(desktop_app(identity), validate_uris(uris))
 
 
 def _launch(app, values):
