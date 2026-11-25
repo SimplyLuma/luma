@@ -351,6 +351,17 @@ class Authority(unittest.TestCase):
         self.assertNotIn("!xdg-music", files)
         self.assertEqual(out["Session Bus Policy"], {"org.freedesktop.impl.portal.*": "none"})
 
+    def test_forget_removes_luma_s_state(self):
+        with Session() as session:
+            data = session.home / ".local/share"
+            with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
+                state = flatpak_permissions._state_path("org.example.Gone")
+                state.parent.mkdir(parents=True)
+                state.write_text("{}")
+                flatpak_permissions.forget("org.example.Gone")
+                self.assertFalse(state.exists())
+                flatpak_permissions.forget("org.example.Gone")  # twice is fine
+
     def test_apply_writes_the_override_once_with_the_guard_in_it(self):
         with Session() as session:
             data = session.home / ".local/share"
