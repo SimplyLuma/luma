@@ -133,10 +133,65 @@ class Grants(unittest.TestCase):
             (data / "Exports").mkdir()
             (data / "Exports/photo.png").write_text("x")
             self.assertEqual(sorted(app_permissions.stray_documents(data)), ["Exports/photo.png", "Report.odt"])
+            self.assertEqual(app_permissions.stray_sizes(data, ["Report.odt", "gone.txt"]), [1, 0])
             with Home() as target:
                 moved = app_permissions.move_stray_documents(data, "Kiln", target / "Kiln")
                 self.assertEqual(sorted(Path(path).name for path in moved), ["Report.odt", "photo.png"])
                 self.assertEqual(app_permissions.stray_documents(data), [])
+
+
+class PendingRestart(unittest.TestCase):
+    """A running Flatpak takes a Files (or network, background, sign-in) change at its next start."""
+
+    def make(self, live=False):
+        self.state = {"level": "chooser"}
+        self.running = {"app": frozenset({"1"})}
+        return app_permissions.PendingRestart(lambda app: dict(self.state), lambda app: self.running.get(app, frozenset()),
+                                              lambda app: live)
+
+    def change(self, pending, level):
+        before = pending.before("app")
+        self.state["level"] = level
+        return pending.after("app", before)
+
+    def test_shows_for_a_running_app_that_cannot_change_live(self):
+        pending = self.make()
+        self.assertTrue(self.change(pending, "folders"))
+        self.assertTrue(pending.waits("app"))
+
+    def test_never_for_an_app_that_is_not_running(self):
+        pending = self.make()
+        self.running = {}
+        self.assertFalse(self.change(pending, "folders"))
+        self.assertFalse(pending.waits("app"))
+
+    def test_never_for_a_format_that_changes_live(self):
+        pending = self.make(live=True)
+        self.assertFalse(self.change(pending, "folders"))
+        self.assertFalse(pending.waits("app"))
+
+    def test_goes_when_the_app_closes_or_restarts(self):
+        pending = self.make()
+        self.change(pending, "folders")
+        self.assertEqual(pending.check(), [])
+        self.running = {"app": frozenset({"2"})}  # closed and opened again: a new instance
+        self.assertEqual(pending.check(), ["app"])
+        self.assertFalse(pending.waits("app"))
+        self.change(pending, "all")
+        self.running = {}
+        self.assertEqual(pending.check(), ["app"])
+
+    def test_goes_when_the_change_is_undone(self):
+        pending = self.make()
+        self.change(pending, "folders")
+        self.change(pending, "all")
+        self.assertTrue(pending.waits("app"))
+        self.change(pending, "chooser")  # back to what the running app has
+        self.assertFalse(pending.waits("app"))
+
+    def test_instances_from_flatpak_ps(self):
+        runner = lambda argv, **_k: mock.Mock(stdout="11\torg.example.Tide\n12\torg.example.Other\n")
+        self.assertEqual(app_permissions.flatpak_instances("org.example.Tide", runner=runner), frozenset({"11"}))
 
 
 class Identity(unittest.TestCase):

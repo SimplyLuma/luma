@@ -17,7 +17,11 @@ release = "7.3.0-1.luma.surface12.fc44.aarch64"
 rpm_version_release = "7.3.0-2.luma.surface12.fc44"
 config = "config/kernel/surface-pro12.config"
 dtb = "qcom/x1p42100-microsoft-sp12in.dtb"
+# Carries vmlinuz, modules and the device tree (/usr/lib/modules/<release>/
+# devicetree, which OSTree puts in every boot entry); the device repository
+# serves it and the ARM nightly rebuilds it when its release changes.
 package = "kernel-surface-pro12"
+build = "scripts/devices/build-sp12in-kernel-package.sh"
 
 [boot]
 config = "boot.toml"
@@ -27,11 +31,14 @@ config = "boot.toml"
 rpm_requires = ["alsa-ucm >= 1.2.16.1"]
 
 [firmware]
-# Personal test input hashes, not a grant to publish the payloads.
+# Personal test input hashes, not a grant to publish the payloads. The owner's
+# firmware stays on the Surface: /etc/luma/device-firmware, in the initramfs
+# through rpm-ostree initramfs-etc and found through firmware_class.path
+# (scripts/devices/sp12in-join-generic.sh). No device repository carries it.
 manifest = "firmware.manifest"
 manifest_sha256 = "a01e7fa4ba34501d9e90a5659612f25f010591958f2c150d5f92242f8ddd6f23"
 files = 14
-store = "/usr/lib/firmware"
+store = "/etc/luma/device-firmware"
 
 [install]
 guide = "INSTALL.md"
@@ -39,4 +46,13 @@ method = "uefi"
 preserve = ["windows", "recovery", "esp"]
 
 [updates]
-ostree_ref = "luma/1/aarch64/microsoft-sp12in/nightly"
+# The one ARM OS commit; the device repository is a client-side layer.
+ostree_ref = "luma/1/aarch64/nightly"
+
+[device_repo]
+# Signed rpm-md repository (Luma OS Release key) with the Surface kernel, which
+# replaces Fedora's as an rpm-ostree override (like the Raspberry Pi 5's).
+id = "luma-microsoft-sp12in"
+url = "https://dl.simplyluma.com/os/devices/aarch64/microsoft-sp12in/"
+remove = ["kernel", "kernel-core", "kernel-modules", "kernel-modules-core", "kernel-modules-extra"]
+install = ["kernel-surface-pro12"]

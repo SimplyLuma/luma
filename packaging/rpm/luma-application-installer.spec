@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.108%{?dist}
+Release:        1.luma.113%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -119,6 +119,10 @@ install -D -m0644 data/depot.css %{buildroot}%{_datadir}/luma-depot/depot.css
 install -D -m0644 data/depot-redesign.css %{buildroot}%{_datadir}/luma-depot/depot-redesign.css
 install -D -m0644 data/luma-logo-white.svg %{buildroot}%{_datadir}/luma-depot/luma-logo-white.svg
 install -D -m0644 data/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg %{buildroot}%{_datadir}/luma-depot/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg
+# Valet's permission sheet draws three Lucide glyphs the platform's icon set has not taken yet.
+for glyph in lumaui-file-search-symbolic lumaui-cable-symbolic lumaui-lightbulb-symbolic; do
+  install -D -m0644 data/icons/hicolor/scalable/actions/$glyph.svg %{buildroot}%{_datadir}/luma-installer/icons/hicolor/scalable/actions/$glyph.svg
+done
 for pictures in screenshots photos rooms; do
   install -d %{buildroot}%{_datadir}/luma-depot/$pictures
   install -m 0644 data/$pictures/*.webp %{buildroot}%{_datadir}/luma-depot/$pictures/
@@ -405,6 +409,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/luma-refusal-watch.service
 %{_unitdir}/multi-user.target.wants/luma-refusal-watch.service
 %dir %attr(0000,root,root) %{_datadir}/luma-installer/refused
+%{_datadir}/luma-installer/icons/
 %{_datadir}/luma-installer/flatpak-narrow-grants.json
 %{_bindir}/luma-seed-app-baseline
 %{_unitdir}/luma-app-baseline.service
@@ -438,15 +443,43 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
-* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.108
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.113
+- Flatpak sandboxes start through luma-flatpak-view (patched flatpak): the
+  folder view, refusal offers and live grants of every other format, a
+  per-application keyring broker, and the application's own sound server
+  (ADR-052 step 3).
+
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.112
 - Every person's global Flatpak override keeps Luma's records, Flatpak's
   overrides, autostart, user services and the session's runtime sockets from
   every Flatpak, at sign-in and whenever the overrides change
   (luma-flatpak-guard.service/.path, flatpak_guard).
+
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.111
 - Running applications' records are no longer trusted for the home folder,
   the keeper or anything outside the visible home folders; views, stubs and
   grants are opened without following links and bound from their descriptors
   (permission_views).
+- A Flatpak's saved override is restored only as far as its own metadata
+  goes (flatpak_permissions.narrow_override).
+
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.110
+- native_app_roles retries passing resolve failures and names real ones in
+  the journal; the current branch wins over a second installed one.
+
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.109
+- AppData1: launches close together share one Prepare.
+
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.108
+- The install sheet for every route (ADR-052 step 3): Files as three file
+  levels with the suggested one tagged, Uses for what the package asks for,
+  its device rules as one request, the fixed Never line; review mode for
+  command-line installs (valet_access, valet_review); phone and TV columns.
+- Depot asks with the same sheet (depot_access).
+- AppPermissions1 names each stray document's size, tracks a change a running
+  Flatpak takes at its next start (PendingRestart) and asks the shell to
+  restart it (RestartApp).
+- A .deb whose container has no /usr/share/pixmaps installs (icon lookup).
 
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.107
 - One permission store for every format (ADR-052 step 3): grants keyed by

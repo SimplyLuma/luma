@@ -39,18 +39,57 @@ def required(app_id, path=CONTRACT):
     return roles.get(app_id) == 'signed-system-flatpak'
 
 
+class RoleProblem(ValueError):
+    """A signed installation that is really missing or invalid, by kind.
+
+    ``code`` names the problem for the journal and the repair window; anything
+    else that goes wrong while checking (an update deploying, a busy disk) is
+    not a RoleProblem and is tried again before anyone is told.
+    """
+
+    def __init__(self, code, detail):
+        super().__init__(detail)
+        self.code = code
+
+
 def installed(installation, app_id, cancellable=None):
     if app_id not in APPS:
         raise ValueError('unmaintained application role')
-    from .depot_flatpak import validate_remote, BRANCHES
-    validate_remote(installation.get_remote_by_name('luma',cancellable),'luma')
+    from .depot_flatpak import validate_remote, BRANCHES, SourceUnavailable
+    import gi
+    gi.require_version('Flatpak', '1.0')
+    from gi.repository import Flatpak, GLib
+    try:
+        remote = installation.get_remote_by_name('luma', cancellable)
+    except GLib.Error as error:
+        if error.matches(Flatpak.error_quark(), Flatpak.Error.REMOTE_NOT_FOUND):
+            raise RoleProblem('source-missing', 'the luma remote is not configured') from error
+        raise
+    try:
+        validate_remote(remote, 'luma')
+    except SourceUnavailable as error:
+        raise RoleProblem('source-invalid', f'the luma remote fails its checks: {error}') from error
     refs=[ref for ref in installation.list_installed_refs(cancellable)
           if ref.get_name()==app_id and ref.format_ref().startswith('app/')]
-    if (len(refs)!=1 or refs[0].get_origin()!='luma' or refs[0].get_branch() not in BRANCHES
-            or not re.fullmatch(r'[0-9a-f]{64}', refs[0].get_commit() or '')):
-        raise ValueError('the signed application baseline is missing or ambiguous')
-    verify_deployed_commit(installation, refs[0], cancellable)
-    return refs[0]
+    if not refs:
+        raise RoleProblem('not-installed', f'{app_id} is not installed system-wide')
+    if len(refs) > 1:
+        # A channel switch can leave two branches installed; the current one
+        # is what `flatpak run` starts, so it is the one that owns the role.
+        try:
+            current = installation.get_current_installed_app(app_id, cancellable).format_ref()
+        except GLib.Error as error:
+            raise RoleProblem('several', f'{len(refs)} branches of {app_id} are installed and none is current') from error
+        refs = [ref for ref in refs if ref.format_ref() == current]
+        if len(refs) != 1:
+            raise RoleProblem('several', f'the current branch of {app_id} is not among its installed refs')
+    ref = refs[0]
+    if ref.get_origin() != 'luma' or ref.get_branch() not in BRANCHES:
+        raise RoleProblem('other-source', f'{ref.format_ref()} comes from {ref.get_origin()!r}, not Luma')
+    if not re.fullmatch(r'[0-9a-f]{64}', ref.get_commit() or ''):
+        raise RoleProblem('unsigned', f'{ref.format_ref()} has no commit')
+    verify_deployed_commit(installation, ref, cancellable)
+    return ref
 
 
 def verify_deployed_commit(installation, ref, cancellable=None, *, commit=None, exact_ref=None):
@@ -62,7 +101,7 @@ def verify_deployed_commit(installation, ref, cancellable=None, *, commit=None, 
     ok, signatures = repository.remote_get_gpg_verify('luma')
     summary_ok, summary = repository.remote_get_gpg_verify_summary('luma')
     if not ok or not signatures or not summary_ok or not summary:
-        raise ValueError('application source signature checks are disabled')
+        raise RoleProblem('source-invalid', 'application source signature checks are disabled')
     commit = commit or ref.get_commit()
     if not re.fullmatch(r'[0-9a-f]{64}', commit):
         raise ValueError('application commit is malformed')
@@ -86,23 +125,101 @@ def verify_deployed_commit(installation, ref, cancellable=None, *, commit=None, 
                 if bindings is None or exact_ref not in bindings.unpack():
                     raise ValueError('retained commit has a different application binding')
             return
-    raise ValueError('application commit has no valid maintained Luma signature')
+    raise RoleProblem('unsigned', f'commit {commit} has no valid maintained Luma signature')
 
 
 def launch_if_owned(app_id):
     if Path('/.flatpak-info').exists(): return False
     try:
         if not required(app_id): return False
-        import gi
-        gi.require_version('Flatpak','1.0')
-        from gi.repository import Flatpak
-        ref=installed(Flatpak.Installation.new_system(None), app_id)
+        ref = _resolve_installed(app_id)
     except Exception as error:
         # Never open an empty native profile when the baseline needs repair.
-        from luma_appkit.migration_startup import show_failure
-        show_failure('This application’s signed installation needs repair. Open Depot or retry the Luma installer.')
+        problem = describe(error)
+        print(f'{app_id}: {problem[1]}', file=sys.stderr)
+        show_repair(app_id, problem[0])
         raise SystemExit(1) from error
     os.execv('/usr/bin/flatpak',['flatpak','run','--system',ref.format_ref(),*sys.argv[1:]])
+
+
+#: Waits between tries when a check fails for a reason that is not a
+#: RoleProblem: an update deploying, the repository being pruned, a slow disk.
+RETRY_SECONDS = (0.5, 1.5, 3.0)
+
+
+def _resolve_installed(app_id, sleep=None):
+    import time
+    import gi
+    gi.require_version('Flatpak', '1.0')
+    from gi.repository import Flatpak
+    for wait in (*RETRY_SECONDS, None):
+        try:
+            return installed(Flatpak.Installation.new_system(None), app_id)
+        except RoleProblem:
+            raise
+        except Exception:
+            if wait is None:
+                raise
+            (sleep or time.sleep)(wait)
+
+
+#: What a person reads, and the Depot view that repairs it.
+REPAIRS = {
+    'source-missing': ("Luma’s app source is missing from this computer, so {name} can’t be checked.",
+                       'Restore the source', None),
+    'source-invalid': ("Luma’s app source on this computer was changed or turned off, so {name} can’t be checked.",
+                       'Open Depot', 'settings'),
+    'not-installed': ('{name} is not installed.', 'Install in Depot', 'app'),
+    'several': ('More than one copy of {name} is installed.', 'Open in Depot', 'app'),
+    'other-source': ('{name} was installed from somewhere other than Luma.', 'Reinstall in Depot', 'app'),
+    'unsigned': ('This copy of {name} is not signed by Luma. Updating it replaces it with a signed one.',
+                 'Update in Depot', 'updates'),
+    'unknown': ('{name} could not be checked. The details are in Luma Vitals.', 'Open Depot', 'app'),
+}
+NAMES = {'com.rhyme.viola': 'Viola', 'org.gnome.Nautilus': 'Filer'}
+
+
+def describe(error):
+    """(code, journal text) for a failed check."""
+    if isinstance(error, RoleProblem):
+        return error.code, str(error)
+    return 'unknown', f'{type(error).__name__}: {error}'
+
+
+def show_repair(app_id, code):
+    """The repair window: what is wrong, and the one action that fixes it."""
+    sentence, label, view = REPAIRS.get(code, REPAIRS['unknown'])
+    name = NAMES.get(app_id, 'This application')
+    def repair(app):
+        if view is None:
+            from .depot_flatpak import ensure_luma_remote
+            try:
+                ensure_luma_remote()
+            except Exception as error:
+                print(f'{app_id}: the Luma source could not be restored: {error}', file=sys.stderr)
+        else:
+            target = f'app:{app_id}' if view == 'app' else view
+            import subprocess
+            subprocess.Popen(['/usr/bin/flatpak', 'run', '--system', 'org.projectluma.Depot', '--view', target],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        app.quit()
+    import gi
+    gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
+    from luma_appkit import AppWindow, CommandRegistry, EmptyState, install_appkit
+    from luma_appkit.migration_startup import repair_application
+    application = repair_application()
+    def activate(app):
+        install_appkit()
+        window = AppWindow(application=app, app_id=app.get_application_id(),
+            title=f'{name} needs repair', icon_name='dialog-warning-symbolic',
+            commands=CommandRegistry(()), minimum_width=360, default_width=560, default_height=380)
+        window.set_body(EmptyState(f'{name} needs repair', sentence.format(name=name),
+            'dialog-warning-symbolic', primary=(label, lambda *_: repair(app)),
+            secondary=('Close', lambda *_: app.quit())))
+        window.present()
+    application.connect('activate', activate)
+    application.run([])
 
 
 def resolve_owned(app_id):
@@ -113,10 +230,7 @@ def resolve_owned(app_id):
         raise ValueError('native ownership resolution is unavailable inside a sandbox')
     if not required(app_id):
         return None
-    import gi
-    gi.require_version('Flatpak', '1.0')
-    from gi.repository import Flatpak
-    ref = installed(Flatpak.Installation.new_system(None), app_id)
+    ref = _resolve_installed(app_id)
     # installed() verifies origin, commit signatures and remote checks. Keep
     # stdout an exact bounded ref, never caller-selected shell or path syntax.
     arch, branch = ref.get_arch(), ref.get_branch()
@@ -129,15 +243,37 @@ def resolve_owned(app_id):
     return expected
 
 
+#: The launcher a person started, as the journal knows it.
+LAUNCHERS = {'com.rhyme.viola': 'viola-browser', 'org.gnome.Nautilus': 'nautilus'}
+
+
+def _journal(app_id, message, code):
+    """Say why in the journal, under the launcher's name, before any window."""
+    try:
+        from systemd import journal
+        journal.send(message, SYSLOG_IDENTIFIER=LAUNCHERS.get(app_id, 'luma-native-app-roles'),
+                     PRIORITY='3', LUMA_APP_ID=app_id, LUMA_ROLE_PROBLEM=code)
+    except Exception:  # noqa: BLE001 - no python3-systemd or journal socket: stderr has it
+        pass
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
+    if len(args) == 3 and args[0] == '--repair-window' and args[1] in APPS:
+        show_repair(args[1], args[2])
+        return 0
     if len(args) != 2 or args[0] != '--resolve' or args[1] not in APPS:
         print('Unsupported native application ownership request.', file=sys.stderr)
         return 1
     try:
         reference = resolve_owned(args[1])
-    except Exception:
-        print('The signed application installation needs repair.', file=sys.stderr)
+    except Exception as error:
+        # One line: the problem's code, a tab, and what exactly failed. The
+        # launcher logs it and opens the repair window for that code.
+        code, detail = describe(error)
+        line = f'{code}\t{detail}'.replace('\n', ' ')
+        print(line, file=sys.stderr)
+        _journal(args[1], f'signed application check failed: {line.replace(chr(9), ": ")}', code)
         return 1
     if reference is None:
         return 0

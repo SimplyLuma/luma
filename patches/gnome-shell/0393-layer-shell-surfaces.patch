@@ -31,7 +31,7 @@ placeholders built on it.
  create mode 100644 js/ui/lumaLayerShellModel.js
 
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index a771c23..3f728c2 100644
+index 7b99618..dd70305 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
 @@ -98,6 +98,9 @@
@@ -658,18 +658,18 @@ index 0000000..378ff13
 +    return result;
 +}
 diff --git a/js/ui/main.js b/js/ui/main.js
-index 17a9ee6..ed3c614 100644
+index 79f9fd1..cce73fb 100644
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
-@@ -39,6 +39,7 @@ import * as LumaWindowCorners from './lumaWindowCorners.js';
- import * as LumaWindowWatch from './lumaWindowWatch.js';
+@@ -40,6 +40,7 @@ import * as LumaWindowWatch from './lumaWindowWatch.js';
  import * as LumaSession from './lumaSession.js';
  import * as LumaShare from './lumaShare.js';
+ import * as LumaAppPermissions from './lumaAppPermissions.js';
 +import * as LumaLayerShell from './lumaLayerShell.js';
  import * as NotificationDaemon from './notificationDaemon.js';
  import * as WindowAttentionHandler from './windowAttentionHandler.js';
  import * as Screenshot from './screenshot.js';
-@@ -333,6 +334,8 @@ async function _initializeUI() {
+@@ -342,6 +343,8 @@ async function _initializeUI() {
      });
  
      layoutManager.init();

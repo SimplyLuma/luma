@@ -78,6 +78,19 @@ def scroll_zoom_schema(device) -> str:
 
 class ViewerWindow(ViewerUI, AppWindow):
 
+    # ── Restore (ADR-055): the open file comes back with the window ──
+
+    def save_state(self) -> dict:
+        if self.facts is None:
+            return {}
+        return {"path": str(self.facts.path)}
+
+    def documents(self) -> list[dict]:
+        if self.facts is None:
+            return []
+        path = Path(self.facts.path)
+        return [{"uri": path.as_uri(), "title": path.name, "dirty": bool(self.marks)}]
+
     # ── Commands ─────────────────────────────────────────────────────────
 
     def _application_commands(self) -> CommandRegistry:
@@ -1415,6 +1428,14 @@ class ViewerApplication(Adw.Application):
         install_lumaui()
         _install_viewer_style()
         _install_icon_path()
+        # Windows come back after a restart and on other devices (ADR-055).
+        from luma_appkit import restore
+        restore.enable(self, self._restore_window)
+
+    def _restore_window(self, key, state) -> None:
+        window = ViewerWindow(self, state.get("path", ""))
+        window.restore_key = key
+        window.present()
 
     def do_open(self, files, count, hint) -> None:
         if files:
@@ -1424,9 +1445,13 @@ class ViewerApplication(Adw.Application):
         self.do_activate()
 
     def do_activate(self) -> None:
+        from luma_appkit import restore
+        if not self.opening and self.props.active_window is None and restore.restore(self):
+            return
         window = self.props.active_window
         if window is None:
             window = ViewerWindow(self, self.opening)
+            window.restore_key = "main"
         elif self.opening:
             window.open_path(self.opening)
         self.opening = ""

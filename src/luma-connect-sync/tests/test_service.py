@@ -77,12 +77,13 @@ class ServiceTests(unittest.TestCase):
         self.buses.append(bus)
         env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home / ".local/share"), "XDG_STATE_HOME": str(home / ".local/state"),
                "XDG_RUNTIME_DIR": str(home / "run"), "DBUS_SESSION_BUS_ADDRESS": address, "LCS_SOURCE": str(HERE.parent),
-               "LUMA_CONNECT_SYNC_KEYSTORE": f"file:{home / 'keys'}", "PATH": "/usr/bin:/bin"}
+               "LUMA_CONNECT_SYNC_KEYSTORE": f"file:{home / 'keys'}", "PATH": "/usr/bin:/bin",
+               "GSETTINGS_BACKEND": "memory"}   # synced settings never reach the machine's own dconf
         (home / "run").mkdir(mode=0o700)
         child = subprocess.Popen([sys.executable, "-c", CHILD], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         self.children.append(child)
         connection = Gio.DBusConnection.new_for_address_sync(address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
-        for _ in range(300):        # a loaded build machine can take a while to start Python and GLib
+        for _ in range(600):        # a loaded build machine can take a while to start Python and GLib
             try:
                 connection.call_sync("org.projectluma.ConnectSync1", "/org/projectluma/ConnectSync1", "org.freedesktop.DBus.Peer", "Ping", None, None, Gio.DBusCallFlags.NONE, 1000, None)
                 break
@@ -104,6 +105,28 @@ class ServiceTests(unittest.TestCase):
         result = connection.call_sync("org.projectluma.ConnectSync1", "/org/projectluma/ConnectSync1", "org.projectluma.ConnectSync1", method,
                                       args, GLib.VariantType(reply) if reply else None, Gio.DBusCallFlags.NONE, 60000, None)
         return result.unpack() if result is not None else None
+
+    def test_an_account_the_hub_does_not_admit(self) -> None:
+        # The Hub keeps Sync owner-only (sync.accounts); anyone else hears so plainly, and nothing breaks.
+        self.fake.admitted = {"someone-else"}
+        a, _a_id = self.device("Desktop")
+        words, check = self.call(a, "BeginSetup", None, "(asai)")
+        with self.assertRaises(GLib.Error) as refused:
+            self.call(a, "FinishSetup", GLib.Variant("(a{is})", ({i: words[i - 1] for i in check},)))
+        self.assertIn("NotEnabled", refused.exception.message)
+        self.assertIn("isn’t open to this account", refused.exception.message)
+        self.fake.admitted = None
+        words, check = self.call(a, "BeginSetup", None, "(asai)")
+        self.call(a, "FinishSetup", GLib.Variant("(a{is})", ({i: words[i - 1] for i in check},)))
+        self.fake.admitted = {"someone-else"}           # closed again after Sync was on: an attention state, no crash
+        deadline, state = time.monotonic() + 30, {}
+        while time.monotonic() < deadline:
+            self.call(a, "SyncNow")
+            state = json.loads(self.call(a, "GetState", None, "(s)")[0])
+            if (state.get("attention") or {}).get("reason") == "not_enabled":
+                break
+            time.sleep(0.3)
+        self.assertEqual((state.get("attention") or {}).get("reason"), "not_enabled", state)
 
     def test_turn_on_join_and_lists(self) -> None:
         a, a_id = self.device("Desktop")

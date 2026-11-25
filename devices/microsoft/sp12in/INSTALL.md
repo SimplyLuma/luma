@@ -24,10 +24,35 @@ Windows, recovery partition and existing ESP contents. Installation must show
 and confirm the exact destination before any destructive action. Never rewrite
 firmware variables or install a firmware update as part of a USB boot test.
 
-Use the Surface-specific update ref in device.toml. A generic ARM update must
-not replace the Surface kernel/DTB selection. Hardware qualification includes an
-actual install, update and rollback; successful compilation or a QEMU boot is
-insufficient.
+## Updates: the generic ARM image plus the Surface device repository
+
+A Surface follows the one ARM OS commit (`luma/1/aarch64/<channel>`) like every
+other ARM computer. Its kernel, `kernel-surface-pro12` (vmlinuz, modules and
+`/usr/lib/modules/<release>/devicetree`, which OSTree writes into every boot
+entry), comes from the signed device repository
+`https://dl.simplyluma.com/os/devices/aarch64/microsoft-sp12in/` as a
+client-side rpm-ostree override: Fedora's kernel packages removed,
+`kernel-surface-pro12` layered (`rpm-ostree status` shows it). Every OS update
+rebuilds the override on the new commit and takes newer Surface kernels from
+that repository; `/etc/yum.repos.d/luma-microsoft-sp12in.repo` and
+`/etc/pki/rpm-gpg/RPM-GPG-KEY-luma-os-release` configure it. The device tree
+(`microsoft,surface-pro-12in`) selects the Surface's per-device update holds,
+so a release held for the Surface never blocks other ARM devices.
+
+The owner's firmware stays on the Surface in `/etc/luma/device-firmware`. It
+is in the initramfs through `rpm-ostree initramfs-etc` and is found through
+the `firmware_class.path=/etc/luma/device-firmware` kernel argument. No
+repository carries it.
+
+A Surface installed from a private per-device image
+(`luma/1/aarch64/microsoft-sp12in/<channel>`) moves once with
+`scripts/devices/sp12in-join-generic.sh`. Run it with `--dry-run` first. It
+checks the device tree, the release key, the signed device repository and the
+firmware record, then stages the generic commit with the override and stops.
+The previous deployment stays in the boot menu as the rollback entry.
+
+Hardware qualification includes an actual install, update and rollback;
+successful compilation or a QEMU boot is insufficient.
 
 ## Personal firmware inputs
 

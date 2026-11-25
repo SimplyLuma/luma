@@ -68,6 +68,7 @@ class FakeHub:
         self.quota = quota
         self.requests = 0
         self.verify = True
+        self.admitted: set[str] | None = None      # the Hub's sync.accounts gate: None is "all"
         self.rewrite_join = None        # (asking device, join row) -> the row it is shown
         self.put_order: list[str] = []  # blob ids in the order they were uploaded
 
@@ -106,6 +107,8 @@ class FakeHub:
             who = self.tokens.get(token)
             if not who or who["revoked"]:
                 raise Refused(401, "unauthorized")
+            if self.admitted is not None and who["account"] not in self.admitted and path.startswith("/api/sync/v1/"):
+                raise Refused(403, "not_enabled", "Sync isn’t open to this account yet.")
             a = self.acct(who["account"])
             device = who["device"]
             revoke = path.startswith("/api/hub/sync/devices/") and path.endswith("/revoke")
