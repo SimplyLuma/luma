@@ -19,11 +19,11 @@ a = p.parse_args()
 # new successful matching toolkit cohort with refreshed run/archive receipts.
 # Whole-archive digests are GitHub's retained upload identities, not rebuild hashes.
 artifacts = {
-    'aarch64': (14790669597, '90459561742553a8d12af4b90bba47d3b6e2c9ccfb55d2110e27cbc9ba5e1052'),
-    'x86_64': (14790109863, '8cd53f75919d088b8304cd88f63abc449c3b0c27f81892dbd1a6989895825fd1'),
+    'aarch64': (14801782469, 'aeb7bc1175f968dedf6d6f1f6ad4b03ac493ca530dfbed149e4761b38b2d0e5e'),
+    'x86_64': (14804375509, '171d00b9bca65bda901688014cd534ea2e90ff904f903f08f6bc97055bfb1fc7'),
 }
-run = 45112493484
-source = '6159b0c7ea39682355f04444b1a118c3709365c8'
+run = 45136152290
+source = '097cdec201b9acb0ed7450a54d57612cd996a984'
 merge = source
 repo = 'SimplyLuma/luma'
 # Interim cohort (GitHub Actions unavailable): built by tools/interim/ci.py on

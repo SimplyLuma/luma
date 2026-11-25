@@ -14,7 +14,10 @@
  *     [--anchor tblr] [--size WxH] [--zone N] [--edge t|b|l|r]
  *     [--margin T,R,B,L] [--keyboard none|exclusive|on_demand]
  *     [--namespace NAME] [--colour RRGGBB] [--popup]
- *     [--set-layer-after-ms LAYER:MS] [--empty-input]
+ *     [--set-layer-after-ms LAYER:MS] [--empty-input] [--image FILE]
+ *
+ * --image draws a PPM (P6) or PAM (P7, RGB_ALPHA) picture instead of the
+ * colour, placed at its top-left; --size defaults to the picture's size.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -43,6 +46,53 @@ static struct zwlr_layer_surface_v1 *layer_surface;
 static struct wl_surface *popup_surface;
 static struct xdg_surface *popup_xdg_surface;
 static uint32_t colour = 0xcc3366ff;
+static uint32_t *image;
+static int image_width, image_height;
+
+/* A binary PPM (P6) or PAM (P7 with RGB_ALPHA) as premultiplied ARGB. */
+static void
+load_image (const char *path)
+{
+  FILE *f = fopen (path, "rb");
+  char magic[3] = { 0 }, key[32];
+  int depth = 3, maxval = 255, x, i;
+
+  if (!f || fscanf (f, "%2s", magic) != 1)
+    exit (2);
+  if (strcmp (magic, "P6") == 0)
+    {
+      if (fscanf (f, "%d %d %d", &image_width, &image_height, &maxval) != 3)
+        exit (2);
+      fgetc (f);
+    }
+  else if (strcmp (magic, "P7") == 0)
+    {
+      while (fscanf (f, "%31s", key) == 1 && strcmp (key, "ENDHDR") != 0)
+        {
+          if (strcmp (key, "WIDTH") == 0 && fscanf (f, "%d", &image_width) != 1) exit (2);
+          else if (strcmp (key, "HEIGHT") == 0 && fscanf (f, "%d", &image_height) != 1) exit (2);
+          else if (strcmp (key, "DEPTH") == 0 && fscanf (f, "%d", &depth) != 1) exit (2);
+          else if (strcmp (key, "MAXVAL") == 0 && fscanf (f, "%d", &maxval) != 1) exit (2);
+        }
+      fgetc (f);
+    }
+  else
+    exit (2);
+  if (image_width <= 0 || image_height <= 0 || maxval != 255 || (depth != 3 && depth != 4))
+    exit (2);
+  image = calloc ((size_t) image_width * image_height, 4);
+  for (i = 0; i < image_width * image_height; i++)
+    {
+      unsigned char px[4] = { 0, 0, 0, 255 };
+
+      if (fread (px, 1, depth, f) != (size_t) depth)
+        exit (2);
+      x = px[3];
+      image[i] = (uint32_t) x << 24 | (uint32_t) (px[0] * x / 255) << 16 |
+                 (uint32_t) (px[1] * x / 255) << 8 | (uint32_t) (px[2] * x / 255);
+    }
+  fclose (f);
+}
 static int closed;
 static int want_popup;
 static int popup_made;
@@ -74,7 +124,12 @@ make_buffer (int width, int height, uint32_t argb)
     exit (2);
   data = mmap (NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   for (i = 0; i < width * height; i++)
-    data[i] = argb;
+    {
+      int x = i % width, y = i / width;
+
+      data[i] = !image ? argb
+        : x < image_width && y < image_height ? image[y * image_width + x] : 0;
+    }
   munmap (data, size);
   pool = wl_shm_create_pool (shm, fd, size);
   buffer = wl_shm_pool_create_buffer (pool, 0, width, height, stride,
@@ -270,6 +325,7 @@ main (int argc, char **argv)
   uint32_t later_layer = 0;
   int64_t later_at = -1;
   int empty_input = 0;
+  int sized = 0;
   struct wl_display *display;
   struct wl_registry *registry;
   int i;
@@ -282,7 +338,7 @@ main (int argc, char **argv)
       if (strcmp (arg, "--layer") == 0) { layer = parse_layer (value); i++; }
       else if (strcmp (arg, "--anchor") == 0) { anchor = parse_edges (value); i++; }
       else if (strcmp (arg, "--edge") == 0) { edge = parse_edges (value); i++; }
-      else if (strcmp (arg, "--size") == 0) { sscanf (value, "%ux%u", &width, &height); i++; }
+      else if (strcmp (arg, "--size") == 0) { sscanf (value, "%ux%u", &width, &height); sized = 1; i++; }
       else if (strcmp (arg, "--zone") == 0) { zone = atoi (value); i++; }
       else if (strcmp (arg, "--margin") == 0) { sscanf (value, "%d,%d,%d,%d", &margin[0], &margin[1], &margin[2], &margin[3]); i++; }
       else if (strcmp (arg, "--keyboard") == 0)
@@ -295,6 +351,7 @@ main (int argc, char **argv)
       else if (strcmp (arg, "--colour") == 0) { colour = 0xff000000 | strtoul (value, NULL, 16); i++; }
       else if (strcmp (arg, "--popup") == 0) want_popup = 1;
       else if (strcmp (arg, "--empty-input") == 0) empty_input = 1;
+      else if (strcmp (arg, "--image") == 0) { load_image (value); i++; }
       else if (strcmp (arg, "--set-layer-after-ms") == 0)
         {
           char name[32] = "";
@@ -328,6 +385,11 @@ main (int argc, char **argv)
   layer_surface = zwlr_layer_shell_v1_get_layer_surface (layer_shell, surface,
                                                          NULL, layer, namespace);
   zwlr_layer_surface_v1_add_listener (layer_surface, &layer_listener, NULL);
+  if (image && !sized)
+    {
+      width = image_width;
+      height = image_height;
+    }
   zwlr_layer_surface_v1_set_size (layer_surface, width, height);
   zwlr_layer_surface_v1_set_anchor (layer_surface, anchor);
   zwlr_layer_surface_v1_set_exclusive_zone (layer_surface, zone);

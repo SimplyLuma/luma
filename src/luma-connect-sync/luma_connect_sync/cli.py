@@ -42,6 +42,49 @@ def _private_write(path: Path, text: str) -> None:
         stream.write(text)
 
 
+class _WordsFile:
+    """A new recovery key's file, claimed before the step that makes the key.
+
+    Turning Sync on and replacing the key can't be undone, and their words are shown once: if the file can't be
+    created (it exists, the folder is wrong), nothing happens. If the step fails, the empty file goes again. If writing
+    fails after the step, the words are printed rather than lost.
+    """
+
+    def __init__(self, path: str | None) -> None:
+        self.path = Path(path) if path else None
+        self.stream = None
+
+    def __enter__(self) -> "_WordsFile":
+        if self.path is not None:
+            self.stream = os.fdopen(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w")
+        return self
+
+    def __exit__(self, kind, _value, _trace) -> bool:
+        if self.stream is not None and kind is not None:
+            self.stream.close()
+            self.path.unlink(missing_ok=True)
+        elif self.stream is not None:
+            self.stream.close()
+        return False
+
+    def write(self, words: list[str]) -> bool:
+        """True when the words are in the file; otherwise they were printed."""
+        try:
+            self.stream.write(" ".join(words) + "\n")
+            self.stream.flush()
+            os.fsync(self.stream.fileno())
+            return True
+        except OSError as error:
+            print(f"The recovery key couldn't be written to {self.path} ({error.strerror}). Here it is; keep it somewhere safe:")
+            _print_words(words)
+            return False
+
+
+def _print_words(words: list[str]) -> None:
+    for index in range(0, 24, 4):
+        print("  " + "  ".join(f"{index + i + 1:2d} {words[index + i]:<9}" for i in range(4)))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="luma-sync")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -108,16 +151,16 @@ def main(argv: list[str] | None = None) -> int:
         elif arguments.command == "requests":
             _print(sync.account.join_requests())
         elif arguments.command == "setup":
-            with sync.exclusive():
-                pending = sync.account.begin_setup()
-                sync.account.finish_setup(pending, {i: pending.words[i - 1] for i in pending.check})
-            if arguments.words_file:
-                _private_write(Path(arguments.words_file), " ".join(pending.words) + "\n")
-                print("Sync is on. The recovery key was written to the file you named.")
-            else:
-                print("Sync is on. Your recovery key (shown once; keep it somewhere safe):")
-                for index in range(0, 24, 4):
-                    print("  " + "  ".join(f"{index + i + 1:2d} {pending.words[index + i]:<9}" for i in range(4)))
+            with _WordsFile(arguments.words_file) as words_file:
+                with sync.exclusive():
+                    pending = sync.account.begin_setup()
+                    sync.account.finish_setup(pending, {i: pending.words[i - 1] for i in pending.check})
+                if words_file.stream is not None:
+                    if words_file.write(pending.words):
+                        print("Sync is on. The recovery key was written to the file you named.")
+                else:
+                    print("Sync is on. Your recovery key (shown once; keep it somewhere safe):")
+                    _print_words(pending.words)
         elif arguments.command == "join":
             with sync.exclusive():
                 view = sync.account.request_join()
@@ -171,18 +214,22 @@ def main(argv: list[str] | None = None) -> int:
                 sync.account.join_with_recovery(crypto.normalise_words(text))
             print("Joined with the recovery key. This device now syncs.")
         elif arguments.command == "revoke":
-            with sync.exclusive():
-                epoch, words = sync.account.revoke(arguments.device, new_recovery=bool(arguments.new_recovery_key))
-            print(f"Removed. Your other devices have new keys (epoch {epoch}).")
-            if words:
-                sync.local.delete("recovery_replaced")      # the person sees them here
-            if words and arguments.new_recovery_key:
-                _private_write(Path(arguments.new_recovery_key), " ".join(words) + "\n")
-                print("The recovery key was replaced; the new one was written to the file you named.")
-            elif words:
-                print("That device held the recovery key, so it was replaced. Your new recovery key (shown once):")
-                for index in range(0, 24, 4):
-                    print("  " + "  ".join(f"{index + i + 1:2d} {words[index + i]:<9}" for i in range(4)))
+            with _WordsFile(arguments.new_recovery_key) as words_file:
+                with sync.exclusive():
+                    epoch, words = sync.account.revoke(arguments.device, new_recovery=bool(arguments.new_recovery_key))
+                print(f"Removed. Your other devices have new keys (epoch {epoch}).")
+                if words and words_file.stream is not None:
+                    if words_file.write(words):
+                        print("The recovery key was replaced; the new one was written to the file you named.")
+                elif words:
+                    print("That device held the recovery key, so it was replaced. Your new recovery key (shown once):")
+                    _print_words(words)
+                if words:
+                    sync.local.delete("recovery_replaced")      # the person has them now (file or screen)
+                elif words_file.stream is not None:
+                    words_file.stream.close()
+                    words_file.path.unlink(missing_ok=True)     # no new key was made: no empty file left behind
+                    words_file.stream = None
         elif arguments.command == "app":
             if arguments.action == "delete":
                 target = appdata.targets(sync.hub.device).get(arguments.app)
@@ -201,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
         elif arguments.command == "sync":
             _print(sync.cycle(only_app=arguments.app))
     except (SyncStateError, HubError, KeystoreError, crypto.CryptoError) as error:
-        print(f"luma-connect-sync: {error}", file=sys.stderr)
+        print(f"luma-sync: {error}", file=sys.stderr)
         return 2
     return 0
 

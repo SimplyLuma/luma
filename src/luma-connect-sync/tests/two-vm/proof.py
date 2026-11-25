@@ -194,8 +194,11 @@ class Proof:
         probe = ""
         for _attempt in range(4):
             # Stop whatever keyring the session (or D-Bus activation) started, then one with a throwaway password.
+            # The secret portal keeps each app's secret in the login keyring: a new login keyring can't open the apps'
+            # own keyring files from an earlier run ("couldn't calculate mac"), so those TEST-ONLY files go with it.
             self.ssh(name, f"systemctl --user -M {USER}@ stop gnome-keyring-daemon.service gnome-keyring-daemon.socket 2>/dev/null; "
-                           f"pkill -u {USER} -f gnome-keyring-daemon; sleep 2; rm -f {HOME}/.local/share/keyrings/login.keyring", check=False)
+                           f"pkill -u {USER} -f gnome-keyring-daemon; sleep 2; rm -f {HOME}/.local/share/keyrings/login.keyring "
+                           f"{HOME}/.var/app/*/data/keyrings/default.keyring", check=False)
             self.user(name, "head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=secrets --daemonize >/dev/null; sleep 3", check=False)
             probe = self.user(name, "python3 -c \"import gi; gi.require_version('Secret','1'); from gi.repository import Secret; "
                                     "print(Secret.Collection.for_alias_sync(Secret.Service.get_sync(Secret.ServiceFlags.LOAD_COLLECTIONS, None), "
@@ -207,9 +210,16 @@ class Proof:
     def s_keyrings(self) -> None:
         """After a reboot: the disposable login keyring again (the session's apps need it unlocked)."""
         for name in [n for n in ("a", "b", "c") if (self.work / f"{n}.port").exists()]:
-            if self.vm("ssh", name, "true", check=False, timeout=30).returncode == 0:
-                self.keyring(name)
-                self.user(name, "systemctl --user restart luma-connect-syncd", check=False, timeout=180)
+            # A loaded host can keep SSH slow for minutes: ask again rather than skip the VM without a word.
+            ok, _ = self.wait("ssh", lambda: self.vm("ssh", name, "true", check=False, timeout=60).returncode == 0, 600, 20)
+            if not ok:
+                if name != "c":
+                    self.emit(f"{name}: answers SSH for the keyring and the service", False, "no answer in 600 s")
+                continue
+            self.keyring(name)
+            self.user(name, "systemctl --user restart luma-connect-syncd", check=False, timeout=180)
+            active = self.user(name, "systemctl --user is-active luma-connect-syncd", check=False).strip()
+            self.emit(f"{name}: luma-connect-syncd running", active == "active", active)
 
     def enrol(self, name: str, device_id: str | None = None) -> None:
         self.keyring(name)
@@ -230,6 +240,8 @@ class Proof:
             self.enrol(name)
 
     def s_setup(self) -> None:
+        # A reused VM keeps an earlier run's TEST-ONLY words file; luma-sync rightly refuses to write over it.
+        self.ssh("a", f"[ ! -e {HOME}/.recovery-words ] || mv {HOME}/.recovery-words {HOME}/.recovery-words-earlier-run-$(date +%s)")
         out = self.cli("a", f"setup --words-file {HOME}/.recovery-words")
         count = self.ssh("a", f"wc -w < {HOME}/.recovery-words").strip()
         status = self.status("a")
@@ -249,7 +261,9 @@ class Proof:
                  "print(sum(1 for c in s.get_collections() for i in c.get_items() if 'Luma Connect Sync' in (i.get_label() or '')))")
         left = self.user("a", f"python3 -c {shlex.quote(probe)}", check=False).strip()
         self.emit("a: nothing of Sync's is in the login keyring", left == "0", left)
-        opened = self.user("a", f"systemd-creds --user decrypt --name=luma-sync-device-keys {folder}/$(ls {folder} | grep device-keys) - | wc -c",
+        # This device's own file: a reused VM keeps earlier enrolments' sealed keys beside it.
+        mine = self.state["devices"]["a"]
+        opened = self.user("a", f"systemd-creds --user decrypt --name=luma-sync-device-keys {folder}/{mine}.device-keys.cred - | wc -c",
                            check=False).strip()
         self.emit("a: the person's own session can open them", opened == "64", opened)
         app = "org.gnome.Calculator"
@@ -346,7 +360,10 @@ done
         self.emit(f"a: a setting and a document in {SETTING_APP}, a sign-in through the secret portal in {app}", stored == "True", stored)
         closed = time.monotonic()
         def arrived() -> bool:
-            setting = self.sandbox("b", SETTING_APP, "gsettings get org.gnome.TextEditor style-variant", check=False).strip()
+            # Read from the app's settings file, never by running the app: a probe every few seconds is a run of the
+            # app, and the watcher (rightly) waits for it to be quiet before applying anything.
+            keyfile = f"{HOME}/.var/app/{SETTING_APP}/config/glib-2.0/settings/keyfile"
+            setting = self.ssh("b", f"sed -n 's/^style-variant=//p' {keyfile} 2>/dev/null", check=False).strip()
             document = self.ssh("b", f"cat {HOME}/.var/app/{DOC_APP}/data/org.gnome.TextEditor/drafts/proof-draft 2>/dev/null", check=False).strip()
             return setting == "'dark'" and document == canary
         ok, seconds = self.wait("state", arrived, 600, 5)
@@ -369,21 +386,48 @@ done
         ok, seconds = self.wait("after close", lambda: "edited on a" in self.ssh("b", f"cat {path}"), 240, 3)
         self.emit("b: the edit is applied once the app closes", ok, f"{seconds:.0f} s after the check (app closed at ~75 s)")
 
+    def s_settings(self) -> None:
+        """Settings, Appearance and Keyboard (ADR-054 §3): a change on one computer reaches the other in a minute."""
+        get = lambda name, schema, key: self.user(name, f"gsettings get {schema} {key}", check=False).strip()  # noqa: E731
+        self.user("a", "gsettings set org.gnome.desktop.interface color-scheme prefer-dark; "
+                       "gsettings set org.gnome.desktop.interface accent-color teal; "
+                       "gsettings set org.gnome.desktop.wm.preferences button-layout 'close:appmenu'")
+        changed = time.monotonic()
+        def arrived() -> bool:
+            return (get("b", "org.gnome.desktop.interface", "color-scheme") == "'prefer-dark'"
+                    and get("b", "org.gnome.desktop.interface", "accent-color") == "'teal'"
+                    and get("b", "org.gnome.desktop.wm.preferences", "button-layout") == "'close:appmenu'")
+        ok, _ = self.wait("settings", arrived, 300, 3)
+        self.emit("b: dark mode, accent and a window setting from a", ok, f"{time.monotonic() - changed:.0f} s after the change")
+        self.user("b", "gsettings set org.gnome.desktop.input-sources sources \"[('xkb', 'us'), ('xkb', 'de')]\"")
+        changed = time.monotonic()
+        ok, _ = self.wait("keyboard", lambda: "('xkb', 'de')" in get("a", "org.gnome.desktop.input-sources", "sources"), 300, 3)
+        self.emit("a: a keyboard layout added on b", ok, f"{time.monotonic() - changed:.0f} s after the change")
+        categories = self.status("b").get("categories", {})
+        self.emit("b: Same wallpaper everywhere is off by default; Settings, Appearance and Keyboard on",
+                  categories.get("wallpaper") is False and all(categories.get(c) for c in ("settings", "appearance", "keyboard")),
+                  json.dumps(categories))
+
     def s_conflict(self) -> None:
         path = f"$XDG_DATA_HOME/org.gnome.TextEditor/drafts/proof-draft"
+        since = self.ssh("b", "date +%s").strip()       # only copies kept by this step count (a reused VM has older ones)
+        before = len(json.loads(self.cli("b", "conflicts") or "[]"))
         for name in ("a", "b"):
             self.user(name, "systemctl --user stop luma-connect-syncd")
-        self.sandbox("a", DOC_APP, f'echo "conflict: a" > "{path}"')
+        # Text new to both devices each time: the same words as b's last synced copy would be no change at all.
+        nonce = secrets.token_hex(4)
+        self.sandbox("a", DOC_APP, f'echo "conflict: a {nonce}" > "{path}"')
         time.sleep(2)
-        self.sandbox("b", DOC_APP, f'echo "conflict: b, newer" > "{path}"')
+        self.sandbox("b", DOC_APP, f'echo "conflict: b, newer {nonce}" > "{path}"')
         self.user("a", "systemctl --user start luma-connect-syncd")
         time.sleep(45)
         self.user("b", "systemctl --user start luma-connect-syncd")
         real = f"{HOME}/.var/app/{DOC_APP}/data/org.gnome.TextEditor/drafts/proof-draft"
-        ok, _ = self.wait("merge", lambda: bool(json.loads(self.cli("b", "conflicts"))), 240, 5)
-        kept = self.ssh("b", f"grep -rl 'conflict: a' {HOME}/.local/share/luma/connect-sync/versions 2>/dev/null | head -1", check=False).strip()
-        self.emit("both changed: b keeps its newer copy and a's copy under versions/", ok and bool(kept) and "conflict: b" in self.ssh("b", f"cat {real}"), kept)
-        ok, seconds = self.wait("a converges", lambda: "conflict: b" in self.ssh("a", f"cat {real}"), 240, 5)
+        ok, _ = self.wait("merge", lambda: len(json.loads(self.cli("b", "conflicts") or "[]")) > before, 240, 5)
+        kept = self.ssh("b", f"find {HOME}/.local/share/luma/connect-sync/versions -type f -newermt @{since} "
+                             f"-exec grep -l 'conflict: a {nonce}' {{}} + 2>/dev/null | head -1", check=False).strip()
+        self.emit("both changed: b keeps its newer copy and a's copy under versions/", ok and bool(kept) and f"conflict: b, newer {nonce}" in self.ssh("b", f"cat {real}"), kept)
+        ok, seconds = self.wait("a converges", lambda: f"conflict: b, newer {nonce}" in self.ssh("a", f"cat {real}"), 240, 5)
         self.emit("a converges on the merged result", ok, f"{seconds:.0f} s")
 
     def s_revoke(self) -> None:

@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Continue (ADR-055 §5): a device's session reaches the account's other
+computers and handhelds end-to-end encrypted, and never a TV."""
+import json
+import os
+import pickle
+import time
+import unittest
+import uuid
+from pathlib import Path
+
+from test_sync import Base
+
+from luma_connect_sync import sessions
+
+CANARY = "luma-session-canary-" + uuid.uuid4().hex
+
+
+class Sessions(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.a, self.b, self.tv = (self.device(n) for n in ("ThinkPad", "Surface", "Living room"))
+        self.tv.account.device_class = "tv"
+        pending = self.a.account.begin_setup()
+        self.a.account.finish_setup(pending, {i: pending.words[i - 1] for i in pending.check})
+        self.joined(self.a, self.b)
+        self.joined(self.a, self.tv)
+        for d in (self.a, self.b, self.tv):
+            d.account.refresh()
+            d.sessions = sessions.Sessions(d.engine, d.account, d.local, d.hub.device,
+                                           lambda d=d: d.account.state()["devices"])
+            d.state = self.root / d.name / "state-home"
+
+    def as_device(self, d):
+        os.environ["XDG_STATE_HOME"] = str(d.state)
+        return d.sessions
+
+    def write_snapshot(self, d, taken=None, windows=3, expires=None):
+        taken = taken or int(time.time())
+        snapshot = {"format": 1, "device": d.hub.device, "deviceName": d.name, "taken": taken,
+                    "expires": expires or taken + sessions.TTL,
+                    "windows": [{"app": f"org.example.App{i}.desktop", "title": f"{CANARY} {i}", "index": i}
+                                for i in range(windows)],
+                    "apps": [{"app": "org.example.App0.desktop", "state": f"{{'note': <'{CANARY}'>}}"}]}
+        path = d.state / "luma" / "session" / "current.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(snapshot))
+        return snapshot
+
+    def tearDown(self) -> None:
+        os.environ.pop("XDG_STATE_HOME", None)
+        super().tearDown()
+
+    def test_offer_reaches_computers_not_tvs(self) -> None:
+        saved = self.write_snapshot(self.a)
+        self.assertEqual(self.as_device(self.a).publish(), "published")
+        offer = self.as_device(self.b).offer()
+        self.assertIsNotNone(offer)
+        self.assertEqual((offer["device"], offer["name"], offer["windows"]), (self.a.hub.device, "ThinkPad", 3))
+        self.assertEqual(offer["apps"][0], "org.example.App2.desktop", "topmost app first")
+        taken = self.as_device(self.b).take(offer["id"])
+        self.assertEqual([w["title"] for w in taken["windows"]], [w["title"] for w in saved["windows"]])
+        self.assertEqual(taken["deviceName"], "ThinkPad")
+        self.assertIsNone(self.as_device(self.tv).offer(), "a TV never gets a session")
+        self.assertIsNone(self.as_device(self.a).offer(), "a device doesn't offer its own session")
+        self.assertEqual(self.as_device(self.a).publish(), "current", "nothing new, nothing written")
+
+    def test_nothing_readable_on_the_hub(self) -> None:
+        self.need_fake()
+        self.write_snapshot(self.a)
+        self.as_device(self.a).publish()
+        stored = pickle.dumps(self.fake.accounts)
+        self.assertNotIn(CANARY.encode(), stored)
+        self.assertNotIn(b"org.example.App", stored)
+
+    def test_expired_declined_and_withdrawn(self) -> None:
+        old = int(time.time()) - sessions.TTL - 60
+        self.write_snapshot(self.a, taken=old, expires=old + sessions.TTL)
+        self.as_device(self.a).publish()
+        self.assertIsNone(self.as_device(self.b).offer(), "expired")
+        self.write_snapshot(self.a, taken=int(time.time()))
+        self.as_device(self.a).publish()
+        offer = self.as_device(self.b).offer()
+        self.assertIsNotNone(offer)
+        self.as_device(self.b).decline(offer["id"])
+        self.assertIsNone(self.as_device(self.b).offer(), "Not now hides it until a newer one")
+        self.write_snapshot(self.a, taken=int(time.time()) + 5)
+        self.as_device(self.a).publish()
+        self.assertIsNotNone(self.as_device(self.b).offer(), "a newer session is offered again")
+        self.as_device(self.a).clear()
+        self.assertIsNone(self.as_device(self.b).offer(), "Clear removes the record")
+        self.assertFalse((self.a.state / "luma" / "session" / "current.json").exists())
+
+    def test_large_session_goes_in_a_blob(self) -> None:
+        self.write_snapshot(self.a, windows=1500)
+        self.assertEqual(self.as_device(self.a).publish(), "published")
+        offer = self.as_device(self.b).offer()
+        self.assertEqual(offer["windows"], 1500)
+        self.assertEqual(len(self.as_device(self.b).take(offer["id"])["windows"]), 1500)
+
+    def test_record_for_another_reader_is_refused(self) -> None:
+        snapshot = self.write_snapshot(self.a)
+        readers = {self.b.hub.device: self.b.account.keys().box_pub}
+        record, sealed = sessions.seal(snapshot, self.a.account.account, self.a.hub.device, readers)
+        with self.assertRaises(Exception):
+            sessions.unseal(record, sealed, self.a.account.account, self.tv.hub.device, self.tv.account.keys().box)
+        # A record moved to another writer's name doesn't open.
+        record["device"] = self.tv.hub.device
+        with self.assertRaises(Exception):
+            sessions.unseal(record, sealed, self.a.account.account, self.b.hub.device, self.b.account.keys().box)
+
+
+if __name__ == "__main__":
+    unittest.main()

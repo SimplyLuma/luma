@@ -29,10 +29,10 @@ its icon never paints over the ring.
  create mode 100644 js/ui/lumaAppIconPlate.js
 
 diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
-index 889936a..73ebd59 100644
+index c3cc58f..0ee675c 100644
 --- a/data/theme/luma-shelf.css
 +++ b/data/theme/luma-shelf.css
-@@ -2913,7 +2913,13 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+@@ -2940,7 +2940,13 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
  .quick-settings.luma-studio-options .luma-options-system { border-top: none; box-shadow: inset 0 1px 0 rgba(255,255,255,.09); }
  .quick-settings.luma-studio-options .luma-options-toggle-row > .luma-options-utility { width: 140px; }
  
@@ -48,10 +48,10 @@ index 889936a..73ebd59 100644
  .quick-settings.luma-studio-options .luma-options-radio .quick-toggle-menu-button { margin: 0; }
  .quick-settings.luma-studio-options .luma-options-radio .quick-toggle > StBoxLayout { padding: 0; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index 03e1a30..a21d539 100644
+index dd0e7c3..8a298ea 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
-@@ -128,6 +128,7 @@
+@@ -131,6 +131,7 @@
      <file>ui/lumaWindowPath.js</file>
      <file>ui/mediaArtwork.js</file>
      <file>ui/iconMask.js</file>
@@ -249,7 +249,7 @@ index 0000000..114890d
 +    return size + 2 * Math.ceil((size * scale - size) / 2 - 1e-9);
 +}
 diff --git a/js/ui/messageList.js b/js/ui/messageList.js
-index a9c30e6..9922cf5 100644
+index ed694cb..4c3c3f6 100644
 --- a/js/ui/messageList.js
 +++ b/js/ui/messageList.js
 @@ -15,7 +15,7 @@ import * as Mpris from './mpris.js';
@@ -322,13 +322,13 @@ index a9c30e6..9922cf5 100644
          this._icon.visible = false;
          this._syncTile();
  
-@@ -820,16 +839,32 @@ export const Message = GObject.registerClass({
-         this._tileImage.gicon = showImage ? image : null;
-         this._tileImage.visible = showImage;
-         sourceIcon.visible = !showImage;
--        this._appBadge.gicon = sourceIcon.gicon;
-+        this._appBadgeIcon.gicon = sourceIcon.gicon;
-         this._appBadge.visible = showImage;
+@@ -823,16 +842,32 @@ export const Message = GObject.registerClass({
+         // The Shell's own badge on an app's tile (the Settings icon on a
+         // permission offer). Only the Shell sets it: no notification an app
+         // sends can carry it.
+-        this._appBadge.gicon = this._lumaShellBadge ?? sourceIcon.gicon;
++        this._appBadgeIcon.gicon = this._lumaShellBadge ?? sourceIcon.gicon;
+         this._appBadge.visible = showImage || !!this._lumaShellBadge;
 -        this._tileImage.get_effect('luma-tile-mask')?.set_uniform_float(
 -            this._tileImage.get_effect('luma-tile-mask').get_uniform_location('radius'), 1, [0.5]);
 +        syncAppIconPlate(this._appBadgeIcon, this._appBadgeClip, 16);

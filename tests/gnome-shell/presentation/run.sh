@@ -89,6 +89,9 @@ export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/tmp/presentation-system-bus
 # UID, which is deliberately forbidden by the container's empty capability set.
 dbus-daemon --session --fork --nopidfile --address="$DBUS_SYSTEM_BUS_ADDRESS"
 dbus-send --system --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.GetId
+# Setters answer only the Shell and Settings; the AppKit fixture drives the
+# presentation itself, so the service (not the fixture) names it trusted.
+export LUMA_SHELL_STATE_TRUSTED="$PRESENTATION_SOURCE/tests/gnome-shell/presentation/appkit-window.py"
 timeout 120 dbus-run-session -- bash -c '
   python3 "$PRESENTATION_SOURCE/src/luma-shell-state/luma-shell-state-service" > "$PRESENTATION_OUT/state.log" 2>&1 &
   state=$!

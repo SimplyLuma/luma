@@ -2,7 +2,7 @@
 
 Name:           luma-update
 Version:        1.0.0
-Release:        1.luma.36%{?dist}
+Release:        1.luma.38%{?dist}
 Summary:        Luma system update agent: signed channels, staged rollouts, rollback
 License:        Apache-2.0
 URL:            https://github.com/ProjectLuma/Luma
@@ -238,6 +238,14 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_prefix}/lib/luma-update/graph-keys.d/luma-update-graph.pub
 
 %changelog
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.38
+- A Surface Pro 12-inch (microsoft,sp12in) may follow the generic ARM stream:
+  its kernel comes from its device repository as an rpm-ostree override. Its
+  device tree still selects its per-device update holds.
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.37
+- Honor per-device update holds in the signed graph (release device_holds):
+  a device whose device tree names a held target stays on its last good
+  release; other devices are unaffected.
 * Sat Nov 14 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.36
 - luma-device-boot-confirm.service runs on every boot of a device that
   declares a boot image: with no attempt pending it marks the running slot
