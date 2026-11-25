@@ -32,12 +32,18 @@ plant a link a later start follows), and the permission store and portal
 backends' bus names (``STORE_NAMES``). A ref flatpak cannot describe is
 guarded completely.
 
-Full control. An application given the session bus, or allowed to talk to
-org.freedesktop.Flatpak or org.freedesktop.systemd1, can run anything on the
-host; Luma does not take that away (an IDE, a terminal exist to use it) but
-records it (``luma``/``full-control`` in the permission store, ``full_control``
-in AppPermissions1) for Depot and Settings to say so. For such an application
-the guard is moot.
+Full control. An application given the session bus, allowed to talk to
+org.freedesktop.Flatpak or org.freedesktop.systemd1, or given a writable home
+or host can run anything on the host or change what does: with home or host
+it can rename a folder above any cover (``mv ~/.config ~/.c0``, only a mount
+point itself cannot be renamed) and make a fresh one. Luma does not take that
+away (narrowing home to folders would send saves to an empty folder, and an
+IDE or a terminal exist to use the rest) but records it (``luma``/
+``full-control`` in the permission store, ``full_control`` in
+AppPermissions1) for Depot and Settings to say so. For such an application the
+guard's covers stay, against casual access, but are best effort; the
+boundary for them needs Luma's flatpak (a read-only home with each folder its
+own mount).
 
 Luma's record decides by narrowing only (``flatpak_permissions.reassert``): an
 application's override that gives more than Luma's record, including a
@@ -360,7 +366,13 @@ def warn(text: str) -> None:
 
 
 def full_control(parser: configparser.ConfigParser) -> bool:
+    """It can run anything on the host, or change what does: the session bus, talk to
+    org.freedesktop.Flatpak or systemd1, or a writable home or host. With home or host it can
+    rename the folders above any cover (``mv ~/.config ~/.c0``) and make new ones: the covers
+    still stop casual access, but they are best effort, not a boundary."""
     if "session-bus" in _list(parser, "sockets"):
+        return True
+    if any(_split_mode(key)[0] in PARENTS and _split_mode(key)[1] != "ro" for key in _list(parser, "filesystems")):
         return True
     if not parser.has_section("Session Bus Policy"):
         return False
