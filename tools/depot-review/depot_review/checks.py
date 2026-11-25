@@ -40,6 +40,9 @@ def reserved(app_id: str, policy: dict, luma_ids: set[str]) -> str | None:
             return f"App ids starting with {prefix} belong to Luma. Use a reverse-DNS id for a domain you own."
     if app_id in luma_ids:
         return "This app id is already used by one of Luma's own apps. Use a reverse-DNS id for a domain you own."
+    if words.reserved_namespace(app_id):
+        return ("This app id is inside a namespace the desktop, its portals or its keyring answer to, and an app "
+                "owns every name below its id. Use a reverse-DNS id for a domain you own.")
     return None
 
 
@@ -181,11 +184,19 @@ def permission_checks(all_facts: list[dict], declared_raw) -> tuple[list[dict], 
             detected.setdefault(word, [])
             detected[word] += [w for w in why if w not in detected[word]]
         notes += [n for n in reach.get("notes", []) if n not in notes]
+    control = any((facts.get("reach") or {}).get("full_control") for facts in all_facts)
     listed = ", ".join(w for w in words.WORDS if w in detected) or "nothing beyond its own sandbox"
     out = [check("permissions", True, f"Your app reaches {listed}. Depot shows this to people, read from "
                                       "your app's sandbox settings.")]
+    if control:
+        # Not a failure: shown to the reviewer and, as "full control", to people before they install.
+        reasons = sorted({r for facts in all_facts for r in (facts.get("reach") or {}).get("full_control_reasons", [])})
+        out.append(check("full-control", True, "Your app is given more than a sandbox's narrow grants, so Depot "
+                                               "shows it as full control before install: " + "; ".join(reasons[:8]),
+                         full_control=True, reasons=reasons))
     summary = {"declared": declared, "detected": {w: detected[w] for w in words.WORDS if w in detected},
-               "declared_not_detected": [w for w in declared if w not in detected], "notes": notes}
+               "declared_not_detected": [w for w in declared if w not in detected], "notes": notes,
+               "full_control": control}
     return out, summary
 
 

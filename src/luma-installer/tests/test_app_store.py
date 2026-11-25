@@ -129,6 +129,18 @@ class StoreBehaviour(unittest.TestCase):
         with self.assertRaises(InstallerError):
             self.store.remove("two")
 
+    def test_a_kept_package_no_tree_was_built_from_is_dropped(self):
+        self.commit("one", {"usr/bin/one": "1"})
+        used = dict(self.store.read_record(self.store.app_ref("one", "x86_64")).get("origin") or {}).get("sha256") or ""
+        orphan = self.store.keep_package(tree(self.base / "pkg2", {"two.deb": "deb"}) / "two.deb", "cd" * 32)
+        self.store.drop_package("cd" * 32)
+        self.assertFalse(orphan.exists())
+        if used:
+            kept = self.store.keep_package(tree(self.base / "pkg3", {"one.deb": "deb"}) / "one.deb", used)
+            self.store.drop_package(used)
+            self.assertTrue(kept.exists())
+        self.store.drop_package("")
+
     def test_a_mode_changed_behind_the_stores_back_is_detected_and_not_pulled(self):
         self.commit("one", {"usr/bin/one": "payload"})
         self.assertTrue(self.store.verify())

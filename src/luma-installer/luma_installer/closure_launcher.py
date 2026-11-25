@@ -482,7 +482,7 @@ def launch(store: Store, app_id: str, extra: list[str] | None = None, *, graphic
     try:
         session = session_boundary.view(runtime, inside, dict(os.environ),
                                         accessibility=proxy.accessibility if proxy is not None else None,
-                                        bus_socket=bus_socket, display=display)
+                                        bus_socket=bus_socket, display=display, app=access.app)
         arguments, env = sandbox_arguments(checkout, described, data=data, instance=instance, session=session, level=level,
                                            network=access.network, binds=access.binds, devices=access.devices,
                                            document_app=access.app)

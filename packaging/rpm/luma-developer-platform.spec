@@ -382,6 +382,10 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Application directory: a sandboxed launch waits up to ten minutes, while the
+  person chooses the app in Open With.
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
 - ActionCenter light dismiss (Python and C) no longer claims the press: it
   folds a grown bar and the press goes on to what is under it, so a drag that
