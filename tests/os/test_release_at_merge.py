@@ -207,6 +207,29 @@ class Apply(unittest.TestCase):
         self.assertEqual(repo.read('config/desktop/packages.txt'), PACKAGES.replace('1.luma.202', '1.luma.203').replace(
             'luma-foo-0.1.0-1.luma.5', 'luma-foo-0.1.0-1.luma.6').replace('luma-foo-sdk-0.1.0-1.luma.5', 'luma-foo-sdk-0.1.0-1.luma.6'))
 
+    def test_autorelease_changelog_gets_the_resolved_release(self):
+        repo = Repo()
+        portal = 'patches/xdg-desktop-portal/0000-luma-fedora-spec.patch'
+        body = ('--- a/xdg-desktop-portal.spec\n+++ b/xdg-desktop-portal.spec\n@@ -1,4 +1,4 @@\n'
+                ' Name:           xdg-desktop-portal\n Version:        1.22.1\n-Release:        %autorelease\n'
+                '+Release:        %autorelease -e luma.5\n Summary:        Portal\n@@ -40,2 +40,8 @@\n %changelog\n'
+                '+* Wed Nov 25 2026 Project Luma <noreply@projectluma.org> - 1.22.1-@RELEASE@\n+- Owner check.\n+\n'
+                '+* Tue Nov 24 2026 Project Luma <noreply@projectluma.org> - 1.22.1-1.luma.5\n+- Names.\n+\n')
+        repo.write({portal: body})
+        pr.apply(repo.root, {'xdg-desktop-portal': '%autorelease -e luma.6'})
+        text = repo.read(portal)
+        self.assertIn('+Release:        %autorelease -e luma.6\n', text)
+        self.assertIn('> - 1.22.1-1.luma.6\n+- Owner check.', text)
+        self.assertIn('> - 1.22.1-1.luma.5\n+- Names.', text)
+        # A floor on it in another spec, or no entry to take the number from: refused.
+        repo.write({'packaging/rpm/luma-app.spec': APP_SPEC + 'Requires: xdg-desktop-portal >= 1.22.1-@RELEASE:xdg-desktop-portal@\n'})
+        with self.assertRaisesRegex(ValueError, 'uses %autorelease; write a floor on it by hand'):
+            pr.apply(repo.root, {'xdg-desktop-portal': '%autorelease -e luma.7'})
+        repo.write({'packaging/rpm/luma-app.spec': APP_SPEC,
+                    portal: body.replace('+* Tue Nov 24 2026 Project Luma <noreply@projectluma.org> - 1.22.1-1.luma.5\n', '')})
+        with self.assertRaisesRegex(ValueError, 'no earlier %changelog entry'):
+            pr.apply(repo.root, {'xdg-desktop-portal': '%autorelease -e luma.6'})
+
     def test_installer_declares_its_release(self):
         repo = Repo()
         compat = 'src/luma-installer/luma_installer/app_host_compatibility.py'

@@ -320,7 +320,20 @@ def rewrite(path: str, text: str, assigned: dict[str, str], found: dict[str, Pac
             name = match.group(1) or (owner.name if owner else None)
             if name not in final:
                 raise ValueError(f'{path}: {match.group(0)} names no package this tree releases')
-            return final[name]
+            auto = re.fullmatch(r'%autorelease -e (\S+)', final[name])
+            if not auto:
+                return final[name]
+            # %autorelease resolves to <number>.<extra>; the %changelog carries that,
+            # with the number its earlier entries have (as the pins do).
+            if not owner or owner.name != name:
+                raise ValueError(f'{path}: {match.group(0)}: {name} uses %autorelease; '
+                                 f'write a floor on it by hand')
+            numbers = re.findall(r'^\+?\*[^\n]*-(\d+)\.' + re.escape(re.sub(r'\d+$', '', auto.group(1))) + r'\d+\s*$',
+                                 text.split('%changelog', 1)[-1], re.M)
+            if not numbers:
+                raise ValueError(f'{path}: {match.group(0)}: {name} uses %autorelease and no earlier '
+                                 f'%changelog entry gives its number; write the release by hand')
+            return f'{numbers[0]}.{auto.group(1)}'
         text = TOKEN.sub(token, text)
     if path in PIN_FILES:
         text = rewrite_pins(text, assigned, found, current)
