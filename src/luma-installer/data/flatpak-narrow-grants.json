@@ -188,7 +188,34 @@
       "com.canonical.",
       "org.ayatana."
     ],
-    "why": "Flatpak lets an application own its ID and every name below it, and no override takes that away. An ID inside these namespaces would own names the desktop, the portals, the keyring or Luma's brokers answer to. Luma's own applications are trusted only by origin: installed system-wide from the luma remote whose URL and key match the installer's own copy (luma.flatpakrepo). The list names the session's own services, including those started on demand (gvfs, accessibility, dconf, online accounts, evolution-data-server); any other session service found on the bus when the guard runs counts too (flatpak_guard.session_service_names). Not every org.gnome.* ID: GNOME's own applications on Flathub use org.gnome.<App>, which owns only names below itself."
+    "why": "Flatpak lets an application own its ID and every name below it, and no override takes that away. An ID inside these namespaces (prefixes), or equal to or above a name in services, would own names the desktop, the portals, the keyring or Luma's brokers answer to. Luma's own applications are trusted only by origin: installed system-wide from the luma remote whose URL and key match the installer's own copy (luma.flatpakrepo). services lists the session services a Luma session answers to outside the prefixes (read from a nightly's bus, running and activatable, Flatpak exports left out), so the answer is the same whether or not anything is running. Not every org.gnome.* ID: GNOME's own applications on Flathub use org.gnome.<App>, which owns only names below itself; but an ID above a host service here (org.gnome.Epiphany above epiphany-runtime's WebAppProvider) is reserved.",
+    "services": [
+      "com.feralinteractive.GameMode",
+      "id.waydro.Session",
+      "io.snapcraft.Launcher",
+      "io.snapcraft.SessionAgent",
+      "io.snapcraft.Settings",
+      "org.bluez.obex",
+      "org.fedoraproject.Config.Printing",
+      "org.flatpak.Authenticator.Oci",
+      "org.gnome.BrowserConnector",
+      "org.gnome.Epiphany.WebAppProvider",
+      "org.gnome.NautilusPreviewer",
+      "org.gnome.Rygel1",
+      "org.gnome.Settings",
+      "org.gnome.Settings.GlobalShortcutsProvider",
+      "org.gnome.Settings.SearchProvider",
+      "org.gtk.GLib.PACRunner",
+      "org.gtk.MountOperationHandler",
+      "org.gtk.Notifications",
+      "org.gtk.Settings",
+      "org.kde.StatusNotifierWatcher",
+      "org.mobian_project.CallAudio",
+      "org.pipewire.Telephony",
+      "org.project_luma.ShellState1",
+      "org.pulseaudio.Server",
+      "org.sigxcpu.Feedback"
+    ]
   },
   "context_keys": {
     "filesystems": "Checked entry by entry.",

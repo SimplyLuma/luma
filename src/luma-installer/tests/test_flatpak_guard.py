@@ -583,13 +583,34 @@ class NarrowGrants(unittest.TestCase):
         for app in ("org.gtk.vfs.Daemon", "org.a11y.Bus", "ca.desrt.dconf", "org.gnome.OnlineAccounts",
                     "org.gnome.evolution.dataserver.Sources5", "com.canonical.Unity", "org.ayatana.Indicator"):
             self.assertTrue(self.reasons("sockets=wayland;", app=app), app)
-        # Any session service on the bus: an ID equal to or a prefix of its name.
+        # A session service in the list (reserved_ids.services): an ID equal to or above its name.
+        for app in ("org.gnome.Settings", "org.gtk", "org.gnome.Epiphany", "org.project_luma.ShellState1",
+                    "org.pulseaudio", "io.snapcraft"):
+            self.assertTrue(self.reasons("sockets=wayland;", app=app), app)
+        for app in ("org.gnome.SettingsX", "org.gtk.Demo4", "org.gnome.Epiphany.Devel"):
+            self.assertEqual(self.reasons("sockets=wayland;", app=app), [], app)
+
+    def test_reserved_is_the_same_whether_or_not_anything_runs(self):
+        # Only the list decides: no bus is asked, and a Flatpak's own exported services change nothing.
+        self.assertFalse(hasattr(flatpak_guard, "session_service_names"))
         parser = flatpak_permissions._keyfile("[Context]\nsockets=wayland;\n")
-        for app in ("org.example.Daemon", "org.example"):
-            self.assertTrue(flatpak_guard.full_control_reasons(parser, app, with_luma_flatpak=False,
-                                                               services=["org.example.Daemon.Sub"]), app)
-        self.assertFalse(flatpak_guard.full_control_reasons(parser, "org.example.Other", with_luma_flatpak=False,
-                                                            services=["org.example.Daemon"]))
+        ids = ("org.example.Running", "org.gnome.Settings", "org.gnome.Calculator", "org.freedesktop.Evil")
+        def judge():
+            return {app: (flatpak_guard.reserved_id(app), flatpak_guard.full_control(parser, app)) for app in ids}
+        stopped = judge()
+        with Session() as session:
+            services = session.home / ".local/share/flatpak/exports/share/dbus-1/services"
+            services.mkdir(parents=True)
+            for app in ids:
+                (services / f"{app}.service").write_text(f"[D-BUS Service]\nName={app}\n")
+            bus = mock.Mock(side_effect=AssertionError("the bus was asked"))
+            with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(session.home / ".local/share")}), \
+                    mock.patch.dict(sys.modules, {"gi.repository": mock.Mock(Gio=mock.Mock(bus_get_sync=bus))}):
+                running = judge()
+        self.assertEqual(stopped, running)
+        self.assertEqual({app: value[0] for app, value in stopped.items()},
+                         {"org.example.Running": False, "org.gnome.Settings": True, "org.gnome.Calculator": False,
+                          "org.freedesktop.Evil": True})
 
 
 class FirstParty(unittest.TestCase):
@@ -703,15 +724,15 @@ class RealImage(unittest.TestCase):
     def test_the_disclosure_is_the_same_whoever_made_it(self):
         for app in self.OWN:
             first = flatpak_guard.full_control_reasons(self.metadata(app), app, with_luma_flatpak=True,
-                                                       first_party=True, services=[])
+                                                       first_party=True)
             other = flatpak_guard.full_control_reasons(self.metadata(app), app, with_luma_flatpak=True,
-                                                       first_party=False, services=[])
+                                                       first_party=False)
             # Origin only lifts the reserved-namespace reason; every grant is judged as anyone's.
             self.assertEqual([reason for reason in other if "reserved namespace" not in reason], first, app)
-            self.assertTrue(flatpak_guard.full_control(self.metadata(app), app, first_party=True, services=[]), app)
+            self.assertTrue(flatpak_guard.full_control(self.metadata(app), app, first_party=True), app)
             self.assertFalse(any("AppData1" in reason or "X-Luma" in reason for reason in first), app)
         self.assertEqual(flatpak_guard.full_control_reasons(self.metadata("io.luma.Monitor"), "io.luma.Monitor",
-                                                            with_luma_flatpak=True, first_party=True, services=[]),
+                                                            with_luma_flatpak=True, first_party=True),
                          ["session bus talk org.project_luma.ShellState1", "session bus talk org.projectluma.MonitorHost1"])
 
     def test_every_scoped_luma_service_says_why(self):
@@ -736,11 +757,36 @@ class LumaNames(FakeFlatpak, unittest.TestCase):
     def test_valet_refuses_a_reserved_id(self):
         from luma_installer import backends
         from luma_installer.errors import InstallerError
-        report = mock.Mock(kind="flatpak", title="X", details={"Application ID": "org.freedesktop.impl.portal.Evil"})
-        with mock.patch.dict(sys.modules, {"luma_installer.flatpak_backend": mock.Mock()}) as _modules:
-            with self.assertRaises(InstallerError):
-                backends._install_flatpak(report)
-            sys.modules["luma_installer.flatpak_backend"].install.assert_not_called()
+        for kind in ("flatpak", "flatpakref"):  # a bundle; a reference (its remote is this person's own)
+            for app in ("org.freedesktop.impl.portal.Evil", "org.gnome.Settings", "org.projectluma.Notes"):
+                report = mock.Mock(kind=kind, title="X", details={"Application ID": app})
+                with mock.patch.dict(sys.modules, {"luma_installer.flatpak_backend": mock.Mock()}):
+                    with self.assertRaises(InstallerError, msg=(kind, app)):
+                        backends._install_flatpak(report)
+                    sys.modules["luma_installer.flatpak_backend"].install.assert_not_called()
+
+    def test_the_transaction_judges_every_ref_whatever_the_file_said(self):
+        # A reference named harmlessly that resolves to a reserved application: refused at ready.
+        operations = [mock.Mock(get_ref=mock.Mock(return_value=ref)) for ref in
+                      ("runtime/org.freedesktop.Platform/x86_64/24.08", "app/org.gnome.Settings/x86_64/stable",
+                       "app/org.example.Fine/x86_64/stable")]
+        self.assertEqual(flatpak_guard.reserved_apps(operations), ["org.gnome.Settings"])
+        self.assertEqual(flatpak_guard.reserved_apps(operations[2:]), [])
+
+    def test_depot_refuses_a_reserved_id_from_any_remote_but_luma_s(self):
+        from luma_installer import depot_flatpak
+        resolved = mock.Mock(side_effect=RuntimeError("resolved"))
+        with mock.patch.object(depot_flatpak, "resolve", resolved):
+            for app in ("org.freedesktop.impl.portal.Evil", "org.projectluma.Notes", "org.gnome.Settings"):
+                source = mock.Mock(remote="flathub", app_id=app)
+                with self.assertRaises(depot_flatpak.SourceUnavailable, msg=app):
+                    depot_flatpak.transaction(mock.Mock(), source)
+            resolved.assert_not_called()
+            # Luma's own remote (validated as Luma's in the transaction's ready check) goes on to resolve.
+            with self.assertRaisesRegex(RuntimeError, "resolved"):
+                depot_flatpak.transaction(mock.Mock(), mock.Mock(remote="luma", app_id="org.projectluma.Notes"))
+            with self.assertRaisesRegex(RuntimeError, "resolved"):
+                depot_flatpak.transaction(mock.Mock(), mock.Mock(remote="flathub", app_id="org.gnome.Calculator"))
 
 
 class ReadOnlySocket(unittest.TestCase):

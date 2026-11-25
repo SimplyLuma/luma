@@ -295,6 +295,10 @@ def _install_portable(report: PackageReport) -> str:
     return name
 
 
+RESERVED_REFUSAL = ("This app's ID is inside a namespace the desktop, its portals, its keyring or Luma answer to, "
+                    "so it isn't installed.")
+
+
 def _install_flatpak(report: PackageReport) -> str:
     if report.kind == "flatpakrepo":
         remote = safe_id(report.title)
@@ -306,10 +310,11 @@ def _install_flatpak(report: PackageReport) -> str:
     else:
         flatpak_id = report.details.get("Application ID", report.title)
         from .flatpak_guard import reserved_id
-        if report.kind == "flatpak" and reserved_id(str(flatpak_id)):  # a local bundle; a remote's ref is judged by origin
+        # A bundle and a .flatpakref alike (a reference's remote is added for this person, never the
+        # pinned luma one); the transaction checks every ref again (flatpak_backend.install).
+        if reserved_id(str(flatpak_id)):
             # The same refusal as Depot's review: an app owns every name below its ID.
-            raise InstallerError("This app's ID is inside a namespace the desktop, its portals, its keyring or Luma "
-                                 "answer to, so it isn't installed.")
+            raise InstallerError(RESERVED_REFUSAL)
         from .flatpak_backend import install as install_flatpak_transaction
         install_flatpak_transaction(report)
         from .flatpak_guard import refresh as guard_flatpaks
