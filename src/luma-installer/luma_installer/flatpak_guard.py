@@ -231,6 +231,90 @@ def extra_installations(root: Path = Path("/etc/flatpak/installations.d")) -> li
     return found
 
 
+LUMA_REMOTE_DEFINITIONS = (Path("/usr/share/luma/installer/luma.flatpakrepo"),)
+
+
+def _openpgp_fingerprint(data: bytes) -> str:
+    """The v4 fingerprint of the first public key in an OpenPGP key or keyring."""
+    import hashlib
+    index = 0
+    while index < len(data):
+        tag = data[index]
+        if not tag & 0x80:
+            return ""
+        if tag & 0x40:  # new format
+            kind, index = tag & 0x3F, index + 1
+            first = data[index]
+            if first < 192:
+                length, index = first, index + 1
+            elif first < 224:
+                length, index = ((first - 192) << 8) + data[index + 1] + 192, index + 2
+            else:
+                length, index = int.from_bytes(data[index + 1:index + 5], "big"), index + 5
+        else:
+            kind, size = (tag >> 2) & 0x0F, tag & 0x03
+            width = {0: 1, 1: 2, 2: 4}.get(size, 0)
+            if not width:
+                return ""
+            length, index = int.from_bytes(data[index + 1:index + 1 + width], "big"), index + 1 + width
+        body = data[index:index + length]
+        if kind == 6 and body[:1] == b"\x04":
+            return hashlib.sha1(b"\x99" + len(body).to_bytes(2, "big") + body).hexdigest().upper()
+        index += length
+    return ""
+
+
+def _remote_definition() -> tuple[str, str]:
+    """(URL, key fingerprint) of the luma remote, from the installer's own root-owned copy."""
+    import base64
+    for path in LUMA_REMOTE_DEFINITIONS:
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            parser.read_string(path.read_text(encoding="utf-8"))
+            url = parser.get("Flatpak Repo", "Url")
+            key = base64.b64decode(parser.get("Flatpak Repo", "GPGKey"))
+        except (OSError, UnicodeError, configparser.Error, ValueError):
+            continue
+        return url.rstrip("/"), _openpgp_fingerprint(key)
+    return "", ""
+
+
+def luma_remote_pinned(base: Path | None = None) -> bool:
+    """The system installation's luma remote is Luma's: its URL and its key's fingerprint match
+    the installer's own copy, and it verifies what it installs."""
+    base = base or SYSTEM_INSTALLATION
+    url, fingerprint = _remote_definition()
+    if not url or not fingerprint:
+        return False
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read_string((base / "repo/config").read_text(encoding="utf-8"))
+        section = f'remote "{LUMA_REMOTE}"'
+        configured = parser.get(section, "url").rstrip("/")
+        verifies = parser.get(section, "gpg-verify", fallback="true").lower() == "true"
+        key = (base / f"repo/{LUMA_REMOTE}.trustedkeys.gpg").read_bytes()
+    except (OSError, UnicodeError, configparser.Error):
+        return False
+    return configured == url and verifies and _openpgp_fingerprint(key) == fingerprint
+
+
+def luma_origin(app: str, data_home: Path | None = None) -> bool:
+    """One of Luma's own applications: installed system-wide from the pinned luma remote, and not
+    also installed for the person (a same-named copy). Never by its name alone."""
+    data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    if (data_home / "flatpak/app" / app).exists():
+        return False
+    deploy = SYSTEM_INSTALLATION / "app" / app / "current/active/deploy"
+    return deploy.exists() and _origin(deploy) == LUMA_REMOTE and luma_remote_pinned()
+
+
+def reserved_id(app: str, grants: dict | None = None) -> bool:
+    """An ID that would own names others answer to (``reserved_ids`` in the list)."""
+    prefixes = (grants or narrow_grants()).get("reserved_ids", {}).get("prefixes", [])
+    return any(app == prefix.rstrip(".") or app.startswith(prefix) or prefix.startswith(app + ".")
+               for prefix in prefixes)
+
+
 def installed_metadata(data_home: Path | None = None) -> dict[str, str]:
     """Application ID -> its deployed metadata, user and system installations."""
     return {app: texts[-1] for app, (texts, _shared, _where) in installed(data_home).items()}
@@ -266,7 +350,8 @@ def installed(data_home: Path | None = None) -> dict[str, tuple[list[str], tuple
             except (OSError, UnicodeError):
                 continue
             where.setdefault(entry.name, []).append("system" if system else "user")
-            if system and _origin(entry / "current/active/deploy") == LUMA_REMOTE:
+            if system and base == SYSTEM_INSTALLATION and _origin(entry / "current/active/deploy") == LUMA_REMOTE \
+                    and luma_remote_pinned():
                 system_luma.add(entry.name)
             if not system:
                 user_apps.add(entry.name)
@@ -468,7 +553,7 @@ def _filesystem_narrow(key: str, app: str, grants: dict) -> bool:
 
 
 def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
-                         with_luma_flatpak: bool | None = None) -> list[str]:
+                         with_luma_flatpak: bool | None = None, first_party: bool = False) -> list[str]:
     """Why an application is full control: every grant it effectively has that is not on the list
     of narrow grants (``narrow_grants``). Empty: it is not. Unreadable or unknown: full control."""
     grants = narrow_grants()
@@ -478,8 +563,16 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
     if not app and parser.has_section("Application"):
         app = parser.get("Application", "name", fallback="")
     reasons: list[str] = []
+    if not app:
+        reasons.append("no application ID")
+    elif reserved_id(app, grants) and not first_party:
+        reasons.append(f"application ID {app} is in a reserved namespace")
+    if parser.has_section("Context"):
+        reasons += [f"context key {key}" for key, _value in parser.items("Context")
+                    if key not in grants.get("context_keys", {})]
     for key in _list(parser, "filesystems"):
-        if not _filesystem_narrow(key, app, grants):
+        if not _filesystem_narrow(key, app, grants) or _rename_reaches_a_cover(key):
+            # (a user folder the person's user-dirs.dirs puts above a cover reaches round it)
             reasons.append(f"filesystem {key}")
     sockets = {**grants.get("sockets", {}), **(grants.get("sockets_with_luma_flatpak", {}) if luma else {})}
     reasons += [f"socket {name}" for name in _list(parser, "sockets") if name not in sockets]
@@ -517,13 +610,13 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
     return reasons
 
 
-def full_control(parser: configparser.ConfigParser, app: str = "") -> bool:
+def full_control(parser: configparser.ConfigParser, app: str = "", *, first_party: bool = False) -> bool:
     """Not full control only when every grant it effectively has is a narrow one (``narrow_grants``):
     a document folder, its own data, the display, the GPU and the like. Anything else (home, host,
     any other path, the session bus, a wildcard, host commands, devices=all, anything unknown) can
     reach outside its sandbox or round Luma's covers, and is disclosed as full control."""
     try:
-        return bool(full_control_reasons(parser, app))
+        return bool(full_control_reasons(parser, app, first_party=first_party))
     except Exception:  # noqa: BLE001 - unparsable: full control
         return True
 
@@ -713,7 +806,7 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         found_places, found_names = cancellations(app, parser, shared, locks=locks)
         places += found_places
         names += found_names
-        control = control or full_control(parser, app)
+        control = control or full_control(parser, app, first_party=luma_origin(app, data_home))
         escape = escape or escapes(parser)
     if store is not None:
         try:

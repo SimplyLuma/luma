@@ -194,6 +194,14 @@ def flatpak_reach(metadata_text: str, runtime_text: str | None = None) -> dict:
             "full_control": control, "full_control_reasons": reasons, "runtime_read": runtime_text is not None}
 
 
+def reserved_namespace(app_id: str) -> bool:
+    """luma_installer.flatpak_guard.reserved_id: the same list of reserved namespaces."""
+    import sys
+    sys.path.insert(0, str(_REPO / "src/luma-installer"))
+    from luma_installer.flatpak_guard import reserved_id
+    return reserved_id(app_id)
+
+
 def full_control_reasons(metadata: configparser.ConfigParser) -> list[str]:
     """The installer's own test (luma_installer.flatpak_guard.full_control_reasons, the source of the
     permission store's luma/full-control), on the bundle's metadata merged with its runtime's, for

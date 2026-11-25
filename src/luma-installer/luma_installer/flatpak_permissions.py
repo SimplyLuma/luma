@@ -172,8 +172,14 @@ def exclusions(app_id: str, declared: list[str]) -> list[str]:
     """``flatpak override`` arguments that keep protected paths out of a bundle with home access."""
     arguments: list[str] = []
     broad = level(declared)[0] == "all"
-    if not broad or app_id.startswith(FIRST_PARTY):
+    if not broad:
         return arguments
+    if app_id.startswith(FIRST_PARTY):
+        # Luma's own system applications keep what their signed manifests declare: by origin only
+        # (the pinned luma remote, system-wide), never by name.
+        from .flatpak_guard import luma_origin
+        if luma_origin(app_id):
+            return arguments
     for path in PROTECTED:
         if app_id in path:
             continue  # its own data
