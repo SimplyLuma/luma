@@ -332,6 +332,22 @@ class Declarations(FakeFlatpak, unittest.TestCase):
             self.assertEqual(flatpak_guard._split_mode(r"xdg-data/luma/a\:ro"), (r"xdg-data/luma/a\:ro", ""))
             self.assertEqual(flatpak_guard._split_mode(r"xdg-data/luma/a\:ro:create"), (r"xdg-data/luma/a\:ro", "create"))
 
+    def test_home_and_host_are_full_control_and_keep_their_covers(self):
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            self.install(data / "flatpak", "org.example.Files", "home;")
+            self.install(data / "flatpak", "org.example.Viewer", "home:ro;")
+            runner, _calls = self.fake_flatpak(data, system)
+            rows = {}
+            store = mock.Mock()
+            store.store.set.side_effect = lambda table, entry, app, value: rows.__setitem__(app, value)
+            store.store.delete.side_effect = lambda table, entry, app: rows.pop(app, None)
+            store.store.lookup.return_value = {}
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
+                added = flatpak_guard.assert_applications(runner=runner, data_home=data, store=store)
+            self.assertEqual(rows, {"org.example.Files": ["yes"]})  # a read-only home cannot rename anything
+            self.assertEqual(added["org.example.Files"], list(flatpak_guard.CORE))  # covers only, best effort
+
     def test_home_and_host_get_the_cover_in_their_own_override(self):
         with Session() as session:
             data, system = session.home / ".local/share", session.home / "system"
