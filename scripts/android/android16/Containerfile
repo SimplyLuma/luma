@@ -19,6 +19,31 @@ RUN git clone -q --depth 1 -b 15.4.0 https://github.com/KhronosGroup/glslang /tm
       -DGLSLANG_TESTS=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX=/usr/local && \
     ninja -C /tmp/glslang/b install >/dev/null && rm -rf /tmp/glslang && \
     ! test -e /usr/bin/glslangValidator && glslangValidator --version | head -1
+# Mesa's host compilers (mesa_clc, vtn_bindgen2, panfrost_compile, asahi_clc) are built by build.sh from
+# the tree's own Mesa, so they always match it. They need LLVM 18 with libclc (apt.llvm.org), SPIRV-Tools
+# with KhronosGroup/SPIRV-Tools#5534 and SPIRV-LLVM-Translator 18 (Khronos source, pinned commits; the
+# translator builds against the SPIRV-Headers revision it pins in spirv-headers-tag.conf).
+RUN curl -sfL https://apt.llvm.org/llvm-snapshot.gpg.key -o /etc/apt/trusted.gpg.d/apt.llvm.org.asc && \
+    echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" > /etc/apt/sources.list.d/llvm-18.list && \
+    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+      llvm-18-dev libclang-18-dev libclang-cpp18-dev libclc-18-dev libpolly-18-dev libzstd-dev libdrm-dev \
+      libexpat1-dev && rm -rf /var/lib/apt/lists/*
+RUN set -e; fetch() { git init -q "$1" && git -C "$1" fetch -q --depth 1 "$2" "$3" && git -C "$1" checkout -q FETCH_HEAD; }; \
+    fetch /tmp/spirv-headers https://github.com/KhronosGroup/SPIRV-Headers 496543121ce6419f23d6fa5d7194ba66c36212d2; \
+    fetch /tmp/spirv-tools https://github.com/KhronosGroup/SPIRV-Tools ef96ed763b43b59b33b31b362f09a02b729fa1c9; \
+    cmake -S /tmp/spirv-headers -B /tmp/spirv-headers/b -G Ninja -DCMAKE_INSTALL_PREFIX=/usr/local ; \
+    ninja -C /tmp/spirv-headers/b install ; \
+    cmake -S /tmp/spirv-tools -B /tmp/spirv-tools/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
+      -DSPIRV-Headers_SOURCE_DIR=/tmp/spirv-headers -DSPIRV_SKIP_TESTS=ON -DSPIRV_WERROR=OFF ; \
+    nice ninja -j8 -C /tmp/spirv-tools/b install ; \
+    fetch /tmp/spirv-llvm https://github.com/KhronosGroup/SPIRV-LLVM-Translator a466adaffa1a5563382d4b9d4834192fe06d9aa0; \
+    fetch /tmp/spirv-headers-tr https://github.com/KhronosGroup/SPIRV-Headers "$(cat /tmp/spirv-llvm/spirv-headers-tag.conf)"; \
+    cmake -S /tmp/spirv-llvm -B /tmp/spirv-llvm/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
+      -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm -DLLVM_EXTERNAL_SPIRV_HEADERS_SOURCE_DIR=/tmp/spirv-headers-tr \
+      -DLLVM_SPIRV_INCLUDE_TESTS=OFF ; \
+    nice ninja -j8 -C /tmp/spirv-llvm/b install ; \
+    rm -rf /tmp/spirv-headers /tmp/spirv-headers-tr /tmp/spirv-tools /tmp/spirv-llvm; \
+    PKG_CONFIG_PATH=/usr/local/lib/pkgconfig pkg-config --modversion SPIRV-Tools LLVMSPIRVLib
 RUN curl -sfL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo && chmod 755 /usr/local/bin/repo
 RUN git config --system user.name "Luma builder" && git config --system user.email "builder@localhost" && \
     git config --system color.ui false && git config --system --add safe.directory '*'

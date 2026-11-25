@@ -43,6 +43,7 @@ clangver=${LLVM_PREBUILTS_VERSION:-$(sed -n 's/^\s*ClangDefaultVersion\s*=\s*"\(
 lld="$PWD/prebuilts/clang/host/linux-x86/$clangver/bin/ld.lld"
 [ -x "$lld" ] || { echo "no prebuilt ld.lld at $lld"; exit 1; }
 ln -sf "$lld" /usr/bin/ld.lld
+bash /luma/scripts/android/android16/mesa-host-tools.sh "$PWD/external/mesa3d" /out/mesa-host-tools
 m -j"${JOBS:-12}" systemimage vendorimage
 out=$ANDROID_PRODUCT_OUT
 # get_build_var does not report BUILD_FINGERPRINT; check what the image really carries.
