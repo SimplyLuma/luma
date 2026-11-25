@@ -97,6 +97,20 @@ class DeviceKernels(unittest.TestCase):
         self.put("config/desktop/packages.txt", "kernel-modules-acme-7.2.1-1.luma.1.fc44.aarch64\n")
         self.assertEqual(dk.plan(self.root, fetch=lambda *_: [])[0]["ships"], "image")
 
+    def test_an_unpublished_device_repository_serves_nothing(self):
+        import io
+        import urllib.error
+        from unittest import mock
+        missing = urllib.error.HTTPError("https://example.invalid/acme/repodata/repomd.xml", 404, "Not Found", {},
+                                         io.BytesIO())
+        with mock.patch.object(dk.urllib.request, "urlopen", side_effect=missing):
+            self.assertEqual(dk.repo_versions("https://example.invalid/acme/", "kernel-modules-acme"), [])
+        broken = urllib.error.HTTPError("https://example.invalid/acme/repodata/repomd.xml", 500, "Error", {},
+                                        io.BytesIO())
+        with mock.patch.object(dk.urllib.request, "urlopen", side_effect=broken), \
+                self.assertRaises(urllib.error.HTTPError):
+            dk.repo_versions("https://example.invalid/acme/", "kernel-modules-acme")
+
     def test_every_device_in_this_tree_names_its_kernel_package(self):
         for path in dk.tree_devices(ROOT):
             device = dk.load(dk.tree_reader(ROOT), path)

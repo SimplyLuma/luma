@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.110%{?dist}
+Release:        1.luma.111%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -401,6 +401,14 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.111
+- Running applications' records are no longer trusted for the home folder,
+  the keeper or anything outside the visible home folders; views, stubs and
+  grants are opened without following links and bound from their descriptors
+  (permission_views).
+- A Flatpak's saved override is restored only as far as its own metadata
+  goes (flatpak_permissions.narrow_override).
+
 * Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.110
 - native_app_roles retries passing resolve failures and names real ones in
   the journal; the current branch wins over a second installed one.
