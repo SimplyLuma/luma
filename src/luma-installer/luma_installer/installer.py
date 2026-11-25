@@ -325,6 +325,26 @@ class InstallerWindow(AppWindow):
         except GLib.Error as error:
             Toast.show(self.card, 'Terminal could not open: ' + str(error.message))
 
+    def _request_restart(self):
+        """Restart now…: the session's own restart prompt (gnome-session's end-session dialog) follows."""
+        def finished(bus, task):
+            try:
+                bus.call_finish(task)
+            except GLib.Error as error:
+                if 'Cancelled' not in str(error.message) and 'Code19' not in str(error.message):
+                    Toast.show(self.card, 'Luma could not restart: ' + str(error.message))
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call(
+            'org.gnome.SessionManager', '/org/gnome/SessionManager', 'org.gnome.SessionManager', 'Reboot',
+            None, None, Gio.DBusCallFlags.NONE, -1, None, finished)
+
+    def _open_details(self):
+        """Details: the module's page in Settings › Apps."""
+        try:
+            Gio.AppInfo.create_from_commandline('gnome-control-center applications', 'Settings',
+                                                Gio.AppInfoCreateFlags.NONE).launch([], self.get_display().get_app_launch_context())
+        except GLib.Error as error:
+            Toast.show(self.card, 'Settings could not open: ' + str(error.message))
+
     def run_appimage(self):
         """Double-clicking an AppImage runs it, executable bit or not.
 
@@ -540,7 +560,13 @@ class InstallerWindow(AppWindow):
         if self.closes_only:
             self.close(); return
         if self.done and self.kind_sheet is not None and self.kind_sheet.state == 'done':
-            self._open_terminal(); return
+            if self.kind_sheet.primary == valet_kind.RESTART:
+                self._request_restart()
+            elif self.kind_sheet.primary == valet_kind.DETAILS:
+                self._open_details()
+            else:
+                self._open_terminal()
+            return
         if self.done:
             if (self.removing or self.report.requires_restart or self.report.kind == 'flatpakrepo'
                     or (self.record or {}).get('command_only')): self.return_home()
@@ -622,13 +648,18 @@ class InstallerWindow(AppWindow):
                     else str(result.get('command_not_exported') or 'Ready in Terminal'))
             if result.get('exported_command') and self.placed is not None:
                 kind_done = valet_kind.done(self.placed, self._file_name(), str(result['exported_command']))
+        option = self.placed.option(self.placed.chosen) if self.placed is not None else None
+        if not self.removing and option is not None and option.full_control:
+            # Done after full control (S4.5): live, or waiting for a restart; never "Ready in Applications".
+            command = str(result.get('exported_command') or '') if isinstance(result, dict) else ''
+            kind_done = valet_kind.done_full(self.placed, self._file_name(), command, restart=pending)
         if pending:
             line = 'Restart to finish this system change.'
             self.card.name.set_label(self.report.title)
         self.card.set_phase('done', label, line, 1, removing=self.removing)
         self.card.kind_clamp.set_sensitive(True)
         if self.kind_sheet is not None:
-            # Done for a command-only console app is the sheet's own (S4.4); a system route keeps the ticket's.
+            # Done is the sheet's own: a command-only console app (S4.4), or after full control (S4.5).
             self.kind_sheet = kind_done
             self.card.set_phase('done', kind_done.primary if kind_done else label, '' if kind_done else line, 1)
             self._show_kind()
@@ -1105,7 +1136,9 @@ class FixtureWindow(AppWindow):
         ticket.set_stamp(None)
         ticket.set_facts([('Format', valet_kind.FAMILIES[placed.family]), ('From', 'Downloads'),
                           ('Signed by', 'Not signed')])
-        if sample.get('done'):
+        if sample.get('done_full') is not None:
+            sheet = valet_kind.done_full(placed, sample['file'], sample['done_full'], restart=sample.get('restart', False))
+        elif sample.get('done'):
             sheet = valet_kind.done(placed, sample['file'], sample['done'])
         else:
             sheet = valet_kind.for_placement(placed, sample['file'], sample.get('chosen'))

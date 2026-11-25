@@ -82,6 +82,7 @@ class Placement:
     words: str = ""                # the kind in the sheet's words ("Command-line tool with a service")
     carries: str = ""              # with notice: "service" or "root-tool"
     more: int = 0                  # commands besides the main one
+    unit: str = ""                 # the system service it carries ("smartd"), if any
 
     @property
     def headline(self) -> str:
@@ -330,8 +331,10 @@ def _not_yet(kind: str, family: str, result: c.Classification, arrival: str) -> 
                     "Fedora packages for now.")
         return ("", "", "")
     if kind == c.APPLICATION:
-        owner = result.add_on_of or "another app"
-        return ("part", result.add_on_of, f"It's a part of {owner}, and Luma can't add parts to an installed app yet.")
+        if not result.add_on_of:
+            return ("part", "", "It's a part of another app, and Luma can't add parts to apps yet.")
+        return ("part", result.add_on_of,
+                f"It's a part of {result.add_on_of}, and Luma can't add parts to an installed app yet.")
     if kind == c.DEVICE_ADD_ON:
         what = ADD_ONS.get(result.add_on, "Add-ons")
         return ("add-on", what, f"{what} from package files can't be installed yet.")
@@ -426,8 +429,15 @@ def decide(result: c.Classification, package: c.PackageInfo, *, arrival: str = c
     ask = not (reviewed and default and default == result.default and len(options) == 1)
     notice, carries = _notice(result, package, options, default, family)
     return Placement(options=tuple(options), default=default, ask=ask, notice=notice, carries=carries,
+                     unit=service_unit(package),
                      chosen=default or options[0].kind, more=max(0, command_count(package) - 1) if command else 0,
                      words=_words(default or options[0].kind, family, result, command, service), **base)
+
+
+def service_unit(package: c.PackageInfo) -> str:
+    """The system service PACKAGE carries, by its unit's name ("smartd"); '' when none."""
+    return next((Path(path).name.rsplit(".", 1)[0] for path in package.files if re.match(
+        r"^/(usr/)?lib/systemd/system/[^/@]+\.service$", path)), "")
 
 
 def _notice(result: c.Classification, package: c.PackageInfo, options: list[Option], default: str,
@@ -439,8 +449,7 @@ def _notice(result: c.Classification, package: c.PackageInfo, options: list[Opti
     flagged = set(result.flags) & {c.OPTIONAL_SERVICE, c.PRIVILEGE_DROPPED, c.CLI_ADMIN}
     if not default or not (system or flagged or result.notice):
         return "", ""
-    unit = next((Path(path).name for path in package.files if re.match(
-        r"^/(usr/)?lib/systemd/system/[^/@]+\.service$", path)), "")
+    unit = service_unit(package)
     service = bool(unit) and (c.SYSTEM_MODULE in system or c.OPTIONAL_SERVICE in flagged)
     root = not service and (c.SYSTEM_TOOL in system or c.PRIVILEGE_DROPPED in flagged)
     if root:
@@ -449,8 +458,7 @@ def _notice(result: c.Classification, package: c.PackageInfo, options: list[Opti
         first = (f"It also carries a tool that needs root{', ' + tool if tool else ''}. "
                  "In its sandbox it can't do that part.")
     else:
-        name = unit.rsplit(".", 1)[0]
-        first = f"It also carries a service{', ' + name if name else ''}. In its sandbox the service stays off."
+        first = f"It also carries a service{', ' + unit if unit else ''}. In its sandbox the service stays off."
     if any(option.full_control for option in options):
         rest = f" You can install it as {WORDS[system[0] if system else c.SYSTEM_MODULE]} with full control instead."
     else:

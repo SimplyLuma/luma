@@ -131,6 +131,81 @@
    },
    "chosen": "system-tool"
   },
+  "one": {
+   "file": "ripgrep_14.1.0-1_amd64.deb",
+   "placement": {
+    "package": "ripgrep",
+    "family": "deb",
+    "kind": "console-application",
+    "options": [
+     {
+      "kind": "console-application",
+      "route": "console",
+      "full_control": false,
+      "label": "A console app in its own sandbox"
+     }
+    ],
+    "default": "console-application",
+    "ask": true,
+    "chosen": "console-application",
+    "command": "/usr/bin/rg",
+    "words": "Command-line tool"
+   }
+  },
+  "done-full": {
+   "file": "ethtool-6.10-1.fc41.x86_64.rpm",
+   "placement": {
+    "package": "ethtool",
+    "family": "rpm",
+    "kind": "system-tool",
+    "options": [
+     {
+      "kind": "system-tool",
+      "route": "system",
+      "full_control": true,
+      "label": "A system tool with full control"
+     }
+    ],
+    "default": "",
+    "ask": true,
+    "chosen": "system-tool",
+    "command": "/usr/sbin/ethtool",
+    "words": "System tool"
+   },
+   "done_full": "ethtool"
+  },
+  "done-restart": {
+   "file": "smartmontools-7.4-6.fc41.x86_64.rpm",
+   "placement": {
+    "package": "smartmontools",
+    "family": "rpm",
+    "kind": "choice",
+    "options": [
+     {
+      "kind": "console-application",
+      "route": "console",
+      "full_control": false,
+      "label": "A console app in its own sandbox"
+     },
+     {
+      "kind": "system-module",
+      "route": "system",
+      "full_control": true,
+      "label": "A system module with full control"
+     }
+    ],
+    "default": "console-application",
+    "ask": true,
+    "chosen": "system-module",
+    "command": "/usr/sbin/smartctl",
+    "words": "Command-line tool with a service",
+    "carries": "service",
+    "notice": "It also carries a service, smartd. In its sandbox the service stays off. You can install it as a system module with full control instead.",
+    "unit": "smartd"
+   },
+   "done_full": "",
+   "restart": true
+  },
   "done": {
    "file": "ripgrep_14.1.0-1_amd64.deb",
    "placement": {

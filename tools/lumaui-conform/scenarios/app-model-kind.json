@@ -1,7 +1,7 @@
 {
  "app": "app-model-kind",
  "title": "App model: Valet's sheet for a package file without a launcher",
- "about": "Valet's kind sheet (ADR-052 step 4 wiring; app-model-steps45 SPEC S4) against design-center 6aee97c mockups/app-model-45/kind.html. Pixel mode, as app-perms-install: the app PNGs are 2x crops of the real Valet window (LUMA_VALET_STATE=kind-<state>, tests/fixtures/valet-kind.json), captured by this scenario's gtk section with LUMAUI_CONFORM_PNG_SCALE=2 and cropped at the main column's content origin (desktop) or the phone column's (phone) to the reference's #stage. The reference's flat window fill is replaced with Valet's main-column surface as measured in the capture. Glyphs at LumaUI's 1.6 stroke. Valet keeps its own header and its action row at the window's foot (valet-keeps-its-header): the verdict is over the sheet's body; the header's kind line, tag and the bar are checked in the screenshots and tests/test_valet_kind.py.",
+ "about": "Valet's kind sheet (ADR-052 step 4 wiring; app-model-steps45 SPEC S4) against design-center ec8ff07 mockups/app-model-45/kind.html. Pixel mode, as app-perms-install: the app PNGs are 2x crops of the real Valet window (LUMA_VALET_STATE=kind-<state>, tests/fixtures/valet-kind.json), captured by this scenario's gtk section with LUMAUI_CONFORM_PNG_SCALE=2 and cropped at the main column's content origin (desktop) or the phone column's (phone) to the reference's #stage. The reference's flat window fill is replaced with Valet's main-column surface as measured in the capture. Glyphs at LumaUI's 1.6 stroke. Valet keeps its own header and its action row at the window's foot (valet-keeps-its-header): the verdict is over the sheet's body; the header's kind line, tag and the bar are checked in the screenshots and tests/test_valet_kind.py.",
  "spec": {
   "root": "design-center",
   "url": "mockups/app-model-45/kind.html?state=ask",
@@ -228,6 +228,99 @@
    ]
   },
   {
+   "name": "one",
+   "about": "one sandboxed route: said in a line, no cards",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "(() => { const ph = document.documentElement.dataset.posture === 'phone'; document.getElementById('stage').innerHTML = AKX.sheet('one', ph); })()",
+     "wait": 400
+    },
+    {
+     "eval": "(() => { document.querySelectorAll('#stage svg.i').forEach(s => s.setAttribute('stroke-width', '1.6')); })()",
+     "wait": 100
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_VALET_STATE": "kind-one",
+      "LUMAUI_CONFORM_SIZE": "1180x760"
+     }
+    }
+   ],
+   "gtk_phone": [
+    {
+     "env": {
+      "LUMA_VALET_STATE": "kind-one",
+      "LUMAUI_CONFORM_SIZE": "400x900"
+     }
+    }
+   ]
+  },
+  {
+   "name": "done-full",
+   "about": "added with full control, with a command",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "(() => { const ph = document.documentElement.dataset.posture === 'phone'; document.getElementById('stage').innerHTML = AKX.sheet('done-full', ph); })()",
+     "wait": 400
+    },
+    {
+     "eval": "(() => { document.querySelectorAll('#stage svg.i').forEach(s => s.setAttribute('stroke-width', '1.6')); })()",
+     "wait": 100
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_VALET_STATE": "kind-done-full",
+      "LUMAUI_CONFORM_SIZE": "1180x760"
+     }
+    }
+   ],
+   "gtk_phone": [
+    {
+     "env": {
+      "LUMA_VALET_STATE": "kind-done-full",
+      "LUMAUI_CONFORM_SIZE": "400x900"
+     }
+    }
+   ]
+  },
+  {
+   "name": "done-restart",
+   "about": "added with full control, waiting for a restart",
+   "window": "#stage",
+   "spec": [
+    {
+     "eval": "(() => { const ph = document.documentElement.dataset.posture === 'phone'; document.getElementById('stage').innerHTML = AKX.sheet('done-restart', ph); })()",
+     "wait": 400
+    },
+    {
+     "eval": "(() => { document.querySelectorAll('#stage svg.i').forEach(s => s.setAttribute('stroke-width', '1.6')); })()",
+     "wait": 100
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_VALET_STATE": "kind-done-restart",
+      "LUMAUI_CONFORM_SIZE": "1180x760"
+     }
+    }
+   ],
+   "gtk_phone": [
+    {
+     "env": {
+      "LUMA_VALET_STATE": "kind-done-restart",
+      "LUMAUI_CONFORM_SIZE": "400x900"
+     }
+    }
+   ]
+  },
+  {
    "name": "done",
    "about": "installed as a console app",
    "window": "#stage",
@@ -266,6 +359,9 @@
   "ask-full",
   "full-pick",
   "full",
+  "one",
+  "done-full",
+  "done-restart",
   "done"
  ],
  "pairs": [],

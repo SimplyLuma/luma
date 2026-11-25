@@ -66,6 +66,22 @@ _STYLE = f"""
 .valet-kind-done {{ margin-top: 22px; }}
 .valet-kind-ok {{ border-spacing: 8px; }}
 .valet-kind-ok > image {{ -gtk-icon-size: 17px; color: {oklch_rgba(0.74, 0.14, 150)}; }}
+/* .ak-ok.ak-wait: added, waiting for a restart (rotate-ccw in the Full control amber) */
+.valet-kind-ok.wait > image {{ color: {oklch_rgba(0.55, 0.12, 65)}; }}
+.luma-treatment-dark .valet-kind-ok.wait > image {{ color: {oklch_rgba(0.82, 0.12, 75)}; }}
+/* .ak-svc: the service row after a full-control install */
+.valet-kind-svc {{ margin-top: 12px; padding: 11px 16px; border-radius: 12px; border-spacing: 12px; background: @luma_fill; }}
+.valet-kind-svc > image {{ -gtk-icon-size: 17px; color: @luma_muted; }}
+.valet-kind-svc label.name {{ font-family: "IBM Plex Mono", monospace; font-size: 14px; line-height: 20px; font-weight: 500; color: @luma_ink; }}
+.valet-kind-svc label.state {{ font-size: 12.5px; line-height: 18px; color: @luma_muted; }}
+/* .ak-route: one sandboxed route, said in a line: a hairline frame, no tick, no hover */
+.valet-kind-route {{ padding: 12px 14px; border-radius: 13px; border-spacing: 11px; box-shadow: inset 0 0 0 1px @luma_border; }}
+.valet-kind-route > image {{ -gtk-icon-size: 17px; color: @luma_muted; margin-top: 1px; }}
+.valet-kind-route label.title {{ font-size: 13px; line-height: 19px; font-weight: 600; color: @luma_ink; }}
+.valet-kind-route label.detail {{ font-size: 12px; line-height: 17px; color: @luma_muted; }}
+.valet-phone .valet-kind-one {{ margin: 4px 0 0; }}
+.valet-phone .valet-kind-one .valet-access-heading {{ margin: 0 4px 9px; }}
+.valet-phone .valet-kind-route {{ margin: 0 4px; }}
 .valet-kind-ok > label {{ font-size: 14px; line-height: 20px; font-weight: 650; color: @luma_ink; }}
 .valet-kind-cmd {{ margin-top: 12px; padding: 10px 10px 10px 16px; border-radius: 12px; border-spacing: 10px; background: @luma_fill; }}
 .valet-kind-cmd > label.cmd {{ font-family: "IBM Plex Mono", monospace; font-size: 17px; line-height: 22px; font-weight: 500; color: @luma_ink; }}
@@ -224,9 +240,33 @@ def _done(sheet: Sheet, phone: bool, on_copy: Callable[[], None]) -> Gtk.Box:
     box.add_css_class("valet-kind-done")
     ok = Gtk.Box(spacing=0)
     ok.add_css_class("valet-kind-ok")
-    ok.append(icons.image("circle-check", pixel_size=17))
-    ok.append(_label("Installed as a console app"))
+    if sheet.waits:
+        ok.add_css_class("wait")
+    ok.append(icons.image("rotate-ccw" if sheet.waits else "circle-check", pixel_size=17))
+    ok.append(_label(sheet.status, wrap=True))
     box.append(ok)
+    if sheet.service:
+        box.append(_service(sheet, phone))
+    else:
+        box.append(_well(sheet, phone, on_copy))
+    if sheet.after_phone if phone else sheet.after:
+        box.append(_label(sheet.after_phone if phone else sheet.after, "quiet", wrap=True))
+    return box
+
+
+def _service(sheet: Sheet, phone: bool) -> Gtk.Box:
+    row = Gtk.Box(spacing=0)
+    row.set_name("vl-kind-svc")
+    row.add_css_class("valet-kind-svc")
+    row.append(icons.image("activity", pixel_size=17))
+    words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0, valign=Gtk.Align.CENTER)
+    words.append(_label(sheet.service, "name"))
+    words.append(_label(sheet.service_state_phone if phone else sheet.service_state, "state", wrap=True))
+    row.append(words)
+    return row
+
+
+def _well(sheet: Sheet, phone: bool, on_copy: Callable[[], None]) -> Gtk.Box:
     well = Gtk.Box(spacing=0)
     well.set_name("vl-kind-cmd")
     well.add_css_class("valet-kind-cmd")
@@ -244,10 +284,34 @@ def _done(sheet: Sheet, phone: bool, on_copy: Callable[[], None]) -> Gtk.Box:
     copy.set_name("vl-kind-copy")
     copy.set_valign(Gtk.Align.CENTER)
     well.append(copy)
-    box.append(well)
-    after = _label(sheet.after_phone if phone else sheet.after, "quiet", wrap=True)
-    box.append(after)
-    return box
+    return well
+
+
+def _one_route(sheet: Sheet, phone: bool) -> Gtk.Box:
+    """S4.5: one sandboxed route is no choice. "How it runs", then the route in one plain line."""
+    choice = sheet.choices[0]
+    section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    section.set_name("vl-kind-one")
+    section.add_css_class("valet-access-section")
+    section.add_css_class("first")
+    section.add_css_class("valet-kind-one")
+    heading = Gtk.Box(spacing=0)
+    heading.add_css_class("valet-access-heading")
+    heading.append(_label(sheet.title, "title"))
+    section.append(heading)
+    route = Gtk.Box(spacing=0)
+    route.set_name("vl-kind-route")
+    route.add_css_class("valet-kind-route")
+    glyph = icons.image(choice.icon, pixel_size=17)
+    glyph.set_valign(Gtk.Align.START)
+    route.append(glyph)
+    words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0, hexpand=True)
+    words.append(_label(choice.title, "title", wrap=True))
+    words.append(_label(choice.detail_phone if phone else choice.detail, "detail", wrap=True))
+    route.append(words)
+    route.update_property([Gtk.AccessibleProperty.LABEL], [choice.title])
+    section.append(route)
+    return section
 
 
 class KindBody(Gtk.Box):
@@ -275,6 +339,12 @@ class KindBody(Gtk.Box):
             self.append(_no_card(sheet, False))
         elif sheet.state == "done":
             self.append(_done(sheet, False, on_copy or (lambda: None)))
+        elif sheet.single:
+            self.append(_one_route(sheet, False))
+            if sheet.notice:
+                self.append(_note(sheet.notice))
+            if sheet.never:
+                self.append(_never(False))
         else:
             self._draw_ask(sheet, on_choose or (lambda _kind: None))
 
@@ -353,6 +423,13 @@ def draw_phone(page, sheet: Sheet, on_choose: Callable[[str], None], on_copy: Ca
         return
     if sheet.state == "done":
         column.append(_done(sheet, True, on_copy))
+        return
+    if sheet.single:
+        column.append(_one_route(sheet, True))
+        if sheet.notice:
+            column.append(_note(sheet.notice))
+        if sheet.never:
+            column.append(_never(True))
         return
     page._access_heading(sheet.title)
     column.append(_label(sheet.em, "valet-kind-phem", wrap=True))

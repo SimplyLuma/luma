@@ -176,6 +176,69 @@ class Done(unittest.TestCase):
         placement = classified("ripgrep", "/usr/bin/rg", "/usr/bin/rg-helper", "/usr/share/man/man1/rg.1.gz")
         self.assertEqual((placement.command, placement.more), ("/usr/bin/rg", 1))
 
+    def test_done_says_where_the_command_is(self):
+        sheet = k.done(placed((CONSOLE,), c.CONSOLE_APPLICATION, command="/usr/bin/rg"), "", "rg")
+        self.assertEqual((sheet.status, sheet.after, sheet.after_phone), (k.DONE_TITLE, k.DONE_AFTER, k.DONE_AFTER_PHONE))
+
+
+class OneRoute(unittest.TestCase):
+    """S4.5 1: one sandboxed route is said in a line, never a lone preselected card."""
+
+    def test_one_sandboxed_route_is_a_line_and_install_confirms(self):
+        sheet = k.ask(placed((CONSOLE,), c.CONSOLE_APPLICATION, family="deb", command="/usr/bin/rg", ask=False))
+        self.assertTrue(sheet.single)
+        self.assertEqual((sheet.title, sheet.em, sheet.primary, sheet.primary_on, sheet.never),
+                         ("How it runs", "", "Install", True, True))
+
+    def test_two_routes_keep_the_cards(self):
+        self.assertFalse(k.ask(placed((CONSOLE, MODULE), c.CONSOLE_APPLICATION)).single)
+        self.assertFalse(k.ask(placed((TOOL,), "")).single)
+
+
+class DoneFull(unittest.TestCase):
+    """S4.5 2: done after full control keeps the tag; never "Ready in Applications"."""
+
+    def test_live_with_a_command(self):
+        placement = placed((TOOL,), "", package="ethtool", command="/usr/sbin/ethtool", chosen=c.SYSTEM_TOOL,
+                           words="System tool")
+        sheet = k.done_full(placement, "ethtool-6.10-1.fc41.x86_64.rpm")
+        self.assertTrue(sheet.full_control)
+        self.assertEqual((sheet.status, sheet.command, sheet.service, sheet.primary, sheet.secondary),
+                         ("Added with full control", "ethtool", "", "Open Terminal", "Done"))
+        self.assertEqual(sheet.after, k.DONE_FULL_AFTER)
+
+    def test_live_service_without_a_command(self):
+        placement = placed((MODULE,), "", command="", chosen=c.SYSTEM_MODULE, unit="smartd")
+        sheet = k.done_full(placement)
+        self.assertEqual((sheet.service, sheet.service_state, sheet.command, sheet.primary, sheet.after),
+                         ("smartd", "Its service · running", "", "Details", ""))
+
+    def test_restart_shows_the_service_and_restart_now(self):
+        placement = placed((CONSOLE, MODULE), c.CONSOLE_APPLICATION, chosen=c.SYSTEM_MODULE, unit="smartd",
+                           words="Command-line tool with a service")
+        sheet = k.done_full(placement, restart=True)
+        self.assertEqual((sheet.status, sheet.waits, sheet.service, sheet.service_state_phone),
+                         ("Added. It starts after a restart", True, "smartd", "Starts after a restart"))
+        self.assertEqual((sheet.primary, sheet.primary_icon, sheet.secondary), ("Restart now…", "rotate-ccw", "Later"))
+        self.assertEqual(sheet.kind_line(phone=True), "Command-line tool")
+        self.assertEqual(sheet.kind_line(), "Command-line tool with a service · Fedora package")
+
+    def test_restart_for_a_tool_shows_its_command(self):
+        placement = placed((TOOL,), "", package="ethtool", command="/usr/sbin/ethtool", chosen=c.SYSTEM_TOOL)
+        sheet = k.done_full(placement, restart=True)
+        self.assertEqual((sheet.command, sheet.service), ("ethtool", ""))
+
+    def test_the_engine_names_the_unit(self):
+        placement = classified("smartmontools", "/usr/sbin/smartctl", "/usr/lib/systemd/system/smartd.service",
+                               family="rpm")
+        self.assertEqual(placement.unit, "smartd")
+
+
+class PartWords(unittest.TestCase):
+    def test_a_part_of_an_unknown_app(self):
+        why, subject, sentence = p._not_yet(c.APPLICATION, "deb", c.Classification(c.APPLICATION, ()), c.FILE)
+        self.assertEqual((why, sentence), ("part", "It's a part of another app, and Luma can't add parts to apps yet."))
+
 
 if __name__ == "__main__":
     unittest.main()

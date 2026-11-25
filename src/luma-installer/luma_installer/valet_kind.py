@@ -2,8 +2,9 @@
 """What Valet's sheet says for a .deb or .rpm without a launcher (placement.py).
 
 Four states of the install sheet (design: app-model steps 4-5, section S4): it can't be
-installed, how should it be installed (the kind ask), the Full control label, and done for
-a command-only console app. This module holds the words and the choices; valet_kind_view
+installed, how should it be installed (the kind ask, or one route said in a line), the Full
+control label, and done (a command-only console app, or after full control: live or after a
+restart, S4.5). This module holds the words and the choices; valet_kind_view
 draws them. Nothing here imports GTK.
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ UNCHANGED = "Nothing on Luma was changed."
 
 ASK_TITLE, ASK_EM = "How should it be installed?", "Luma hasn’t reviewed this package, so you choose"
 ONLY_TITLE, ONLY_EM = "How it installs", "Only with full control: it needs root to work"
+ONE_TITLE = "How it runs"  # one sandboxed route: no cards, one line (S4.5)
 INSTALL, INSTALL_FULL = "Install", "Install with full control…"
 CONSEQUENCE_AFTER = ("It stays through updates and can be rolled back. If it can’t apply to the running system, "
                      "it waits for a restart. Choose this only for software you trust.")
@@ -29,6 +31,16 @@ DONE_TITLE = "Installed as a console app"
 DONE_AFTER = ("Type it in Terminal. It has no window of its own, so it isn’t in Applications. "
               "Its folders and permissions are in Settings › Apps.")
 DONE_AFTER_PHONE = "Type it in Terminal. It has no window, so it isn’t in Applications."
+DONE_FULL_TITLE = "Added with full control"
+DONE_FULL_AFTER = "Type it in Terminal. It stays through updates, and its page in Settings › Apps can roll it back."
+DONE_FULL_AFTER_PHONE = "Type it in Terminal. It stays through updates."
+RESTART_TITLE = "Added. It starts after a restart"
+RESTART_AFTER = ("Luma’s system image changed, and this part can’t be applied to the running system. "
+                 "Your apps stay open until you restart.")
+RESTART_AFTER_PHONE = "Your apps stay open until you restart."
+SERVICE_RUNNING, SERVICE_RUNNING_PHONE = "Its service · running", "Running"
+SERVICE_WAITS, SERVICE_WAITS_PHONE = "Its service · starts after a restart", "Starts after a restart"
+RESTART, DETAILS = "Restart now…", "Details"
 
 #: The phone's shorter reason, by Placement.why ("" = the desktop's sentence).
 PHONE_REASONS = {
@@ -81,6 +93,7 @@ class Sheet:
     title: str = ""
     em: str = ""
     choices: tuple[Choice, ...] = ()
+    single: bool = False          # one sandboxed route: said in one line (.ak-route), no cards
     chosen: str = ""              # the selected card's kind; "" when none is
     notice: str = ""              # the info line, with the console app chosen
     never: bool = False           # #537's never-line
@@ -90,16 +103,26 @@ class Sheet:
     # done
     command: str = ""
     more: int = 0
+    status: str = ""              # the done line ("Installed as a console app")
+    waits: bool = False           # done, waiting for a restart: rotate-ccw in amber
+    service: str = ""             # done after full control: the service row's name (no command)
+    service_state: str = ""
+    service_state_phone: str = ""
+    control: bool = False         # done after full control: the header keeps the tag
 
     @property
     def full_control(self) -> bool:
         """A full-control route is chosen: the header's tag and the consequence box show."""
-        return any(choice.full_control and choice.kind == self.chosen for choice in self.choices)
+        return self.control or any(choice.full_control and choice.kind == self.chosen for choice in self.choices)
 
     def kind_line(self, phone: bool = False) -> str:
-        """The words after the tag: the kind, then (desktop) the package family."""
+        """The words after the tag: the kind, then (desktop) the package family. A phone drops
+        a trailing "with a service", so the words fit beside the tag."""
         if phone:
-            return self.words or self.family
+            words = self.words
+            if words.endswith(" with a service"):
+                words = words[:-len(" with a service")]
+            return words or self.family
         return " · ".join(part for part in (self.words, self.family) if part)
 
 
@@ -170,9 +193,12 @@ def ask(placement: Placement, file: str = "", chosen: str | None = None) -> Shee
                         f"run its install scripts{' and its service' if service else ''} as the system, "
                         "with no sandbox")
     sandboxed = bool(selected) and not full
+    # One sandboxed route is no choice: it's said in one line, and Install confirms (S4.5).
+    single = len(offered) == 1 and not offered[0].full_control
+    title, em = (ONE_TITLE, "") if single else (ONLY_TITLE, ONLY_EM) if only_full else (ASK_TITLE, ASK_EM)
     return Sheet("ask", plain=False, primary=INSTALL_FULL if full or not selected else INSTALL,
                  secondary="Cancel", primary_on=bool(selected),
-                 title=ONLY_TITLE if only_full else ASK_TITLE, em=ONLY_EM if only_full else ASK_EM,
+                 title=title, em=em, single=single,
                  choices=offered, chosen=selected,
                  notice=notice_line(placement.notice, offered) if sandboxed and placement.notice else "",
                  never=sandboxed, consequences=consequences,
@@ -185,7 +211,32 @@ def done(placement: Placement, file: str = "", command: str = "") -> Sheet:
     header = _header(placement, file)
     header["words"] = "Console app"
     return Sheet("done", plain=False, primary="Open Terminal", primary_icon="square-terminal", secondary="Done",
+                 status=DONE_TITLE, after=DONE_AFTER, after_phone=DONE_AFTER_PHONE,
                  command=(command or placement.command).rsplit("/", 1)[-1], more=placement.more, **header)
+
+
+def done_full(placement: Placement, file: str = "", command: str = "", *, restart: bool = False) -> Sheet:
+    """S4.5: done after a full-control install. The header keeps the tag; a tool shows its
+    command, a module with a service and no command its service row. Never "Ready in
+    Applications": these have no tile."""
+    command = (command or placement.command).rsplit("/", 1)[-1]
+    # Live: the command when there is one. After a restart: a module's service, a tool's command.
+    module = placement.chosen == c.SYSTEM_MODULE and bool(placement.unit)
+    service = placement.unit if (module if restart else not command) else ""
+    if service:
+        command = ""
+    words = dict(command=command, more=placement.more if command else 0, service=service, control=True,
+                 **_header(placement, file))
+    if restart:
+        return Sheet("done", plain=False, primary=RESTART, primary_icon="rotate-ccw", secondary="Later",
+                     status=RESTART_TITLE, waits=True, service_state=SERVICE_WAITS,
+                     service_state_phone=SERVICE_WAITS_PHONE, after=RESTART_AFTER,
+                     after_phone=RESTART_AFTER_PHONE, **words)
+    if command:
+        return Sheet("done", plain=False, primary="Open Terminal", primary_icon="square-terminal", secondary="Done",
+                     status=DONE_FULL_TITLE, after=DONE_FULL_AFTER, after_phone=DONE_FULL_AFTER_PHONE, **words)
+    return Sheet("done", plain=False, primary=DETAILS, secondary="Done", status=DONE_FULL_TITLE,
+                 service_state=SERVICE_RUNNING, service_state_phone=SERVICE_RUNNING_PHONE, **words)
 
 
 def for_placement(placement: Placement, file: str = "", chosen: str | None = None) -> Sheet:
