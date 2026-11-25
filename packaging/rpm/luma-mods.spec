@@ -136,6 +136,9 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 
 %changelog
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.25
+- ModTransactions1 holds its caller by pidfd; a ProcessFD the bus names but
+  doesn't deliver is refused; only a bus that offers none falls back to the
+  pid and its start time.
 - ModTransactions1 answers only the signed Mods app, the host Mods gallery
   and root, checked by process before anything else; GetStatus is theirs only.
   Stage, Activate and Rollback are refused while system Mods are closed,

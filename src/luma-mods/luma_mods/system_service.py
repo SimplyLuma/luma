@@ -62,6 +62,31 @@ def _pidfd_pid(fd: int) -> int:
     return 0
 
 
+def delivered_pidfd(values, fds) -> int:
+    """-1 when the bus offers no ProcessFD (the pid is then held by its start
+    time); a ProcessFD named but not delivered is refused."""
+    if "ProcessFD" not in values:
+        return -1
+    index = values["ProcessFD"]
+    try:
+        if (isinstance(index, bool) or not isinstance(index, int) or fds is None
+                or not 0 <= index < fds.get_length()):
+            raise TransactionError("the bus named a process descriptor it did not deliver")
+        descriptor = fds.get(index)
+    except GLib.Error as error:
+        raise TransactionError("the bus delivered an invalid process descriptor") from error
+    if not isinstance(descriptor, int) or descriptor < 0:
+        raise TransactionError("the bus delivered an invalid process descriptor")
+    return descriptor
+
+
+def process_start(pid: int, proc: Path = PROC) -> str | None:
+    try:
+        return (proc / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
 def _same_host(pid: int, proc: Path) -> bool:
     # Compared with init, not this service: PrivateTmp and ProtectSystem give
     # the service a mount namespace of its own, which no caller shares.
@@ -284,16 +309,16 @@ class ModTransactionService:
             GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE, 5000, None, None)
         values = result.unpack()[0]
         pid, uid = values.get("ProcessID"), values.get("UnixUserID")
-        index, pidfd = values.get("ProcessFD"), -1
-        if isinstance(index, int) and fds is not None and 0 <= index < fds.get_length():
-            pidfd = fds.get(index)
+        pidfd = delivered_pidfd(values, fds)
         try:
             if not isinstance(pid, int) or pid <= 0 or not isinstance(uid, int):
                 raise TransactionError("the caller has no process")
-            if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+            # Held by its pidfd, or on a bus that offers none, its start time.
+            start = process_start(pid) if pidfd < 0 else None
+            if (_pidfd_pid(pidfd) != pid) if pidfd >= 0 else start is None:
                 raise TransactionError("the caller has gone")
             who = admit_process(pid, uid)
-            if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+            if (_pidfd_pid(pidfd) != pid) if pidfd >= 0 else process_start(pid) != start:
                 raise TransactionError("the caller changed while it was checked")
             return who
         finally:

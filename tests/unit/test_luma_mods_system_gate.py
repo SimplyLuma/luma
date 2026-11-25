@@ -137,6 +137,46 @@ class Order(unittest.TestCase):
         service._coordinator.rollback.assert_called_once_with('x')
 
 
+class ProcessHandle(unittest.TestCase):
+    class Fds:
+        def __init__(self, descriptors, broken=False):
+            self.descriptors, self.broken = descriptors, broken
+
+        def get_length(self):
+            return len(self.descriptors)
+
+        def get(self, index):
+            if self.broken:
+                raise GLib.Error('invalid descriptor')
+            return self.descriptors[index]
+
+    def service(self, values, fds):
+        service = system_service.ModTransactionService.__new__(system_service.ModTransactionService)
+        service._connection = mock.Mock()
+        service._connection.call_with_unix_fd_list_sync.return_value = (GLib.Variant('(a{sv})', ({
+            'UnixUserID': GLib.Variant('u', 0), 'ProcessID': GLib.Variant('u', 4321), **values},)), fds)
+        return service
+
+    def test_a_named_but_undelivered_descriptor_is_refused_before_admission(self):
+        with mock.patch.object(system_service, 'admit_process') as admit:
+            for fds in (None, self.Fds([]), self.Fds([5], broken=True)):
+                with self.subTest(fds=fds), self.assertRaises(TransactionError):
+                    self.service({'ProcessFD': GLib.Variant('h', 0)}, fds)._admit(':1.9')
+            admit.assert_not_called()
+
+    def test_without_a_descriptor_the_pid_is_held_by_its_start_time(self):
+        with mock.patch.object(system_service, 'admit_process', return_value='root'):
+            with mock.patch.object(system_service, 'process_start', return_value='7'):
+                self.assertEqual(self.service({}, None)._admit(':1.9'), 'root')
+            starts = iter(['7', '8'])
+            with mock.patch.object(system_service, 'process_start', side_effect=lambda pid: next(starts)), \
+                    self.assertRaises(TransactionError):
+                self.service({}, None)._admit(':1.9')
+            with mock.patch.object(system_service, 'process_start', return_value=None), \
+                    self.assertRaises(TransactionError):
+                self.service({}, None)._admit(':1.9')
+
+
 class ProfilesSlots(unittest.TestCase):
     def test_no_slot_before_authentication_and_one_check_per_sender(self):
         from luma_mods import profile_service
