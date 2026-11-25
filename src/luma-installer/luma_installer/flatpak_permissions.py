@@ -203,7 +203,12 @@ def apply(app_id: str, level_name: str, folders: list[str], *, runner=subprocess
     _backup_once(app_id, root)
     backup = json.loads((root / "luma/installer/permission-backups" / f"{app_id}.json").read_text(encoding="utf-8"))
     override = root / "flatpak" / "overrides" / app_id
-    arguments = [*exclusions(app_id, declared), *grants(level_name, folders)]
+    from .flatpak_guard import FIRST_PARTY_SHARED, declared_exclusions
+    # What it declares inside Luma's own places stays taken away (flatpak_guard,
+    # which also decides whether a first-party name is Luma's own copy).
+    guarded = [f"--nofilesystem={name}" for name in declared_exclusions(declared)
+               if name not in FIRST_PARTY_SHARED.get(app_id, ())]
+    arguments = [*guarded, *exclusions(app_id, declared), *grants(level_name, folders)]
     wanted = {"arguments": arguments}
     state = _state_path(app_id)
     try:
