@@ -59,9 +59,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Relative to the data, configuration and runtime folders. applications: a .desktop file there
-# takes over an installed application's ID and its "open with" (the person's default-app choices).
-DATA = ("luma", "flatpak", "applications")
+# Relative to the data, configuration and runtime folders.
+DATA = ("luma", "flatpak")
 CONFIG = ("autostart", "systemd", "environment.d")
 # Luma's runtime folders and the session's own: Flatpak's instance records and
 # bus proxies, the session bus and user manager, the keyring's control socket.
@@ -509,10 +508,12 @@ STORE_NAMES = ("org.freedesktop.impl.portal.PermissionStore", "org.freedesktop.i
 # application gets them read-only (``ro_locks``), and the guard trusts them
 # (``_user_dir``) only because of that.
 USER_DIRS_FILES = ("xdg-config/user-dirs.dirs", "xdg-config/user-dirs.locale")
-# The person's default applications (GIO reads the desktop's own list first): written, every
-# "open with the default" of Luma's own applications could be sent to an entry an application
-# planted. Read-only for every application that could write them, the same way.
-DEFAULT_APP_FILES = ("xdg-config/mimeapps.list", "xdg-config/gnome-mimeapps.list")
+# The person's default applications (GIO reads the desktop's own list first, and still the old
+# one beside the application entries): written, every "open with the default" of Luma's own
+# applications could be sent to an entry an application planted. Read-only for every application
+# that could write them, the same way.
+DEFAULT_APP_FILES = ("xdg-config/mimeapps.list", "xdg-config/gnome-mimeapps.list",
+                     "xdg-data/applications/mimeapps.list")
 LOCKED_FILES = USER_DIRS_FILES + DEFAULT_APP_FILES
 
 
@@ -1003,9 +1004,11 @@ DEFAULT_APPS = "[Default Applications]\n"
 def ensure_default_apps() -> None:
     """mimeapps.list and the desktop's own list exist, so their read-only binds exist in every
     sandbox that could write them, and no application can create one (empty: GIO's defaults)."""
-    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    roots = {"xdg-config": Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"),
+             "xdg-data": Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")}
     for name in DEFAULT_APP_FILES:
-        path = config / name.split("/", 1)[1]
+        root, relative = name.split("/", 1)
+        path = roots[root] / relative
         if path.exists() or path.is_symlink():
             continue
         try:

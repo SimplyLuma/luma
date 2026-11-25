@@ -443,11 +443,12 @@ class FailClosed(FakeFlatpak, unittest.TestCase):
 class DefaultApps(FakeFlatpak, unittest.TestCase):
     """The person's default applications: no application plants an entry or redirects "open with"."""
 
-    def test_applications_is_covered_for_every_flatpak(self):
+    def test_application_entries_stay_writable_for_shortcut_makers(self):
+        # Browsers' "install as app" and game launchers' shortcuts write there; the launcher, not
+        # the guard, decides which entries a direct open trusts.
         with Session():
-            self.assertIn("xdg-data/applications", flatpak_guard.guarded())
-            self.assertIn("~/.local/share/applications", flatpak_guard.guarded())
-            self.assertIn("xdg-data/applications", flatpak_guard.CORE)
+            self.assertNotIn("xdg-data/applications", flatpak_guard.guarded())
+            self.assertNotIn("xdg-data/applications", flatpak_guard.CORE)
 
     def test_an_application_that_can_write_them_gets_them_read_only(self):
         with Session() as session:
@@ -467,10 +468,12 @@ class DefaultApps(FakeFlatpak, unittest.TestCase):
                 self.assertIn("xdg-config/gnome-mimeapps.list:ro", override, app)
             for app in ("org.example.Reader", "org.example.Plain"):
                 self.assertNotIn("xdg-config/mimeapps.list:ro", flatpak_guard.current(overrides / app), app)
-            self.assertIn("!xdg-data/applications", flatpak_guard.current(overrides / "org.example.Shortcuts"))
+            shortcuts = flatpak_guard.current(overrides / "org.example.Shortcuts")
+            self.assertNotIn("!xdg-data/applications", shortcuts)  # its shortcuts still land
+            self.assertIn("xdg-data/applications/mimeapps.list:ro", shortcuts)  # the old list beside them
             # Both lists exist, so the read-only binds do and no application can create one.
-            for name in ("mimeapps.list", "gnome-mimeapps.list"):
-                self.assertEqual((session.home / ".config" / name).read_text(), "[Default Applications]\n")
+            for path in (".config/mimeapps.list", ".config/gnome-mimeapps.list", ".local/share/applications/mimeapps.list"):
+                self.assertEqual((session.home / path).read_text(), "[Default Applications]\n")
 
     def test_a_list_the_person_has_is_never_rewritten(self):
         with Session() as session:
@@ -487,7 +490,6 @@ class DefaultApps(FakeFlatpak, unittest.TestCase):
             flatpak_guard.lock_down("org.example.Broken", data, runner=runner)
             flat = " ".join(" ".join(call) for call in calls)
             self.assertIn("--filesystem=xdg-config/mimeapps.list:ro", flat)
-            self.assertIn("--nofilesystem=xdg-data/applications", flat)
 
 
 class UserDirs(FakeFlatpak, unittest.TestCase):
