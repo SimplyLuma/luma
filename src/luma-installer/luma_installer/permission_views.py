@@ -185,15 +185,35 @@ def ensure_stub(path: str) -> None:
         os.close(parent)
 
 
+def _refused_label(path: Path) -> bool:
+    """Whether ``path`` itself carries the stub type (asked with getattr, never a read of it)."""
+    try:
+        label = os.getxattr(path, "security.selinux", follow_symlinks=False)
+    except (OSError, AttributeError):
+        return False
+    return f":{REFUSED_TYPE}:".encode() in label
+
+
 def remove_host_stubs() -> None:
     """Stubs earlier versions kept on the host ($XDG_RUNTIME_DIR/luma-refused): removed where
     that is still possible; the rest go with the runtime directory at sign-out."""
     root = runtime_dir() / "luma-refused"
     try:
+        if not stat.S_ISDIR(os.lstat(root).st_mode):
+            return
+    except OSError:
+        return
+    if _refused_label(root):
+        # Labelled as a stub itself: reading, relabelling or removing it is a refused use (an AVC the
+        # watcher would take for the starting app). It goes with the runtime directory at sign-out.
+        return
+    try:
         entries = list(os.scandir(root))
     except OSError:
         return
     for entry in entries:
+        if _refused_label(Path(entry.path)):
+            continue  # the same: never touched, gone at sign-out
         try:
             os.rmdir(entry.path)
         except OSError:

@@ -913,6 +913,14 @@ def _refused_app(event: dict[str, object]) -> str:
     return flatpak if app_identity.valid_flatpak_id(flatpak) and not flatpak.startswith(app_identity.PREFIX) else ""
 
 
+def _offered_refusal(event: dict[str, object], visible: list[str]) -> tuple[str, str] | None:
+    """(application, folder) to offer for a refusal, or None: only a folder at the top of the home
+    folder is ever offered (never a stub root or anything else a refused label sits on)."""
+    app = _refused_app(event)
+    folder = str(event.get("folder") or "")
+    return (app, folder) if app and folder and folder in visible else None
+
+
 def listen_for_refusals(service: AppPermissionsService) -> threading.Thread:
     """Refusals arrive from ``luma-refusal-watch`` (root) on a socket only it may write to."""
     from gi.repository import GLib
@@ -949,10 +957,9 @@ def listen_for_refusals(service: AppPermissionsService) -> threading.Thread:
                     event = json.loads(line)
                 except ValueError:
                     continue
-                app = _refused_app(event)
-                folder = str(event.get("folder") or "")
-                if app and folder:
-                    GLib.idle_add(lambda a=app, f=folder: service.refused(a, f) and False)
+                offered = _offered_refusal(event, service.model.visible_folders())
+                if offered:
+                    GLib.idle_add(lambda a=offered[0], f=offered[1]: service.refused(a, f) and False)
 
     thread = threading.Thread(target=serve, name="refusals", daemon=True)
     thread.start()

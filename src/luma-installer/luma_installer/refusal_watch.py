@@ -38,6 +38,9 @@ STUB_TYPE = "luma_application.refused"
 _FIELD = re.compile(r'(\w+)=("([^"]*)"|\S+)')
 
 
+HOST_STUB_ROOT = "luma-refused"
+
+
 def parse(text: str) -> dict[str, str] | None:
     """An AVC on a refusal stub as {pid, folder, level | domain, permissions}; None for anything else.
 
@@ -57,7 +60,8 @@ def parse(text: str) -> dict[str, str] | None:
     if fields.get("tclass") != "dir":
         return None
     name = fields.get("name", "")
-    if not name or name.startswith(".") or "/" in name:
+    if not name or name.startswith(".") or "/" in name or name == HOST_STUB_ROOT:
+        # (the stub root earlier versions kept on the host: never a home folder)
         return None
     permissions = " ".join(text.split("{", 1)[1].split("}", 1)[0].split() if "{" in text else [])
     if flatpak:

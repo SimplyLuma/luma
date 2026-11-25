@@ -408,6 +408,52 @@ class Refusal(unittest.TestCase):
         self.assertEqual(app_permissions._refused_app({"flatpak": "org.projectluma.Installed.deb-x", "folder": "D"}), "")
 
 
+class HostStubRoot(unittest.TestCase):
+    """$XDG_RUNTIME_DIR/luma-refused left by an earlier installer, itself labelled as a stub."""
+
+    def test_its_avc_is_never_a_refusal(self):
+        avc = Refusal.AVC.replace('name="Documents"', 'name="luma-refused"')
+        self.assertIsNone(refusal_watch.parse(avc))
+        event = {"flatpak": APP, "folder": "luma-refused"}
+        self.assertIsNone(app_permissions._offered_refusal(event, ["Documents", "Music"]))
+        self.assertEqual(app_permissions._offered_refusal({"flatpak": APP, "folder": "Documents"}, ["Documents"]),
+                         (APP, "Documents"))
+
+    def test_a_labelled_root_is_never_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "luma-refused"
+            (root / "Documents").mkdir(parents=True)
+            with mock.patch.object(permission_views, "runtime_dir", return_value=Path(directory)), \
+                    mock.patch.object(permission_views, "_refused_label", side_effect=lambda path: path == root), \
+                    mock.patch.object(permission_views.os, "scandir", side_effect=AssertionError("read")), \
+                    mock.patch.object(permission_views.os, "rmdir", side_effect=AssertionError("removed")):
+                permission_views.remove_host_stubs()
+            self.assertTrue((root / "Documents").is_dir())
+
+    def test_labelled_stubs_stay_and_plain_leftovers_go(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "luma-refused"
+            (root / "Documents").mkdir(parents=True)
+            (root / "Music").mkdir()
+            labelled = root / "Documents"
+            with mock.patch.object(permission_views, "runtime_dir", return_value=Path(directory)), \
+                    mock.patch.object(permission_views, "_refused_label", side_effect=lambda path: path == labelled):
+                permission_views.remove_host_stubs()
+            self.assertEqual(sorted(entry.name for entry in root.iterdir()), ["Documents"])
+            (root / "Documents").rmdir()
+            with mock.patch.object(permission_views, "runtime_dir", return_value=Path(directory)):
+                permission_views.remove_host_stubs()
+            self.assertFalse(root.exists())
+
+    def test_the_label_is_read_with_getattr_only(self):
+        label = b"unconfined_u:object_r:luma_application.refused:s0\0"
+        with mock.patch.object(permission_views.os, "getxattr", return_value=label, create=True) as getxattr:
+            self.assertTrue(permission_views._refused_label(Path("/run/user/1000/luma-refused")))
+        getxattr.assert_called_with(Path("/run/user/1000/luma-refused"), "security.selinux", follow_symlinks=False)
+        with mock.patch.object(permission_views.os, "getxattr", side_effect=OSError(61, "no label"), create=True):
+            self.assertFalse(permission_views._refused_label(Path("/x")))
+
+
 class Live(unittest.TestCase):
     def test_a_change_reaches_running_starts_and_the_next_one(self):
         model = app_permissions.Permissions(app_permissions.MemoryStore())
