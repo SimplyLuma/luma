@@ -248,7 +248,8 @@ class RestoredOverride(unittest.TestCase):
 
 
 class RealMounts(unittest.TestCase):
-    """The keeper's binds, for real, in a private user and mount namespace."""
+    """The keeper's binds, for real: a keeper namespace as luma-app-views.service makes it, joined as the
+    helper joins it, as the person (or root)."""
 
     def test_stub_grant_revoke_release_and_a_planted_link(self):
         if not (LINUX and shutil.which("unshare")):
@@ -264,9 +265,17 @@ class RealMounts(unittest.TestCase):
             (root / "run").mkdir(mode=0o700)
             (root / "stub").mkdir(mode=0o755)
             script = textwrap.dedent(f"""
-                import os, json, sys
+                import os, json, subprocess, sys, time
                 from pathlib import Path
                 from luma_installer import permission_views as v
+                # A keeper as luma-app-views.service starts it; this process joins it as the helper does.
+                keeper = subprocess.Popen(["unshare", "--user", "--map-current-user", "--mount", "--propagation", "shared",
+                                           "sleep", "60"])
+                for _ in range(100):
+                    if os.readlink(f"/proc/{{keeper.pid}}/ns/mnt") != os.readlink("/proc/self/ns/mnt"):
+                        break
+                    time.sleep(0.02)
+                v._enter(keeper.pid)
                 v.CLOSED_STUB = Path({str(root / "stub")!r})
                 view = os.environ["XDG_RUNTIME_DIR"] + "/luma-permissions/views/A/1/Documents"
                 entry = {{"view": view, "stub": str(v.CLOSED_STUB), "real": os.environ["HOME"] + "/Documents", "granted": True}}
@@ -286,11 +295,11 @@ class RealMounts(unittest.TestCase):
                     out["link"] = "refused"
                 out["ssh"] = sorted(os.listdir(os.environ["HOME"] + "/.ssh"))
                 print(json.dumps(out))
+                keeper.kill()
             """)
             env = {**os.environ, "HOME": str(root / "home"), "XDG_RUNTIME_DIR": str(root / "run"),
                    "PYTHONPATH": str(Path(permission_views.__file__).resolve().parent.parent)}
-            done = subprocess.run(["unshare", "--user", "--map-current-user", "--mount", "--propagation", "private",
-                                   sys.executable, "-c", script], capture_output=True, text=True, env=env, timeout=60)
+            done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, timeout=60)
             if done.returncode:
                 if REQUIRED:
                     self.fail(f"real mount test could not run: {done.stderr[-400:]}")
