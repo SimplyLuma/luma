@@ -68,3 +68,16 @@ To do (before this branch replaces the stock-flatpak guard as the boundary):
   `proofs/measure-v2.txt`) with the read-only home view in place, and reports
   the before/after share of escape-class and full-control applications.
 
+- **Soft reserved IDs: no automatic own of the colliding name.** An ID in
+  `reserved_ids.soft` (installable, disclosed as "can take over a system
+  service name") still gets flatpak's automatic `--own=ID` and `--own=ID.*`.
+  xdg-dbus-proxy has no deny rule (a name's policy is the highest rule that
+  matches it), so the patch cannot carve one name out of `ID.*`; it would
+  have to replace the wildcard with exact owns for the names the
+  application exports (its `exports/share/dbus-1/services`) and the ID
+  itself, leaving out any name in `soft.services`. GNOME Web shows the
+  limit: Flathub's org.gnome.Epiphany exports org.gnome.Epiphany.WebAppProvider
+  itself, the same name the host's epiphany-runtime answers to, so that own
+  stays and the collision is disclosed, not removed. Measure on Flathub's
+  soft hits (2026-11-24: Epiphany and nine freedesktop.org projects) before
+  shipping it.
