@@ -1,7 +1,7 @@
 ---
 type: feature
 component: LumaUI
-packages: [luma-developer-platform]
+packages: [luma-developer-platform, prairie-icon-theme]
 highlight: false
 ---
 Summary: A row for whatever an app is playing
