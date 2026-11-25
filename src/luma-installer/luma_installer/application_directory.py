@@ -332,14 +332,19 @@ def system_entry(app):
     """An entry the system installed (root-owned, outside the person's own
     folders): /usr/share/applications or a system Flatpak export. Entries in
     ~/.local/share/applications are written by browsers' "install as app" and
-    game launchers, and by any app allowed there, so they never decide alone."""
+    game launchers, and by any app allowed there, so they never decide alone,
+    except the launcher the installer wrote for an installed store app, which
+    is checked against its record and regenerated text."""
     filename = app.get_filename() if app is not None else None
     if not filename:
         return False
     homes = [os.path.realpath(GLib.get_user_data_dir()), os.path.realpath(GLib.get_home_dir())]
     real = os.path.realpath(filename)
     if any(real == home or real.startswith(home + os.sep) or filename.startswith(home + os.sep) for home in homes):
-        return False
+        # The one exception: the launcher the installer wrote for an
+        # installed store application, unchanged (desktop.is_own_launcher).
+        from .desktop import is_own_launcher
+        return not os.path.islink(filename) and is_own_launcher(filename)
     return _root_owned(real)
 
 

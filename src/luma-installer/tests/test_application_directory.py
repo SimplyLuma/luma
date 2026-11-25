@@ -389,4 +389,52 @@ class ShouldFixes(unittest.TestCase):
             sole_handler=False, file_default=False), 'ask')
 
 
+class StoreLaunchers(unittest.TestCase):
+    """A store app's own launcher in the person's folder may be their default."""
+
+    def run_case(self, change):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); (base / 'config').mkdir(); (base / 'empty').mkdir()
+            code = (
+                'import sys\n'
+                'from pathlib import Path\n'
+                'from gi.repository import Gio\n'
+                'from unittest import mock\n'
+                'from luma_installer import desktop, application_directory as d\n'
+                'desktop.CAPSULE_LAUNCH = "/usr/bin/true"\n'
+                'change = sys.argv[1]\n'
+                'if change != "no-record":\n'
+                '    desktop.write_record("pdfreader", {"name": "PDF Reader", "backend": "deb"})\n'
+                'with mock.patch.object(desktop, "refresh_icon_cache"), mock.patch.object(desktop, "register_handlers"):\n'
+                '    path = desktop.write_launcher("pdfreader", "PDF Reader", "Reads PDFs", "pdfreader", '
+                '"PdfReader", False, ["application/x-luma-store-probe"])\n'
+                'if change == "tampered":\n'
+                '    path.write_text(path.read_text().replace("/usr/bin/true pdfreader %U", '
+                '"/usr/bin/env pdfreader %U"))\n'
+                'Path(sys.argv[2], "mimeapps.list").write_text("[Default Applications]\\n'
+                'application/x-luma-store-probe=org.projectluma.Installed.pdfreader.desktop\\n")\n'
+                'app = Gio.DesktopAppInfo.new_from_filename(str(path))\n'
+                'kinds = [("application/x-luma-store-probe", "application/x-luma-store-probe")]\n'
+                'ident = "org.projectluma.Installed.pdfreader.desktop"\n'
+                'direct = d.system_entry(app)\n'
+                'print(d.launch_decision("org.projectluma.Viewer", ident, ["file:///run/user/1/doc/ab/x"], sibling=False,\n'
+                '    system_app=False, kinds=kinds, web_default=False, sole_handler=False,\n'
+                '    file_default=direct and d._file_default(ident, kinds)))\n')
+            env = {**os.environ, 'XDG_DATA_HOME': str(base / 'data'), 'XDG_CONFIG_HOME': str(base / 'config'),
+                   'XDG_DATA_DIRS': str(base / 'empty'), 'XDG_CONFIG_DIRS': str(base / 'empty'), 'HOME': str(base)}
+            result = subprocess.run([sys.executable, '-B', '-c', code, change, str(base / 'config')], env=env,
+                                    text=True, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.split()[-1]
+
+    def test_a_genuine_store_launcher_opens_directly_as_the_default(self):
+        self.assertEqual(self.run_case('genuine'), 'launch')
+
+    def test_a_tampered_store_launcher_asks(self):
+        self.assertEqual(self.run_case('tampered'), 'ask')
+
+    def test_a_planted_launcher_without_a_record_asks(self):
+        self.assertEqual(self.run_case('no-record'), 'ask')
+
+
 if __name__=='__main__':unittest.main()
