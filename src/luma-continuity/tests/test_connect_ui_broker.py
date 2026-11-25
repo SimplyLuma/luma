@@ -74,7 +74,7 @@ class ConnectUI(unittest.TestCase):
     def test_native_real_pid_absence_and_foreign_uid_inspection_failure_closed(self):
         require_connect_if_sandbox(NativeSender(),':native','GetState')
         class Foreign(NativeSender):
-            def call_sync(self,*args):return SimpleNamespace(unpack=lambda:(os.getuid()+1,))
+            uid=os.getuid()+1
         with self.assertRaises(PermissionError):require_connect_if_sandbox(Foreign(),':foreign','GetState')
         with patch('pathlib.Path.open',side_effect=PermissionError('inspection refused')):
             with self.assertRaises(PermissionError):require_connect_if_sandbox(NativeSender(),':native','GetState')
@@ -93,11 +93,36 @@ class NativeMeansThisSession(unittest.TestCase):
         self.addCleanup(child.kill)
         time.sleep(0.3)
         class Foreign(NativeSender):
-            def call_sync(self, *args):
-                method = args[3]
-                return SimpleNamespace(unpack=lambda: (os.getuid(),) if method == 'GetConnectionUnixUser' else (child.pid,))
+            def pid(self):
+                return child.pid
         with self.assertRaises(PermissionError):
             require_connect_if_sandbox(Foreign(), ':foreign', 'GetState')
+
+    def test_a_named_but_undelivered_process_descriptor_is_refused(self):
+        class Broken:
+            def get_length(self): return 1
+            def get(self, _index): raise RuntimeError('invalid descriptor')
+        for fds in (None, Broken()):
+            sender = NativeSender(); sender.extra = {'ProcessFD': 0}; sender.fds = fds
+            with self.subTest(fds=fds), self.assertRaises(PermissionError):
+                require_connect_if_sandbox(sender, ':native', 'GetState')
+
+    def test_without_a_process_descriptor_the_pid_is_held_by_its_start_time(self):
+        starts = iter(['100', '200'])
+        with patch('luma_installer.app_data_broker._start', side_effect=lambda pid: next(starts)), \
+                self.assertRaises(PermissionError):
+            require_connect_if_sandbox(NativeSender(), ':native', 'GetState')
+
+    def test_a_delivered_process_descriptor_holds_the_pid(self):
+        fd = os.pidfd_open(os.getpid())
+        class Fds:
+            def get_length(self): return 1
+            def get(self, _index): return os.dup(fd)
+        sender = NativeSender(); sender.extra = {'ProcessFD': 0}; sender.fds = Fds()
+        try:
+            self.assertFalse(require_connect_if_sandbox(sender, ':native', 'GetState')[1])
+        finally:
+            os.close(fd)
 
     def test_this_session_is_native_and_named_by_its_scope(self):
         app, sandboxed = require_connect_if_sandbox(NativeSender(), ':native', 'GetState')

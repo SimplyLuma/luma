@@ -69,15 +69,56 @@ def require_connect_if_sandbox(connection, sender, method):
     user's systemd manages those scopes), so a native "Connect" is whoever
     the person runs as Connect."""
     from gi.repository import GLib, Gio
-    def credential(method):
-        return connection.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
-            'org.freedesktop.DBus', method, GLib.Variant('(s)', (sender,)),
-            GLib.VariantType.new('(u)'), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
-    uid, pid = credential('GetConnectionUnixUser'), credential('GetConnectionUnixProcessID')
-    if uid != os.getuid() or pid <= 0:
+    result, fds = connection.call_with_unix_fd_list_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
+        'org.freedesktop.DBus', 'GetConnectionCredentials', GLib.Variant('(s)', (sender,)),
+        GLib.VariantType.new('(a{sv})'), Gio.DBusCallFlags.NONE, 5000, None, None)
+    values = result.unpack()[0]
+    pidfd = _delivered_pidfd(values, fds)
+    try:
+        return _require(connection, sender, method, values.get('UnixUserID'), values.get('ProcessID'), pidfd)
+    finally:
+        if pidfd >= 0:
+            os.close(pidfd)
+
+
+def _delivered_pidfd(values, fds):
+    """-1 when the bus offers no ProcessFD (the pid is then held by its start
+    time); a ProcessFD named but not delivered is refused."""
+    if 'ProcessFD' not in values:
+        return -1
+    index = values['ProcessFD']
+    try:
+        if (isinstance(index, bool) or not isinstance(index, int) or fds is None
+                or not 0 <= index < fds.get_length()):
+            raise PermissionError('The bus named a process descriptor it did not deliver.')
+        descriptor = fds.get(index)
+    except PermissionError:
+        raise
+    except Exception as error:  # noqa: BLE001 -- GLib.Error: an invalid descriptor
+        raise PermissionError('The bus delivered an invalid process descriptor.') from error
+    if not isinstance(descriptor, int) or descriptor < 0:
+        raise PermissionError('The bus delivered an invalid process descriptor.')
+    return descriptor
+
+
+def _pidfd_pid(fd):
+    try:
+        for line in Path(f'/proc/self/fdinfo/{fd}').read_text().splitlines():
+            if line.startswith('Pid:'):
+                return max(int(line.split()[1]), 0)
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def _require(connection, sender, method, uid, pid, pidfd):
+    if not isinstance(uid, int) or not isinstance(pid, int) or uid != os.getuid() or pid <= 0:
         raise PermissionError('Connect is owned by this user session.')
     from luma_installer.app_data_broker import _start, authenticate
-    before = _start(pid)
+    before = _start(pid) if pidfd < 0 else None
+
+    def held():
+        return _pidfd_pid(pidfd) == pid if pidfd >= 0 else _start(pid) == before
     try:
         with Path(f'/proc/{pid}/root/.flatpak-info').open() as stream:
             stream.read(1)
@@ -85,7 +126,7 @@ def require_connect_if_sandbox(connection, sender, method):
         if not _same_host(pid) or _launcher_sandbox(pid):
             raise PermissionError('Connect callers outside a Flatpak must be this session\'s own programs.')
         app = _host_app(pid)
-        if _start(pid) != before: raise PermissionError('Connect caller changed.')
+        if not held(): raise PermissionError('Connect caller changed.')
         return app, False
     app = authenticate(connection, sender)
     phone_calls = {'GetCallState','ExchangeCall','StartCallAudio','StopCallAudio','SetCallAudioMuted'}

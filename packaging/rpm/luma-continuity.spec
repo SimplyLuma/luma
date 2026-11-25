@@ -137,6 +137,9 @@ node shell/test-notification-export.mjs
 
 %changelog
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.69.experiment
+- Callers are held by their pidfd; a ProcessFD the bus names but doesn't
+  deliver is refused; only a bus that offers none falls back to the pid and
+  its start time.
 - Connect1 sends CompanionReplyRequested only to Connect's own verified
   connections; a caller without a sandbox file must share this session's
   filesystem. The agent's values are read by Connect, the person's programs,

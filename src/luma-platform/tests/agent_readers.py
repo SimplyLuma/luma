@@ -106,6 +106,40 @@ class LauncherSandboxes(Classify):
         self.assertIsNone(connect(authenticate=unsigned))
 
 
+class ProcessHandle(unittest.TestCase):
+    class Fds:
+        def __init__(self, descriptors, broken=False):
+            self.descriptors, self.broken = descriptors, broken
+
+        def get_length(self):
+            return len(self.descriptors)
+
+        def get(self, index):
+            if self.broken:
+                from gi.repository import GLib
+                raise GLib.Error('invalid descriptor')
+            return self.descriptors[index]
+
+    def test_no_process_descriptor_offered_falls_back_to_the_pid(self):
+        self.assertEqual(agent_readers.delivered_pidfd({'ProcessID': 7}, None), -1)
+
+    def test_a_named_but_undelivered_descriptor_is_refused(self):
+        for values, fds in (({'ProcessFD': 0}, None), ({'ProcessFD': 1}, self.Fds([5])),
+                            ({'ProcessFD': True}, self.Fds([5])), ({'ProcessFD': 0}, self.Fds([5], True)),
+                            ({'ProcessFD': 0}, self.Fds([-1]))):
+            with self.subTest(values=values), self.assertRaises(PermissionError):
+                agent_readers.delivered_pidfd(values, fds)
+        self.assertEqual(agent_readers.delivered_pidfd({'ProcessFD': 0}, self.Fds([5])), 5)
+
+    def test_start_time(self):
+        proc = Path(tempfile.mkdtemp(prefix='readers-stat-'))
+        self.addCleanup(shutil.rmtree, proc, True)
+        (proc / '9').mkdir()
+        (proc / '9/stat').write_text('9 (a) b) ' + ' '.join(str(n) for n in range(3, 53)) + '\n')
+        self.assertEqual(agent_readers.process_start(9, proc), '22')
+        self.assertIsNone(agent_readers.process_start(10, proc))
+
+
 AGENT = textwrap.dedent("""
     import json, sys
     sys.path.insert(0, sys.argv[1])

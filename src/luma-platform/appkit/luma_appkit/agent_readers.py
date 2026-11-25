@@ -52,6 +52,34 @@ def _pidfd_pid(fd: int) -> int:
     return 0
 
 
+def delivered_pidfd(values, fds) -> int:
+    """The caller's pidfd from GetConnectionCredentials; -1 when the bus offers
+    none. A bus that names ProcessFD but doesn't deliver a valid descriptor
+    is refused (PermissionError), never treated as one that offers none."""
+    if "ProcessFD" not in values:
+        return -1
+    index = values["ProcessFD"]
+    try:
+        if (isinstance(index, bool) or not isinstance(index, int) or fds is None
+                or not 0 <= index < fds.get_length()):
+            raise PermissionError("the bus named a process descriptor it did not deliver")
+        descriptor = fds.get(index)
+    except GLib.Error as error:
+        raise PermissionError("the bus delivered an invalid process descriptor") from error
+    if not isinstance(descriptor, int) or descriptor < 0:
+        raise PermissionError("the bus delivered an invalid process descriptor")
+    return descriptor
+
+
+def process_start(pid: int, proc: Path = Path("/proc")) -> str | None:
+    """Start time (stat field 22): the same before and after a check, the pid
+    was not reused in between. None when unreadable."""
+    try:
+        return (proc / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
 def _same_host(pid: int, proc: Path) -> bool:
     try:
         root, host = (proc / str(pid) / "root").stat(), (proc / "self/root").stat()
@@ -179,19 +207,20 @@ class Readers:
                 "GetConnectionCredentials", GLib.Variant("(s)", (sender,)),
                 GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE, 5000, None, None)
             values = result.unpack()[0]
-            pid, uid, index = values.get("ProcessID"), values.get("UnixUserID"), values.get("ProcessFD")
-            if isinstance(index, int) and fds is not None and 0 <= index < fds.get_length():
-                pidfd = fds.get(index)
+            pidfd = delivered_pidfd(values, fds)
+            pid, uid = values.get("ProcessID"), values.get("UnixUserID")
             if not isinstance(pid, int) or pid <= 0 or uid != os.getuid():
                 return None
-            if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+            # Held by its pidfd, or on a bus that offers none, its start time.
+            start = process_start(pid, self.proc) if pidfd < 0 else None
+            if (_pidfd_pid(pidfd) != pid) if pidfd >= 0 else start is None:
                 return None
             scope = classify(self.app_id, self.bound, pid=pid, proc=self.proc,
                              authenticate=lambda: _authenticate(self.connection, sender))
-            if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+            if (_pidfd_pid(pidfd) != pid) if pidfd >= 0 else process_start(pid, self.proc) != start:
                 return None
             return scope
-        except GLib.Error:
+        except (GLib.Error, PermissionError):
             return None
         finally:
             if pidfd >= 0:

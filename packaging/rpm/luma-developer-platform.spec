@@ -383,6 +383,9 @@ done
 
 %changelog
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
+- Callers are held by their pidfd; a ProcessFD the bus names but doesn't
+  deliver is refused; only a bus that offers none falls back to the pid and
+  its start time.
 - luma_appkit.agent_readers: an agent's Values property and its changes
   reach only the app, the person's own programs, and bound signed apps (the
   agent's shared values); nothing else, and only by unicast.
