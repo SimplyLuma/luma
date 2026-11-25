@@ -312,7 +312,7 @@ class OwnParts(unittest.TestCase):
         self.assertEqual(run(events).kind, c.SYSTEM_MODULE)
 
     def test_mount_helpers_are_system_modules(self):
-        self.assertEqual(run(package("nfs-client", "/usr/sbin/mount.nfs")).kind, c.SYSTEM_MODULE)
+        self.assertEqual(run(package("nfs-client", "/usr/sbin/mount.nfs")).choices, (c.WORKSPACE, c.SYSTEM_MODULE))
         mixed = run(package("cifs-utils", "/usr/sbin/mount.cifs", "/usr/bin/smbinfo"))
         self.assertEqual((mixed.kind, mixed.choices), (c.CHOICE, (c.WORKSPACE, c.SYSTEM_MODULE)))
 
@@ -483,9 +483,14 @@ class BlindRoundOne(unittest.TestCase):
 
     def test_d_data_of_a_desktop_component_goes_with_the_desktop(self):
         data = package("mutter-common", "/usr/share/mutter/x.xml", "/usr/lib/udev/rules.d/61-mutter.rules")
-        result = c.classify(Request(data, dependents=(package("mutter", "/usr/bin/mutter", depends=("mutter-common",)),)))
-        self.assertIn(c.DESKTOP_COMPONENT, result.flags)
-        self.assertNotEqual(result.kind, c.DEVICE_REQUEST)
+        result = c.classify(Request(data, dependents=(package("mutter", "/usr/bin/mutter", depends=("mutter-common",)),),
+                                    curated=False))
+        self.assertEqual(result.kind, c.WORKSPACE)  # the image carries mutter: image-has-name
+        self.assertIn(c.IMAGE_HAS_NAME, result.flags)
+        other = package("budgie-wm-data", "/usr/share/budgie-wm/x.xml")
+        result = c.classify(Request(other, dependents=(package("budgie-wm", "/usr/bin/budgie-wm",
+                                                               depends=("budgie-wm-data",)),), curated=False))
+        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "data"))  # round 5: a data add-on
 
     def test_e_session_daemons_are_desktop_components_never_workspace(self):
         agent = package("polkit-kde-agent-1", "/usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1",
@@ -510,7 +515,7 @@ class BlindRoundOne(unittest.TestCase):
 
     def test_f_package_manager_configuration_alone_is_a_system_module(self):
         config = package("apt-config-auto-update", "/etc/apt/apt.conf.d/10periodic")
-        self.assertEqual(run(config).kind, c.SYSTEM_MODULE)
+        self.assertEqual(run(config).choices, (c.WORKSPACE, c.SYSTEM_MODULE))  # round 5: a choice
 
     def test_g_pam_service_configs_and_pam_modules_are_choices_unless_signed(self):
         screen = run(package("screen", "/usr/bin/screen", "/etc/pam.d/screen"))

@@ -287,7 +287,8 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
 #           (no libraries, user commands or language modules), otherwise a choice
 STRONG_MARKERS = ("system service", "kernel modules", "DKMS", "firmware", "boot chain", "an init system",
                   "the X server or its drivers")
-ASK_MARKERS = ("PAM modules", "a PAM service configuration", "PAM stack profiles", "NSS modules", "a FUSE filesystem")
+ASK_MARKERS = ("PAM modules", "a PAM service configuration", "PAM stack profiles", "NSS modules", "a FUSE filesystem",
+               "a mount helper", "package manager configuration")
 
 DESKTOP_SESSIONS = ("/usr/share/xsessions/*.desktop", "/usr/share/wayland-sessions/*.desktop")
 # The programs that are a desktop: shells, compositors, window managers, session and settings daemons.
@@ -340,7 +341,7 @@ FONT_FILES = ("*.ttf", "*.otf", "*.ttc", "*.otc", "*.woff", "*.woff2", "*.pfb", 
 # TeX's fonts are TeX's data: they go with TeX into the workspace, not to the person's fonts.
 TEX_FONTS = ("/usr/share/texlive/*", "/usr/share/texmf/*", "/usr/share/texmf-dist/*", "/usr/share/texmf-*")
 # Files a person uses directly (rule 1's "user payload"): libraries, commands, language modules, headers.
-USER_PAYLOAD = ("/usr/lib*/lib*.so*", "/lib*/lib*.so*", "/usr/lib/*/lib*.so*", "/usr/include/*",
+USER_PAYLOAD = ("/usr/lib/mono/*", "/usr/lib/cli/*", "/usr/lib*/lib*.so*", "/lib*/lib*.so*", "/usr/lib/*/lib*.so*", "/usr/include/*",
                 "/usr/lib/python3*", "/usr/lib*/python3*", "/usr/share/perl5/*", "/usr/lib/*/perl*", "/usr/lib*/perl5/*",
                 "/usr/share/php*", "/usr/lib*/php*/*", "/usr/share/ruby/*", "/usr/lib*/ruby/*", "/usr/share/R/*",
                 "/usr/lib/R/*", "/usr/share/gap*", "/usr/lib*/gap*", "/usr/share/java/*", "/usr/lib/node_modules/*",
@@ -517,17 +518,23 @@ class _Owner:
     commands: frozenset = frozenset()
     user_commands: frozenset = frozenset()  # commands documented in manual section 1: the person's CLI
 
+    top_name: str = ""
+
     @staticmethod
-    def of(top: PackageInfo, own: Iterable[PackageInfo]) -> "_Owner":
+    def of(top: PackageInfo, own: Iterable[PackageInfo], members: Iterable[str] = ()) -> "_Owner":
+        """Names from the top-level package; daemon programs from it and the meta's members
+        (a dependency's daemon, dovecot for dovecot-sieve, is not the request's own)."""
         names = {_key(top.name), _key(_source(top))}
-        programs = {_key(path) for package in own for path in package.files if _daemon_program(path)
+        members = set(members)
+        programs = {_key(path) for package in own if package is top or package.name in members
+                    for path in package.files if _daemon_program(path)
                     and _matches(path, PROGRAM_PATTERNS + ("/usr/lib/*", "/lib/*"))}
         own = list(own)
         commands = {_key(path) for package in own for path in package.files if path.startswith(BIN_DIRECTORIES)}
         pages = {_key(re.sub(r"\.1[a-z]*(\.gz|\.xz|\.bz2|\.zst)?$", "", Path(path).name))
                  for package in own for path in package.files if re.search(r"/man1/[^/]+\.1", path)}
         return _Owner(frozenset(names), frozenset({_first(top.name), _first(_source(top))}), frozenset(programs),
-                      frozenset(commands), frozenset(commands & pages))
+                      frozenset(commands), frozenset(commands & pages), _key(top.name))
 
     def service(self, unit: str, in_top: bool) -> str:
         """'strong' when a unit runs the request's daemon program, 'weak' when it is only named
@@ -535,6 +542,8 @@ class _Owner:
         name = _key(unit)
         if name in self.programs:
             return "strong"
+        if not in_top and name != self.top_name:  # another package's unit, not named like the request
+            return ""
         if name in self.names or (in_top and _first(unit) in self.first):
             if name in self.user_commands:  # cvs, fio: the service runs the person's own command-line tool
                 return ""
@@ -1150,7 +1159,9 @@ def _classify(request: Request) -> Classification:
     if top.name in DESKTOP_PACKAGES:
         desktop_environment.append(f"a desktop: {top.name}")
     if meta:
-        desktop_environment += [f"brings a desktop: {name}" for name in top.depends if name in DESKTOP_PACKAGES]
+        brought = [name for name in top.depends if name in DESKTOP_PACKAGES]
+        if len(brought) >= 2:  # a desktop task brings the shell and its session; one is just a dependency
+            desktop_environment += [f"brings a desktop: {', '.join(brought)}"]
     if desktop_environment:
         facts.flag(DESKTOP_ENVIRONMENT)
         for reason in desktop_environment:
@@ -1158,8 +1169,10 @@ def _classify(request: Request) -> Classification:
         return result(SYSTEM_MODULE, refused="a desktop environment or display manager: a desktop is a Luma Mod (ADR-012)",
                       parts=members)
 
-    owner = _Owner.of(top, own)
-    markers = {package.name: _system_markers(package, facts, owner, package is top) for package in own}
+    owner = _Owner.of(top, own, _member_names(request))
+    member_names = _member_names(request)
+    markers = {package.name: _system_markers(package, facts, owner, package is top or package.name in member_names)
+               for package in own}
     other_services = [reason for package in others for reason in _system_markers(package)
                       if _service_markers(reason)]
     if other_services:
@@ -1204,6 +1217,18 @@ def _classify(request: Request) -> Classification:
                       "the workspace's applications")
         return _console(request, facts, files, result, (), members)
 
+    # A language binding follows its library: the workspace (python3-firewall, gir1.2-*),
+    # with a notice for system parts it carries; a strong marker of its own still decides.
+    if not application and _binding(top, own_payload) and not any(
+            _strength(reason) == "strong" for reason in markers.get(top.name, ())):
+        weak = [reason for package in own for reason in markers[package.name]]
+        if _matches(top.name, IMAGE_INTERPRETERS.get(top.family, ())):
+            facts.flag(INTERPRETER_MODULE)
+        facts.because("a language binding: it follows its library")
+        return result(WORKSPACE, notice=(
+            f"Installed as a workspace package. It also carries system parts ({weak[0]}). One tap on its page "
+            "installs it as a system module instead; undo returns it to how it is now.") if weak else "")
+
     # An application's data or plugin package: no programs of its own, made for one
     # application (added to its tree), one desktop component, or one system module.
     native_scope = _add_on_scope(top.files)[0] in ("session", "codecs", "drivers")  # Files extensions stay device-wide
@@ -1211,12 +1236,11 @@ def _classify(request: Request) -> Classification:
     if host_app is not None:
         name, kind = host_app
         if kind == "desktop":
-            facts.flag(DESKTOP_COMPONENT)
-            facts.because(f"data for the desktop component {name}: it goes with the desktop")
+            facts.because(f"data for the desktop component {name}: a data add-on that goes with it")
             if host_provided(name, top.family):
                 facts.flag(IMAGE_HAS_NAME)
                 return result(WORKSPACE)
-            return result(SYSTEM_MODULE)
+            return result(DEVICE_ADD_ON, add_on="data")
         if kind == "system":
             facts.because(f"a module or plugin of the system module {name}: it goes with it")
             return result(SYSTEM_MODULE, fallback="layering, labelled and asked")
@@ -1250,7 +1274,7 @@ def _classify(request: Request) -> Classification:
     # A desktop component: a session daemon of the desktop (an autostart entry or session
     # D-Bus service running a helper that is not the package's window, a kded plugin).
     daemon = _session_daemon(own, programs)
-    if daemon and not any(_strength(reason) == "strong" for package in own for reason in markers[package.name]):
+    if daemon and not any(_strength(reason) in ("strong", "ask") for package in own for reason in markers[package.name]):
         facts.flag(DESKTOP_COMPONENT)
         facts.because(f"a desktop component ({daemon}): it changes the desktop for everyone")
         if application:
@@ -1355,7 +1379,12 @@ def _classify(request: Request) -> Classification:
             return result(DEVICE_ADD_ON, add_on="data")
         # A language binding, or a library's data package, follows the library: the workspace,
         # with a notice for the system parts it carries (python3-firewall, gir1.2-*, lib*-data).
-        if not strong and (_binding(top, own_payload) or re.match(r"^lib.*-(data|common|bin|utils)$", top.name)):
+        data_parts = all(reason.startswith(("a D-Bus system service", "polkit rules", "sudoers rules"))
+                         for reason in found)
+        if not strong and (_binding(top, own_payload) or (data_parts and (
+                re.match(r"^lib.*-(data|common|bin|utils)$", top.name) or (
+                    re.search(r"-(data|common)$", top.name)
+                    and not any(_matches(path, PROGRAM_PATTERNS) for path in own_payload))))):
             what = next((reason for reason in found if _strength(reason) != "strong"), found[0])
             facts.because("a language binding or library data: it follows its library")
             return result(WORKSPACE, notice=(
