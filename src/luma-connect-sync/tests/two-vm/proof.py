@@ -258,7 +258,9 @@ class Proof:
                  "print(sum(1 for c in s.get_collections() for i in c.get_items() if 'Luma Connect Sync' in (i.get_label() or '')))")
         left = self.user("a", f"python3 -c {shlex.quote(probe)}", check=False).strip()
         self.emit("a: nothing of Sync's is in the login keyring", left == "0", left)
-        opened = self.user("a", f"systemd-creds --user decrypt --name=luma-sync-device-keys {folder}/$(ls {folder} | grep device-keys) - | wc -c",
+        # This device's own file: a reused VM keeps earlier enrolments' sealed keys beside it.
+        mine = self.state["devices"]["a"]
+        opened = self.user("a", f"systemd-creds --user decrypt --name=luma-sync-device-keys {folder}/{mine}.device-keys.cred - | wc -c",
                            check=False).strip()
         self.emit("a: the person's own session can open them", opened == "64", opened)
         app = "org.gnome.Calculator"
