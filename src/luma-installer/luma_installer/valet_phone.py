@@ -354,6 +354,7 @@ class ValetPhone(Gtk.Box):
         description, publisher, verified = t.subtitle
         if t.kind is not None:
             from .valet_kind_view import kind_line
+            head.add_css_class("kind")
             head.append(kind_line(t.kind, phone=True))
             self.column.append(head)
             return

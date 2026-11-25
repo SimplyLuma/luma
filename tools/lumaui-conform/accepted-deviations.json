@@ -736,6 +736,16 @@
       "pad": 2
     },
     {
+      "id": "valet-keeps-its-header-kind",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "As valet-keeps-its-header, for the kind sheet (ADR-052 step 4): Valet keeps its own header (icon, name, kind line, tag) under the app's lit header wash, and its action row at the window's foot; the reference draws them on a flat window fill. The sheet is compared over its body (.ak-mid): the refusal, the cards, the consequence box, the route and service lines, the command and the status.",
+      "mode": "pixel",
+      "apps": ["app-model-kind"],
+      "states": ".*",
+      "scope": "body",
+      "pad": 2
+    },
+    {
       "id": "translucent-shell-material-folder-offer",
       "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
       "reason": "As translucent-shell-material (layer permissions, review 3 item 3): the folder offer is the Shell's standard banner, whose material shows what is behind it and is canonical; the reference draws an opaque card. The surface is masked: compared over its content only (the app's tile and badge, the source, time, title and body each as wide as its words, and the two buttons), on every posture.",

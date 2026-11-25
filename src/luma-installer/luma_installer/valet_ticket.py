@@ -777,6 +777,7 @@ class ValetTicket(Gtk.Overlay):
         self.kind_file.set_visible(bool(sheet and sheet.file))
         self.kind_body.set_sheet(sheet, on_choose, on_copy)
         self.kind_clamp.set_visible(sheet is not None)
+        self.middle.set_margin_top(18 if sheet is not None else 20)
         self.primary_icon.set_visible(bool(sheet and sheet.primary_icon))
         self.primary.remove_css_class("valet-kind-off")
         if sheet is None:
@@ -884,7 +885,8 @@ class ValetTicket(Gtk.Overlay):
         if glyph:
             self.notice_icon.set_from_icon_name(f"lumaui-{glyph}-symbolic")
         self.keep_choices.set_visible(removing and phase == "ready")
-        self.middle.set_margin_top(8 if removing and phase == "ready" else 20)
+        # the kind sheet's body (.ak-mid) sits 18 under the hero, as .vthd's padding draws it
+        self.middle.set_margin_top(8 if removing and phase == "ready" else 18 if self.kind_clamp.get_visible() else 20)
         (self.phase_label.add_css_class if phase == "ready" and text and glyph != "triangle-alert"
          else self.phase_label.remove_css_class)("valet-note")
         after = (self.keep_choices if removing and phase == "ready" else

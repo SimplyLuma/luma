@@ -94,8 +94,10 @@ _STYLE = f"""
 .valet-phone .valet-kind-note {{ margin: 14px 4px 0; }}
 .valet-phone .valet-kind-conseq {{ margin: 16px 4px 0; }}
 .valet-phone .valet-kind-done {{ margin: 18px 4px 0; }}
-.valet-phone .valet-kind-line {{ border-spacing: 5px; }}
-.valet-phone .valet-kind-line > label {{ font-size: 13.5px; line-height: 19px; color: @luma_ink_secondary; }}
+/* kind.html .vlp-hd: the h1's 36.4 px line, then the kind words at 12.5 px in ink-3, 4 px under it */
+.valet-phone-head.kind label.lumaui-t-page-title {{ min-height: 36px; }}
+.valet-phone .valet-kind-line {{ border-spacing: 5px; margin-top: 4px; }}
+.valet-phone .valet-kind-line > label {{ font-size: 12.5px; line-height: 18px; color: @luma_muted; }}
 """
 _style_loaded: set[int] = set()
 
