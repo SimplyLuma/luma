@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.157%{?dist}
+Release:        1.luma.154%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -382,7 +382,7 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
-* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.157
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
 - ActionCenter light dismiss (Python and C) no longer claims the press: it
   folds a grown bar and the press goes on to what is under it, so a drag that
   starts there works (Photos' crop frame, a canvas).
