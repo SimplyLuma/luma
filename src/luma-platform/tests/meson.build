@@ -39,6 +39,9 @@ test('lumaui-volume-slider', volume_slider_test, env: ['G_DEBUG=fatal-criticals'
 mixer_strip_test = executable('test-luma-mixer-strip', 'test-mixer-strip.c', dependencies: ui_dep)
 # Keys move focus between strips: alone on the display, or another test's window takes it.
 test('lumaui-mixer-strip', mixer_strip_test, is_parallel: false, env: ['G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory'])
+media_row_test = executable('test-luma-media-row', 'test-media-row.c', dependencies: ui_dep)
+# Focus and key presses: alone on the display, as the mixer strip's.
+test('lumaui-media-row', media_row_test, is_parallel: false, env: ['G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory'])
 
 media_transport_lcd_test = executable(
   'test-luma-media-transport-lcd',
@@ -143,6 +146,7 @@ lumaui_part_tests = [
   'action-center', 'cards', 'file-card', 'selection-bubble', 'navigation-trail-bar',
   'menu-drawer', 'contact', 'text-field', 'place-search', 'message-bubble', 'type-label',
   'creative-workspace', 'creative-tools', 'creative-layers', 'creative-properties', 'arrange-view', 'color-picker', 'controls', 'progress-line', 'title-island', 'list-first', 'tab-bar',
+  'phone-sheet',
 ]
 foreach stem : lumaui_part_tests
   if fs.exists('test-lumaui-' + stem + '.c')
@@ -219,6 +223,12 @@ if python3.found()
           'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
           'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'],
     timeout: 60)
+  test('lumaui-media-row-python', python3,
+    args: [meson.current_source_dir() / 'test-lumaui-media-row.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
   test('lumaui-dock-header-python', python3,
     args: [meson.current_source_dir() / 'test-lumaui-dock-header.py'],
     depends: [ui_lib, ui_gir[1]],
