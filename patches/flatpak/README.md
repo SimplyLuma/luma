@@ -44,3 +44,23 @@ both architectures).
   check and bubblewrap's mount is not caught (the check is at each start,
   not inside bubblewrap).
 - `0000-luma-fedora-spec.patch`: adds the patch and the `luma.N` release.
+
+To do (before this branch replaces the stock-flatpak guard as the boundary):
+
+- **Per start, refuse any export whose realpath lands in a guarded place**,
+  inside flatpak's own export step after canonical parsing (closes links
+  planted between starts: review G2/R1; today the check runs on the context
+  before bubblewrap, so a link swapped in between is not caught).
+- **Home- and host-level applications get a view, not the raw home.** With
+  stock flatpak such an application can rename a folder above any cover
+  (`mv ~/.config ~/.c0`) and make a fresh one, so it is counted as full
+  control (review X1). Here: the real home is bound read-only, each visible
+  top-level folder is its own read-write mount (mount points cannot be
+  renamed), and the hidden folders are the application's private ones. A
+  rename then fails with EROFS, and a new loose top-level file fails visibly
+  instead of landing in temporary storage. Store apps already get this
+  layout at the all-files level (`sandbox_permissions.effective_folders` ->
+  every visible folder bound at its real path, the home itself private), so
+  the Flatpak view should reuse `permission_views` for it and drop the
+  home/host full-control rule for Luma's flatpak.
+
