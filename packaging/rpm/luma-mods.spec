@@ -4,7 +4,7 @@
 
 Name:           luma-mods
 Version:        0.1.0
-Release:        1.luma.24.creator20261007.1%{?dist}
+Release:        1.luma.25%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -135,7 +135,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
-* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.25
 - ModTransactions1 holds its caller by pidfd; a ProcessFD the bus names but
   doesn't deliver is refused; only a bus that offers none falls back to the
   pid and its start time.
