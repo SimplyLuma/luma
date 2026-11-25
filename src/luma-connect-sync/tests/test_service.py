@@ -35,6 +35,27 @@ sys.path.insert(0, os.environ["LCS_SOURCE"])
 from luma_connect_sync import service
 # The test talks from outside any session scope; the caller rules have their own tests (test_review.M4Callers).
 service.trusted_caller = lambda pid, proc=None: True
+# In a labelled build container (podman, container_t) the test itself carries a capsule's label, the same one as
+# this service. Only then, and only for the test's own pid, the label rule is set aside; every other caller and
+# every other rule is judged as on a device. The label rule has its own tests (test_security.SandboxedCallers).
+_sandboxed, _test = service.sandboxed, int(os.environ["LCS_TEST_CALLER"])
+
+
+def _label(pid):
+    try:
+        return open(f"/proc/{pid}/attr/current").read().strip("\0\n ")
+    except OSError:
+        return ""
+
+
+def _sandboxed_in_build(pid, proc=service.PROC):
+    why = _sandboxed(pid, proc)
+    if why == "luma-app" and pid == _test and ":container_t:" in _label(pid) and _label(pid) == _label("self"):
+        return ""
+    return why
+
+
+service.sandboxed = _sandboxed_in_build
 service.Service().run()
 """
 
@@ -78,7 +99,8 @@ class ServiceTests(unittest.TestCase):
         env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home / ".local/share"), "XDG_STATE_HOME": str(home / ".local/state"),
                "XDG_RUNTIME_DIR": str(home / "run"), "DBUS_SESSION_BUS_ADDRESS": address, "LCS_SOURCE": str(HERE.parent),
                "LUMA_CONNECT_SYNC_KEYSTORE": f"file:{home / 'keys'}", "PATH": "/usr/bin:/bin",
-               "GSETTINGS_BACKEND": "memory"}   # synced settings never reach the machine's own dconf
+               "GSETTINGS_BACKEND": "memory",   # synced settings never reach the machine's own dconf
+               "LCS_TEST_CALLER": str(os.getpid())}
         (home / "run").mkdir(mode=0o700)
         child = subprocess.Popen([sys.executable, "-c", CHILD], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         self.children.append(child)
