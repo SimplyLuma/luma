@@ -1,0 +1,539 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Wed, 25 Nov 2026 18:00:00 -0600
+Subject: [PATCH] Handheld windows: no client maximize, and the shell shows menus
+
+On a tablet or a phone every application fills its space and the shell
+shows its menus (ADR-058), so maximize does not exist there and GTK
+applications should not draw their own menubar.
+
+meta_display_set_handheld_windows() and MetaDisplay:handheld-windows, a
+runtime switch (not persisted). While TRUE:
+
+- No window has the maximize function: meta_window_recalc_features()
+  clears has_maximize_func, so _NET_WM_ALLOWED_ACTIONS loses the
+  maximize actions and gtk_surface titlebar gestures do not maximize.
+  xdg_toplevel wm_capabilities lose maximize and window_menu; existing
+  toplevels are sent the new capabilities with a configure.
+- Client requests to maximize or unmaximize are ignored:
+  xdg_toplevel.set_maximized/unset_maximized, X11 _NET_WM_STATE
+  add/remove/toggle of the maximized states (also from Mutter's X11
+  frames) and the maximized state set before map. The shell's own
+  meta_window_maximize() and meta_window_unmaximize() are unchanged.
+- gtk_shell1 announces GTK_SHELL1_CAPABILITY_GLOBAL_MENU_BAR to every
+  bound resource, so GTK sets gtk-shell-shows-menubar and
+  GtkApplicationWindow hides its menubar.
+
+Minimize is unchanged. FALSE restores every capability and action.
+Changes of has_maximize_func now also update _NET_WM_ALLOWED_ACTIONS.
+
+---
+diff --git a/src/core/display-private.h b/src/core/display-private.h
+index 94f43b3..98971a4 100644
+--- a/src/core/display-private.h
++++ b/src/core/display-private.h
+@@ -75,6 +75,10 @@ struct _MetaDisplay
+    * locked). */
+   gboolean layer_surfaces_hidden;
+ 
++  /* Luma: windows on a tablet or phone. Clients cannot maximize or
++   * unmaximize, and GTK is told the shell shows the menubar. Not persisted. */
++  gboolean handheld_windows;
++
+ 
+   /* Logical pixels every monitor's work area keeps from edges no strut covers. */
+   int work_area_inset;
+diff --git a/src/core/display.c b/src/core/display.c
+index de9afec..149c3c7 100644
+--- a/src/core/display.c
++++ b/src/core/display.c
+@@ -65,6 +65,8 @@
+ #include "wayland/meta-wayland.h"
+ #include "wayland/meta-wayland-input-device.h"
+ #include "wayland/meta-wayland-private.h"
++#include "wayland/meta-wayland-gtk-shell.h"
++#include "wayland/meta-window-wayland.h"
+ #include "wayland/meta-wayland-tablet-seat.h"
+ #include "wayland/meta-wayland-tablet-pad.h"
+ #include "wayland/meta-wayland-tablet-manager.h"
+@@ -192,6 +194,7 @@ enum
+ 
+   PROP_COMPOSITOR_MODIFIERS,
+   PROP_FOCUS_WINDOW,
++  PROP_HANDHELD_WINDOWS,
+ 
+   N_PROPS
+ };
+@@ -256,6 +259,9 @@ meta_display_get_property(GObject         *object,
+     case PROP_FOCUS_WINDOW:
+       g_value_set_object (value, display->focus_window);
+       break;
++    case PROP_HANDHELD_WINDOWS:
++      g_value_set_boolean (value, display->handheld_windows);
++      break;
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -268,8 +274,13 @@ meta_display_set_property(GObject         *object,
+                           const GValue    *value,
+                           GParamSpec      *pspec)
+ {
++  MetaDisplay *display = META_DISPLAY (object);
++
+   switch (prop_id)
+     {
++    case PROP_HANDHELD_WINDOWS:
++      meta_display_set_handheld_windows (display, g_value_get_boolean (value));
++      break;
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -533,6 +544,19 @@ meta_display_class_init (MetaDisplayClass *klass)
+     g_param_spec_object ("focus-window", NULL, NULL,
+                          META_TYPE_WINDOW,
+                          G_PARAM_READABLE);
++  /**
++   * MetaDisplay:handheld-windows:
++   *
++   * Whether windows are on a tablet or a phone: clients cannot maximize
++   * or unmaximize their windows, and GTK applications are told the shell
++   * shows their menubar. Not persisted.
++   */
++  obj_props[PROP_HANDHELD_WINDOWS] =
++    g_param_spec_boolean ("handheld-windows", NULL, NULL,
++                          FALSE,
++                          G_PARAM_READWRITE |
++                          G_PARAM_STATIC_STRINGS |
++                          G_PARAM_EXPLICIT_NOTIFY);
+   g_object_class_install_properties (object_class, N_PROPS, obj_props);
+ }
+ 
+@@ -4116,3 +4140,69 @@ meta_display_handle_sticky_mouse_focus_event (MetaDisplay        *display,
+       STICKY_FOCUS_UNSTICK_DISTANCE)
+     invalidate_sticky_mouse_focus (display);
+ }
++
++/**
++ * meta_display_set_handheld_windows:
++ * @display: a #MetaDisplay
++ * @handheld_windows: whether windows are on a tablet or a phone
++ *
++ * While %TRUE, no window can be maximized by its client: the maximize
++ * function is gone from every window (_NET_WM_ALLOWED_ACTIONS, the
++ * xdg_toplevel wm_capabilities, which also lose the window menu), and
++ * client requests to maximize or unmaximize are ignored. The shell can
++ * still call meta_window_maximize() and meta_window_unmaximize().
++ * gtk_shell1 announces GTK_SHELL1_CAPABILITY_GLOBAL_MENU_BAR, so GTK
++ * applications leave their menubar to the shell. Not persisted.
++ */
++void
++meta_display_set_handheld_windows (MetaDisplay *display,
++                                   gboolean     handheld_windows)
++{
++  MetaWaylandCompositor *compositor;
++  GList *windows, *l;
++
++  g_return_if_fail (META_IS_DISPLAY (display));
++
++  handheld_windows = !!handheld_windows;
++  if (display->handheld_windows == handheld_windows)
++    return;
++
++  display->handheld_windows = handheld_windows;
++
++  windows = meta_display_list_all_windows (display);
++  for (l = windows; l; l = l->next)
++    {
++      MetaWindow *window = l->data;
++
++      if (window->override_redirect || window->unmanaging)
++        continue;
++
++      meta_window_recalc_features (window);
++
++      if (window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND)
++        meta_window_wayland_refresh_wm_capabilities (window);
++    }
++  g_list_free (windows);
++
++  compositor = wayland_compositor_from_display (display);
++  if (compositor)
++    meta_wayland_gtk_shell_update_capabilities (compositor);
++
++  g_object_notify_by_pspec (G_OBJECT (display),
++                            obj_props[PROP_HANDHELD_WINDOWS]);
++}
++
++/**
++ * meta_display_get_handheld_windows:
++ * @display: a #MetaDisplay
++ *
++ * Returns: whether windows are on a tablet or a phone, see
++ *   meta_display_set_handheld_windows()
++ */
++gboolean
++meta_display_get_handheld_windows (MetaDisplay *display)
++{
++  g_return_val_if_fail (META_IS_DISPLAY (display), FALSE);
++
++  return display->handheld_windows;
++}
+diff --git a/src/core/window.c b/src/core/window.c
+index 02cfcb8..6187595 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -6057,6 +6057,7 @@ meta_window_recalc_features (MetaWindow *window)
+ {
+   gboolean old_has_close_func;
+   gboolean old_has_minimize_func;
++  gboolean old_has_maximize_func;
+   gboolean old_has_move_func;
+   gboolean old_has_resize_func;
+   gboolean old_always_sticky;
+@@ -6064,6 +6065,7 @@ meta_window_recalc_features (MetaWindow *window)
+ 
+   old_has_close_func = window->has_close_func;
+   old_has_minimize_func = window->has_minimize_func;
++  old_has_maximize_func = window->has_maximize_func;
+   old_has_move_func = window->has_move_func;
+   old_has_resize_func = window->has_resize_func;
+   old_always_sticky = window->always_sticky;
+@@ -6179,6 +6181,11 @@ meta_window_recalc_features (MetaWindow *window)
+       window->has_maximize_func = FALSE;
+     }
+ 
++  /* Luma: on a tablet or a phone clients cannot maximize; the shell still
++   * can (meta_window_maximize() does not look at this). */
++  if (meta_display_get_handheld_windows (window->display))
++    window->has_maximize_func = FALSE;
++
+   if (window->has_maximize_func && window->monitor)
+     {
+       MtkRectangle work_area, client_rect;
+@@ -6234,6 +6241,7 @@ meta_window_recalc_features (MetaWindow *window)
+   if (window->constructing                               ||
+       old_has_close_func != window->has_close_func       ||
+       old_has_minimize_func != window->has_minimize_func ||
++      old_has_maximize_func != window->has_maximize_func ||
+       old_has_move_func != window->has_move_func         ||
+       old_has_resize_func != window->has_resize_func     ||
+       old_always_sticky != window->always_sticky)
+diff --git a/src/meta/display.h b/src/meta/display.h
+index f458dde..5320d64 100644
+--- a/src/meta/display.h
++++ b/src/meta/display.h
+@@ -113,6 +113,13 @@ guint32 meta_display_get_current_time_roundtrip (MetaDisplay *display);
+ META_EXPORT
+ GList * meta_display_list_all_windows (MetaDisplay *display);
+ 
++META_EXPORT
++void meta_display_set_handheld_windows (MetaDisplay *display,
++                                        gboolean     handheld_windows);
++
++META_EXPORT
++gboolean meta_display_get_handheld_windows (MetaDisplay *display);
++
+ META_EXPORT
+ GList* meta_display_get_tab_list (MetaDisplay   *display,
+                                   MetaTabList    type,
+diff --git a/src/wayland/meta-wayland-gtk-shell.c b/src/wayland/meta-wayland-gtk-shell.c
+index 051e689..c611c4a 100644
+--- a/src/wayland/meta-wayland-gtk-shell.c
++++ b/src/wayland/meta-wayland-gtk-shell.c
+@@ -638,29 +638,35 @@ meta_wayland_gtk_shell_class_init (MetaWaylandGtkShellClass *klass)
+     g_quark_from_static_string ("-meta-wayland-gtk-shell-surface-data");
+ }
+ 
++/* The capabilities event is a mask with bit (capability - 1) per
++ * capability, as GTK reads it. */
++#define CAPABILITY_BIT(capability) (1u << ((capability) - 1))
++
+ static uint32_t
+-calculate_capabilities (void)
++calculate_capabilities (MetaWaylandGtkShell *gtk_shell)
+ {
++  MetaDisplay *display;
+   uint32_t capabilities = 0;
+ 
+   if (!meta_prefs_get_show_fallback_app_menu ())
+-    capabilities = GTK_SHELL1_CAPABILITY_GLOBAL_APP_MENU;
++    capabilities = CAPABILITY_BIT (GTK_SHELL1_CAPABILITY_GLOBAL_APP_MENU);
++
++  /* Luma: on a tablet or a phone the shell shows the application's menus,
++   * so GTK applications do not draw their own menubar. */
++  display = meta_context_get_display (gtk_shell->compositor->context);
++  if (display && meta_display_get_handheld_windows (display))
++    capabilities |= CAPABILITY_BIT (GTK_SHELL1_CAPABILITY_GLOBAL_MENU_BAR);
+ 
+   return capabilities;
+ }
+ 
+ static void
+-prefs_changed (MetaPreference pref,
+-               gpointer       user_data)
++update_capabilities (MetaWaylandGtkShell *gtk_shell)
+ {
+-  MetaWaylandGtkShell *gtk_shell = user_data;
+   uint32_t new_capabilities;
+   GList *l;
+ 
+-  if (pref != META_PREF_BUTTON_LAYOUT)
+-    return;
+-
+-  new_capabilities = calculate_capabilities ();
++  new_capabilities = calculate_capabilities (gtk_shell);
+   if (gtk_shell->capabilities == new_capabilities)
+     return;
+   gtk_shell->capabilities = new_capabilities;
+@@ -673,6 +679,18 @@ prefs_changed (MetaPreference pref,
+     }
+ }
+ 
++static void
++prefs_changed (MetaPreference pref,
++               gpointer       user_data)
++{
++  MetaWaylandGtkShell *gtk_shell = user_data;
++
++  if (pref != META_PREF_BUTTON_LAYOUT)
++    return;
++
++  update_capabilities (gtk_shell);
++}
++
+ static MetaWaylandGtkShell *
+ meta_wayland_gtk_shell_new (MetaWaylandCompositor *compositor)
+ {
+@@ -687,7 +705,7 @@ meta_wayland_gtk_shell_new (MetaWaylandCompositor *compositor)
+     g_error ("Failed to register a global gtk-shell object");
+ 
+   gtk_shell->compositor = compositor;
+-  gtk_shell->capabilities = calculate_capabilities ();
++  gtk_shell->capabilities = calculate_capabilities (gtk_shell);
+ 
+   meta_prefs_add_listener (prefs_changed, gtk_shell);
+ 
+@@ -701,3 +719,13 @@ meta_wayland_init_gtk_shell (MetaWaylandCompositor *compositor)
+                           meta_wayland_gtk_shell_new (compositor),
+                           g_object_unref);
+ }
++
++void
++meta_wayland_gtk_shell_update_capabilities (MetaWaylandCompositor *compositor)
++{
++  MetaWaylandGtkShell *gtk_shell =
++    g_object_get_data (G_OBJECT (compositor), "-meta-wayland-gtk-shell");
++
++  if (gtk_shell)
++    update_capabilities (gtk_shell);
++}
+diff --git a/src/wayland/meta-wayland-gtk-shell.h b/src/wayland/meta-wayland-gtk-shell.h
+index 0f25c65..d613999 100644
+--- a/src/wayland/meta-wayland-gtk-shell.h
++++ b/src/wayland/meta-wayland-gtk-shell.h
+@@ -24,3 +24,5 @@ G_DECLARE_FINAL_TYPE (MetaWaylandGtkShell, meta_wayland_gtk_shell,
+                       META, WAYLAND_GTK_SHELL, GObject)
+ 
+ void meta_wayland_init_gtk_shell (MetaWaylandCompositor *compositor);
++
++void meta_wayland_gtk_shell_update_capabilities (MetaWaylandCompositor *compositor);
+diff --git a/src/wayland/meta-wayland-xdg-shell.c b/src/wayland/meta-wayland-xdg-shell.c
+index 1301861..a58a178 100644
+--- a/src/wayland/meta-wayland-xdg-shell.c
++++ b/src/wayland/meta-wayland-xdg-shell.c
+@@ -28,6 +28,7 @@
+ #include "core/boxes-private.h"
+ #include "core/meta-window-config-private.h"
+ #include "core/window-private.h"
++#include "meta/display.h"
+ #include "meta/meta-window-config.h"
+ #include "wayland/meta-wayland-outputs.h"
+ #include "wayland/meta-wayland-popup.h"
+@@ -119,6 +120,9 @@ struct _MetaWaylandXdgToplevel
+   int max_width;
+   int max_height;
+   gboolean restored_from_session;
++
++  /* Luma: the wm_capabilities last sent, as a bit per capability. */
++  uint32_t sent_wm_capabilities;
+ };
+ 
+ G_DEFINE_TYPE (MetaWaylandXdgToplevel,
+@@ -475,6 +479,10 @@ xdg_toplevel_set_maximized (struct wl_client   *client,
+   if (!window)
+     return;
+ 
++  /* Luma: on a tablet or a phone the client cannot maximize. */
++  if (meta_display_get_handheld_windows (window->display))
++    return;
++
+   meta_window_maximize (window);
+ }
+ 
+@@ -489,6 +497,10 @@ xdg_toplevel_unset_maximized (struct wl_client   *client,
+   if (!window)
+     return;
+ 
++  /* Luma: on a tablet or a phone the client cannot maximize. */
++  if (meta_display_get_handheld_windows (window->display))
++    return;
++
+   meta_window_unmaximize (window);
+ }
+ 
+@@ -775,6 +787,26 @@ add_wm_capability_value (struct wl_array                   *states,
+   *((uint32_t *) wl_array_add (states, sizeof (uint32_t))) = wm_capability;
+ }
+ 
++/* Luma: on a tablet or a phone windows have no window menu and cannot be
++ * maximized. */
++static uint32_t
++get_wm_capabilities_mask (MetaWaylandSurface *surface)
++{
++  MetaWindow *window = meta_wayland_surface_get_window (surface);
++  uint32_t mask;
++
++  mask = ((1u << XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN) |
++          (1u << XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE));
++
++  if (!window || !meta_display_get_handheld_windows (window->display))
++    {
++      mask |= ((1u << XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU) |
++               (1u << XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE));
++    }
++
++  return mask;
++}
++
+ static void
+ append_state_string (struct wl_array *states,
+                      GString         *string)
+@@ -852,6 +884,7 @@ meta_wayland_xdg_toplevel_send_configure (MetaWaylandXdgToplevel         *xdg_to
+   MetaWaylandXdgSurfacePrivate *xdg_surface_priv =
+     meta_wayland_xdg_surface_get_instance_private (xdg_surface);
+   struct wl_array states;
++  uint32_t wm_capabilities_mask;
+ 
+   wl_array_init (&states);
+   fill_states (xdg_toplevel, configuration, &states);
+@@ -897,23 +930,28 @@ meta_wayland_xdg_toplevel_send_configure (MetaWaylandXdgToplevel         *xdg_to
+                                            configuration->scale));
+     }
+ 
+-  if (!xdg_surface_priv->configure_sent &&
++  wm_capabilities_mask =
++    get_wm_capabilities_mask (meta_wayland_surface_role_get_surface (
++      META_WAYLAND_SURFACE_ROLE (xdg_toplevel)));
++  if ((!xdg_surface_priv->configure_sent ||
++       wm_capabilities_mask != xdg_toplevel->sent_wm_capabilities) &&
+       wl_resource_get_version (xdg_toplevel->resource) >=
+       XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION)
+     {
+       struct wl_array wm_capabilities;
++      enum xdg_toplevel_wm_capabilities wm_capability;
+ 
+       wl_array_init (&wm_capabilities);
+-      add_wm_capability_value (&wm_capabilities,
+-                               XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU);
+-      add_wm_capability_value (&wm_capabilities,
+-                               XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE);
+-      add_wm_capability_value (&wm_capabilities,
+-                               XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN);
+-      add_wm_capability_value (&wm_capabilities,
+-                               XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE);
++      for (wm_capability = XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU;
++           wm_capability <= XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE;
++           wm_capability++)
++        {
++          if (wm_capabilities_mask & (1u << wm_capability))
++            add_wm_capability_value (&wm_capabilities, wm_capability);
++        }
+       xdg_toplevel_send_wm_capabilities (xdg_toplevel->resource, &wm_capabilities);
+       wl_array_release (&wm_capabilities);
++      xdg_toplevel->sent_wm_capabilities = wm_capabilities_mask;
+     }
+ 
+   xdg_toplevel_send_configure (xdg_toplevel->resource,
+diff --git a/src/wayland/meta-window-wayland.c b/src/wayland/meta-window-wayland.c
+index 54bf493..24db617 100644
+--- a/src/wayland/meta-window-wayland.c
++++ b/src/wayland/meta-window-wayland.c
+@@ -878,6 +878,22 @@ meta_window_wayland_get_client_pid (MetaWindow *window)
+   return meta_wayland_client_get_pid (wl_window->client);
+ }
+ 
++/*
++ * Sends a configuration with the current state, so an xdg_toplevel whose
++ * wm_capabilities changed receives them (they take effect with the next
++ * configure).
++ */
++void
++meta_window_wayland_refresh_wm_capabilities (MetaWindow *window)
++{
++  MetaWindowWayland *wl_window = META_WINDOW_WAYLAND (window);
++
++  if (window->is_layer_surface || !wl_window->last_sent_configuration)
++    return;
++
++  surface_state_changed (window);
++}
++
+ static void
+ appears_focused_changed (GObject    *object,
+                          GParamSpec *pspec,
+diff --git a/src/wayland/meta-window-wayland.h b/src/wayland/meta-window-wayland.h
+index 2d4dc5b..7611214 100644
+--- a/src/wayland/meta-window-wayland.h
++++ b/src/wayland/meta-window-wayland.h
+@@ -90,6 +90,8 @@ gboolean meta_window_wayland_is_resize (MetaWindowWayland *wl_window,
+ META_EXPORT_TEST
+ gboolean meta_window_wayland_is_acked_fullscreen (MetaWindowWayland *wl_window);
+ 
++void meta_window_wayland_refresh_wm_capabilities (MetaWindow *window);
++
+ META_EXPORT_TEST
+ gboolean meta_window_wayland_get_pending_serial (MetaWindowWayland *wl_window,
+                                                  uint32_t          *serial);
+diff --git a/src/x11/window-props.c b/src/x11/window-props.c
+index 3af50cd..e212858 100644
+--- a/src/x11/window-props.c
++++ b/src/x11/window-props.c
+@@ -849,9 +849,13 @@ reload_net_wm_state (MetaWindow    *window,
+       ++i;
+     }
+ 
+-  meta_window_config_set_maximized_directions (window->config,
+-                                               maximize_horizontally,
+-                                               maximize_vertically);
++  /* Luma: on a tablet or a phone the client cannot start maximized. */
++  if (!meta_display_get_handheld_windows (window->display))
++    {
++      meta_window_config_set_maximized_directions (window->config,
++                                                   maximize_horizontally,
++                                                   maximize_vertically);
++    }
+ 
+   meta_topic (META_DEBUG_X11,
+               "Reloaded _NET_WM_STATE for %s",
+diff --git a/src/x11/window-x11.c b/src/x11/window-x11.c
+index 1c47196..1c3e894 100644
+--- a/src/x11/window-x11.c
++++ b/src/x11/window-x11.c
+@@ -3340,10 +3340,13 @@ meta_window_x11_client_message (MetaWindow *window,
+             meta_window_unmake_fullscreen (window);
+         }
+ 
+-      if (first == x11_display->atom__NET_WM_STATE_MAXIMIZED_HORZ ||
+-          second == x11_display->atom__NET_WM_STATE_MAXIMIZED_HORZ ||
+-          first == x11_display->atom__NET_WM_STATE_MAXIMIZED_VERT ||
+-          second == x11_display->atom__NET_WM_STATE_MAXIMIZED_VERT)
++      /* Luma: on a tablet or a phone the client cannot maximize or
++       * unmaximize. */
++      if ((first == x11_display->atom__NET_WM_STATE_MAXIMIZED_HORZ ||
++           second == x11_display->atom__NET_WM_STATE_MAXIMIZED_HORZ ||
++           first == x11_display->atom__NET_WM_STATE_MAXIMIZED_VERT ||
++           second == x11_display->atom__NET_WM_STATE_MAXIMIZED_VERT) &&
++          !meta_display_get_handheld_windows (window->display))
+         {
+           gboolean max;
+           MetaMaximizeFlags directions = 0;
