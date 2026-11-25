@@ -508,6 +508,13 @@ STORE_NAMES = ("org.freedesktop.impl.portal.PermissionStore", "org.freedesktop.i
 # application gets them read-only (``ro_locks``), and the guard trusts them
 # (``_user_dir``) only because of that.
 USER_DIRS_FILES = ("xdg-config/user-dirs.dirs", "xdg-config/user-dirs.locale")
+# The person's default applications (GIO reads the desktop's own list first, and still the old
+# one beside the application entries): written, every "open with the default" of Luma's own
+# applications could be sent to an entry an application planted. Read-only for every application
+# that could write them, the same way.
+DEFAULT_APP_FILES = ("xdg-config/mimeapps.list", "xdg-config/gnome-mimeapps.list",
+                     "xdg-data/applications/mimeapps.list")
+LOCKED_FILES = USER_DIRS_FILES + DEFAULT_APP_FILES
 
 
 def warn(text: str) -> None:
@@ -740,6 +747,9 @@ def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str
         dirs = [os.path.normpath(_resolve(name, uid)) for name in USER_DIRS_FILES]
         reach = [path for path in dirs if any(path == root or path.startswith(root.rstrip("/") + "/")
                                               for root in writable)]
+        defaults = [os.path.normpath(_resolve(name, uid)) for name in DEFAULT_APP_FILES]
+        if any(any(path == root or path.startswith(root.rstrip("/") + "/") for root in writable) for path in defaults):
+            locks.extend(DEFAULT_APP_FILES)
         if reach:
             locks.extend(USER_DIRS_FILES)
             locked = all(f"{name}:ro" in filesystems for name in USER_DIRS_FILES)
@@ -790,7 +800,7 @@ def lock_down(app: str, data_home: Path, *, runner=subprocess.run, reason: str =
     before_places = set(current(override))
     before_names = _bus_policy(override)
     written = _write_cancellations(app, list(dict.fromkeys([*guarded(), *CORE])), list(STORE_NAMES), data_home,
-                                   runner=runner, locks=list(USER_DIRS_FILES))
+                                   runner=runner, locks=list(LOCKED_FILES))
     state = _locked_state(data_home, app)
     try:
         previous = json.loads(state.read_text(encoding="utf-8"))
@@ -909,6 +919,7 @@ def assert_applications(*, runner=subprocess.run, data_home: Path | None = None,
     from .flatpak_permissions import _APP_ID, reassert
     data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     ensure_user_dirs()
+    ensure_default_apps()
     known = installed(data_home)
     added: dict[str, list[str]] = {}
     failed: list[str] = []
@@ -985,6 +996,27 @@ def ensure_user_dirs() -> None:
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(DEFAULT_USER_DIRS, encoding="utf-8")
+
+
+DEFAULT_APPS = "[Default Applications]\n"
+
+
+def ensure_default_apps() -> None:
+    """mimeapps.list and the desktop's own list exist, so their read-only binds exist in every
+    sandbox that could write them, and no application can create one (empty: GIO's defaults)."""
+    roots = {"xdg-config": Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"),
+             "xdg-data": Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")}
+    for name in DEFAULT_APP_FILES:
+        root, relative = name.split("/", 1)
+        path = roots[root] / relative
+        if path.exists() or path.is_symlink():
+            continue
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "x", encoding="utf-8") as stream:
+                stream.write(DEFAULT_APPS)
+        except OSError:
+            pass
 
 
 def installations_of(app: str, data_home: Path | None = None, *, runner=subprocess.run) -> tuple[list, tuple[str, ...]]:
