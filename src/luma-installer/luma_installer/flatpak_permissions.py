@@ -148,7 +148,14 @@ def filesystems_from_metadata(text: str) -> list[str]:
 def level(filesystems: list[str]) -> tuple[str, list[str]]:
     """The Luma file level and named folders a list of Flatpak filesystems amounts to."""
     folders: list[str] = []
+    try:
+        from .flatpak_guard import declared_exclusions
+        guarded = set(declared_exclusions(filesystems))
+    except Exception:  # noqa: BLE001
+        guarded = set()
     for item in filesystems:
+        if item.split(":")[0] in guarded:
+            continue  # taken away from every bundle (patches/flatpak 0001, flatpak_guard): no level
         base = item.split(":")[0]
         if base in {"home", "host", "host-os"} or base in {"~", "~/"} or base.startswith(("/home", "/var/home")):
             return "all", []
