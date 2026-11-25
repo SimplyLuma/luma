@@ -407,7 +407,9 @@ def coverage(out, record):
     """Where each newly pinned NEVRA was built, or why it has no build yet."""
     built = {rpm.name[:-4]: str(rpm.relative_to(out).parts[0]) for rpm in out.glob('*/**/*.rpm')}
     pending = any(job.get('result', {}).get('status') == 'pending' for job in record['jobs'])
-    record['pins'] = {nevra: built.get(nevra) or ('pending' if pending else 'unbuilt (no interim job; build on the server)')
+    # An epoch is in the pin (NetworkManager-1:1.56.1-...) but never in the RPM's file name.
+    file_name = lambda nevra: re.sub(r'-\d+:', '-', nevra, count=1)
+    record['pins'] = {nevra: built.get(file_name(nevra)) or ('pending' if pending else 'unbuilt (no interim job; build on the server)')
                       for nevra in record.get('new_pins', [])}
 
 
