@@ -84,4 +84,126 @@ class MainContextAdmission(unittest.TestCase):
         self.assertEqual(GLib.Variant('(a(sssbbb))',([row],)).unpack(),([row],))
 
 
+class LaunchPolicy(unittest.TestCase):
+    """A sandbox opens what the person's defaults say, signed Luma apps, or what the person chooses."""
+    URI = 'file:///run/user/1000/doc/ab12/report.pdf'
+
+    def decide(self, uris=(), caller='org.projectluma.Notes', sibling=False, system_app=False, defaults=None):
+        return directory.launch_decision(caller, 'org.example.Host.desktop', list(uris), sibling=sibling,
+            system_app=system_app, defaults=defaults if defaults is not None else [None] * len(uris))
+
+    def test_an_arbitrary_host_app_with_documents_needs_the_person(self):
+        self.assertEqual(self.decide([self.URI]), 'ask')
+        self.assertEqual(self.decide(['https://example.com/x']), 'ask')
+        # Default for one document but not the other: still the person's call.
+        self.assertEqual(self.decide([self.URI, 'https://example.com/x'],
+                                     defaults=['org.example.Host.desktop', 'org.example.Browser.desktop']), 'ask')
+
+    def test_the_default_application_opens_directly(self):
+        self.assertEqual(self.decide([self.URI], defaults=['org.example.Host.desktop']), 'launch')
+        self.assertEqual(self.decide(['https://example.com/x'], defaults=['org.example.Host.desktop']), 'launch')
+
+    def test_signed_luma_apps_open_directly(self):
+        self.assertEqual(self.decide([self.URI], sibling=True), 'launch')
+        self.assertEqual(self.decide([], sibling=True), 'launch')
+        self.assertEqual(self.decide([], system_app=True), 'launch')
+        # A system app gets nothing to open without the person.
+        self.assertEqual(self.decide([self.URI], system_app=True), 'ask')
+
+    def test_a_bare_host_launch_is_refused_except_for_filer(self):
+        with self.assertRaises(ValueError):
+            self.decide([])
+        self.assertEqual(self.decide([], caller='org.gnome.Nautilus'), 'launch')
+        self.assertEqual(self.decide([self.URI], caller='org.gnome.Nautilus'), 'ask')
+
+    def test_a_sibling_is_the_flatpak_export_not_a_look_alike(self):
+        exports = ('/var/lib/flatpak/exports/share/applications',)
+        signed = frozenset({'org.projectluma.Photos'})
+        export = '/var/lib/flatpak/exports/share/applications/org.projectluma.Photos.desktop'
+        self.assertTrue(directory.is_signed_sibling('org.projectluma.Photos.desktop', export,
+                                                    'org.projectluma.Photos', signed, exports))
+        for filename, flatpak in (('/home/a/.local/share/applications/org.projectluma.Photos.desktop', 'org.projectluma.Photos'),
+                                  (export, None), (export, 'org.example.Other'), ('/usr/share/applications/x.desktop', None)):
+            self.assertFalse(directory.is_signed_sibling('org.projectluma.Photos.desktop', filename, flatpak, signed, exports))
+        self.assertFalse(directory.is_signed_sibling('org.example.Evil.desktop',
+            '/var/lib/flatpak/exports/share/applications/org.example.Evil.desktop', 'org.example.Evil', signed, exports))
+
+    def test_a_luma_system_app_is_root_owned_under_usr(self):
+        owned = lambda path: True
+        self.assertTrue(directory.is_luma_system_app('org.projectluma.NaturalVoices.desktop',
+            '/usr/share/applications/org.projectluma.NaturalVoices.desktop', owned))
+        self.assertFalse(directory.is_luma_system_app('org.projectluma.NaturalVoices.desktop',
+            '/home/a/.local/share/applications/org.projectluma.NaturalVoices.desktop', owned))
+        self.assertFalse(directory.is_luma_system_app('org.gnome.Terminal.desktop',
+            '/usr/share/applications/org.gnome.Terminal.desktop', owned))
+        self.assertFalse(directory.is_luma_system_app('org.projectluma.NaturalVoices.desktop',
+            '/usr/share/applications/org.projectluma.NaturalVoices.desktop', lambda path: False))
+
+    def app(self, filename='/usr/share/applications/org.example.Host.desktop', flatpak=None):
+        app = mock.Mock(); app.should_show.return_value = True; app.get_filename.return_value = filename
+        app.get_string.return_value = flatpak
+        return app
+
+    def test_asking_launches_only_what_the_person_chose(self):
+        connection = mock.Mock()
+        connection.call_sync.return_value = GLib.Variant('(ua{sv})', (0, {'choice': GLib.Variant('s', 'org.example.Chosen')}))
+        with mock.patch.object(Gio.DesktopAppInfo, 'new', return_value=self.app()), \
+                mock.patch.object(directory, 'default_for', return_value='org.example.Default.desktop'), \
+                mock.patch.object(directory, 'validate_uris', side_effect=lambda values, *a, **k: list(values)), \
+                mock.patch.object(directory, 'launch_application', return_value=True) as launched:
+            self.assertTrue(directory.launch_for(connection, 'org.projectluma.Viewer', 'org.example.Host.desktop', [self.URI]))
+        launched.assert_called_once_with('org.example.Chosen.desktop', [self.URI])
+        args = connection.call_sync.call_args[0]
+        self.assertEqual((args[0], args[2], args[3]), (directory.PORTAL, 'org.freedesktop.impl.portal.AppChooser', 'ChooseApplication'))
+        handle, caller, _parent, choices, options = args[4].unpack()
+        self.assertEqual((caller, choices, options['last_choice']), ('org.projectluma.Viewer', ['org.example.Host'], 'org.example.Host'))
+
+    def test_a_cancelled_or_missing_chooser_launches_nothing(self):
+        for reply in (GLib.Variant('(ua{sv})', (1, {})), GLib.Error('no portal')):
+            connection = mock.Mock()
+            if isinstance(reply, GLib.Error): connection.call_sync.side_effect = reply
+            else: connection.call_sync.return_value = reply
+            with mock.patch.object(Gio.DesktopAppInfo, 'new', return_value=self.app()), \
+                    mock.patch.object(directory, 'default_for', return_value=None), \
+                    mock.patch.object(directory, 'validate_uris', side_effect=lambda values, *a, **k: list(values)), \
+                    mock.patch.object(directory, 'launch_application') as launched, self.assertRaises(ValueError):
+                directory.launch_for(connection, 'org.projectluma.Viewer', 'org.example.Host.desktop', [self.URI])
+            launched.assert_not_called()
+
+    def test_defaults_and_siblings_launch_without_asking(self):
+        for app, default, uris in ((self.app(), 'org.example.Host.desktop', [self.URI]),
+                                   (self.app('/var/lib/flatpak/exports/share/applications/org.projectluma.Photos.desktop',
+                                             'org.projectluma.Photos'), None, [self.URI])):
+            identity = os.path.basename(app.get_filename())
+            connection = mock.Mock()
+            with mock.patch.object(Gio.DesktopAppInfo, 'new', return_value=app), \
+                    mock.patch.object(directory, 'default_for', return_value=default), \
+                    mock.patch.object(directory, 'validate_uris', side_effect=lambda values, *a, **k: list(values)), \
+                    mock.patch.object(directory, 'launch_application', return_value=True) as launched:
+                self.assertTrue(directory.launch_for(connection, 'org.projectluma.Camera', identity, uris))
+            launched.assert_called_once_with(identity, uris)
+            connection.call_sync.assert_not_called()
+
+    def test_default_for_reads_the_persons_choices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); apps = base / 'data/applications'; apps.mkdir(parents=True)
+            for name in ('Reader', 'Other', 'Browser'):
+                (apps / f'org.example.{name}.desktop').write_text(
+                    f'[Desktop Entry]\nType=Application\nName={name}\nExec=/usr/bin/true %U\n'
+                    'MimeType=application/x-luma-policy-probe;x-scheme-handler/https;\n')
+            (base / 'config').mkdir()
+            (base / 'config/mimeapps.list').write_text('[Default Applications]\n'
+                'application/x-luma-policy-probe=org.example.Reader.desktop\nx-scheme-handler/https=org.example.Browser.desktop\n')
+            code = (
+                'import sys; from gi.repository import Gio\n'
+                'from luma_installer.application_directory import default_for\n'
+                'print(default_for("https://example.com/x"))\n'
+                'print(Gio.AppInfo.get_default_for_type("application/x-luma-policy-probe", False).get_id())\n')
+            env = {**os.environ, 'XDG_DATA_HOME': str(base / 'data'), 'XDG_CONFIG_HOME': str(base / 'config'),
+                   'XDG_DATA_DIRS': str(base / 'empty'), 'XDG_CONFIG_DIRS': str(base / 'empty')}
+            result = subprocess.run([sys.executable, '-B', '-c', code], env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.split(), ['org.example.Browser.desktop', 'org.example.Reader.desktop'])
+
+
 if __name__=='__main__':unittest.main()
