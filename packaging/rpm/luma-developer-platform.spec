@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.155%{?dist}
+Release:        1.luma.154%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -382,7 +382,7 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
-* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
 - Semantic Broker: no mount namespacing in its unit (in the user manager it
   brought a user namespace where callers' /proc entries are unreadable);
   every caller it can't read is refused; Live Extensions are read only by
