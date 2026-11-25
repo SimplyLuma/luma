@@ -87,6 +87,14 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- Callers are named by their process, not their scope: the bus broker's pidfd,
+  checked before and after reading /proc, and the executable compared by inode
+  with a root-owned file. Key, join and Continue calls answer only GNOME Shell
+  or Phosh (owning their bus name) and Settings; a login session no longer
+  passes. Test machines may add root-owned programs in
+  /etc/luma/connect-sync/callers.d.
+
 * Wed Nov 25 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.9
 - GetState says whether the account has Sync, whether this device is a member,
   its name and when the recovery key was saved; GetRestore rows name the device
