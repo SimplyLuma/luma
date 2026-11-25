@@ -81,3 +81,10 @@ To do (before this branch replaces the stock-flatpak guard as the boundary):
   stays and the collision is disclosed, not removed. Measure on Flathub's
   soft hits (2026-11-24: Epiphany and nine freedesktop.org projects) before
   shipping it.
+- **Reserved names at start, not only after the guard runs.** The guard takes
+  away (policy none, in the application's own override) any own of a
+  HARD-reserved name or a namespace above one, and any talk or see of Luma's
+  own names, for an application not of Luma's origin (`flatpak_guard.squatted`).
+  It runs on .changed, so a bundle could start once before it. The patch's bus
+  policy step (where the keyring names become none) should apply the same
+  rule from `flatpak-narrow-grants.json` at every start.
