@@ -1337,7 +1337,7 @@ ubuntu-24.04	erlang-public-key	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	yes	200	3104	
 ubuntu-24.04	sendmail-base	8.18.1-2	disagree	yes	201	3101	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	system-module	debtags=system-module	keep	adjudicator	review part-2: system-module; agrees with the classifier
 ubuntu-24.04	erlang-ssl	1:25.3.2.8+dfsg-1ubuntu4.8	disagree	yes	202	3097	system-module	system-module			workspace	section=workspace	workspace	adjudicator	adjudicated; review part-5: workspace; runtime/modules; epmd is an optional daemon beside the runtime (ADR rule 1)
 ubuntu-24.04	arch-test	0.21-1	audit	audit		11487	workspace	workspace							
-ubuntu-24.04	at-spi2-core	2.52.0-1build1	audit	audit		170730	workspace	workspace							
+ubuntu-24.04	at-spi2-core	2.52.0-1build1	audit	audit		170730	workspace	workspace					workspace	adjudicator	adjudicated; audit part-6 (B): system-module; listed in host-provided.txt
 ubuntu-24.04	autoconf-archive	20220903-3	audit	audit		3183	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	biber	2.19-2	audit	audit		5821	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	blt	2.5.3+dfsg-7build1	audit	audit		45607	workspace	workspace			workspace	debtags=workspace; section=workspace			
@@ -1371,7 +1371,7 @@ ubuntu-24.04	gir1.2-gtk-4.0	4.14.5+ds-0ubuntu0.10	audit	audit		79658	workspace	w
 ubuntu-24.04	gir1.2-gucharmap-2.90	1:15.1.3-1build1	audit	audit		10586	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	gir1.2-harfbuzz-0.0	8.3.0-2build2	audit	audit		139117	workspace	workspace			workspace	section=workspace			
 ubuntu-24.04	gnome-font-viewer	46.0-1build1	audit	audit		76899	application	application			application	appstream=application; debtags=application			
-ubuntu-24.04	gnome-shell-common	46.0-0ubuntu6~24.04.17	audit	audit		73581	workspace	workspace							
+ubuntu-24.04	gnome-shell-common	46.0-0ubuntu6~24.04.17	audit	audit		73581	workspace	workspace					workspace	adjudicator	adjudicated; audit part-8 (B): system-module; listed in host-provided.txt
 ubuntu-24.04	gpg	2.4.4-2ubuntu17.6	audit	audit		242903	workspace	workspace							
 ubuntu-24.04	grilo-plugins-0.3	0.3.16-1.1ubuntu6.1~24.04.1	audit	audit		75261	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	heif-gdk-pixbuf	1.17.6-1ubuntu4.10	audit	audit		56855	workspace	workspace							
@@ -1436,7 +1436,7 @@ ubuntu-24.04	libjson-glib-1.0-common	1.8.0-2build2	audit	audit		163056	workspace
 ubuntu-24.04	libkasten4gui0	5:0.26.15-1build3	audit	audit		3331	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libkdecorations2private10	4:5.27.11-0ubuntu2	audit	audit		6935	workspace	workspace			workspace	section=workspace			
 ubuntu-24.04	libkf5codecs-data	5.115.0-0ubuntu5	audit	audit		43645	workspace	workspace							
-ubuntu-24.04	libkf5globalaccel-bin	5.115.0-0ubuntu5	audit	audit		41079	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5globalaccel-bin	5.115.0-0ubuntu5	audit	audit		41079	workspace	workspace			workspace	debtags=workspace; section=workspace	system-module	adjudicator	adjudicated; audit part-6 (A): system-module; ADR rule (round 6, session-helper)
 ubuntu-24.04	libkf5kiontlm5	5.115.0-0ubuntu6	audit	audit		41152	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libkf5newstuffcore5	5.115.0-0ubuntu5	audit	audit		16785	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libkf5newstuffwidgets5	5.115.0-0ubuntu5	audit	audit		8786	workspace	workspace			workspace	debtags=workspace; section=workspace			
@@ -1501,7 +1501,7 @@ ubuntu-24.04	libthrowable-perl	1.001-2	audit	audit		4394	workspace	workspace			w
 ubuntu-24.04	libtimezonemap1	0.4.6-6ubuntu1	audit	audit		11844	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libtk-img	1:1.4.16+dfsg1-1build2	audit	audit		3800	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libtss2-tcti-mssim0t64	4.0.1-7.1ubuntu5.1	audit	audit		82830	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libvirt-daemon-driver-vbox	10.0.0-2ubuntu8.19	audit	audit		8857	workspace	workspace							
+ubuntu-24.04	libvirt-daemon-driver-vbox	10.0.0-2ubuntu8.19	audit	audit		8857	workspace	workspace					system-module	adjudicator	adjudicated; audit part-8 (B): system-module; driver module of libvirtd
 ubuntu-24.04	libvpl2	2023.3.0-1build1	audit	audit		113876	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libvte-2.91-common	0.76.0-1ubuntu0.1	audit	audit		132806	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libvte-2.91-gtk4-0	0.76.0-1ubuntu0.1	audit	audit		4383	workspace	workspace			workspace	debtags=workspace; section=workspace			
@@ -1526,7 +1526,7 @@ ubuntu-24.04	manpages-de	4.21.0-2	audit	audit		26484	workspace	workspace			works
 ubuntu-24.04	manpages-dev	6.7-2	audit	audit		167015	workspace	workspace			workspace	section=workspace			
 ubuntu-24.04	manpages-pt-br	4.21.0-2	audit	audit		15255	workspace	workspace			workspace	section=workspace			
 ubuntu-24.04	mate-desktop	1.26.2-1.1build3	audit	audit		11093	application	application							
-ubuntu-24.04	mlock	8:2007f~dfsg-7build3	audit	audit		10768	workspace	workspace							
+ubuntu-24.04	mlock	8:2007f~dfsg-7build3	audit	audit		10768	workspace	workspace					system-tool	adjudicator	adjudicated; audit part-5 (B): system-tool; main program setuid/setgid (ADR rule 2)
 ubuntu-24.04	moreutils	0.69-1	audit	audit		11479	workspace	workspace			workspace	debtags=workspace			
 ubuntu-24.04	munin-plugins-core	2.0.75-1ubuntu1	audit	audit		5564	workspace	workspace							
 ubuntu-24.04	nagios-nrpe-server	4.1.0-1ubuntu3	audit	audit		5143	system-module	system-module			system-module	debtags=system-module			
@@ -1614,8 +1614,90 @@ ubuntu-24.04	tix	8.4.3-13	audit	audit		11308	workspace	workspace			workspace	deb
 ubuntu-24.04	upower	1.90.3-1	audit	audit		137928	system-module	system-module			system-module	debtags=system-module			
 ubuntu-24.04	vlc-plugin-qt	3.0.20-3build6	audit	audit		44984	workspace	workspace							
 ubuntu-24.04	wine64	9.0~repack-4build3	audit	audit		15832	workspace	workspace							
-ubuntu-24.04	wireplumber	0.4.17-1ubuntu4.1	audit	audit		104708	workspace	workspace							
+ubuntu-24.04	wireplumber	0.4.17-1ubuntu4.1	audit	audit		104708	workspace	workspace					workspace	adjudicator	adjudicated; audit part-5 (B): system-module; listed in host-provided.txt
 ubuntu-24.04	xfce4-goodies	4.18.2build1	audit	audit		30261	application	application			application	debtags=application			
 ubuntu-24.04	xfonts-utils	1:7.7+6build3	audit	audit		171019	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (update-fonts-alias) beside user commands (bdftopcf): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
 ubuntu-24.04	xxd	2:9.1.0016-1ubuntu7.20	audit	audit		91322	workspace	workspace							
 ubuntu-24.04	yudit-common	3.1.0-1	audit	audit		6407	application	application							
+ubuntu-24.04	vpnc-scripts	0.1~git20220510-1	blind-audit				workspace	workspace					system-tool	adjudicator	adjudicated; audit part-1 (B): system-tool; routing scripts run as root by vpnc/openconnect; goes with them
+ubuntu-24.04	init	1.66ubuntu1	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-1 (B): system-module; host-provided.txt lists init
+ubuntu-24.04	remmina-plugin-secret	1.4.43+dfsg-0ubuntu0.24.04.2	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-1 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	mate-panel-common	1.27.1-2build3	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-1 (B): system-module; ADR rule (round 6, desktop-data)
+ubuntu-24.04	samba-vfs-modules	2:4.19.5+dfsg-4ubuntu9.8	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-1 (B): system-module; VFS modules of smbd
+ubuntu-24.04	mate-desktop-common	1.26.2-1.1build3	blind-audit				application	application					application	adjudicator	adjudicated; audit part-1 (B): workspace; common files; not harmful either way
+ubuntu-24.04	bluetooth	5.72-0ubuntu5.8	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-1 (B): system-module; metapackage of bluez, which the image provides
+ubuntu-24.04	gdebi-core	0.9.5.7+nmu7	blind-audit				workspace	workspace			workspace	debtags=workspace	choice:workspace|system-tool	adjudicator	adjudicated; audit part-2 (A): system-tool; /usr/bin front end on the package manager's library: ADR rule 2 makes it a choice
+ubuntu-24.04	libreoffice-style-elementary	4:24.2.7-0ubuntu0.24.04.7	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-2 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	extlinux	3:6.04~git20190206.bf6db5b4+dfsg1-3ubuntu3	blind-audit				workspace	workspace			workspace	debtags=workspace	system-tool	adjudicator	adjudicated; audit part-2 (A): system-tool; main function writes a bootloader to a device; needs real root
+ubuntu-24.04	sddm-theme-debian-elarun	0.20.0-2ubuntu4.2	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-2 (B): system-module; ADR rule (round 6, wm-dm-boot-themes)
+ubuntu-24.04	mate-notification-daemon	1.26.1-1build4	blind-audit				application	application					choice:application|system-module	adjudicator	adjudicated; audit part-2 (B): system-module; desktop component with its own window: a choice
+ubuntu-24.04	lxappearance-obconf	0.2.3-2.1	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-2 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	mate-power-manager-common	1.26.1-1build4	blind-audit				application	application					workspace	adjudicator	adjudicated; audit part-2 (B): system-module; ADR rule (round 6, desktop-data)
+ubuntu-24.04	mate-media	1.26.2-1build4	blind-audit				application	application					application	adjudicator	adjudicated; audit part-2 (B): device-add-on; label device-add-on vs application default: no harm clause applies
+ubuntu-24.04	mutter-common	46.2-1ubuntu0.24.04.18	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-2 (B): system-module; listed in host-provided.txt
+ubuntu-24.04	emacs-bin-common	1:29.3+1-1ubuntu2	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-2 (B): application; ships programs (ctags.emacs, etags.emacs) shared with emacs-nox
+ubuntu-24.04	libreoffice-uiconfig-calc	4:24.2.7-0ubuntu0.24.04.7	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-2 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	libk3b-extracodecs	23.08.5-0ubuntu5	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-3 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	lxsession-logout	0.5.5-2ubuntu4	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-3 (B): system-module; plain utility; no desktop-component marker
+ubuntu-24.04	dconf-service	0.40.0-4ubuntu0.1	blind-audit				workspace	workspace			workspace	debtags=workspace; section=workspace	workspace	adjudicator	adjudicated; audit part-3 (A): system-module; host-provided.txt lists dconf-service
+ubuntu-24.04	libreoffice-uiconfig-report-builder	4:24.2.7-0ubuntu0.24.04.7	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-3 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	debian-mate-default-settings	1.26.1-2build2	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-3 (B): system-module; ADR rule (round 6, desktop-data)
+ubuntu-24.04	printer-driver-cjet	0.8.9-11	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-3 (B): system-module; printer filter for CUPS
+ubuntu-24.04	plasma-discover-backend-flatpak	5.27.12-0ubuntu0.1	blind-audit				application	application			application	appstream=application	choice:application|system-tool	adjudicator	adjudicated; audit part-3 (A): system-tool; ADR rule (round 6, pm-frontend)
+ubuntu-24.04	gcr4	4.2.0-5	blind-audit				workspace	workspace					choice:workspace|system-module	adjudicator	adjudicated; audit part-3 (B): system-module; ADR rule (round 6, session-helper)
+ubuntu-24.04	emacs-el	1:29.3+1-1ubuntu2	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-4 (B): application; elisp sources used by terminal Emacs too
+ubuntu-24.04	lxqt-sudo	1.4.0-0ubuntu5	blind-audit				workspace	workspace					system-tool	adjudicator	adjudicated; audit part-4 (B): system-tool; ADR rule (round 6, sudo-frontend)
+ubuntu-24.04	libgl1-mesa-dri	25.2.8-0ubuntu0.24.04.5	blind-audit				workspace	workspace			workspace	debtags=workspace; section=workspace	workspace	adjudicator	adjudicated; audit part-4 (A): system-module; graphics come from the device; trees get the device's Mesa (ADR 1.5, 3)
+ubuntu-24.04	user-session-migration	0.4.1ubuntu3	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-4 (B): system-module; ADR rule (round 6, session-helper)
+ubuntu-24.04	calibre-bin	7.6.0+ds-1build1	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-4 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	xfce4-helpers	4.18.4-0ubuntu3	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-4 (B): device-add-on; helper .desktop data; workspace or add-on, neither harmful
+ubuntu-24.04	vlc-plugin-video-output	3.0.20-3build6	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-4 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	remmina-plugin-rdp	1.4.43+dfsg-0ubuntu0.24.04.2	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-4 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	krb5-config	2.7	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-4 (B): system-module; ADR rule (round 6, etc-config)
+ubuntu-24.04	kitty-shell-integration	0.32.2-1ubuntu0.4	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-4 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	mutter-common-bin	46.2-1ubuntu0.24.04.18	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-4 (B): system-module; same source as mutter (host-provided)
+ubuntu-24.04	tasksel-data	3.75ubuntu1	blind-audit				application	application					choice:workspace|system-tool	adjudicator	adjudicated; audit part-4 (B): system-tool; ADR rule (round 6, pm-frontend)
+ubuntu-24.04	gnome-terminal-data	3.52.0-1ubuntu2	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-4 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	libreoffice-style-tango	4:24.2.7-0ubuntu0.24.04.7	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-4 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	cloud-guest-utils	0.33-1	blind-audit				workspace	workspace					choice:workspace|system-tool	adjudicator	adjudicated; audit part-4 (B): system-tool; growpart: admin command without such a library: a choice
+ubuntu-24.04	marble-plugins	4:23.08.5-0ubuntu3.2	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-5 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	lxqt-menu-data	1.4.1-0ubuntu4	blind-audit				workspace	workspace			workspace	section=workspace	workspace	adjudicator	adjudicated; audit part-5 (A): system-module; ADR rule (round 6, desktop-data)
+ubuntu-24.04	menu-xdg	0.7	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-5 (B): system-module; ADR rule (round 6, desktop-data)
+ubuntu-24.04	nextcloud-desktop-doc	3.11.0-1.1build4	blind-audit				workspace	workspace			workspace	section=workspace	workspace	adjudicator	adjudicated; audit part-5 (A): application; docs; no app depends on it, files not in the app's folder: add_on_of condition not met
+ubuntu-24.04	gnome-settings-daemon-common	46.0-1ubuntu1.24.04.1	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-5 (B): system-module; listed in host-provided.txt
+ubuntu-24.04	xmms2-plugin-mad	0.8+dfsg-24ubuntu3	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-5 (B): application; plugin of xmms2, a command-line/daemon player (workspace)
+ubuntu-24.04	libreoffice-uiconfig-writer	4:24.2.7-0ubuntu0.24.04.7	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-5 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	cups-server-common	2.4.7-1.2ubuntu7.14	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-6 (B): system-module; listed in host-provided.txt
+ubuntu-24.04	phpmyadmin	4:5.2.1+dfsg-3	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-6 (B): system-module; ADR rule (round 6, web-app)
+ubuntu-24.04	libvirt-daemon-config-network	10.0.0-2ubuntu8.19	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-6 (B): system-module; configuration of libvirtd
+ubuntu-24.04	rygel-tracker	0.42.5-1ubuntu3	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-6 (B): system-module; plugin of rygel, a user service (stays with app/workspace)
+ubuntu-24.04	pipewire-alsa	1.0.5-1ubuntu3.3	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-6 (B): system-module; listed in host-provided.txt
+ubuntu-24.04	vlc-bin	3.0.20-3build6	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-6 (B): application; ships vlc; launcher in its source's data package: the window lands unsandboxed in a workspace
+ubuntu-24.04	munin-plugins-extra	2.0.75-1ubuntu1	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-6 (B): system-module; plugins run by munin-node
+ubuntu-24.04	xmms2-plugin-vorbis	0.8+dfsg-24ubuntu3	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-6 (B): application; plugin of xmms2, a command-line/daemon player (workspace)
+ubuntu-24.04	xfce4-power-manager-data	4.18.3-2build3	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-6 (B): system-module; ADR rule (round 6, desktop-data)
+ubuntu-24.04	geoclue-2.0	2.7.0-3ubuntu7	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-6 (B): system-module; listed in host-provided.txt
+ubuntu-24.04	rygel-playbin	0.42.5-1ubuntu3	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-6 (B): system-module; plugin of rygel, a user service (stays with app/workspace)
+ubuntu-24.04	tpm2-tools	5.6-1build4	blind-audit				workspace	workspace					choice:workspace|system-tool	adjudicator	adjudicated; audit part-6 (B): system-tool; commands outside sbin linking a device library (tss2): a choice
+ubuntu-24.04	printer-driver-min12xxw	0.0.9-11build3	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-6 (B): system-module; printer filter for CUPS
+ubuntu-24.04	libreoffice-uiconfig-impress	4:24.2.7-0ubuntu0.24.04.7	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-7 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	libdolphinvcs5	4:23.08.5-0ubuntu4	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-7 (B): application; a library to link (has -dev)
+ubuntu-24.04	aptitude-common	0.8.13-5ubuntu5	blind-audit				workspace	workspace					choice:workspace|system-tool	adjudicator	adjudicated; audit part-7 (B): system-tool; ADR rule (round 6, pm-frontend)
+ubuntu-24.04	lxhotkey-plugin-openbox	0.1.1-2build3	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-7 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	spice-client-glib-usb-acl-helper	0.42-2ubuntu2	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-7 (B): system-tool; setuid helper in /usr/libexec: named as not offered (ADR rule 2, gsm-kill); polkit exec.path none
+ubuntu-24.04	plasma-discover-common	5.27.12-0ubuntu0.1	blind-audit				application	application					choice:application|system-tool	adjudicator	adjudicated; audit part-7 (B): system-tool; ADR rule (round 6, pm-frontend)
+ubuntu-24.04	samba-dsdb-modules	2:4.19.5+dfsg-4ubuntu9.8	blind-audit				workspace	workspace			workspace	debtags=workspace; section=workspace	system-module	adjudicator	adjudicated; audit part-7 (A): system-module; modules loaded by samba-ad-dc: a module of a system module goes with it
+ubuntu-24.04	gnome-software-common	46.0-1ubuntu2	blind-audit				application	application					choice:application|system-tool	adjudicator	adjudicated; audit part-7 (B): system-tool; ADR rule (round 6, pm-frontend)
+ubuntu-24.04	deluge-common	2.1.2~dev0+20240121-1	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-7 (B): application; python module shared by console, daemon, web and GTK clients
+ubuntu-24.04	libreoffice-uiconfig-draw	4:24.2.7-0ubuntu0.24.04.7	blind-audit				workspace	workspace					application	adjudicator	adjudicated; audit part-7 (B): application; data/plugin made for one application (ADR rule 4 add_on_of); no window of its own
+ubuntu-24.04	libvirt-daemon-config-nwfilter	10.0.0-2ubuntu8.19	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-7 (B): system-module; configuration of libvirtd
+ubuntu-24.04	pkexec	124-2ubuntu1.24.04.4	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-8 (B): system-tool; host-provided.txt lists pkexec
+ubuntu-24.04	dunst	1.9.2-1build2	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-8 (B): system-module; notification daemon (user unit + session D-Bus): desktop component, never a workspace
+ubuntu-24.04	pipewire-pulse	1.0.5-1ubuntu3.3	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-8 (B): system-module; listed in host-provided.txt
+ubuntu-24.04	tracker-miner-fs	3.7.1-1ubuntu0.1	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-8 (B): system-module; listed in host-provided.txt
+ubuntu-24.04	mariadb-common	1:10.11.14-0ubuntu0.24.04.1	blind-audit				application	application					application	adjudicator	adjudicated; audit part-8 (B): workspace; config files; workspace vs application default, not harmful
+ubuntu-24.04	swh-plugins	0.4.17-3build1	blind-audit				workspace	workspace			workspace	debtags=workspace	device-add-on	adjudicator	adjudicated; audit part-8 (A): device-add-on; ADR rule (round 6, plugin-pack)
+ubuntu-24.04	lxqt-branding-debian	0.14.0.4	blind-audit				workspace	workspace					workspace	adjudicator	adjudicated; audit part-8 (B): device-add-on; ADR rule (round 6, desktop-data)
+ubuntu-24.04	initramfs-tools-bin	0.142ubuntu25.8	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-8 (B): system-module; initramfs binaries: boot chain
+ubuntu-24.04	printer-driver-all	0.20210903	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-8 (B): system-module; metapackage whose members are CUPS drivers
+ubuntu-24.04	sddm-theme-debian-maui	0.20.0-2ubuntu4.2	blind-audit				workspace	workspace					system-module	adjudicator	adjudicated; audit part-8 (B): device-add-on; ADR rule (round 6, wm-dm-boot-themes)
