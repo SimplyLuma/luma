@@ -37,7 +37,9 @@ if [ "$variant" = user ] && [ "$cert" != vendor/lineage-priv/luma-keys/releaseke
 if [ "${1:-}" = preflight ]; then echo PREFLIGHT-OK; exit 0; fi
 # Mesa's meson cross build wraps `ld.lld` from PATH (/usr/bin, /usr/local/bin first). Use the tree's
 # own lld, which matches the compiler; distro lld is older and lacks zstd debug sections.
-lld="$PWD/prebuilts/clang/host/linux-x86/$(get_build_var LLVM_PREBUILTS_VERSION)/bin/ld.lld"
+# LLVM_PREBUILTS_VERSION is a Soong makevar, not visible to get_build_var before the build.
+clangver=${LLVM_PREBUILTS_VERSION:-$(sed -n 's/^\s*ClangDefaultVersion\s*=\s*"\(clang-[^"]*\)"/\1/p' build/soong/cc/config/global.go)}
+lld="$PWD/prebuilts/clang/host/linux-x86/$clangver/bin/ld.lld"
 [ -x "$lld" ] || { echo "no prebuilt ld.lld at $lld"; exit 1; }
 ln -sf "$lld" /usr/local/bin/ld.lld
 m -j"${JOBS:-12}" systemimage vendorimage
