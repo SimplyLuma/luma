@@ -215,34 +215,165 @@ def apply(app_id: str, level_name: str, folders: list[str], *, runner=subprocess
             return arguments
     except (OSError, ValueError, AttributeError):
         pass
-    # Back to the person's own override (never wider than the bundle itself), then Luma's lines on top.
-    original = narrow_override(backup.get("original_override"), metadata)
-    if original is None:
-        try:
-            override.unlink()
-        except FileNotFoundError:
-            pass
-    else:
-        override.parent.mkdir(parents=True, exist_ok=True)
-        override.write_text(original, encoding="utf-8")
-    if arguments:
-        try:
-            done = runner(["flatpak", "override", "--user", *arguments, app_id], capture_output=True, text=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise InstallerError("The app's file access could not be saved.") from error
-        if done.returncode:
-            raise InstallerError("The app's file access could not be saved: " + (done.stderr or "").strip()[-200:])
-    # What it would reach inside Luma's own places stays taken away, as flatpak spells it.
-    from .flatpak_guard import guard_application, installations_of
-    installations, shared = installations_of(app_id)
-    if installations:
-        try:
-            guard_application(app_id, installations, shared, runner=runner)
-        except (OSError, subprocess.SubprocessError) as error:
-            print(f"luma-flatpak-guard: {app_id}: {error}", file=sys.stderr)
+    text = _planned_override(app_id, override, narrow_override(backup.get("original_override"), metadata),
+                             arguments, runner=runner)
+    _write_atomically(override, text)
     state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     state.write_text(json.dumps({**wanted, "override_sha256": _digest(override)}), encoding="utf-8")
     return arguments
+
+
+def _planned_override(app_id: str, override: Path, original: str | None, arguments: list[str], *,
+                      runner=subprocess.run) -> str:
+    """The whole override, composed before anything is written: the person's own (narrowed),
+    removals already there, Luma's lines, and what the guard takes away, by flatpak's spelling
+    (``flatpak_guard.cancellations``, read before writing so no start sees a wider override)."""
+    from .flatpak_guard import CORE, STORE_NAMES, cancellations, full_control, guarded, installations_of, permissions
+    entries, shared = installations_of(app_id, runner=runner)
+    places: list[str] = []
+    names: list[str] = []
+    control = False
+    for ref, installation in entries:
+        try:
+            parser = permissions(ref, installation, runner=runner)
+        except (OSError, configparser.Error):
+            places += [*guarded(), *CORE]  # fail closed
+            names += list(STORE_NAMES)
+            continue
+        found_places, found_names = cancellations(app_id, parser, shared)
+        places += found_places
+        names += found_names
+        control = control or full_control(parser)
+    existing = [item[1:] for item in _items(_read(override), "filesystems") if item.startswith("!")]
+    return compose(original, arguments, places, [] if control else names, existing)
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return ""
+
+
+def _items(text: str, key: str) -> list[str]:
+    try:
+        parser = _keyfile(text)
+    except configparser.Error:
+        return []
+    return [item.strip() for item in parser.get("Context", key, fallback="").split(";") if item.strip()]
+
+
+def compose(original: str | None, arguments: list[str], removed: list[str], silenced: list[str],
+            kept_removals: list[str]) -> str:
+    """An override as ``flatpak override`` would leave it, built in one go."""
+    from .flatpak_guard import _base
+    try:
+        parser = _keyfile(original or "")
+    except configparser.Error:
+        parser = _keyfile("")
+    filesystems = [item.strip() for item in parser.get("Context", "filesystems", fallback="").split(";") if item.strip()]
+
+    def put(item: str) -> None:
+        base = _base(item.lstrip("!"))
+        filesystems[:] = [entry for entry in filesystems if _base(entry.lstrip("!")) != base]
+        filesystems.append(item)
+    granted = {_base(argument.split("=", 1)[1]) for argument in arguments if argument.startswith("--filesystem=")}
+    for place in kept_removals:
+        if _base(place) not in granted:
+            put("!" + place)
+    for argument in arguments:
+        if argument.startswith("--filesystem="):
+            put(argument.split("=", 1)[1])
+        elif argument.startswith("--nofilesystem="):
+            put("!" + argument.split("=", 1)[1])
+    for place in removed:
+        put("!" + place)
+    if filesystems:
+        if not parser.has_section("Context"):
+            parser.add_section("Context")
+        parser.set("Context", "filesystems", ";".join(filesystems) + ";")
+    if silenced:
+        if not parser.has_section("Session Bus Policy"):
+            parser.add_section("Session Bus Policy")
+        for name in silenced:
+            parser.set("Session Bus Policy", name, "none")
+    from io import StringIO
+    stream = StringIO()
+    parser.write(stream, space_around_delimiters=False)
+    return stream.getvalue()
+
+
+def _sections(text: str) -> dict[str, dict[str, str]]:
+    try:
+        parser = _keyfile(text)
+    except configparser.Error:
+        return {}
+    return {section: dict(parser.items(section)) for section in parser.sections()}
+
+
+def _write_atomically(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.luma")
+    with open(temporary, "w", encoding="utf-8") as stream:
+        stream.write(text)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+
+
+def narrowed(current_text: str, expected_text: str) -> str:
+    """``current_text`` cut down to Luma's record (``expected_text``), never widened past either:
+    every removal of either stays, a grant stays only where both have it (at the narrower mode),
+    bus names at the lower policy of the two."""
+    from .flatpak_guard import _base, _split_mode
+    try:
+        now, wanted = _keyfile(current_text), _keyfile(expected_text)
+    except configparser.Error:
+        return expected_text
+    out = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    out.optionxform = str  # type: ignore[assignment]
+    context: dict[str, str] = {}
+    for key in _LISTS:
+        mine = [item.strip() for item in now.get("Context", key, fallback="").split(";") if item.strip()]
+        theirs = [item.strip() for item in wanted.get("Context", key, fallback="").split(";") if item.strip()]
+        removals = list(dict.fromkeys([item for item in [*theirs, *mine] if item.startswith("!")]))
+        removed = {_base(item[1:]) if key == "filesystems" else item[1:] for item in removals}
+        kept = []
+        for item in mine:
+            if item.startswith("!"):
+                continue
+            if key == "filesystems":
+                base = _base(item)
+                if base in removed:
+                    continue
+                other = [entry for entry in theirs if not entry.startswith("!") and _base(entry) == base]
+                if other:
+                    rank = min(_fs_mode(item)[1], _fs_mode(other[0])[1])
+                    kept.append(base if rank == _FS_RANK["rw"] else f"{base}:{[m for m, r in _FS_RANK.items() if r == rank][0]}")
+            elif item in theirs and item not in removed:
+                kept.append(item)
+        if removals or kept:
+            context[key] = ";".join([*removals, *kept]) + ";"
+    if context:
+        out["Context"] = context
+    for section in ("Session Bus Policy", "System Bus Policy"):
+        names = (dict(now.items(section)) if now.has_section(section) else {})
+        expected = (dict(wanted.items(section)) if wanted.has_section(section) else {})
+        kept = {}
+        for name in {*names, *expected}:
+            values = [value.strip() for value in (names.get(name), expected.get(name)) if value is not None]
+            if "none" in values:
+                kept[name] = "none"
+            elif len(values) == 2:
+                kept[name] = min(values, key=lambda value: _BUS_RANK.get(value, 99))
+        if kept:
+            out[section] = kept
+    if wanted.has_section("Environment"):
+        out["Environment"] = dict(wanted.items("Environment"))
+    from io import StringIO
+    stream = StringIO()
+    out.write(stream, space_around_delimiters=False)
+    return stream.getvalue()
 
 
 def _digest(path: Path) -> str:
@@ -254,23 +385,43 @@ def _digest(path: Path) -> str:
 
 
 def reassert(app_id: str, *, store=None, runner=subprocess.run) -> bool:
-    """Luma's permission store decides: an override that changed since Luma last wrote it
-    (by the application, or anyone) is written again from Luma's record. True if rewritten."""
+    """Luma's permission store decides, by narrowing only: an override that changed since Luma
+    last wrote it and gives more than Luma's record is cut back to it (one line in the log); one
+    that gives less is left as it is. Only apply(), from Settings or luma-appctl, ever widens.
+    True if the override was rewritten."""
     if store is None or not store.store.lookup("luma", "files").get(app_id):
         return False
+    override = _data_home() / "flatpak/overrides" / app_id
     state = _state_path(app_id)
     try:
         recorded = json.loads(state.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         recorded = {}
-    if isinstance(recorded, dict) and recorded.get("override_sha256") == _digest(_data_home() / "flatpak/overrides" / app_id):
+    if not isinstance(recorded, dict):
+        recorded = {}
+    if recorded.get("override_sha256") == _digest(override):
         return False
-    apply(app_id, store.level(app_id), store.named_folders(app_id), runner=runner, force=True)
-    return True
-
-
-def forget(app_id: str) -> None:
-    try:
-        _state_path(app_id).unlink()
-    except FileNotFoundError:
-        pass
+    from .valet_permissions import _backup_once
+    metadata = declared_metadata(app_id, runner)
+    declared = filesystems_from_metadata(metadata)
+    level_name = store.level(app_id)
+    declared_level, _ = level(declared)
+    if _RANK.get(level_name, 0) < _RANK[declared_level]:
+        level_name = declared_level
+    root = _data_home()
+    _backup_once(app_id, root)
+    backup = json.loads((root / "luma/installer/permission-backups" / f"{app_id}.json").read_text(encoding="utf-8"))
+    arguments = [*exclusions(app_id, declared), *grants(level_name, store.named_folders(app_id))]
+    expected = _planned_override(app_id, override, narrow_override(backup.get("original_override"), metadata),
+                                 arguments, runner=runner)
+    current_text = _read(override)
+    text = narrowed(current_text, expected)
+    rewritten = bool(current_text) and _sections(text) != _sections(current_text)
+    if rewritten:
+        _write_atomically(override, text)
+        print(f"luma-flatpak-guard: {app_id}: its override gave more than Luma's record and was narrowed back "
+              "(change an app's access in Settings or with luma-appctl)", file=sys.stderr)
+    state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    state.write_text(json.dumps({"arguments": recorded.get("arguments", arguments),
+                                 "override_sha256": _digest(override)}), encoding="utf-8")
+    return rewritten

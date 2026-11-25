@@ -25,6 +25,24 @@ too, and one that points into a guarded place is taken away by the same name
 in that application's override (``declared_exclusions``); a removal by the
 exact name always wins. ``flatpak_permissions`` keeps those lines when it
 rewrites an application's override.
+
+Also taken away: a declared place inside another place the application may
+write, inside its own ~/.var/app/ID or a persist folder there (where it could
+plant a link a later start follows), and the permission store and portal
+backends' bus names (``STORE_NAMES``). A ref flatpak cannot describe is
+guarded completely.
+
+Full control. An application given the session bus, or allowed to talk to
+org.freedesktop.Flatpak or org.freedesktop.systemd1, can run anything on the
+host; Luma does not take that away (an IDE, a terminal exist to use it) but
+records it (``luma``/``full-control`` in the permission store, ``full_control``
+in AppPermissions1) for Depot and Settings to say so. For such an application
+the guard is moot.
+
+Luma's record decides by narrowing only (``flatpak_permissions.reassert``): an
+application's override that gives more than Luma's record, including a
+``flatpak override`` the person ran, is cut back at the next run, with one
+line in the log; access is changed in Settings or with luma-appctl.
 """
 from __future__ import annotations
 
@@ -80,16 +98,55 @@ def guarded(*, uid: int | None = None) -> list[str]:
 _MODES = (":ro", ":rw", ":create")
 
 
+def _split_mode(item: str) -> tuple[str, str]:
+    """(place, mode) split at the last ':' that is not escaped (``\\:`` is part of a path)."""
+    index = len(item) - 1
+    while index >= 0:
+        if item[index] == ":":
+            backslashes = 0
+            while index - 1 - backslashes >= 0 and item[index - 1 - backslashes] == "\\":
+                backslashes += 1
+            if backslashes % 2 == 0:
+                return item[:index], item[index + 1:]
+        index -= 1
+    return item, ""
+
+
 def _base(item: str) -> str:
-    for mode in _MODES:
-        if item.endswith(mode):
-            return item[: -len(mode)]
-    return item
+    place, mode = _split_mode(item)
+    return place if mode in ("ro", "rw", "create") else item
+
+
+_USER_DIRS = {"xdg-desktop": ("DESKTOP", "Desktop"), "xdg-documents": ("DOCUMENTS", "Documents"),
+              "xdg-download": ("DOWNLOAD", "Downloads"), "xdg-music": ("MUSIC", "Music"),
+              "xdg-pictures": ("PICTURES", "Pictures"), "xdg-public-share": ("PUBLICSHARE", "Public"),
+              "xdg-templates": ("TEMPLATES", "Templates"), "xdg-videos": ("VIDEOS", "Videos")}
+
+
+def _user_dir(prefix: str) -> str:
+    """An XDG user folder as the person's user-dirs.dirs names it (flatpak reads the same)."""
+    home = Path.home()
+    key, default = _USER_DIRS[prefix]
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "user-dirs.dirs"
+    try:
+        for line in config.read_text(encoding="utf-8").splitlines():
+            if line.startswith(f"XDG_{key}_DIR="):
+                value = line.split("=", 1)[1].strip().strip('"').replace("$HOME", str(home))
+                return value
+    except (OSError, UnicodeError):
+        pass
+    return str(home / default)
 
 
 def _resolve(item: str, uid: int) -> str:
     """Where a declared filesystem lands on the host, or "" when it is not a single place."""
     home = Path.home()
+    head, _, rest = item.partition("/")
+    if head in _USER_DIRS:
+        return os.path.join(_user_dir(head), rest) if rest else _user_dir(head)
+    if head == "xdg-cache":
+        cache = os.environ.get("XDG_CACHE_HOME") or str(home / ".cache")
+        return os.path.join(cache, rest) if rest else cache
     data_home = os.environ.get("XDG_DATA_HOME") or str(home / ".local/share")
     config_home = os.environ.get("XDG_CONFIG_HOME") or str(home / ".config")
     runtime = f"/run/user/{uid}"  # flatpak_get_real_xdg_runtime_dir
@@ -143,6 +200,25 @@ FIRST_PARTY_SHARED = {"org.projectluma.Phone": ("xdg-data/luma/phone",)}
 LUMA_REMOTE = "luma"
 
 
+def extra_installations(root: Path = Path("/etc/flatpak/installations.d")) -> list[Path]:
+    """System installations besides the default one (flatpak's installations.d)."""
+    found = []
+    try:
+        files = sorted(root.glob("*.conf"))
+    except OSError:
+        return found
+    for path in files:
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            parser.read_string(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, configparser.Error):
+            continue
+        for section in parser.sections():
+            if section.startswith("Installation") and parser.get(section, "Path", fallback=""):
+                found.append(Path(parser.get(section, "Path")))
+    return found
+
+
 def installed_metadata(data_home: Path | None = None) -> dict[str, str]:
     """Application ID -> its deployed metadata, user and system installations."""
     return {app: texts[-1] for app, (texts, _shared, _where) in installed(data_home).items()}
@@ -166,7 +242,8 @@ def installed(data_home: Path | None = None) -> dict[str, tuple[list[str], tuple
     where: dict[str, list[str]] = {}
     system_luma: set[str] = set()
     user_apps: set[str] = set()
-    for base, system in ((SYSTEM_INSTALLATION, True), (data_home / "flatpak", False)):
+    for base, system in ((SYSTEM_INSTALLATION, True), *[(path, True) for path in extra_installations()],
+                         (data_home / "flatpak", False)):
         try:
             entries = sorted((base / "app").iterdir())
         except OSError:
@@ -200,63 +277,212 @@ def _unescape(key: str) -> str:
     return "".join(out)
 
 
-def merged_filesystems(app: str, installation: str, *, runner=subprocess.run) -> list[str]:
-    """What flatpak itself will give the application: runtime, metadata and every override
-    merged, each place in flatpak's own canonical spelling (``flatpak info --show-permissions``)."""
-    done = runner(["flatpak", "info", f"--{installation}", "--show-permissions", app],
+def _installation_option(installation: str) -> str:
+    if installation in ("user", "system"):
+        return f"--{installation}"
+    return f"--installation={installation}"
+
+
+def refs(*, runner=subprocess.run) -> list[tuple[str, str, str]]:
+    """(application ID, ref, installation) of every installed application, every branch and
+    installation flatpak knows (extra installations from /etc/flatpak/installations.d too)."""
+    done = runner(["flatpak", "list", "--app", "--columns=application,ref,installation"],
+                  capture_output=True, text=True, timeout=60)
+    if done.returncode:
+        raise OSError(f"flatpak list: {(done.stderr or '').strip()[-300:]}")
+    found = []
+    for line in (done.stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 3 and parts[0] and parts[1]:
+            found.append((parts[0].strip(), parts[1].strip(), parts[2].strip() or "system"))
+    return found
+
+
+def permissions(ref: str, installation: str, *, runner=subprocess.run) -> configparser.ConfigParser:
+    """What flatpak itself will give this ref: runtime, metadata and every override merged,
+    every place and name in flatpak's own canonical spelling (``flatpak info --show-permissions``)."""
+    done = runner(["flatpak", "info", _installation_option(installation), "--show-permissions", ref],
                   capture_output=True, text=True, timeout=30)
     if done.returncode:
-        raise OSError(f"flatpak info {app}: {(done.stderr or '').strip()[-300:]}")
-    for line in (done.stdout or "").splitlines():
-        if line.startswith("filesystems="):
-            return [item for item in line.split("=", 1)[1].split(";") if item and not item.startswith("!")]
-    return []
+        raise OSError(f"flatpak info {ref}: {(done.stderr or '').strip()[-300:]}")
+    parser = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    parser.optionxform = str  # type: ignore[assignment]
+    parser.read_string(done.stdout or "")
+    return parser
+
+
+def merged_filesystems(app: str, installation: str, *, runner=subprocess.run) -> list[str]:
+    return _list(permissions(app, installation, runner=runner), "filesystems")
+
+
+def _list(parser: configparser.ConfigParser, key: str) -> list[str]:
+    value = parser.get("Context", key, fallback="") if parser.has_section("Context") else ""
+    return [item.strip() for item in value.split(";") if item.strip() and not item.strip().startswith("!")]
 
 
 # Parents that reach Luma's places: the global override covers these children
-# for every Flatpak; an application given one gets the cover in its own
-# override too, so nothing it or anyone writes there can lift it.
+# for every Flatpak; an application given one gets the covers in its own
+# override too, so nothing it or anyone writes there can lift them.
 PARENTS = ("home", "host")
 CORE = tuple(f"xdg-data/{name}" for name in DATA) + tuple(f"xdg-config/{name}" for name in CONFIG)
 
+_POLICY = {"none": 0, "see": 1, "talk": 2, "own": 3}
 
-def guard_application(app: str, installations: list[str], shared: tuple[str, ...] = (), *,
-                      runner=subprocess.run, data_home: Path | None = None) -> list[str]:
-    """Take away, in the application's own override, what flatpak would give it inside a guarded place.
 
-    The places are read as flatpak merges and spells them (runtime, metadata,
-    every override), never parsed from the bundle's own text, so no spelling,
-    escape or runtime hides one; a name already taken away no longer shows,
-    so nothing is written twice."""
-    data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    merged = [key for installation in installations for key in merged_filesystems(app, installation, runner=runner)]
-    wanted = [key for key in declared_exclusions(merged, unescape=True) if key not in shared]
-    if any(_base(key) in PARENTS for key in merged):
-        present = set(current(data_home / "flatpak" / "overrides" / app))
-        wanted += [key for key in CORE if f"!{key}" not in present and key not in wanted]
-    if not wanted:
+def _covers(rule: str, name: str) -> bool:
+    return rule == name or (rule.endswith(".*") and name.startswith(rule[:-1]))
+
+
+# Names that run anything on the host: such an application is in full control
+# of the person's account whatever else it is given (flatpak-spawn --host,
+# units). Luma does not take them away (applications like an IDE exist to use
+# them): it says so, as the "full control" level, and the guard is moot.
+HOST_CONTROL = ("org.freedesktop.Flatpak", "org.freedesktop.systemd1")
+# Names no application may reach unless it already has full control: the
+# permission store (its own grants, the microphone) and the portals' backends.
+STORE_NAMES = ("org.freedesktop.impl.portal.PermissionStore", "org.freedesktop.impl.portal.*")
+
+
+def full_control(parser: configparser.ConfigParser) -> bool:
+    if "session-bus" in _list(parser, "sockets"):
+        return True
+    if not parser.has_section("Session Bus Policy"):
+        return False
+    return any(_POLICY.get(value.strip(), 0) >= _POLICY["talk"] and any(_covers(rule, name) for name in HOST_CONTROL)
+               for rule, value in parser.items("Session Bus Policy"))
+
+
+def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str, ...] = (), *,
+                  uid: int | None = None) -> tuple[list[str], list[str]]:
+    """(places, bus names) to take away from this application, by flatpak's own spelling.
+
+    Places: inside a guarded place; for home or host, the guarded places
+    themselves; and any declared place whose folder above lies inside another
+    place it may write, inside its own ~/.var/app/ID or a persist folder there:
+    the only places it could plant a link that a later start would follow."""
+    uid = os.getuid() if uid is None else uid
+    filesystems = _list(parser, "filesystems")
+    places = [key for key in declared_exclusions(filesystems, uid=uid, unescape=True) if key not in shared]
+    if any(_base(key) in PARENTS for key in filesystems):
+        places += [key for key in CORE if key not in places]
+    writable = []
+    for key in filesystems:
+        place, mode = _split_mode(key)
+        if mode == "ro":
+            continue
+        if place in ("home", "host"):
+            writable.append(str(Path.home()) if place == "home" else "/")
+            continue
+        path = _resolve(_unescape(place), uid)
+        if path:
+            writable.append(os.path.normpath(path))
+    own = os.path.normpath(str(Path.home() / ".var/app" / app))
+    writable.append(own)
+    for key in filesystems:
+        place = _base(key)
+        if place in shared or place in places:
+            continue
+        path = _resolve(_unescape(place), uid)
+        if not path:
+            continue
+        parent = os.path.dirname(os.path.normpath(path))
+        if any(parent == root or parent.startswith(root.rstrip("/") + "/") for root in writable):
+            places.append(place)
+    names = []
+    if not full_control(parser):
+        names = list(STORE_NAMES)
+        if parser.has_section("Session Bus Policy"):
+            for rule, value in parser.items("Session Bus Policy"):
+                reaches = rule.startswith("org.freedesktop.impl.portal.") or \
+                    _covers(rule, "org.freedesktop.impl.portal.PermissionStore")
+                if reaches and _POLICY.get(value.strip(), 0) >= _POLICY["see"] and rule not in names:
+                    names.append(rule)
+    return list(dict.fromkeys(places)), names
+
+
+def _write_cancellations(app: str, places: list[str], names: list[str], data_home: Path, *, runner) -> list[str]:
+    """Only what the application's override does not already take away, in one flatpak override."""
+    override = data_home / "flatpak" / "overrides" / app
+    present = set(current(override))
+    policy = _bus_policy(override)
+    absent = [place for place in places if f"!{place}" not in present]
+    silent = [name for name in names if policy.get(name) != "none"]
+    if not absent and not silent:
         return []
-    done = runner(["flatpak", "override", "--user", *[f"--nofilesystem={key}" for key in wanted], app],
-                  capture_output=True, text=True, timeout=60)
+    done = runner(["flatpak", "override", "--user", *[f"--nofilesystem={place}" for place in absent],
+                   *[f"--no-talk-name={name}" for name in silent], app], capture_output=True, text=True, timeout=60)
     if done.returncode:
         raise OSError(f"flatpak override {app}: {(done.stderr or '').strip()[-300:]}")
-    return wanted
+    return [*absent, *silent]
+
+
+def _bus_policy(path: Path) -> dict[str, str]:
+    parser = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    parser.optionxform = str  # type: ignore[assignment]
+    try:
+        parser.read_string(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, configparser.Error):
+        return {}
+    return dict(parser.items("Session Bus Policy")) if parser.has_section("Session Bus Policy") else {}
+
+
+def guard_application(app: str, installations: list, shared: tuple[str, ...] = (), *,
+                      runner=subprocess.run, data_home: Path | None = None, store=None) -> list[str]:
+    """Take away, in the application's own override, what flatpak would give it that it may not have.
+
+    ``installations``: its refs as (ref, installation), or plain installation
+    names (then the ID is the ref). Read as flatpak merges and spells it, so no
+    spelling, escape, runtime or branch hides a place; a ref flatpak cannot
+    describe is guarded completely (fail closed)."""
+    data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    places: list[str] = []
+    names: list[str] = []
+    control = False
+    for entry in installations:
+        ref, installation = entry if isinstance(entry, tuple) else (app, entry)
+        try:
+            parser = permissions(ref, installation, runner=runner)
+        except (OSError, configparser.Error) as error:
+            print(f"luma-flatpak-guard: {app}: {error}; every guarded place taken away", file=sys.stderr)
+            places += [*guarded(), *CORE]
+            names += list(STORE_NAMES)
+            continue
+        found_places, found_names = cancellations(app, parser, shared)
+        places += found_places
+        names += found_names
+        control = control or full_control(parser)
+    if store is not None:
+        try:
+            if control:
+                store.store.set("luma", "full-control", app, ["yes"])
+            else:
+                store.store.delete("luma", "full-control", app)
+        except Exception:  # noqa: BLE001 - guarded all the same
+            pass
+    if control:
+        names = []
+    return _write_cancellations(app, list(dict.fromkeys(places)), list(dict.fromkeys(names)), data_home, runner=runner)
 
 
 def assert_applications(*, runner=subprocess.run, data_home: Path | None = None, store=None) -> dict[str, list[str]]:
-    """Every installed Flatpak: Luma's recorded access first (an override someone wrote
-    wider than it is put back: ``flatpak_permissions.reassert``), then the guard.
+    """Every installed Flatpak, every branch and installation: Luma's recorded access first (an
+    override wider than it is narrowed back: ``flatpak_permissions.reassert``), then the guard.
     An application that fails is reported and the others are still guarded."""
     from .flatpak_permissions import _APP_ID, reassert
     data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    by_app: dict[str, list[tuple[str, str]]] = {}
+    for app, ref, installation in refs(runner=runner):
+        by_app.setdefault(app, []).append((ref, installation))
+    shared_of = {app: shared for app, (_texts, shared, _where) in installed(data_home).items()}
     added: dict[str, list[str]] = {}
     failed: list[str] = []
-    for app, (_metadata, shared, installations) in installed(data_home).items():
+    for app, entries in sorted(by_app.items()):
         if not _APP_ID.fullmatch(app):
             continue
         try:
             reassert(app, store=store, runner=runner)
-            names = guard_application(app, installations, shared, runner=runner, data_home=data_home)
+            names = guard_application(app, entries, shared_of.get(app, ()), runner=runner, data_home=data_home,
+                                      store=store)
             if names:
                 added[app] = names
         except (OSError, subprocess.SubprocessError, ValueError) as error:
@@ -267,9 +493,14 @@ def assert_applications(*, runner=subprocess.run, data_home: Path | None = None,
     return added
 
 
-def installations_of(app: str, data_home: Path | None = None) -> tuple[list[str], tuple[str, ...]]:
+def installations_of(app: str, data_home: Path | None = None, *, runner=subprocess.run) -> tuple[list, tuple[str, ...]]:
+    """The application's refs as (ref, installation), and what it may keep inside a guarded place."""
     found = installed(data_home).get(app)
-    return (found[2], found[1]) if found else ([], ())
+    try:
+        entries = [(ref, installation) for name, ref, installation in refs(runner=runner) if name == app]
+    except OSError:
+        entries = list(found[2]) if found else []
+    return entries, (found[1] if found else ())
 
 
 def global_override(data_home: Path | None = None) -> Path:
