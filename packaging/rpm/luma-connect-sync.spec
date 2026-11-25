@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.4%{?dist}
+Release:        1.luma.5%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -55,6 +55,7 @@ install -D -m 0644 data/org.projectluma.connect-sync.policy %{buildroot}%{_datad
 install -D -m 0644 data/sync/exclude.d/00-luma.conf %{buildroot}%{_datadir}/luma/sync/exclude.d/00-luma.conf
 install -D -m 0644 data/sync/deny.d/00-self-syncing.txt %{buildroot}%{_datadir}/luma/sync/deny.d/00-self-syncing.txt
 install -D -m 0644 data/sync/deny.d/10-luma-connect-services.txt %{buildroot}%{_datadir}/luma/sync/deny.d/10-luma-connect-services.txt
+install -D -m 0644 data/sync/settings.d/00-luma.toml %{buildroot}%{_datadir}/luma/sync/settings.d/00-luma.toml
 
 %check
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli"
@@ -73,6 +74,21 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.5
+- Settings, Appearance, Same wallpaper everywhere and Keyboard sync
+  (ADR-054 §3): only keys in /usr/share/luma/sync/settings.d/*.toml, one
+  record each, newest change wins (hybrid logical clock), checked against this
+  device's schema before writing. Language, region, clock, accessibility, dark
+  mode, accent and keyboard layouts go to every class; the rest only between
+  devices of the same class. A wallpaper from the home folder travels as an
+  encrypted blob; a joining device takes the account's settings.
+- A change to a synced setting wakes a cycle within a second.
+- Engine.save_many: one request for many records of a zone.
+- The first cycle after Sync is turned on says Syncing.
+- luma-sync setup and revoke --new-recovery-key claim the --words-file
+  before the key is made: a file that exists or can't be created leaves Sync
+  as it was, so a recovery key is never made with nowhere to go.
+
 * Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.4
 - Every run of an app is seen, however short: Flatpak instances are tracked
   by instance id and store apps by their runtime folder, with a file monitor
