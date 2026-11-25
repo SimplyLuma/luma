@@ -106,7 +106,8 @@ class Proof:
         subprocess.run(["systemctl", "stop", "connect-sync-devhub-proof"], capture_output=True)
         subprocess.run(["rm", "-rf", state_dir], check=True)
         subprocess.run(["systemd-run", "--unit=connect-sync-devhub-proof", "--collect", f"-p", f"WorkingDirectory={self.tree}",
-                        "-E", f"LUMA_HUB_STATE={state_dir}", "nice", "node", "tests/dev-hub.mjs", "--port", str(HUB_PORT)], check=True, capture_output=True)
+                        "-E", f"LUMA_HUB_STATE={state_dir}", "-E", "LUMA_SYNC_ACCOUNTS=owner",  # the deploy configuration: owner-only
+                        "nice", "node", "tests/dev-hub.mjs", "--port", str(HUB_PORT)], check=True, capture_output=True)
         def answers() -> bool:
             try:
                 urllib.request.urlopen(f"http://127.0.0.1:{HUB_PORT}/api/sync/v1/account", timeout=3)
@@ -121,6 +122,15 @@ class Proof:
         self.state["password_canary"] = "lcs-signin-" + secrets.token_hex(12)
         self.save()
         self.emit("local Hub with the sync module answers /api/sync/v1/ (401 without a device)", ok, state_dir)
+        # Owner-only: an enrolled device of any other account is refused before anything is read or written.
+        stranger = self.hub_post("/__test/devices", {"account": "stranger", "name": "Stranger"})
+        request = urllib.request.Request(f"http://127.0.0.1:{HUB_PORT}/api/sync/v1/account", headers={"Authorization": f"Bearer {stranger['token']}"})
+        try:
+            urllib.request.urlopen(request, timeout=5)
+            code, body = 200, ""
+        except urllib.error.HTTPError as error:
+            code, body = error.code, error.read().decode(errors="replace")
+        self.emit("owner-only Hub: another account's device gets 403 not_enabled", code == 403 and "not_enabled" in body, f"{code} {body[:120]}")
 
     def start(self, name: str) -> None:
         running = (self.work / f"{name}.port").exists() and self.vm("ssh", name, "true", check=False, timeout=20).returncode == 0
@@ -154,6 +164,10 @@ class Proof:
         seconds = time.monotonic() - started
         if not self.emit(f"{name}: boots and answers SSH", ok, f"{seconds:.0f} s"):
             raise SystemExit(1)
+        image = self.ssh(name, "rpm -q luma-connect-sync; . /etc/os-release; echo \"$IMAGE_VERSION $OSTREE_VERSION\"; "
+                               "rpm-ostree status --booted --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"deployments\"][0][\"checksum\"])'",
+                         check=False)
+        self.emit(f"{name}: image (packaged luma-connect-sync, version, OS commit)", "luma-connect-sync" in image, " ".join(image.split()))
         subprocess.run(["tar", "-czf", str(self.work / "lcs.tgz"), "--exclude=__pycache__", "--exclude=tests", "-C", str(SOURCE), "."], check=True)
         for local, remote in ((self.work / "lcs.tgz", "/root/lcs.tgz"), (HERE / "as-user.sh", "/root/as-user.sh")):
             subprocess.run(f"{HERE}/vm.sh {self.work} ssh {name} 'cat > {remote}' < {shlex.quote(str(local))}", shell=True, check=True)
