@@ -376,14 +376,6 @@ shows the list unless a page was asked for. A TV keeps its frame.
 (ADR-055). Its LumaUI window has the restore key `settings` and saves the page
 it shows; restored or continued, the window opens on that page.
 
-`0115-lumaui-sync-continue-group.patch` (on 0111): Luma Connect › Sync gets the
-device-local Continue group between What syncs and App data: "Offer windows
-from my other devices" (`continue-offer`), "Let my other devices continue from
-this <device>" (`continue-share`; off withdraws this device's record through
-`ConnectSync1.PublishContinue`), Saved windows with Clear
-(`ConnectSync1.ClearContinue`, no confirm), and the TV note. Fixture state is
-`CFSYNC.continue {offer, share, windows, saved}`.
-
 `0116-lumaui-app-page-windows-group.patch` (on 0110): the app page's Windows
 group after On screen, "Reopen with your windows". Off adds the app's desktop
 ID to `org.projectluma.session excluded-apps` (restore after restart and

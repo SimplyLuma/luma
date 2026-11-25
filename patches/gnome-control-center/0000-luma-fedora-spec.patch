@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,141 @@
+@@ -28,14 +28,140 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -128,7 +128,6 @@
 +Patch1111:      0112-lumaui-settings-list-first-at-phone-width.patch
 +Patch1112:      0113-lumaui-windows-reopen-after-restart.patch
 +Patch1113:      0114-lumaui-settings-reopens-its-page.patch
-+Patch1114:      0115-lumaui-sync-continue-group.patch
 +Patch1115:      0116-lumaui-app-page-windows-group.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
@@ -143,7 +142,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +212,13 @@
+@@ -85,6 +211,13 @@
  %endif
  
  # Versioned library deps
@@ -157,7 +156,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -170,16 +304,10 @@
+@@ -170,16 +303,10 @@
  
  %build
  %meson \
@@ -176,7 +175,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +328,54 @@
+@@ -200,6 +327,54 @@
  
  %find_lang %{name} --all-name --with-gnome
  
