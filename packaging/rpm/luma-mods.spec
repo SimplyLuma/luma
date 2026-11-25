@@ -4,7 +4,7 @@
 
 Name:           luma-mods
 Version:        0.1.0
-Release:        1.luma.24.creator20261007.1%{?dist}
+Release:        1.luma.25%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -135,6 +135,14 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.25
+- ModTransactions1 answers only the signed Mods app, the host Mods gallery
+  and root, checked by process before anything else; GetStatus is theirs only.
+  Stage, Activate and Rollback are refused while system Mods are closed,
+  before polkit is asked, so no admin prompt appears.
+- ModProfiles1 checks that the caller is Mods before it takes an operation
+  slot; one check per caller at a time.
+
 * Fri Sep 04 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.20
 - The Mods gallery and review are the Application Kit's window
 

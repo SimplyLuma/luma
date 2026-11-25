@@ -6,8 +6,10 @@ validated recovery-readiness record both exist. Luma does not ship either gate.
 
 from __future__ import annotations
 
+import configparser
 import json
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -35,6 +37,126 @@ INTERFACE = BUS_NAME
 ENABLE_MARKER = Path("/etc/luma/mod-transactions-enabled")
 RECOVERY_RECORD = Path("/var/lib/luma/mods/recovery-ready.json")
 INTROSPECTION_PATH = Path("/usr/share/dbus-1/interfaces/org.projectluma.ModTransactions1.xml")
+MODS_APP = "org.projectluma.Mods"
+#: The host Mods gallery, run by a root-owned Python.
+TRUSTED_SCRIPTS = frozenset({"/usr/bin/luma-mods"})
+INTERPRETER = re.compile(r"/usr/bin/python3(?:\.[0-9]+)?")
+PROC = Path("/proc")
+
+
+def _root_owned(path) -> bool:
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+
+
+def _pidfd_pid(fd: int) -> int:
+    try:
+        for line in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
+            if line.startswith("Pid:"):
+                return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def _same_host(pid: int, proc: Path) -> bool:
+    try:
+        root, host = (proc / str(pid) / "root").stat(), (proc / "self/root").stat()
+        return ((root.st_dev, root.st_ino) == (host.st_dev, host.st_ino)
+                and os.readlink(proc / str(pid) / "ns/mnt") == os.readlink(proc / "self/ns/mnt"))
+    except OSError:
+        return False
+
+
+def sandbox_child(info, text: str, proxy_pid: int, uid: int, *, runtime: Path = Path("/run/user"),
+                  trusted_proxy=None, pipe=None) -> int:
+    """The Mods sandbox behind Flatpak's D-Bus proxy, which is what the bus
+    reports and which has no /app. As the installer's authenticate maps it,
+    but from root: the instance's own runtime record (owned by the user,
+    the same metadata) names the sandbox child; the proxy must be the
+    maintained xdg-dbus-proxy and share the instance's lifecycle pipe with
+    that child; the child carries the same .flatpak-info."""
+    from luma_installer import app_data_broker as broker
+    trusted_proxy = trusted_proxy or broker._trusted_dbus_proxy
+    pipe = pipe or broker._proxy_instance_pipe
+    instance = info.get("Instance", "instance-id", fallback="")
+    if not instance.isdecimal():
+        raise TransactionError("the caller is not a current Flatpak instance")
+    record = runtime / str(uid) / ".flatpak" / instance
+
+    def owned(path: Path) -> bytes:
+        descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        try:
+            status = os.fstat(descriptor)
+            if not stat.S_ISREG(status.st_mode) or status.st_uid != uid or status.st_size > 65536:
+                raise TransactionError("the Flatpak instance record is not the user's")
+            return os.read(descriptor, 65537)
+        finally:
+            os.close(descriptor)
+
+    if owned(record / "info").decode("utf-8", "replace") != text:
+        raise TransactionError("the Flatpak instance record differs from the caller's sandbox")
+    child = json.loads(owned(record / "bwrapinfo.json")).get("child-pid")
+    if not isinstance(child, int) or child <= 0:
+        raise TransactionError("the Flatpak instance has no sandbox process")
+    trusted_proxy(proxy_pid)
+    pipe(proxy_pid, child, uid)
+    with open(f"/proc/{child}/root/.flatpak-info", encoding="utf-8") as stream:
+        if stream.read(65537) != text:
+            raise TransactionError("the sandbox process has different metadata")
+    return child
+
+
+def admit_process(pid: int, uid: int, *, proc: Path = PROC, deployment=None, trusted_proxy=None,
+                  child_of=None) -> str:
+    """Who the caller is, if it may use this service at all: the signed Mods
+    app (its Flatpak deployment checked as the installer checks it), the host
+    Mods gallery, or root. Anything else raises TransactionError, before
+    polkit is asked anything. The host gallery is same-user trust: any program
+    of that user can run /usr/bin/luma-mods; polkit still decides."""
+    base = proc / str(pid)
+    try:
+        with (base / "root/.flatpak-info").open("r", encoding="utf-8") as stream:
+            text = stream.read(65537)
+    except FileNotFoundError:
+        text = None
+    except OSError as error:
+        raise TransactionError("the caller's sandbox could not be read") from error
+    if text is not None:
+        info = configparser.ConfigParser(interpolation=None, strict=True)
+        try:
+            info.read_string(text)
+        except configparser.Error as error:
+            raise TransactionError("the caller's sandbox is malformed") from error
+        if len(text) > 65536 or info.get("Application", "name", fallback="") != MODS_APP:
+            raise TransactionError("only Mods can use system Mod transactions")
+        try:
+            if deployment is None:
+                from luma_installer.app_data_broker import authenticate_deployment as deployment
+            # The bus reports the proxy; the deployment is checked on the
+            # sandbox's own process, whose /app is the signed deployment.
+            child = (child_of or sandbox_child)(info, text, pid, uid, trusted_proxy=trusted_proxy)
+            deployment(info, MODS_APP, child)
+        except Exception as error:  # noqa: BLE001 -- unsigned, altered or unknown: refused
+            raise TransactionError("Mods is not the signed installed application") from error
+        return MODS_APP
+    if not _same_host(pid, proc):
+        raise TransactionError("the caller is in another filesystem")
+    if uid == 0:
+        return "root"
+    try:
+        executable = os.readlink(base / "exe")
+        argv = (base / "cmdline").read_bytes().split(b"\0")
+    except OSError as error:
+        raise TransactionError("the caller could not be identified") from error
+    script = argv[1].decode("utf-8", "replace") if len(argv) > 1 else ""
+    if (INTERPRETER.fullmatch(executable) and _root_owned(executable)
+            and script in TRUSTED_SCRIPTS and _root_owned(script)):
+        return "luma-mods"
+    raise TransactionError("only Mods can use system Mod transactions")
 
 
 def _recovery_ready() -> bool:
@@ -116,6 +238,29 @@ class ModTransactionService:
             None,
         )
 
+    def _admit(self, sender: str) -> str:
+        result, fds = self._connection.call_with_unix_fd_list_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+            "GetConnectionCredentials", GLib.Variant("(s)", (sender,)),
+            GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE, 5000, None, None)
+        values = result.unpack()[0]
+        pid, uid = values.get("ProcessID"), values.get("UnixUserID")
+        index, pidfd = values.get("ProcessFD"), -1
+        if isinstance(index, int) and fds is not None and 0 <= index < fds.get_length():
+            pidfd = fds.get(index)
+        try:
+            if not isinstance(pid, int) or pid <= 0 or not isinstance(uid, int):
+                raise TransactionError("the caller has no process")
+            if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+                raise TransactionError("the caller has gone")
+            who = admit_process(pid, uid)
+            if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+                raise TransactionError("the caller changed while it was checked")
+            return who
+        finally:
+            if pidfd >= 0:
+                os.close(pidfd)
+
     def _catalog_admission(self) -> SystemCatalogAdmission:
         if self._admission is None:
             self._admission = SystemCatalogAdmission.from_system(
@@ -134,6 +279,9 @@ class ModTransactionService:
         invocation,
     ) -> None:
         try:
+            # Who first, then whether the service is open at all, and only then
+            # polkit: a refused or closed request never raises an admin prompt.
+            self._admit(sender)
             if method_name == "GetStatus":
                 status = {
                     "schema": "org.luma.mod-transactions-status/v0.1",
@@ -158,13 +306,13 @@ class ModTransactionService:
                     reviewed_composition_sha256,
                     allow_interaction,
                 ) = parameters.unpack()
-                self._authority.check(
-                    sender, "org.projectluma.mods.stage-system", allow_interaction
-                )
                 if not _recovery_ready():
                     raise TransactionError(
                         "system Mod deployment is closed until recovery readiness is proven"
                     )
+                self._authority.check(
+                    sender, "org.projectluma.mods.stage-system", allow_interaction
+                )
                 transaction = self._catalog_admission().prepare(
                     mod_id,
                     reviewed_snapshot_id=reviewed_snapshot_id,
@@ -174,13 +322,15 @@ class ModTransactionService:
                 candidate = self._coordinator.stage(transaction.request)
                 invocation.return_value(GLib.Variant("(s)", (candidate,)))
                 return
+            if method_name not in {"Activate", "Rollback"}:
+                raise TransactionError(f"unknown system Mod method: {method_name}")
             candidate, allow_interaction = parameters.unpack()
+            if not _recovery_ready():
+                raise TransactionError("system Mod transactions are closed")
             if method_name == "Activate":
                 self._authority.check(
                     sender, "org.projectluma.mods.activate-system", allow_interaction
                 )
-                if not _recovery_ready():
-                    raise TransactionError("system Mod activation is closed")
                 self._coordinator.activate(candidate)
             elif method_name == "Rollback":
                 self._authority.check(
