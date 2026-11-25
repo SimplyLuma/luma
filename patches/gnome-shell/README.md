@@ -973,5 +973,7 @@ result list is a bottom drawer, and the source device's other apps wait in
 the app switcher as pending cards until chosen. TV: no prompt; the home's
 hero carries the item (app and device chips, minutes left, Continue and Start
 over) over its artwork, which lumaSession sends as a JPEG of at most 96 KB
-from the player's local cover art. Captures: tests/gnome-shell/continue-banner
-(POSTURE=phone|tv, ART=file.jpg). Shell .209.
+from the player's local cover art. Apps not installed here take their name
+and icon from Depot's catalogue and media cache (host Depot or the Depot
+Flatpak). Captures: tests/gnome-shell/continue-banner (POSTURE=phone|tv,
+ART=file.jpg); the Depot lookup: DRIVER=depot. Shell .209.

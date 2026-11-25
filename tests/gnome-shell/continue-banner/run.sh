@@ -20,6 +20,12 @@ posture=${POSTURE:-desktop}
 monitor=1920x1080; driver=driver.js
 [ "$posture" = desktop ] || driver=driver-forms.js
 [ "$posture" = phone ] && monitor=400x860
+# DRIVER=depot: the Depot icon lookup, with its own home and cache.
+depot_env=()
+if [ "${DRIVER:-}" = depot ]; then
+  driver=driver-depot.js; MODES=${MODES:-dark}
+  depot_env=(HOME="$out/home" XDG_CACHE_HOME="$out/cache")
+fi
 # The TV's own TV apps: Tide, with a TV presentation (X-Luma-TV).
 cat >"$out/data/applications/org.projectluma.Tide.desktop" <<DESKTOP
 [Desktop Entry]
@@ -64,7 +70,7 @@ KEYFILE
   (( off > 720 )) && off=$(( off - 1440 )); (( off <= -720 )) && off=$(( off + 1440 ))
   sign=-; (( off < 0 )) && { sign=+; off=$(( -off )); }
   tz=$(printf 'LUMA%s%02d:%02d' "$sign" $(( off / 60 )) $(( off % 60 )))
-  env -u DISPLAY -u WAYLAND_DISPLAY TZ="$tz" \
+  env -u DISPLAY -u WAYLAND_DISPLAY TZ="$tz" "${depot_env[@]}" \
     XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" XDG_DATA_HOME="$out/data" \
     GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none NO_AT_BRIDGE=1 \
     LUMA_BANNER_OUT="$out" LUMA_BANNER_MODE="$mode" LUMA_BANNER_POSTURE="$posture" LUMA_BANNER_ART="${ART:-}" \

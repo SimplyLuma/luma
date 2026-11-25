@@ -16,6 +16,9 @@ Start over, over the item's artwork under the home's shade. lumaSession
 sends the artwork as a JPEG of at most 96 KB made from the player's local
 cover art (file:// only; a remote URL is never fetched).
 
+Apps the other device has and this one doesn't show the name and icon from
+Depot's catalogue and media cache, for the host Depot and the Depot Flatpak.
+
 ---
 diff --git a/data/theme/luma-continue.css b/data/theme/luma-continue.css
 index 453ecfc..8e262b2 100644
@@ -72,7 +75,7 @@ index 37765b3..fb5c71b 100644
      <file>ui/lumaWell.js</file>
      <file>ui/lumaWellModel.js</file>
 diff --git a/js/ui/lumaContinue.js b/js/ui/lumaContinue.js
-index 96d6ecf..d164928 100644
+index 96d6ecf..57c6c22 100644
 --- a/js/ui/lumaContinue.js
 +++ b/js/ui/lumaContinue.js
 @@ -12,10 +12,12 @@ import Gio from 'gi://Gio';
@@ -88,7 +91,7 @@ index 96d6ecf..d164928 100644
  import {peekNotificationLip} from './lumaNotificationBeacon.js';
  
  const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-continue.css';
-@@ -107,37 +109,132 @@ function appFor(id) {
+@@ -107,37 +109,143 @@ function appFor(id) {
      return Shell.AppSystem.get_default().lookup_app(id);
  }
  
@@ -113,40 +116,48 @@ index 96d6ecf..d164928 100644
 +const fetching = new Set();
 +const iconListeners = new Set();
 +
-+function catalogueFiles() {
-+    const cache = GLib.get_user_cache_dir();
++// Depot keeps its catalogue and pictures under its cache: the host app's
++// ~/.cache, or the Flatpak's own cache when Depot runs as a Flatpak.
++function depotRoots() {
 +    return [
-+        GLib.build_filenamev([cache, 'luma-depot', 'catalogue-v1', 'catalogue.json']),
-+        GLib.build_filenamev([cache, 'luma', 'depot', 'catalogue-v1.json']),
++        GLib.build_filenamev([GLib.get_home_dir(), '.var', 'app', 'org.projectluma.Depot', 'cache',
++            'luma-depot', 'catalogue-v1']),
++        GLib.build_filenamev([GLib.get_user_cache_dir(), 'luma-depot', 'catalogue-v1']),
 +    ];
 +}
  
 -function catalogueEntry(id) {
 -    if (catalogue === null) {
 -        catalogue = new Map();
++function catalogueFiles() {
++    return depotRoots().map(root => GLib.build_filenamev([root, 'catalogue.json']));
++}
++
 +function readCatalogue() {
 +    const rows = new Map();
-+    for (const path of catalogueFiles()) {
++    for (const root of depotRoots()) {
          try {
 -            const path = GLib.build_filenamev([GLib.get_user_cache_dir(), 'luma', 'depot', 'catalogue-v1.json']);
-             const file = Gio.File.new_for_path(path);
+-            const file = Gio.File.new_for_path(path);
 -            if (file.query_info('standard::size', 0, null).get_size() <= CATALOGUE_MAX_BYTES) {
 -                const document = JSON.parse(new TextDecoder().decode(file.load_contents(null)[1]));
 -                for (const row of document?.apps ?? []) {
 -                    if (typeof row?.id === 'string' && typeof row?.name === 'string')
 -                        catalogue.set(row.id.toLowerCase(), row.name.slice(0, 128));
 -                }
++            const file = Gio.File.new_for_path(GLib.build_filenamev([root, 'catalogue.json']));
 +            if (file.query_info('standard::size', 0, null).get_size() > CATALOGUE_MAX_BYTES)
 +                continue;
 +            const document = JSON.parse(new TextDecoder().decode(file.load_contents(null)[1]));
-+            for (const row of document?.apps ?? []) {
-+                if (typeof row?.id !== 'string' || typeof row?.name !== 'string')
++            const entries = document?.items ?? document?.apps ?? [];
++            for (const row of Array.isArray(entries) ? entries : []) {
++                if (typeof row?.id !== 'string' || typeof row?.name !== 'string' || (row.kind ?? 'app') !== 'app')
 +                    continue;
 +                const key = row.id.toLowerCase();
 +                if (rows.has(key))
 +                    continue;
 +                const icon = typeof row.icon === 'string' ? row.icon : row.icon?.url ?? row.icon?.src ?? null;
-+                rows.set(key, {name: row.name.slice(0, 128), icon: typeof icon === 'string' ? icon : null});
++                rows.set(key, {name: row.name.slice(0, 128), icon: typeof icon === 'string' ? icon : null, root});
              }
          } catch {}
      }
@@ -171,11 +182,10 @@ index 96d6ecf..d164928 100644
  }
  
 +// Where Depot keeps a listing's picture (luma_depot.model.catalogue_v1.MediaCache).
-+export function depotMediaPath(url) {
++export function depotMediaPath(url, root = depotRoots()[1]) {
 +    const clean = url.split('#')[0];
 +    const digest = GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256, clean, -1).slice(0, 32);
-+    return GLib.build_filenamev([GLib.get_user_cache_dir(), 'luma-depot', 'catalogue-v1', 'media', digest,
-+        clean.split('/').pop()]);
++    return GLib.build_filenamev([root, 'media', digest, clean.split('/').pop()]);
 +}
 +
 +function isPicture(bytes) {
@@ -215,14 +225,19 @@ index 96d6ecf..d164928 100644
 +}
 +
 +function depotIcon(id) {
-+    const url = catalogueEntry(id)?.icon;
++    const entry = catalogueEntry(id);
++    const url = entry?.icon?.split('#')[0];
 +    if (!url || !DEPOT_MEDIA_HOSTS.some(host => url.startsWith(host)))
 +        return null;
-+    const path = depotMediaPath(url);
-+    if (GLib.file_test(path, GLib.FileTest.EXISTS))
-+        return Gio.FileIcon.new(Gio.File.new_for_path(path));
++    // Depot may have drawn it under either root; a fetch goes to the root
++    // whose catalogue named it, so Depot finds it there too.
++    for (const root of [entry.root, ...depotRoots()]) {
++        const path = depotMediaPath(url, root);
++        if (GLib.file_test(path, GLib.FileTest.IS_REGULAR))
++            return Gio.FileIcon.new(Gio.File.new_for_path(path));
++    }
 +    if (!fetching.has(url))
-+        fetchDepotIcon(url, path).catch(() => {});
++        fetchDepotIcon(url, depotMediaPath(url, entry.root)).catch(() => {});
 +    return null;
 +}
 +
@@ -236,7 +251,7 @@ index 96d6ecf..d164928 100644
              for (const size of ['128x128', '64x64']) {
                  const path = GLib.build_filenamev([root, remote, Shell.util_get_architecture?.() ?? 'x86_64',
                      'active', 'icons', size, `${bare}.png`]);
-@@ -150,28 +247,47 @@ function appstreamIcon(id) {
+@@ -150,28 +258,47 @@ function appstreamIcon(id) {
  }
  
  export function appName(id) {
@@ -293,7 +308,7 @@ index 96d6ecf..d164928 100644
  }
  
  // Rows of the result list, one per app that needs a word.
-@@ -209,22 +325,36 @@ export class ContinueBanner {
+@@ -209,22 +336,36 @@ export class ContinueBanner {
          loadStylesheet();
          this._notification = null;
          this._state = null;
@@ -334,7 +349,7 @@ index 96d6ecf..d164928 100644
              this._notification.lumaContent = {
                  views: new Set(),
                  actions: [],
-@@ -237,6 +367,10 @@ export class ContinueBanner {
+@@ -237,6 +378,10 @@ export class ContinueBanner {
              });
              this._source = source;
          }
@@ -345,7 +360,7 @@ index 96d6ecf..d164928 100644
          this._notification.urgency = urgency;
          return this._notification;
      }
-@@ -273,6 +407,7 @@ export class ContinueBanner {
+@@ -273,6 +418,7 @@ export class ContinueBanner {
  
      close() {
          this._stopTick();
@@ -353,7 +368,7 @@ index 96d6ecf..d164928 100644
          this._notification?.destroy(MessageTray.NotificationDestroyedReason.SOURCE_CLOSED);
          this._notification = null;
          this._shown = false;
-@@ -301,6 +436,47 @@ export class ContinueBanner {
+@@ -301,6 +447,47 @@ export class ContinueBanner {
          });
      }
  
@@ -401,7 +416,7 @@ index 96d6ecf..d164928 100644
      // 3: the same banner, counting windows as they are placed.
      restoring({device, total, apps = null, onStop}) {
          this._ensure('Luma Connect', CONNECT_ICON, MessageTray.Urgency.CRITICAL);
-@@ -323,6 +499,10 @@ export class ContinueBanner {
+@@ -323,6 +510,10 @@ export class ContinueBanner {
      }
  
      placed(appId) {
@@ -412,7 +427,7 @@ index 96d6ecf..d164928 100644
          if (this._state !== 'restoring')
              return;
          this._placed++;
-@@ -354,12 +534,19 @@ export class ContinueBanner {
+@@ -354,12 +545,19 @@ export class ContinueBanner {
          this._rows = rows;
          this._onOpen = onOpen;
          const title = `Reopened ${result.placed} of ${result.windows} windows`;
@@ -438,7 +453,7 @@ index 96d6ecf..d164928 100644
          const actions = [];
          const openable = rows.filter(r => r.open);
          if (local && openable.length === 1)
-@@ -432,13 +619,7 @@ export class ContinueBanner {
+@@ -432,13 +630,7 @@ export class ContinueBanner {
      }
  
      _progress(styleClass) {
@@ -453,7 +468,7 @@ index 96d6ecf..d164928 100644
      }
  
      _build(_message) {
-@@ -455,46 +636,151 @@ export class ContinueBanner {
+@@ -455,46 +647,151 @@ export class ContinueBanner {
                  x_expand: true}));
              box.add_child(note);
          }
