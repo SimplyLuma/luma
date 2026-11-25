@@ -975,5 +975,8 @@ hero carries the item (app and device chips, minutes left, Continue and Start
 over) over its artwork, which lumaSession sends as a JPEG of at most 96 KB
 from the player's local cover art. Apps not installed here take their name
 and icon from Depot's catalogue and media cache (host Depot or the Depot
-Flatpak). Captures: tests/gnome-shell/continue-banner (POSTURE=phone|tv,
-ART=file.jpg); the Depot lookup: DRIVER=depot. Shell .209.
+Flatpak). Tablet: the phone's lip card (340) and drawer (400, centred, 16
+above the foot, round corners); this sets every tablet lip card to the
+phone's width. Captures: tests/gnome-shell/continue-banner
+(POSTURE=phone|tablet|tv, TABLET=portrait, ART=file.jpg); the Depot lookup:
+DRIVER=depot. Shell .209.

@@ -8,6 +8,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ContinueBanner} from 'resource:///org/gnome/shell/ui/lumaContinue.js';
 
@@ -16,6 +17,9 @@ Gio._promisify(Shell.Screenshot.prototype, 'screenshot_area');
 const out = GLib.getenv('LUMA_BANNER_OUT');
 const mode = GLib.getenv('LUMA_BANNER_MODE') || 'dark';
 const posture = GLib.getenv('LUMA_BANNER_POSTURE') || 'phone';
+// Files are named as the references: tablet-landscape-*, tablet-portrait-*.
+const label = () => posture !== 'tablet' ? posture
+    : `tablet-${global.stage.height > global.stage.width ? 'portrait' : 'landscape'}`;
 const records = [];
 const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
     resolve();
@@ -60,7 +64,7 @@ async function shoot(name, actor, pad = 30) {
     if (!actor || w <= 0)
         return;
     const left = Math.max(0, x - pad), top = Math.max(0, y - pad);
-    const file = Gio.File.new_for_path(`${out}/${posture}-${name}-${mode}.png`);
+    const file = Gio.File.new_for_path(`${out}/${label()}-${name}-${mode}.png`);
     const stream = file.replace(null, false, Gio.FileCreateFlags.NONE, null);
     await new Shell.Screenshot().screenshot_area(left, top,
         Math.min(global.stage.width - left, w + 2 * pad), Math.min(global.stage.height - top, h + 2 * pad), stream);
@@ -115,7 +119,8 @@ async function isolated(name, card) {
 
 async function phone() {
     const p = Main.presentation;
-    p._snapshot({...(p._state ?? {}), presentation: {...(p._state?.presentation ?? {}), effective: 'mobile', selected: 'mobile'}});
+    const form = posture === 'tablet' ? 'tablet' : 'mobile';
+    p._snapshot({...(p._state ?? {}), presentation: {...(p._state?.presentation ?? {}), effective: form, selected: form}});
     await sleep(1500);
     const banner = new ContinueBanner();
     banner.offerApp({device: 'ThinkPad', app: NOTES, document: 'Packing list', others: 7,
@@ -149,7 +154,13 @@ async function tv() {
         kind: 'video', position: 2573, length: 4020, art}}, () => {});
     p._tv.showHome('home');
     await sleep(1500);
-    records.push({shown, focus: p._tv._focus, apps: p._tv._apps.map(a => a.id)});
+    records.push({shown, focus: p._tv._focus, apps: p._tv._apps.map(a => a.id),
+        glyphs: p._tv._hero.buttons.map(({glyph}) => ({name: glyph.icon_name, gicon: String(glyph.gicon), size: glyph.icon_size,
+            style: glyph.style, width: glyph.width, pref: glyph.get_preferred_width(-1),
+            node: (n => ({minw: n.get_min_width(), pad: n.get_horizontal_padding(), len: n.get_length('icon-size'),
+                cls: glyph.style_class, pseudo: glyph.pseudo_class}))(glyph.get_theme_node()),
+            scale: St.ThemeContext.get_for_stage(global.stage).scale_factor, u: p._tv._u,
+            kids: glyph.get_children().map(c => [c.constructor.name, c.width, c.height])}))});
     await shoot('home', p._tv._home, 0);
     await shoot('hero', p._tv._hero.actor, 0);
 }
@@ -164,7 +175,7 @@ async function main() {
     } catch (e) {
         records.push({error: String(e.stack)});
     }
-    GLib.file_set_contents(`${out}/${posture}-${mode}.json`, JSON.stringify(records, null, 1));
+    GLib.file_set_contents(`${out}/${label()}-${mode}.json`, JSON.stringify(records, null, 1));
     global.context.terminate();
 }
 

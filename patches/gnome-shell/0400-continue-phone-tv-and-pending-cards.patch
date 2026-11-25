@@ -19,12 +19,17 @@ cover art (file:// only; a remote URL is never fetched).
 Apps the other device has and this one doesn't show the name and icon from
 Depot's catalogue and media cache, for the host Depot and the Depot Flatpak.
 
+Tablet: the phone shell with room. The lip card is the phone's (340), and
+the result list is the phone's drawer, 400 wide, centred and 16 px above the
+foot with all corners round. The card's choices take equal shares of the
+row, and a card without buttons keeps no room for them.
+
 ---
 diff --git a/data/theme/luma-continue.css b/data/theme/luma-continue.css
-index 453ecfc..8e262b2 100644
+index 453ecfc..594126b 100644
 --- a/data/theme/luma-continue.css
 +++ b/data/theme/luma-continue.css
-@@ -50,3 +50,37 @@
+@@ -50,3 +50,42 @@
  
  /* Done, 6 px under the list. */
  .luma-notification-lip .notification-banner.luma-lip-card .message-action-bin.luma-notification-actions-end { padding-top: 6px; }
@@ -36,6 +41,11 @@ index 453ecfc..8e262b2 100644
 +.luma-continue-drawer {
 +  padding: 10px 20px 30px; border-radius: 28px 28px 0 0;
 +  background-color: #f4f5f7; color: #1f2328;
++}
++/* Tablet (design-center continue/offer.html ?posture=tablet): 400 wide, centred, 16 above the foot. */
++.luma-continue-drawer.luma-continue-drawer-tablet {
++  width: 360px; /* 400 with the 20 px sides */ margin-bottom: 16px; padding-bottom: 20px; border-radius: 28px;
++  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.6);
 +}
 +.luma-continue-drawer-grab {
 +  width: 36px; height: 4px; margin-bottom: 16px; border-radius: 2px;
@@ -75,7 +85,7 @@ index 37765b3..fb5c71b 100644
      <file>ui/lumaWell.js</file>
      <file>ui/lumaWellModel.js</file>
 diff --git a/js/ui/lumaContinue.js b/js/ui/lumaContinue.js
-index 96d6ecf..57c6c22 100644
+index 96d6ecf..acf98bd 100644
 --- a/js/ui/lumaContinue.js
 +++ b/js/ui/lumaContinue.js
 @@ -12,10 +12,12 @@ import Gio from 'gi://Gio';
@@ -468,7 +478,7 @@ index 96d6ecf..57c6c22 100644
      }
  
      _build(_message) {
-@@ -455,46 +647,151 @@ export class ContinueBanner {
+@@ -455,46 +647,156 @@ export class ContinueBanner {
                  x_expand: true}));
              box.add_child(note);
          }
@@ -575,9 +585,14 @@ index 96d6ecf..57c6c22 100644
 +            layout_manager: new Clutter.BinLayout()});
 +        this._shade.set_position(monitor.x, monitor.y);
 +        this._shade.set_size(monitor.width, monitor.height);
++        // A tablet has room: the phone's drawer, 400 wide, centred and lifted
++        // off the foot with all four corners round.
++        const tablet = Main.presentation?.mode === 'tablet';
 +        const sheet = new St.BoxLayout({style_class: 'luma-continue-drawer', reactive: true,
 +            orientation: Clutter.Orientation.VERTICAL, x_expand: true, y_expand: true,
-+            x_align: Clutter.ActorAlign.FILL, y_align: Clutter.ActorAlign.END});
++            x_align: tablet ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL, y_align: Clutter.ActorAlign.END});
++        if (tablet)
++            sheet.add_style_class_name('luma-continue-drawer-tablet');
 +        // The drawer's own fill (cn.css .cn-drawer): dark only in Dark;
 +        // Light, Frost and Glass draw it as paper.
 +        if (SurfaceMaterials.effectiveTreatment() === 'dark')
@@ -818,6 +833,21 @@ index 3360429..b40e253 100644
          this.dismiss(card?.window ?? null);
      }
  
+diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
+index 4a6c610..aaebe86 100644
+--- a/js/ui/lumaNotificationBeacon.js
++++ b/js/ui/lumaNotificationBeacon.js
+@@ -496,6 +496,10 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+                 width = Math.min(width, PILL_MAX_WIDTH * scale);
+             }
+             width = Math.min(width, Math.max(1, monitor.width - 60 * scale));
++            // A tablet is the phone shell with room: its lip card is the
++            // phone's (design-center continue/offer.html ?posture=tablet).
++            if (this._state === 'card' && Main.presentation?.mode === 'tablet')
++                width = Math.min(width, 340 * scale);
+             if (this._state === 'card' && Main.presentation?.mode !== 'desktop') {
+                 const safe = surfaceInsets(Main.presentation?._displayGeometry, monitor,
+                     {x: (monitor.width - width) / 2, y: top - monitor.y, width, height: 60 * scale}, 14 * scale, 8 * scale);
 diff --git a/js/ui/lumaSession.js b/js/ui/lumaSession.js
 index abdcb46..eb8c9e8 100644
 --- a/js/ui/lumaSession.js
@@ -1206,10 +1236,10 @@ index abdcb46..eb8c9e8 100644
              windows: offer.windows,
 diff --git a/js/ui/lumaTvContinue.js b/js/ui/lumaTvContinue.js
 new file mode 100644
-index 0000000..1b38c15
+index 0000000..90425c4
 --- /dev/null
 +++ b/js/ui/lumaTvContinue.js
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,301 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Continue on a TV (ADR-055 §6; design-center mockups/continue, target
 +// tv-home): no prompt. The TV home's hero, the slot that shows what to
@@ -1235,8 +1265,8 @@ index 0000000..1b38c15
 +    chip_gap: 16, chip_height: 40, chip_padding_x: 14, chip_radius: 12, chip_size: 22, chip_weight: 650,
 +    title_gap: 22, title_size: 128, title_weight: 750, title_tracking: -0.05, title_line: 0.95,
 +    subtitle_gap: 18, subtitle_size: 30, subtitle_weight: 600,
-+    progress_gap: 26, track_width: 520, track_height: 6, track_label_gap: 20, label_size: 24, label_weight: 500,
-+    buttons_gap: 40, button_gap: 16,
++    progress_gap: 25, track_width: 520, track_height: 6, track_label_gap: 20, label_size: 24, label_weight: 500,
++    buttons_gap: 38, button_gap: 16,
 +    button_height: 72, button_padding_x: 32, button_radius: 20, button_size: 28, button_weight: 650,
 +    button_icon: 30, button_spacing: 14,
 +    // The artwork's focus point (background-position 50% 40%).
@@ -1352,6 +1382,10 @@ index 0000000..1b38c15
 +        this._offer = offer?.media ? offer : null;
 +        this._play = play;
 +        this.actor.visible = Boolean(this._offer);
++        // The hero is the home's headline while it shows: the greeting steps
++        // aside and comes back when it leaves (Not now, played, expired).
++        if (this._tv._greeting)
++            this._tv._greeting.visible = !this._offer;
 +        if (!this._offer)
 +            return;
 +        const {media} = this._offer;
@@ -1500,13 +1534,15 @@ index 0000000..1b38c15
 +                    : `background-color: ${m('chip')}; border: ${px(1.5)} solid ${m('chip_rim')};
 +                       box-shadow: 0 ${px(2)} ${px(5)} ${m('chip_drop')};`);
 +            box.style = `spacing: ${px(HERO.button_spacing)};`;
-+            glyph.style = `icon-size: ${px(HERO.button_icon)}; color: ${ink};`;
++            glyph.icon_size = Math.round(HERO.button_icon * tv._u /
++                (St.ThemeContext.get_for_stage(global.stage).scale_factor || 1));
++            glyph.style = `color: ${ink};`;
 +            text.style = `${tv._font(HERO.button_size, HERO.button_weight)} color: ${ink};`;
 +        });
 +    }
 +}
 diff --git a/js/ui/messageList.js b/js/ui/messageList.js
-index 0ce8970..2a9f037 100644
+index 0ce8970..4c28c6d 100644
 --- a/js/ui/messageList.js
 +++ b/js/ui/messageList.js
 @@ -1052,6 +1052,12 @@ class NotificationMessage extends Message {
@@ -1522,3 +1558,35 @@ index 0ce8970..2a9f037 100644
              },
              'destroy', () => {
                  this.notification = null;
+@@ -1200,14 +1206,30 @@ class NotificationMessage extends Message {
+             this._actionBin.add_style_class_name('luma-notification-actions-end');
+         else
+             this._actionBin.remove_style_class_name('luma-notification-actions-end');
+-        if (actions.length === 0)
++        // No buttons (restoring): the empty row takes no room in the card.
++        if (this._buttonBox)
++            this._buttonBox.visible = actions.length > 0 || this._buttonBox.get_n_children() > 0;
++        const empty = !this._actionBox?.get_children().some(child => child.visible);
++        if (actions.length === 0) {
++            if (empty && this._actionBin.visible) {
++                this._actionBin.hide();
++                this._lumaHidActions = true;
++            }
+             return;
++        }
++        if (this._lumaHidActions) {
++            this._actionBin.show();
++            this._lumaHidActions = false;
++        }
+         this._ensureActionBox();
+         if (!this._buttonBox) {
+             this._buttonBox = new St.BoxLayout({x_expand: true, style_class: 'notification-buttons-bin'});
+             this._actionBox.add_child(this._buttonBox);
+             global.focus_manager.add_group(this._buttonBox);
+         }
++        // Equal shares of the row, whatever each label's length.
++        this._buttonBox.layout_manager.homogeneous = true;
++        this._buttonBox.visible = true;
+         for (const {label, callback, end} of actions) {
+             const button = new St.Button({style_class: 'notification-button', x_expand: true, can_focus: true, label});
+             // A lone closing button (Done) sits at the end of the row.

@@ -20,6 +20,8 @@ posture=${POSTURE:-desktop}
 monitor=1920x1080; driver=driver.js
 [ "$posture" = desktop ] || driver=driver-forms.js
 [ "$posture" = phone ] && monitor=400x860
+# Tablet: landscape 1280x800; TABLET=portrait for 800x1280.
+[ "$posture" = tablet ] && monitor=$([ "${TABLET:-}" = portrait ] && echo 800x1280 || echo 1280x800)
 # DRIVER=depot: the Depot icon lookup, with its own home and cache.
 depot_env=()
 if [ "${DRIVER:-}" = depot ]; then
@@ -49,7 +51,7 @@ for mode in ${MODES:-dark light}; do
   # The conform backdrops: #808080 for light, the reference's dark desktop for dark.
   backdrop=$([ "$mode" = dark ] && echo '#0f1218' || echo '#808080')
   # A phone lip card is the dark lip material in both modes, over #0f1218.
-  [ "$posture" = phone ] && backdrop='#0f1218'
+  case $posture in phone|tablet) backdrop='#0f1218' ;; esac
   cat >"$out/config/glib-2.0/settings/keyfile" <<KEYFILE
 [org/gnome/shell]
 welcome-dialog-last-shown-version='999'
