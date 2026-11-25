@@ -511,16 +511,15 @@ class CallerAdmissionTests(unittest.TestCase):
             self.assertIsNone(state.admit_caller(facts))
             self.assertIsNone(state.admit_caller(facts, extra=("/usr/bin/gnome-control-center",)))
 
-    def test_a_hidden_process_is_a_sandbox_unless_it_is_the_shell_unit(self):
+    def test_an_unreadable_process_is_a_sandbox_even_in_the_shells_unit(self):
+        # A host program can start itself as org.gnome.Shell@x, make itself
+        # non-dumpable and take org.gnome.Shell (owned with ALLOW_REPLACEMENT).
         hidden = self.facts(exe=None, flatpak=None, same_root=None, same_mnt=None, argv=["/usr/bin/gnome-shell"])
-        shell = "0::/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@wayland.service\n"
-        self.assertEqual(state.admit_caller({**hidden, "cgroup": shell}), "org.gnome.Shell")
-        self.assertEqual(state.admit_caller({**hidden, "cgroup": "0::/user.slice/user-1000.slice/session-3.scope"}),
-                         "org.gnome.Shell")
-        # A process that made itself unreadable elsewhere (argv says gnome-shell) is a sandbox.
-        self.assertEqual(state.sandbox_reason(hidden), "unreadable process")
-        self.assertIsNone(state.admit_caller(hidden))
-        self.assertIsNone(state.admit_caller({**hidden, "cgroup": "0::/app.slice/app-flatpak-org.x.Y-1.scope"}))
+        for cgroup in ("0::/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@x.service\n",
+                       "0::/user.slice/user-1000.slice/session-3.scope", "0::/app.slice/app-flatpak-org.x.Y-1.scope"):
+            with self.subTest(cgroup=cgroup):
+                self.assertTrue(state.sandbox_reason({**hidden, "cgroup": cgroup}))
+                self.assertIsNone(state.admit_caller({**hidden, "cgroup": cgroup}))
         for one in ("flatpak", "same_root", "same_mnt"):
             partly = {**self.facts(exe="/usr/bin/gnome-control-center"), one: None}
             self.assertEqual(state.sandbox_reason(partly), "unreadable process", one)

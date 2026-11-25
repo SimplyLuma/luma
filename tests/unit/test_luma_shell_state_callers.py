@@ -41,6 +41,12 @@ CLIENT = textwrap.dedent("""
             return {"ok": False, "error": Gio.DBusError.get_remote_error(error) or error.message}
     plan = json.loads(sys.argv[1])
     out = {}
+    if len(sys.argv) > 2 and sys.argv[2] == "hide":
+        # Non-dumpable, holding the Shell's name: what a host program can do.
+        import ctypes
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE, 0
+        bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+                      GLib.Variant("(su)", ("org.gnome.Shell", 4)), None, 0, 5000, None)
     for method, signature, args in plan:
         if method == "Get":
             out["Get"] = call("Get", "(ss)", [NAME, "Presentation"], "org.freedesktop.DBus.Properties")
@@ -81,8 +87,8 @@ DRIVER_PY = textwrap.dedent("""
     import json, os, subprocess, sys, time
     work, client, trusted = os.environ["WORK"], os.environ["CLIENT"], os.environ["TRUSTED_CLIENT"]
     setters = json.loads(os.environ["PLAN"])
-    def run(prefix, path, plan):
-        result = subprocess.run(prefix + [sys.executable, path, json.dumps(plan)],
+    def run(prefix, path, plan, *extra):
+        result = subprocess.run(prefix + [sys.executable, path, json.dumps(plan), *extra],
                                 capture_output=True, text=True, timeout=60)
         if result.returncode:
             raise SystemExit(f"{prefix} failed: {result.stderr}")
@@ -95,6 +101,8 @@ DRIVER_PY = textwrap.dedent("""
     for name, prefix in json.loads(os.environ["SANDBOXES"]).items():
         report["sandbox:" + name] = run(prefix, trusted, setters + reads)
     report["after_sandbox"] = run([], trusted, full)
+    report["hidden"] = run([], client, setters, "hide")
+    report["after_hidden"] = run([], trusted, full)
     watchers = {key: subprocess.Popen([sys.executable, client, json.dumps([["WaitChanged", None, names]])],
                                       stdout=subprocess.PIPE, text=True)
                 for key, names in (("app", None), ("shell", ["org.gnome.Shell"]))}
@@ -206,6 +214,12 @@ class ShellStateCallerTests(unittest.TestCase):
         for name in self.sandboxes:
             self.assertRefused(self.report["sandbox:" + name])
         self.assertEqual(self.snapshot("before"), self.snapshot("after_sandbox"))
+
+    def test_a_hidden_caller_holding_the_shells_name_changes_nothing(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads a non-dumpable process anyway")
+        self.assertRefused(self.report["hidden"])
+        self.assertEqual(self.snapshot("before"), self.snapshot("after_hidden"))
 
     def test_everyone_reads_the_presentation_and_nothing_personal(self):
         keys = ["plain"] + ["sandbox:" + name for name in self.sandboxes]

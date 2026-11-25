@@ -627,9 +627,6 @@ TRUSTED_SCRIPTS = frozenset({"/usr/bin/luma-shell-statectl"})
 SCRIPT_INTERPRETER = re.compile(r"/usr/bin/python3(?:\.[0-9]+)?")
 SANDBOX_CGROUP_MARKERS = ("/app-flatpak-", "/app-luma-", "/snap.")
 SANDBOX_LABEL_MARKERS = ("luma_application.process", ":container_t:")
-# GNOME Shell's own unit, or the login session scope a Shell started by a
-# display manager without user units runs in.
-SHELL_UNIT = re.compile(r"org\.gnome\.Shell@[A-Za-z0-9_-]+\.service|session-[A-Za-z0-9]+\.scope")
 # What a caller outside the trusted set reads: how the desktop looks and which
 # form it takes. Nothing personal: no wallpaper path, apps, layouts, idle
 # delay or input method.
@@ -701,11 +698,6 @@ def caller_facts(pid: int, proc: Path = Path("/proc")) -> dict[str, Any]:
     return facts
 
 
-def _unit(facts: Mapping[str, Any]) -> str:
-    lines = (facts.get("cgroup") or "").strip().splitlines()
-    return lines[-1].split("::", 1)[-1].rstrip("/").rsplit("/", 1)[-1] if lines else ""
-
-
 def _hidden(facts: Mapping[str, Any]) -> bool:
     return None in (facts.get("flatpak"), facts.get("same_root"), facts.get("same_mnt"), facts.get("exe"))
 
@@ -721,9 +713,11 @@ def sandbox_reason(facts: Mapping[str, Any]) -> str:
         return "flatpak"
     if facts.get("same_root") is False or facts.get("same_mnt") is False:
         return "another filesystem namespace"
-    # A process can hide itself (prctl non-dumpable); only the Shell's own
-    # unit is allowed to be unreadable.
-    if _hidden(facts) and not SHELL_UNIT.fullmatch(_unit(facts)):
+    # A process can hide itself (prctl non-dumpable). Nothing that may change
+    # the session is unreadable: gnome-shell carries no file capability and is
+    # dumpable, and a unit name or the org.gnome.Shell name (owned with
+    # ALLOW_REPLACEMENT) is no proof, so an unreadable caller is refused.
+    if _hidden(facts):
         return "unreadable process"
     return ""
 
@@ -739,11 +733,6 @@ def admit_caller(facts: Mapping[str, Any], *, trusted: Mapping[str, str] = TRUST
         return None
     extra = {path for path in extra if path.startswith("/")}
     exe, argv = facts.get("exe"), list(facts.get("argv") or [])
-    if _hidden(facts):
-        # Only the Shell's unit gets here (sandbox_reason). Nothing about the
-        # process itself is trusted: it must hold org.gnome.Shell, which a
-        # sandbox cannot own and gnome-shell holds without replacement.
-        return "org.gnome.Shell"
     if exe in extra:
         return ""
     if exe in trusted and _root_owned(exe):
