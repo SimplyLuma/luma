@@ -789,6 +789,17 @@
       "prop": "^(background|surface colour)$"
     },
     {
+      "id": "connect-sync-page-material-dimmed-glyph",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "states": ["removed"],
+      "reason": "Ruling 2026-11-24 (Website, extends connect-sync-page-material): under the removed state's dimming, Settings' page material shows through a translucent app tile, so the tile's glyph blends a little lighter than over settings.html's flat page. Glyphs on app tiles in the dimmed page only, ΔE 4 at most, one finding.",
+      "subject": "^icon app-window$",
+      "prop": "^colour$",
+      "max_delta": 4,
+      "max_count": 1
+    },
+    {
       "id": "connect-sync-switch-rows",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync"],
