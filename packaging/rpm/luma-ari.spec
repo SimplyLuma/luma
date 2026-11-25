@@ -88,6 +88,10 @@ PYTHONPATH=$PWD XDG_CONFIG_HOME="$native_home/config" XDG_DATA_HOME="$native_hom
 %{_userunitdir}/ari-daemon.service
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Ari1's native path refuses Luma's launcher sandboxes: a caller in an
+  app-luma-* scope, or a host xdg-dbus-proxy without a sandbox file.
+
 * Wed Nov 04 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.22
 - Ship the host only: the ari command, the daemon and org.projectluma.Ari1.
   The interface comes from the org.projectluma.Ari Flatpak.

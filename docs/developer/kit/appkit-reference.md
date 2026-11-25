@@ -1153,8 +1153,9 @@ center.show_split(first, second); center.hide_bar()
 center.grow(key, widget, *, entry=None, anchor=None, on_fold=None)   # same key folds
 # grown, the bar is never narrower than it was at rest: the row (the subject chip's name) keeps its room
 # light dismiss: a primary press or tap outside a grown bar (panel, ⋯, editor) anywhere in its window, or Esc,
-# folds it; that press is consumed (nothing under it selects or drags) and a field in the bar commits first
+# folds it; that press still reaches what is under it (a drag there works) and a field in the bar commits first
 center.set_editor(ActionEditor(...)); center.grow(); center.fold(); center.discard()
+ActionEditor(..., target=viewport)   # the content it edits in place: a press or Esc there never folds it
 center.search(on_changed=None, *, placeholder="Search")
 center.sheet(widget, title=None, *, on_cancel=None)
 DestructiveDialog.in_bar(center, *, title, body, action="Delete", on_confirm=None, on_cancel=None)
