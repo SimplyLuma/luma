@@ -888,6 +888,8 @@ def _install(report: PackageReport) -> str:
         if fingerprint(report.path)[1] != report.sha256:
             raise InstallerError("The package changed after review. Reopen it and review the new fingerprint.")
         phase("Install application", 1/3)
+        if getattr(report, "placement", None):
+            return _install_placed(report)
         fallback = None
         if (report.kind in store_install.KINDS and not (report.kind == "rpm" and report.requires_system_change)
                 and store_install.enabled()):
@@ -906,6 +908,30 @@ def _install(report: PackageReport) -> str:
         if fallback is not None:
             store_install.note_fallback(report.sha256, fallback)
         return name
+
+
+def _install_placed(report: PackageReport) -> str:
+    """A .deb or .rpm without a launcher, where the classifier placed it (placement.py).
+    It takes exactly that route: never the capsule, never the image unless the route says so."""
+    from . import placement
+    placed = placement.Placement.from_json(report.placement)
+    if placed.unavailable:
+        raise InstallerError(f"{report.title} can't be installed yet. {placed.unavailable}")
+    option = placed.option(placed.chosen)
+    if option is None:
+        raise InstallerError(f"{report.title} can't be installed as {placed.chosen}.")
+    if option.full_control != report.requires_system_change:
+        raise InstallerError("The review and the install disagree about changing the system. Reopen the package.")
+    if option.route == placement.SYSTEM:
+        if report.kind != "rpm":
+            raise InstallerError(f"{report.title} can't be installed yet: only Fedora packages change the system.")
+        return _install_system(report)
+    if not store_install.enabled():
+        raise InstallerError("Console apps install through Luma's application store, which is off on this device.")
+    try:
+        return store_install.install(report, stage_user_copy(report.path, report.sha256), console_command=placed.command)
+    except store_install.Fallback as failure:
+        raise InstallerError(f"{report.title} could not be installed as a console app: {failure.reason}") from failure
 
 
 def _install_earlier(report: PackageReport) -> str:

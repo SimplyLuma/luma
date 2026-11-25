@@ -277,6 +277,11 @@ class InstallerWindow(AppWindow):
         self.populate_facts()
         if not self.eligible:
             return self.failed(architecture_mismatch_message(report))
+        unavailable = '' if self.removing else str((report.placement or {}).get('unavailable') or '')
+        if unavailable:
+            # A .deb or .rpm without a launcher that has no route yet (placement.py): say why, install nothing.
+            self.eligible = False
+            return self.failed(report.title + ' can’t be installed yet. ' + unavailable)
         self.ready()
         if not self.removing and not self.review_key and report.kind == 'appimage':
             self.run_appimage()
@@ -489,7 +494,8 @@ class InstallerWindow(AppWindow):
         if self.closes_only:
             self.close(); return
         if self.done:
-            if self.removing or self.report.requires_restart or self.report.kind == 'flatpakrepo': self.return_home()
+            if (self.removing or self.report.requires_restart or self.report.kind == 'flatpakrepo'
+                    or (self.record or {}).get('command_only')): self.return_home()
             elif self.record:
                 self.open_record()
             return
@@ -558,6 +564,11 @@ class InstallerWindow(AppWindow):
         label = 'Done' if self.removing or pending or self.report.kind == 'flatpakrepo' else 'Open'
         line = '' if self.removing else 'Ready in Applications'
         if self.report.kind == 'flatpakrepo' and not self.removing: line = 'Application source added'
+        if not self.removing and isinstance(result, dict) and result.get('command_only'):
+            # A console app without a launcher is used from Terminal: nothing to open here.
+            label = 'Done'
+            line = (str(result['exported_command']) + ' is ready in Terminal' if result.get('exported_command')
+                    else str(result.get('command_not_exported') or 'Ready in Terminal'))
         if pending:
             line = 'Restart to finish this system change.'
             self.card.name.set_label(self.report.title)
