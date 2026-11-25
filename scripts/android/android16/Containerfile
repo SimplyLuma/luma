@@ -7,11 +7,18 @@ RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq 
       git git-lfs gnupg gperf imagemagick lib32readline-dev lib32z1-dev libc6-dev-i386 libelf-dev \
       libgl1-mesa-dev liblz4-tool libncurses-dev libncurses5 libtinfo5 libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop \
       openjdk-21-jdk-headless pngcrush python-is-python3 python3 python3-mako python3-protobuf rsync \
-      schedtool squashfs-tools unzip x11proto-core-dev xsltproc zip zlib1g-dev glslang-tools ninja-build python3-pip python3-packaging \
+      schedtool squashfs-tools unzip x11proto-core-dev xsltproc zip zlib1g-dev cmake ninja-build python3-pip python3-packaging python3-pycparser \
       python3-yaml cpio kmod lz4 && rm -rf /var/lib/apt/lists/*
 # Mesa 26 needs Meson >= 1.4; 22.04 ships 0.61. mesa3d_cross.mk puts /usr/bin first on PATH, so the
 # apt meson must not be installed.
 RUN pip3 install --no-cache-dir meson==1.6.1 && ! test -e /usr/bin/meson && meson --version
+# Mesa 26 needs glslang >= 12.2; 22.04 ships 11.8. Official Khronos source at a pinned tag and commit.
+RUN git clone -q --depth 1 -b 15.4.0 https://github.com/KhronosGroup/glslang /tmp/glslang && \
+    test "$(git -C /tmp/glslang rev-parse HEAD)" = 8a85691a0740d390761a1008b4696f57facd02c4 && \
+    cmake -S /tmp/glslang -B /tmp/glslang/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_OPT=OFF \
+      -DGLSLANG_TESTS=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX=/usr/local && \
+    ninja -C /tmp/glslang/b install >/dev/null && rm -rf /tmp/glslang && \
+    ! test -e /usr/bin/glslangValidator && glslangValidator --version | head -1
 RUN curl -sfL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo && chmod 755 /usr/local/bin/repo
 RUN git config --system user.name "Luma builder" && git config --system user.email "builder@localhost" && \
     git config --system color.ui false && git config --system --add safe.directory '*'
