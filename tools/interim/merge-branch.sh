@@ -85,20 +85,58 @@ merge_onto() { # merge_onto MAIN: the branch merged onto MAIN and its release co
   python3 -B scripts/os/release-at-merge.py commit > "$W/release.log" 2>&1 \
     || { cat "$W/release.log"; die "no release at merge for $(git rev-parse --short HEAD)"; }
   sed 's/^/  /' "$W/release.log"
+  cohort_onto
 }
 
-merge_of() { # merge_of COMMIT: the merge commit (COMMIT, or the merge under its release commit)
-  if [ "$(git log -1 --format=%ae "$1")" = interim-release@luma-build.invalid ]; then git rev-parse "$1^1"; else git rev-parse "$1"; fi
+# A release that moves a toolkit package needs its cohort: built by ci.py toolkit from the
+# release commit (x86_64 here, aarch64 by ci-arm.sh), pinned on top in
+# config/os/desktop-toolkit-cohort.json. A cohort built for an earlier merge of this branch is
+# kept when the toolkit sources are unchanged (admission compares content). With --arm-later
+# the x86_64 cohort is pinned alone and the aarch64 one stays owed.
+cohort=
+cohort_onto() {
+  local rel; rel=$(git rev-parse HEAD)
+  [ "$(git log -1 --format=%ae)" = interim-release@luma-build.invalid ] || return 0
+  git diff --name-only HEAD^ HEAD | grep -qE '^(packaging/rpm/(luma-developer-platform|google-figtree-fonts)\.spec|patches/(gtk4|libadwaita)/0000-luma-fedora-spec\.patch)$' || return 0
+  if [ -n "$cohort" ] && python3 -B -c 'import sys; sys.path.insert(0, "scripts/os/lib"); import package_releases as pr
+sys.exit(1 if any(pr.toolkit_differences(".", sys.argv[1], {})) else 0)' "$cohort"; then
+    say "toolkit sources unchanged since cohort ${cohort:0:8}; keeping it"
+  else
+    cohort=$rel
+    LUMA_INTERIM_MERGE= git push -q -f origin "$rel:refs/interim/cohort/$branch"
+    if [ -f "$ART/$rel/ci.json" ]; then
+      say "toolkit cohort run for ${rel:0:8} exists; using it"
+    else
+      say "toolkit release: building its cohort from ${rel:0:8}"
+      python3 -I "$HERE/ci.py" toolkit --commit "$rel" > "$W/toolkit.log" 2>&1 || true
+    fi
+  fi
+  local flags=(--commit "$cohort" --write config/os/desktop-toolkit-cohort.json)
+  [ $arm_later = 1 ] && flags+=(--partial)
+  python3 -I "$HERE/ci.py" cohort-pin "${flags[@]}" > "$W/cohort.log" 2>&1 \
+    || { cat "$W/cohort.log"; tail -20 "$W/toolkit.log" 2>/dev/null; die "toolkit cohort ${cohort:0:8} not pinnable (aarch64: tools/interim/ci-arm.sh ${cohort:0:12}, or pass --arm-later)"; }
+  GIT_AUTHOR_NAME="Luma interim release" GIT_AUTHOR_EMAIL=interim-release@luma-build.invalid \
+  GIT_COMMITTER_NAME="Luma interim release" GIT_COMMITTER_EMAIL=interim-release@luma-build.invalid \
+    git commit -q -a -m "ci: admit the interim toolkit cohort (${cohort:0:12})" \
+      -m "Release-through: $(git log -1 --format=%B "$rel" | sed -n 's/^Release-through: //p')"
+  say "toolkit cohort ${cohort:0:8} pinned: $(cat "$W/cohort.log")"
+}
+
+merge_of() { # merge_of COMMIT: the merge commit (COMMIT, or the merge under its release and cohort commits)
+  local c; c=$(git rev-parse "$1")
+  while [ "$(git log -1 --format=%ae "$c")" = interim-release@luma-build.invalid ]; do c=$(git rev-parse "$c^1"); done
+  echo "$c"
 }
 
 rules() { # rules BASE MERGE: rules 1-3 in the pinned Fedora image the Source checks use
   local base=$1 merge=$2 toolkit=0 changed
   local change; change=$(merge_of "$merge")
   changed=$(git diff --name-only "$base" "$merge")
-  grep -qE '^(scripts/os/admit-desktop-toolkit.py|config/os/desktop-toolkit-provider-driver-equivalence.json|scripts/os/build-desktop-toolkit.sh|scripts/packages/build-(gtk4|libadwaita|luma-developer-platform|figtree-fonts).sh|patches/(gtk4|libadwaita)/|src/luma-platform/|packaging/rpm/(luma-developer-platform|google-figtree-fonts).spec)' <<< "$changed" && toolkit=1
+  grep -qE '^(scripts/os/admit-desktop-toolkit.py|config/os/desktop-toolkit-cohort.json|scripts/os/lib/package_releases.py|config/os/desktop-toolkit-provider-driver-equivalence.json|scripts/os/build-desktop-toolkit.sh|scripts/packages/build-(gtk4|libadwaita|luma-developer-platform|figtree-fonts).sh|patches/(gtk4|libadwaita)/|src/luma-platform/|packaging/rpm/(luma-developer-platform|google-figtree-fonts).spec)' <<< "$changed" && toolkit=1
   grep -qE '^(GTK4|LIBADWAITA|FIGTREE|LUMA_DEVELOPER_PLATFORM)_' <(git diff "$base" "$merge" -- config/desktop/inputs.env | sed -n 's/^[-+]//p') && toolkit=1
   podman run --rm --security-opt label=disable --pull=never -v "$W:$W" -w "$W/src" \
     -v "$HERE/gh:/opt/interim-gh/gh:ro" -v "$HERE/sync-noop:/opt/interim-gh/sync:ro" -v "$ROOT/cache/gh:/opt/interim-gh/cache:ro" \
+    -v "$ART:/opt/interim-artifacts:ro" -e LUMA_INTERIM_TOOLKIT=/opt/interim-artifacts \
     -e LUMA_INTERIM_GH_CACHE=/opt/interim-gh/cache -e PATH=/opt/interim-gh:/usr/bin:/bin -e TOOLKIT=$toolkit \
     -e BASE="$base" -e HEAD_REV="$change" localhost/luma-interim-ci:2 bash -c '
       set -uo pipefail; git config --global --add safe.directory "*"; fail=0
@@ -112,6 +150,10 @@ rules() { # rules BASE MERGE: rules 1-3 in the pinned Fedora image the Source ch
       step "release notes validate" python3 scripts/os/lib/release_notes.py validate --repo .
       if [ "$TOOLKIT" = 1 ]; then
         for arch in x86_64 aarch64; do
+          # An interim cohort pinned for x86_64 alone (--arm-later): the aarch64 one is owed.
+          if python3 -c "import json,sys; p=json.load(open(\"config/os/desktop-toolkit-cohort.json\")).get(\"interim\"); sys.exit(0 if p and \"$arch\" not in p[\"records\"] else 1)"; then
+            echo "== toolkit admission ($arch)"; echo "OWED rule: no interim $arch cohort pinned yet"; continue
+          fi
           step "toolkit admission ($arch)" python3 scripts/os/admit-desktop-toolkit.py --architecture $arch --output /tmp/toolkit-$arch
         done
       fi
