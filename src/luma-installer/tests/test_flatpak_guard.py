@@ -332,6 +332,22 @@ class Declarations(FakeFlatpak, unittest.TestCase):
             self.assertEqual(flatpak_guard._split_mode(r"xdg-data/luma/a\:ro"), (r"xdg-data/luma/a\:ro", ""))
             self.assertEqual(flatpak_guard._split_mode(r"xdg-data/luma/a\:ro:create"), (r"xdg-data/luma/a\:ro", "create"))
 
+    def test_home_and_host_are_full_control_and_keep_their_covers(self):
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            self.install(data / "flatpak", "org.example.Files", "home;")
+            self.install(data / "flatpak", "org.example.Viewer", "home:ro;")
+            runner, _calls = self.fake_flatpak(data, system)
+            rows = {}
+            store = mock.Mock()
+            store.store.set.side_effect = lambda table, entry, app, value: rows.__setitem__(app, value)
+            store.store.delete.side_effect = lambda table, entry, app: rows.pop(app, None)
+            store.store.lookup.return_value = {}
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
+                added = flatpak_guard.assert_applications(runner=runner, data_home=data, store=store)
+            self.assertEqual(rows, {"org.example.Files": ["yes"]})  # a read-only home cannot rename anything
+            self.assertEqual(added["org.example.Files"], list(flatpak_guard.CORE))  # covers only, best effort
+
     def test_home_and_host_get_the_cover_in_their_own_override(self):
         with Session() as session:
             data, system = session.home / ".local/share", session.home / "system"
@@ -478,7 +494,7 @@ class UserDirs(FakeFlatpak, unittest.TestCase):
             self.assertIn('XDG_DOWNLOAD_DIR="$HOME/Downloads"', (session.home / ".config/user-dirs.dirs").read_text())
 
 
-class Authority(unittest.TestCase):
+class Authority(FakeFlatpak, unittest.TestCase):
     """Luma's record only ever narrows an override; it never widens one by itself."""
 
     def test_narrowed_never_widens(self):
@@ -508,16 +524,59 @@ class Authority(unittest.TestCase):
         self.assertNotIn("!xdg-music", files)
         self.assertEqual(out["Session Bus Policy"], {"org.freedesktop.impl.portal.*": "none"})
 
-    def test_forget_removes_luma_s_state(self):
+    def leftovers(self, data, app):
+        return [path for path in (data / "flatpak/overrides" / app,
+                                  data / "luma/installer/permission-backups" / f"{app}.json",
+                                  data / "luma/installer/permission-backups" / f"{app}.luma.json",
+                                  data / "luma/installer/flatpak-guard/locked" / f"{app}.json") if path.exists()]
+
+    def seed(self, data, app, original):
+        backups = data / "luma/installer/permission-backups"
+        backups.mkdir(parents=True, exist_ok=True)
+        (backups / f"{app}.json").write_text(json.dumps({"flatpak_id": app, "original_override": original}))
+        (backups / f"{app}.luma.json").write_text("{}")
+        locked = data / "luma/installer/flatpak-guard/locked"
+        locked.mkdir(parents=True, exist_ok=True)
+        (locked / f"{app}.json").write_text("{}")
+        (data / "flatpak/overrides").mkdir(parents=True, exist_ok=True)
+        (data / "flatpak/overrides" / app).write_text("[Context]\nfilesystems=home;!~/.ssh;!xdg-data/luma;\n")
+
+    def test_forget_leaves_nothing_of_luma_s_behind(self):
         with Session() as session:
             data = session.home / ".local/share"
+            app = "org.example.Gone"
+            self.seed(data, app, "[Context]\nfilesystems=xdg-music;\n")
             with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
-                state = flatpak_permissions._state_path("org.example.Gone")
-                state.parent.mkdir(parents=True)
-                state.write_text("{}")
-                flatpak_permissions.forget("org.example.Gone")
-                self.assertFalse(state.exists())
-                flatpak_permissions.forget("org.example.Gone")  # twice is fine
+                flatpak_permissions.forget(app, installed=False)
+                self.assertEqual(self.leftovers(data, app), [])
+                flatpak_permissions.forget(app, installed=False)  # twice is fine
+
+    def test_forget_with_a_copy_still_installed_restores_only_the_narrowed_original(self):
+        with Session() as session:
+            data = session.home / ".local/share"
+            app = "org.example.Kept"
+            self.seed(data, app, "[Context]\nfilesystems=xdg-music;host;\n")
+            metadata = "[Application]\nname=org.example.Kept\n\n[Context]\nfilesystems=xdg-music;\n"
+            runner = lambda command, **_: subprocess.CompletedProcess(command, 0, metadata, "")  # noqa: E731
+            with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
+                flatpak_permissions.forget(app, installed=True, runner=runner)
+            restored = (data / "flatpak/overrides" / app).read_text()
+            self.assertIn("xdg-music", restored)
+            self.assertNotIn("host", restored)
+            self.assertEqual(self.leftovers(data, app), [data / "flatpak/overrides" / app])
+
+    def test_the_guard_cleans_up_after_any_removal_and_writes_nothing_for_it(self):
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            self.install(data / "flatpak", "org.example.Stays", "xdg-documents;")
+            self.seed(data, "org.example.Removed", "[Context]\nfilesystems=xdg-music;\n")
+            runner, calls = self.fake_flatpak(data, system)
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system), \
+                    mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
+                flatpak_guard.assert_applications(runner=runner, data_home=data)
+                flatpak_guard.assert_applications(runner=runner, data_home=data)
+            self.assertEqual(self.leftovers(data, "org.example.Removed"), [])
+            self.assertFalse([c for c in calls if c[-1] == "org.example.Removed"])
 
     def test_apply_writes_the_override_once_with_the_guard_in_it(self):
         with Session() as session:
