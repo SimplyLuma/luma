@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.6%{?dist}
+Release:        1.luma.7%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -87,7 +87,7 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
-* Wed Nov 25 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Wed Nov 25 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.7
 - Sync for apps (ADR-057): org.projectluma.impl.portal.Sync for the Sync
   portal; app identity from the deployed commit's signature against the
   signed app registry; keep-both records, assets and leases with a
