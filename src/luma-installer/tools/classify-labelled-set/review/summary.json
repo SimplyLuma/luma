@@ -1,0 +1,25 @@
+{
+  "ubuntu-24.04": {
+    "rows": 7000,
+    "inspected_rows": 1252,
+    "download_bytes": 4333589674,
+    "unanimous": 5441,
+    "disagree": 442,
+    "no-metadata": 1039,
+    "metadata-conflict": 78,
+    "audited": 272,
+    "queued": 1831
+  },
+  "fedora-45": {
+    "rows": 3000,
+    "inspected_rows": 1270,
+    "download_bytes": 10667833305,
+    "unanimous": 1454,
+    "disagree": 294,
+    "no-metadata": 1232,
+    "metadata-conflict": 20,
+    "audited": 73,
+    "queued": 1619
+  },
+  "note": "after the Section and rpm Group votes (curate.py --recompute); queued includes the audit sample"
+}

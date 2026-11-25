@@ -104,7 +104,10 @@ def read_map() -> dict[str, list[tuple[str, str]]]:
         if line.startswith("["):
             section = line.strip("[] ")
             continue
-        pattern, kind = line.rsplit(None, 1)
+        if section == "rpm-group":  # group names hold spaces: the class is the last word
+            pattern, kind = line.rsplit(None, 1)
+        else:
+            pattern, kind = line.rsplit(None, 1)
         sections[section].append((pattern.strip(), kind))
     return sections
 
@@ -127,12 +130,19 @@ def appstream_types(meta: Path, family: str) -> dict[str, set[str]]:
     return found
 
 
+DEBIAN_SECTIONS: dict[str, str] = {}
+
+
 def debtags(meta: Path) -> dict[str, set[str]]:
+    """Debian's debtags by package name; also fills DEBIAN_SECTIONS (Debian's Section field)."""
     tags: dict[str, set[str]] = {}
     for path in sorted((meta / "debian").glob("trixie-*-Packages.xz")):
         for stanza in lzma.open(path, "rt", errors="replace").read().split("\n\n"):
             name = re.search(r"^Package: (\S+)", stanza, re.M)
             tag = re.search(r"^Tag: (.*(?:\n .*)*)", stanza, re.M)
+            section = re.search(r"^Section: (\S+)", stanza, re.M)
+            if name and section:
+                DEBIAN_SECTIONS[name.group(1)] = section.group(1).rsplit("/", 1)[-1]
             if name and tag:
                 tags[name.group(1)] = {item.strip() for item in tag.group(1).replace("\n", " ").split(",") if item.strip()}
     return tags
@@ -157,8 +167,22 @@ def _debtags_class(tags: set[str], rules: list[tuple[str, str]]) -> str:
 
 
 def metadata_opinion(name: str, family: str, appstream: dict, tags: dict, groups: dict,
-                     mapping: dict) -> dict:
+                     mapping: dict, fields: dict | None = None) -> dict:
     sources: dict[str, str] = {}
+    fields = fields or {}
+    section = (fields.get("Section") or "").rsplit("/", 1)[-1]
+    if family == "deb" and section:
+        kind = next((kind for pattern, kind in mapping["section"] if fnmatchcase(section, pattern)), "")
+        debian = DEBIAN_SECTIONS.get(name, "")
+        if not kind and debian:  # Debian's finer section where Ubuntu's abstains (node-* in web -> javascript)
+            kind = next((kind for pattern, kind in mapping["section"] if fnmatchcase(debian, pattern)), "")
+        if kind:
+            sources["section"] = kind
+    group = fields.get("Group") or ""
+    if family == "rpm" and group and group != "Unspecified":
+        kind = next((kind for pattern, kind in mapping["rpm-group"] if fnmatchcase(group, pattern)), "")
+        if kind:
+            sources["rpm-group"] = kind
     types = appstream.get(name, set())
     order = ("desktop-application", "desktop", "console-application")
     kinds = {kind for pattern, kind in mapping["appstream"] for value in types if fnmatchcase(value, pattern)}
@@ -242,7 +266,7 @@ def curate(family: str, meta: Path, work: Path, names: list[str], commit: str) -
     entries = {}
     for row in rows:
         name = row["package"]["name"]
-        opinion = metadata_opinion(name, family, appstream, tags, groups, mapping)
+        opinion = metadata_opinion(name, family, appstream, tags, groups, mapping, row["package"]["fields"])
         entries[name] = entry(row, results[name], opinion)
     counts = defaultdict(int)
     for value in entries.values():
@@ -256,7 +280,42 @@ def curate(family: str, meta: Path, work: Path, names: list[str], commit: str) -
     return data, stats
 
 
+def recompute(meta: Path, curated: Path, queues: Path) -> dict:
+    """Recompute the metadata opinions, agreement and queue of an existing list (no classification)."""
+    data = json.loads(curated.read_text())
+    release = data["release"]
+    family = "deb" if release.startswith("ubuntu") else "rpm"
+    packages = bc.load_ubuntu(meta) if family == "deb" else bc.load_fedora(meta)
+    mapping = read_map()
+    appstream = appstream_types(meta, family)
+    tags = debtags(meta) if family == "deb" else {}
+    groups = comps_groups(meta) if family == "rpm" else {}
+    counts = defaultdict(int)
+    for name, value in data["entries"].items():
+        opinion = metadata_opinion(name, family, appstream, tags, groups, mapping, packages.get(name, {}))
+        default = value.get("default", value["kind"])
+        agreement = ("unanimous" if opinion["class"] and opinion["class"] == default else
+                     "disagree" if opinion["class"] and opinion["class"] != "conflict" else
+                     "metadata-conflict" if opinion["class"] == "conflict" else "no-metadata")
+        if value.get("agreement") != "reviewed":
+            value.update(metadata=opinion, agreement=agreement,
+                         source="classifier+metadata" if agreement == "unanimous" else "classifier")
+        counts[value["agreement"]] += 1
+    data["counts"] = dict(sorted(counts.items()))
+    curated.write_text(review_queue.canonical(data))
+    rows, unanimous, audited = review_queue.queue_rows(data["entries"], release)
+    review_queue.write_queue(queues / f"queue-{release}.tsv", rows)
+    return {"rows": len(data["entries"]), **counts, "audited": audited, "queued": len(rows)}
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--recompute":
+        meta, queues = Path(sys.argv[2]), Path(sys.argv[3])
+        summary = {}
+        for curated in sys.argv[4:]:
+            summary[Path(curated).name] = recompute(meta, Path(curated), queues)
+            print(Path(curated).name, summary[Path(curated).name], flush=True)
+        return 0
     parser = argparse.ArgumentParser()
     parser.add_argument("meta", type=Path)
     parser.add_argument("work", type=Path)
