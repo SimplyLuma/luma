@@ -12,8 +12,8 @@ request), plus a fixed-seed 5 % audit sample of the rest (unanimous entries and 
 entries without a vote: decisive application or workspace, no notice, no choice). Rows are ranked by installs; "review" says
 which to review ("yes": the top rows; "audit": the sample; "long-tail": left to the
 classifier's safe default at install time, no curated entry). A reviewer fills "decision"
-(a kind from luma_installer.classify.KINDS other than choice, or "keep" for the classifier's
-outcome) and "reviewer", and may add a "note"; ``apply`` writes those rows into the curated
+(a kind from luma_installer.classify.KINDS other than choice, "choice:<kind>|<kind>" for an
+adjudicated choice, or "keep" for the classifier's outcome) and "reviewer", and may add a "note"; ``apply`` writes those rows into the curated
 list (per-entry source "review:<reviewer>") and bumps its list_version. Reports
 from people or Luma ("this was installed as the wrong class") use
 data/classify/wrong-class-report.schema.json and land in the same queue.
@@ -105,7 +105,17 @@ def apply(queue: Path, curated: Path) -> int:
             entry["choices"] = row["choices"].split("|")
         if decision == "keep" and row.get("notice"):
             entry["notice"] = row["notice"]
-        if decision != "keep":
+        if decision.startswith("choice:"):  # an adjudicated choice: "choice:workspace|system-tool"
+            kinds = tuple(decision[len("choice:"):].split("|"))
+            if len(kinds) < 2 or any(kind not in c.KINDS or kind == c.CHOICE for kind in kinds):
+                raise SystemExit(f"{row['name']}: {decision!r} is not a choice of kinds")
+            outcome = c._with_defaults(c.Classification(c.CHOICE, (), choices=kinds))
+            entry.update({"kind": c.CHOICE, "choices": list(kinds), "default": outcome.default, "ask": outcome.ask})
+            if outcome.notice:
+                entry["notice"] = outcome.notice
+            else:
+                entry.pop("notice", None)
+        elif decision != "keep":
             if decision not in c.KINDS or decision == c.CHOICE:
                 raise SystemExit(f"{row['name']}: {decision!r} is not a kind")
             entry.update({"kind": decision, "default": decision, "ask": False})

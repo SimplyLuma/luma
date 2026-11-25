@@ -490,7 +490,7 @@ class BlindRoundOne(unittest.TestCase):
         other = package("budgie-wm-data", "/usr/share/budgie-wm/x.xml")
         result = c.classify(Request(other, dependents=(package("budgie-wm", "/usr/bin/budgie-wm",
                                                                depends=("budgie-wm-data",)),), curated=False))
-        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "data"))  # round 5: a data add-on
+        self.assertEqual(result.kind, c.WORKSPACE)  # round 6: data of a desktop component without code is inert
 
     def test_e_session_daemons_are_desktop_components_never_workspace(self):
         agent = package("polkit-kde-agent-1", "/usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1",
@@ -663,7 +663,8 @@ class PackageFacts(unittest.TestCase):
         ibus = PackageInfo("ibus", family="rpm", depends=("ibus-gtk3",), files=("/usr/bin/ibus-daemon",
                                                                                 "/etc/xdg/autostart/ibus.desktop"),
                            autostart=(("/etc/xdg/autostart/ibus.desktop", "ibus-daemon --xim"),))
-        self.assertEqual(c.classify(Request(module, dependents=(ibus,))).kind, c.WORKSPACE)
+        result = c.classify(Request(module, dependents=(ibus,)))  # round 6: an input-method module (ADR rule 4)
+        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "session"))
 
     def test_a_file_manager_plugin_with_a_privileged_helper_is_a_choice(self):
         sharing = package("kdenetwork-filesharing",
@@ -1022,6 +1023,184 @@ class HardCases(unittest.TestCase):
         data = result.to_json()
         self.assertEqual(data["kind"], c.APPLICATION)
         self.assertEqual(data["parts"][1]["kind"], c.SYSTEM_MODULE)
+
+
+class BlindAuditRules(unittest.TestCase):
+    """Round 6: the blind audit's recurring faults and ADR gaps, as general rules."""
+
+    def test_a_module_of_a_system_module_follows_its_server(self):
+        for top in (package("libnginx-mod-mail", "/usr/lib/nginx/modules/ngx_mail_module.so",
+                            "/usr/share/nginx/modules-available/mod-mail.conf"),
+                    package("libapache2-mod-fcgid", "/usr/lib/apache2/modules/mod_fcgid.so",
+                            "/etc/apache2/mods-available/fcgid.load"),
+                    package("samba-vfs-modules", "/usr/lib/x86_64-linux-gnu/samba/vfs/acl_xattr.so"),
+                    package("libvirt-daemon-driver-vbox",
+                            "/usr/lib/x86_64-linux-gnu/libvirt/connection-driver/libvirt_driver_vbox.so"),
+                    package("libvirt-daemon-config-network", "/usr/share/libvirt/networks/default.xml"),
+                    package("vdr-femon", "/usr/lib64/vdr/libvdr-femon.so.13", family="rpm"),
+                    package("munin-plugins-extra", "/usr/share/munin/plugins/apc_nis"),
+                    package("sssd-nfs-idmap", "/usr/lib64/libnfsidmap/sss.so", family="rpm")):
+            self.assertEqual(run(top).kind, c.SYSTEM_MODULE, top.name)
+        # beside client commands: a choice; a file deeper than the module folder is not a module
+        contrib = package("postgresql-contrib", "/usr/bin/oid2name", "/usr/lib64/pgsql/hstore.so", family="rpm")
+        self.assertEqual(run(contrib).choices, (c.WORKSPACE, c.SYSTEM_MODULE))
+        docs = package("postgresql-docs", "/usr/lib64/pgsql/tutorial/complex.so", family="rpm")
+        self.assertNotIn(c.SYSTEM_MODULE, (run(docs).kind,) + run(docs).choices)
+
+    def test_a_fedora_daemon_in_usr_bin_is_decided_by_its_unit(self):
+        haproxy = package("haproxy", "/usr/bin/haproxy", "/usr/bin/halog", "/usr/share/man/man1/haproxy.1.gz",
+                          "/usr/lib/systemd/system/haproxy.service", "/usr/lib/sysusers.d/haproxy.conf", family="rpm")
+        self.assertEqual(run(haproxy).kind, c.SYSTEM_MODULE)
+        irqbalance = package("irqbalance", "/usr/bin/irqbalance", "/usr/share/man/man1/irqbalance.1.gz",
+                             "/etc/sysconfig/irqbalance", "/usr/lib/systemd/system/irqbalance.service", family="rpm")
+        self.assertEqual(run(irqbalance).kind, c.SYSTEM_MODULE)
+        # a command-line tool with a service named like it and no daemon state stays a workspace command
+        fio = package("fio", "/usr/bin/fio", "/usr/share/man/man1/fio.1.gz", "/usr/lib/systemd/system/fio.service")
+        self.assertEqual(run(fio).default, c.WORKSPACE)
+
+    def test_markers_of_a_sibling_package_never_decide(self):
+        base = package("erlang-base", "/usr/bin/epmd", "/usr/lib/systemd/system/epmd.service",
+                       fields={"Source": "erlang"})
+        tools = package("nslcd-utils", "/usr/bin/getent.ldap", "/usr/share/nslcd-utils/getent.py", depends=("nslcd",),
+                        fields={"Source": "nss-pam-ldapd"})
+        nslcd = package("nslcd", "/usr/sbin/nslcd", "/usr/lib/systemd/system/nslcd.service",
+                        fields={"Source": "nss-pam-ldapd"})
+        result = run(tools, nslcd)
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertTrue(any("another package of its source" in reason for reason in result.reasons))
+        self.assertEqual(run(base).kind, c.SYSTEM_MODULE)  # its own unit still decides
+
+    def test_add_on_of_names_an_application_with_a_window(self):
+        readline = package("readline-common", "/usr/share/readline/inputrc", fields={"Source": "readline"})
+        library = package("libreadline8t64", "/usr/lib/x86_64-linux-gnu/libreadline.so.8", depends=("readline-common",),
+                          fields={"Source": "readline"})
+        result = c.classify(Request(readline, (), dependents=(library,), curated=False))
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertFalse(result.add_on_of)
+        plugin = package("remmina-plugin-rdp", "/usr/lib/x86_64-linux-gnu/remmina/plugins/remmina-plugin-rdp.so",
+                         depends=("remmina",), fields={"Source": "remmina"})
+        remmina = app("remmina", fields={"Source": "remmina"})
+        result = run(plugin, remmina)
+        self.assertEqual((result.kind, result.add_on_of), (c.APPLICATION, "remmina"))
+
+    def test_a_program_whose_launcher_is_in_the_package_named_after_its_source(self):
+        bin_ = package("vlc-bin", "/usr/bin/vlc", "/usr/bin/cvlc", fields={"Source": "vlc"})
+        vlc = package("vlc", "/usr/share/applications/vlc.desktop", depends=("vlc-bin",), fields={"Source": "vlc"},
+                      desktop=(launcher("vlc", "/usr/bin/vlc --started-from-file %U", no_display=False),))
+        result = c.classify(Request(bin_, (), dependents=(vlc,), curated=False))
+        self.assertEqual(result.kind, c.APPLICATION)
+
+    def test_fonts_and_input_methods_outside_the_usual_paths(self):
+        fonts = package("liberation-narrow-fonts", "/etc/X11/fontpath.d/liberation-narrow-fonts",
+                        "/usr/share/fonts/liberation-narrow/LiberationSansNarrow-Bold.ttf", family="rpm")
+        self.assertEqual(run(fonts).add_on, "fonts")
+        scim = package("scim-gtk", "/usr/lib64/gtk-3.0/3.0.0/immodules/im-scim.so", family="rpm")
+        self.assertEqual((run(scim).kind, run(scim).add_on), (c.DEVICE_ADD_ON, "session"))
+
+    def test_boot_chain_greeters_and_printer_drivers_are_system_modules(self):
+        for top in (package("grub2-pc", "/boot/grub2/grub.cfg", "/etc/grub2.cfg", family="rpm"),
+                    package("shim-x64", "/boot/efi/EFI/fedora/shimx64.efi", family="rpm"),
+                    package("initramfs-tools-bin", "/usr/lib/initramfs-tools/bin/wait-for-root"),
+                    package("terminus-fonts-grub2", "/usr/share/grub/ter-x16n.pf2", family="rpm"),
+                    package("lightdm-gtk", "/usr/bin/lightdm-gtk-greeter", "/usr/share/xgreeters/lightdm-gtk-greeter.desktop",
+                            family="rpm"),
+                    package("sddm-theme-debian-maui", "/usr/share/sddm/themes/debian-maui/Main.qml",
+                            "/usr/share/sddm/themes/debian-maui/background.png"),
+                    package("printer-driver-cjet", "/usr/bin/cjet"),
+                    package("printer-driver-all", depends=("printer-driver-cjet", "printer-driver-hpcups"))):
+            self.assertEqual(run(top).kind, c.SYSTEM_MODULE, top.name)
+
+    def test_plugin_packs_for_open_standards_are_device_add_ons(self):
+        for top in (package("swh-plugins", "/usr/lib/ladspa/amp_1181.so"),
+                    package("lv2-fabla", "/usr/lib64/lv2/fabla.lv2/fabla.so", family="rpm"),
+                    package("alsa-plugins-usbstream", "/usr/lib64/alsa-lib/libasound_module_pcm_usb_stream.so",
+                            family="rpm")):
+            self.assertEqual(run(top).kind, c.DEVICE_ADD_ON, top.name)
+
+    def test_window_managers_and_their_decorators_are_desktop_components(self):
+        plugins = package("compiz-plugins-experimental", "/usr/lib64/compiz/libfireflies.so", family="rpm")
+        self.assertEqual(run(plugins).kind, c.SYSTEM_MODULE)
+        emerald = app("emerald-theme-manager", "/usr/bin/emerald", "/usr/lib64/emerald/engines/libtruglass.so",
+                      family="rpm")
+        self.assertEqual(run(emerald).choices, (c.SYSTEM_MODULE, c.APPLICATION))
+
+    def test_distribution_identity_is_image_has_name(self):
+        for top in (package("fedora-release-server", depends=("fedora-release-common",), family="rpm"),
+                    package("base-files", "/usr/lib/os-release", "/etc/issue")):
+            result = run(top)
+            self.assertEqual(result.kind, c.WORKSPACE, top.name)
+            self.assertIn(c.IMAGE_HAS_NAME, result.flags)
+
+    def test_parts_of_a_package_manager_front_end_take_its_choice(self):
+        common = package("aptitude-common", "/usr/share/aptitude/aptitude-defaults", fields={"Source": "aptitude"})
+        aptitude = package("aptitude", "/usr/bin/aptitude", depends=("libapt-pkg6.0t64", "aptitude-common"),
+                           fields={"Source": "aptitude"})
+        result = c.classify(Request(common, (), dependents=(aptitude,), curated=False))
+        self.assertEqual(result.choices, (c.WORKSPACE, c.SYSTEM_TOOL))
+        software = package("gnome-software", "/usr/bin/gnome-software", depends=("packagekit", "gnome-software-common"),
+                           fields={"Source": "gnome-software"},
+                           desktop=(launcher("org.gnome.Software", "gnome-software", no_display=False,
+                                             categories=("System",)),))
+        data = package("gnome-software-common", "/usr/share/swcatalog/xml/org.gnome.Software.Featured.xml",
+                       fields={"Source": "gnome-software"})
+        result = c.classify(Request(data, (), dependents=(software,), curated=False))
+        self.assertEqual(result.choices, (c.APPLICATION, c.SYSTEM_TOOL))
+        hook = package("PackageKit-command-not-found", "/usr/libexec/pk-command-not-found", "/etc/profile.d/PackageKit.sh",
+                       depends=("PackageKit",), family="rpm")
+        self.assertEqual(run(hook).choices, (c.WORKSPACE, c.SYSTEM_TOOL))
+        gdebi = package("gdebi-core", "/usr/bin/gdebi", depends=("python3-apt",))
+        self.assertEqual(run(gdebi).kind, c.CHOICE)
+
+    def test_session_roles_make_a_desktop_component(self):
+        dunst = package("dunst", "/usr/bin/dunst", "/usr/lib/systemd/user/dunst.service",
+                        "/usr/share/dbus-1/services/org.knopwob.dunst.service",
+                        fields={"Description": "dmenu-ish notification-daemon"},
+                        session_services=(("/usr/share/dbus-1/services/org.knopwob.dunst.service", "/usr/bin/dunst"),))
+        self.assertIn(c.SYSTEM_MODULE, run(dunst).choices)
+        agent = package("gcr4", "/usr/bin/gcr-viewer-gtk4", "/usr/lib/systemd/user/gcr-ssh-agent.service",
+                        "/usr/libexec/gcr-ssh-agent")
+        self.assertIn(c.SYSTEM_MODULE, run(agent).choices)
+        migration = package("user-session-migration", "/usr/bin/session-migration",
+                            "/usr/lib/systemd/user/session-migration.service")
+        self.assertEqual(run(migration).kind, c.WORKSPACE)
+
+    def test_desktop_component_data_is_inert(self):
+        data = package("mate-panel-common", "/usr/share/mate-panel/layouts/default.layout", fields={"Source": "mate-panel"})
+        panel = package("mate-panel", "/usr/bin/mate-panel", "/etc/xdg/autostart/mate-panel.desktop",
+                        depends=("mate-panel-common",), fields={"Source": "mate-panel"},
+                        autostart=(("/etc/xdg/autostart/mate-panel.desktop", "mate-panel"),))
+        self.assertEqual(c.classify(Request(data, (), dependents=(panel,), curated=False)).kind, c.WORKSPACE)
+
+    def test_etc_only_configuration_and_web_applications(self):
+        profile = package("console-login-helper-messages-profile", "/etc/profile.d/clhm.sh",
+                          "/usr/share/console-login-helper-messages/profile.sh", family="rpm")
+        self.assertEqual(run(profile).kind, c.SYSTEM_MODULE)
+        web = package("phpmyadmin", "/etc/phpmyadmin/apache.conf", "/usr/share/phpmyadmin/index.php")
+        self.assertEqual(run(web).kind, c.SYSTEM_MODULE)
+
+    def test_sudo_front_ends_and_score_file_games(self):
+        self.assertEqual(run(package("lxqt-sudo", "/usr/bin/lxsudo", "/usr/bin/lxsu")).kind, c.SYSTEM_TOOL)
+        game = app("qascade", "/var/lib/games/qascade.hscr", setuid=("/usr/bin/qascade",), family="rpm")
+        result = run(game)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertFalse(result.ask)
+
+    def test_a_capture_application_is_a_choice(self):
+        etherape = app("etherape", depends=("libpcap",), family="rpm")
+        self.assertEqual(run(etherape).choices, (c.APPLICATION, c.SYSTEM_TOOL))
+
+    def test_a_system_marker_without_a_curated_decision_is_asked(self):
+        # an sbin program left in the workspace by another rule (a language binding here)
+        development = package("libfoo-dev", "/usr/include/foo.h", "/usr/sbin/foo-admin")
+        result = run(development)
+        self.assertEqual((result.kind, result.default, result.ask), (c.CHOICE, c.WORKSPACE, True))
+        self.assertEqual(result.choices, (c.WORKSPACE, c.SYSTEM_TOOL))
+        # udev rules a result does not carry as a device request
+        rules = package("python3-bar", "/usr/lib/python3/dist-packages/bar.py", "/usr/lib/udev/rules.d/60-bar.rules")
+        self.assertTrue(run(rules).ask)
+        # nothing to ask: a plain command-line tool, and packages the image provides
+        self.assertFalse(run(package("jq", "/usr/bin/jq")).ask)
+        self.assertFalse(run(package("python3-plain", "/usr/lib/python3/dist-packages/plain.py")).ask)
 
 
 if __name__ == "__main__":

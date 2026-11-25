@@ -64,6 +64,7 @@
 /usr/share/konsole/*.colorscheme
 
 [fonts]
+/etc/X11/fontpath.d/*
 /usr/share/fonts/*
 /usr/share/fontconfig/conf.avail/*
 /etc/fonts/conf.avail/*
@@ -74,6 +75,17 @@
 /var/lib/defoma/*
 
 [codecs]
+# Plugin packs for open plugin standards, loaded by any host (ADR rule 4)
+/usr/lib*/ladspa/*
+/usr/lib/*/ladspa/*
+/usr/lib*/lv2/*
+/usr/lib/*/lv2/*
+/usr/lib*/dssi/*
+/usr/lib/*/dssi/*
+/usr/lib*/frei0r-1/*
+/usr/lib/*/frei0r-1/*
+/usr/lib*/alsa-lib/*
+/usr/lib/*/alsa-lib/*
 /usr/lib*/gstreamer-1.0/*
 /usr/lib*/libavcodec.so*
 /usr/lib*/libavformat.so*
@@ -93,6 +105,10 @@
 /etc/sane.d/*
 
 [session]
+/usr/lib*/gtk-*/*/immodules/*
+/usr/lib/*/gtk-*/*/immodules/*
+/usr/lib*/qt*/plugins/platforminputcontexts/*
+/usr/lib/*/qt*/plugins/platforminputcontexts/*
 # thumbnailers, panel plugins and file-manager plugins of the desktop
 /usr/share/thumbnailers/*
 /usr/lib*/xfce4/panel/plugins/*
@@ -150,3 +166,86 @@
 /usr/lib/*/qt*/plugins/dolphin/* dolphin
 /usr/lib*/qt*/plugins/kf*/kfileitemaction/* dolphin
 /usr/lib/*/qt*/plugins/kf*/kfileitemaction/* dolphin
+
+[system]
+# Plugin, module and configuration folders of system daemons: a package with files here
+# goes with its daemon (ADR rule 4: a module of a system module). '=': directly in that folder.
+/usr/lib/nginx/modules/*
+/usr/lib*/nginx/modules/*
+/usr/share/nginx/modules-available/*
+/usr/lib/apache2/modules/*
+/etc/apache2/mods-available/*
+/usr/lib*/httpd/modules/*
+/etc/httpd/conf.modules.d/*
+/usr/lib/*/samba/vfs/*
+/usr/lib*/samba/vfs/*
+/usr/lib/*/samba/ldb/*
+/usr/lib*/samba/ldb/*
+/usr/lib*/libvirt/connection-driver/*
+/usr/lib/*/libvirt/connection-driver/*
+/usr/lib*/libvirt/storage-backend/*
+/usr/lib/*/libvirt/storage-backend/*
+/usr/lib*/libvirt/storage-file/*
+/usr/lib/*/libvirt/storage-file/*
+/usr/share/libvirt/networks/*
+/usr/share/libvirt/nwfilter/*
+/etc/libvirt/qemu/networks/*
+/etc/libvirt/nwfilter/*
+/usr/lib*/vdr/*
+/usr/lib/vdr/*
+/etc/sysconfig/vdr-plugins.d/*
+/usr/share/munin/plugins/*
+/etc/munin/plugin-conf.d/*
+/usr/lib*/sssd/*
+/usr/lib/*/sssd/*
+/usr/lib*/libnfsidmap/*
+/usr/lib/*/libnfsidmap/*
+=/usr/lib*/pgsql/*.so
+/usr/share/pgsql/extension/*
+/usr/lib/postgresql/*/lib/*
+/usr/share/postgresql/*/extension/*
+/etc/news/*
+/usr/libexec/news/*
+/usr/libexec/initial-setup/*
+/usr/share/initial-setup/*
+# web-server configuration of a web application (it goes with that server)
+/etc/apache2/conf-available/*
+/etc/apache2/sites-available/*
+/etc/httpd/conf.d/*
+/etc/nginx/conf.d/*
+/etc/nginx/sites-available/*
+/etc/lighttpd/conf-available/*
+/etc/*/apache.conf
+/etc/*/apache2.conf
+/etc/*/lighttpd.conf
+
+[system-names]
+# Package names that are system modules by convention: Debian's CUPS printer drivers.
+printer-driver-*
+
+[session-roles]
+# A user unit, session service or autostart entry fills a session role the host shell fills
+# when its name or its package's description matches (lower case): a desktop component.
+*notification-daemon*
+*notification daemon*
+*notification server*
+org.freedesktop.*notifications*.service
+*ssh-agent*
+*ssh agent*
+*keyring-daemon*
+*global shortcut*
+*globalaccel*
+*authentication agent*
+*polkit*agent*
+
+[window-managers]
+# Code of standalone window managers, their decorators and plugins: a desktop component.
+/usr/bin/compiz
+/usr/bin/compiz-manager
+/usr/bin/emerald
+/usr/lib*/compiz/*.so
+/usr/lib/*/compiz/*.so
+/usr/lib*/emerald/*.so
+/usr/lib/*/emerald/*.so
+/usr/lib*/qt*/plugins/org.kde.kdecoration*/*
+/usr/lib/*/qt*/plugins/org.kde.kdecoration*/*

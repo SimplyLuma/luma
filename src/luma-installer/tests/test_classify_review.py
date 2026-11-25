@@ -57,6 +57,26 @@ class Queue(unittest.TestCase):
             self.assertEqual(data["entries"]["disputed"]["source"], "review:review-agent")
             self.assertNotIn("choices", data["entries"]["disputed"])
 
+    def test_an_adjudicated_choice_is_applied_with_its_default_and_notice(self):
+        with tempfile.TemporaryDirectory() as folder:
+            curated = Path(folder) / "c.json"
+            curated.write_text(review_queue.canonical({"format": 1, "release": "fedora-45", "entries": {
+                "lorax": {"kind": c.WORKSPACE, "default": c.WORKSPACE, "agreement": "unanimous"}}}))
+            queue = Path(folder) / "q.tsv"
+            row = review_queue._row("fedora-45", "lorax", {"kind": c.WORKSPACE}, "audit")
+            row.update(decision="choice:workspace|system-tool", reviewer="adjudicator")
+            review_queue.write_queue(queue, [row])
+            self.assertEqual(review_queue.apply(queue, curated), 1)
+            entry = json.loads(curated.read_text())["entries"]["lorax"]
+            self.assertEqual((entry["kind"], entry["choices"], entry["default"], entry["ask"]),
+                             (c.CHOICE, [c.WORKSPACE, c.SYSTEM_TOOL], c.WORKSPACE, False))
+            self.assertIn("system tool", entry["notice"])
+            self.assertEqual(entry["agreement"], "reviewed")
+            row["decision"] = "choice:workspace|choice"
+            review_queue.write_queue(queue, [row])
+            with self.assertRaises(SystemExit):
+                review_queue.apply(queue, curated)
+
     def test_a_decision_needs_a_reviewer_and_a_kind(self):
         with tempfile.TemporaryDirectory() as folder:
             curated = Path(folder) / "c.json"

@@ -37,6 +37,10 @@
 # absolute paths, [admin-libraries] package names.
 
 [exec]
+lxsudo
+lxsu
+lxdoas
+lxqt-sudo
 pkexec
 *-pkexec
 *_pkexec
@@ -129,3 +133,32 @@ libdnf*
 librpm*
 libzypp*
 libalpm*
+python3-apt*
+python3-dnf*
+python3-libdnf*
+libtss2*
+tpm2-tss*
+
+[package-managers]
+# A package-manager front end links or runs one of these: its data, -common and backend
+# packages take its choice (ADR rule 2).
+libapt-pkg*
+libapt-inst*
+python3-apt*
+apt
+libdnf*
+python3-dnf*
+python3-libdnf*
+dnf
+dnf5
+librpm*
+libzypp*
+libalpm*
+libpackagekit*
+PackageKit
+PackageKit-glib
+packagekit
+
+[capture-libraries]
+# An application whose main function is packet capture links one of these: a choice with system tool.
+libpcap*

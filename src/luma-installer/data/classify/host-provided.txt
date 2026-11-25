@@ -215,3 +215,11 @@ container-selinux
 containernetworking-plugins
 netavark
 aardvark-dns
+
+[identity]
+# Distribution identity and edition packages: image-has-name, installed in the workspace for
+# that release, never on the host.
+fedora-release*
+generic-release*
+base-files
+lsb-release
