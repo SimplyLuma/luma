@@ -446,9 +446,9 @@ class Boundary(unittest.TestCase):
             session = session_boundary.view(runtime, inside, {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0", "XAUTHORITY": "/x"},
                                             accessibility=runtime / "a.a11y", bus_socket=runtime / "a.bus")
             sources = {mount.source.name: str(mount.inside) for mount in session.mounts}
+            # Never the session's PulseAudio socket (app_sound gives an application its own).
             self.assertEqual(sources, {"wayland-0": "/run/user/1000/wayland-0", "pipewire-0-application": "/run/user/1000/pipewire-0",
-                                       "native": "/run/user/1000/pulse/native", "a.a11y": "/run/user/1000/at-spi/bus",
-                                       "a.bus": "/run/user/1000/a.bus"})
+                                       "a.a11y": "/run/user/1000/at-spi/bus", "a.bus": "/run/user/1000/a.bus"})
             podman, bubblewrap = session.podman(), session.bubblewrap()
             for mount in session.mounts:
                 self.assertIn(f"{mount.source}:{mount.inside}:rw", podman)
