@@ -2,7 +2,7 @@
 
 Name:           luma-background
 Version:        0.1.0
-Release:        1.luma.6%{?dist}
+Release:        1.luma.5.creator20261007.1%{?dist}
 Summary:        Background activity for Luma apps: small agents that keep apps working
 License:        MPL-2.0
 URL:            https://projectluma.org/developer/kit/background-agents
@@ -142,7 +142,7 @@ grep -qx 'SystemdService=luma-background-wake.service' \
 %{_datadir}/polkit-1/actions/org.projectluma.background.policy
 
 %changelog
-* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.6
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
 - The Background portal backend has its own bus connection and answers only
   xdg-desktop-portal, checked by process.
 - Apps read only their own agent and login item; AgentChanged is sent to the
