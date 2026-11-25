@@ -449,6 +449,10 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 - aarch64 store path: Ubuntu ports archive, the device architecture's
   graphics routes; a first store build that falls back drops the package it
   kept.
+- ApplicationDirectory1: the Open With backend is held by its pidfd and an
+  undelivered ProcessFD is refused; the opening app is granted each document;
+  a store app's own launcher may be the person's default; an absent app is no
+  longer reported installed.
 
 * Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.111
 - Running applications' records are no longer trusted for the home folder,
