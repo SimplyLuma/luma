@@ -1,5 +1,23 @@
 # Viola Linux changes
 
+## 2026-11-24
+
+- Find on page in the page bar. Ctrl+F, or Find on page in the browser menu
+  (the phone's ⋯ panel), turns the bar's row into the find field: the query,
+  the engine's match count at its end ("2 of 4", "No matches"), Previous,
+  Next and Close. It searches as you type; Enter and Shift+Enter step and
+  wrap; Esc or Close clears the highlights and gives the page its focus back.
+  A click into the page keeps it open; another tab, page or reload closes it.
+  Engine patch 0010 puts the overlay's find channels into the bridge's
+  implemented contract. The active match is scrolled clear of the page bar
+  (on TV, into the middle of the screen); engine patch 0011 adds the match's
+  rect to find:result. Host release native54, engines native52 (x86) and
+  native53 (ARM).
+- A channel the engine's bridge refuses (an engine without it) no longer stops
+  the host: that one feature reports itself unavailable.
+- The launcher opens the installer's repair window, named for the problem,
+  when the signed installation needs repair.
+
 ## 2026-11-21
 
 - Two open windows no longer rewrite each other's active tab in the shared

@@ -276,6 +276,11 @@ class Daemon:
         self.companion_network_timer=None
         self.companion,self.companion_effects=self._make_companion(directory)
         self.registration=connection.register_object(PATH,Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0],self._call,None,None)
+        self._connect_listeners=set()
+        self._listener_subscription=connection.signal_subscribe('org.freedesktop.DBus','org.freedesktop.DBus',
+            'NameOwnerChanged','/org/freedesktop/DBus',None,Gio.DBusSignalFlags.NONE,
+            lambda _c,_s,_p,_i,_n,parameters:self._connect_listeners.discard(parameters.unpack()[0])
+            if not parameters.unpack()[2] else None)
         from .lifecycle import Recovery
         self.recovery=Recovery(lambda:self._schedule(self.model.refresh),
             later=lambda seconds,callback:GLib.timeout_add(max(1,int(seconds*1000)),callback),cancel=GLib.source_remove)
@@ -356,7 +361,7 @@ class Daemon:
             MessageDevices(directory,Path.home()/'.config/luma-connect/messages-phone.json',account=lambda:None).select_companion(fingerprint)
         downloads=GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or str(Path.home()/'Downloads')
         def reply_requested(request):
-            self.connection.emit_signal(None,PATH,BUS,'CompanionReplyRequested',GLib.Variant('(s)',(json.dumps(request),)))
+            self._emit_reply(request)
             app=Gio.DesktopAppInfo.new('org.projectluma.Connect.desktop')
             if app:app.launch([],None)
         holder.append(desktop.CompanionService(directory,downloads=downloads,name=desktop.desktop_name,
@@ -658,12 +663,14 @@ class Daemon:
             return
         # The existing native user API is retained; an independent sandbox UI
         # must prove the official signed Connect deployment, not merely a bus grant.
-        from .connect_ui_broker import require_connect_if_sandbox
+        from .connect_ui_broker import APP, require_connect_if_sandbox
         try:
-            require_connect_if_sandbox(_connection, _sender, method)
+            app, _sandboxed = require_connect_if_sandbox(_connection, _sender, method)
         except Exception:
             invocation.return_dbus_error('org.projectluma.Connect1.UI.Refused', 'Connect access is unavailable.')
             return
+        if app == APP:
+            self._remember_connect(_sender)
         if method=='GetQuickState':
             from .quick_state import quick_state
             invocation.return_value(self.GLib.Variant('(s)',(json.dumps(quick_state(self.latest,self.enabled)),)));return
@@ -871,6 +878,18 @@ class Daemon:
         if not self._schedule(work):
             invocation.return_dbus_error(BUS+'.Error.Busy','Connect is busy');return
         invocation.return_value(self.GLib.Variant('()',()))
+
+    def _emit_reply(self,request):
+        # The phone's notification goes to Connect alone: the signed Connect
+        # UI and Connect's own native processes that have called this
+        # service, never to every listener on the bus.
+        payload=self.GLib.Variant('(s)',(json.dumps(request),))
+        for listener in sorted(getattr(self,'_connect_listeners',())):
+            self.connection.emit_signal(listener,PATH,BUS,'CompanionReplyRequested',payload)
+
+    def _remember_connect(self,sender):
+        listeners=getattr(self,'_connect_listeners',None)
+        if listeners is not None and len(listeners)<64:listeners.add(sender)
 
     def close(self):
         if self.closed: return

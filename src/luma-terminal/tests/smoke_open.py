@@ -97,8 +97,9 @@ class DirectoryOpening(unittest.TestCase):
             self.assertEqual(directories(), original)
             self.assertFalse((root / 'SHOULD_NOT_EXIST').exists())
             self.assertFalse(Path('/source/SHOULD_NOT_EXIST').exists())
-            # An executable file (Filer's Run) runs in a session in its folder;
-            # a file without the executable bit still does nothing.
+            # An executable file (Filer's Run, through RunProgram from this
+            # host caller) runs in a session in its folder; Open over D-Bus
+            # never runs it; a file without the executable bit does nothing.
             programs = root / 'programs $(touch SHOULD_NOT_EXIST)'
             programs.mkdir()
             program = programs / "run me 'now'"
@@ -107,8 +108,14 @@ class DirectoryOpening(unittest.TestCase):
             plain.write_text('#!/bin/sh\ntouch "$PWD/PLAIN_RAN"\n')
             program.chmod(0o755)
             plain.chmod(0o644)
+            def run_uri(uri):
+                call('org.projectluma.Terminal', '/org/projectluma/Terminal',
+                     'org.projectluma.Terminal1', 'RunProgram', GLib.Variant('(sa{sv})', (uri, {})))
             open_uri(plain.as_uri())
             open_uri(program.as_uri())
+            time.sleep(2)
+            self.assertFalse((programs / 'RAN').exists())
+            run_uri(program.as_uri())
             wait_for(lambda: (programs / 'RAN').exists())
             self.assertIn(str(programs), directories())
             self.assertFalse((programs / 'PLAIN_RAN').exists())

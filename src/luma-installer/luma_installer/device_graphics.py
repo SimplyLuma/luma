@@ -51,7 +51,7 @@ real hardware, by three commands run inside a tree
     ARM      panfrost/panthor (Mali, panvk), freedreno (Adreno, turnip), v3d (Raspberry
              Pi 5, v3dv), asahi (Apple, honeykrisp). Decode on these is V4L2, not
              VA-API: vainfo is expected to find nothing. ``host`` and ``nvidia``
-             default to x86_64 (``machine=62``); on ARM they take ``machine=183``.
+             read the device's own architecture (``HOST_MACHINE``).
 
 Nothing in the shipped install path uses this module.
 """
@@ -323,22 +323,28 @@ def glibc_version(path: Path) -> tuple[int, ...]:
 GLIBC_FAMILY = re.compile(r"^(ld-linux.*\.so\.\d+|ld\.so\.1|lib(c|m|dl|rt|pthread|util|resolv|anl|mvec|nsl|BrokenLocale|thread_db|c_malloc_debug|"
                           r"nss_(files|dns|compat|hesiod|db|myhostname|systemd|resolve|mymachines))\.so\.\d+)$")
 
-MULTIARCH = {62: "x86_64-linux-gnu", 183: "aarch64-linux-gnu", 3: "i386-linux-gnu"}
+# ELF machine of this device: the host and nvidia routes read its own libraries.
+HOST_MACHINE = {"x86_64": 62, "aarch64": 183}.get(closure.host_architecture(), 62)
+
+MULTIARCH = {62: "x86_64-linux-gnu", 183: "aarch64-linux-gnu", 3: "i386-linux-gnu", 40: "arm-linux-gnueabihf"}
 
 
-def library_candidates(bits: int = 64, machine: int = 62) -> list[str]:
+def library_candidates(bits: int = 64, machine: int | None = None) -> list[str]:
     """Where libraries of one word size may live, in Debian's layout and Fedora's."""
+    machine = HOST_MACHINE if machine is None else machine
     candidates = [f"usr/lib/{MULTIARCH[machine]}"] if machine in MULTIARCH else []
     return candidates + ["usr/lib64" if bits == 64 else "usr/lib32", "usr/lib"]
 
 
-def library_dirs(root: Path, bits: int = 64, machine: int = 62) -> list[Path]:
+def library_dirs(root: Path, bits: int = 64, machine: int | None = None) -> list[Path]:
     """The folders a root's loader searches (relative to the root), its C library's first."""
+    machine = HOST_MACHINE if machine is None else machine
     present = [Path(entry) for entry in library_candidates(bits, machine) if (root / entry).is_dir()]
     return sorted(present, key=lambda entry: not (root / entry / "libc.so.6").exists())
 
 
-def find_library(root: Path, soname: str, bits: int = 64, machine: int = 62) -> Path | None:
+def find_library(root: Path, soname: str, bits: int = 64, machine: int | None = None) -> Path | None:
+    machine = HOST_MACHINE if machine is None else machine
     for folder in library_dirs(root, bits, machine):
         candidate = root / folder / soname
         if candidate.exists():
@@ -391,11 +397,12 @@ def _manifest_libraries(device: Path) -> list[str]:
     return names
 
 
-def host_driver_files(device: Path = Path("/"), bits: int = 64, machine: int = 62) -> dict[str, object]:
+def host_driver_files(device: Path = Path("/"), bits: int = 64, machine: int | None = None) -> dict[str, object]:
     """Everything the device's graphics stack is made of, as paths under ``device``.
 
     {"libraries": {relative path: soname}, "glibc": {...}, "data": [relative paths], "glibc_version": (2, 43, 0)}
     """
+    machine = HOST_MACHINE if machine is None else machine
     folders = library_dirs(device, bits, machine)
     if not folders:
         raise InstallerError("This device has no library folder to take drivers from.")
@@ -454,11 +461,12 @@ def host_driver_files(device: Path = Path("/"), bits: int = 64, machine: int = 6
             "glibc_version": list(glibc_version(libc)) if libc is not None else []}
 
 
-def stage_host_layer(device: Path, destination: Path, bits: int = 64, machine: int = 62) -> dict[str, object]:
+def stage_host_layer(device: Path, destination: Path, bits: int = 64, machine: int | None = None) -> dict[str, object]:
     """Copy the device's driver files into ``destination`` at their own paths.
 
     Links are followed: each library is stored as one file under the name the
     loader asks for."""
+    machine = HOST_MACHINE if machine is None else machine
     files = host_driver_files(device, bits, machine)
     for group in ("libraries", "glibc"):
         for relative in files[group]:  # type: ignore[union-attr]
@@ -503,8 +511,9 @@ def _place_tree(source: Path, target: Path) -> int:
     return count
 
 
-def apply_host_layer(layer: Path, record: dict[str, object], root: Path, bits: int = 64, machine: int = 62) -> dict[str, object]:
+def apply_host_layer(layer: Path, record: dict[str, object], root: Path, bits: int = 64, machine: int | None = None) -> dict[str, object]:
     """Lay the device's drivers into a checkout. Returns what was decided."""
+    machine = HOST_MACHINE if machine is None else machine
     tree_libc = find_library(root, "libc.so.6", bits, machine)
     if tree_libc is None:
         raise InstallerError("The application tree has no C library.")
@@ -873,7 +882,8 @@ NVIDIA_DATA = ("usr/share/glvnd/egl_vendor.d/10_nvidia.json", "usr/share/vulkan/
                "usr/share/egl/egl_external_platform.d", "usr/share/nvidia", "etc/OpenCL/vendors/nvidia.icd")
 
 
-def nvidia_userspace_version(device: Path = Path("/"), bits: int = 64, machine: int = 62) -> str:
+def nvidia_userspace_version(device: Path = Path("/"), bits: int = 64, machine: int | None = None) -> str:
+    machine = HOST_MACHINE if machine is None else machine
     for folder in library_dirs(device, bits, machine):
         for path in sorted((device / folder).glob("libnvidia-glcore.so.*")) + sorted((device / folder).glob("libGLX_nvidia.so.*.*")):
             version = path.name.split(".so.", 1)[1]
@@ -896,13 +906,14 @@ def _nvidia_libraries(device: Path, bits: int, machine: int) -> dict[str, str]:
     return libraries
 
 
-def nvidia_files(device: Path = Path("/"), module_version: str | None = None, bits: int = 64, machine: int = 62) -> dict[str, object]:
+def nvidia_files(device: Path = Path("/"), module_version: str | None = None, bits: int = 64, machine: int | None = None) -> dict[str, object]:
     """The device's NVIDIA userspace, only when it is the loaded module's.
 
     A library from one driver release against a module from another fails at
     the first call, so a mismatch is refused here rather than at launch. On
     x86_64 the 32-bit libraries are listed apart, for trees that have 32-bit
     programs."""
+    machine = HOST_MACHINE if machine is None else machine
     module = nvidia_module_version() if module_version is None else module_version
     userspace = nvidia_userspace_version(device, bits, machine)
     if not module:
@@ -938,7 +949,7 @@ def _in_tree(relative: str, device_dirs: list[str], tree_dir: Path | None) -> Pa
     return tree_dir / relative[len(prefix) + 1:] if prefix and tree_dir is not None else Path(relative)
 
 
-def apply_nvidia_layer(layer: Path, record: dict[str, object], root: Path, bits: int = 64, machine: int = 62) -> dict[str, object]:
+def apply_nvidia_layer(layer: Path, record: dict[str, object], root: Path, bits: int = 64, machine: int | None = None) -> dict[str, object]:
     """Lay NVIDIA's userspace into a checkout.
 
     Each library goes into the tree's own library folder for its word size,
@@ -947,6 +958,7 @@ def apply_nvidia_layer(layer: Path, record: dict[str, object], root: Path, bits:
     whichever layout the device and the tree have. The 32-bit set is laid in
     only when the tree has a 32-bit C library. Manifests name libraries by
     soname and keep their paths."""
+    machine = HOST_MACHINE if machine is None else machine
     own = library_dirs(root, bits, machine)[:1]
     groups = [("libraries", library_candidates(bits, machine), own)]
     libc32 = find_library(root, "libc.so.6", 32, 3)

@@ -2,6 +2,10 @@
 """Native-process and signed-role admission negatives (mock custody is not release proof)."""
 import unittest
 from types import SimpleNamespace
+import os
+import shutil
+import tempfile
+from pathlib import Path
 from unittest.mock import Mock, patch
 from ari import host_identity as identity
 
@@ -18,8 +22,13 @@ class IdentityTests(unittest.TestCase):
         self.P.return_value.open.side_effect=FileNotFoundError()
         self.P.return_value.stat.return_value=SimpleNamespace(st_dev=1,st_ino=2,st_uid=1001)
         self.ns=patch.object(identity.os,'readlink',return_value='mnt:[100]');self.ns.start()
+        # launcher_sandbox reads the real /proc; keep these tests independent of the host's PIDs.
+        self.launcher=patch.object(identity,'launcher_sandbox',return_value=False);self.launcher.start()
     def tearDown(self):
-        self.ns.stop();self.path.stop();self.start.stop();self.uid.stop()
+        self.launcher.stop();self.ns.stop();self.path.stop();self.start.stop();self.uid.stop()
+    def test_launcher_sandbox_caller_refused(self):
+        identity.launcher_sandbox.return_value=True
+        with self.assertRaises(identity.Refused):identity.authenticate(self.connection,':1.1')
     def test_host_same_uid_and_broker_namespace_admitted(self):
         self.assertEqual(identity.authenticate(self.connection,':1.1'),'native')
     def test_identity_permission_error_never_native_fallback(self):
@@ -53,3 +62,19 @@ class IdentityTests(unittest.TestCase):
         identity.os.readlink.assert_not_called()
 
 if __name__=='__main__':unittest.main()
+
+class LauncherSandboxTests(unittest.TestCase):
+    def proc(self, cgroup=None, exe=None):
+        root = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, root)
+        (root / "42").mkdir()
+        if cgroup is not None: (root / "42" / "cgroup").write_text(cgroup)
+        if exe is not None: os.symlink(exe, root / "42" / "exe")
+        return root
+    def test_unreadable_cgroup_fails_closed(self):
+        self.assertTrue(identity.launcher_sandbox(42, self.proc()))
+    def test_launcher_scope_is_sandbox(self):
+        self.assertTrue(identity.launcher_sandbox(42, self.proc("0::/user.slice/app-luma-store-x-1.scope\n", "/usr/bin/x")))
+    def test_host_dbus_proxy_is_sandbox(self):
+        self.assertTrue(identity.launcher_sandbox(42, self.proc("0::/user.slice/app-gnome-x-1.scope\n", "/usr/bin/xdg-dbus-proxy")))
+    def test_plain_host_process_is_native(self):
+        self.assertFalse(identity.launcher_sandbox(42, self.proc("0::/user.slice/app-gnome-x-1.scope\n", "/usr/bin/python3")))
