@@ -26,6 +26,8 @@ from luma_appkit.structure_adapt import WidthWatch
 from luma_appkit.widgets import add_style_builder
 
 from .valet_access import Access, AccessSheet
+from .valet_kind import CONSOLE_TILE, Sheet
+from .valet_kind_view import KindBody, kind_line, plain_tile
 from .valet_phone import ValetPhone
 
 
@@ -207,7 +209,17 @@ class ValetTicket(Gtk.Overlay):
         self.name.set_ellipsize(Pango.EllipsizeMode.END)
         words.append(self.name)
         subtitle = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.subtitle_row = subtitle
         words.append(subtitle)
+        # A package file without a launcher (valet_kind): its kind line and file name instead.
+        self.kind: Sheet | None = None
+        self._kind_choose = self._kind_copy = None
+        self.kind_slot = Gtk.Box(visible=False)
+        words.append(self.kind_slot)
+        self.kind_file = Gtk.Label(xalign=0, visible=False)
+        self.kind_file.add_css_class("valet-kind-file")
+        self.kind_file.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        words.append(self.kind_file)
         self.sub = _label("", "body")
         self.sub.add_css_class("valet-subtitle")
         self.sub.set_ellipsize(Pango.EllipsizeMode.END)
@@ -249,6 +261,11 @@ class ValetTicket(Gtk.Overlay):
                                       child=self.access_sheet, halign=Gtk.Align.START)
         self.access_clamp.set_visible(False)
         self.middle.append(self.access_clamp)
+        self.kind_body = KindBody()
+        self.kind_body.set_visible(False)
+        self.kind_clamp = Adw.Clamp(maximum_size=KindBody.MAX_WIDTH, tightening_threshold=KindBody.MAX_WIDTH,
+                                    child=self.kind_body, halign=Gtk.Align.START, visible=False)
+        self.middle.append(self.kind_clamp)
         self.keep_choices = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         # TODO(kit-request valet-02-permission-choice.md): DT4 ChoiceChips.
         self.keep = Gtk.ToggleButton(label="Keep settings and data", active=True)
@@ -267,7 +284,8 @@ class ValetTicket(Gtk.Overlay):
         self.content.append(self.actions)
         self.primary = make_control(BarAction(icon="check", label="Install", primary=True))
         primary_line = self.primary.get_child()
-        primary_line.get_first_child().set_visible(False)
+        self.primary_icon = primary_line.get_first_child()
+        self.primary_icon.set_visible(False)
         self.primary_label = primary_line.get_last_child()
         self.primary_label.set_ellipsize(Pango.EllipsizeMode.END)
         self.primary_label.set_max_width_chars(24)
@@ -510,7 +528,7 @@ class ValetTicket(Gtk.Overlay):
                        row["control"].get_active()) for row in self._choices),
                 self.keep_choices.get_visible(), self.keep.get_active(), self.keep.get_sensitive(),
                 self.stub_total.get_visible(), self.stub_total_label.get_label(), self.stub_total_value.get_label(),
-                self.advanced.get_visible(), self.advanced.get_sensitive(), self.access_key())
+                self.advanced.get_visible(), self.advanced.get_sensitive(), self.access_key(), self.kind)
 
     def phone_bar_key(self) -> tuple:
         return (self.home.get_visible(), self.primary.get_visible(), self.primary.get_sensitive(),
@@ -539,6 +557,8 @@ class ValetTicket(Gtk.Overlay):
 
     def phone_status(self) -> tuple[str, bool, bool]:
         """(the line under the name, whether it is the finished check, whether it is an error)."""
+        if self.kind is not None:
+            return "", False, False  # the sheet's own body says it (valet_kind)
         text = self.phase_label.get_label() if self._phone_text is None else self._phone_text
         if self._notice_is_warning() and self._phone_text is None:
             text = ""
@@ -743,6 +763,50 @@ class ValetTicket(Gtk.Overlay):
         self.ticket_room.set_propagate_natural_height(access is None)
         self._queue_phone()
         self._update_layout()
+
+    def set_kind(self, sheet: Sheet | None, on_choose=None, on_copy=None) -> None:
+        """A package file without a launcher (valet_kind): its header, body and action bar.
+        Call after set_phase, which resets the bar."""
+        self.kind = sheet
+        self._kind_choose, self._kind_copy = on_choose, on_copy
+        self.subtitle_row.set_visible(sheet is None)
+        while (child := self.kind_slot.get_first_child()) is not None:
+            self.kind_slot.remove(child)
+        self.kind_slot.set_visible(sheet is not None)
+        self.kind_file.set_label(sheet.file if sheet else "")
+        self.kind_file.set_visible(bool(sheet and sheet.file))
+        self.kind_body.set_sheet(sheet, on_choose, on_copy)
+        self.kind_clamp.set_visible(sheet is not None)
+        self.primary_icon.set_visible(bool(sheet and sheet.primary_icon))
+        self.primary.remove_css_class("valet-kind-off")
+        if sheet is None:
+            self._queue_phone()
+            return
+        self.name.set_label(sheet.name)
+        self.name.set_tooltip_text(sheet.name)
+        self.kind_slot.append(kind_line(sheet))
+        self.kind_slot.get_first_child().set_margin_top(4)
+        self.set_access(None)
+        self.set_permissions([])
+        self.notice.set_visible(False)
+        if sheet.plain:
+            self.hero_glyph.set_visible(False)
+            self.hero_art.set_child(plain_tile(72, 20))
+        else:
+            self._replace_icon(sheet.name, picture=_fixture_picture(*CONSOLE_TILE))
+            self.hero_glyph.set_from_icon_name(icons.icon_name("terminal"))
+            self.hero_glyph.set_visible(True)
+        if sheet.primary_icon:
+            self.primary_icon.set_from_icon_name(icons.icon_name(sheet.primary_icon))
+        self.primary_label.set_label(sheet.primary)
+        self.primary.update_property([Gtk.AccessibleProperty.LABEL], [sheet.primary])
+        self.primary.set_visible(True)
+        self.primary.set_sensitive(sheet.primary_on)
+        if not sheet.primary_on:
+            self.primary.add_css_class("valet-kind-off")
+        self.secondary.set_visible(bool(sheet.secondary))
+        self.secondary.set_label(sheet.secondary or "Cancel")
+        self._queue_phone()
 
     def access_key(self) -> tuple:
         a = self.access

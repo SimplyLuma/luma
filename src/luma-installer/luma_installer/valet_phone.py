@@ -244,6 +244,11 @@ class ValetPhone(Gtk.Box):
             self._draw_home()
             return
         self._draw_head()
+        if t.kind is not None:
+            # A package file without a launcher (valet_kind): the card, the ask, or done.
+            from .valet_kind_view import draw_phone
+            draw_phone(self, t.kind, t._kind_choose or (lambda _kind: None), t._kind_copy or (lambda: None))
+            return
         if t.access is not None and not t.removing:
             # app-perms sheetPhone: header, facts, Files, Uses, Never; the decision in the bar.
             self._draw_access()
@@ -313,8 +318,12 @@ class ValetPhone(Gtk.Box):
         art = Gtk.Overlay(halign=Gtk.Align.CENTER)
         art.set_name("vl-phone-hero")
         art.add_css_class("valet-phone-hero")
+        if t.kind is not None and t.kind.plain:
+            from .valet_kind_view import plain_tile
+            art.set_child(plain_tile(88, 22))
+            return art
         # The permission sheet's header (app-perms sheetPhone) draws the 88 px icon; on TV the largest app icon size, 108 (x1.5 would be 132).
-        size = (108 if self.tv else 88) if t.access is not None and not t.removing else HERO_SIZE
+        size = (108 if self.tv else 88) if (t.access is not None or t.kind is not None) and not t.removing else HERO_SIZE
         icon = AppIcon(app_id=app_id, picture=picture, name=name, size=size)
         art.set_child(icon)
         if t.hero_glyph.get_visible():
@@ -325,7 +334,7 @@ class ValetPhone(Gtk.Box):
         if t._gone:
             art.add_css_class("gone")
             art.set_opacity(.45)
-        elif t.phase == "done" and not t.removing:
+        elif t.phase == "done" and not t.removing and t.kind is None:
             # v71 `.vlhero.done`: the app has parked itself in Apps; its ticket icon steps back.
             art.set_opacity(.35)
         return art
@@ -335,7 +344,7 @@ class ValetPhone(Gtk.Box):
         head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         head.set_name("vl-phone-head")
         head.add_css_class("valet-phone-head")
-        if t.access is not None and not t.removing:
+        if (t.access is not None or t.kind is not None) and not t.removing:
             head.add_css_class("access")
         head.append(self._hero())
         name = _label(t.name.get_label(), "page-title", weight=750, xalign=0.5)
@@ -343,6 +352,11 @@ class ValetPhone(Gtk.Box):
         name.set_margin_top(8)
         head.append(name)
         description, publisher, verified = t.subtitle
+        if t.kind is not None:
+            from .valet_kind_view import kind_line
+            head.append(kind_line(t.kind, phone=True))
+            self.column.append(head)
+            return
         line = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
         line.append(_label(description + (" ·" if publisher else ""), "lead", weight=400, css="valet-phone-sub"))
         if publisher:

@@ -119,8 +119,8 @@ install -D -m0644 data/depot.css %{buildroot}%{_datadir}/luma-depot/depot.css
 install -D -m0644 data/depot-redesign.css %{buildroot}%{_datadir}/luma-depot/depot-redesign.css
 install -D -m0644 data/luma-logo-white.svg %{buildroot}%{_datadir}/luma-depot/luma-logo-white.svg
 install -D -m0644 data/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg %{buildroot}%{_datadir}/luma-depot/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg
-# Valet's permission sheet draws three Lucide glyphs the platform's icon set has not taken yet.
-for glyph in lumaui-file-search-symbolic lumaui-cable-symbolic lumaui-lightbulb-symbolic; do
+# Valet's sheets draw Lucide glyphs the platform's icon set has not taken yet.
+for glyph in lumaui-file-search-symbolic lumaui-cable-symbolic lumaui-lightbulb-symbolic lumaui-ban-symbolic lumaui-square-terminal-symbolic; do
   install -D -m0644 data/icons/hicolor/scalable/actions/$glyph.svg %{buildroot}%{_datadir}/luma-installer/icons/hicolor/scalable/actions/$glyph.svg
 done
 for pictures in screenshots photos rooms; do

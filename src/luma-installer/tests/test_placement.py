@@ -72,7 +72,7 @@ class Routes(unittest.TestCase):
     def test_a_system_module_from_ubuntu_cannot_be_installed_yet(self):
         placed = place(package("nginx", "/usr/sbin/nginx", "/lib/systemd/system/nginx.service"))
         self.assertEqual(placed.options, ())
-        self.assertIn("can't install those yet", placed.unavailable)
+        self.assertIn("only add system changes from Fedora packages", placed.unavailable)
 
     def test_a_system_tool_follows_its_family(self):
         rpm = place(package("parted", "/usr/sbin/parted", family="rpm", depends=("parted-libs",)))
@@ -88,7 +88,7 @@ class Routes(unittest.TestCase):
         self.assertIn("full control instead", rpm.notice)
         deb = place(package("tpm2-x", "/usr/sbin/tpm2-x"))
         self.assertEqual([option.kind for option in deb.options], [c.CONSOLE_APPLICATION])
-        self.assertIn("can't install for Debian and Ubuntu yet", deb.notice)
+        self.assertIn("can't install for Ubuntu yet", deb.notice)
         for placed in (rpm, deb):
             self.assertEqual(p.harmful(placed, c.SYSTEM_TOOL), [])
 
@@ -102,7 +102,7 @@ class Routes(unittest.TestCase):
             "already includes v4l2loopback": package("v4l2loopback-dkms", "/usr/src/v4l2loopback-0.12/dkms.conf"),
             "already has its own": package("avahi-daemon", "/usr/sbin/avahi-daemon",
                                            "/lib/systemd/system/avahi-daemon.service"),
-            "snap-transitional": PackageInfo("firefox", "1:1snap1", "deb", depends=("snapd",)),
+            "Snap-transitional": PackageInfo("firefox", "1:1snap1", "deb", depends=("snapd",)),
             "with its own kernels": package("nvidia-dkms-550", "/usr/src/nvidia-550/dkms.conf"),
         }
         for words, info in cases.items():
@@ -113,7 +113,7 @@ class Routes(unittest.TestCase):
 
     def test_an_add_on_of_an_app_cannot_be_installed_yet(self):
         placed = p.decide(Classification(c.APPLICATION, (), add_on_of="gedit"), package("gedit-plugin-x"))
-        self.assertIn("part of another app (gedit)", placed.unavailable)
+        self.assertIn("It's a part of gedit", placed.unavailable)
 
     def test_a_workspace_by_name_waits_for_workspaces(self):
         placed = p.decide(Classification(c.WORKSPACE, ()), package("htop", "/usr/bin/htop"), arrival=c.COMMAND)
@@ -217,7 +217,7 @@ class Reports(unittest.TestCase):
         self.assertFalse(console.requires_system_change)
         self.assertEqual(console.destination, "Private console app")
         missing = report(kind="deb", placed=place(package("steam-devices", "/lib/udev/rules.d/60-x.rules")))
-        self.assertIn("can't be installed yet", missing.warnings[0])
+        self.assertIn("Nothing to install", missing.warnings[0])
         self.assertEqual(p.Placement.from_json(console.placement), place(package("ripgrep", "/usr/bin/rg")))
 
 
@@ -226,7 +226,7 @@ class Install(unittest.TestCase):
 
     def test_unavailable_is_refused(self):
         shown = report(kind="deb", placed=place(package("fonts-x", "/usr/share/fonts/x.ttf")))
-        with self.assertRaisesRegex(InstallerError, "can't be installed yet"):
+        with self.assertRaisesRegex(InstallerError, "Can't be installed yet"):
             backends._install_placed(shown)
 
     def test_console_goes_to_the_store_with_its_command_and_never_the_capsule(self):
@@ -306,7 +306,7 @@ class CommandLine(unittest.TestCase):
     def test_unavailable_says_why(self):
         result, said = self.answer(place(package("nginx", "/usr/sbin/nginx", "/lib/systemd/system/nginx.service")))
         self.assertIsNone(result)
-        self.assertIn("can't be installed yet", said)
+        self.assertIn("Can't be installed yet", said)
 
 
 class Files(unittest.TestCase):

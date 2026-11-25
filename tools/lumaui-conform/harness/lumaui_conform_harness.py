@@ -634,6 +634,16 @@ class Capture:
             self.paint(node, lambda r: r, 1.0, None, ops)
             texture = win.get_renderer().render_texture(node, Graphene.Rect().init(0, 0, W, H))
             texture.save_to_png(os.path.join(OUT, f"gtk-{STATE}.png"))
+            # LUMAUI_CONFORM_PNG_SCALE=2: also gtk-<state>@2x.png, the same nodes drawn at 2x
+            # (a pixel-mode crop against a reference captured at spec.scale 2).
+            scale = float(os.environ.get("LUMAUI_CONFORM_PNG_SCALE", "1") or 1)
+            if scale != 1:
+                scaled = Gtk.Snapshot()
+                scaled.scale(scale, scale)
+                scaled.append_node(node)
+                win.get_renderer().render_texture(scaled.to_node(), Graphene.Rect().init(
+                    0, 0, round(W * scale), round(H * scale))).save_to_png(
+                    os.path.join(OUT, f"gtk-{STATE}@{scale:g}x.png"))
         self.attach_text(widgets, ops)
         try:
             from luma_appkit.lumaui import overflowing

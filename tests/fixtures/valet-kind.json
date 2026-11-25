@@ -1,0 +1,157 @@
+{
+ "about": "Valet's kind sheet (valet_kind), the design's S4 samples: LUMA_VALET_STATE=kind-<state>.",
+ "samples": {
+  "cant": {
+   "file": "smartmontools_7.4-2build1_amd64.deb",
+   "placement": {
+    "package": "smartmontools",
+    "family": "deb",
+    "kind": "system-tool",
+    "options": [],
+    "default": "",
+    "ask": false,
+    "words": "System tool for Ubuntu",
+    "why": "ubuntu-system",
+    "unavailable": "It changes the system, and Luma can only add system changes from Fedora packages for now."
+   }
+  },
+  "nothing": {
+   "file": "android-sdk-platform-tools-common_28.0.2+8_all.deb",
+   "placement": {
+    "package": "android-sdk-platform-tools-common",
+    "family": "deb",
+    "kind": "device-request",
+    "options": [],
+    "default": "",
+    "ask": false,
+    "words": "Device rules",
+    "why": "device-rules",
+    "unavailable": "This file only carries device rules. Luma asks for that device when you install the app that uses it."
+   }
+  },
+  "ask": {
+   "file": "smartmontools-7.4-6.fc41.x86_64.rpm",
+   "placement": {
+    "package": "smartmontools",
+    "family": "rpm",
+    "kind": "choice",
+    "options": [
+     {
+      "kind": "console-application",
+      "route": "console",
+      "full_control": false,
+      "label": "A console app in its own sandbox"
+     },
+     {
+      "kind": "system-module",
+      "route": "system",
+      "full_control": true,
+      "label": "A system module with full control"
+     }
+    ],
+    "default": "console-application",
+    "ask": true,
+    "chosen": "console-application",
+    "command": "/usr/sbin/smartctl",
+    "words": "Command-line tool with a service",
+    "carries": "service",
+    "notice": "It also carries a service, smartd. In its sandbox the service stays off. You can install it as a system module with full control instead."
+   }
+  },
+  "ask-full": {
+   "file": "smartmontools-7.4-6.fc41.x86_64.rpm",
+   "placement": {
+    "package": "smartmontools",
+    "family": "rpm",
+    "kind": "choice",
+    "options": [
+     {
+      "kind": "console-application",
+      "route": "console",
+      "full_control": false,
+      "label": "A console app in its own sandbox"
+     },
+     {
+      "kind": "system-module",
+      "route": "system",
+      "full_control": true,
+      "label": "A system module with full control"
+     }
+    ],
+    "default": "console-application",
+    "ask": true,
+    "chosen": "console-application",
+    "command": "/usr/sbin/smartctl",
+    "words": "Command-line tool with a service",
+    "carries": "service",
+    "notice": "It also carries a service, smartd. In its sandbox the service stays off. You can install it as a system module with full control instead."
+   },
+   "chosen": "system-module"
+  },
+  "full-pick": {
+   "file": "ethtool-6.10-1.fc41.x86_64.rpm",
+   "placement": {
+    "package": "ethtool",
+    "family": "rpm",
+    "kind": "system-tool",
+    "options": [
+     {
+      "kind": "system-tool",
+      "route": "system",
+      "full_control": true,
+      "label": "A system tool with full control"
+     }
+    ],
+    "default": "",
+    "ask": true,
+    "chosen": "system-tool",
+    "command": "/usr/sbin/ethtool",
+    "words": "System tool"
+   }
+  },
+  "full": {
+   "file": "ethtool-6.10-1.fc41.x86_64.rpm",
+   "placement": {
+    "package": "ethtool",
+    "family": "rpm",
+    "kind": "system-tool",
+    "options": [
+     {
+      "kind": "system-tool",
+      "route": "system",
+      "full_control": true,
+      "label": "A system tool with full control"
+     }
+    ],
+    "default": "",
+    "ask": true,
+    "chosen": "system-tool",
+    "command": "/usr/sbin/ethtool",
+    "words": "System tool"
+   },
+   "chosen": "system-tool"
+  },
+  "done": {
+   "file": "ripgrep_14.1.0-1_amd64.deb",
+   "placement": {
+    "package": "ripgrep",
+    "family": "deb",
+    "kind": "console-application",
+    "options": [
+     {
+      "kind": "console-application",
+      "route": "console",
+      "full_control": false,
+      "label": "A console app in its own sandbox"
+     }
+    ],
+    "default": "console-application",
+    "ask": true,
+    "chosen": "console-application",
+    "command": "/usr/bin/rg",
+    "words": "Command-line tool"
+   },
+   "done": "rg"
+  }
+ }
+}

@@ -472,7 +472,7 @@ def _answer_placement(report, as_kind, *, interactive=None, read=input):
     from . import placement
     placed = placement.Placement.from_json(report.placement)
     if placed.unavailable:
-        print(f"Luma: {report.title} can't be installed yet. {placed.unavailable}", file=sys.stderr)
+        print(f"Luma: {report.title}: {placed.headline}. {placed.unavailable}", file=sys.stderr)
         return None
     if interactive is None:
         interactive = sys.stdin.isatty() and sys.stdout.isatty()

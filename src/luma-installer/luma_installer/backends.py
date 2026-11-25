@@ -904,7 +904,7 @@ def _install_placed(report: PackageReport) -> str:
     from . import placement
     placed = placement.Placement.from_json(report.placement)
     if placed.unavailable:
-        raise InstallerError(f"{report.title} can't be installed yet. {placed.unavailable}")
+        raise InstallerError(f"{report.title}: {placed.headline}. {placed.unavailable}")
     option = placed.option(placed.chosen)
     if option is None:
         raise InstallerError(f"{report.title} can't be installed as {placed.chosen}.")

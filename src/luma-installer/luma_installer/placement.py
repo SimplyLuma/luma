@@ -47,7 +47,12 @@ READ_LIMIT = 1024 * 1024
 WORDS = {c.APPLICATION: "an app", c.CONSOLE_APPLICATION: "a console app", c.WORKSPACE: "a workspace package",
          c.SYSTEM_MODULE: "a system module", c.SYSTEM_TOOL: "a system tool", c.DEVICE_ADD_ON: "an add-on",
          c.DEVICE_REQUEST: "device rules", c.SOURCE: "a software source"}
-FAMILY = {"deb": "Debian and Ubuntu", "rpm": "Fedora"}
+FAMILY = {"deb": "Ubuntu", "rpm": "Fedora"}
+ADD_ONS = {"fonts": "Fonts", "codecs": "Codecs", "data": "Data packages"}
+
+#: Why nothing can be installed (Placement.why), by the sheet's three headlines (SPEC S4.1).
+NOT_YET, NOTHING, REFUSED = "Can't be installed yet", "Nothing to install", "Can't be installed on Luma"
+NOTHING_WHY = ("device-rules", "has-it", "image-has")
 
 
 @dataclass(frozen=True)
@@ -72,6 +77,18 @@ class Placement:
     command: str = ""              # the console route's program
     source: str = "rules"
     chosen: str = ""               # the kind being installed (the default, or the person's answer)
+    why: str = ""                  # with unavailable: its case (NOTHING_WHY, "refused", "ubuntu-system", ...)
+    subject: str = ""              # with unavailable: what the reason names (a module, an app, an add-on kind)
+    words: str = ""                # the kind in the sheet's words ("Command-line tool with a service")
+    carries: str = ""              # with notice: "service" or "root-tool"
+    more: int = 0                  # commands besides the main one
+
+    @property
+    def headline(self) -> str:
+        """The sheet's headline when nothing can be installed (SPEC S4.1); '' otherwise."""
+        if not self.unavailable:
+            return ""
+        return NOTHING if self.why in NOTHING_WHY else REFUSED if self.why == "refused" else NOT_YET
 
     def option(self, kind: str) -> Option | None:
         return next((option for option in self.options if option.kind == kind), None)
@@ -285,32 +302,63 @@ def main_command(package: c.PackageInfo) -> str:
     return programs[0]
 
 
+def command_count(package: c.PackageInfo) -> int:
+    return len({Path(path).name for path in package.files if path.startswith(c.BIN_DIRECTORIES)
+                and COMMAND_NAME.fullmatch(Path(path).name)})
+
+
+def _sentence(text: str) -> str:
+    text = text.strip().rstrip(".")
+    return text[:1].upper() + text[1:] + "." if text else ""
+
+
 # -- the decision --------------------------------------------------------------------------
 
-def _not_yet(kind: str, family: str, result: c.Classification, arrival: str) -> str:
-    """Why KIND has no route today (one sentence), or '' when it has one."""
+def _not_yet(kind: str, family: str, result: c.Classification, arrival: str) -> tuple[str, str, str]:
+    """(why, subject, one sentence) when KIND has no route today; ("", "", "") when it has one.
+    The sentences are the sheet's (SPEC S4.1); the terminal says them too."""
     if kind == c.WORKSPACE and arrival != c.FILE:
-        return "Workspaces, where command-line and developer tools share your rights, aren't ready yet."
+        return ("workspace", "", "It belongs in a workspace, where command-line tools share your rights. "
+                "Workspaces aren't ready yet.")
     if kind in (c.SYSTEM_MODULE, c.SYSTEM_TOOL):
         if result.module.startswith("module:"):
-            return (f"Luma builds the kernel module {result.module.split(':', 1)[1]} with its own kernels; "
-                    "that build isn't ready yet. Modules are never built on the device.")
+            module = result.module.split(":", 1)[1]
+            return ("module-build", module, f"Luma builds {module} with its own kernels, and that build isn't "
+                    "ready yet. Modules are never built on this computer.")
         if family != "rpm":
-            return (f"It is {WORDS[kind]} for {FAMILY.get(family, family)}, and Luma can't install those yet. "
-                    "Fedora packages of the same software can be installed with full control.")
-        return ""
+            return ("ubuntu-system", "", "It changes the system, and Luma can only add system changes from "
+                    "Fedora packages for now.")
+        return ("", "", "")
     if kind == c.APPLICATION:
-        owner = f" ({result.add_on_of})" if result.add_on_of else ""
-        return f"It is a part of another app{owner}, and Luma can't add parts to an installed app yet."
+        owner = result.add_on_of or "another app"
+        return ("part", result.add_on_of, f"It's a part of {owner}, and Luma can't add parts to an installed app yet.")
     if kind == c.DEVICE_ADD_ON:
-        what = {"fonts": "Fonts", "codecs": "Codecs", "data": "Data packages"}.get(result.add_on, "Add-ons")
-        return f"{what} from package files can't be installed yet. Nothing on Luma was changed."
+        what = ADD_ONS.get(result.add_on, "Add-ons")
+        return ("add-on", what, f"{what} from package files can't be installed yet.")
     if kind == c.DEVICE_REQUEST:
-        return ("It only carries device rules. Luma asks for that device access when you install the app "
-                "that uses the device, so nothing is installed from this file.")
+        return ("device-rules", "", "This file only carries device rules. Luma asks for that device when you "
+                "install the app that uses it.")
     if kind == c.SOURCE:
-        return "It only adds a software source, and Luma can't add sources from a package file yet."
-    return ""
+        return ("source", "", "It only adds a software source, and Luma can't add sources from a package file yet.")
+    return ("", "", "")
+
+
+def _words(kind: str, family: str, result: c.Classification, command: str, service: bool) -> str:
+    """The kind in the sheet's header words (SPEC S4: "Command-line tool", "System tool", ...)."""
+    ubuntu = " for Ubuntu" if family != "rpm" else ""
+    if kind == c.SYSTEM_TOOL and not result.module.startswith("module:"):
+        return "System tool" + ubuntu
+    if kind in (c.SYSTEM_MODULE, c.SYSTEM_TOOL):
+        return "System module" + ("" if result.module.startswith("module:") else ubuntu)
+    if kind in (c.CONSOLE_APPLICATION, c.WORKSPACE):
+        if not command:
+            return "Library"
+        return "Command-line tool with a service" if service else "Command-line tool"
+    if kind == c.APPLICATION:
+        return f"A part of {result.add_on_of}" if result.add_on_of else "A part of another app"
+    if kind == c.DEVICE_ADD_ON:
+        return {"fonts": "Fonts", "codecs": "Codecs", "data": "Data package"}.get(result.add_on, "Add-on")
+    return {c.DEVICE_REQUEST: "Device rules", c.SOURCE: "Software source"}.get(kind, "")
 
 
 def _candidates(result: c.Classification, arrival: str) -> list[str]:
@@ -327,31 +375,37 @@ def decide(result: c.Classification, package: c.PackageInfo, *, arrival: str = c
     """The placement of a classified request. Pure: every route decision is here."""
     family = package.family
     command = main_command(package)
+    candidates = _candidates(result, arrival)
+    service = c.SYSTEM_MODULE in candidates or c.OPTIONAL_SERVICE in result.flags
+    first = candidates[0] if candidates and candidates[0] != c.CHOICE else ""
     base = dict(package=package.name, family=family, kind=result.kind, reasons=result.reasons,
                 source=result.source, command=command)
 
-    def unavailable(why: str) -> Placement:
-        return Placement(options=(), default="", ask=False, unavailable=why, **base)
+    def unavailable(why: str, sentence: str, *, subject: str = "", kind: str = first) -> Placement:
+        return Placement(options=(), default="", ask=False, unavailable=sentence, why=why, subject=subject,
+                         words=_words(kind, family, result, command, service), **base)
 
     if c.GUI_LAUNCHER in result.flags or has_launcher(package):
         # Never decided here: a launcher a person sees keeps the application route.
-        return unavailable("It has a window of its own, so it installs as an app.")
+        return unavailable("launcher", "It has a window of its own, so it installs as an app.")
     if c.host_provided(package.name, family) or c.IMAGE_HAS_NAME in result.flags:
-        return unavailable(f"Luma already has its own {package.name}, so the file isn't needed.")
+        return unavailable("has-it", f"Luma already has its own {package.name}, so this file isn't needed.")
     if result.module.startswith("image:"):
-        return unavailable(f"Luma already includes {result.module.split(':', 1)[1]}; it loads when it is needed.")
+        module = result.module.split(":", 1)[1]
+        return unavailable("image-has", f"Luma already includes {module}. It loads when it's needed.", subject=module)
     if result.refused:
-        return unavailable(f"It can't be installed on Luma: {result.refused}.")
+        return unavailable("refused", _sentence(result.refused))
     options, missing = [], []
-    for kind in _candidates(result, arrival):
-        why = _not_yet(kind, family, result, arrival)
+    for kind in candidates:
+        why, subject, sentence = _not_yet(kind, family, result, arrival)
         if not why and kind == c.CONSOLE_APPLICATION:
             if not command:
-                why = "It has no command of its own to run, and workspaces for libraries and tools aren't ready yet."
+                why, sentence = "library", ("It's a library with no command to run. Libraries go in a workspace, "
+                                            "and workspaces aren't ready yet.")
             elif not store:
-                why = "Console apps install through Luma's application store, which is off on this device."
+                why, sentence = "store-off", "Console apps install through Luma's app store, which is off on this device."
         if why:
-            missing.append(why)
+            missing.append((why, subject, sentence, kind))
         elif kind == c.CONSOLE_APPLICATION:
             options.append(Option(kind, CONSOLE, f"A console app in its own sandbox; {Path(command).name} "
                                                  "is ready in Terminal", False))
@@ -359,31 +413,49 @@ def decide(result: c.Classification, package: c.PackageInfo, *, arrival: str = c
             options.append(Option(kind, SYSTEM, f"{WORDS[kind].capitalize()} with full control of this "
                                                 "computer, added to Luma's system image", True))
         else:  # a kind with no route that _not_yet did not name: never installed some other way
-            missing.append(f"Luma can't install {WORDS.get(kind, kind)} from a package file yet.")
+            missing.append(("no-route", "", f"Luma can't install {WORDS.get(kind, kind)} from a package file yet.", kind))
     if not options:
-        return unavailable(missing[0] if missing else "Luma can't tell what kind of package this is.")
+        if not missing:
+            return unavailable("unknown", "Luma can't tell what kind of package this is yet.", kind="")
+        why, subject, sentence, kind = missing[0]
+        return unavailable(why, sentence, subject=subject, kind=kind)
     options.sort(key=lambda option: option.full_control)
     default = next((option.kind for option in options if not option.full_control), "")
     reviewed = c.REVIEWED in result.flags and not result.ask
     # Release policy: silent only for a reviewed decision with one sandboxed outcome.
     ask = not (reviewed and default and default == result.default and len(options) == 1)
-    notice = _notice(result, options, default, family)
-    return Placement(options=tuple(options), default=default, ask=ask, notice=notice,
-                     chosen=default or options[0].kind, **base)
+    notice, carries = _notice(result, package, options, default, family)
+    return Placement(options=tuple(options), default=default, ask=ask, notice=notice, carries=carries,
+                     chosen=default or options[0].kind, more=max(0, command_count(package) - 1) if command else 0,
+                     words=_words(default or options[0].kind, family, result, command, service), **base)
 
 
-def _notice(result: c.Classification, options: list[Option], default: str, family: str) -> str:
-    """What a sandboxed outcome leaves out: a service or a tool needing root stays off."""
+def _notice(result: c.Classification, package: c.PackageInfo, options: list[Option], default: str,
+            family: str) -> tuple[str, str]:
+    """(what a sandboxed outcome leaves out, "service" or "root-tool"): a service or a tool needing
+    root stays off. Its second sentence names the way round it; the sheet drops that sentence
+    when the way is one of its own options (valet_kind.notice_line)."""
     system = [kind for kind in _candidates(result, c.COMMAND) if kind in c.SYSTEM_KINDS]
     flagged = set(result.flags) & {c.OPTIONAL_SERVICE, c.PRIVILEGE_DROPPED, c.CLI_ADMIN}
     if not default or not (system or flagged or result.notice):
-        return ""
-    what = "a tool that needs root" if c.SYSTEM_TOOL in system or c.PRIVILEGE_DROPPED in flagged else "a service"
+        return "", ""
+    unit = next((Path(path).name for path in package.files if re.match(
+        r"^/(usr/)?lib/systemd/system/[^/@]+\.service$", path)), "")
+    service = bool(unit) and (c.SYSTEM_MODULE in system or c.OPTIONAL_SERVICE in flagged)
+    root = not service and (c.SYSTEM_TOOL in system or c.PRIVILEGE_DROPPED in flagged)
+    if root:
+        tool = next((Path(path).name for path in (*package.setuid, *package.capabilities)
+                     if path.startswith(c.BIN_DIRECTORIES)), "") or Path(main_command(package)).name
+        first = (f"It also carries a tool that needs root{', ' + tool if tool else ''}. "
+                 "In its sandbox it can't do that part.")
+    else:
+        name = unit.rsplit(".", 1)[0]
+        first = f"It also carries a service{', ' + name if name else ''}. In its sandbox the service stays off."
     if any(option.full_control for option in options):
         rest = f" You can install it as {WORDS[system[0] if system else c.SYSTEM_MODULE]} with full control instead."
     else:
         rest = f" Running it needs a system module, which Luma can't install for {FAMILY.get(family, family)} yet."
-    return f"It also carries {what}, which stays off in its sandbox.{rest}"
+    return first + rest, "root-tool" if root else "service"
 
 
 def release_for(path: Path, family: str) -> str:
@@ -452,7 +524,7 @@ def report_for(report, placement: Placement):
     if placement.unavailable:
         return dataclasses.replace(
             report, placement=placement.to_json(), destination="Not installed", requires_system_change=False,
-            requires_restart=False, warnings=(f"{title} can't be installed yet. {placement.unavailable}",),
+            requires_restart=False, warnings=(f"{title}: {placement.headline}. {placement.unavailable}",),
             permissions=())
     option = placement.option(placement.chosen) or placement.options[0]
     details = {**report.details, "Installs as": option.label}

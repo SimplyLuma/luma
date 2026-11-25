@@ -28,6 +28,7 @@ from .valet_permissions import network_declared
 from .valet_access import Access
 from .valet_ticket import ValetTicket
 from .valet_fixture import ValetFixture
+from . import valet_kind
 from .desktop import iter_records
 
 PERMISSION_GLYPHS = {key: (word, glyph) for key, word, glyph in _PERMISSIONS}
@@ -79,6 +80,9 @@ class InstallerWindow(AppWindow):
         self._advanced_open = False
         self._inspect_generation = 0
         self.permission_changes: dict[str, bool] = {}
+        #: A .deb or .rpm without a launcher (placement.py) and the sheet it shows (valet_kind).
+        self.placed = None
+        self.kind_sheet = None
         package_commands = (
             CommandGroup('Package', (
                 Command('package.reveal', 'Reveal in Filer', self.reveal, icon='folder-open-symbolic',
@@ -277,15 +281,49 @@ class InstallerWindow(AppWindow):
         self.populate_facts()
         if not self.eligible:
             return self.failed(architecture_mismatch_message(report))
-        unavailable = '' if self.removing else str((report.placement or {}).get('unavailable') or '')
-        if unavailable:
-            # A .deb or .rpm without a launcher that has no route yet (placement.py): say why, install nothing.
-            self.eligible = False
-            return self.failed(report.title + ' can’t be installed yet. ' + unavailable)
+        self.placed = self.kind_sheet = None
+        if report.placement and not self.removing and not self.review_key:
+            # A .deb or .rpm without a launcher (placement.py): Valet's kind sheet (valet_kind).
+            from .placement import Placement
+            self.placed = Placement.from_json(report.placement)
+            self.kind_sheet = valet_kind.for_placement(self.placed, self._file_name())
         self.ready()
         if not self.removing and not self.review_key and report.kind == 'appimage':
             self.run_appimage()
         return False
+
+    def _file_name(self):
+        return self.report.path.name if self.report is not None and self.report.path else ''
+
+    def _show_kind(self):
+        self.card.set_kind(self.kind_sheet, self._choose_kind, self._copy_command)
+
+    def _choose_kind(self, kind):
+        """The person's answer on the kind sheet: the report follows it (and with it the
+        administrator prompt), and the sheet redraws in place."""
+        if self.busy or self.placed is None:
+            return
+        from . import placement
+        self.placed = placement.choose(self.placed, kind)
+        self.report = placement.report_for(self.report, self.placed)
+        self.kind_sheet = valet_kind.ask(self.placed, self._file_name(), kind)
+        self.populate_facts()
+        self.ready()
+
+    def _copy_command(self):
+        if self.kind_sheet is None:
+            return
+        Gdk.Display.get_default().get_clipboard().set(self.kind_sheet.command)
+        Toast.show(self.card, 'Copied the command')
+
+    def _open_terminal(self):
+        info = Gio.DesktopAppInfo.new('org.projectluma.Terminal.desktop')
+        try:
+            if info is None:
+                raise GLib.Error('Terminal is not installed')
+            info.launch([], self.get_display().get_app_launch_context())
+        except GLib.Error as error:
+            Toast.show(self.card, 'Terminal could not open: ' + str(error.message))
 
     def run_appimage(self):
         """Double-clicking an AppImage runs it, executable bit or not.
@@ -345,6 +383,13 @@ class InstallerWindow(AppWindow):
             apply_view(self.card, unavailable_view(message))
             self.closes_only = True
             self.card.primary.set_sensitive(True)
+        elif self.kind_sheet is not None:
+            self.card.set_phase('ready', self.kind_sheet.primary, message)
+            self.closes_only = self.kind_sheet.state == 'no'
+            self._show_kind()
+            if message:
+                self.card.phase_label.set_label(message)
+                self.card.notice.set_visible(True)
         elif self.review_key:
             self.card.set_phase('ready', 'Done', message)
             self.card.secondary.set_label('Open ' + self.report.title)
@@ -460,7 +505,8 @@ class InstallerWindow(AppWindow):
             details = section('More details')
             for key, value in extra.items():
                 pair(details, key, value)
-        if not self.removing and self.report.requires_system_change:
+        if not self.removing and self.report.requires_system_change and not self.report.placement:
+            # A placed package's full control is confirmed on its sheet (valet_kind) and by the administrator prompt.
             self.trust = Gtk.CheckButton()
             self.trust.set_child(Gtk.Label(label='I trust this source and approve the changes shown here', wrap=True, xalign=0))
             self.trust.connect('toggled', lambda *_: self.card.primary.set_sensitive(True))
@@ -493,6 +539,8 @@ class InstallerWindow(AppWindow):
             self.finish_review(); return
         if self.closes_only:
             self.close(); return
+        if self.done and self.kind_sheet is not None and self.kind_sheet.state == 'done':
+            self._open_terminal(); return
         if self.done:
             if (self.removing or self.report.requires_restart or self.report.kind == 'flatpakrepo'
                     or (self.record or {}).get('command_only')): self.return_home()
@@ -500,6 +548,7 @@ class InstallerWindow(AppWindow):
                 self.open_record()
             return
         if self.report is None or not self.eligible: return
+        if self.kind_sheet is not None and not self.kind_sheet.primary_on: return
         if self.removing and not self.record.get('removable', True): return
         if self.trust and not self.trust.get_active():
             self.card.advanced.set_active(True)
@@ -538,6 +587,7 @@ class InstallerWindow(AppWindow):
     def progress(self, event):
         # Only measured work fills the line; a stage marker does not pretend to.
         self.card.set_progress_label(event.label)
+        self.card.kind_clamp.set_sensitive(False)
         self.card.set_phase('working', 'Removing…' if self.removing else 'Opening…' if self.runs_on_open else 'Installing…', '',
                             event.fraction if event.measured else None,
                             removing=self.removing, cancellable=event.cancellable)
@@ -564,15 +614,24 @@ class InstallerWindow(AppWindow):
         label = 'Done' if self.removing or pending or self.report.kind == 'flatpakrepo' else 'Open'
         line = '' if self.removing else 'Ready in Applications'
         if self.report.kind == 'flatpakrepo' and not self.removing: line = 'Application source added'
+        kind_done = None
         if not self.removing and isinstance(result, dict) and result.get('command_only'):
             # A console app without a launcher is used from Terminal: nothing to open here.
             label = 'Done'
             line = (str(result['exported_command']) + ' is ready in Terminal' if result.get('exported_command')
                     else str(result.get('command_not_exported') or 'Ready in Terminal'))
+            if result.get('exported_command') and self.placed is not None:
+                kind_done = valet_kind.done(self.placed, self._file_name(), str(result['exported_command']))
         if pending:
             line = 'Restart to finish this system change.'
             self.card.name.set_label(self.report.title)
         self.card.set_phase('done', label, line, 1, removing=self.removing)
+        self.card.kind_clamp.set_sensitive(True)
+        if self.kind_sheet is not None:
+            # Done for a command-only console app is the sheet's own (S4.4); a system route keeps the ticket's.
+            self.kind_sheet = kind_done
+            self.card.set_phase('done', kind_done.primary if kind_done else label, '' if kind_done else line, 1)
+            self._show_kind()
         self.update_foot()
         if not self.removing:
             self.card.set_stamp('Installed today, ' + datetime.now().strftime('%H:%M'))
@@ -836,6 +895,11 @@ class FixtureWindow(AppWindow):
             theme.set_search_path([str(fixture_icons), *theme.get_search_path()])
             Gtk.Window.set_default_icon_name('valet-v70-spec')
         self._fixture_state = os.environ.get('LUMA_VALET_STATE', 'install')
+        # The kind sheet's samples (valet-kind.json beside the fixture): LUMA_VALET_STATE=kind-<state>.
+        self._kind = None
+        if self._fixture_state.startswith('kind-'):
+            samples = json.loads((Path(path).parent / 'valet-kind.json').read_text(encoding='utf-8'))['samples']
+            self._kind = dict(samples[self._fixture_state[5:]])
         commands = CommandRegistry((CommandGroup('', (
             Command('valet.new', 'Install an app…', self._home, icons.icon_name('download')),
             Command('valet.remove-harbor', 'Harbor…', lambda: self._remove('harbor'), icons.icon_name('trash-2')),
@@ -843,8 +907,8 @@ class FixtureWindow(AppWindow):
         )),))
         super().__init__(application=application, app_id='io.luma.Valet', title='Valet',
                          icon_name='io.luma.Valet', commands=commands,
-                         default_width=1180 if self._fixture_state in self.fixture.apps or self._fixture_state == 'cli' else 720,
-                         default_height=700 if self._fixture_state in self.fixture.apps or self._fixture_state == 'cli' else 340,
+                         default_width=1180 if self._kind or self._fixture_state in self.fixture.apps or self._fixture_state == 'cli' else 720,
+                         default_height=700 if self._kind or self._fixture_state in self.fixture.apps or self._fixture_state == 'cli' else 340,
                          minimum_width=340, minimum_height=300)
         self.title_bar.set_name('vl-top')
         self.identity.set_tooltip_text('Valet menu')
@@ -1029,9 +1093,34 @@ class FixtureWindow(AppWindow):
                            ('SHA-256', '9f2c 41ab 7e08 … c3d1')):
             pair(package_rows, key, value)
 
+    def _render_kind(self):
+        from .placement import Placement
+        ticket, sample = self.ticket, self._kind
+        placed = Placement.from_json(sample['placement'])
+        ticket.set_home(False)
+        ticket.advanced.set_visible(True)
+        ticket.set_access(None)
+        ticket.set_lit_name(placed.package)
+        ticket.file_label.set_label(sample['file'])
+        ticket.set_stamp(None)
+        ticket.set_facts([('Format', valet_kind.FAMILIES[placed.family]), ('From', 'Downloads'),
+                          ('Signed by', 'Not signed')])
+        if sample.get('done'):
+            sheet = valet_kind.done(placed, sample['file'], sample['done'])
+        else:
+            sheet = valet_kind.for_placement(placed, sample['file'], sample.get('chosen'))
+        ticket.set_phase('done' if sheet.state == 'done' else 'ready', sheet.primary)
+
+        def choose(kind):
+            self._kind = {**self._kind, 'chosen': kind}
+            self._render()
+        ticket.set_kind(sheet, choose, lambda: Toast.show(ticket, 'Copied the command'))
+
     def _render(self):
         f, ticket = self.fixture, self.ticket
         ticket.advanced.set_active(False)
+        if self._kind is not None:
+            return self._render_kind()
         if f.view == 'home':
             ticket.set_home(True)
             ticket.stub_total.set_visible(False)
