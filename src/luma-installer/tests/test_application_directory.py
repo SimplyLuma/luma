@@ -285,7 +285,7 @@ class LaunchPolicy(unittest.TestCase):
             (base / 'ns').mkdir(); (proc / 'self/ns').mkdir()
             os.symlink('mnt:[1]', base / 'ns/mnt'); os.symlink('mnt:[1]', proc / 'self/ns/mnt')
             interpreter = os.path.realpath('/usr/bin/python3')
-            def answers(owner_exe, argv1, unit):
+            def answers(owner_exe, argv1, unit, credentials=None, fds=None):
                 for name in ('exe',):
                     if (base / name).is_symlink(): (base / name).unlink()
                 os.symlink(owner_exe, base / 'exe')
@@ -293,9 +293,10 @@ class LaunchPolicy(unittest.TestCase):
                 (base / 'cgroup').write_text(f'0::/user.slice/user@1000.service/app.slice/{unit}\n')
                 connection = mock.Mock()
                 def call(_bus, _path, _iface, method, *_a):
-                    return {'StartServiceByName': GLib.Variant('(u)', (1,)), 'GetNameOwner': GLib.Variant('(s)', (':1.77',)),
-                            'GetConnectionUnixProcessID': GLib.Variant('(u)', (4242,))}[method]
+                    return {'StartServiceByName': GLib.Variant('(u)', (1,)), 'GetNameOwner': GLib.Variant('(s)', (':1.77',))}[method]
                 connection.call_sync.side_effect = call
+                values = {'ProcessID': GLib.Variant('u', 4242), **(credentials or {})}
+                connection.call_with_unix_fd_list_sync.return_value = (GLib.Variant('(a{sv})', (values,)), fds)
                 return connection
             owned = mock.patch.object(directory, '_root_owned', return_value=True)
             with owned:
@@ -306,6 +307,19 @@ class LaunchPolicy(unittest.TestCase):
                              ('/usr/bin/true', directory.PORTAL_BACKEND, directory.PORTAL_UNIT)):
                     with self.subTest(case=case), self.assertRaises(ValueError):
                         directory.trusted_backend(answers(*case), proc)
+                # A ProcessFD the bus names but doesn't deliver is refused.
+                class Broken:
+                    def get_length(self): return 1
+                    def get(self, _index): raise GLib.Error('invalid descriptor')
+                for fds in (None, Broken()):
+                    with self.subTest(fds=fds), self.assertRaises(ValueError):
+                        directory.trusted_backend(answers(interpreter, directory.PORTAL_BACKEND, directory.PORTAL_UNIT,
+                                                          {'ProcessFD': GLib.Variant('h', 0)}, fds), proc)
+                # Without one, the pid is held by its start time.
+                starts = iter(['777', '778'])
+                with mock.patch.object(directory, '_start_time', side_effect=lambda pid, proc: next(starts)), \
+                        self.assertRaises(ValueError):
+                    directory.trusted_backend(answers(interpreter, directory.PORTAL_BACKEND, directory.PORTAL_UNIT), proc)
 
 
 class ShouldFixes(unittest.TestCase):

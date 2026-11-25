@@ -381,6 +381,42 @@ def _start_time(pid, proc):
     return (proc / str(pid) / 'stat').read_text().rsplit(')', 1)[1].split()[19]
 
 
+def _pidfd_pid(fd):
+    try:
+        for line in Path(f'/proc/self/fdinfo/{fd}').read_text().splitlines():
+            if line.startswith('Pid:'):
+                return max(int(line.split()[1]), 0)
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def _credentials(connection, owner):
+    """(pid, pidfd): pidfd -1 only when the bus offers no ProcessFD; one it
+    names but doesn't deliver is refused."""
+    result, fds = connection.call_with_unix_fd_list_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
+        'org.freedesktop.DBus', 'GetConnectionCredentials', GLib.Variant('(s)', (owner,)),
+        GLib.VariantType.new('(a{sv})'), Gio.DBusCallFlags.NONE, 5000, None, None)
+    values = result.unpack()[0]
+    pid, pidfd = values.get('ProcessID'), -1
+    if 'ProcessFD' in values:
+        index = values['ProcessFD']
+        try:
+            if (isinstance(index, bool) or not isinstance(index, int) or fds is None
+                    or not 0 <= index < fds.get_length()):
+                raise ValueError('Open With is not available.')
+            pidfd = fds.get(index)
+        except GLib.Error as error:
+            raise ValueError('Open With is not available.') from error
+        if not isinstance(pidfd, int) or pidfd < 0:
+            raise ValueError('Open With is not available.')
+    if not isinstance(pid, int) or pid <= 0:
+        if pidfd >= 0:
+            os.close(pidfd)
+        raise ValueError('Open With is not available.')
+    return pid, pidfd
+
+
 def trusted_backend(connection, proc=Path('/proc')):
     """The unique name of Luma's AppChooser backend, once its owner is shown to
     be the root-owned backend program started as its own unit (the caller
@@ -390,9 +426,18 @@ def trusted_backend(connection, proc=Path('/proc')):
     except GLib.Error:
         pass
     owner = _bus(connection, 'GetNameOwner', GLib.Variant('(s)', (PORTAL,)), '(s)')[0]
-    pid = _bus(connection, 'GetConnectionUnixProcessID', GLib.Variant('(s)', (owner,)), '(u)')[0]
+    pid, pidfd = _credentials(connection, owner)
+    try:
+        return _trusted_backend(owner, pid, pidfd, proc)
+    finally:
+        if pidfd >= 0:
+            os.close(pidfd)
+
+
+def _trusted_backend(owner, pid, pidfd, proc):
     base = proc / str(pid)
-    before = _start_time(pid, proc)
+    # Held by its pidfd, or on a bus that offers none, its start time.
+    before = _start_time(pid, proc) if pidfd < 0 else None
     interpreter = os.path.realpath('/usr/bin/python3')
     executable, trusted = os.stat(base / 'exe'), os.stat(interpreter)
     argv = (base / 'cmdline').read_bytes().split(b'\0')
@@ -402,7 +447,7 @@ def trusted_backend(connection, proc=Path('/proc')):
             and len(argv) > 1 and argv[1] == PORTAL_BACKEND.encode()
             and unit == PORTAL_UNIT
             and os.readlink(base / 'ns/mnt') == os.readlink(proc / 'self/ns/mnt')
-            and _start_time(pid, proc) == before):
+            and (_pidfd_pid(pidfd) == pid if pidfd >= 0 else _start_time(pid, proc) == before)):
         raise ValueError('Open With is not available.')
     return owner
 
