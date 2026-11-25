@@ -8,9 +8,10 @@ document portal grant, not a path into another application's private data.
 Launch has the portal's open semantics, so a sandbox cannot start any host
 application with documents or addresses it picked (``launch_decision``):
 
-* a web address opens directly in the person's default for it, and a file in
-  the only application that can open it, as xdg-desktop-portal's OpenURI and
-  OpenFile do (src/open-uri.c: should_use_default_app, n_choices == 1);
+* a web address opens directly in the person's default for it, as
+  xdg-desktop-portal's OpenURI does (src/open-uri.c should_use_default_app),
+  and a file in the person's default for its type or the only application
+  that can open it (n_choices == 1): common documents never ask "which app?";
 * a signed Luma app (another sandbox, decided by its signed system
   deployment) may be opened directly, with documents the caller shared through
   the document portal, or with none;
@@ -158,9 +159,15 @@ def is_program(content_type):
 
 
 def needs_person(content_type):
-    """Executable or installing content: never opened without the person."""
-    return (not content_type or _is_any(content_type, INSTALLER_TYPES)
-            or Gio.content_type_can_be_executable(content_type))
+    """Installing or executable content: never opened without the person.
+
+    GIO calls every text/plain subtype executable; text that is run (scripts,
+    .desktop) is in PROGRAM_TYPES and refused, so ordinary text, Markdown,
+    CSV, logs and source code open like any other document."""
+    if not content_type or _is_any(content_type, INSTALLER_TYPES):
+        return True
+    return (Gio.content_type_can_be_executable(content_type)
+            and not Gio.content_type_is_a(content_type, 'text/plain'))
 
 
 def content_types(uri):
@@ -226,7 +233,8 @@ def system_info(identity, owned=_root_owned):
     return Gio.DesktopAppInfo.new_from_filename(path) if owned(path) else None
 
 
-def launch_decision(caller, identity, uris, *, sibling, system_app, kinds, web_default, sole_handler):
+def launch_decision(caller, identity, uris, *, sibling, system_app, kinds, web_default, sole_handler,
+                    file_default=False):
     """'launch' or 'ask' for a sandboxed caller's Launch; ValueError to refuse.
 
     ``kinds`` holds each document's content types (content_types); a web
@@ -244,7 +252,9 @@ def launch_decision(caller, identity, uris, *, sibling, system_app, kinds, web_d
         return 'launch'
     if all(urlsplit(uri).scheme in WEB_SCHEMES for uri in uris) and web_default:
         return 'launch'
-    if all(urlsplit(uri).scheme == 'file' for uri in uris) and sole_handler:
+    # Common documents never ask "which app?": the person's default opens them
+    # (xdg-desktop-portal asks unless one app can; Luma keeps the default).
+    if all(urlsplit(uri).scheme == 'file' for uri in uris) and (sole_handler or file_default):
         return 'launch'
     return 'ask'
 
@@ -262,6 +272,14 @@ def _web_default(identity, uris):
         if app is None or app.get_id() != identity:
             return False
     return bool(uris)
+
+
+def _file_default(identity, kinds):
+    for group in kinds:
+        app = Gio.AppInfo.get_default_for_type(group[0] or group[-1], False) if (group[0] or group[-1]) else None
+        if app is None or app.get_id() != identity:
+            return False
+    return bool(kinds)
 
 
 def _sole_handler(identity, kinds):
@@ -373,7 +391,8 @@ def launch_for(connection, caller, identity, uris, cancellable=None):
     kinds = [content_types(uri) for uri in values]
     decision = launch_decision(caller, identity, values, sibling=sibling is not None,
         system_app=system is not None, kinds=kinds, web_default=_web_default(identity, values),
-        sole_handler=_sole_handler(identity, kinds))
+        sole_handler=_sole_handler(identity, kinds),
+        file_default=all(urlsplit(uri).scheme == 'file' for uri in values) and _file_default(identity, kinds))
     if decision == 'ask':
         identity = ask_person(connection, caller, identity, values, cancellable)
         app = _resolve(identity)

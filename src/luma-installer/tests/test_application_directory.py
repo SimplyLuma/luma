@@ -94,12 +94,13 @@ class LaunchPolicy(unittest.TestCase):
     WEB = 'https://example.com/x'
 
     def decide(self, uris=(), caller='org.projectluma.Notes', sibling=False, system_app=False, kinds=None,
-               web_default=False, sole_handler=False):
+               web_default=False, sole_handler=False, file_default=False):
         uris = list(uris)
         if kinds is None:
             kinds = [('x-scheme-handler/https',) if uri.startswith('https') else PDF for uri in uris]
         return directory.launch_decision(caller, 'org.example.Host.desktop', uris, sibling=sibling,
-            system_app=system_app, kinds=kinds, web_default=web_default, sole_handler=sole_handler)
+            system_app=system_app, kinds=kinds, web_default=web_default, sole_handler=sole_handler,
+            file_default=file_default)
 
     def test_an_arbitrary_host_app_with_documents_needs_the_person(self):
         self.assertEqual(self.decide([self.URI]), 'ask')
@@ -109,7 +110,8 @@ class LaunchPolicy(unittest.TestCase):
     def test_xdg_desktop_portal_rules_open_directly(self):
         self.assertEqual(self.decide([self.WEB], web_default=True), 'launch')
         self.assertEqual(self.decide([self.URI], sole_handler=True), 'launch')
-        # A file's default alone is not enough (open-uri.c should_use_default_app).
+        # Common documents open in the person's default without "which app?".
+        self.assertEqual(self.decide([self.URI], file_default=True), 'launch')
         self.assertEqual(self.decide([self.URI], web_default=True), 'ask')
 
     def test_programs_are_never_handed_over(self):
@@ -125,9 +127,34 @@ class LaunchPolicy(unittest.TestCase):
 
     def test_installers_and_executable_content_always_ask(self):
         for kind in ('application/vnd.flatpak.ref', 'application/vnd.flatpak.repo', 'application/x-rpm',
-                     'application/vnd.debian.binary-package', 'text/plain'):
+                     'application/vnd.debian.binary-package'):
             with self.subTest(kind=kind):
-                self.assertEqual(self.decide([self.URI], sibling=True, sole_handler=True, kinds=[(kind, kind)]), 'ask')
+                self.assertEqual(self.decide([self.URI], sibling=True, sole_handler=True, file_default=True,
+                                             kinds=[(kind, kind)]), 'ask')
+
+    def test_text_documents_open_without_a_question(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, body in (('notes.txt', b'shopping list\n'), ('read me.md', b'# Title\n\nSome *text*.\n'),
+                               ('data.csv', b'a,b\n1,2\n'), ('run.log', b'started\n'), ('main.c', b'int main(void){return 0;}\n')):
+                path = Path(tmp) / name; path.write_bytes(body)
+                kinds = [directory.content_types(path.as_uri())]
+                with self.subTest(name=name, kinds=kinds):
+                    self.assertEqual(directory.launch_decision('org.projectluma.Notes', 'org.projectluma.Messages.desktop',
+                        [path.as_uri()], sibling=True, system_app=False, kinds=kinds, web_default=False,
+                        sole_handler=False), 'launch')
+                    self.assertEqual(directory.launch_decision('org.projectluma.Notes', 'org.example.Editor.desktop',
+                        [path.as_uri()], sibling=False, system_app=False, kinds=kinds, web_default=False,
+                        sole_handler=False, file_default=True), 'launch')
+
+    def test_a_script_is_refused_by_name_whatever_its_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ('tidy.sh', 'setup.py', 'start.desktop', 'go.bat'):
+                path = Path(tmp) / name; path.write_bytes(b'just some words\n')
+                kinds = [directory.content_types(path.as_uri())]
+                with self.subTest(name=name, kinds=kinds), self.assertRaises(ValueError):
+                    directory.launch_decision('org.projectluma.Notes', 'org.projectluma.Messages.desktop',
+                        [path.as_uri()], sibling=True, system_app=False, kinds=kinds, web_default=False,
+                        sole_handler=True, file_default=True)
 
     def test_signed_luma_apps_open_directly(self):
         self.assertEqual(self.decide([self.URI], sibling=True), 'launch')
