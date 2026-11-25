@@ -92,9 +92,21 @@ Errors are `org.projectluma.ConnectSync1.Error.<Code>` with a plain message
 (`WrongKey`: "That key doesn't match this account").
 
 Callers in a sandbox (Flatpak, ADR-052 store apps and capsules, snaps) are
-refused on every method. Setup, join, approval, removal, recovery and
-delete-everything calls answer only a login session, the shell or Settings
-(by the caller's cgroup). `ApproveJoin`, `RemoveDevice`, `DeleteAppData` and
+refused on every method. Setup, join, approval, removal, recovery,
+delete-everything and Continue calls answer only GNOME Shell (or Phosh), which
+must also own `org.gnome.Shell` (`sm.puri.Phosh`), and Settings
+(`gnome-control-center`). `luma_connect_sync/callers.py` names the caller by its
+process, never by its cgroup: the uid and pidfd from the bus broker
+(`GetConnectionCredentials`), then the cgroup, security label, filesystem
+namespace and executable from `/proc`, the executable compared by inode with the
+root-owned file. The pidfd is checked before and after the `/proc` reads, so a
+pid reused mid-check is refused; without a pidfd those calls are refused.
+`luma-sync` works in-process and doesn't go through the service. Test machines
+can allow another root-owned program (for example `/usr/bin/gdbus`) with a
+root-owned `/etc/luma/connect-sync/callers.d/*.conf`, one absolute path per
+line; nothing ships there. This keeps out sandboxes; it isn't a boundary against
+the person's own unsandboxed programs, which can read the keystore anyway.
+`ApproveJoin`, `RemoveDevice`, `DeleteAppData` and
 `SetEnabled(false)` need polkit `org.projectluma.connect-sync.manage`
 (`auth_self_keep`), `RevealRecoveryKey` needs
 `org.projectluma.connect-sync.reveal-recovery-key`. The bus name is never

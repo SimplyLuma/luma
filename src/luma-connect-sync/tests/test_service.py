@@ -33,29 +33,26 @@ CHILD = r"""
 import os, sys
 sys.path.insert(0, os.environ["LCS_SOURCE"])
 from luma_connect_sync import service
-# The test talks from outside any session scope; the caller rules have their own tests (test_review.M4Callers).
-service.trusted_caller = lambda pid, proc=None: True
-# In a labelled build container (podman, container_t) the test itself carries a capsule's label, the same one as
-# this service. Only then, and only for the test's own pid, the label rule is set aside; every other caller and
-# every other rule is judged as on a device. The label rule has its own tests (test_security.SandboxedCallers).
-_sandboxed, _test = service.sandboxed, int(os.environ["LCS_TEST_CALLER"])
+# The real caller check runs: this Python is admitted as a test program (LUMA_CONNECT_SYNC_TRUSTED, honoured only for
+# a service run from a source tree), gdbus is not.
+# In a labelled build container (podman, container_t) every process carries one label, this service's own, so the
+# label says nothing there. Only then, and only for a caller with exactly that label, the label rule is set aside;
+# every other rule is judged as on a device. The label rule has its own tests (test_callers).
+from luma_connect_sync import callers
+try:
+    _own = open("/proc/self/attr/current").read().strip("\0\n ")
+except OSError:
+    _own = ""
+_sandbox_reason = callers.sandbox_reason
 
 
-def _label(pid):
-    try:
-        return open(f"/proc/{pid}/attr/current").read().strip("\0\n ")
-    except OSError:
-        return ""
+def _sandbox_reason_in_build(found):
+    if ":container_t:" in _own and found.get("label") == _own:
+        found = {**found, "label": ""}
+    return _sandbox_reason(found)
 
 
-def _sandboxed_in_build(pid, proc=service.PROC):
-    why = _sandboxed(pid, proc)
-    if why == "luma-app" and pid == _test and ":container_t:" in _label(pid) and _label(pid) == _label("self"):
-        return ""
-    return why
-
-
-service.sandboxed = _sandboxed_in_build
+callers.sandbox_reason = _sandbox_reason_in_build
 service.Service().run()
 """
 
@@ -95,12 +92,13 @@ class ServiceTests(unittest.TestCase):
         write_registration(home, self.url, device, token, name)
         bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1", "--nopidfile"], stdout=subprocess.PIPE, text=True)
         address = bus.stdout.readline().strip()
+        self.address = address
         self.buses.append(bus)
         env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home / ".local/share"), "XDG_STATE_HOME": str(home / ".local/state"),
                "XDG_RUNTIME_DIR": str(home / "run"), "DBUS_SESSION_BUS_ADDRESS": address, "LCS_SOURCE": str(HERE.parent),
                "LUMA_CONNECT_SYNC_KEYSTORE": f"file:{home / 'keys'}", "PATH": "/usr/bin:/bin",
-               "GSETTINGS_BACKEND": "memory",   # synced settings never reach the machine's own dconf
-               "LCS_TEST_CALLER": str(os.getpid())}
+               "LUMA_CONNECT_SYNC_TRUSTED": os.path.realpath(sys.executable),
+               "GSETTINGS_BACKEND": "memory"}   # synced settings never reach the machine's own dconf
         (home / "run").mkdir(mode=0o700)
         child = subprocess.Popen([sys.executable, "-c", CHILD], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         self.children.append(child)
@@ -215,6 +213,24 @@ class ServiceTests(unittest.TestCase):
             self.assertIn("NotAuthorized", refused.exception.message, method)
         self.assertEqual(self.fake.accounts["owner"]["epoch"], 1)
         self.call(a, "SetEnabled", GLib.Variant("(b)", (True,)))
+
+    def test_only_the_shell_and_settings_take_keys(self) -> None:
+        """Another host program in the person's own session reads the state but never reaches a key or a join code."""
+        gdbus = shutil.which("gdbus")
+        if not gdbus:
+            self.skipTest("needs gdbus")
+        self.device("Desktop")
+
+        def call(method: str) -> subprocess.CompletedProcess:
+            return subprocess.run([gdbus, "call", "--session", "-d", "org.projectluma.ConnectSync1", "-o", "/org/projectluma/ConnectSync1",
+                                   "-m", f"org.projectluma.ConnectSync1.{method}"], capture_output=True, text=True, timeout=60,
+                                  env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": self.address})
+        self.assertEqual(call("GetState").returncode, 0, "reading the state is open to the person's programs")
+        for method in ("BeginSetup", "RequestJoin", "ListJoinRequests", "GetContinueOffer"):
+            refused = call(method)
+            self.assertNotEqual(refused.returncode, 0, method)
+            self.assertIn("Only the Shell or Settings", refused.stderr, method)
+        self.assertEqual(self.fake.acct("owner")["epoch"], 0, "nothing was set up")
 
 
 if __name__ == "__main__":

@@ -38,13 +38,20 @@ class SandboxedCallers(unittest.TestCase):
         return root
 
     def test_classifies_callers(self) -> None:
-        from luma_connect_sync.service import sandboxed
-        self.assertEqual(sandboxed(7, self.proc(7)), "", "the person's own session")
-        self.assertEqual(sandboxed(7, self.proc(7, flatpak=True)), "flatpak")
-        self.assertEqual(sandboxed(7, self.proc(7, cgroup="0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-org.example.Evil-123.scope\n")), "flatpak")
-        self.assertEqual(sandboxed(7, self.proc(7, cgroup="0::/user.slice/user@1000.service/app.slice/app-luma-deb_x_1-99.scope\n")), "luma-app")
-        self.assertEqual(sandboxed(7, self.proc(7, context="system_u:system_r:luma_application.process:s0:c12,c34")), "luma-app")
-        self.assertEqual(sandboxed(8, self.proc(7)), "unreadable", "a caller that can't be identified is refused")
+        from luma_connect_sync.callers import sandbox_reason
+        host = {"cgroup": "0::/user.slice/user-1000.slice/session-2.scope\n", "label": "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023",
+                "flatpak": False, "same_root": True, "same_mnt": True, "exe": "/usr/bin/bash"}
+        self.assertEqual(sandbox_reason(host), "", "the person's own session")
+        self.assertEqual(sandbox_reason({**host, "flatpak": True}), "flatpak")
+        self.assertEqual(sandbox_reason({**host, "cgroup": "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-org.example.Evil-123.scope\n"}),
+                         "application scope")
+        self.assertEqual(sandbox_reason({**host, "cgroup": "0::/user.slice/user@1000.service/app.slice/app-luma-deb_x_1-99.scope\n"}), "application scope")
+        self.assertEqual(sandbox_reason({**host, "label": "system_u:system_r:luma_application.process:s0:c12,c34"}), "application domain")
+        self.assertEqual(sandbox_reason({**host, "same_mnt": False}), "another filesystem namespace")
+        terminal = {**host, "cgroup": "0::/user.slice/user-1000.slice/user@1000.service/app.slice/vte-spawn-1.scope\n"}
+        self.assertEqual(sandbox_reason({**terminal, "flatpak": None}), "unreadable process", "a caller that can't be identified is refused")
+        # Only the Shell's unit may hide itself, and then it must own org.gnome.Shell to reach a key (test_review.M4Callers).
+        self.assertEqual(sandbox_reason({**host, "flatpak": None}), "")
 
 
 class DconfFence(unittest.TestCase):

@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Who may call Luma Connect Sync: the real process checks, on real processes and real pidfds.
+
+The scope a caller runs in names nobody; the program it runs does, compared by inode with a root-owned file. A pid
+that is gone or reused by the time /proc has been read is refused, never mistaken for the caller."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+from luma_connect_sync import callers  # noqa: E402
+
+LINUX = sys.platform.startswith("linux") and hasattr(os, "pidfd_open")
+PYTHON = os.path.realpath(sys.executable)
+UID = os.getuid()
+
+
+def sleeper(program: str = PYTHON) -> subprocess.Popen:
+    child = subprocess.Popen([program, "-c", "import time; time.sleep(60)"])
+    for _ in range(100):            # until it runs the program, not the fork of this one
+        try:
+            if os.readlink(f"/proc/{child.pid}/exe").startswith(program):
+                break
+        except OSError:
+            pass
+        time.sleep(0.02)
+    return child
+
+
+@unittest.skipUnless(LINUX, "needs Linux /proc and pidfds")
+class Programs(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="lcs-callers-"))
+        self.children: list[subprocess.Popen] = []
+
+    def tearDown(self) -> None:
+        for child in self.children:
+            child.kill()
+            child.wait()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def run_copy(self) -> tuple[subprocess.Popen, Path]:
+        copy = self.root / "gnome-shell"
+        shutil.copy2(PYTHON, copy)
+        child = sleeper(str(copy))
+        self.children.append(child)
+        return child, copy
+
+    def test_the_program_is_named_by_its_file(self) -> None:
+        if os.stat(PYTHON).st_uid != 0:
+            self.skipTest("needs a root-owned python")
+        found = callers.facts(os.getpid())
+        self.assertEqual(callers.sandbox_reason(found), "")
+        self.assertEqual(callers.required_name(found, trusted={PYTHON: "org.gnome.Shell"}), "org.gnome.Shell")
+        self.assertIsNone(callers.required_name(found, trusted={"/usr/bin/gnome-shell": "org.gnome.Shell"}),
+                          "a host program in the person's session that isn't the Shell or Settings")
+
+    def test_a_copy_under_the_same_name_is_not_the_program(self) -> None:
+        child, copy = self.run_copy()
+        found = callers.facts(child.pid)
+        self.assertTrue(found["exe"].endswith("/gnome-shell"))
+        self.assertIsNone(callers.required_name(found, trusted={"/usr/bin/gnome-shell": "org.gnome.Shell", PYTHON: ""}),
+                          "another file, whatever it is called")
+        self.assertIsNone(callers.required_name(found, trusted={str(copy): "org.gnome.Shell"}),
+                          "a file the person owns is never trusted")
+        self.assertEqual(callers.required_name(found, trusted={str(copy): "org.gnome.Shell"}, root_uid=UID), "org.gnome.Shell")
+
+    def test_a_program_replaced_by_an_update_while_it_runs(self) -> None:
+        child, copy = self.run_copy()
+        copy.unlink()
+        found = callers.facts(child.pid)
+        self.assertTrue(found["exe"].endswith(" (deleted)"))
+        self.assertEqual(callers.required_name(found, trusted={str(copy): ""}, root_uid=UID), "", "the file that was there")
+        copy.write_bytes(b"#!/bin/sh\n")
+        os.chmod(copy, 0o755)
+        self.assertEqual(callers.required_name(found, trusted={str(copy): ""}, root_uid=UID), "", "and still once the new file is in place")
+        self.assertIsNone(callers.required_name(found, trusted={str(copy): ""}), "never a file the person owned")
+
+    def test_a_writable_program_is_not_trusted(self) -> None:
+        child, copy = self.run_copy()
+        os.chmod(copy, 0o777)
+        self.assertIsNone(callers.required_name(callers.facts(child.pid), trusted={str(copy): ""}, root_uid=UID))
+
+
+@unittest.skipUnless(LINUX, "needs Linux /proc and pidfds")
+class PidReuse(unittest.TestCase):
+    """The pidfd from the broker is checked before and after the /proc reads."""
+
+    def check(self, pid: int, pidfd: int, *, trusted_only: bool = True, label: str = "", owner: str = ":1.5", **kw):
+        return callers.refusal(lambda: (UID, pid, pidfd, label), trusted_only=trusted_only, name_owner=lambda _name: owner,
+                               sender=":1.5", extra=(PYTHON,), root_uid=os.stat(PYTHON).st_uid, **kw)
+
+    def test_the_caller_still_running_is_admitted(self) -> None:
+        self.assertEqual(self.check(os.getpid(), os.pidfd_open(os.getpid())), ("", "", os.getpid()))
+
+    def test_a_caller_that_has_exited_is_refused(self) -> None:
+        child = sleeper()
+        fd = os.pidfd_open(child.pid)
+        child.kill()
+        child.wait()
+        kind, why, _pid = self.check(child.pid, fd)
+        self.assertEqual((kind, why), ("sandbox", "process gone"))
+
+    def test_a_pid_reused_while_proc_was_read_is_refused(self) -> None:
+        # The broker's pidfd stops pointing at the pid between the two checks: whatever /proc said was someone else.
+        answers = iter([os.getpid(), 0])
+        kind, why, _pid = self.check(os.getpid(), os.pidfd_open(os.getpid()), read_pidfd=lambda _fd: next(answers))
+        self.assertEqual((kind, why), ("sandbox", "process gone"))
+
+    def test_a_pidfd_for_another_process_is_refused(self) -> None:
+        child = sleeper()
+        try:
+            kind, why, _pid = self.check(os.getpid(), os.pidfd_open(child.pid))
+            self.assertEqual((kind, why), ("sandbox", "process gone"))
+        finally:
+            child.kill()
+            child.wait()
+
+    def test_without_a_pidfd_keys_stay_out_of_reach(self) -> None:
+        self.assertEqual(self.check(os.getpid(), -1)[:2], ("not_trusted", "the bus gave no pidfd"))
+        self.assertEqual(self.check(os.getpid(), -1, trusted_only=False), ("", "", os.getpid()), "the start time stands in for reading the state")
+
+    def test_the_pidfd_is_closed(self) -> None:
+        fd = os.pidfd_open(os.getpid())
+        self.check(os.getpid(), fd)
+        with self.assertRaises(OSError):
+            os.fstat(fd)
+
+    def test_the_bus_label_and_user(self) -> None:
+        self.assertEqual(self.check(os.getpid(), os.pidfd_open(os.getpid()), label="system_u:system_r:luma_application.process:s0:c1,c2")[:2],
+                         ("sandbox", "application domain"))
+        kind, why, _pid = callers.refusal(lambda: (UID + 1, os.getpid(), -1, ""), trusted_only=False, name_owner=lambda _n: "",
+                                          sender=":1.5")
+        self.assertEqual((kind, why), ("sandbox", "another user or no process"))
+
+    def test_a_trusted_program_must_own_its_bus_name(self) -> None:
+        def ask(owner: str):
+            return callers.refusal(lambda: (UID, os.getpid(), os.pidfd_open(os.getpid()), ""), trusted_only=True,
+                                   name_owner=lambda _n: owner, sender=":1.5", trusted={PYTHON: "org.gnome.Shell"},
+                                   root_uid=os.stat(PYTHON).st_uid)
+        self.assertEqual(ask(":1.5")[:2], ("", ""))
+        self.assertEqual(ask(":1.99")[:2], ("not_trusted", "does not own org.gnome.Shell"))
+
+    def test_no_credentials(self) -> None:
+        def broken():
+            raise RuntimeError("no broker")
+        self.assertEqual(callers.refusal(broken, trusted_only=False, name_owner=lambda _n: "", sender=":1.5")[0], "sandbox")
+
+
+class TestMachines(unittest.TestCase):
+    """callers.d: only root adds a program; the fixture variable only reaches a service run from a source tree."""
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="lcs-callers-d-"))
+        self.folder = self.root / "callers.d"
+        self.folder.mkdir()
+        os.chmod(self.folder, 0o755)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def write(self, name: str, text: str, mode: int = 0o644) -> Path:
+        path = self.folder / name
+        path.write_text(text)
+        os.chmod(path, mode)
+        return path
+
+    def test_root_owned_files(self) -> None:
+        self.write("10-test.conf", "# test VM\n/usr/bin/gdbus\nrelative/ignored\n")
+        self.write("20-open.conf", "/usr/bin/evil\n", 0o666)
+        os.symlink(self.folder / "10-test.conf", self.folder / "30-link.conf")
+        self.write("40-other.txt", "/usr/bin/other\n")
+        source = "/usr/lib/python3/site-packages/luma_connect_sync/callers.py"
+        self.assertEqual(callers.extra_callers(self.folder, service_file=source, environment={}, root_uid=UID), ("/usr/bin/gdbus",))
+        self.assertEqual(callers.extra_callers(self.folder, service_file=source, environment={}), (),
+                         "files the person owns add nobody")
+        os.chmod(self.folder, 0o777)
+        self.assertEqual(callers.extra_callers(self.folder, service_file=source, environment={}, root_uid=UID), (), "nor an open folder")
+
+    def test_fixture_variable(self) -> None:
+        environment = {callers.FIXTURE_ENV: "/opt/test/python:relative"}
+        self.assertEqual(callers.extra_callers(self.root / "none", service_file="/usr/lib/python3/site-packages/luma_connect_sync/callers.py",
+                                               environment=environment), (), "the installed service never reads it")
+        self.assertEqual(callers.extra_callers(self.root / "none", service_file=HERE.parent / "luma_connect_sync/callers.py",
+                                               environment=environment), ("/opt/test/python",))
+
+
+if __name__ == "__main__":
+    unittest.main()
