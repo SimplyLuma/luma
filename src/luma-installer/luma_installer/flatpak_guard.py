@@ -343,15 +343,28 @@ def luma_origin(app: str, data_home: Path | None = None) -> bool:
     return deploy.exists() and _origin(deploy) == LUMA_REMOTE and luma_remote_pinned()
 
 
-def reserved_id(app: str, grants: dict | None = None) -> bool:
-    """An ID that would own names others answer to: inside a reserved namespace, or equal to or
-    above a session service's name (``reserved_ids`` in the list). From the list only, never from
-    what happens to be on the bus, so it is the same whether or not anything is running."""
+def _above_or_inside(app: str, prefix: str) -> bool:
+    return app == prefix.rstrip(".") or app.startswith(prefix) or prefix.startswith(app + ".")
+
+
+def reserved_tier(app: str, grants: dict | None = None) -> str:
+    """"hard": an ID equal to, inside or above a name no one else's application may own (refused
+    everywhere); "soft": one that collides with a session service's name (installable, disclosed as
+    full control); "" for anything else. From the list only (``reserved_ids``), never from what
+    happens to be on the bus, so it is the same whether or not anything is running."""
     reserved = (grants or narrow_grants()).get("reserved_ids", {})
-    prefixes = reserved.get("prefixes", [])
-    if any(app == prefix.rstrip(".") or app.startswith(prefix) or prefix.startswith(app + ".") for prefix in prefixes):
-        return True
-    return any(name == app or name.startswith(app + ".") for name in reserved.get("services", []))
+    if any(_above_or_inside(app, prefix) for prefix in reserved.get("hard", {}).get("prefixes", [])):
+        return "hard"
+    soft = reserved.get("soft", {})
+    if any(_above_or_inside(app, prefix) for prefix in soft.get("prefixes", [])) or \
+            any(name == app or name.startswith(app + ".") for name in soft.get("services", [])):
+        return "soft"
+    return ""
+
+
+def reserved_id(app: str, grants: dict | None = None) -> bool:
+    """An ID Valet, Depot and Depot review refuse (``reserved_tier`` "hard")."""
+    return reserved_tier(app, grants) == "hard"
 
 
 def reserved_apps(operations) -> list[str]:
@@ -615,8 +628,12 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
     reasons: list[str] = []
     if not app:
         reasons.append("no application ID")
-    elif reserved_id(app, grants) and not first_party:
-        reasons.append(f"application ID {app} is in a reserved namespace")
+    else:
+        tier = reserved_tier(app, grants)
+        if tier == "hard" and not first_party:
+            reasons.append(f"application ID {app} is in a reserved namespace")
+        elif tier == "soft":
+            reasons.append(f"application ID {app} can take over a system service name")
     if parser.has_section("Context"):
         reasons += [f"context key {key}" for key, _value in parser.items("Context")
                     if key not in grants.get("context_keys", {})]
