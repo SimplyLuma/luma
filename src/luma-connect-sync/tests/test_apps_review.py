@@ -446,7 +446,8 @@ class M9OpenCopies(AppsBase):
         state, _info, fd = self.a.api.open_asset(self.a.ctx(), "saves", "slot", "big", "")
         try:
             self.assertEqual(state, "here")
-            self.assertIsNone(_seals(fd), "not a memfd")
+            # Not a memfd (a tmpfs O_TMPFILE file answers F_GET_SEALS too, so ask what the descriptor is).
+            self.assertFalse(os.readlink(f"/proc/self/fd/{fd}").startswith("/memfd:"), "not a memfd")
             self.assertEqual(os.fstat(fd).st_nlink, 0, "an unnamed file")
             self.assertEqual(os.pread(fd, 16, 0), big[:16])
             with self.assertRaises(OSError):
