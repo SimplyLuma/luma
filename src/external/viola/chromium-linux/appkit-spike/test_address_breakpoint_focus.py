@@ -34,7 +34,7 @@ class AddressBreakpointFocus(unittest.TestCase):
         focus.connect('enter',entered);entry.add_controller(focus)
         entry.grab_focus();entry.set_text('unfinished typed query');entry.select_region(14,3)
         before=AddressEdit.capture(entry,host.new_tab_pending)
-        chrome=ResponsiveChrome.__new__(ResponsiveChrome);chrome.host=host
+        chrome=ResponsiveChrome.__new__(ResponsiveChrome);chrome.host=host;chrome.tv=None
         chrome.phone=False;chrome.compact=False;chrome.query_generation=0
         chrome.center=SimpleNamespace(searching=False,close_search=lambda:None,fold=lambda:None)
         chrome.reveal_bar=lambda:None
@@ -57,7 +57,7 @@ class AddressBreakpointFocus(unittest.TestCase):
             address_suggestions=SimpleNamespace(close=lambda:None),toolbar=Gtk.Box(),toggle=Gtk.Button(),
             set_phone_bleed=lambda _:None,sidebar_layout=SimpleNamespace(hide_peek=lambda:None,
                 fixed=Gtk.Box(),handle=Gtk.Box(),edge=Gtk.Box(),collapsed=False))
-        chrome=ResponsiveChrome.__new__(ResponsiveChrome);chrome.host=host
+        chrome=ResponsiveChrome.__new__(ResponsiveChrome);chrome.host=host;chrome.tv=None
         chrome.phone=False;chrome.compact=False;chrome.query_generation=0
         chrome.center=SimpleNamespace(searching=False,close_search=lambda:None,fold=lambda:None)
         chrome.reveal_bar=lambda:None;chrome.render=lambda **_:None
@@ -71,7 +71,7 @@ class AddressBreakpointFocus(unittest.TestCase):
         center=ActionCenter().attach(region);search=BarSearch('Address',text='https://old.invalid',opens=True)
         center.show_bar([search]);window.present();settle()
         host=SimpleNamespace(get_focus=window.get_focus,new_tab_pending=False)
-        chrome=ResponsiveChrome.__new__(ResponsiveChrome);chrome.host=host
+        chrome=ResponsiveChrome.__new__(ResponsiveChrome);chrome.host=host;chrome.tv=None
         chrome.phone=True;chrome.center=center;chrome.search=search
         edit=AddressEdit('in-progress query',5,(),True)
         chrome.restore_address_edit(edit);settle()
@@ -90,7 +90,7 @@ class AddressBreakpointFocus(unittest.TestCase):
         center=ActionCenter().attach(region);search=BarSearch('Address',text='page',opens=True)
         center.show_bar([search]);window.present();settle()
         host=SimpleNamespace(get_focus=window.get_focus,new_tab_pending=False)
-        chrome=ResponsiveChrome.__new__(ResponsiveChrome);chrome.host=host
+        chrome=ResponsiveChrome.__new__(ResponsiveChrome);chrome.host=host;chrome.tv=None
         chrome.phone=True;chrome.center=center;chrome.search=search
         original=center.open_search
         def open_then_focus_elsewhere(item):
