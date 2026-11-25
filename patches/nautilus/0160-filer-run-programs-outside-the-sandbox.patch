@@ -6,13 +6,25 @@ sandbox, which has no FUSE: AppImages failed with "fuse: device not
 found" and other programs ran without the host's tools. In the sandbox,
 an AppImage now opens through OpenURI like any other file, which hands it
 to Valet without the chooser, and Valet runs it. Other programs go to the
-host Terminal service, as Open in Terminal does; Terminal runs them in a
-session in their folder. No command is spawned inside the sandbox at all;
+host Terminal service's RunProgram (org.projectluma.Terminal1), which
+checks that the caller is the signed Filer; Terminal runs them in a
+session in their folder. Open in Terminal uses Terminal1's Open (the same
+shape as org.freedesktop.Application.Open), where Terminal knows the
+caller is Files and opens the person's own session; its plain Open treats
+the folder as an unknown app's choice. No command is spawned inside the sandbox at all;
 scripts and dropping files onto a program have no host route and do
-nothing there. The native (unsandboxed) build is unchanged.
+nothing there. The native (unsandboxed) build runs programs as before.
 
 SPDX-License-Identifier: GPL-3.0-or-later
 
+--- a/src/nautilus-dbus-launcher.c
++++ b/src/nautilus-dbus-launcher.c
+@@ -287,4 +287,4 @@
+     nautilus_dbus_launcher_create_proxy (self->data[NAUTILUS_DBUS_LAUNCHER_CONSOLE],
+                                          "org.projectluma.Terminal", "/org/projectluma/Terminal",
+-                                         "org.freedesktop.Application");
++                                         "org.projectluma.Terminal1");
+ }
 --- a/src/nautilus-files-view.c
 +++ b/src/nautilus-files-view.c
 @@ -6690,6 +6690,13 @@ action_run_in_terminal (GSimpleAction *action,
@@ -31,15 +43,16 @@ SPDX-License-Identifier: GPL-3.0-or-later
      g_autofree char *uri = nautilus_file_get_activation_uri (NAUTILUS_FILE (selection->data));
 --- a/src/nautilus-mime-actions.c
 +++ b/src/nautilus-mime-actions.c
-@@ -28,6 +28,7 @@
+@@ -28,6 +28,8 @@
  #include <string.h>
  
  #include "nautilus-application.h"
++#include <adwaita.h>
 +#include "nautilus-dbus-launcher.h"
  #include "nautilus-enums.h"
  #include "nautilus-file.h"
  #include "nautilus-file-utilities.h"
-@@ -719,6 +720,50 @@ get_default_executable_text_file_action (void)
+@@ -719,6 +721,76 @@ get_default_executable_text_file_action (void)
      return ACTIVATION_ACTION_OPEN_IN_APPLICATION;
  }
  
@@ -57,12 +70,31 @@ SPDX-License-Identifier: GPL-3.0-or-later
 +           (lower_name != NULL && g_str_has_suffix (lower_name, ".appimage"));
 +}
 +
++static void
++run_on_host_done (GObject      *source,
++                  GAsyncResult *result,
++                  gpointer      data)
++{
++    g_autoptr (GtkWindow) window = data;
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++
++    if (reply == NULL && window != NULL)
++    {
++        AdwDialog *dialog = adw_alert_dialog_new (_("Could not run the program"), error->message);
++        adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
++        adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
++        adw_dialog_present (dialog, GTK_WIDGET (window));
++    }
++}
++
 +/**
 + * nautilus_mime_run_on_host:
 + *
 + * Luma: a sandboxed Filer runs a program the user opens through the host
-+ * Terminal service, the route Open in Terminal already uses. Terminal starts
-+ * a session in the program's folder and runs it there.
++ * Terminal service. Terminal starts a session in the program's folder and
++ * runs it there. Only its RunProgram method runs programs, because there it
++ * can check that the caller is this signed Filer; its Open opens folders.
 + */
 +void
 +nautilus_mime_run_on_host (NautilusFile *file,
@@ -72,25 +104,32 @@ SPDX-License-Identifier: GPL-3.0-or-later
 +    g_autofree char *path = uri != NULL ? g_filename_from_uri (uri, NULL, NULL) : NULL;
 +    g_autoptr (GFile) location = NULL;
 +    g_autofree char *location_uri = NULL;
++    g_autoptr (GDBusConnection) bus = NULL;
 +
 +    if (path == NULL)
 +    {
 +        return;
 +    }
 +
++    bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++    if (bus == NULL)
++    {
++        return;
++    }
++
 +    location = g_file_new_for_path (path);
 +    location_uri = g_file_get_uri (location);
-+    nautilus_dbus_launcher_call (nautilus_dbus_launcher_get (),
-+                                 NAUTILUS_DBUS_LAUNCHER_CONSOLE,
-+                                 "Open",
-+                                 g_variant_new_parsed ("([%s], @a{sv} {})", location_uri),
-+                                 parent_window);
++    g_dbus_connection_call (bus, "org.projectluma.Terminal", "/org/projectluma/Terminal",
++                            "org.projectluma.Terminal1", "RunProgram",
++                            g_variant_new ("(s@a{sv})", location_uri, g_variant_new ("a{sv}", NULL)),
++                            NULL, G_DBUS_CALL_FLAGS_NONE, 25000, NULL, run_on_host_done,
++                            parent_window != NULL ? g_object_ref (parent_window) : NULL);
 +}
 +
  static ActivationAction
  get_activation_action (NautilusFile *file)
  {
-@@ -763,6 +808,11 @@ get_activation_action (NautilusFile *file)
+@@ -763,6 +835,11 @@ get_activation_action (NautilusFile *file)
          {
              action = get_default_executable_text_file_action ();
          }
@@ -102,7 +141,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
          g_free (executable_path);
      }
  
-@@ -1668,6 +1718,12 @@ activate_files_internal (ActivateParameters *parameters)
+@@ -1668,6 +1745,12 @@ activate_files_internal (ActivateParameters *parameters)
  
          g_debug ("Launching file path %s", quoted_path);
  
@@ -115,7 +154,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
          nautilus_launch_application_from_command (display, quoted_path, FALSE, NULL);
      }
  
-@@ -1685,6 +1741,12 @@ activate_files_internal (ActivateParameters *parameters)
+@@ -1685,6 +1768,12 @@ activate_files_internal (ActivateParameters *parameters)
  
          g_debug ("Launching in terminal file quoted path %s", quoted_path);
  

@@ -1,0 +1,21 @@
+{
+  "run": 45136152290,
+  "source": "097cdec201b9acb0ed7450a54d57612cd996a984",
+  "assigned": {},
+  "artifacts": {
+    "aarch64": {
+      "id": 14801782469,
+      "sha256": "aeb7bc1175f968dedf6d6f1f6ad4b03ac493ca530dfbed149e4761b38b2d0e5e"
+    },
+    "x86_64": {
+      "id": 14804375509,
+      "sha256": "171d00b9bca65bda901688014cd534ea2e90ff904f903f08f6bc97055bfb1fc7"
+    }
+  },
+  "interim": {
+    "commit": "ad13deb995aca4d070022a604d3335d1ab67b3b8",
+    "records": {
+      "x86_64": "ed271b73dd8a78be336b0824189eadd5dbcf33c8cda3f981ca7abf4098a87f0e"
+    }
+  }
+}

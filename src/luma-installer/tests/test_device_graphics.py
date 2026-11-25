@@ -19,6 +19,18 @@ from luma_installer import closure  # noqa: E402
 from luma_installer import device_graphics as graphics  # noqa: E402
 from luma_installer.errors import InstallerError  # noqa: E402
 
+ORIGINAL_HOST_MACHINE = graphics.HOST_MACHINE
+_X86_DEVICE = mock.patch.object(graphics, "HOST_MACHINE", 62)
+
+
+def setUpModule():
+    # The ELF fixtures (closure_fixtures) are x86_64 files: the routes are exercised as on an x86_64 device.
+    _X86_DEVICE.start()
+
+
+def tearDownModule():
+    _X86_DEVICE.stop()
+
 DATA_FILE = Path(__file__).resolve().parent.parent / "data/graphics-layers.json"
 
 
@@ -711,6 +723,24 @@ class Device(unittest.TestCase):
             self.assertEqual(graphics.nvidia_module_version(sysfs), "590.44.01")
             self.assertEqual(graphics.nvidia_module_version(sysfs / "missing"), "")
 
+
+class HostArchitecture(unittest.TestCase):
+    def test_the_device_routes_read_the_devices_own_architecture(self):
+        self.assertEqual(ORIGINAL_HOST_MACHINE, {"x86_64": 62, "aarch64": 183}.get(closure.host_architecture(), 62))
+        self.assertEqual(graphics.library_candidates(64, 183)[0], "usr/lib/aarch64-linux-gnu")
+        self.assertEqual(graphics.library_candidates(32, 40)[0], "usr/lib/arm-linux-gnueabihf")
+        # Nothing passes a machine on the install path: the default is the device's, read at call time.
+        with mock.patch.object(graphics, "HOST_MACHINE", 183):
+            self.assertEqual(graphics.library_candidates()[0], "usr/lib/aarch64-linux-gnu")
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write_elf(root / "usr/lib/x86_64-linux-gnu/libc.so.6", soname="libc.so.6")
+                self.assertIsNone(graphics.find_library(root, "libc.so.6"))
+                (root / "usr/lib/aarch64-linux-gnu").mkdir(parents=True)
+                (root / "usr/lib/aarch64-linux-gnu/libc.so.6").write_bytes(b"arm64 libc")
+                self.assertEqual(graphics.find_library(root, "libc.so.6"), root / "usr/lib/aarch64-linux-gnu/libc.so.6")
+        with mock.patch.object(graphics, "HOST_MACHINE", 62):
+            self.assertEqual(graphics.library_candidates()[0], "usr/lib/x86_64-linux-gnu")
 
 if __name__ == "__main__":
     unittest.main()

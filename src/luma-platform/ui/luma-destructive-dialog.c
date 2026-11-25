@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Twin of action_dialog.DestructiveDialog (Python). */
 #include "luma-destructive-dialog.h"
+#include "luma-sheet-private.h"
 #include "luma-ui-private.h"
 #include "luma-ui-tokens-private.h"
 
@@ -255,10 +256,15 @@ LumaModalHandle *luma_destructive_dialog_present(LumaDestructiveDialog *self, Gt
     g_critical("a destructive dialog needs a widget that is inside a window");
     return NULL;
   }
-  /* A phone always asks from a drawer, however early (v70's phone lConfirm); elsewhere the width decides. */
-  gboolean drawer = luma_ui_mobile_form_factor() || luma_ui_is_phone(GTK_WIDGET(host));
-  if (drawer) /* v71: the phone's confirm looks like the in-bar confirm, in the bar's frame */
+  /* A phone always asks in the bar's frame, however early (v70's phone lConfirm); so do a tablet, a
+   * landscape phone and the Fold open, no wider than 560. A desktop window asks in a centred card. */
+  LumaSheetPosture posture = luma_sheet_posture(GTK_WIDGET(host));
+  gboolean drawer = luma_ui_mobile_form_factor() || posture == LUMA_SHEET_POSTURE_PHONE ||
+                    posture == LUMA_SHEET_POSTURE_FLOATING;
+  if (drawer) { /* v71: the phone's confirm looks like the in-bar confirm, in the bar's frame */
     look_in_bar(self, "phone");
+    luma_sheet_mark_question(GTK_WIDGET(self));
+  }
   /* v70 centres the card on the window, not on the work surface under the title row: lift it by
    * half the title row (a bottom margin the height of the host's offset in the window), measured
    * again when the card maps, since a dialog asked for before the window is laid out (a page opened

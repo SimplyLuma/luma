@@ -26,6 +26,7 @@ import {TvInput} from './tvInput.js';
 import {TvPointer} from './tvPointer.js';
 import {TvScreenEdges} from './tvScreenEdges.js';
 import {TvQuickPanel} from './tvQuickPanel.js';
+import {TvContinueHero} from 'resource:///org/gnome/shell/ui/lumaTvContinue.js';
 import {tileMenu} from './tvAppSwitcherModel.js';
 import {edgeColour, flatpakTile, flatpakTv, greetingPart, nearest, remoteAction, repeatAllowed, searchTvApps, tileGrid, tvApps, tvEntry, tvUnit,
     weatherGlyph} from './tvModel.js';
@@ -64,6 +65,9 @@ export class TvPresentation {
         this._fullscreened = new Map();
         this._minimizedOnEnter = new Set();
         this._settings = presentation._settings;
+        this._tokens = TOKENS;
+        // What another device was playing (Continue), for the home's hero.
+        this._continue = null;
         this._clock = new GnomeDesktop.WallClock({time_only: true});
         this._appSystem = Shell.AppSystem.get_default();
     }
@@ -261,7 +265,9 @@ export class TvPresentation {
         this._itemMenu?.close();
         for (const window of visibleAppWindows()) window.minimize();
         this._open(page);
-        this._focus = {kind: 'tab', index: PAGES.indexOf(page)};
+        // Focus starts on Continue, as it does on Resume.
+        this._focus = page === 'home' && this._hero?.visible ? {kind: 'hero', index: 0}
+            : {kind: 'tab', index: PAGES.indexOf(page)};
         this._home.show();
         Main.uiGroup.set_child_above_sibling(this._home, global.window_group);
         // Never from under a system dialog or menu that holds the grab: its
@@ -326,6 +332,11 @@ export class TvPresentation {
             search: new St.Widget({layout_manager: new Clutter.FixedLayout()}),
         };
         this._pages.home.add_child(this._greeting);
+        // Home: the hero carries what another device was playing (Continue).
+        this._hero = new TvContinueHero(this);
+        this._pages.home.add_child(this._hero.actor);
+        this._home.insert_child_above(this._hero.backdrop, this._backdrop);
+        if (this._continue) this._hero.set(this._continue.offer, this._continue.play);
         // Apps: the grid of wide tiles, or the empty state.
         this._grid = new St.Widget({layout_manager: new Clutter.FixedLayout()});
         this._empty = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
@@ -405,6 +416,7 @@ export class TvPresentation {
         this._home.set_position(monitor.x, monitor.y);
         this._home.set_size(monitor.width, monitor.height);
         this._backdrop.set_size(monitor.width, monitor.height);
+        this._hero.backdrop.set_size(monitor.width, monitor.height);
         for (const page of PAGES) this._pages[page].set_size(monitor.width, monitor.height);
         this._track.set_position(layout.safe_x * u, bar.top * u);
         this._track.set_height(bar.height * u);
@@ -453,6 +465,7 @@ export class TvPresentation {
             selected-color: ${m('key_ink')}; background: none; border: 0; box-shadow: none; padding: 0;
             min-height: 0; caret-size: ${this._px(3)};`;
         this._noResults.style = `${this._font(28, 500)} color: ${m('ink_3')};`;
+        this._hero?.restyle();
         this._tileStyle = {
             label: this._font(tile.label_size, tile.label_weight),
             radius: this._px(tile.width * tile.corner_x),
@@ -732,9 +745,11 @@ export class TvPresentation {
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 onComplete: () => { if (!on && this._page !== name) actor.hide(); }});
         }
+        this._hero?.showBackdrop(page === 'home', TOKENS.motion.page_ms);
     }
 
     _items() {
+        if (this._page === 'home') return this._hero?.items() ?? [];
         if (this._page === 'apps') return this._tiles.map((tile, index) => ({kind: 'tile', index, ...tile.rect}));
         if (this._page === 'search') {
             const field = {kind: 'field', x: this._field.x, y: this._field.y,
@@ -792,6 +807,7 @@ export class TvPresentation {
         if (kind === 'cluster') this._quick?.open('bar');
         else if (kind === 'tab' && this._page === 'search') this._focus = {kind: 'field'};
         else if (kind === 'tile' || kind === 'result') this._tileDown();
+        else if (kind === 'hero') this._hero.activate(index);
     }
 
     _focusedTile() {
@@ -1001,6 +1017,7 @@ export class TvPresentation {
             if (focused) made.cell.get_parent()?.set_child_above_sibling(made.cell, null);
         });
         this._drawCluster();
+        this._hero?.draw(this._focus);
         paint(this._tiles, 'tile');
         paint(this._resultTiles, 'result');
         const fieldFocused = this._focus.kind === 'field';
@@ -1056,6 +1073,30 @@ export class TvPresentation {
         if (!this.active || !this._home?.visible) return;
         if (origin === 'bar') this._focus = {kind: 'cluster'};
         this._draw();
+    }
+
+    // Continue (ADR-055 §6): what another device was playing, in the home's
+    // hero; play(fromStart, offer) starts it. null gives the hero back to the
+    // TV's own. Only a TV app this TV has; nothing else ever shows.
+    setContinue(offer, play) {
+        const id = offer?.media?.app;
+        const usable = id && this._apps.some(app => app.id === id) && this._appSystem.lookup_app(id);
+        this._continue = usable ? {offer, play: (fromStart, chosen) => {
+            this._continue = null;
+            play(fromStart, chosen);
+        }} : null;
+        this._hero?.set(this._continue?.offer ?? null, this._continue?.play);
+        if (this._focus.kind === 'hero' && !this._hero?.visible)
+            this._focus = {kind: 'tab', index: PAGES.indexOf(this._page)};
+        else if (this._hero?.visible && this._page === 'home' && this._focus.kind === 'tab')
+            this._focus = {kind: 'hero', index: 0};
+        this._draw();
+        return Boolean(this._continue);
+    }
+
+    // Continue's app, raised or started; the shell has its item and position ready for it.
+    launchApp(id) {
+        this._launch({id});
     }
 
     _launch(app) {

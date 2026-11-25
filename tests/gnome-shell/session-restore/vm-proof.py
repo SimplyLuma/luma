@@ -90,6 +90,13 @@ class ContinueProof(phase1.Proof):
         """The build under test in the session: built RPMs deployed as an image update
         (deploy), or DESTDIR installs over the image's /usr (an overlay mount, as
         `ostree admin unlock` makes), then the test apps."""
+        # Connect Sync admits only the Shell, phosh and Settings (1.luma.6); this
+        # proof calls it through gdbus, so a test VM lets gdbus in. Nothing ships
+        # in callers.d.
+        self.ssh(name, "install -d -m 0755 /etc/luma/connect-sync/callers.d && "
+                       "printf '/usr/bin/gdbus\\n' > /etc/luma/connect-sync/callers.d/test.conf && "
+                       "chown root:root /etc/luma/connect-sync/callers.d/test.conf && "
+                       "chmod 0644 /etc/luma/connect-sync/callers.d/test.conf", check=False)
         stage = "/var/tmp/continue-root"
         if self.rpms:
             if copy:

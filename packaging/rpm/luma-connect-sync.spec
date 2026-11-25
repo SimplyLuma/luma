@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.5%{?dist}
+Release:        1.luma.7%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -16,6 +16,8 @@ BuildRequires:  python3dist(cryptography) >= 50
 BuildRequires:  libsodium
 BuildRequires:  python3-gobject-base
 BuildRequires:  dbus-daemon
+# The apps API tests sign test commits and verify them with gpgv.
+BuildRequires:  gnupg2
 Requires:       python3
 Requires:       python3dist(cryptography) >= 50
 Requires:       libsodium
@@ -23,7 +25,8 @@ Requires:       python3-gobject-base
 Requires:       libsecret
 # Device keys are sealed with systemd-creds --user (systemd 256 and later).
 Requires:       systemd >= 256
-# An app's publisher is its Flatpak remote's URL and signing keys.
+# An app's publisher is its Flatpak remote's URL and signing keys; the apps API
+# verifies deployed commits with gpgv (ADR-057 §1.1).
 Requires:       gnupg2
 Requires:       dconf
 Requires:       flatpak
@@ -51,6 +54,14 @@ install -D -m 0755 bin/luma-connect-syncd %{buildroot}%{_bindir}/luma-connect-sy
 install -D -m 0644 data/luma-connect-syncd.service %{buildroot}%{_userunitdir}/luma-connect-syncd.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
+install -D -m 0644 data/org.projectluma.impl.portal.Sync.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
+install -d %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api
+install -m 0644 luma_connect_sync/apps_api/*.py %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api/
+# The app registry's public key and the registry at build time (ADR-057 §10.3). Without the key no app is approved.
+install -d %{buildroot}%{_datadir}/luma-connect-sync
+for f in registry.pub registry.json registry.json.minisig; do
+  if [ -f data/apps-registry/$f ]; then install -m 0644 data/apps-registry/$f %{buildroot}%{_datadir}/luma-connect-sync/$f; fi
+done
 install -D -m 0644 data/org.projectluma.connect-sync.policy %{buildroot}%{_datadir}/polkit-1/actions/org.projectluma.connect-sync.policy
 install -D -m 0644 data/sync/exclude.d/00-luma.conf %{buildroot}%{_datadir}/luma/sync/exclude.d/00-luma.conf
 install -D -m 0644 data/sync/deny.d/00-self-syncing.txt %{buildroot}%{_datadir}/luma/sync/deny.d/00-self-syncing.txt
@@ -70,10 +81,20 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_userunitdir}/luma-connect-syncd.service
 %{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 %{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
+%{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
+%{_datadir}/luma-connect-sync/
 %{_datadir}/polkit-1/actions/org.projectluma.connect-sync.policy
 %{_datadir}/luma/sync/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.7
+- Sync for apps (ADR-057): org.projectluma.impl.portal.Sync for the Sync
+  portal; app identity from the deployed commit's signature against the
+  signed app registry; keep-both records, assets and leases with a
+  coalescing outbox, quotas and rate limits from the registry; suspend,
+  revoke and purge; the app directory; daily anonymous usage reports with
+  RFC 9578 tokens. Nothing reaches the network until Sync is on.
+
 * Tue Nov 24 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.5
 - Settings, Appearance, Same wallpaper everywhere and Keyboard sync
   (ADR-054 §3): only keys in /usr/share/luma/sync/settings.d/*.toml, one

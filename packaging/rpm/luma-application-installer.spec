@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.113%{?dist}
+Release:        1.luma.112%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -443,7 +443,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
-* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.113
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
 - Flatpak sandboxes start through luma-flatpak-view (patched flatpak): the
   folder view, refusal offers and live grants of every other format, a
   per-application keyring broker, and the application's own sound server
@@ -454,6 +454,15 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
   overrides, autostart, user services and the session's runtime sockets from
   every Flatpak, at sign-in and whenever the overrides change
   (luma-flatpak-guard.service/.path, flatpak_guard).
+- Sound: each application gets its own PulseAudio server; recording follows
+  the app's microphone permission.
+- aarch64 store path: Ubuntu ports archive, the device architecture's
+  graphics routes; a first store build that falls back drops the package it
+  kept.
+- ApplicationDirectory1: the Open With backend is held by its pidfd and an
+  undelivered ProcessFD is refused; the opening app is granted each document;
+  a store app's own launcher may be the person's default; an absent app is no
+  longer reported installed.
 
 * Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.111
 - Running applications' records are no longer trusted for the home folder,

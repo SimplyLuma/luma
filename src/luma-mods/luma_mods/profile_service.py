@@ -13,6 +13,9 @@ class Service:
         self.loop = GLib.MainLoop()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='mod-profiles')
         self.slots = threading.BoundedSemaphore(2)
+        # Callers being checked, one each and a few in all: nobody takes an
+        # operation slot before it is shown to be Mods.
+        self.checking = set()
         self.active = 0
         self.profiles = Profiles(UserRuntime.current())
         self.owner = Gio.bus_own_name(Gio.BusType.SESSION, BUS, Gio.BusNameOwnerFlags.NONE,
@@ -26,24 +29,35 @@ class Service:
     def call(self, connection, sender, _path, _interface, method, args, invocation):
         if method != 'Call' or args.get_size() > MAX_INPUT + 64:
             invocation.return_dbus_error(BUS+'.InvalidInput', 'Invalid Mods request.'); return
-        if not self.slots.acquire(blocking=False):
+        if sender in self.checking or len(self.checking) >= 4:
             invocation.return_dbus_error(BUS+'.Busy', 'A Mods operation is already running.'); return
+        self.checking.add(sender)
         self.active += 1
+        state = {'slot': False}
         def finish(value=None, error=None):
             try:
-                if error: invocation.return_dbus_error(BUS+'.Refused', 'The operation was refused. Refresh the Mod review and current state.')
+                if error == 'busy': invocation.return_dbus_error(BUS+'.Busy', 'A Mods operation is already running.')
+                elif error: invocation.return_dbus_error(BUS+'.Refused', 'The operation was refused. Refresh the Mod review and current state.')
                 else: invocation.return_value(GLib.Variant('(s)', (value,)))
-            finally: self.active -= 1; self.slots.release()
+            finally:
+                self.active -= 1
+                if state['slot']: self.slots.release()
             return GLib.SOURCE_REMOVE
         def work():
             try:
-                from luma_installer.app_data_broker import authenticate
-                if authenticate(connection, sender) != 'org.projectluma.Mods': raise PermissionError('This is not Mods.')
+                try:
+                    from luma_installer.app_data_broker import authenticate
+                    if authenticate(connection, sender) != 'org.projectluma.Mods': raise PermissionError('This is not Mods.')
+                finally: self.checking.discard(sender)
+                if not self.slots.acquire(blocking=False):
+                    GLib.idle_add(finish, None, 'busy'); return
+                state['slot'] = True
                 value = encode(self.profiles.dispatch(decode(args.unpack()[0])))
             except Exception as error: GLib.idle_add(finish, None, error)
             else: GLib.idle_add(finish, value, None)
         try: self.pool.submit(work)
-        except Exception as error: finish(None, error)
+        except Exception as error:
+            self.checking.discard(sender); finish(None, error)
     def run(self):
         try: self.loop.run()
         finally:

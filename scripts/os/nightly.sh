@@ -149,6 +149,12 @@ set_status --set "source_branch=\"$branch\"" --set "source_revision=\"$revision\
 
 # Pipeline scripts come from the same revision as the recipe.
 os="$checkout/scripts/os"
+# A commit between a merge and its release commit pins the releases from
+# before the merge (docs/decisions/056-release-at-merge.md).
+if [ -f "$os/release-at-merge.py" ]; then
+  python3 "$os/release-at-merge.py" pending --at "$revision" >>"$run_log" 2>&1 ||
+    fail_run "$revision has merged changes without their release commit yet: $(grep '^UNRELEASED' "$run_log" | head -n 3 | tr '\n' ' ')"
+fi
 # System apps (config/desktop/system-apps.txt) must be pinned at their newest
 # released build; an older pin fails the nightly before anything is built.
 python3 "$os/lib/system_apps_current.py" pins --source "$checkout" --pool "$LUMA_OS_ROOT/rpms/pool" \

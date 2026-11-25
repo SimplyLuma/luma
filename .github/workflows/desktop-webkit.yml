@@ -58,6 +58,10 @@ jobs:
       BUILDER_IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
+      - uses: ./.github/actions/release-candidate
+        with:
+          name: webkit-${{ matrix.architecture }}
       - name: Prepare scratch on the disposable hosted worker
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted

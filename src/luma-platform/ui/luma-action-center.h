@@ -332,6 +332,22 @@ void luma_action_editor_set_placeholder(LumaActionEditor *self, const char *plac
  * @primary: the footer's key action ("Send")
  */
 void luma_action_editor_set_primary(LumaActionEditor *self, LumaBarItem *primary);
+/**
+ * luma_action_editor_set_target:
+ * @self: an editor
+ * @target: (nullable): the widget the editor works on in place (Photos' viewport while editing a photo)
+ *
+ * A press or Esc on @target is part of the edit, so it never light-dismisses the editor; anywhere else
+ * still does. Without a target (a reply, a form) the editor light-dismisses like any grown bar. Held weakly.
+ */
+void luma_action_editor_set_target(LumaActionEditor *self, GtkWidget *target);
+/**
+ * luma_action_editor_get_target:
+ * @self: an editor
+ *
+ * Returns: (nullable) (transfer none): the widget set with luma_action_editor_set_target()
+ */
+GtkWidget *luma_action_editor_get_target(LumaActionEditor *self);
 /** Enable unmodified Return for the primary action; Shift+Return keeps a newline. Default false. */
 void luma_action_editor_set_submit_on_return(LumaActionEditor *self, gboolean enabled);
 /**

@@ -28,6 +28,18 @@ url = "https://example.invalid/acme/"
 install = ["kernel-modules-acme"]
 '''
 SPEC = "Name: kernel-modules-acme\nVersion: 7.2.1\nRelease: 1.luma.%s%%{?dist}\n"
+BOARD = '''schema = 1
+vendor = "acme"
+codename = "board"
+[kernel]
+source_lock = "config/kernel/board.json"
+release = "@RELEASE@"
+rpm_version_release = "7.3.0-1"
+config = "config/kernel/board.config"
+package = "kernel-acme-board"
+dtb = "acme/board.dtb"
+'''
+BOARD_SPEC = "Name: kernel-acme-board\nVersion: 7.3.0\nRelease: %s.luma%%{?dist}\n"
 
 
 class DeviceKernels(unittest.TestCase):
@@ -83,6 +95,33 @@ class DeviceKernels(unittest.TestCase):
             'package = "kernel-modules-acme"', 'package = "kernel-modules-acme"\nbuild = "scripts/b.sh"'))
         self.put("patches/linux-acme/0009-unused.patch", "diff --git a/z b/z\n")
         self.commit("metadata")
+        self.assertEqual(self.check(), [])
+
+    def put_board(self, config, release, spec_release):
+        self.put("devices/acme/board/device.toml", BOARD.replace("@RELEASE@", release))
+        self.put("config/kernel/board.config", config)
+        self.put("config/kernel/board.json", '{"patches": []}')
+        self.put("packaging/rpm/kernel-acme-board.spec", BOARD_SPEC % spec_release)
+
+    def test_a_board_kernel_code_change_must_change_its_uname(self):
+        self.put_board("CONFIG_A=y\n", "7.3.0-1.luma.board", 1)
+        self.commit("board")
+        self.put_board("CONFIG_A=m\n", "7.3.0-1.luma.board", 2)
+        self.commit("code change, same uname")
+        errors = self.check()
+        self.assertEqual(len(errors), 1)
+        self.assertIn("[kernel] release (the uname) is still 7.3.0-1.luma.board", errors[0])
+        self.put_board("CONFIG_A=m\n", "7.3.0-2.luma.board", 3)
+        self.commit("uname changed too")
+        self.assertEqual(self.check(), [])
+
+    def test_a_board_kernel_repackage_may_keep_its_uname(self):
+        self.put_board("CONFIG_A=y\n", "7.3.0-1.luma.board", 1)
+        self.commit("board")
+        self.put("devices/acme/board/device.toml", BOARD.replace("@RELEASE@", "7.3.0-1.luma.board")
+                 .replace('rpm_version_release = "7.3.0-1"', 'rpm_version_release = "7.3.0-2"'))
+        self.put("packaging/rpm/kernel-acme-board.spec", BOARD_SPEC % 2)
+        self.commit("repackage")
         self.assertEqual(self.check(), [])
 
     def test_plan_builds_what_the_device_repository_lacks(self):

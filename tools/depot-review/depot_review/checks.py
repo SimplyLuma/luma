@@ -46,6 +46,41 @@ def reserved(app_id: str, policy: dict, luma_ids: set[str]) -> str | None:
     return None
 
 
+# Bus names Luma's own services answer to. A Luma app is trusted by origin (published from Luma's
+# own build, never through this pipeline), so every submission here is refused them.
+LUMA_BUS_NAMESPACES = ("org.projectluma", "org.project_luma", "io.luma")
+LUMA_SERVICES = "Your app uses a Luma system service reserved for Luma's own apps"
+
+
+def _covers_luma(rule: str) -> bool:
+    """Whether a bus policy key reaches one of Luma's names: the name itself or below it, or a
+    wildcard (``x.*``, ``*``) above it. Compared without regard to case."""
+    name = rule.strip().lower()
+    for namespace in LUMA_BUS_NAMESPACES:
+        if name == namespace or name.startswith(namespace + "."):
+            return True
+        if name == "*" or (name.endswith(".*") and (namespace + ".").startswith(name[:-1])):
+            return True
+    return False
+
+
+def luma_bus_names(metadata_text: str) -> list[str]:
+    """Luma's own bus names the bundle may talk to, own or see (session or system bus), as
+    its metadata spells them; an unreadable metadata is refused as a whole."""
+    try:
+        metadata = words.read_metadata(metadata_text or "")
+    except Exception:  # noqa: BLE001 - unreadable: refused
+        return ["(unreadable metadata)"]
+    found = []
+    for section in metadata.sections():
+        if section not in ("Session Bus Policy", "System Bus Policy"):
+            continue
+        for rule, value in metadata.items(section):
+            if value.strip().lower() in ("talk", "own", "see") and _covers_luma(rule):
+                found.append(rule)
+    return found
+
+
 def runtime_allowed(runtime: str, policy: dict) -> bool:
     name, _, rest = runtime.partition("/")
     branch = rest.rsplit("/", 1)[-1] if rest else ""
@@ -112,6 +147,12 @@ def package_checks(facts: dict, upload: dict, submission: dict, policy: dict, lu
         if not facts.get("desktop_files"):
             out.append(check(f"launcher{label}", False, "Your app has no launcher. Export a .desktop file "
                              f"named {app_id}.desktop."))
+    # Luma's own services (whatever the bundle was built with ends up in its metadata)
+    if fmt == "flatpak":
+        names = luma_bus_names(facts.get("metadata", ""))
+        out.append(check(f"luma-services{label}", not names,
+                         f"{LUMA_SERVICES} ({', '.join(names)}). Remove those names from its permissions."
+                         if names else "Uses none of Luma's own services."))
     # Kernel modules and the like
     for refusal in facts.get("reach", {}).get("refusals", []):
         out.append(check(f"contents{label}", False, "Your package " + refusal + "."))
