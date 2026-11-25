@@ -1491,7 +1491,8 @@ class PhotosWindow(AppWindow):
         auto=BarAction('wand-sparkles','Auto',tooltip='Let Photos adjust it',on_activate=self._auto)
         revert=BarAction('rotate-ccw','Revert to original',sensitive=changed,on_activate=self._revert)
         options=dict(body=tools,modes=list(EDIT_MODES),mode=self.state.edit_mode,on_mode=self._edit_mode,
-                     primary=BarAction('','Done',primary=True,on_activate=self._done),on_discard=self._cancel)
+                     primary=BarAction('','Done',primary=True,on_activate=self._done),on_discard=self._cancel,
+                     target=self.viewport)
         options.update(tools=[auto],revert=revert)
         self.editor=ActionEditor('Edit','sliders-horizontal',**options)
         self.editor.set_name('ph-editor')

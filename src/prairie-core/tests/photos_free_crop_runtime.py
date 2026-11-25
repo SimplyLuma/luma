@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
 """Actual Photos pointer crop, persisted Done, canceled draft and source bytes."""
-import argparse,ctypes,ctypes.util,hashlib,os,sys,tempfile,time
+import argparse,ctypes,ctypes.util,hashlib,os,tempfile,time
 from pathlib import Path
 import gi
 gi.require_version('Gtk','4.0');gi.require_version('GdkX11','4.0')
@@ -10,12 +10,6 @@ from photos_runtime_smoke import _png,settle,until
 from prairie_apps.photos import PhotosApplication,PhotosWindow
 from prairie_apps.photos_backend import PhotoLibrary
 from prairie_apps.photos_adjustments import AdjustmentStore
-
-# EXPECTED FAILURE (strict). Since luma-developer-platform 149 the native corner drag never reaches the crop
-# gesture (drag-begin is not emitted; the draft keeps no crop_rect). Bug "Photos crop drag broken" (severity high):
-# platform 130 passes, 149/152/153/154 fail; nightly ledger 2026-11-25. Only that exact symptom is accepted; any
-# other failure still fails, and a drag that works fails too (XPASS), so the fix must remove this marker.
-KNOWN_BUG='Photos crop drag broken (LumaUI platform 131..149)'
 
 def drag(window,start,end):
     x11,xtst=(ctypes.CDLL(ctypes.util.find_library(lib)) for lib in ('X11','Xtst'))
@@ -60,11 +54,8 @@ with tempfile.TemporaryDirectory(prefix='luma-photos-free-crop-') as folder:
         # pointer input. The app must persist the widget callback into its draft.
         _,_,iw,ih=window.viewport.get_content_bounds()
         drag(window,point(window,1-4/iw,1-4/ih),point(window,.7,.7))
-        rect=window.state.draft.get('crop_rect')
-        if rect is None:
-            print('XFAIL Photos pointer crop: no crop_rect after the corner drag (known bug: '+KNOWN_BUG+')',args.width,flush=True)
-            window.close();settle(.2);sys.exit(0)
-        assert rect is not None and rect[2]<.8 and rect[3]<.8,rect
+        rect=window.state.draft.get('crop_rect');assert rect is not None and rect[2]<.8 and rect[3]<.8,rect
+        assert window.action_center.state=='editor',window.action_center.state  # the drag is part of the edit
         x,y,w,h=rect
         drag(window,point(window,x+w/2,y+h/2),point(window,x+w/2+.1,y+h/2+.08))
         moved=window.state.draft['crop_rect'];assert moved[0]>x+.05 and moved[1]>y+.03,(rect,moved)
@@ -85,6 +76,5 @@ with tempfile.TemporaryDirectory(prefix='luma-photos-free-crop-') as folder:
         assert tuple(AdjustmentStore(library.database).load(record.id)['crop_rect'])==saved
         assert image.read_bytes()==before,'editing must not rewrite the original image'
         until(lambda:window.viewport.get_content_bounds()[2]>0,'canceled draft photo decode');capture('saved')
-        print('XPASS actual Photos pointer resize/move/Done/reopen/Cancel/original',args.width,'- the known bug is fixed: remove the expected failure (KNOWN_BUG)',flush=True)
-        sys.exit(1)
+        print('PASS actual Photos pointer resize/move/Done/reopen/Cancel/original',args.width,flush=True)
     finally:window.close();settle(.2)
