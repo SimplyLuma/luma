@@ -193,9 +193,15 @@
         "org.gnome.keyring",
         "org.kde.KWin.",
         "org.kde.plasma.",
-        "org.kde.plasmashell"
+        "org.kde.plasmashell",
+        "org.kde.kwalletd.",
+        "org.kde.kwalletd5.",
+        "org.kde.kwalletd6.",
+        "org.kde.kglobalaccel.",
+        "org.gnome.Mutter.",
+        "org.gnome.SessionManager."
       ],
-      "why": "Names no application from anyone else has a reason to own: Luma's own (io.luma, org.projectluma, org.project_luma: Luma's applications are trusted only by origin, installed system-wide from the luma remote whose URL and key match the installer's own luma.flatpakrepo), the session bus itself, the portals and their backends, the keyring (org.freedesktop.secrets, org.gnome.keyring) and the other freedesktop names a Luma session answers to, GNOME Shell and its settings daemon, KWin and Plasma. Flatpak lets an application own its ID and every name below it, and no override takes that away, so an ID equal to, inside or above one of these is refused by Valet, Depot and Depot review (none of Flathub's 3431 application IDs is, 2026-11-24)."
+      "why": "Names no application from anyone else has a reason to own: Luma's own (io.luma, org.projectluma, org.project_luma: Luma's applications are trusted only by origin, installed system-wide from the luma remote whose URL and key match the installer's own luma.flatpakrepo), the session bus itself, the portals and their backends, the keyring (org.freedesktop.secrets, org.gnome.keyring) and the other freedesktop names a Luma session answers to, GNOME Shell, its settings daemon, Mutter and the session manager, KWin, Plasma, KDE's global shortcuts and KWallet (a keyring). Flatpak lets an application own its ID and every name below it, and no override takes that away, so an ID equal to, inside or above one of these is refused by Valet, Depot and Depot review (none of Flathub's 3431 application IDs is, 2026-11-24)."
     },
     "soft": {
       "prefixes": [
@@ -205,14 +211,10 @@
         "ca.desrt.dconf.",
         "org.gnome.OnlineAccounts.",
         "org.gnome.evolution.",
-        "org.gnome.SessionManager.",
         "org.gnome.ScreenSaver.",
-        "org.gnome.Mutter.",
         "org.gnome.DisplayManager.",
         "org.gnome.Identity.",
         "org.kde.kded",
-        "org.kde.kwalletd",
-        "org.kde.kglobalaccel",
         "com.canonical.",
         "org.ayatana."
       ],

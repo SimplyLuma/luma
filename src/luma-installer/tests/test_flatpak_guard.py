@@ -574,7 +574,8 @@ class NarrowGrants(unittest.TestCase):
         for app in ("io.luma.Secrets", "org.freedesktop.impl.portal", "org.gnome.Shell", "org.gnome.Shell.Extensions",
                     "org.gnome.SettingsDaemon.X", "org.gnome.keyring.Y", "org.kde.KWin", "org.kde.plasmashell",
                     "org.projectluma.Depot", "org.freedesktop.secrets", "org.freedesktop", "org.freedesktop.portal",
-                    "org.project_luma.ShellState1", "org.kde.plasma.Foo"):
+                    "org.project_luma.ShellState1", "org.kde.plasma.Foo", "org.kde.kwalletd6", "org.kde.kwalletd",
+                    "org.kde.kglobalaccel", "org.gnome.Mutter.ScreenCast", "org.gnome.SessionManager"):
             self.assertEqual(self.reasons("sockets=wayland;", app=app), [f"application ID {app} is in a reserved namespace"],
                              app)
         self.assertEqual(flatpak_guard.full_control_reasons(flatpak_permissions._keyfile("[Context]\nsockets=wayland;\n"),
@@ -602,7 +603,8 @@ class NarrowGrants(unittest.TestCase):
         for app in ("org.freedesktop.Bustle", "org.freedesktop.GstDebugViewer", "org.freedesktop.Piper",
                     "org.freedesktop.Tuhi", "org.freedesktop.adriconf", "org.freedesktop.appstream-glib",
                     "org.freedesktop.appstream.cli", "org.freedesktop.appstream.generator", "org.freedesktop.fwupd",
-                    "org.gnome.Epiphany", "org.kde.plasmatube", "ca.desrt.dconf-editor", "org.gnome.Extensions"):
+                    "org.gnome.Epiphany", "org.kde.plasmatube", "ca.desrt.dconf-editor", "org.gnome.Extensions",
+                    "org.kde.kwalletmanager"):
             self.assertFalse(flatpak_guard.reserved_id(app), app)
 
     def test_reserved_is_the_same_whether_or_not_anything_runs(self):
