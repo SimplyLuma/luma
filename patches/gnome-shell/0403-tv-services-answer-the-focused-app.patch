@@ -20,8 +20,8 @@ index 43b493d..fc9afdf 100644
      <file>ui/lumaPresentation/tvPointer.js</file>
 +    <file>ui/lumaPresentation/callerWindow.js</file>
      <file>ui/lumaPresentation/cellularStatus.js</file>
-     <file>ui/lumaPresentation/tv-backdrop.jpg</file>
-     <file>ui/shelfMetrics.js</file>
+     <file>ui/lumaPresentation/mediaRow.js</file>
+     <file>ui/lumaPresentation/mediaRowTokens.js</file>
 diff --git a/js/ui/keyboard.js b/js/ui/keyboard.js
 index ca80e98..85fad9f 100644
 --- a/js/ui/keyboard.js
