@@ -970,13 +970,14 @@ class TerminalWindow(AppWindow):
             if terminal is not None:
                 terminal.unselect_all()
 
-    def run_program(self, path: str) -> None:
+    def run_program(self, path: str, *, confirm: bool = False) -> None:
         """Type `path` into the active session's shell, as if entered at its prompt.
 
         The shell runs it and stays open afterwards, so its output and exit
         status remain visible. Input waits for the session's shell to start.
+        With `confirm` it is only typed: the person presses Return to run it.
         """
-        command = shlex.quote(path) + "\n"
+        command = shlex.quote(path) + ("" if confirm else "\n")
         pane_id = self.model.active_pane_id
         if pane_id in self._child_pids:
             terminal = self.terminals.get(pane_id)
@@ -1141,8 +1142,51 @@ class TerminalApplication(Adw.Application):
         if os.environ.get("LUMA_TERM_PREVIEW_FRESH") == "1":
             flags |= Gio.ApplicationFlags.NON_UNIQUE
         super().__init__(application_id=APP_ID, flags=flags)
+        # Opens handled before the main loop runs are this process's own
+        # command line (the person, through a launcher). Everything after
+        # came over D-Bus from a caller GApplication does not name, so it
+        # opens folders only (luma_terminal.callers).
+        self._remote = False
+        self._run_registration = 0
+
+    def do_dbus_register(self, connection: Gio.DBusConnection, object_path: str) -> bool:
+        # Running a program is its own method, where the caller is known.
+        from .callers import RUN_XML
+        info = Gio.DBusNodeInfo.new_for_xml(RUN_XML).interfaces[0]
+        self._run_registration = connection.register_object(object_path, info, self._run_call, None, None)
+        return Adw.Application.do_dbus_register(self, connection, object_path)
+
+    def do_dbus_unregister(self, connection: Gio.DBusConnection, object_path: str) -> None:
+        if self._run_registration:
+            connection.unregister_object(self._run_registration)
+            self._run_registration = 0
+        Adw.Application.do_dbus_unregister(self, connection, object_path)
+
+    def _run_call(self, connection, sender, _path, _interface, method, parameters, invocation) -> None:
+        from .callers import resolve
+        if method != "RunProgram":
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+            return
+        uri, _options = parameters.unpack()
+        caller = resolve(connection, sender)
+        if not caller.may_run:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied",
+                                         "only Files and this computer's own programs can run programs here")
+            return
+        file = Gio.File.new_for_uri(uri) if isinstance(uri, str) and uri.startswith("file:") else None
+        path = file.get_path() if file is not None else None
+        if not path or not runnable_program(path):
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "not a program on this computer")
+            return
+        self.hold()
+        try:
+            self._open_path(path, run=True)
+        finally:
+            self.release()
+        invocation.return_value(None)
 
     def do_startup(self) -> None:
+        GLib.idle_add(self._loop_started)
         Adw.Application.do_startup(self)
         install_appkit()
         install_lumaui()
@@ -1151,24 +1195,43 @@ class TerminalApplication(Adw.Application):
     def do_activate(self) -> None:
         (self.props.active_window or TerminalWindow(self, fixture_from_environment())).present()
 
+    def _loop_started(self) -> bool:
+        self._remote = True
+        return GLib.SOURCE_REMOVE
+
     def do_open(self, files, _count, _hint) -> None:
         for file in files:
             path = file.get_path() if file.is_native() else None
-            program = path if path and runnable_program(path) else None
-            directory = str(Path(program).parent) if program else path
-            if not directory or not Path(directory).is_dir():
-                self.do_activate()
-                Toast.show(self.props.active_window.host,
-                           "Terminal can only open folders and programs on this computer", kind="error")
-                continue
-            window = self.props.active_window
-            if window is None:
-                window = TerminalWindow(self, fixture_from_environment(), initial_directory=directory)
-            else:
-                window.new_session(directory)
-            if program and window.fixture is None:
-                window.run_program(program)
-            window.present()
+            self._open_path(path, run=not self._remote)
+
+    def _open_path(self, path: str | None, *, run: bool) -> None:
+        program = path if path and runnable_program(path) else None
+        if program and not run:
+            # Open over D-Bus names no caller: a folder, never a program
+            # (programs come through org.projectluma.Terminal1.RunProgram).
+            self.do_activate()
+            Toast.show(self.props.active_window.host,
+                       "Apps can open Terminal at a folder, but can't run programs in it", kind="error")
+            return
+        directory = str(Path(program).parent) if program else path
+        if not directory or not Path(directory).is_dir():
+            self.do_activate()
+            Toast.show(self.props.active_window.host,
+                       "Terminal can only open folders and programs on this computer", kind="error")
+            return
+        window = self.props.active_window
+        if window is None:
+            window = TerminalWindow(self, fixture_from_environment(), initial_directory=directory)
+        else:
+            window.new_session(directory)
+        if program and window.fixture is None:
+            from .callers import came_from_internet
+            confirm = came_from_internet(program)
+            window.run_program(program, confirm=confirm)
+            if confirm:
+                Toast.show(window.host, f"{Path(program).name} came from the internet. Press Return to run it.",
+                           kind="warning")
+        window.present()
 
 
 def runnable_program(path: str) -> bool:

@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Who asked Terminal to run something, and whether it may.
+
+Terminal is a host program behind a D-Bus-activatable GApplication, so any app
+allowed to talk to org.projectluma.Terminal can send it Open. Opening a
+terminal at a folder is harmless; running a file is running a program as the
+person. GApplication does not tell do_open who called, so:
+
+* Open over D-Bus opens folders only, whoever sent it; Open from Terminal's
+  own command line (a launcher started it with a file) may run it;
+* org.projectluma.Terminal1.RunProgram, where the caller is known, runs a
+  program for the host (same-user trust: host programs can run anything
+  themselves) and for the signed Filer (org.gnome.Nautilus, its deployment
+  checked by the installer's authenticate, as every first-party sandbox is),
+  whose Run sends programs here. Any other sandbox (a Flatpak, a process in
+  another filesystem namespace, or one that can't be read) is refused;
+* a program that came from the internet (a browser's user.xdg.origin.url, or
+  the person's Downloads folder) is typed at the prompt and not run: Return
+  runs it.
+"""
+
+from __future__ import annotations
+
+import configparser
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from gi.repository import Gio, GLib
+
+FILER = "org.gnome.Nautilus"
+RUN_XML = """<node><interface name="org.projectluma.Terminal1">
+  <method name="RunProgram"><arg type="s" name="uri" direction="in"/>
+    <arg type="a{sv}" name="options" direction="in"/></method>
+</interface></node>"""
+SANDBOX_CGROUP_MARKERS = ("/app-flatpak-", "/app-luma-", "/snap.")
+SANDBOX_LABEL_MARKERS = ("luma_application.process", ":container_t:")
+
+
+@dataclass(frozen=True)
+class Caller:
+    sender: str
+    pid: int
+    sandboxed: bool
+    app_id: str = ""
+    may_run: bool = False
+
+
+
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return None
+
+
+def facts(pid: int, proc: Path = Path("/proc")) -> dict:
+    base, own = proc / str(pid), proc / "self"
+    found: dict = {"cgroup": _read(base / "cgroup") or "", "label": (_read(base / "attr/current") or "").strip("\0\n ")}
+    info = _read(base / "root/.flatpak-info")
+    found["flatpak_info"] = info
+    try:
+        root, host = (base / "root").stat(), (own / "root").stat()
+        found["same_host"] = (root.st_dev, root.st_ino) == (host.st_dev, host.st_ino) and \
+            os.readlink(base / "ns/mnt") == os.readlink(own / "ns/mnt")
+    except OSError:
+        found["same_host"] = False
+    return found
+
+
+def flatpak_app(info: str | None) -> str | None:
+    """The app a .flatpak-info names; "" when there is none; None when unreadable."""
+    if info is None:
+        return None
+    if info == "":
+        return ""
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(info)
+    except configparser.Error:
+        return None
+    return parser.get("Application", "name", fallback="") or None
+
+
+def classify(sender: str, pid: int, found: dict, authenticate) -> Caller:
+    """The Caller for these process facts. ``authenticate(sender)`` is the
+    installer's signed-deployment check; it is asked only for Filer."""
+    app = flatpak_app(found.get("flatpak_info"))
+    sandbox = (app != "" or not found.get("same_host")
+               or any(marker in found.get("cgroup", "") for marker in SANDBOX_CGROUP_MARKERS)
+               or any(marker in found.get("label", "") for marker in SANDBOX_LABEL_MARKERS))
+    if not sandbox:
+        return Caller(sender, pid, False, "", True)
+    if app == FILER:
+        try:
+            verified = authenticate(sender) == FILER
+        except Exception:  # noqa: BLE001 -- unsigned or altered: an ordinary sandbox
+            verified = False
+        return Caller(sender, pid, True, FILER, verified)
+    return Caller(sender, pid, True, app or "", False)
+
+
+def _pidfd_pid(fd: int) -> int:
+    text = _read(Path(f"/proc/self/fdinfo/{fd}")) or ""
+    for line in text.splitlines():
+        if line.startswith("Pid:"):
+            try:
+                return int(line.split()[1])
+            except (IndexError, ValueError):
+                return 0
+    return 0
+
+
+def _authenticate(connection: Gio.DBusConnection, sender: str) -> str:
+    from luma_installer.app_data_broker import authenticate
+    return authenticate(connection, sender)
+
+
+def resolve(connection: Gio.DBusConnection, sender: str) -> Caller:
+    """The Caller behind a D-Bus sender. Anything that can't be established
+    is a sandbox that may not run files."""
+    pidfd = -1
+    try:
+        result, fds = connection.call_with_unix_fd_list_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+            "GetConnectionCredentials", GLib.Variant("(s)", (sender,)),
+            GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE, 5000, None, None)
+        values = result.unpack()[0]
+        pid, uid, index = values.get("ProcessID"), values.get("UnixUserID"), values.get("ProcessFD")
+        if isinstance(index, int) and fds is not None and 0 <= index < fds.get_length():
+            pidfd = fds.get(index)
+        if not isinstance(pid, int) or pid <= 0 or uid != os.getuid():
+            return Caller(sender, 0, True)
+        if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+            return Caller(sender, pid, True)
+        caller = classify(sender, pid, facts(pid), lambda name: _authenticate(connection, name))
+        if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+            return Caller(sender, pid, True)
+        return caller
+    except GLib.Error:
+        return Caller(sender, 0, True)
+    finally:
+        if pidfd >= 0:
+            os.close(pidfd)
+
+
+def came_from_internet(path: str, downloads: str | None = None) -> bool:
+    """A browser marks what it downloads (user.xdg.origin.url); the Downloads
+    folder holds the rest."""
+    try:
+        if os.getxattr(path, "user.xdg.origin.url"):
+            return True
+    except OSError:
+        pass
+    downloads = downloads if downloads is not None else GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+    if downloads:
+        try:
+            return Path(path).resolve().is_relative_to(Path(downloads).resolve())
+        except OSError:
+            return False
+    return False

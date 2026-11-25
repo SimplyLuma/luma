@@ -11,7 +11,7 @@ class FilerTerminalHostContract(unittest.TestCase):
         manifest = json.loads((ROOT / 'packaging/flatpak/apps/org.gnome.Nautilus/org.gnome.Nautilus.yml').read_text())
         args = manifest['finish-args']
         self.assertIn('--talk-name=org.projectluma.Terminal', args)
-        self.assertIn('--metadata=X-Luma=min-host-terminal=7', args)
+        self.assertIn('--metadata=X-Luma=min-host-terminal=12', args)
         self.assertIn('--metadata=X-Luma=min-host-installer=82', args)
 
 if __name__ == '__main__':

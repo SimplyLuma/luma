@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Terminal's callers: Open over D-Bus opens folders only; RunProgram runs a
+program for the host and the signed Filer, never another app; a downloaded
+program waits for Return."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from gi.repository import Gio, GLib  # noqa: E402
+from luma_terminal import callers  # noqa: E402
+
+HOST = {'cgroup': '0::/user.slice/user@1000.service/app.slice/app-gnome-org.gnome.Console-9.scope\n',
+        'label': 'unconfined_u:unconfined_r:unconfined_t:s0', 'flatpak_info': '', 'same_host': True}
+
+
+def flatpak(app):
+    return {**HOST, 'flatpak_info': f'[Application]\nname={app}\n', 'same_host': False,
+            'cgroup': f'0::/user.slice/user@1000.service/app.slice/app-flatpak-{app}-1.scope\n'}
+
+
+class Classify(unittest.TestCase):
+    def test_the_host_may_run_programs(self):
+        self.assertTrue(callers.classify(':1.4', 9, HOST, None).may_run)
+
+    def test_an_app_opens_folders_only(self):
+        for found in (flatpak('org.example.Evil'), {**HOST, 'same_host': False},
+                      {**HOST, 'flatpak_info': None}, {**HOST, 'flatpak_info': 'garbage'},
+                      {**HOST, 'cgroup': '0::/app.slice/app-luma-x-1.scope'},
+                      {**HOST, 'label': 'u:r:luma_application.process:s0:c1,c2'}):
+            with self.subTest(found=found):
+                caller = callers.classify(':1.4', 9, found, lambda _sender: 'org.gnome.Nautilus')
+                self.assertTrue(caller.sandboxed)
+                self.assertFalse(caller.may_run)
+
+    def test_the_signed_filer_runs_programs_and_a_look_alike_does_not(self):
+        self.assertTrue(callers.classify(':1.4', 9, flatpak('org.gnome.Nautilus'),
+                                         lambda _sender: 'org.gnome.Nautilus').may_run)
+        for authenticate in (lambda _sender: 'org.projectluma.Notes',
+                             mock.Mock(side_effect=PermissionError('unsigned'))):
+            self.assertFalse(callers.classify(':1.4', 9, flatpak('org.gnome.Nautilus'), authenticate).may_run)
+
+
+class Downloads(unittest.TestCase):
+    def test_a_downloaded_program_waits_for_return(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            downloads = Path(tmp) / 'Downloads'; downloads.mkdir()
+            inside, outside = downloads / 'tool', Path(tmp) / 'tool'
+            for path in (inside, outside):
+                path.write_text('#!/bin/sh\n'); path.chmod(0o755)
+            self.assertTrue(callers.came_from_internet(str(inside), str(downloads)))
+            self.assertFalse(callers.came_from_internet(str(outside), str(downloads)))
+            try:
+                os.setxattr(outside, 'user.xdg.origin.url', b'https://example.com/tool')
+            except OSError:
+                return
+            self.assertTrue(callers.came_from_internet(str(outside), str(downloads)))
+
+
+SERVICE = textwrap.dedent('''
+    import json, sys
+    sys.path.insert(0, sys.argv[1])
+    from gi.repository import Gio, GLib
+    from luma_terminal import callers
+    from luma_terminal.callers import RUN_XML
+    def handle(connection, sender, path, interface, method, parameters, invocation):
+        caller = callers.resolve(connection, sender)
+        print(json.dumps({'sandboxed': caller.sandboxed, 'app': caller.app_id, 'may_run': caller.may_run}), flush=True)
+        invocation.return_value(None)
+    def acquired(connection, name):
+        pass
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    bus.register_object('/org/projectluma/Terminal', Gio.DBusNodeInfo.new_for_xml(RUN_XML).interfaces[0], handle, None, None)
+    Gio.bus_own_name_on_connection(bus, 'org.projectluma.Terminal', 0, None, None)
+    loop = GLib.MainLoop(); GLib.timeout_add_seconds(30, loop.quit); loop.run()
+''')
+
+CLIENT = textwrap.dedent('''
+    from gi.repository import Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    bus.call_sync('org.projectluma.Terminal', '/org/projectluma/Terminal', 'org.projectluma.Terminal1', 'RunProgram',
+                  GLib.Variant('(sa{sv})', ('file:///usr/bin/true', {})), None, Gio.DBusCallFlags.NONE, 5000, None)
+''')
+
+DRIVER = textwrap.dedent('''
+    set -eu
+    python3 "$WORK/service.py" "$SOURCE" > "$WORK/out" &
+    for _ in $(seq 1 50); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \\
+      --method org.freedesktop.DBus.NameHasOwner org.projectluma.Terminal | grep -q true && break; sleep 0.1; done
+    python3 "$WORK/client.py"
+    if [ -n "${SANDBOX:-}" ]; then
+      info=$(mktemp); printf '[Application]\\nname=org.example.Evil\\n' > "$info"
+      root=(--ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/lib /lib --symlink usr/lib64 /lib64
+            --symlink usr/bin /bin --proc /proc --dev /dev --bind /tmp /tmp --ro-bind "$info" /.flatpak-info)
+      bwrap "${root[@]}" xdg-dbus-proxy "$DBUS_SESSION_BUS_ADDRESS" "$WORK/proxy" --filter \\
+        --talk=org.projectluma.Terminal >/dev/null 2>&1 &
+      for _ in $(seq 1 50); do [ -S "$WORK/proxy" ] && break; sleep 0.1; done
+      bwrap "${root[@]}" --setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$WORK/proxy" python3 "$WORK/client.py"
+    fi
+    sleep 0.5
+    kill $(jobs -p) 2>/dev/null || true
+''')
+
+
+@unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('dbus-run-session'), 'needs a session bus')
+class OverTheBus(unittest.TestCase):
+    def test_run_program_names_its_real_caller(self):
+        work = Path(tempfile.mkdtemp(prefix='terminal-callers-', dir='/tmp'))
+        self.addCleanup(shutil.rmtree, work, True)
+        (work / 'service.py').write_text(SERVICE); (work / 'client.py').write_text(CLIENT)
+        sandbox = bool(shutil.which('bwrap') and shutil.which('xdg-dbus-proxy')) and subprocess.run(
+            ['bwrap', '--ro-bind', '/', '/', 'true'], capture_output=True).returncode == 0
+        env = {**os.environ, 'WORK': str(work), 'SOURCE': str(Path(__file__).resolve().parents[1]),
+               'SANDBOX': '1' if sandbox else ''}
+        env.pop('DBUS_SESSION_BUS_ADDRESS', None)
+        result = subprocess.run(['dbus-run-session', '--', 'bash', '-c', DRIVER], env=env,
+                                capture_output=True, text=True, timeout=90)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = [json.loads(line) for line in (work / 'out').read_text().splitlines() if line.startswith('{')]
+        self.assertEqual(seen[0], {'sandboxed': False, 'app': '', 'may_run': True})
+        if sandbox:
+            self.assertEqual(seen[1], {'sandboxed': True, 'app': 'org.example.Evil', 'may_run': False})
+
+
+if __name__ == '__main__':
+    unittest.main()
