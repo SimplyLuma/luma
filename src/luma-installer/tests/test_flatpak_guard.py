@@ -841,6 +841,15 @@ class RealImage(unittest.TestCase):
                 mock.patch.object(flatpak_guard.subprocess, "run", side_effect=OSError("no rpm")):
             self.assertEqual(flatpak_guard._installed_version("luma-shell-state"), "")
 
+    def test_user_dirs_read_only_is_narrow_and_writable_is_not(self):
+        parse = flatpak_permissions._keyfile
+        for key in ("xdg-config/user-dirs.dirs:ro", "xdg-config/user-dirs.locale:ro"):
+            self.assertEqual(flatpak_guard.full_control_reasons(parse(f"[Context]\nfilesystems={key};\n"),
+                                                                "org.example.App", with_luma_flatpak=True), [], key)
+        for key in ("xdg-config/user-dirs.dirs", "xdg-config/user-dirs.dirs:create", "xdg-config/user-dirs.dirs/x:ro"):
+            self.assertTrue(flatpak_guard.full_control_reasons(parse(f"[Context]\nfilesystems={key};\n"),
+                                                               "org.example.App", with_luma_flatpak=True), key)
+
     def test_every_first_party_app_on_the_image(self):
         # The 23 of a nightly, with the shell state's check installed (2026-11-25): 23 full control.
         apps = sorted(path.name for path in (self.IMAGE / "app").iterdir())
