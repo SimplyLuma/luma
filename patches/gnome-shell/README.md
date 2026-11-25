@@ -786,6 +786,25 @@ the microphone indicator, strip and status well, as pavucontrol is. Without
 the service or before version 2 the page is unchanged. Test:
 `app-mixer-policy.js` in %check. Shell .188.
 
+`0360-sound-page.patch`: Quick Options' sound sheet is the Sound page. The
+master volume is the main page's filled level; the outputs are a two-column
+grid of chips named and drawn by `org.projectluma.AudioDevices1` version 3
+(`label`, `kind`; more than four show the three used last and "More…", which
+opens the device list of 0119 with the AirPlay picker); "Playing" is one
+LumaUI media row per app with a stream (`mediaRow.js`, the St row drawn from
+the LumaMediaRow tokens in `mediaRowTokens.js`): artwork badged with the
+app, the player's title, where it plays or that it is paused, its volume
+and a play key, three rows before the list scrolls in its well; "Volume
+mixer" opens Settings. The page (`soundPage.js`, rules in
+`soundPageModel.js`) holds the mixer model only while its sheet is mapped,
+watches no levels and runs no timers. Arrows move between rows, Left and
+Right step a row's volume by 5 %, Space plays or pauses, M mutes, Esc
+returns to the main page. A phone's or tablet's drawer uses the touch row
+(56 px, a 44 px key); the TV quick panel lists the same rows and OK plays or
+pauses. 0350's `AppMixerRow` and `AppMixerSection` are removed. Without the
+service or before version 3 the sheet is the output list. Tests:
+`sound-page-policy.js`, `app-mixer-policy.js` in %check. Shell .192.
+
 `0356-blur-one-target-per-framebuffer.patch`: `ShellBlurEffect` keeps its
 textures, pipelines and cache state per framebuffer (each stage view, and
 off-stage captures), at most four, dropping one unpainted for 5 s. A
@@ -965,6 +984,21 @@ banners, offers and the overlay indicator draw icons as before. Tests: `icon-mas
 (in `%check`); conform `shelf-dock` (pixel mode, against shelf-2). Shell .206.
 
 `0399-st-clamp-negative-margins-and-padding.patch`: StThemeNode stores margins and padding unsigned, so a negative value (`margin-left: -2px`) read back as 4294967294 px and the actor asked for a ~4.3e9 px width; its parent then laid out at 0 px (Connect Sync's phone page, #543). Clutter margins can't be negative, so St clamps a negative margin or padding to 0. `src/st/test-theme.c` covers both. Shell .207.
+
+`0400-continue-phone-tv-and-pending-cards.patch`: Continue's phone, tablet and
+TV forms (ADR-055 Phase C). Phone/tablet: the offer is the lip card and
+becomes "Opening …" in place (the badge drops; the card isn't replaced), the
+result list is a bottom drawer, and the source device's other apps wait in
+the app switcher as pending cards until chosen. TV: no prompt; the home's
+hero carries the item (app and device chips, minutes left, Continue and Start
+over) over its artwork, which lumaSession sends as a JPEG of at most 96 KB
+from the player's local cover art. Apps not installed here take their name
+and icon from Depot's catalogue and media cache (host Depot or the Depot
+Flatpak). Tablet: the phone's lip card (340) and drawer (400, centred, 16
+above the foot, round corners); this sets every tablet lip card to the
+phone's width. Captures: tests/gnome-shell/continue-banner
+(POSTURE=phone|tablet|tv, TABLET=portrait, ART=file.jpg); the Depot lookup:
+DRIVER=depot. Shell .209.
 
 `0401-session-callers-held-by-pidfd.patch`: lumaSession's D-Bus callers
 (TakeRestore, Snapshot, GetSnapshot, Restore) are identified through

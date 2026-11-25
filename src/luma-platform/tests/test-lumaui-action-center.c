@@ -798,6 +798,32 @@ static void test_light_dismiss(void) {
   g_signal_emit_by_name(press, "pressed", 1, x, y);
   g_assert_cmpstr(luma_action_center_get_state(ac), ==, "bar");
 
+  /* An editor that works on content in place keeps it: a press or Esc on its target is part of the edit. */
+  GtkWidget *photo = gtk_entry_new(); /* stands for Photos' viewport, focusable while cropping */
+  gtk_box_prepend(GTK_BOX(content), photo);
+  GtkWidget *edit = luma_action_editor_new("Edit", "sliders-horizontal");
+  luma_action_editor_set_target(LUMA_ACTION_EDITOR(edit), photo);
+  g_assert_true(luma_action_editor_get_target(LUMA_ACTION_EDITOR(edit)) == photo);
+  luma_action_center_set_editor(ac, LUMA_ACTION_EDITOR(edit));
+  luma_action_center_grow(ac);
+  spin();
+  graphene_rect_t on;
+  g_assert_true(gtk_widget_compute_bounds(photo, window, &on));
+  GtkWidget *hit = gtk_widget_pick(window, on.origin.x + on.size.width / 2, on.origin.y + on.size.height / 2,
+                                   GTK_PICK_DEFAULT);
+  g_assert_true(hit == photo || gtk_widget_is_ancestor(hit, photo));
+  g_signal_emit_by_name(press, "pressed", 1, (double)(on.origin.x + on.size.width / 2),
+                        (double)(on.origin.y + on.size.height / 2));
+  g_assert_cmpstr(luma_action_center_get_state(ac), ==, "editor");
+  gtk_widget_grab_focus(photo);
+  handled = TRUE;
+  g_signal_emit_by_name(keys, "key-pressed", GDK_KEY_Escape, 0, 0, &handled);
+  g_assert_false(handled);
+  g_assert_cmpstr(luma_action_center_get_state(ac), ==, "editor");
+  g_signal_emit_by_name(press, "pressed", 1, x, y);
+  g_assert_cmpstr(luma_action_center_get_state(ac), ==, "bar");
+  gtk_box_remove(GTK_BOX(content), photo);
+
   /* Unrooted, the window no longer carries the bar's controllers. */
   gtk_overlay_remove_overlay(GTK_OVERLAY(gtk_widget_get_parent(center)), center);
   g_assert_null(dismiss_controller(window, GTK_TYPE_GESTURE_CLICK));

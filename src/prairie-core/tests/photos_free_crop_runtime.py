@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory(prefix='luma-photos-free-crop-') as folder:
         _,_,iw,ih=window.viewport.get_content_bounds()
         drag(window,point(window,1-4/iw,1-4/ih),point(window,.7,.7))
         rect=window.state.draft.get('crop_rect');assert rect is not None and rect[2]<.8 and rect[3]<.8,rect
+        assert window.action_center.state=='editor',window.action_center.state  # the drag is part of the edit
         x,y,w,h=rect
         drag(window,point(window,x+w/2,y+h/2),point(window,x+w/2+.1,y+h/2+.08))
         moved=window.state.draft['crop_rect'];assert moved[0]>x+.05 and moved[1]>y+.03,(rect,moved)

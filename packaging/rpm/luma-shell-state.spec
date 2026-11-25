@@ -2,7 +2,7 @@
 
 Name:           luma-shell-state
 Version:        0.2.0
-Release:        1.luma.42%{?dist}
+Release:        1.luma.43%{?dist}
 Summary:        Shared Project Luma shell-state contract
 License:        Apache-2.0
 URL:            https://project-luma.local/
@@ -174,6 +174,14 @@ PYTHONPYCACHEPREFIX=%{_builddir}/luma-state-check-pycache python3 -m py_compile 
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.43
+- A caller whose /proc entries can't be read is refused, also in GNOME
+  Shell's unit: gnome-shell is dumpable, and a unit name or org.gnome.Shell
+  (owned with replacement allowed) proves nothing. The README states that any
+  host program may run luma-shell-statectl (same-user trust).
+- A bus that names ProcessFD but doesn't deliver it is refused; only a bus
+  that offers none falls back to the pid, held by its start time.
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.42
 - Setters (favourites, Home, wallpaper, appearance, idle delay, presentation,
   posture, Home layout, input capabilities) answer only GNOME Shell, Phosh,
