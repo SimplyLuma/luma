@@ -1,8 +1,31 @@
 #!/usr/bin/python3 -I
 # Started by Luma's flatpak in place of bubblewrap (luma_installer.flatpak_view).
-# Whatever goes wrong here, the application starts as flatpak asked.
+# Whatever goes wrong here, the application starts as flatpak asked, except
+# that it is never given the session's PulseAudio socket.
 import os
 import sys
+
+
+def closed_sound(command):
+    """--ro-bind /dev/null over every PulseAudio socket flatpak binds (also inside --args FD)."""
+    arguments = []
+    for index, argument in enumerate(command):
+        if argument == "--args" and index + 1 < len(command):
+            try:
+                data, offset, descriptor = b"", 0, int(command[index + 1])
+                while chunk := os.pread(descriptor, 65536, offset):
+                    data += chunk
+                    offset += len(chunk)
+                arguments += [part.decode("utf-8", "surrogateescape") for part in data.split(b"\0") if part]
+            except (OSError, ValueError):
+                pass
+        else:
+            arguments.append(argument)
+    targets = [arguments[i + 2] for i in range(len(arguments) - 2)
+               if arguments[i] in ("--bind", "--ro-bind", "--bind-try", "--ro-bind-try")
+               and arguments[i + 2].endswith("/pulse/native")]
+    return [item for target in dict.fromkeys(targets) for item in ("--ro-bind", "/dev/null", target)]
+
 
 try:
     from luma_installer.flatpak_view import main
@@ -12,6 +35,11 @@ except Exception as error:  # noqa: BLE001
     print(f"luma-flatpak-view: {error}", file=sys.stderr)
     if not command:
         raise SystemExit(127)
+    end = command.index("--", 1) if "--" in command[1:] else len(command)
+    try:
+        command = [*command[:end], *closed_sound(command), *command[end:]]
+    except Exception:  # noqa: BLE001
+        pass
     os.execve(command[0], command, dict(os.environ))
 
 raise SystemExit(main())

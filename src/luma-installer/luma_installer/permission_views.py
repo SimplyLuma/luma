@@ -76,6 +76,8 @@ PROTECTED_FILES = frozenset({".bashrc", ".bash_profile", ".bash_login", ".profil
 _MS_NOSUID = 2
 _MS_NODEV = 4
 _MS_NOEXEC = 8
+_MS_RDONLY = 1
+_MS_REMOUNT = 32
 _MS_BIND = 4096
 _MS_REC = 16384
 _MS_SHARED = 1 << 20
@@ -137,34 +139,55 @@ def stub_root() -> Path:
     return runtime_dir() / "luma-permissions" / "stubs"
 
 
-def stub_path(folder: str) -> Path:
-    return stub_root() / _component(folder)
+def stub_path(folder: str, app: str) -> Path:
+    """One application's stub for one folder: by the folder's own name (the AVC names it so),
+    under the application's own directory (no stub is shared between applications)."""
+    return stub_root() / _component(app) / folder
 
 
 def ensure_stub(path: str) -> None:
     """Make one stub inside the current (keeper) mount namespace.
 
-    The folder above is a tmpfs of this namespace alone. With SELinux the stub
-    is labelled ``luma_application.refused`` and every refused use is an AVC;
-    without, it is mode 0000: still refused, only not reported."""
-    root = os.path.dirname(path)
-    if mount_points().get(root, 0) == 0:
-        os.makedirs(root, mode=0o700, exist_ok=True)
-        _check(_libc().mount(b"luma-stubs", root.encode(), b"tmpfs", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC,
-                             b"mode=0755,size=64k"), f"stubs {root}")
-    if os.path.isdir(path):
-        return
-    os.mkdir(path, 0o755)
+    The folder above is a tmpfs of this namespace alone, mounted through a
+    descriptor reached without links. With SELinux the stub is labelled
+    ``luma_application.refused`` and every refused use is an AVC; without, it
+    is mode 0000: still refused, only not reported. Applications see it only
+    through a read-only bind (``sync``), so none can change it."""
+    runtime = runtime_dir()
+    root = _under(str(stub_root()), runtime)
+    if mount_points().get(str(stub_root()), 0) == 0:
+        holder = open_beneath(runtime, root, create=True)
+        try:
+            _check(_libc().mount(b"luma-stubs", _fd_path(holder).encode(), b"tmpfs",
+                                 _MS_NOSUID | _MS_NODEV | _MS_NOEXEC, b"mode=0755,size=1m,nr_inodes=4096"),
+                   "stubs")
+        finally:
+            os.close(holder)
+    relative = _under(path, runtime)
+    parent = open_beneath(runtime, os.path.dirname(relative), create=True)
     try:
-        if not selinux_refusals():
-            raise OSError("no SELinux")
-        os.setxattr(path, "security.selinux", f"unconfined_u:object_r:{REFUSED_TYPE}:s0".encode())
-    except OSError:
-        os.chmod(path, 0)
+        name = os.path.basename(relative)
+        try:
+            os.mkdir(name, 0o755, dir_fd=parent)
+        except FileExistsError:
+            return
+        target = openat2(parent, name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC,
+                         _RESOLVE_BENEATH | _RESOLVE_NO_SYMLINKS | _RESOLVE_NO_MAGICLINKS)
+        try:
+            if not selinux_refusals():
+                raise OSError("no SELinux")
+            os.setxattr(target, "security.selinux", f"unconfined_u:object_r:{REFUSED_TYPE}:s0".encode())
+        except OSError:
+            os.fchmod(target, 0)
+        finally:
+            os.close(target)
+    finally:
+        os.close(parent)
 
 
 def remove_host_stubs() -> None:
-    """Stubs earlier versions kept on the host ($XDG_RUNTIME_DIR/luma-refused): relabel and remove."""
+    """Stubs earlier versions kept on the host ($XDG_RUNTIME_DIR/luma-refused): removed where
+    that is still possible; the rest go with the runtime directory at sign-out."""
     root = runtime_dir() / "luma-refused"
     try:
         entries = list(os.scandir(root))
@@ -172,13 +195,10 @@ def remove_host_stubs() -> None:
         return
     for entry in entries:
         try:
-            if entry.is_dir(follow_symlinks=False):
-                os.setxattr(entry.path, "security.selinux", os.getxattr(str(root.parent), "security.selinux"))
             os.rmdir(entry.path)
         except OSError:
             continue
     try:
-        os.setxattr(root, "security.selinux", os.getxattr(str(root.parent), "security.selinux"))
         root.rmdir()
     except OSError:
         pass
@@ -319,8 +339,9 @@ def sync(entries: list[dict[str, object]], *, share_root: str = "") -> list[str]
         name = os.path.basename(real)
         if not plain(name) or real != str(person / name) or os.path.basename(view) != name:
             raise OSError(1, f"refused view entry for {name!r}")
+        app = str(entry.get("app") or "")
         if entry.get("stub_in_keeper"):
-            ensure_stub(_stub_in_keeper(stub_path, name))
+            ensure_stub(_stub_in_keeper(stub_path, name, app))
         relative = _view_path(view)
         for _ in range(8):
             target = open_beneath(runtime, relative, create=True)
@@ -330,11 +351,16 @@ def sync(entries: list[dict[str, object]], *, share_root: str = "") -> list[str]
                 try:
                     top_real = stacked > 0 and _same_fd(target, real_fd)
                     if stacked == 0:
-                        source = _open_stub(stub_path, name)
+                        source = _open_stub(stub_path, name, app)
                         try:
                             bind(_fd_path(source), _fd_path(target))
                         finally:
                             os.close(source)
+                        stubbed = open_beneath(runtime, relative)
+                        try:
+                            _read_only(stubbed)
+                        finally:
+                            os.close(stubbed)
                         changed.append(f"stub {view}")
                     elif granted and not top_real:
                         bind(_fd_path(real_fd), _fd_path(target))
@@ -359,18 +385,24 @@ def _view_path(path: str) -> str:
     return relative
 
 
-def _stub_in_keeper(path: str, name: str) -> str:
-    if path != str(stub_path(name)):
+def _stub_in_keeper(path: str, name: str, app: str = "") -> str:
+    if not app or path != str(stub_path(name, app)):
         raise OSError(1, f"refused stub {path}")
     return path
 
 
-def _open_stub(path: str, name: str) -> int:
-    """The stub for ``name``: the image's closed one, or the keeper's labelled one."""
+def _open_stub(path: str, name: str, app: str = "") -> int:
+    """The stub for ``name``: the image's closed one, or the application's labelled one in the keeper."""
     if path == str(CLOSED_STUB):
         return os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
-    _stub_in_keeper(path, name)
+    _stub_in_keeper(path, name, app)
     return open_beneath(runtime_dir(), _under(path, runtime_dir()))
+
+
+def _read_only(target: int) -> None:
+    """The mount on ``target`` read-only: an application cannot change, label or fill its stub."""
+    _check(_libc().mount(None, _fd_path(target).encode(), None, _MS_REMOUNT | _MS_BIND | _MS_RDONLY, None),
+           "read-only stub")
 
 
 def _same_fd(one: int, other: int) -> bool:
@@ -379,13 +411,18 @@ def _same_fd(one: int, other: int) -> bool:
 
 
 def _enter(pid: int) -> None:
-    """Join a keeper's user and mount namespaces (a fresh, single-threaded process only)."""
-    for kind, flag in (("user", os.CLONE_NEWUSER), ("mnt", os.CLONE_NEWNS)):
-        descriptor = os.open(f"/proc/{pid}/ns/{kind}", os.O_RDONLY | os.O_CLOEXEC)
-        try:
-            os.setns(descriptor, flag)
-        finally:
-            os.close(descriptor)
+    """Join a keeper's user and mount namespaces (a fresh, single-threaded process only).
+
+    Through a pidfd taken before the process is checked to be the keeper (its
+    systemd unit, its owner): a pid the keeper left and another process took is
+    never joined."""
+    descriptor = os.pidfd_open(pid)
+    try:
+        if not _is_keeper(pid):
+            raise OSError(1, f"{pid} is not the keeper")
+        os.setns(descriptor, os.CLONE_NEWUSER | os.CLONE_NEWNS)
+    finally:
+        os.close(descriptor)
 
 
 # -- keepers -----------------------------------------------------------------
@@ -410,9 +447,12 @@ def keeper_pid(start: bool = True) -> int:
 
 
 def _is_keeper(pid: int) -> bool:
+    """The person's keeper: in luma-app-views.service, the person's, in a mount namespace of its own."""
     try:
         info = os.stat(f"/proc/{pid}")
-        return info.st_uid == os.getuid() and os.readlink(f"/proc/{pid}/ns/mnt") != os.readlink("/proc/self/ns/mnt")
+        cgroup = Path(f"/proc/{pid}/cgroup").read_text()
+        return (info.st_uid == os.getuid() and os.readlink(f"/proc/{pid}/ns/mnt") != os.readlink("/proc/self/ns/mnt")
+                and any(line.rstrip("/").endswith("/" + KEEPER_UNIT) for line in cgroup.splitlines()))
     except OSError:
         return False
 
@@ -459,7 +499,8 @@ class View:
 
     def entries(self, granted: set[str] | None = None) -> list[dict[str, object]]:
         granted = self.granted if granted is None else granted
-        return [{"view": str(self.root / name), "stub": str(stub_path(name)), "stub_in_keeper": True,
+        return [{"view": str(self.root / name), "stub": str(stub_path(name, self.app)), "stub_in_keeper": True,
+                 "app": self.app,
                  "real": str(self.home / name), "granted": name in granted} for name in self.folders]
 
     def prepare(self) -> bool:
@@ -691,6 +732,13 @@ def apply_running(app: str, granted: set[str]) -> list[str]:
     for state in running(app):
         view = from_record(app, str(state["instance"]), granted, state)
         if view is None or (view.backend == "bwrap" and not view.keeper):
+            continue
+        if view.backend == "bwrap" and state.get("keeper") != view.keeper:
+            # The keeper was restarted: this start's folders hang on the one that ended,
+            # and change only at its next start. Said, not swallowed.
+            print(f"luma-app-permissions: {app} start {state['instance']}: the folder keeper restarted; "
+                  "its folders change at its next start", file=sys.stderr)
+            changed.append(f"stale {state['instance']}")
             continue
         try:
             changed.extend(view.apply(view.granted))

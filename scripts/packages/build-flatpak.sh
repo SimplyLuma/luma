@@ -90,7 +90,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     ( cd "$verify_dir" &&
       rpm2cpio "$OLDPWD/RPMS/$architecture/'"$nevr"'.${architecture}.rpm" | cpio -idm --quiet )
     grep -qaF /usr/libexec/luma-flatpak-view "$verify_dir/usr/bin/flatpak"
-    grep -qaF io.luma.Secrets.f "$verify_dir/usr/bin/flatpak"
+    grep -qaF io.luma.F "$verify_dir/usr/bin/flatpak"
     rm -rf "$verify_dir"
   '
 

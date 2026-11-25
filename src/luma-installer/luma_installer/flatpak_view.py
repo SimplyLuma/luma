@@ -47,13 +47,13 @@ import os
 import pwd
 import select
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 from . import app_identity, capsule_secrets, flatpak_permissions, permission_views
 
-NSENTER = "/usr/bin/nsenter"
 BWRAP = "/usr/bin/bwrap"
 SANDBOX_BUS = "/run/flatpak/bus"
 SANDBOX_PULSE = "/run/flatpak/pulse/native"
@@ -106,21 +106,6 @@ def bundled(command: list[str]) -> list[str]:
         found.append(argument)
         index += 1
     return found
-
-
-def discover(arguments: list[str]) -> tuple[str, str]:
-    """(app ID, instance) from flatpak's own arguments, for a flatpak that does not pass them."""
-    app = instance = ""
-    for index, argument in enumerate(arguments[:-2]):
-        if argument == "--setenv" and arguments[index + 1] == "FLATPAK_ID":
-            app = arguments[index + 2]
-    for argument in arguments:
-        marker = "/.flatpak/"
-        if marker in argument and not instance:
-            rest = argument.split(marker, 1)[1].split("/", 1)[0]
-            if rest.isdigit():
-                instance = rest
-    return app, instance
 
 
 def bus_upstream(arguments: list[str]) -> str:
@@ -189,21 +174,70 @@ def with_options(command: list[str], extra: list[str]) -> list[str]:
 
 # -- the per-start helper ----------------------------------------------------------
 
-def keyring_adoption(app: str, data_home: Path, now: float | None = None) -> bool:
-    """Ninety days from the first start under the broker to take over older, unmarked entries
-    (``capsule_identity.keyring_adoption``)."""
-    now = time.time() if now is None else now
-    path = data_home / "luma/installer/flatpak-keyring" / f"{app}.json"
+# Schemas of the person's own (host) programs: never taken over by an application.
+HOST_SCHEMAS = ("org.freedesktop.NetworkManager.Connection", "org.gnome.OnlineAccounts",
+                "org.gnome.keyring.NetworkPassword", "org.gnome.keyring.Note", "org.gnome.keyring.ChainedKeyring",
+                "org.gnome.keyring.EncryptionKey", "org.gnome.Evolution.Data.Source", "org.gnome.Geary",
+                "org.freedesktop.Secret.Generic.ssh")
+
+
+def _snapshot(data_home: Path, now: float) -> dict[str, object]:
+    """When the broker first stood in front of the keyring for this person, and which
+    Flatpaks were installed then (only those had entries saved before it)."""
+    path = data_home / "luma/installer/flatpak-keyring/since.json"
     try:
-        until = float(json.loads(path.read_text(encoding="utf-8"))["adopt_until"])
-    except (OSError, ValueError, KeyError, TypeError):
-        until = now + ADOPTION_SECONDS
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(state, dict) and isinstance(state.get("apps"), list):
+            return state
+    except (OSError, ValueError):
+        pass
+    from .flatpak_guard import installed
+    state = {"since": int(now), "apps": sorted(installed(data_home))}
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_text(json.dumps(state), encoding="utf-8")
+    except OSError:
+        pass
+    return state
+
+
+def keyring_adoption(app: str, data_home: Path, now: float | None = None) -> bool:
+    """Whether the application may take over older, unmarked entries: only one installed before
+    the broker first stood in front of the keyring, and for ninety days from then."""
+    now = time.time() if now is None else now
+    state = _snapshot(data_home, now)
+    try:
+        since = float(state["since"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return app in (state.get("apps") or []) and now < since + ADOPTION_SECONDS
+
+
+def adoptable(app: str):
+    """An older entry an application may take over: one whose attributes name the application
+    (``application=obsidian`` for md.obsidian.Obsidian), never a host program's kind of entry."""
+    names = {app.lower(), app.rsplit(".", 1)[-1].lower()}
+
+    def check(attributes: dict[str, str]) -> bool:
+        if str(attributes.get("xdg:schema", "")) in HOST_SCHEMAS:
+            return False
+        if str(attributes.get("unique", "")).startswith("ssh-store:"):
+            return False
+        return any(str(value).lower() in names for key, value in attributes.items() if key != "xdg:schema")
+    return check
+
+
+def same_app_helper(app: str):
+    """The process holding a broker name: another start's luma-flatpak-view of the same application."""
+    def check(pid: int) -> bool:
+        if app_identity.flatpak_scope_id(app_identity.scope_leaf(pid)) != app:
+            return False
         try:
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            path.write_text(json.dumps({"adopt_until": int(until)}), encoding="utf-8")
+            command = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
         except OSError:
-            pass
-    return now < until
+            return False
+        return any(part.endswith(b"luma-flatpak-view") for part in command)
+    return check
 
 
 def same_app(app: str):
@@ -257,7 +291,9 @@ class Start:
         self.secrets = ""
         self.relay: capsule_secrets.Relay | None = None
         self.server: socket.socket | None = None
+        self.broker: capsule_secrets.Broker | None = None
         self.sound = ""
+        self.sound_targets: list[str] = []
 
     def plan_view(self) -> None:
         fixed = fixed_filesystems(self.app, self.info, self.data_home)
@@ -277,11 +313,23 @@ class Start:
             self.view, self.static = view, True
 
     def plan_secrets(self) -> None:
+        """The broker stands first; only then is the application's bus routed through the relay.
+        Otherwise its bus is flatpak's own, where the Secret Service is out of reach."""
         self.secrets = secrets_requested(self.app, self.info)
         upstream = bus_upstream(self.arguments)
         if not self.secrets or not upstream or "/.dbus-proxy/" not in upstream:
             self.secrets = ""  # no filtered bus (or none asked for): nothing to stand in front of
             return
+        broker = capsule_secrets.Broker(self.secrets, "flatpak:" + self.app,
+                                        keyring_adoption(self.app, self.data_home),
+                                        f"unix:path={self.runtime / 'bus'}", caller=same_app(self.app),
+                                        owner_check=same_app_helper(self.app), adoptable=adoptable(self.app))
+        if not broker.start():
+            log(f"{self.app}: no broker for its keyring this start (the Secret Service stays out of reach)")
+            broker.stop()
+            self.secrets = ""
+            return
+        self.broker = broker
         root = self.runtime / "luma-permissions" / "flatpak"
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.relay = capsule_secrets.Relay(root / f"{permission_views._component(self.instance)}.bus",
@@ -289,12 +337,21 @@ class Start:
         self.server = self.relay.listen()
 
     def plan_sound(self) -> None:
-        sockets = self.info.get("Context", "sockets", fallback="") if self.info.has_section("Context") else ""
-        if "pulseaudio" not in [item.strip() for item in sockets.split(";")]:
+        context = self.info["Context"] if self.info.has_section("Context") else {}
+        sockets = [item.strip() for item in str(context.get("sockets", "")).split(";")]
+        declared = [item.strip().lstrip("!").split(":")[0] for item in str(context.get("filesystems", "")).split(";")]
+        self.sound_targets = [SANDBOX_PULSE] if "pulseaudio" in sockets else []
+        if any(item == "xdg-run/pulse" or item.startswith("xdg-run/pulse/") for item in declared):
+            # Asked for the session's PulseAudio folder: it gets its own server there instead.
+            self.sound_targets.append(f"/run/user/{os.getuid()}/pulse/native")
+        if not self.sound_targets:
             return
         self.sound = "/dev/null"  # closed until its own server is there: never the session's socket
         from . import app_sound
-        path = app_sound.start(self.app, self.runtime)
+
+        def quick(command, **keywords):
+            return subprocess.run(command, **{**keywords, "timeout": min(float(keywords.get("timeout", 8)), 8.0)})
+        path = app_sound.start(self.app, self.runtime, runner=quick)
         if path is None:
             log(f"{self.app}: its sound server did not start; no PulseAudio for this start")
             return
@@ -309,7 +366,8 @@ class Start:
         if self.relay is not None:
             options += ["--bind", str(self.relay.path), SANDBOX_BUS]
         if self.sound:
-            options += ["--ro-bind", self.sound, SANDBOX_PULSE]
+            for target in self.sound_targets or [SANDBOX_PULSE]:
+                options += ["--ro-bind", self.sound, target]
         if block >= 0:
             options += ["--block-fd", str(block)]
         return options
@@ -317,26 +375,18 @@ class Start:
     def needs_helper(self) -> bool:
         return self.relay is not None or (self.view is not None and not self.static)
 
-    def prefix(self) -> list[str]:
-        if self.view is not None and not self.static and self.view.keeper:
-            return [NSENTER, f"--target={self.view.keeper}", "--user", "--mount", "--preserve-credentials", "--"]
-        return []
+    def keeper(self) -> int:
+        return self.view.keeper if self.view is not None and not self.static and self.view.keeper else 0
 
     def plan(self) -> dict[str, object]:
         """What bubblewrap gets: sent from the helper to the process that becomes bubblewrap."""
-        return {"prefix": self.prefix(), "extra": self.extra(-1), "block": self.needs_helper()}
+        return {"keeper": self.keeper(), "extra": self.extra(-1), "block": self.needs_helper()}
 
     # in the helper process, after the plan is sent
     def keep(self, parent: int, block: int) -> None:
-        broker = None
+        broker = self.broker
         try:
             if self.relay is not None and self.server is not None:
-                broker = capsule_secrets.Broker(self.secrets, "flatpak:" + self.app,
-                                                keyring_adoption(self.app, self.data_home),
-                                                f"unix:path={self.runtime / 'bus'}", caller=same_app(self.app))
-                if not broker.start():
-                    log(f"{self.app}: no keyring to stand in front of")
-                    broker = None
                 self.relay.start(self.server)
             if self.view is not None and not self.static:
                 child = sandbox_child(parent, os.getpid())
@@ -379,8 +429,6 @@ def helper(options: dict[str, str], arguments: list[str], parent: int, report: i
     here, never in the process that becomes bubblewrap."""
     home, runtime, data_home = _session_environment()
     app, instance = options.get("app", ""), options.get("instance", "")
-    if not app or not instance:
-        app, instance = discover(arguments)
     if not app_identity.valid_flatpak_id(app) or not instance.isdigit():
         raise ValueError("no application or instance")
     start = Start(app, instance, arguments, home=home, runtime=runtime, data_home=data_home)
@@ -420,27 +468,27 @@ def _read_plan(descriptor: int, timeout: float) -> dict[str, object] | None:
         plan = json.loads(data.decode())
     except ValueError:
         return None
-    if not isinstance(plan, dict) or not all(isinstance(item, str) for item in [*plan.get("prefix", []),
-                                                                                    *plan.get("extra", [])]):
+    if not isinstance(plan, dict) or not all(isinstance(item, str) for item in plan.get("extra", [])) or \
+            not isinstance(plan.get("keeper", 0), int):
         return None
     return plan
 
 
-PLAN_TIMEOUT = 20.0
+PLAN_TIMEOUT = 30.0  # every step's own timeout is well under this
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run bubblewrap with the view; on any failure, exactly as flatpak asked."""
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] != ["--app"]:
-        # Started as FLATPAK_BWRAP (a stock flatpak, or its other sandboxes): bubblewrap's own arguments.
-        options, command = {}, [BWRAP, *argv]
-    else:
-        try:
-            options, command = split(argv)
-        except ValueError as error:
-            log(str(error))
-            return 127
+        # Not started by Luma's flatpak for an application (FLATPAK_BWRAP, a --sandbox
+        # start): bubblewrap as asked, nothing planned.
+        os.execve(BWRAP, [BWRAP, *argv], dict(os.environ))
+    try:
+        options, command = split(argv)
+    except ValueError as error:
+        log(str(error))
+        return 127
     environment = dict(os.environ)  # what flatpak gave bubblewrap (empty)
     final = command
     try:
@@ -479,8 +527,9 @@ def main(argv: list[str] | None = None) -> int:
                 os.kill(pid, 9)
             except OSError:
                 pass
-            log("no view for this start; starting as flatpak asked")
+            log("no view for this start; starting as flatpak asked, without the session's sound")
             os.close(block_read)
+            final = with_options(command, closed_sound(bundled(command)))
         else:
             extra = [str(item) for item in plan.get("extra") or []]
             if plan.get("block"):
@@ -488,16 +537,49 @@ def main(argv: list[str] | None = None) -> int:
                 extra += ["--block-fd", str(block_read)]
             else:
                 os.close(block_read)
-            final = [*[str(item) for item in plan.get("prefix") or []], *with_options(command, extra)]
+            keeper = int(plan.get("keeper") or 0)
+            if keeper:
+                join_keeper(keeper)  # bubblewrap starts inside the keeper's namespaces
+            final = with_options(command, extra)
     except Exception as error:  # noqa: BLE001 - the fallback rule
         log(f"starting as flatpak asked: {error}")
         final = command
+        try:
+            final = with_options(command, closed_sound(bundled(command)))
+        except Exception:  # noqa: BLE001
+            pass
     try:
         os.execve(final[0], final, environment)
     except OSError as error:
         log(f"{final[0]}: {error}; starting as flatpak asked")
         os.execve(command[0], command, environment)
     return 127
+
+
+def closed_sound(arguments: list[str]) -> list[str]:
+    """Where flatpak gives the session's PulseAudio socket, an empty one: the fallback never
+    gives an application the sound server that ignores the microphone permission."""
+    targets = [arguments[index + 2] for index, argument in enumerate(arguments[:-2])
+               if argument in _BINDS and (arguments[index + 2] == SANDBOX_PULSE or
+                                          arguments[index + 2].endswith("/pulse/native"))]
+    return [item for target in dict.fromkeys(targets) for item in ("--ro-bind", "/dev/null", target)]
+
+
+KEEPER_UNIT = "luma-app-views.service"
+
+
+def join_keeper(pid: int) -> None:
+    """Join the keeper's user and mount namespaces through a pidfd, after checking that the
+    process is still the person's keeper (its systemd unit), so a reused pid is never joined."""
+    descriptor = os.pidfd_open(pid)
+    try:
+        cgroup = Path(f"/proc/{pid}/cgroup").read_text()
+        if os.stat(f"/proc/{pid}").st_uid != os.getuid() or not any(
+                line.rstrip("/").endswith("/" + KEEPER_UNIT) for line in cgroup.splitlines()):
+            raise OSError(f"{pid} is not the keeper")
+        os.setns(descriptor, os.CLONE_NEWUSER | os.CLONE_NEWNS)
+    finally:
+        os.close(descriptor)
 
 
 def _open_descriptors() -> list[int]:

@@ -1,4 +1,4 @@
-From 98663f72fa0e103625681a366f404ee3e0a623e5 Mon Sep 17 00:00:00 2001
+From 3c0a4847baae53761980a227ae350e9578679a89 Mon Sep 17 00:00:00 2001
 From: Project Luma <noreply@projectluma.org>
 Date: Tue, 24 Nov 2026 17:23:00 -0500
 Subject: [PATCH] run: start sandboxes through Luma's application view
@@ -6,26 +6,38 @@ Subject: [PATCH] run: start sandboxes through Luma's application view
 When /usr/libexec/luma-flatpak-view is installed (luma-application-installer),
 flatpak run starts bubblewrap through it, with the application ID and the
 instance ID, so that a Flatpak gets the same folder view and keyring broker
-as every other application format on Luma (ADR-052):
+as every other application format on Luma (ADR-052). After the overrides are
+merged, for every bundle:
 
-- an application that may talk to org.freedesktop.secrets talks to its own
-  broker name (io.luma.Secrets.f + six base-36 digits of the ID's SHA-256)
-  instead; the Secret Service itself is out of reach of its filtered bus;
+- whatever it is given inside the places Luma and the session keep for
+  themselves is taken away: Luma's data and Flatpak's own
+  (xdg-data/luma, xdg-data/flatpak), what starts at sign-in
+  (xdg-config/autostart, systemd, environment.d), the session's runtime
+  sockets (xdg-run/luma-*, pulse, .flatpak, .dbus-proxy, bus, systemd,
+  keyring), in any spelling and through links (realpath at this start), and
+  those places are covered under a parent it has (home, host);
+- no name the keyring daemon answers to (org.freedesktop.secrets,
+  org.gnome.keyring*, org.freedesktop.impl.portal.Secret) and no broker name
+  (io.luma.F*, io.luma.Secrets.*) is reachable, by name or by a wildcard
+  covering one; an application that may talk to the Secret Service talks to
+  its own broker name instead (io.luma.F + 14 base-36 digits of the ID's
+  SHA-256);
 - the main sandbox is executed as
   luma-flatpak-view --app ID --instance N -- bwrap ARGS..., which adds its
   binds, runs bubblewrap and waits for the view to be in place.
 
-Sandboxes started with --sandbox are left as they are. Without the helper
-nothing changes.
+Luma's own Phone keeps xdg-data/luma/phone when it is the system copy from
+the luma remote. Sandboxes started with --sandbox are left as they are.
+Without the helper nothing changes.
 ---
- common/flatpak-run.c | 74 +++++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 73 insertions(+), 1 deletion(-)
+ common/flatpak-run.c | 314 ++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 313 insertions(+), 1 deletion(-)
 
 diff --git a/common/flatpak-run.c b/common/flatpak-run.c
-index 0bceca7..b5abec8 100644
+index 0bceca7..70f7a1b 100644
 --- a/common/flatpak-run.c
 +++ b/common/flatpak-run.c
-@@ -3199,6 +3199,67 @@ flatpak_run_compute_allowed_features (FlatpakContext *context)
+@@ -3199,6 +3199,307 @@ flatpak_run_compute_allowed_features (FlatpakContext *context)
                                                     flatpak_run_evaluate_conditions);
  }
  
@@ -34,11 +46,16 @@ index 0bceca7..b5abec8 100644
 + * place of bubblewrap (luma_installer.flatpak_view in luma-application-installer):
 + * it adds the folder view (every top-level home folder the application does
 + * not already have, as the real folder or as a refusal stub, changeable while
-+ * it runs) and the application's own keyring broker. Without the helper
-+ * nothing here changes. */
++ * it runs) and the application's own keyring broker. With the helper
++ * installed, every bundle also loses whatever it declares inside the places
++ * Luma and the session keep for themselves (luma_strip_filesystems) and any
++ * route to the keyring daemon but its own broker (luma_bus_policy). Without
++ * the helper nothing here changes. */
 +#define LUMA_FLATPAK_VIEW "/usr/libexec/luma-flatpak-view"
 +#define LUMA_SECRETS_SERVICE "org.freedesktop.secrets"
-+#define LUMA_SECRETS_PREFIX "io.luma.Secrets.f"
++#define LUMA_BROKER_PREFIX "io.luma.F"
++#define LUMA_BROKER_DIGITS 14
++#define LUMA_REMOTE "luma"
 +
 +static gboolean
 +luma_flatpak_view_available (void)
@@ -46,64 +63,299 @@ index 0bceca7..b5abec8 100644
 +  return access (LUMA_FLATPAK_VIEW, X_OK) == 0;
 +}
 +
-+/* The application's broker name (capsule_secrets.flatpak_bus_name): as long
-+ * as the Secret Service's own, the prefix and six base-36 digits of the
-+ * application ID's SHA-256. */
++/* The application's broker name (capsule_secrets.flatpak_bus_name): exactly as
++ * long as the Secret Service's own, the prefix and one base-36 digit for each
++ * of the first fourteen bytes of the application ID's SHA-256. */
 +static char *
 +luma_secrets_name (const char *app_id)
 +{
 +  static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
-+  g_autofree char *sum = g_compute_checksum_for_string (G_CHECKSUM_SHA256, app_id, -1);
-+  char head[9];
-+  char tail[7];
-+  guint64 value;
++  g_autoptr(GChecksum) checksum = g_checksum_new (G_CHECKSUM_SHA256);
++  guint8 raw[32];
++  gsize length = sizeof raw;
++  char tail[LUMA_BROKER_DIGITS + 1];
 +  int i;
 +
-+  memcpy (head, sum, 8);
-+  head[8] = '\0';
-+  value = g_ascii_strtoull (head, NULL, 16) % (36ULL * 36 * 36 * 36 * 36 * 36);
-+  for (i = 5; i >= 0; i--)
-+    {
-+      tail[i] = digits[value % 36];
-+      value /= 36;
-+    }
-+  tail[6] = '\0';
-+  return g_strconcat (LUMA_SECRETS_PREFIX, tail, NULL);
++  g_checksum_update (checksum, (const guchar *) app_id, -1);
++  g_checksum_get_digest (checksum, raw, &length);
++  for (i = 0; i < LUMA_BROKER_DIGITS; i++)
++    tail[i] = digits[raw[i] % 36];
++  tail[LUMA_BROKER_DIGITS] = '\0';
++  return g_strconcat (LUMA_BROKER_PREFIX, tail, NULL);
 +}
 +
-+/* The Secret Service answers any caller with every saved password of the
-+ * person. An application that may talk to it talks to its own broker
-+ * instead, which keeps it to the entries it saved itself. */
-+static void
-+luma_secrets_policy (FlatpakContext *context,
-+                     const char     *app_id)
++/* "org.freedesktop.*" covers "org.freedesktop.secrets" (xdg-dbus-proxy gives a
++ * connection the highest policy of any rule matching a name it owns). */
++static gboolean
++luma_bus_rule_covers (const char *rule,
++                      const char *name)
 +{
-+  gpointer value = NULL;
-+  g_autofree char *name = NULL;
++  gsize length = strlen (rule);
 +
-+  if (!g_hash_table_lookup_extended (context->session_bus_policy, LUMA_SECRETS_SERVICE, NULL, &value) ||
-+      GPOINTER_TO_INT (value) < FLATPAK_POLICY_TALK)
-+    return;
++  if (strcmp (rule, name) == 0)
++    return TRUE;
++  if (length >= 2 && strcmp (rule + length - 2, ".*") == 0)
++    return strncmp (rule, name, length - 1) == 0;
++  return FALSE;
++}
 +
-+  name = luma_secrets_name (app_id);
-+  flatpak_context_set_session_bus_policy (context, LUMA_SECRETS_SERVICE, FLATPAK_POLICY_NONE);
-+  flatpak_context_set_session_bus_policy (context, name, FLATPAK_POLICY_TALK);
++/* Names the keyring daemon answers to: the Secret Service, gnome-keyring's
++ * own and its portal backend. None is ever reachable; the application's
++ * own broker stands in for the Secret Service. */
++static const char * const luma_keyring_names[] = {
++  LUMA_SECRETS_SERVICE,
++  "org.gnome.keyring",
++  "org.gnome.keyring.SystemPrompter",
++  "org.freedesktop.impl.portal.Secret",
++  NULL
++};
++
++static gboolean
++luma_bus_rule_reaches_keyring (const char *rule)
++{
++  int i;
++
++  if (g_str_has_prefix (rule, "org.gnome.keyring."))
++    return TRUE;
++  for (i = 0; luma_keyring_names[i] != NULL; i++)
++    if (luma_bus_rule_covers (rule, luma_keyring_names[i]))
++      return TRUE;
++  return FALSE;
++}
++
++/* Brokers' names (this one's and the capsules' io.luma.Secrets.*) belong to
++ * Luma: no bundle may own, talk to or see them, by name or by wildcard. */
++static gboolean
++luma_bus_rule_reaches_brokers (const char *rule)
++{
++  return g_str_has_prefix (rule, LUMA_BROKER_PREFIX) ||
++         g_str_has_prefix (rule, "io.luma.Secrets.") ||
++         luma_bus_rule_covers (rule, LUMA_BROKER_PREFIX "x") ||
++         luma_bus_rule_covers (rule, "io.luma.Secrets.x");
++}
++
++static void
++luma_bus_policy (FlatpakContext *context,
++                 const char     *app_id)
++{
++  g_autoptr(GPtrArray) dropped = g_ptr_array_new_with_free_func (g_free);
++  GHashTableIter iter;
++  gpointer key, value;
++  gboolean secrets = FALSE;
++  guint i;
++
++  g_hash_table_iter_init (&iter, context->session_bus_policy);
++  while (g_hash_table_iter_next (&iter, &key, &value))
++    {
++      const char *rule = key;
++
++      if (GPOINTER_TO_INT (value) <= FLATPAK_POLICY_NONE)
++        continue;
++      if (luma_bus_rule_covers (rule, LUMA_SECRETS_SERVICE) && GPOINTER_TO_INT (value) >= FLATPAK_POLICY_TALK)
++        secrets = TRUE;
++      if (luma_bus_rule_reaches_keyring (rule) || luma_bus_rule_reaches_brokers (rule))
++        g_ptr_array_add (dropped, g_strdup (rule));
++    }
++
++  for (i = 0; i < dropped->len; i++)
++    flatpak_context_set_session_bus_policy (context, g_ptr_array_index (dropped, i), FLATPAK_POLICY_NONE);
++  for (i = 0; luma_keyring_names[i] != NULL; i++)
++    flatpak_context_set_session_bus_policy (context, luma_keyring_names[i], FLATPAK_POLICY_NONE);
++
++  if (secrets)
++    {
++      g_autofree char *name = luma_secrets_name (app_id);
++      flatpak_context_set_session_bus_policy (context, name, FLATPAK_POLICY_TALK);
++    }
++}
++
++/* Places of the person's home and runtime folders no bundle reaches, whatever
++ * it declares (luma_installer.flatpak_guard keeps the same list for Flatpaks
++ * Luma's flatpak does not start): Luma's records, Flatpak's own overrides,
++ * what starts at sign-in, the session's sockets. Relative to the data,
++ * configuration and runtime folders; a runtime entry ending in "-" is a prefix. */
++static const char * const luma_protected_data[] = { "luma", "flatpak", NULL };
++static const char * const luma_protected_config[] = { "autostart", "systemd", "environment.d", NULL };
++static const char * const luma_protected_runtime[] = {
++  "luma-", "pulse", ".flatpak", ".dbus-proxy", "bus", "systemd", "keyring", NULL
++};
++/* Viola is given its own parts of these two. */
++static const char * const luma_runtime_allowed[] = { "luma-viola", "luma-native-messaging", NULL };
++
++static char *
++luma_real (const char *path)
++{
++  char *real = realpath (path, NULL);
++
++  if (real != NULL)
++    {
++      char *copy = g_strdup (real);
++      free (real);
++      return copy;
++    }
++  return flatpak_canonicalize_filename (path);
++}
++
++/* Where a filesystem entry lands on the host, or NULL. */
++static char *
++luma_filesystem_path (const char *entry)
++{
++  g_autofree char *runtime = flatpak_get_real_xdg_runtime_dir ();
++
++  if (g_str_has_prefix (entry, "xdg-data/"))
++    return g_build_filename (g_get_user_data_dir (), entry + strlen ("xdg-data/"), NULL);
++  if (g_str_has_prefix (entry, "xdg-config/"))
++    return g_build_filename (g_get_user_config_dir (), entry + strlen ("xdg-config/"), NULL);
++  if (g_str_has_prefix (entry, "xdg-run/"))
++    return g_build_filename (runtime, entry + strlen ("xdg-run/"), NULL);
++  if (g_str_has_prefix (entry, "~/"))
++    return g_build_filename (g_get_home_dir (), entry + 2, NULL);
++  if (entry[0] == '/')
++    return g_strdup (entry);
++  return NULL;
++}
++
++static gboolean
++luma_below (const char *path,
++            const char *root)
++{
++  gsize length = strlen (root);
++
++  return strncmp (path, root, length) == 0 && (path[length] == '\0' || path[length] == '/');
++}
++
++static gboolean
++luma_protected_path (const char *path)
++{
++  g_autofree char *real = luma_real (path);
++  g_autofree char *runtime_dir = flatpak_get_real_xdg_runtime_dir ();
++  g_autofree char *runtime = luma_real (runtime_dir);
++  int i;
++
++  for (i = 0; luma_protected_data[i] != NULL; i++)
++    {
++      g_autofree char *root = g_build_filename (g_get_user_data_dir (), luma_protected_data[i], NULL);
++      g_autofree char *real_root = luma_real (root);
++      if (luma_below (real, real_root))
++        return TRUE;
++    }
++  for (i = 0; luma_protected_config[i] != NULL; i++)
++    {
++      g_autofree char *root = g_build_filename (g_get_user_config_dir (), luma_protected_config[i], NULL);
++      g_autofree char *real_root = luma_real (root);
++      if (luma_below (real, real_root))
++        return TRUE;
++    }
++  if (luma_below (real, runtime) && real[strlen (runtime)] == '/')
++    {
++      const char *child = real + strlen (runtime) + 1;
++      g_autofree char *first = g_strndup (child, strcspn (child, "/"));
++
++      for (i = 0; luma_runtime_allowed[i] != NULL; i++)
++        if (strcmp (first, luma_runtime_allowed[i]) == 0)
++          return FALSE;
++      for (i = 0; luma_protected_runtime[i] != NULL; i++)
++        {
++          const char *name = luma_protected_runtime[i];
++          gsize length = strlen (name);
++          if (name[length - 1] == '-' ? g_str_has_prefix (first, name) : strcmp (first, name) == 0)
++            return TRUE;
++        }
++    }
++  return FALSE;
++}
++
++/* Luma's own Phone shares one folder of Luma's data with its native
++ * counterpart: kept only for the copy installed system-wide from Luma's
++ * remote (packaging/flatpak). */
++static gboolean
++luma_first_party_shared (const char    *app_id,
++                         const char    *entry,
++                         FlatpakDeploy *app_deploy,
++                         GBytes        *app_deploy_data)
++{
++  const char *origin;
++
++  if (app_deploy == NULL || app_deploy_data == NULL ||
++      g_strcmp0 (app_id, "org.projectluma.Phone") != 0 ||
++      g_strcmp0 (entry, "xdg-data/luma/phone") != 0)
++    return FALSE;
++  origin = flatpak_deploy_data_get_origin (app_deploy_data);
++  return g_strcmp0 (origin, LUMA_REMOTE) == 0 &&
++         g_str_has_prefix (flatpak_file_get_path_cached (flatpak_deploy_get_dir (app_deploy)), "/var/lib/flatpak/");
++}
++
++static void
++luma_strip_filesystems (FlatpakContext *context,
++                        const char     *app_id,
++                        FlatpakDeploy  *app_deploy,
++                        GBytes         *app_deploy_data)
++{
++  g_autoptr(GPtrArray) dropped = g_ptr_array_new_with_free_func (g_free);
++  GHashTableIter iter;
++  gpointer key, value;
++  guint i;
++  int j;
++
++  g_hash_table_iter_init (&iter, context->filesystems);
++  while (g_hash_table_iter_next (&iter, &key, &value))
++    {
++      g_autofree char *path = NULL;
++
++      if (GPOINTER_TO_INT (value) == FLATPAK_FILESYSTEM_MODE_NONE)
++        continue;
++      path = luma_filesystem_path (key);
++      if (path != NULL && luma_protected_path (path) &&
++          !luma_first_party_shared (app_id, key, app_deploy, app_deploy_data))
++        g_ptr_array_add (dropped, g_strdup (key));
++    }
++  for (i = 0; i < dropped->len; i++)
++    {
++      g_info ("Luma: %s may not have %s", app_id, (const char *) g_ptr_array_index (dropped, i));
++      g_hash_table_insert (context->filesystems, g_strdup (g_ptr_array_index (dropped, i)),
++                           GINT_TO_POINTER (FLATPAK_FILESYSTEM_MODE_NONE));
++    }
++
++  /* Under a parent it may have (home, host, xdg-data, ...), each place is
++   * covered: Flatpak mounts an empty folder over a removed child. */
++  for (j = 0; luma_protected_data[j] != NULL; j++)
++    {
++      g_autofree char *entry = g_strconcat ("xdg-data/", luma_protected_data[j], NULL);
++      if (!g_hash_table_contains (context->filesystems, entry))
++        g_hash_table_insert (context->filesystems, g_steal_pointer (&entry), GINT_TO_POINTER (FLATPAK_FILESYSTEM_MODE_NONE));
++    }
++  for (j = 0; luma_protected_config[j] != NULL; j++)
++    {
++      g_autofree char *entry = g_strconcat ("xdg-config/", luma_protected_config[j], NULL);
++      if (!g_hash_table_contains (context->filesystems, entry))
++        g_hash_table_insert (context->filesystems, g_steal_pointer (&entry), GINT_TO_POINTER (FLATPAK_FILESYSTEM_MODE_NONE));
++    }
++}
++
++static void
++luma_context_policy (FlatpakContext *context,
++                     const char     *app_id,
++                     FlatpakDeploy  *app_deploy,
++                     GBytes         *app_deploy_data)
++{
++  luma_strip_filesystems (context, app_id, app_deploy, app_deploy_data);
++  luma_bus_policy (context, app_id);
 +}
 +
  gboolean
  flatpak_run_app (FlatpakDecomposed   *app_ref,
                   FlatpakDeploy       *app_deploy,
-@@ -3426,6 +3487,9 @@ flatpak_run_app (FlatpakDecomposed   *app_ref,
+@@ -3426,6 +3727,9 @@ flatpak_run_app (FlatpakDecomposed   *app_ref,
        flatpak_context_merge (app_context, extra_context);
      }
  
 +  if (!sandboxed && luma_flatpak_view_available ())
-+    luma_secrets_policy (app_context, app_id);
++    luma_context_policy (app_context, app_id, app_deploy, app_deploy_data);
 +
    flatpak_context_dump (app_context, "Final context");
  
    shares = flatpak_run_compute_allowed_shares (app_context);
-@@ -3979,6 +4043,14 @@ flatpak_run_app (FlatpakDecomposed   *app_ref,
+@@ -3979,6 +4283,14 @@ flatpak_run_app (FlatpakDecomposed   *app_ref,
    /* Hold onto the lock until we execute bwrap */
    flatpak_bwrap_add_noinherit_fd (bwrap, g_steal_fd (&per_app_dir_lock_fd));
  
@@ -118,7 +370,7 @@ index 0bceca7..b5abec8 100644
    flatpak_bwrap_finish (bwrap);
  
    commandline = flatpak_quote_argv ((const char **) bwrap->argv->pdata, -1);
-@@ -4063,7 +4135,7 @@ flatpak_run_app (FlatpakDecomposed   *app_ref,
+@@ -4063,7 +4375,7 @@ flatpak_run_app (FlatpakDecomposed   *app_ref,
        g_assert (bwrap->envp != NULL);
        g_assert (bwrap->envp[0] == NULL);
  

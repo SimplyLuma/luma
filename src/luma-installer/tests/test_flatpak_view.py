@@ -49,7 +49,6 @@ class CommandLine(unittest.TestCase):
         finally:
             os.close(descriptor)
         self.assertEqual(arguments[-1], "--die-with-parent")
-        self.assertEqual(flatpak_view.discover(arguments), (APP, "42"))
         self.assertEqual(flatpak_view.bus_upstream(arguments), "/run/user/1000/.dbus-proxy/session-bus-proxy-AB12")
 
 
@@ -89,11 +88,20 @@ class Secrets(unittest.TestCase):
     def test_broker_name_is_as_long_as_the_service_and_stable(self):
         name = capsule_secrets.flatpak_bus_name(APP)
         self.assertEqual(len(name), len(capsule_secrets.SERVICE))
-        self.assertTrue(name.startswith("io.luma.Secrets.f"))
+        self.assertTrue(name.startswith("io.luma.F"))
         self.assertEqual(name, capsule_secrets.flatpak_bus_name(APP))
         self.assertNotEqual(name, capsule_secrets.flatpak_bus_name("org.example.Other"))
         # The same digits flatpak's patch computes (luma_secrets_name in flatpak-run.c).
-        self.assertEqual(capsule_secrets.flatpak_bus_name("com.rhyme.viola"), "io.luma.Secrets.f" + _c_digits("com.rhyme.viola"))
+        self.assertEqual(capsule_secrets.flatpak_bus_name("com.rhyme.viola"), "io.luma.F" + _c_digits("com.rhyme.viola"))
+
+    def test_patch_computes_the_same_name(self):
+        patch = PATCHES / "0001-run-start-sandboxes-through-the-luma-application-view.patch"
+        if not patch.is_file():
+            self.skipTest("the patch is not beside this source tree (package build)")
+        text = patch.read_text()
+        self.assertIn('+#define LUMA_BROKER_PREFIX "io.luma.F"', text)
+        self.assertIn("+#define LUMA_BROKER_DIGITS 14", text)
+        self.assertIn("+    tail[i] = digits[raw[i] % 36];", text)
 
     def test_requested_only_when_the_patched_flatpak_gave_the_name(self):
         name = capsule_secrets.flatpak_bus_name(APP)
@@ -102,23 +110,80 @@ class Secrets(unittest.TestCase):
         self.assertEqual(flatpak_view.secrets_requested(APP, info("[Session Bus Policy]\norg.freedesktop.secrets=talk\n")), "")
         self.assertEqual(flatpak_view.secrets_requested(APP, info("[Instance]\ninstance-id=1\n")), "")
 
-    def test_adoption_window_starts_at_the_first_start(self):
+    def test_only_flatpaks_installed_before_the_broker_adopt_and_for_ninety_days(self):
         with tempfile.TemporaryDirectory() as directory:
             data = Path(directory)
-            self.assertTrue(flatpak_view.keyring_adoption(APP, data, now=1000))
+            with mock.patch("luma_installer.flatpak_guard.installed", return_value={APP: ([], (), ["user"])}):
+                self.assertTrue(flatpak_view.keyring_adoption(APP, data, now=1000))
+            # Installed later: never; the snapshot is kept.
+            self.assertFalse(flatpak_view.keyring_adoption("org.example.Later", data, now=2000))
             self.assertTrue(flatpak_view.keyring_adoption(APP, data, now=1000 + flatpak_view.ADOPTION_SECONDS - 1))
             self.assertFalse(flatpak_view.keyring_adoption(APP, data, now=1000 + flatpak_view.ADOPTION_SECONDS + 1))
 
+    def test_only_entries_that_name_the_application_and_no_host_kind(self):
+        check = flatpak_view.adoptable("md.obsidian.Obsidian")
+        self.assertTrue(check({"application": "obsidian", "xdg:schema": "chrome_libsecret_os_crypt_password_v2"}))
+        self.assertTrue(check({"app": "md.obsidian.Obsidian"}))
+        self.assertFalse(check({"application": "chrome"}))
+        self.assertFalse(check({"protocol": "https", "server": "github.com", "user": "obsidian",
+                                "xdg:schema": "org.gnome.keyring.NetworkPassword"}))
+        self.assertFalse(check({"unique": "ssh-store:/home/x/.ssh/id_ed25519", "application": "obsidian"}))
+        self.assertFalse(check({"xdg:schema": "obsidian"}))  # the schema alone names nothing
+
+    def test_a_broker_name_held_by_another_start_of_the_same_application(self):
+        helper = flatpak_view.same_app_helper(APP)
+        with mock.patch.object(app_identity, "scope_leaf", return_value=f"app-flatpak-{APP}-77.scope"), \
+                mock.patch.object(Path, "read_bytes", return_value=b"/usr/bin/python3\0-I\0/usr/libexec/luma-flatpak-view\0"):
+            self.assertTrue(helper(1234))
+        with mock.patch.object(app_identity, "scope_leaf", return_value="app-flatpak-org.example.Evil-77.scope"), \
+                mock.patch.object(Path, "read_bytes", return_value=b"/usr/libexec/luma-flatpak-view\0"):
+            self.assertFalse(helper(1234))
+        with mock.patch.object(app_identity, "scope_leaf", return_value=f"app-flatpak-{APP}-77.scope"), \
+                mock.patch.object(Path, "read_bytes", return_value=b"/app/bin/notes\0"):
+            self.assertFalse(helper(1234))
+
+    def test_no_relay_unless_the_broker_stands(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            name = capsule_secrets.flatpak_bus_name(APP)
+            (runtime / ".flatpak/5").mkdir(parents=True)
+            (runtime / ".flatpak/5/info").write_text(f"[Session Bus Policy]\n{name}=talk\n")
+            arguments = ["--ro-bind", f"{runtime}/.dbus-proxy/session-bus-proxy-X", flatpak_view.SANDBOX_BUS]
+            start = flatpak_view.Start(APP, "5", arguments, home=runtime, runtime=runtime, data_home=runtime)
+            with mock.patch.object(capsule_secrets.Broker, "start", return_value=False), \
+                    mock.patch.object(flatpak_view, "keyring_adoption", return_value=False):
+                start.plan_secrets()
+            self.assertIsNone(start.relay)
+            self.assertNotIn(flatpak_view.SANDBOX_BUS, start.extra(-1))  # flatpak's own bus, where the keyring is out of reach
+
 
 def _c_digits(app: str) -> str:
-    """luma_secrets_name: first 8 hex digits of the SHA-256, mod 36^6, six base-36 digits."""
+    """luma_secrets_name: one base-36 digit for each of the first 14 bytes of the SHA-256."""
     import hashlib
-    value = int(hashlib.sha256(app.encode()).hexdigest()[:8], 16) % 36 ** 6
-    digits = ""
-    for _ in range(6):
-        digits = "0123456789abcdefghijklmnopqrstuvwxyz"[value % 36] + digits
-        value //= 36
-    return digits
+    return "".join("0123456789abcdefghijklmnopqrstuvwxyz"[byte % 36] for byte in hashlib.sha256(app.encode()).digest()[:14])
+
+
+PATCHES = Path(__file__).resolve().parents[3] / "patches/flatpak"
+
+
+class StripList(unittest.TestCase):
+    def test_the_patch_and_the_guard_keep_the_same_places(self):
+        patch = PATCHES / "0001-run-start-sandboxes-through-the-luma-application-view.patch"
+        if not patch.is_file():
+            self.skipTest("the patch is not beside this source tree (package build)")
+        import re
+        from luma_installer import flatpak_guard
+        text = patch.read_text()
+
+        def array(name):
+            body = text.split(f"luma_{name}[] = {{", 1)[1].split("};", 1)[0]
+            return [item for item in re.findall(r'"([^"]+)"', body)]
+        self.assertEqual(array("protected_data"), list(flatpak_guard.DATA))
+        self.assertEqual(array("protected_config"), list(flatpak_guard.CONFIG))
+        runtime = array("protected_runtime")
+        for name in flatpak_guard.RUNTIME:
+            self.assertTrue(name in runtime or (name.startswith("luma-") and "luma-" in runtime), name)
+        self.assertEqual(set(runtime) - set(flatpak_guard.RUNTIME), {"luma-", "pulse"})
 
 
 class Plan(unittest.TestCase):
@@ -165,12 +230,14 @@ class Plan(unittest.TestCase):
         self.assertNotIn(str(self.home / "Music"), extra)
         self.assertNotIn(str(self.home / ".ssh"), extra)
         self.assertEqual(extra[-2:], ["--block-fd", "5"])
-        self.assertEqual(start.prefix()[:2], [flatpak_view.NSENTER, "--target=1234"])
+        self.assertEqual(start.keeper(), 1234)
+        self.assertEqual(start.plan()["keeper"], 1234)
         self.assertTrue(start.needs_helper())
-        # Reported stubs exist only inside the keeper, never on a host path.
+        # Reported stubs exist only inside the keeper, never on a host path; each application its own.
         for entry in start.view.entries():
             self.assertTrue(entry["stub_in_keeper"])
-            self.assertEqual(Path(entry["stub"]).parent, permission_views.stub_root())
+            self.assertEqual(Path(entry["stub"]).parent, permission_views.stub_root() / APP)
+            self.assertEqual(Path(entry["stub"]).name, Path(entry["view"]).name)
         self.assertEqual(permission_views.stub("Documents"), permission_views.CLOSED_STUB)
 
     def test_without_a_keeper_the_view_is_static(self):
@@ -181,7 +248,7 @@ class Plan(unittest.TestCase):
         binds = dict(zip(extra[2::3], extra[1::3]))
         self.assertEqual(binds[str(self.home / "Pictures")], str(self.home / "Pictures"))
         self.assertEqual(binds[str(self.home / "Documents")], "/stub/Documents")
-        self.assertEqual(start.prefix(), [])
+        self.assertEqual(start.keeper(), 0)
         self.assertFalse(start.needs_helper())
         self.assertNotIn("--block-fd", extra)
 
@@ -225,6 +292,17 @@ class Sound(unittest.TestCase):
                 start.plan_sound()
         self.assertEqual(start.sound, "/dev/null")
 
+    def test_the_session_pulse_folder_asked_for_becomes_its_own_server(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        runtime = Path(directory.name)
+        (runtime / ".flatpak/6").mkdir(parents=True)
+        (runtime / ".flatpak/6/info").write_text("[Context]\nsockets=wayland;\nfilesystems=!xdg-run/pulse;\n")
+        start = flatpak_view.Start(APP, "6", [], home=runtime, runtime=runtime, data_home=runtime)
+        with mock.patch("luma_installer.app_sound.start", return_value=Path("/own/native")):
+            start.plan_sound()
+        self.assertEqual(start.extra(-1), ["--ro-bind", "/own/native", f"/run/user/{os.getuid()}/pulse/native"])
+
     def test_nothing_without_the_pulseaudio_socket(self):
         start = self.start("wayland;!pulseaudio;")
         with mock.patch("luma_installer.app_sound.start") as begin:
@@ -244,28 +322,55 @@ class FailOpen(unittest.TestCase):
 
     def test_a_plan_runs_bubblewrap_in_the_keeper_after_flatpaks_options(self):
         command = ["/usr/bin/bwrap", "--args", "99", "--", "notes"]
-        plan = {"prefix": ["/usr/bin/nsenter", "--target=5", "--"], "extra": ["--bind", "/v/Documents", "/h/Documents"],
-                "block": True}
+        plan = {"keeper": 5, "extra": ["--bind", "/v/Documents", "/h/Documents"], "block": True}
 
         def helper(_options, _arguments, _parent, report, _block):
             os.write(report, json.dumps(plan).encode())
-        with mock.patch.object(flatpak_view, "helper", side_effect=helper), mock.patch.object(os, "execve") as execve:
+        with mock.patch.object(flatpak_view, "helper", side_effect=helper), \
+                mock.patch.object(flatpak_view, "join_keeper") as join, mock.patch.object(os, "execve") as execve:
             flatpak_view.main(["--app", APP, "--instance", "3", "--", *command])
+        join.assert_called_once_with(5)
         final = execve.call_args[0][1]
-        self.assertEqual(final[:3], plan["prefix"])
-        self.assertEqual(final[3:9], ["/usr/bin/bwrap", "--args", "99", "--bind", "/v/Documents", "/h/Documents"])
-        self.assertEqual(final[9], "--block-fd")
+        self.assertEqual(final[:6], ["/usr/bin/bwrap", "--args", "99", "--bind", "/v/Documents", "/h/Documents"])
+        self.assertEqual(final[6], "--block-fd")
         self.assertEqual(final[-2:], ["--", "notes"])
-        os.close(int(final[10]))
+        os.close(int(final[7]))
+
+    def test_without_a_plan_the_session_sound_is_closed(self):
+        descriptor = memfd(["--ro-bind", "/run/user/1000/pulse/native", flatpak_view.SANDBOX_PULSE])
+        command = ["/usr/bin/bwrap", "--args", str(descriptor), "--", "notes"]
+        try:
+            with mock.patch.object(flatpak_view, "_session_environment", side_effect=OSError("no session")), \
+                    mock.patch.object(os, "execve") as execve:
+                flatpak_view.main(["--app", APP, "--instance", "3", "--", *command])
+        finally:
+            os.close(descriptor)
+        self.assertEqual(execve.call_args[0][1], ["/usr/bin/bwrap", "--args", str(descriptor), "--ro-bind", "/dev/null",
+                                                  flatpak_view.SANDBOX_PULSE, "--", "notes"])
+
+    def test_not_started_for_an_application_nothing_is_planned(self):
+        with mock.patch.object(os, "execve") as execve, mock.patch.object(os, "fork") as fork:
+            flatpak_view.main(["--args", "7", "--", "sh"])
+        fork.assert_not_called()
+        self.assertEqual(execve.call_args[0][1], [flatpak_view.BWRAP, "--args", "7", "--", "sh"])
 
     def test_a_late_or_broken_plan_is_ignored(self):
         self.assertIsNone(flatpak_view._read_plan(_pipe_with(b"not json"), 1))
-        self.assertIsNone(flatpak_view._read_plan(_pipe_with(b'{"prefix": [1], "extra": []}'), 1))
+        self.assertIsNone(flatpak_view._read_plan(_pipe_with(b'{"keeper": "5", "extra": []}'), 1))
+        self.assertIsNone(flatpak_view._read_plan(_pipe_with(b'{"keeper": 5, "extra": [1]}'), 1))
         read, write = os.pipe()
         try:
             self.assertIsNone(flatpak_view._read_plan(read, 0.05))
         finally:
             os.close(write)
+
+    def test_the_keeper_is_joined_only_when_it_is_the_keeper(self):
+        with mock.patch.object(os, "pidfd_open", return_value=os.open("/", os.O_RDONLY)), \
+                mock.patch.object(Path, "read_text", return_value="0::/user.slice/app.slice/other.service\n"), \
+                mock.patch.object(os, "setns") as setns:
+            with self.assertRaises(OSError):
+                flatpak_view.join_keeper(4321)
+        setns.assert_not_called()
 
 
 def _pipe_with(data: bytes) -> int:

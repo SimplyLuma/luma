@@ -49,6 +49,9 @@ SERVICE = "org.freedesktop.secrets"
 ROOT = "/org/freedesktop/secrets"
 DEFAULT_ALIAS = ROOT + "/aliases/default"
 ATTRIBUTE = "luma:application"
+# Marks an entry the broker created for the application (not one it adopted):
+# only those are deleted with the application (``forget``).
+CREATED = "luma:created"
 SCHEMA_ATTRIBUTE = "xdg:schema"
 # Luma's own secrets (Connect Sync, Messages): no application searches, reads, adopts or writes them, whatever it names.
 PROTECTED_SCHEMA_PREFIXES = ("org.projectluma.",)
@@ -86,7 +89,7 @@ def bus_name(pair: tuple[int, int]) -> str:
     return name
 
 
-FLATPAK_PREFIX = "io.luma.Secrets.f"
+FLATPAK_PREFIX = "io.luma.F"
 
 
 def flatpak_bus_name(app_id: str) -> str:
@@ -94,13 +97,14 @@ def flatpak_bus_name(app_id: str) -> str:
 
     Luma's flatpak (patch 0001) gives the application's filtered bus this name
     in place of the Secret Service's before the bus starts, so the name must
-    follow from the ID: six base-36 digits of its SHA-256. The broker still
-    answers only the application it was started for (``Broker.caller``).
+    follow from the ID: one base-36 digit for each of the first fourteen bytes
+    of its SHA-256 (``luma_secrets_name`` in the patch), about 72 bits. The
+    patch also keeps every bundle from owning, seeing or reaching any such
+    name, and the broker answers only the application it was started for.
     """
     import hashlib
-    value = int(hashlib.sha256(app_id.encode()).hexdigest()[:8], 16) % 36 ** 6
-    digits = "".join(_DIGITS[value // 36 ** power % 36] for power in range(5, -1, -1))
-    name = FLATPAK_PREFIX + digits
+    digest = hashlib.sha256(app_id.encode()).digest()
+    name = FLATPAK_PREFIX + "".join(_DIGITS[byte % 36] for byte in digest[:14])
     assert len(name) == len(SERVICE)
     return name
 
@@ -329,10 +333,13 @@ class Policy:
     from the bus so the rules can be exercised without one.
     """
 
-    def __init__(self, tag: str, call: Callable[[str, str, str, object], object], adopt: bool = False):
+    def __init__(self, tag: str, call: Callable[[str, str, str, object], object], adopt: bool = False,
+                 adoptable: Callable[[dict[str, str]], bool] | None = None):
+        """``adoptable(attributes)``: whether an older, unmarked entry may become this application's."""
         from gi.repository import GLib
         self.GLib = GLib
         self.tag, self.call, self.adopt = tag, call, adopt
+        self.adoptable = adoptable
         self.own: set[str] = set()
         self.prompts: set[str] = set()
 
@@ -374,8 +381,9 @@ class Policy:
         if _kind(path) != "collection" or path not in {DEFAULT_ALIAS, self.default_collection()}:
             raise Refused(NO_SUCH_OBJECT, "No such secret collection.")
 
-    def _tagged(self, attributes: dict[str, str]) -> dict[str, str]:
-        return {**{key: value for key, value in attributes.items() if key != ATTRIBUTE}, ATTRIBUTE: self.tag}
+    def _tagged(self, attributes: dict[str, str], created: bool = False) -> dict[str, str]:
+        kept = {key: value for key, value in attributes.items() if key not in (ATTRIBUTE, CREATED)}
+        return {**kept, ATTRIBUTE: self.tag, **({CREATED: "1"} if created else {})}
 
     def _remember(self, paths) -> list[str]:
         self.own.update(paths)
@@ -397,6 +405,8 @@ class Policy:
                     found = self._attributes(path)
                     if ATTRIBUTE in found or protected(found) or any(attributes.get(key) != value for key, value in found.items()
                                                  if key != SCHEMA_ATTRIBUTE):
+                        continue
+                    if self.adoptable is not None and not self.adoptable(found):
                         continue
                     self.call(path, PROPERTIES, "Set", self._variant(
                         "(ssv)", (ITEM_INTERFACE, "Attributes", self._variant("a{ss}", self._tagged(found)))))
@@ -428,7 +438,7 @@ class Policy:
     def _shown(self, interface: str, name: str, value):
         """A property as the application may see it."""
         if interface == ITEM_INTERFACE and name == "Attributes":
-            return self._variant("a{ss}", {k: v for k, v in value.unpack().items() if k != ATTRIBUTE})
+            return self._variant("a{ss}", {k: v for k, v in value.unpack().items() if k not in (ATTRIBUTE, CREATED)})
         if interface == COLLECTION_INTERFACE and name == "Items":
             unlocked, locked = self._search({})
             return self._variant("ao", [*unlocked, *locked])
@@ -481,7 +491,8 @@ class Policy:
             if kind != "item" or interface != ITEM_INTERFACE or name not in {"Attributes", "Label"}:
                 raise Refused(ACCESS_DENIED, "This property cannot be changed by an application.")
             if name == "Attributes":
-                value = self._variant("a{ss}", self._tagged(dict(value.unpack())))
+                created = self._attributes(path).get(CREATED) == "1"
+                value = self._variant("a{ss}", self._tagged(dict(value.unpack()), created))
             return self.call(path, PROPERTIES, "Set", self._variant("(ssv)", (interface, name, value)))
         raise Refused(UNKNOWN_METHOD, f"{member} is not available here.")
 
@@ -538,7 +549,8 @@ class Policy:
         current = properties.get(ITEM_ATTRIBUTES)
         if current and protected(dict(current.unpack())):
             raise Refused(ACCESS_DENIED, "That kind of entry belongs to Luma.")
-        properties[ITEM_ATTRIBUTES] = self._variant("a{ss}", self._tagged(dict(current.unpack()) if current else {}))
+        properties[ITEM_ATTRIBUTES] = self._variant("a{ss}", self._tagged(dict(current.unpack()) if current else {},
+                                                                          created=True))
         reply = self.call(path, COLLECTION_INTERFACE, "CreateItem", self.GLib.Variant.new_tuple(
             self._variant("a{sv}", properties), body.get_child_value(1), body.get_child_value(2)))
         item, prompt = reply.unpack()
@@ -613,10 +625,17 @@ class Broker:
     """Owns the application's Secret Service name on the session bus."""
 
     def __init__(self, name: str, tag: str, adopt: bool = False, address: str | None = None,
-                 caller: Callable[[int], bool] | None = None):
-        """`caller(pid)`: whether a peer may use this broker; None answers anyone that reaches the name."""
+                 caller: Callable[[int], bool] | None = None, owner_check: Callable[[int], bool] | None = None,
+                 adoptable: Callable[[dict[str, str]], bool] | None = None):
+        """`caller(pid)`: whether a peer may use this broker; None answers anyone that reaches the name.
+
+        `owner_check(pid)`: with it, the name is taken without queueing, and when
+        another process holds it the broker stands only if that process passes
+        (another start of the same application, whose broker answers it too);
+        when that one leaves, this broker takes the name. Otherwise ``start``
+        returns False and the application is not given the name at all."""
         self.name, self.tag, self.adopt = name, tag, adopt
-        self.caller = caller
+        self.caller, self.owner_check, self.adoptable = caller, owner_check, adoptable
         self._callers: dict[str, bool] = {}
         self.address = address or os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")
         self._loop = None
@@ -648,7 +667,7 @@ class Broker:
                                              Gio.DBusCallFlags.NONE, 30000, None)
                 return reply if reply is not None else GLib.Variant("()", ())
 
-            self.policy = policy = Policy(self.tag, call, self.adopt)
+            self.policy = policy = Policy(self.tag, call, self.adopt, self.adoptable)
 
             def allowed(sender: str) -> bool:
                 if self.caller is None:
@@ -704,18 +723,55 @@ class Broker:
             for interface in (COLLECTION_INTERFACE, PROMPT_INTERFACE, SERVICE_INTERFACE):
                 connection.signal_subscribe(SERVICE, interface, None, None, None,
                                             Gio.DBusSignalFlags.NONE, forward)
-            taken = connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                                         "RequestName", GLib.Variant("(su)", (self.name, 0)), None,
-                                         Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
-            # 1: owner now. 2: in the queue behind another window of the same
-            # application, which answers until it closes.
-            result[0] = taken in (1, 2, 4)
+            if self.owner_check is None:
+                taken = connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                             "RequestName", GLib.Variant("(su)", (self.name, 0)), None,
+                                             Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+                # 1: owner now. 2: in the queue behind another window of the same
+                # application, which answers until it closes.
+                result[0] = taken in (1, 2, 4)
+            else:
+                result[0] = self._take(connection)
             self._loop = GLib.MainLoop.new(context, False)
         except Exception:
             ready.set()
             return
         ready.set()
         self._loop.run()
+
+    def _take(self, connection) -> bool:
+        """The name, primary and unqueued; or a legitimate owner already there (see ``__init__``)."""
+        from gi.repository import Gio, GLib
+        bus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+
+        def request() -> int:
+            return connection.call_sync(*bus, "RequestName", GLib.Variant("(su)", (self.name, 4)), None,
+                                        Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]  # DO_NOT_QUEUE
+        taken = request()
+        if taken in (1, 4):
+            return True
+        if taken != 3:
+            return False
+        try:
+            owner = connection.call_sync(*bus, "GetNameOwner", GLib.Variant("(s)", (self.name,)), None,
+                                         Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+            pid = connection.call_sync(*bus, "GetConnectionUnixProcessID", GLib.Variant("(s)", (owner,)), None,
+                                       Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+        except GLib.Error:
+            return False
+        if not self.owner_check(int(pid)):
+            return False
+
+        def released(_connection, _sender, _path, _interface, _member, parameters, *_data):
+            name, _old, new = parameters.unpack()
+            if name == self.name and not new:
+                try:
+                    request()
+                except GLib.Error:
+                    pass
+        connection.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                                    "/org/freedesktop/DBus", self.name, Gio.DBusSignalFlags.NONE, released)
+        return True
 
     def stop(self) -> None:
         if self._loop is not None:
@@ -728,7 +784,9 @@ class Broker:
 
 
 def forget(tag: str, address: str | None = None) -> int:
-    """Delete every entry of a removed application. Returns how many."""
+    """A removed application's entries: those its broker created are deleted; older
+    entries it adopted only lose its mark (they may be another program's too).
+    Returns how many were deleted."""
     from gi.repository import Gio, GLib
     address = address or os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")
     if not address or not tag:
@@ -744,9 +802,18 @@ def forget(tag: str, address: str | None = None) -> int:
             None, Gio.DBusCallFlags.NONE, 30000, None).unpack()
         for path in (*unlocked, *locked):
             try:
-                connection.call_sync(SERVICE, path, ITEM_INTERFACE, "Delete", None, None,
-                                     Gio.DBusCallFlags.NONE, 30000, None)
-                removed += 1
+                attributes = dict(connection.call_sync(
+                    SERVICE, path, PROPERTIES, "Get", GLib.Variant("(ss)", (ITEM_INTERFACE, "Attributes")), None,
+                    Gio.DBusCallFlags.NONE, 30000, None).unpack()[0])
+                if attributes.get(CREATED) == "1":
+                    connection.call_sync(SERVICE, path, ITEM_INTERFACE, "Delete", None, None,
+                                         Gio.DBusCallFlags.NONE, 30000, None)
+                    removed += 1
+                else:
+                    kept = {key: value for key, value in attributes.items() if key not in (ATTRIBUTE, CREATED)}
+                    connection.call_sync(SERVICE, path, PROPERTIES, "Set", GLib.Variant(
+                        "(ssv)", (ITEM_INTERFACE, "Attributes", GLib.Variant("a{ss}", kept))), None,
+                        Gio.DBusCallFlags.NONE, 30000, None)
             except GLib.Error:
                 continue
     except GLib.Error:
