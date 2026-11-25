@@ -108,6 +108,33 @@ class Install(Home):
                 self.assertNotIn("store", record)
                 self.assertEqual(discard.called, stage == "launch")
 
+    def test_a_first_build_that_fails_leaves_no_kept_package_behind(self):
+        spec = store_install.closure.Spec("x", "deb", "debian-13", sha256="cd" * 32)
+        failed = store_install.closure.InstallerError("E: No pkgdetails available")
+        for existed, stage in (("", "bootstrap"), ("", "libraries"), ("", "launch"), ("c0", "bootstrap")):
+            built = SimpleNamespace(root=self.home / "w/root", record=dict(TREE))
+            with self.subTest(existed=existed, stage=stage), \
+                    patch.dict(os.environ, {store_install.FAIL_VARIABLE: "" if stage == "bootstrap" else stage}), \
+                    patch.object(store_install, "missing_tools", return_value=[]), \
+                    patch.object(store_install.closure, "spec_for_file", return_value=(spec, ["debian-13"])), \
+                    patch.object(store_install.Store, "keep_package", return_value=Path("/kept.deb")), \
+                    patch.object(store_install.Store, "ensure"), patch.object(store_install.Store, "resolve", return_value=existed), \
+                    patch.object(store_install.closure, "build_first",
+                                 side_effect=failed if stage == "bootstrap" else None, return_value=built), \
+                    patch.object(store_install.closure, "remove_tree"), \
+                    patch.object(store_install.Store, "commit_tree", return_value="c1"), \
+                    patch.object(store_install.Store, "promote"), patch.object(store_install.Store, "delete_ref"), \
+                    patch.object(store_install.Store, "collect"), \
+                    patch.object(store_install.device_graphics, "ensure_layers", return_value={"route": "none"}), \
+                    patch.object(store_install.closure_launcher, "deployment", return_value=(self.home, TREE)), \
+                    patch.object(store_install.Store, "drop_package") as drop:
+                with self.assertRaises(store_install.Fallback):
+                    store_install.build_tree(store_install.Store(self.home / "store"), "x", "deb", package_file=Path("/x.deb"))
+                if existed:
+                    drop.assert_not_called()
+                else:
+                    self.assertIn(("cd" * 32,), [call.args for call in drop.call_args_list])
+
     def test_a_program_that_cannot_find_its_libraries_is_not_stored(self):
         tree = {**TREE, "unresolved": ["libnever.so.1"]}
         with patch.object(store_install, "missing_tools", return_value=[]), \
@@ -476,6 +503,51 @@ class TwoArchitectures(unittest.TestCase):
         with patch.object(inspectors, "host_architecture", return_value="aarch64"):
             self.assertFalse(inspectors.architecture_is_compatible(report))
             self.assertFalse(inspectors.needs_two_architectures(report))
+
+    def test_32_bit_arm_goes_to_the_store_only_where_the_processor_runs_it(self):
+        from luma_installer import inspectors
+        report = SimpleNamespace(kind="deb", architecture="armhf")
+        with patch.object(inspectors, "host_architecture", return_value="aarch64"), \
+                patch.object(store_install, "missing_tools", return_value=[]), \
+                patch.object(store_install, "enabled", return_value=True):
+            with patch.object(inspectors, "runs_32bit_arm", return_value=True):
+                self.assertTrue(inspectors.needs_two_architectures(report))
+                self.assertTrue(inspectors.architecture_is_compatible(report))
+            with patch.object(inspectors, "runs_32bit_arm", return_value=False):
+                self.assertFalse(inspectors.architecture_is_compatible(report))
+                self.assertEqual(inspectors.architecture_mismatch_message(report),
+                                 "This application is built for 32-bit ARM. This device's processor cannot run "
+                                 "32-bit ARM programs. Choose an ARM64 build.")
+        with patch.object(inspectors, "host_architecture", return_value="x86_64"):
+            self.assertFalse(inspectors.needs_two_architectures(report))
+        self.assertFalse(inspectors.needs_two_architectures(SimpleNamespace(kind="rpm", architecture="armhf")))
+
+    def test_the_32_bit_arm_probe_asks_the_kernel_once(self):
+        from luma_installer import inspectors
+        calls = []
+        def fake(arguments, timeout=20):
+            calls.append(arguments)
+            return SimpleNamespace(returncode=1, stdout="", stderr="setarch: failed to set personality to linux32: Invalid argument")
+        with patch.object(inspectors, "_RUNS_32BIT_ARM", []), patch.object(inspectors, "_run", fake):
+            self.assertFalse(inspectors.runs_32bit_arm())
+            self.assertFalse(inspectors.runs_32bit_arm())
+        self.assertEqual(calls, [["setarch", "linux32", "true"]])
+
+    def test_an_intel_build_on_arm_is_refused_with_the_reason(self):
+        from luma_installer import inspectors
+        with patch.object(inspectors, "host_architecture", return_value="aarch64"):
+            for value in ("amd64", "x86_64"):
+                report = SimpleNamespace(kind="deb", architecture=value)
+                self.assertFalse(inspectors.architecture_is_compatible(report))
+                self.assertEqual(inspectors.architecture_mismatch_message(report),
+                                 "This application is built for Intel/AMD 64-bit. This device uses ARM64, and Luma "
+                                 "cannot run Intel/AMD applications on ARM yet. Choose an ARM64 build if the "
+                                 "publisher offers one.")
+        with patch.object(inspectors, "host_architecture", return_value="x86_64"):
+            report = SimpleNamespace(kind="rpm", architecture="aarch64")
+            self.assertEqual(inspectors.architecture_mismatch_message(report),
+                             "This application is built for ARM64. This device uses Intel/AMD 64-bit. "
+                             "Choose an Intel/AMD 64-bit build.")
 
 
 class HiddenDisplay(unittest.TestCase):
