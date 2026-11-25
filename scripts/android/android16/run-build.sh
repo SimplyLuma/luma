@@ -33,7 +33,7 @@ mkdir -p "$P/out" "$P/out-logs"
 common=(--rm --network none --security-opt label=disable -e JOBS="${JOBS:-12}" -e CCACHE_MAX="$CCACHE_MAX" ${LUMA_LUNCH:+-e LUMA_LUNCH=$LUMA_LUNCH}
   -v "$P/src:/src" "${keymount[@]}" -v "$CCACHE:/ccache" -v "$P/out:/out" -v "$P/luma:/luma:ro")
 # Preflight outside the heavy lock: integrate, lunch and dumpvars fail config errors in minutes.
-[ -n "${SKIP_PREFLIGHT:-}" ] || nice -n 10 podman run "${common[@]}" localhost/luma-android16-builder:1 bash /luma/scripts/android/android16/build.sh preflight
+[ -n "${SKIP_PREFLIGHT:-}" ] || nice -n 10 podman run "${common[@]}" localhost/luma-android16-builder:2 bash /luma/scripts/android/android16/build.sh preflight
 # GO: hold here, outside the heavy lock, until this file exists (the coordinator creates it when a
 # multi-hour build won't block a nightly or the merge queue). luma-heavy's lock is not fair.
 if [ -n "${GO:-}" ]; then
@@ -42,4 +42,4 @@ if [ -n "${GO:-}" ]; then
   echo "BUILD-QUEUED $(date -u +%FT%TZ)" > "$MARK"
 fi
 luma-heavy podman run "${common[@]}" --cgroup-parent luma-heavy.slice --memory 44g --cpus "${CPUS:-12}" \
-  localhost/luma-android16-builder:1 bash /luma/scripts/android/android16/build.sh
+  localhost/luma-android16-builder:2 bash /luma/scripts/android/android16/build.sh

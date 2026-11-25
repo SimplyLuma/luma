@@ -36,4 +36,14 @@ s2 = re.sub(r'(?m)^BUILD_FINGERPRINT := google/.*$', '# Luma: no borrowed finger
 p.write_text(s2)
 PY
 ! grep -q '^BUILD_FINGERPRINT := google/' "$mk"
+# ffmpeg adds neon/mpegvideo.c only when the 32-bit ARM combo sets ARCH_ARM_HAVE_NEON, which an
+# arm64-only product never has, while the aarch64 config still calls ff_mpv_common_init_neon.
+python3 - external/ffmpeg/libavcodec/Android.mk <<'PY'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+old, new = "ifneq ($(ARCH_ARM_HAVE_NEON),)\n", "ifneq ($(ARCH_ARM_HAVE_NEON)$(filter arm64,$(TARGET_ARCH)),)\n"
+if new not in s:
+    assert s.count(old) == 2, "ffmpeg libavcodec/Android.mk NEON blocks changed upstream"
+    p.write_text(s.replace(old, new))
+PY
 echo INTEGRATE-OK
