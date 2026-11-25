@@ -697,6 +697,7 @@ struct _LumaActionEditor {
   gboolean submit_on_return;
   char *draft_summary;
   LumaActionCenter *center; /* weak */
+  GtkWidget *target;        /* weak: the content it edits in place, or NULL */
 };
 
 G_DEFINE_FINAL_TYPE(LumaActionEditor, luma_action_editor, GTK_TYPE_BOX)
@@ -707,6 +708,7 @@ static void editor_discard_clicked(GtkButton *button, gpointer user_data);
 static void luma_action_editor_dispose(GObject *object) {
   LumaActionEditor *self = LUMA_ACTION_EDITOR(object);
   g_clear_weak_pointer(&self->center);
+  g_clear_weak_pointer(&self->target);
   g_clear_object(&self->primary);
   G_OBJECT_CLASS(luma_action_editor_parent_class)->dispose(object);
 }
@@ -1054,6 +1056,17 @@ void luma_action_editor_set_placeholder(LumaActionEditor *self, const char *plac
                                  GTK_ACCESSIBLE_PROPERTY_LABEL, placeholder, -1);
 }
 
+void luma_action_editor_set_target(LumaActionEditor *self, GtkWidget *target) {
+  g_return_if_fail(LUMA_IS_ACTION_EDITOR(self));
+  g_return_if_fail(target == NULL || GTK_IS_WIDGET(target));
+  g_set_weak_pointer(&self->target, target);
+}
+
+GtkWidget *luma_action_editor_get_target(LumaActionEditor *self) {
+  g_return_val_if_fail(LUMA_IS_ACTION_EDITOR(self), NULL);
+  return self->target;
+}
+
 void luma_action_editor_set_submit_on_return(LumaActionEditor *self, gboolean enabled) {
   g_return_if_fail(LUMA_IS_ACTION_EDITOR(self));
   self->submit_on_return = enabled;
@@ -1291,10 +1304,12 @@ static void luma_action_center_get_property(GObject *object, guint id, GValue *v
 }
 
 /* Light dismiss. A grown bar (a panel, ⋯, the editor) folds back to its row on a primary press or tap
- * anywhere outside it in its window, or on Esc. The press is consumed (capture phase, claimed), so it does
- * not also select or drag what is under it. A field in the bar with an edit commits first: it loses focus,
- * which is where LumaUI's fields commit. A press on another layer over the island (a sheet, a toast) is not
- * outside: that layer owns it. */
+ * anywhere outside it in its window, or on Esc. The press is watched in the window's capture phase and never
+ * claimed: it folds the bar and goes on to what is under it, so a drag that starts there (a crop handle, a
+ * canvas) still works. A field in the bar with an edit commits first: it loses focus, which is where
+ * LumaUI's fields commit. A press on another layer over the island (a sheet, a toast) is not outside: that
+ * layer owns it. The editor's target (the content it edits in place) is not outside either: a press or Esc
+ * there is part of the edit. */
 static gboolean center_is_open(LumaActionCenter *self) {
   return self->grown_key != NULL || g_str_equal(self->state, "editor");
 }
@@ -1312,6 +1327,11 @@ static gboolean center_is_outside(LumaActionCenter *self, GtkWidget *widget) {
   return TRUE;
 }
 
+static gboolean center_on_target(LumaActionCenter *self, GtkWidget *widget) {
+  GtkWidget *target = self->editor != NULL && g_str_equal(self->state, "editor") ? self->editor->target : NULL;
+  return target != NULL && widget != NULL && (widget == target || gtk_widget_is_ancestor(widget, target));
+}
+
 static void center_light_dismiss(LumaActionCenter *self) {
   GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
   GtkWidget *focus = root != NULL ? gtk_root_get_focus(root) : NULL;
@@ -1327,13 +1347,12 @@ static void center_outside_pressed(GtkGestureClick *gesture, int n_press G_GNUC_
                                    gpointer user_data) {
   LumaActionCenter *self = LUMA_ACTION_CENTER(user_data);
   GtkWidget *root = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
-  if (!center_is_open(self) || !gtk_widget_get_mapped(GTK_WIDGET(self)) ||
-      !center_is_outside(self, gtk_widget_pick(root, x, y, GTK_PICK_DEFAULT))) {
-    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_DENIED);
-    return;
-  }
-  gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-  center_light_dismiss(self);
+  /* Never claimed: the press belongs to what is under it, a fold is only a side effect. */
+  gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_DENIED);
+  GtkWidget *picked = gtk_widget_pick(root, x, y, GTK_PICK_DEFAULT);
+  if (center_is_open(self) && gtk_widget_get_mapped(GTK_WIDGET(self)) && center_is_outside(self, picked) &&
+      !center_on_target(self, picked))
+    center_light_dismiss(self);
 }
 
 static gboolean center_outside_key(GtkEventControllerKey *keys G_GNUC_UNUSED, guint keyval, guint code G_GNUC_UNUSED,
@@ -1343,8 +1362,9 @@ static gboolean center_outside_key(GtkEventControllerKey *keys G_GNUC_UNUSED, gu
     return FALSE;
   GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
   GtkWidget *focus = root != NULL ? gtk_root_get_focus(root) : NULL;
-  if (focus != NULL && !gtk_widget_is_ancestor(focus, GTK_WIDGET(self)) && !center_is_outside(self, focus))
-    return FALSE; /* Esc belongs to the layer that has focus */
+  if (focus != NULL && !gtk_widget_is_ancestor(focus, GTK_WIDGET(self)) &&
+      (!center_is_outside(self, focus) || center_on_target(self, focus)))
+    return FALSE; /* Esc belongs to the layer that has focus, or to the content being edited */
   center_light_dismiss(self);
   return TRUE;
 }
