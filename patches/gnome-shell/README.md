@@ -965,3 +965,13 @@ banners, offers and the overlay indicator draw icons as before. Tests: `icon-mas
 (in `%check`); conform `shelf-dock` (pixel mode, against shelf-2). Shell .206.
 
 `0399-st-clamp-negative-margins-and-padding.patch`: StThemeNode stores margins and padding unsigned, so a negative value (`margin-left: -2px`) read back as 4294967294 px and the actor asked for a ~4.3e9 px width; its parent then laid out at 0 px (Connect Sync's phone page, #543). Clutter margins can't be negative, so St clamps a negative margin or padding to 0. `src/st/test-theme.c` covers both. Shell .207.
+
+`0401-session-callers-held-by-pidfd.patch`: lumaSession's D-Bus callers
+(TakeRestore, Snapshot, GetSnapshot, Restore) are identified through
+GetConnectionCredentials' ProcessFD: another user is refused, and the pidfd
+must still refer to the caller's pid before and after its namespace, Flatpak
+info and app scope are read, so a pid reused mid-check is refused instead of
+read as the caller (as luma-shell-state does).
+`tests/gnome-shell/session-restore/caller-pidfd.sh` checks a live caller, one
+that exits mid-check and one whose pid is taken mid-check (ns_last_pid). The
+number is assigned at merge.
