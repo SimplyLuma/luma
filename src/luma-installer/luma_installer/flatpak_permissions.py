@@ -245,7 +245,7 @@ def _planned_override(app_id: str, override: Path, original: str | None, argumen
     """The whole override, composed before anything is written: the person's own (narrowed),
     removals already there, Luma's lines, and what the guard takes away, by flatpak's spelling
     (``flatpak_guard.cancellations``, read before writing so no start sees a wider override)."""
-    from .flatpak_guard import (CORE, STORE_NAMES, USER_DIRS_FILES, cancellations, escapes, guarded,
+    from .flatpak_guard import (CORE, LOCKED_FILES, STORE_NAMES, cancellations, escapes, guarded,
                                 installations_of, permissions, warn)
     try:
         entries, shared = installations_of(app_id, runner=runner)
@@ -270,7 +270,7 @@ def _planned_override(app_id: str, override: Path, original: str | None, argumen
     if closed:  # fail closed: the guard's next run gives back what it can verify
         places += [*guarded(), *CORE]
         names += list(STORE_NAMES)
-        locks += list(USER_DIRS_FILES)
+        locks += list(LOCKED_FILES)
         control = False
     existing = [item[1:] for item in _items(_read(override), "filesystems") if item.startswith("!")]
     return compose(original, arguments, places, [] if control else names, existing, read_only=locks)
