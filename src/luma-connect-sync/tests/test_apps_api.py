@@ -227,8 +227,10 @@ class Assets(AppsBase):
             self.assertEqual(os.pread(fd, len(data) + 1, 0), data)
             with self.assertRaises(OSError):
                 os.write(fd, b"x")
-            need = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK
+            need = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL
             self.assertEqual(fcntl.fcntl(fd, fcntl.F_GET_SEALS) & need, need)
+            # Not sealed against shrinking: the service truncates the copy once the app lets go of it (review N9).
+            self.assertFalse(fcntl.fcntl(fd, fcntl.F_GET_SEALS) & fcntl.F_SEAL_SHRINK)
         finally:
             os.close(fd)
         self.assertNotIn(data[:64], self.fake.everything())
@@ -503,6 +505,7 @@ class Stopping(AppsBase):
         self.assertTrue(any((z.get("owner") or "").startswith("t") for acct in self.fake.accounts.values() for z in acct["zones"].values()),
                         "one registry listing the purge stops the app but deletes nothing")
         self.publish([self.entry(state="revoked", purge=True)], issued_offset=13 * 3_600_000)
+        self.later(13 * 3_600_000)          # and this device saw the purge listed 13 hours ago (review N4)
         self.refresh()
         self.a.sync()
         self.b.sync()

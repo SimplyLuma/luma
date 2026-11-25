@@ -45,6 +45,7 @@ COPY_DEADLINE = 120.0                  # seconds to copy one inline asset into t
 REREQUESTS_PER_DAY = 3
 MAX_HELD_PER_APP = 32 * 1000 ** 3      # on-demand bytes one app may keep on this device (review L1)
 OPEN_BYTES = (4 * 1024 ** 3, 4 * 1024 ** 3)   # bytes of private asset copies handed to one app, per hour and burst (M9)
+OPEN_COPIES = (1024 ** 3, 64)          # bytes and number of copies one app may hold open at once; one always fits (N9)
 MAX_QUEUED_CALLS = 16                  # calls one app may have waiting or running in the service (review M7)
 
 # The names the report uses (connect-sync-apps-hub.md §6).

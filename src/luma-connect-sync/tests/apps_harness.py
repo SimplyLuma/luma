@@ -72,6 +72,7 @@ class Device:
         self.root = base.root / name
         self.dev = make_device(name, base.url, device_id, token, self.root)
         self.permissions = MemoryPermissions()
+        self.reports = True                 # the device's apps.reports switch (off on a real device until Luma turns it on)
         self.installed: dict[str, tuple[Path, str]] = {}
         self.metered = False
         self.settings = {"enabled": True}
@@ -80,13 +81,10 @@ class Device:
                            registry=Registry(self.root / "apps/registry", public_key=kit.minisign_public(),
                                              url=base.url + "/sync/apps/v1/registry.json", seed=None),
                            metrics=Metrics(self.root / "apps/metrics.sqlite", "computer",
-                                           report_url=base.url + "/api/sync-metrics/v1/report"),
+                                           report_url=base.url + "/api/sync-metrics/v1/report", switch=lambda: self.reports),
                            permissions=Permissions(self.permissions), settings=lambda: self.settings,
                            devices=lambda: base.devices())
         self.cycle = AppsCycle(self.api, installed=lambda: self.installed, metered=lambda: self.metered)
-        # The test token key counts as published a week ago (a device uses a key only then, review M1).
-        import time as _time
-        self.api.metrics._put_kv("token_keys_seen", {Keys.get().token_id: int(_time.time() * 1000) - 8 * DAY})
         self.callers: dict[str, identity.Caller] = {}
 
     def install(self, app: str = APP, signer: dict | None = None, *, system: bool = True, signed: bool = True,
@@ -164,16 +162,24 @@ class AppsBase(unittest.TestCase):
         entry.update(change)
         return entry
 
-    def publish(self, apps: list[dict] | None = None, *, expires_in: int = 14 * DAY, issued_offset: int = 0) -> None:
+    def publish(self, apps: list[dict] | None = None, *, expires_in: int = 14 * DAY, issued_offset: int = 0,
+                token_keys: list[dict] | None = None) -> None:
         import time
         self.version += 1
         now = int(time.time() * 1000) + issued_offset
         apps = apps if apps is not None else [self.entry()]
-        token_key = {"id": self.keys.token_id, "spki": kit.b64url(self.keys.token_spki), "not_before": now - DAY, "not_after": now + 30 * DAY}
-        body = kit.registry_body(self.version, apps, [token_key], issued_at=now, expires_at=now + expires_in)
+        if token_keys is None:
+            token_keys = [kit.month_key(self.keys.token_id, kit.b64url(self.keys.token_spki), int(time.time() * 1000))]
+        body = kit.registry_body(self.version, apps, token_keys, issued_at=now, expires_at=now + expires_in)
         self.fake.publish_registry(body, kit.minisign_sign(body, f"registry:{self.version}"), self.version,
                                    {(e["owner"], e["app"]) for e in apps})
         self.registry_body = body
+
+    def later(self, ms: int, *devices: Device) -> None:
+        """The devices' clocks run ``ms`` ahead from now on."""
+        import time
+        for device in devices or (self.a, self.b):
+            device.api.wall = lambda ms=ms: int(time.time() * 1000) + ms
 
     def refresh(self, *devices: Device) -> None:
         for device in devices or (self.a, self.b):

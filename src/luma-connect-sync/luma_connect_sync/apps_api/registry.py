@@ -43,6 +43,7 @@ ADMIN_KEY_PATH = Path("/etc/luma-connect-sync/registry.pub")
 SEED_PATH = Path("/usr/share/luma-connect-sync/registry.json")
 MAX_REGISTRY = 8 * 1024 * 1024
 REFRESH_SECONDS = 6 * 3600
+SLOT = re.compile(r"20[0-9]{2}-(0[1-9]|1[0-2])")      # a token key's calendar month (review N2)
 OWNER = re.compile(r"flatpak:[0-9a-f]{32}")
 STATES = ("approved", "suspended", "revoked")
 LIMIT_FIELDS = tuple(DEFAULT_LIMITS)
@@ -248,7 +249,9 @@ def parse(body: bytes) -> Snapshot:
             spki = _unb64url(raw["spki"])
             if hashlib.sha256(spki).hexdigest() != raw["id"]:
                 raise RegistryError("a token key id doesn't match its key")
-            keys.append({"id": raw["id"], "spki": spki, "not_before": int(raw["not_before"]), "not_after": int(raw["not_after"])})
+            slot = raw.get("slot")
+            keys.append({"id": raw["id"], "spki": spki, "not_before": int(raw["not_before"]), "not_after": int(raw["not_after"]),
+                         "slot": slot if isinstance(slot, str) and SLOT.fullmatch(slot) else None})
         except (KeyError, TypeError, ValueError, RegistryError):
             skipped += 1
     if skipped:

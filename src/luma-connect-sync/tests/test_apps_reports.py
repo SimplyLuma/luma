@@ -32,7 +32,9 @@ class Reports(AppsBase):
         """Move today's counters to yesterday, so the report for them becomes due."""
         yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
         device.api.metrics.db.execute("UPDATE counters SET day=?", (yesterday,))
-        device.api.metrics.schedule(lambda o, a: True, now=time.time())
+        device.api.metrics.db.execute("DELETE FROM reports")
+        device.api.metrics.db.execute("DELETE FROM kv WHERE key='reports_through'")
+        device.api.metrics.schedule([(self.keys.owner, APP)], True, now=time.time())
         device.api.metrics.db.execute("UPDATE reports SET due=?", (time.time() - 60,))
         return yesterday
 
@@ -47,7 +49,7 @@ class Reports(AppsBase):
         self.assertEqual(due, [(day, self.keys.owner, APP)])
         self.assertEqual(self.a.api.metrics.send_one(*due[0], self.a.api.registry.current()), "sent")
         cells = {k: v for k, v in self.fake.aggregates.items() if k[0] == APP and k[1] == day}
-        self.assertEqual(sum(v["devices"] for v in cells.values()), 1)
+        self.assertEqual(sum(v["reports"] for v in cells.values()), 1)
         self.assertEqual(sum(sum(sum(c) for c in v["estimates"].values()) for v in cells.values()), 1, "one estimated field")
 
     def test_a_report_carries_nothing_that_names_the_device(self):
@@ -61,7 +63,7 @@ class Reports(AppsBase):
             self.assertNotIn(secret, text)
         self.assertNotIn("cookie", {k.lower() for k in seen["headers"]})
         self.assertTrue(seen["headers"]["authorization"].startswith("PrivateToken token="))
-        self.assertEqual(set(json.loads(seen["body"])), {"v", "day", "owner", "app", "context", "estimate", "health", "reads"})
+        self.assertEqual(set(json.loads(seen["body"])), {"v", "day", "owner", "app", "context", "estimate"})
 
     def test_a_redeemed_token_cant_be_linked_to_its_issuance(self):
         self.run_a_day()
@@ -116,7 +118,7 @@ class Reports(AppsBase):
 
     def test_a_hub_key_outside_the_registry_gets_no_tokens(self):
         self.ready(self.a)
-        self.a.api.metrics.db.execute("DELETE FROM kv WHERE key IN ('tokens_day', 'token_key_last')")
+        self.a.api.metrics.db.execute("DELETE FROM kv WHERE key='tokens_day'")
         self.a.api.metrics.db.execute("DELETE FROM tokens")
         other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.fake.token_key = other           # a Hub that gives this device a key of its own

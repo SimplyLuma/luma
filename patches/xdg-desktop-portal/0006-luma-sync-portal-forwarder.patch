@@ -17,8 +17,15 @@ for and are sent to that unique name only. Calls go to, and signals are taken
 from, the owner of org.projectluma.ConnectSync1 only when its process runs in
 luma-connect-syncd.service, addressed by that checked unique name, so a
 connection that grabs the name while the service is down gets nothing.
-Forwarding is asynchronous from the main context with at most 8 calls in
-flight per app connection, so one app can't hold the portal's threads.
+The unit is read through the ProcessFD that GetConnectionCredentials hands
+over, and the process must still be alive afterwards, so a recycled PID
+can't pass. Every bus call is asynchronous, the owner check and D-Bus
+activation included: calls wait in a queue while the implementation is
+found, signals from a sender not yet checked wait for the check, and after a
+failed activation or check calls fail at once for 2 s, doubling up to 60 s,
+until the name changes hands. Forwarding runs on the main context with at
+most 8 calls in flight per app connection, so one app can't hold the
+portal's threads or its main loop.
 
 Tests: tests/test_luma_sync.py with a dbusmock implementation template.
 ---
@@ -215,10 +222,10 @@ index 0000000..4ac656e
 +</node>
 diff --git a/src/luma-sync-portal.c b/src/luma-sync-portal.c
 new file mode 100644
-index 0000000..76bc42f
+index 0000000..14cd102
 --- /dev/null
 +++ b/src/luma-sync-portal.c
-@@ -0,0 +1,669 @@
+@@ -0,0 +1,898 @@
 +/*
 + * Copyright © 2026 Project Luma
 + *
@@ -252,11 +259,14 @@ index 0000000..76bc42f
 + *
 + * The other direction is checked too: a call or a signal goes to, or comes
 + * from, the owner of org.projectluma.ConnectSync1 only when that connection
-+ * runs in luma-connect-syncd.service (its process's cgroup, through
-+ * GetConnectionCredentials), so whoever grabs the name while the service is
-+ * down receives nothing. Calls are forwarded asynchronously from the main
-+ * context, with at most a few in flight per app connection, so one app can't
-+ * hold the portal's threads.
++ * runs in luma-connect-syncd.service (its process's cgroup, read through
++ * the ProcessFD that GetConnectionCredentials hands over), so whoever grabs
++ * the name while the service is down receives nothing. Every bus call here is
++ * asynchronous, the check and D-Bus activation included: calls wait in a
++ * queue while the implementation is found, and after a failed activation the
++ * portal answers "unavailable" at once for a while instead of asking again.
++ * Calls are forwarded from the main context with at most a few in flight per
++ * app connection, so one app can't hold the portal's threads or its loop.
 + */
 +
 +#include "config.h"
@@ -265,7 +275,10 @@ index 0000000..76bc42f
 +
 +#include <gio/gio.h>
 +#include <gio/gunixfdlist.h>
++#include <errno.h>
++#include <signal.h>
 +#include <string.h>
++#include <sys/syscall.h>
 +#include <unistd.h>
 +
 +#include "xdp-app-info.h"
@@ -283,6 +296,10 @@ index 0000000..76bc42f
 +#define SYNC_ASSET_TIMEOUT_MS (150 * 1000)
 +#define SYNC_IMPL_UNIT "luma-connect-syncd.service"
 +#define SYNC_MAX_IN_FLIGHT 8
++/* While the implementation can't be found or started, calls fail at once for this long, doubling up to the max. */
++#define SYNC_BACKOFF_FIRST_S 2
++#define SYNC_BACKOFF_MAX_S 60
++#define SYNC_MAX_PENDING_SIGNALS 64
 +
 +typedef struct _LumaSync LumaSync;
 +typedef struct _LumaSyncClass LumaSyncClass;
@@ -297,6 +314,16 @@ index 0000000..76bc42f
 +  GMutex lock;
 +  char *verified_impl;        /* the unique name checked to run in luma-connect-syncd.service */
 +  GHashTable *in_flight;      /* app connection -> calls being forwarded */
++
++  /* Main context only. */
++  GQueue waiting;             /* Forward *: calls waiting for the implementation to be found */
++  GQueue pending_signals;     /* PendingSignal *: signals from a sender not yet checked */
++  gboolean resolving;
++  gboolean activated;         /* this search already asked the bus to start the service */
++  guint generation;           /* bumped whenever the name changes hands */
++  guint resolve_generation;
++  gint64 retry_after;         /* monotonic µs: until then calls fail at once */
++  guint backoff_s;
 +};
 +
 +static LumaSync *the_sync = NULL;
@@ -383,15 +410,53 @@ index 0000000..76bc42f
 +
 +/* ------------------------------------------------------------------ is the implementation the real one? */
 +
-+static gboolean
-+pid_runs_in_impl_unit (guint32 pid)
++typedef struct
 +{
-+  g_autofree char *path = g_strdup_printf ("/proc/%u/cgroup", pid);
++  char *sender;
++  char *signal_name;
++  GVariant *parameters;
++} PendingSignal;
++
++static void
++pending_signal_free (PendingSignal *p)
++{
++  g_free (p->sender);
++  g_free (p->signal_name);
++  g_variant_unref (p->parameters);
++  g_free (p);
++}
++
++static void forward_send (LumaSync *sync, gpointer f, const char *impl);
++static void forward_fail (gpointer f);
++static void deliver_signal (LumaSync *sync, const char *sender, const char *signal_name, GVariant *parameters);
++static void resolve_start (LumaSync *sync);
++
++/* The process a pidfd refers to runs in SYNC_IMPL_UNIT. The pid comes from the pidfd's fdinfo and the process must
++ * still be alive after its cgroup was read, so a recycled PID can't pass. */
++static gboolean
++pidfd_runs_in_impl_unit (int pidfd)
++{
++  g_autofree char *info_path = g_strdup_printf ("/proc/self/fdinfo/%d", pidfd);
++  g_autofree char *info = NULL;
++  g_autofree char *path = NULL;
 +  g_autofree char *contents = NULL;
 +  g_auto(GStrv) lines = NULL;
 +  const char *last = NULL;
++  const char *line;
++  long pid = 0;
 +
-+  if (pid == 0 || !g_file_get_contents (path, &contents, NULL, NULL))
++  if (pidfd < 0 || !g_file_get_contents (info_path, &info, NULL, NULL))
++    return FALSE;
++  line = strstr (info, "\nPid:");
++  if (line == NULL)
++    return FALSE;
++  pid = strtol (line + strlen ("\nPid:"), NULL, 10);
++  if (pid <= 0)
++    return FALSE;
++  path = g_strdup_printf ("/proc/%ld/cgroup", pid);
++  if (!g_file_get_contents (path, &contents, NULL, NULL))
++    return FALSE;
++  if (syscall (SYS_pidfd_send_signal, pidfd, 0, NULL, 0) != 0)
 +    return FALSE;
 +  lines = g_strsplit (contents, "\n", -1);
 +  for (guint i = 0; lines[i] != NULL; i++)
@@ -400,76 +465,191 @@ index 0000000..76bc42f
 +  return last != NULL && g_str_has_suffix (last, "/" SYNC_IMPL_UNIT);
 +}
 +
-+/* The current owner of SYNC_IMPL_NAME when it runs in luma-connect-syncd.service, else NULL (starting the
-+ * service by D-Bus activation when no one owns the name). Called on the main context only. */
-+static char *
-+verified_impl_owner (LumaSync *sync)
++static gboolean
++trust_any_impl (void)
 +{
-+  g_autoptr(GVariant) owner = NULL;
-+  g_autoptr(GVariant) credentials = NULL;
-+  g_autoptr(GVariant) pid_value = NULL;
-+  g_autoptr(GError) error = NULL;
-+  const char *name;
-+  guint32 pid = 0;
-+
-+  g_mutex_lock (&sync->lock);
-+  if (sync->verified_impl != NULL)
-+    {
-+      char *cached = g_strdup (sync->verified_impl);
-+      g_mutex_unlock (&sync->lock);
-+      return cached;
-+    }
-+  g_mutex_unlock (&sync->lock);
-+
-+  owner = g_dbus_connection_call_sync (sync->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-+                                       "org.freedesktop.DBus", "GetNameOwner", g_variant_new ("(s)", SYNC_IMPL_NAME),
-+                                       G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
-+  if (owner == NULL)
-+    {
-+      g_autoptr(GVariant) started =
-+        g_dbus_connection_call_sync (sync->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-+                                     "org.freedesktop.DBus", "StartServiceByName",
-+                                     g_variant_new ("(su)", SYNC_IMPL_NAME, 0), G_VARIANT_TYPE ("(u)"),
-+                                     G_DBUS_CALL_FLAGS_NONE, 25000, NULL, &error);
-+      if (started == NULL)
-+        {
-+          g_debug ("Sync: the implementation couldn't be started: %s", error->message);
-+          return NULL;
-+        }
-+      owner = g_dbus_connection_call_sync (sync->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-+                                           "org.freedesktop.DBus", "GetNameOwner",
-+                                           g_variant_new ("(s)", SYNC_IMPL_NAME), G_VARIANT_TYPE ("(s)"),
-+                                           G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
-+      if (owner == NULL)
-+        return NULL;
-+    }
-+  g_variant_get (owner, "(&s)", &name);
-+  credentials = g_dbus_connection_call_sync (sync->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-+                                             "org.freedesktop.DBus", "GetConnectionCredentials",
-+                                             g_variant_new ("(s)", name), G_VARIANT_TYPE ("(a{sv})"),
-+                                             G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
-+  if (credentials != NULL)
-+    {
-+      g_autoptr(GVariant) dict = g_variant_get_child_value (credentials, 0);
-+      pid_value = g_variant_lookup_value (dict, "ProcessID", G_VARIANT_TYPE_UINT32);
-+      if (pid_value != NULL)
-+        pid = g_variant_get_uint32 (pid_value);
-+    }
 +  /* The portal's own test suite runs a stand-in implementation; only there, and only when it asks, is the unit
 +   * not checked. */
-+  if (!pid_runs_in_impl_unit (pid) &&
-+      !(g_getenv ("XDG_DESKTOP_PORTAL_TEST_APP_INFO_KIND") != NULL &&
-+        g_strcmp0 (g_getenv ("LUMA_SYNC_TEST_TRUST_ANY_IMPL"), "1") == 0))
-+    {
-+      g_warning ("Sync: %s owns %s but doesn't run in %s; nothing is forwarded to it", name, SYNC_IMPL_NAME,
-+                 SYNC_IMPL_UNIT);
-+      return NULL;
-+    }
++  return g_getenv ("XDG_DESKTOP_PORTAL_TEST_APP_INFO_KIND") != NULL &&
++         g_strcmp0 (g_getenv ("LUMA_SYNC_TEST_TRUST_ANY_IMPL"), "1") == 0;
++}
++
++static char *
++cached_impl (LumaSync *sync)
++{
++  char *cached;
++
 +  g_mutex_lock (&sync->lock);
-+  g_free (sync->verified_impl);
-+  sync->verified_impl = g_strdup (name);
++  cached = g_strdup (sync->verified_impl);
 +  g_mutex_unlock (&sync->lock);
-+  return g_strdup (name);
++  return cached;
++}
++
++/* The search is over: answer every waiting call and pending signal, from the verified name or with an error. */
++static void
++resolve_finish (LumaSync *sync,
++                const char *name,
++                gboolean back_off)
++{
++  gpointer f;
++  PendingSignal *p;
++
++  if (sync->generation != sync->resolve_generation)
++    {
++      /* The name changed hands while we looked: look again (that search holds its own reference). */
++      sync->resolving = FALSE;
++      resolve_start (sync);
++      g_object_unref (sync);
++      return;
++    }
++  sync->resolving = FALSE;
++  if (name != NULL)
++    {
++      g_mutex_lock (&sync->lock);
++      g_free (sync->verified_impl);
++      sync->verified_impl = g_strdup (name);
++      g_mutex_unlock (&sync->lock);
++      sync->backoff_s = 0;
++      sync->retry_after = 0;
++    }
++  else if (back_off)
++    {
++      sync->backoff_s = sync->backoff_s ? MIN (sync->backoff_s * 2, SYNC_BACKOFF_MAX_S) : SYNC_BACKOFF_FIRST_S;
++      sync->retry_after = g_get_monotonic_time () + (gint64) sync->backoff_s * G_USEC_PER_SEC;
++      g_debug ("Sync: the implementation isn't available; calls fail for %u s", sync->backoff_s);
++    }
++
++  while ((f = g_queue_pop_head (&sync->waiting)) != NULL)
++    {
++      if (name != NULL)
++        forward_send (sync, f, name);
++      else
++        forward_fail (f);
++    }
++  while ((p = g_queue_pop_head (&sync->pending_signals)) != NULL)
++    {
++      if (name != NULL && g_strcmp0 (p->sender, name) == 0)
++        deliver_signal (sync, p->sender, p->signal_name, p->parameters);
++      pending_signal_free (p);
++    }
++  g_object_unref (sync);
++}
++
++static void get_name_owner (LumaSync *sync);
++
++static void
++on_credentials (GObject      *source,
++                GAsyncResult *result,
++                gpointer      user_data)
++{
++  LumaSync *sync = user_data;
++  g_autoptr(GUnixFDList) fds = NULL;
++  g_autoptr(GError) error = NULL;
++  g_autoptr(GVariant) reply = NULL;
++  g_autoptr(GVariant) dict = NULL;
++  g_autoptr(GVariant) handle = NULL;
++  g_autofree char *name = g_object_steal_data (G_OBJECT (sync), "luma-sync-candidate");
++  gboolean verified = FALSE;
++
++  reply = g_dbus_connection_call_with_unix_fd_list_finish (G_DBUS_CONNECTION (source), &fds, result, &error);
++  if (reply != NULL)
++    {
++      dict = g_variant_get_child_value (reply, 0);
++      handle = g_variant_lookup_value (dict, "ProcessFD", G_VARIANT_TYPE_HANDLE);
++      if (handle != NULL && fds != NULL)
++        {
++          g_autofd int pidfd = g_unix_fd_list_get (fds, g_variant_get_handle (handle), NULL);
++
++          verified = pidfd_runs_in_impl_unit (pidfd);
++        }
++      else
++        {
++          g_debug ("Sync: the bus gave no ProcessFD for %s", name);
++        }
++    }
++  else
++    {
++      g_debug ("Sync: no credentials for %s: %s", name, error->message);
++    }
++
++  if (!verified && trust_any_impl ())
++    verified = TRUE;
++  if (!verified)
++    g_warning ("Sync: %s owns %s but doesn't run in %s; nothing is forwarded to it", name, SYNC_IMPL_NAME,
++               SYNC_IMPL_UNIT);
++  resolve_finish (sync, verified ? name : NULL, !verified);
++}
++
++static void
++on_started (GObject      *source,
++            GAsyncResult *result,
++            gpointer      user_data)
++{
++  LumaSync *sync = user_data;
++  g_autoptr(GError) error = NULL;
++  g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++
++  if (reply == NULL)
++    {
++      g_debug ("Sync: the implementation couldn't be started: %s", error->message);
++      resolve_finish (sync, NULL, TRUE);
++      return;
++    }
++  get_name_owner (sync);
++}
++
++static void
++on_name_owner (GObject      *source,
++               GAsyncResult *result,
++               gpointer      user_data)
++{
++  LumaSync *sync = user_data;
++  g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, NULL);
++  const char *name;
++
++  if (reply == NULL)
++    {
++      if (sync->activated)
++        {
++          resolve_finish (sync, NULL, TRUE);
++          return;
++        }
++      /* No owner: start the service by D-Bus activation, without waiting for it here. */
++      sync->activated = TRUE;
++      g_dbus_connection_call (sync->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                              "org.freedesktop.DBus", "StartServiceByName",
++                              g_variant_new ("(su)", SYNC_IMPL_NAME, 0), G_VARIANT_TYPE ("(u)"),
++                              G_DBUS_CALL_FLAGS_NONE, 25000, NULL, on_started, sync);
++      return;
++    }
++  g_variant_get (reply, "(&s)", &name);
++  g_object_set_data_full (G_OBJECT (sync), "luma-sync-candidate", g_strdup (name), g_free);
++  g_dbus_connection_call_with_unix_fd_list (sync->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                            "org.freedesktop.DBus", "GetConnectionCredentials",
++                                            g_variant_new ("(s)", name), G_VARIANT_TYPE ("(a{sv})"),
++                                            G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL, on_credentials, sync);
++}
++
++static void
++get_name_owner (LumaSync *sync)
++{
++  g_dbus_connection_call (sync->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner", g_variant_new ("(s)", SYNC_IMPL_NAME),
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, on_name_owner, sync);
++}
++
++/* Find and check the current owner of SYNC_IMPL_NAME, starting the service when no one owns it. Main context only;
++ * one search at a time, holding a reference until resolve_finish. */
++static void
++resolve_start (LumaSync *sync)
++{
++  if (sync->resolving)
++    return;
++  sync->resolving = TRUE;
++  sync->activated = FALSE;
++  sync->resolve_generation = sync->generation;
++  g_object_ref (sync);
++  get_name_owner (sync);
 +}
 +
 +static void
@@ -482,14 +662,22 @@ index 0000000..76bc42f
 +                       gpointer         user_data)
 +{
 +  LumaSync *sync = user_data;
-+  const char *name;
++  const char *name, *new_owner;
 +
-+  g_variant_get (parameters, "(&s&s&s)", &name, NULL, NULL);
++  g_variant_get (parameters, "(&s&s&s)", &name, NULL, &new_owner);
 +  if (g_strcmp0 (name, SYNC_IMPL_NAME) != 0)
 +    return;
 +  g_mutex_lock (&sync->lock);
 +  g_clear_pointer (&sync->verified_impl, g_free);
 +  g_mutex_unlock (&sync->lock);
++  sync->generation++;
++  if (*new_owner != '\0')
++    {
++      /* Someone took the name: it may be the service, back. Check it on the next call rather than waiting out
++       * the back-off. */
++      sync->backoff_s = 0;
++      sync->retry_after = 0;
++    }
 +}
 +
 +/* ------------------------------------------------------------------ forwarding */
@@ -562,25 +750,50 @@ index 0000000..76bc42f
 +  forward_free (f);
 +}
 +
++static void
++forward_send (LumaSync *sync,
++              gpointer  data,
++              const char *impl)
++{
++  Forward *f = data;
++
++  /* To the verified unique name, never the well-known one: a name that changes hands between the check and the
++   * call can't receive it. */
++  g_dbus_connection_call_with_unix_fd_list (sync->connection, impl, SYNC_IMPL_PATH, SYNC_IMPL_IFACE, f->method,
++                                            g_steal_pointer (&f->args), NULL, G_DBUS_CALL_FLAGS_NONE,
++                                            f->asset ? SYNC_ASSET_TIMEOUT_MS : SYNC_CALL_TIMEOUT_MS, f->fds, NULL,
++                                            forward_done, f);
++}
++
++static void
++forward_fail (gpointer data)
++{
++  Forward *f = data;
++
++  g_dbus_method_invocation_return_dbus_error (f->invocation, SYNC_ERROR ".Failed",
++                                              "Sync for apps isn't available right now");
++  forward_free (f);
++}
++
 +static gboolean
 +forward_start (gpointer user_data)
 +{
 +  Forward *f = user_data;
-+  g_autofree char *impl = verified_impl_owner (f->sync);
++  LumaSync *sync = f->sync;
++  g_autofree char *impl = cached_impl (sync);
 +
-+  if (impl == NULL)
++  if (impl != NULL)
 +    {
-+      g_dbus_method_invocation_return_dbus_error (f->invocation, SYNC_ERROR ".Failed",
-+                                                  "Sync for apps isn't available right now");
-+      forward_free (f);
++      forward_send (sync, f, impl);
 +      return G_SOURCE_REMOVE;
 +    }
-+  /* To the verified unique name, never the well-known one: a name that changes hands between the check and the
-+   * call can't receive it. */
-+  g_dbus_connection_call_with_unix_fd_list (f->sync->connection, impl, SYNC_IMPL_PATH, SYNC_IMPL_IFACE, f->method,
-+                                            g_steal_pointer (&f->args), NULL, G_DBUS_CALL_FLAGS_NONE,
-+                                            f->asset ? SYNC_ASSET_TIMEOUT_MS : SYNC_CALL_TIMEOUT_MS, f->fds, NULL,
-+                                            forward_done, f);
++  if (g_get_monotonic_time () < sync->retry_after)
++    {
++      forward_fail (f);
++      return G_SOURCE_REMOVE;
++    }
++  g_queue_push_tail (&sync->waiting, f);
++  resolve_start (sync);
 +  return G_SOURCE_REMOVE;
 +}
 +
@@ -760,6 +973,42 @@ index 0000000..76bc42f
 +                GVariant        *parameters,
 +                gpointer         user_data)
 +{
++  if (g_dbus_interface_info_lookup_signal (sync_interface_info (), signal_name) == NULL ||
++      g_variant_n_children (parameters) < 1)
++    return;
++
++  /* Only from the connection checked to run in luma-connect-syncd.service. A signal from a sender not checked yet
++   * waits for the check (asynchronous, like everything here) and goes out only if that sender passes. */
++  {
++    LumaSync *sync = user_data;
++    g_autofree char *verified = cached_impl (sync);
++
++    if (verified == NULL)
++      {
++        PendingSignal *p = g_new0 (PendingSignal, 1);
++
++        if (g_queue_get_length (&sync->pending_signals) >= SYNC_MAX_PENDING_SIGNALS)
++          pending_signal_free (g_queue_pop_head (&sync->pending_signals));
++        p->sender = g_strdup (sender_name);
++        p->signal_name = g_strdup (signal_name);
++        p->parameters = g_variant_ref (parameters);
++        g_queue_push_tail (&sync->pending_signals, p);
++        if (g_get_monotonic_time () >= sync->retry_after)
++          resolve_start (sync);
++        return;
++      }
++    if (g_strcmp0 (verified, sender_name) != 0)
++      return;
++    deliver_signal (sync, sender_name, signal_name, parameters);
++  }
++}
++
++static void
++deliver_signal (LumaSync   *sync,
++                const char *sender_name,
++                const char *signal_name,
++                GVariant   *parameters)
++{
 +  g_autoptr(GVariant) destination = NULL;
 +  g_auto(GVariantBuilder) rest = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_TUPLE);
 +  g_autoptr(GError) error = NULL;
@@ -770,24 +1019,8 @@ index 0000000..76bc42f
 +  const char *name;
 +  gsize i, n;
 +
-+  if (signal == NULL || g_variant_n_children (parameters) < 1)
++  if (signal == NULL)
 +    return;
-+
-+  /* Only from the connection checked to run in luma-connect-syncd.service. */
-+  {
-+    LumaSync *sync = user_data;
-+    gboolean trusted;
-+
-+    g_mutex_lock (&sync->lock);
-+    trusted = sync->verified_impl != NULL && g_strcmp0 (sync->verified_impl, sender_name) == 0;
-+    g_mutex_unlock (&sync->lock);
-+    if (!trusted)
-+      {
-+        g_autofree char *verified = verified_impl_owner (sync);
-+        if (verified == NULL || g_strcmp0 (verified, sender_name) != 0)
-+          return;
-+      }
-+  }
 +
 +  destination = g_variant_get_child_value (parameters, 0);
 +  if (!g_variant_is_of_type (destination, G_VARIANT_TYPE_STRING))
@@ -810,7 +1043,7 @@ index 0000000..76bc42f
 +      return;
 +    }
 +
-+  if (!g_dbus_connection_emit_signal (connection, name, DESKTOP_DBUS_PATH, SYNC_IFACE,
++  if (!g_dbus_connection_emit_signal (sync->connection, name, DESKTOP_DBUS_PATH, SYNC_IFACE,
 +                                      signal_name, out, &error))
 +    g_debug ("Sync: couldn't send %s to %s: %s", signal_name, name, error->message);
 +}
@@ -830,6 +1063,7 @@ index 0000000..76bc42f
 +  g_clear_object (&sync->connection);
 +  g_clear_pointer (&sync->verified_impl, g_free);
 +  g_clear_pointer (&sync->in_flight, g_hash_table_unref);
++  g_queue_clear_full (&sync->pending_signals, (GDestroyNotify) pending_signal_free);
 +  if (the_sync == sync)
 +    the_sync = NULL;
 +
@@ -840,6 +1074,8 @@ index 0000000..76bc42f
 +luma_sync_init (LumaSync *sync)
 +{
 +  g_mutex_init (&sync->lock);
++  g_queue_init (&sync->waiting);
++  g_queue_init (&sync->pending_signals);
 +  sync->in_flight = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 +}
 +
@@ -1113,10 +1349,10 @@ index 0000000..c026d21
 +    )
 diff --git a/tests/test_luma_sync.py b/tests/test_luma_sync.py
 new file mode 100644
-index 0000000..b455d24
+index 0000000..06e5c16
 --- /dev/null
 +++ b/tests/test_luma_sync.py
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,187 @@
 +# SPDX-License-Identifier: LGPL-2.1-or-later
 +#
 +# This file is formatted with Python Black
@@ -1280,3 +1516,27 @@ index 0000000..b455d24
 +        assert len(replies) >= 8
 +        assert errors, "more than 8 calls at once from one app are refused"
 +        assert all(e.get_dbus_name() == f"{ERROR}.RateLimited" for e in errors)
++
++    @pytest.mark.parametrize("required_templates", [{}])
++    def test_no_implementation_fails_fast_and_backs_off(self, portals, dbus_con, xdp_app_info):
++        """With nothing owning the name and activation failing, a call fails; the next ones fail at once (back-off)
++        and the portal keeps answering everything else meanwhile."""
++        if host(xdp_app_info):
++            pytest.skip("host callers are refused")
++        intf = sync_iface(dbus_con)
++        with pytest.raises(dbus.exceptions.DBusException) as excinfo:
++            intf.GetStatus()
++        assert excinfo.value.get_dbus_name() == f"{ERROR}.Failed"
++        start = time.monotonic()
++        replies, errors = [], []
++        for _ in range(4):
++            intf.GetStatus(reply_handler=replies.append, error_handler=errors.append)
++        props = dbus.Interface(
++            dbus_con.get_object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop"),
++            "org.freedesktop.DBus.Properties",
++        )
++        assert props.Get(IFACE, "version") == 1
++        xdp.wait_for(lambda: len(replies) + len(errors) == 4)
++        assert time.monotonic() - start < 2.0
++        assert not replies
++        assert all(e.get_dbus_name() == f"{ERROR}.Failed" for e in errors)

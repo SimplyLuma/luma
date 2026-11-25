@@ -104,10 +104,11 @@ proof of anything. They are user-writable text.
   "tokens": {
     "issuer": "hub.simplyluma.com",
     "keys": [{"id": "<hex SHA-256 of the SPKI DER>", "spki": "<b64url SPKI DER, RSASSA-PSS 2048>",
-              "not_before": 1794000000000, "not_after": 1797000000000}]
+              "slot": "2026-11", "not_before": 1794000000000, "not_after": 1797000000000}]
   }
 }
 ```
+
 
 - `version` grows by one at every publish. `expires_at` = `issued_at` + 14
   days; the Hub re-signs daily even when nothing changed.
@@ -152,9 +153,13 @@ proof of anything. They are user-writable text.
   answers `revoked`. With `purge`, the device deletes the app's zones on the
   Hub and its own mirror through the app directory (ADR-057 §1.5), but only
   once two verified registries of different versions, whose `issued_at`
-  are at least 12 hours apart, both list the entry with `purge`; a registry
-  in between without it starts the count again. Until then the data stays.
-  The Hub can't find an app's zones itself.
+  are at least 12 hours apart, both list the entry with `purge`, **and** the
+  device's own clock shows at least 12 hours since it first saw the purge
+  listed. A registry key alone therefore can't fake the delay by signing
+  two registries a minute apart. A registry whose `issued_at` is more than
+  5 minutes ahead of the device's clock counts for neither end. A registry
+  in between without the purge starts the count again. Until then the data
+  stays. The Hub can't find an app's zones itself.
 
 ## 3. The change hint
 
@@ -211,19 +216,33 @@ send `registry` get the old behaviour; the answer always carries `registry`.
   request of any other size (`400`).
 - The Hub keeps only the per-device daily count of issued tokens, never the
   blinded messages or signatures.
-- **Key consistency:** the device blinds only to a key listed in the current
-  verified registry and valid now, and checks every blind signature
-  (RFC 9474 `Finalize` verifies) before it keeps a token. A response under
-  any other key is refused and nothing is reported with it. This is what
-  stops the Hub giving one device its own key.
-- **Key rotation the device accepts:** a token key is used only when it has
-  been listed in a verified registry for at least 7 days (first seen on that
-  device), is valid for at least 30 days from `not_before` to `not_after`,
-  and at most two token keys are valid at once. A new key must overlap the
-  last key the device used (`not_before` ≤ that key's `not_after`). The Hub
-  therefore rotates at most monthly, publishes each key at least 7 days
-  before devices may use it, and overlaps consecutive keys. A device that
-  has no usable key reports nothing that day.
+- **Only with reports on (§6.1):** a device asks for tokens only while its
+  `apps.reports` switch is on. While the Hub's `config.sync.apps.reports` is
+  off, it answers a token request with `200 {"collecting": false}` and
+  issues nothing; the device then asks again the next UTC day.
+- **Key consistency:** the device blinds only to the key of the current
+  calendar slot (below) in the current verified registry, and checks every
+  blind signature (RFC 9474 `Finalize` verifies) before it keeps a token. A
+  response under any other key is refused and nothing is reported with it.
+- **A fixed public key calendar (review N2).** Token keys rotate on the
+  first of every UTC month and on no other day. Each key in the registry
+  names its month in `slot` (`"YYYY-MM"`), and the rules are:
+  - exactly one listed key names each month;
+  - its validity covers the whole month (`not_before` ≤ the 1st at 00:00
+    UTC, `not_after` ≥ the next month's 1st);
+  - it is published at least 7 days before its month starts, and a listed
+    key never changes.
+
+  A device uses only the key naming the current month. With no such key,
+  with two, or with one that doesn't cover the month, it sends nothing that
+  month. It also remembers the key it first saw for each month, and a
+  registry naming a different key for that month silences it as well.
+  Every device therefore redeems under the same key on the same day. A Hub
+  that serves one device an old registry (without this month's key) or a
+  key of its own can only make that device fall silent, never make its
+  reports stand out. There is no continuity rule between keys, so a device
+  that was offline for months uses the current key as soon as it has a
+  current registry (review N5).
 
 ## 6. The daily report
 
@@ -232,73 +251,144 @@ send `registry` get the old behaviour; the answer always carries `registry`.
 - `Authorization: PrivateToken token="<b64url Token>"`, the Token being
   `token_type (2) ‖ nonce (32) ‖ challenge_digest (32) ‖ token_key_id (32) ‖
   authenticator (256)` (RFC 9577 §2.2).
-- `Content-Type: application/json`, at most 16 KiB. **Report v2** (the v1
-  report with exact usage numbers is withdrawn: the Hub can compute those
-  numbers per device and app tag from what it stores, so a report could be
-  matched to its device and the app's tag to its account; review C1):
+- `Content-Type: application/json`, at most 16 KiB. **Report v3.** v1
+  (exact usage) and v2 (exact health and read counts) are withdrawn: the Hub
+  can compute those numbers, or numbers that follow them, per device and app
+  tag from what it serves, so a report could be matched to its device and the
+  app's tag to its account (reviews C1, N1).
 
 ```json
 {
-  "v": 2,
+  "v": 3,
   "day": "2026-11-24",
   "owner": "flatpak:0f3c…",
   "app": "io.github.nmcmil.OpenLator",
   "context": {"class": "computer", "arch": "x86_64", "app_version": "1.4.2", "luma_version": "44.2026w48"},
-  "estimate": {"field": "record_bytes", "bucket": 7},
-  "health": {"conflicts": 0, "siblings_resolved": 0, "too_many_siblings": 0, "held_writes": 0,
-             "refusals": {"rate_calls": 0}, "errors": {"invalid": 0}},
-  "reads": {"FetchChanges": 9, "GetStatus": 3}
+  "estimate": {"field": "record_bytes", "bucket": 7}
 }
 ```
 
-**Usage is estimated, never reported.** Each report carries one usage
-quantity, picked uniformly at random from the ten below, as a log-4 bucket
-through k-ary randomized response with ε = 2:
+### 6.1 Reports are off by default
 
-- Quantities (`estimate.field`): `record_bytes` and `asset_bytes` (resident
-  peak of the day), `records`, `assets`, `hub_up_bytes`, `hub_down_bytes`,
-  `writes` (Hub writes after coalescing), `outbox_bytes` (peak),
-  `write_calls` (calls that write: Save, Delete, PutAsset, RemoveAsset,
-  Lease, Release, ResolveSiblings, DeleteZone), `latency_s` (median time
-  from a remote write to its arrival on this device, from the day's
-  histogram).
-- Bucket of a value q: 0 when q ≤ 0, else min(15, 1 + ⌊log₄ q⌋); 16 buckets.
-- Randomized response: the true bucket with probability
-  p = e^ε / (e^ε + 15) ≈ 0.330, each other bucket with
-  q = 1 / (e^ε + 15) ≈ 0.0447.
-- **The Hub's estimator**, per (app, day, cell, field) with n reports and
-  c_j reports in bucket j: the estimated number of devices in bucket j is
-  (c_j − n·q) / (p − q). Distributions (medians, high percentiles, totals
-  from bucket midpoints) come from these estimates; with n reports per field
-  the standard error per bucket is about √(n·q(1−q)) / (p − q), so fields
-  need on the order of hundreds of devices for useful precision. No report
-  is more than e^ε ≈ 7.4 times likelier to come from any one device than
-  from another, whatever the Hub knows per device and tag.
+Two switches, both off by default, and both must be on:
 
-**Health that the Hub can't observe is exact:** `conflicts` (stale writes the
-device answered or kept both, locally), `siblings_resolved`,
-`too_many_siblings`, `held_writes`, `refusals` answered to the app's calls
-(not the send budget's `rate_writes`/`rate_bytes`, which shape what the Hub
-sees), `errors`, and `reads` (calls answered from the device's copy only).
-None of them corresponds to a Hub request.
+- **On the device, `apps.reports`.** It is read from
+  `/etc/luma-connect-sync/config.json` (an administrator's, used when it
+  exists) or else `/usr/share/luma-connect-sync/config.json` (the image's),
+  as `{"apps": {"reports": true}}`. Only `true` turns it on. A file that
+  isn't a root-owned regular file, in a root-owned folder that no one else
+  can write, counts as off. Luma ships no such file, so reports are off.
+  With the switch off the device asks for no tokens and sends no reports;
+  turning it off drops every report still waiting, and turning it on starts
+  with the next day that ends.
+- **On the Hub, `config.sync.apps.reports`.** While it is off the Hub
+  answers both the token request and a report with
+  `200 {"collecting": false}`. The device then stops for the rest of that
+  UTC day and drops the reports waiting.
+
+Both stay off until the aggregation no longer has to trust the Hub operator
+(see "What this does not protect against" below).
+
+### 6.2 What a report says
+
+**When a device sends reports.** Only while both switches are on. Then,
+for every UTC day that ended, it sends one report
+for **every approved app installed on it whose sync is switched on** (the
+app has called the API on this device at least once, the person hasn't
+switched it off, and it is `approved`), **whether or not the app ran that
+day**. A report therefore says the app is installed and syncable there, not
+that it was used. Days the device was off are reported when it next runs,
+up to 7 days back. A device with more such apps than tokens (64 a day)
+sends the rest on later days, within those 7 days.
+
+**Every number is randomized.** A report carries one quantity as a log-4
+bucket, through two layers of k-ary randomized response in the RAPPOR style:
+
+- Quantities (`estimate.field`), for the report's app on the report's day:
+  - `record_bytes` and `asset_bytes`: resident peak of the day;
+  - `records`, `assets`;
+  - `hub_up_bytes`, `hub_down_bytes`;
+  - `writes`: Hub writes after coalescing;
+  - `outbox_bytes`: peak;
+  - `write_calls`: calls that write (Save, Delete, PutAsset, RemoveAsset,
+    Lease, Release, ResolveSiblings, DeleteZone);
+  - `latency_s`: the median time from a remote write to its arrival on this
+    device, from the day's histogram;
+  - `conflicts`, `siblings_resolved`, `too_many_siblings`, `held_writes`;
+  - `refusals`: every limit refusal answered to the app, summed;
+  - `errors`: every error answered to the app, summed;
+  - `reads`: calls that only read (GetStatus, Subscribe, FetchChanges, Get,
+    List, OpenAsset, RequestAsset, PinAsset, EvictAsset).
+- **Buckets:** 16 of them. A value below 1, including 0, is bucket 0; any
+  other value q is min(15, 1 + ⌊log₄ q⌋).
+- **Monthly choice:** at an app's first report in a UTC month, the device
+  picks the field uniformly at random and takes its true bucket from that
+  report's day. Both stay fixed for the rest of the month, so a value that
+  changes mid-month doesn't show the day it changed.
+- **Permanent layer (memoized):** for each (app, field, true bucket) the
+  device draws one response, once, with ε∞ = 2 (the true bucket with
+  probability p₁ = e²/(e² + 15) ≈ 0.330, each other bucket with
+  q₁ = 1/(e² + 15) ≈ 0.0447), and keeps it for good. The same value in a
+  later month reuses it.
+- **Per-report layer:** each report re-randomizes the kept response with
+  ε₁ = 4 (p₂ ≈ 0.784, q₂ ≈ 0.0144), so one device's reports don't repeat one
+  fixed value that would tie them together.
+- **The Hub's estimator.** The two layers compose to a symmetric channel:
+  - p = p₁p₂ + 15·q₁q₂ ≈ 0.2684;
+  - q = p₁q₂ + q₁p₂ + 14·q₁q₂ ≈ 0.0488;
+  - exact values in `tests/vectors/reports/reports.json`.
+
+  Per (app, day, cell, field), with n reports and c_j of them in bucket j,
+  the estimated number of reports whose true bucket is j is
+  (c_j − n·q) / (p − q). The standard error per bucket is about
+  √(n·q(1−q)) / (p − q), so a field needs on the order of hundreds of
+  reports for useful precision. Small apps get no usable usage figures:
+  that is the price of the guarantee below.
+
+**What this protects, exactly.** Suppose the Hub knows the true value of
+every field for an app tag, and can tell which reports came from one device
+for one app:
+
+- Those reports depend on the device's data only through the kept
+  permanent responses.
+- Each kept response is ε∞-differentially private for the one (field,
+  bucket) it was drawn for.
+- A month adds at most one new kept response per app, and none when the
+  month's (field, bucket) was seen before.
+
+So over m months the reports of one (device, app) leak at most
+ε∞ × (number of distinct (field, bucket) pairs drawn), which is at most
+2·m, and stops growing once the values repeat. That is a bound per app; a
+device's reports for several apps compose.
+
+**What is not randomized, and what this does not protect against:**
+
+- **Sent as they are:** `owner`, `app`, `day` and `context`. `context` is
+  the device class, CPU architecture, the app's version and the Luma release
+  week. A rare combination narrows the set of devices a report can come
+  from.
+- **Linking a device's reports:** the context, the IP address (below) and
+  the timing of a device's reports across its apps can let the Hub operator
+  group them. Then the bound above is what remains, not unlinkability.
+- **The Hub operator itself:** for an app with a handful of users, the
+  context and IP alone can say which account's device sent a report.
+  Protection from the operator needs aggregation it can't see into
+  (DAP/Prio with a second, independent aggregator, behind OHTTP). That is
+  why reports are off by default (§6.1).
 
 Field rules (the Hub answers `400` for anything else; unknown fields are refused):
 
 | Field | Rule |
 | --- | --- |
-| `v` | 2 |
+| `v` | 3 |
 | `day` | a UTC date from today − 7 to today |
 | `owner`, `app` | an entry of the current registry (any state); otherwise `404` |
 | `context.class` | `computer`, `handheld` or `tv` |
 | `context.arch` | `x86_64` or `aarch64` |
-| `context.app_version` | `^[0-9A-Za-z.+~_-]{1,64}$` |
+| `context.app_version` | `^[0-9A-Za-z.+~_-]{1,64}$` (`0` when unknown) |
 | `context.luma_version` | the release base and ISO week, `^[0-9A-Za-z]{1,16}(\.[0-9]{4}w[0-9]{2})?$` |
-| `estimate.field` | one of the ten quantities above |
+| `estimate.field` | one of the 17 quantities above |
 | `estimate.bucket` | an integer from 0 to 15 |
-| every count | an integer from 0 to 2⁵³ − 1 |
-| `reads` keys | `GetStatus`, `Subscribe`, `FetchChanges`, `Get`, `List`, `OpenAsset`, `RequestAsset`, `PinAsset`, `EvictAsset` |
-| `refusals` keys | `record_bytes`, `asset_bytes`, `zones`, `records`, `outbox_bytes`, `transit_bytes`, `relay_bytes_month`, `apps_total`, `rate_calls`, `in_flight`, `leases`, `rerequests`, `held_bytes`, `open_bytes` |
-| `errors` keys | `invalid`, `too_large`, `bad_descriptor`, `timed_out`, `not_found`, `refused`, `quota`, `rate_limited`, `failed` |
 
 - Answers: `204` taken, `409 {"code": "spent"}` token already redeemed,
   `401 {"code": "bad_token"}` (malformed, wrong challenge, unknown or expired
@@ -307,30 +397,30 @@ Field rules (the Hub answers `400` for anything else; unknown fields are refused
 - The token is spent whatever the body's fate after the token checks pass,
   so a rejected body can't be retried with the same token.
 - Spent token nonces are kept per key until the key's `not_after` + 8 days.
-- **Device side:** one report per approved app it ran that day, each at its
-  own random time in the following 24 hours, each on a fresh connection,
-  never together with a sync request or another app's report. Reports found
-  more than ten minutes overdue (the device slept) each get a new random
-  time over the next 24 hours, so a waking device doesn't send them as a
-  burst. A report that fails with `409`, `401` or `404` is dropped; a
-  network failure retries with a new token later (up to day + 7).
-- **What still links reports:** the device's IP address (policy below), and
-  that one device sends the reports of several apps within a day; the
-  random times only blur the second. Neither links an app to an account.
+- **Device side:** each report at its own random time in the 24 hours
+  after it is scheduled, each on a fresh connection, never together with a
+  sync request or another app's report. Reports found more than ten minutes
+  overdue (the device slept) each get a new random time over the next 24
+  hours, so a waking device doesn't send them as a burst. A report that
+  fails with `409`, `401` or `404` is dropped; a network failure retries
+  with a new token later (up to day + 7). A `200 {"collecting": false}`
+  answer stops the device's reports for the rest of the day (§6.1).
 
 ## 7. What the Hub keeps from reports
 
 - No report rows. Each report is folded into per-(app, day, cell)
   aggregates, where the cell is (class, arch, app_version, luma_version):
   per estimate field the 16 bucket counts (from which the estimator above
-  gives distributions), summed `health` counts, `refusals`, `errors` and
-  `reads`, and the count of reports, which is the number of active devices
-  that day. Usage figures in the views are estimates and say so.
-- Views: daily active devices and device-days over a range (not a monthly
-  distinct count: reports can't be linked across days). Any cell with fewer
-  than 10 devices is merged into "other", with complementary suppression so
-  that no small cell can be recovered by subtraction. Luma staff see every
-  app; a developer sees their own apps only.
+  gives distributions) and the count of reports.
+- The count of reports is the number of devices with the app installed and
+  syncable that day, **not** active devices: a report is sent whether the
+  app ran or not. Usage figures in the views are estimates and say so.
+- Views: installed devices and device-days over a range. There is no
+  monthly distinct count: reports aren't meant to be linked across days.
+  Any cell with fewer than 10 reports is merged into "other", with
+  complementary suppression so that no small cell can be recovered by
+  subtraction. Luma staff see every app; a developer sees their own apps
+  only.
 - **IP addresses:** the metrics endpoint must not log, store or rate-limit
   by client address beyond the memory of one connection. Until reports go
   through a third-party relay (an OHTTP gateway), unlinkability from the

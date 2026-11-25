@@ -17,44 +17,60 @@ from pathlib import Path
 import apps_testkit as kit
 from apps_harness import APP, DAY, AppsBase, Keys, value_of
 from luma_connect_sync.apps_api import api as api_mod
+from luma_connect_sync.apps_api import assets as asset_io
 from luma_connect_sync.apps_api import beneath, identity, metrics, model
 from luma_connect_sync.apps_api import registry as reg
 from luma_connect_sync.apps_api.limits import MAX_QUEUED_CALLS, ApiError, CallGate
 
 
 class C1ReportsCarryNothingTheHubSees(AppsBase):
-    def test_no_exact_usage_and_one_randomized_bucket(self):
+    def test_no_exact_count_and_one_randomized_bucket(self):
         self.ready()
         for i in range(37):
             self.a.api.save(self.a.ctx(), "saves", [[f"s{i}", b"x" * 1000, ""]], {})
+        self.a.api.fetch_changes(self.a.ctx(), "saves", "")
         self.a.sync()
         day = metrics.today()
         body = self.a.api.metrics.report_body(day, self.keys.owner, APP)
-        self.assertEqual(body["v"], 2)
-        self.assertNotIn("usage", body)
+        self.assertEqual(body["v"], 3)
+        self.assertEqual(set(body), {"v", "day", "owner", "app", "context", "estimate"}, "no health, reads or usage (N1)")
         self.assertEqual(set(body["estimate"]), {"field", "bucket"})
         self.assertIn(body["estimate"]["field"], metrics.LDP_FIELDS)
         self.assertTrue(0 <= body["estimate"]["bucket"] < metrics.LDP_BUCKETS)
-        self.assertEqual(set(body["health"]), {"conflicts", "siblings_resolved", "too_many_siblings", "held_writes", "refusals", "errors"})
-        self.assertTrue(set(body["health"]["refusals"]) <= set(metrics.API_REFUSALS))
-        writes = {k: v for k, v in body["reads"].items() if k in metrics.WRITE_METHODS}
-        self.assertEqual(writes, {}, "calls that make Hub writes are never reported exactly")
 
-    def test_randomized_response_is_unbiased_and_bounded(self):
+    def test_every_echo_of_a_sync_event_is_a_randomized_field(self):
+        for field in ("reads", "conflicts", "refusals", "errors", "writes", "write_calls"):
+            self.assertIn(field, metrics.LDP_FIELDS)
+        data = metrics.empty()
+        data["usage"]["calls"] = {"FetchChanges": 9, "Subscribe": 2, "Save": 4}
+        data["health"]["refusals"] = {"records": 3, "rate_writes": 1}
+        data["health"]["errors"] = {"quota": 2}
+        data["health"]["conflicts"] = 5
+        truth = metrics.Metrics.truth(data)
+        self.assertEqual((truth["reads"], truth["write_calls"], truth["refusals"], truth["errors"], truth["conflicts"]),
+                         (11, 4, 4, 2, 5))
+
+    def test_two_layer_randomized_response_is_unbiased(self):
         rng = random.Random(7)
-        truth = [3] * 3000 + [8] * 1000                 # 75 % of devices in bucket 3, 25 % in bucket 8
+        truth = [3] * 6000 + [8] * 2000                 # 75 % of reports in bucket 3, 25 % in bucket 8
         counts = [0] * metrics.LDP_BUCKETS
         for bucket in truth:
-            counts[metrics.randomized_response(bucket, rng=rng)] += 1
+            kept = metrics.randomized_response(bucket, metrics.LDP_EPSILON, rng)
+            counts[metrics.randomized_response(kept, metrics.LDP_EPSILON_REPORT, rng)] += 1
         estimate = metrics.ldp_estimate(counts)
         self.assertAlmostEqual(estimate[3] / len(truth), 0.75, delta=0.06)
         self.assertAlmostEqual(estimate[8] / len(truth), 0.25, delta=0.06)
-        p = metrics.math.exp(metrics.LDP_EPSILON) / (metrics.math.exp(metrics.LDP_EPSILON) + metrics.LDP_BUCKETS - 1)
-        q = 1 / (metrics.math.exp(metrics.LDP_EPSILON) + metrics.LDP_BUCKETS - 1)
-        self.assertAlmostEqual(p / q, metrics.math.exp(metrics.LDP_EPSILON))   # no report is more than e^eps likelier from one device
+        p, q = metrics.rr_probabilities(metrics.LDP_EPSILON)
+        self.assertAlmostEqual(p / q, metrics.math.exp(metrics.LDP_EPSILON))
+        p2, q2 = metrics.ldp_channel()
+        self.assertAlmostEqual(p2 + (metrics.LDP_BUCKETS - 1) * q2, 1.0)
+        self.assertLess(p2 / q2, metrics.math.exp(metrics.LDP_EPSILON), "the second layer only adds noise")
 
     def test_buckets_are_coarse(self):
         self.assertEqual([metrics.ldp_bucket(v) for v in (0, 1, 3, 4, 15, 16, 1000, 10**12)], [0, 1, 1, 2, 2, 3, 5, 15])
+
+    def test_values_below_one_are_bucket_zero(self):
+        self.assertEqual([metrics.ldp_bucket(v) for v in (0, 0.1, 0.999, -5, float("nan"))], [0, 0, 0, 0, 0])
 
     def test_luma_version_is_coarse(self):
         self.assertEqual(metrics.coarse_version("44.20261124.3"), "44.2026w48")
@@ -154,35 +170,199 @@ class H2AssetIdsAreNeverPaths(AppsBase):
             store.open_file("e" * 32)
 
 
-class M1TokenKeys(AppsBase):
+class N2TokenKeyCalendar(AppsBase):
+    """One token key per UTC month; no key for this month, or two, or a different one than first seen: no reports."""
     def setUp(self):
         super().setUp()
         self.ready(self.a)
+        self.now = int(time.time() * 1000)
+        self.key = dict(self.a.api.registry.current().tokens["keys"][0])
 
     def snapshot(self, keys):
         snap = self.a.api.registry.current()
         snap.tokens = {"issuer": "hub.simplyluma.com", "keys": keys}
         return snap
 
-    def test_a_key_seen_for_less_than_a_week_is_not_used(self):
-        self.a.api.metrics._put_kv("token_keys_seen", {})
-        self.assertEqual(self.a.api.metrics.eligible_keys(self.a.api.registry.current()), [])
+    def test_the_current_months_key_is_used(self):
+        self.assertEqual(self.key["slot"], metrics.slot_of(self.now))
+        self.assertEqual(self.a.api.metrics.slot_key(self.snapshot([self.key]))["id"], self.key["id"])
+        self.assertEqual(self.a.api.metrics.tokens_today(), 64)
 
-    def test_more_than_two_keys_or_a_short_key_are_refused(self):
-        now = int(time.time() * 1000)
-        key = dict(self.a.api.registry.current().tokens["keys"][0])
-        many = [{**key, "id": f"{i:064x}"} for i in range(3)]
-        self.a.api.metrics._put_kv("token_keys_seen", {k["id"]: now - 8 * DAY for k in many})
-        self.assertEqual(self.a.api.metrics.eligible_keys(self.snapshot(many)), [])
-        short = [{**key, "not_after": key["not_before"] + 10 * DAY}]
-        self.assertEqual(self.a.api.metrics.eligible_keys(self.snapshot(short)), [])
+    def test_a_stale_registry_without_this_months_key_sends_nothing(self):
+        last_month = {**self.key, "slot": metrics.slot_of(metrics.month_start_ms(self.key["slot"]) - DAY)}
+        self.assertIsNone(self.a.api.metrics.slot_key(self.snapshot([last_month])))
+        self.a.api.metrics.db.execute("DELETE FROM kv WHERE key='tokens_day'")
+        self.a.api.metrics.db.execute("DELETE FROM tokens")
+        self.fake.issued.clear()
+        self.assertEqual(self.a.api.metrics.fetch_tokens(self.a.dev.hub, self.snapshot([last_month])), 0)
+        self.assertEqual(self.fake.issued, {}, "not even asked")
 
-    def test_a_new_key_must_overlap_the_last_one_used(self):
-        now = int(time.time() * 1000)
-        key = dict(self.a.api.registry.current().tokens["keys"][0])
-        self.a.api.metrics._put_kv("token_key_last", {"id": "f" * 64, "not_after": key["not_before"] - DAY})
-        self.a.api.metrics._put_kv("token_keys_seen", {key["id"]: now - 8 * DAY})
-        self.assertEqual(self.a.api.metrics.eligible_keys(self.snapshot([key])), [])
+    def test_two_keys_for_the_month_or_a_short_key_send_nothing(self):
+        two = [self.key, {**self.key, "id": "e" * 64}]
+        self.assertIsNone(self.a.api.metrics.slot_key(self.snapshot(two)))
+        short = {**self.key, "not_after": metrics.month_start_ms(self.key["slot"]) + 3 * DAY}
+        self.assertIsNone(self.a.api.metrics.slot_key(self.snapshot([short])))
+        late = {**self.key, "not_before": metrics.month_start_ms(self.key["slot"]) + DAY}
+        self.assertIsNone(self.a.api.metrics.slot_key(self.snapshot([late])))
+
+    def test_another_key_for_a_month_already_seen_is_a_split_view(self):
+        self.assertIsNotNone(self.a.api.metrics.slot_key(self.snapshot([self.key])))
+        other = {**self.key, "id": "d" * 64}
+        self.assertIsNone(self.a.api.metrics.slot_key(self.snapshot([other])))
+
+    def test_tokens_under_another_key_are_never_spent(self):
+        m = self.a.api.metrics
+        m.db.execute("UPDATE tokens SET key_id=?", ("c" * 64,))
+        self.assertIsNone(m._take_token(self.a.api.registry.current()))
+        self.assertEqual(m.tokens_today(), 0, "dropped, not sent")
+
+
+class N5LongOfflineDeviceReportsAgain(AppsBase):
+    def test_a_device_back_after_months_uses_the_current_key(self):
+        self.ready(self.a)
+        m = self.a.api.metrics
+        m._put_kv("token_slots", {"2026-01": "f" * 64})          # the last key it used, long expired
+        m._put_kv("token_key_last", {"id": "f" * 64, "not_after": 1})
+        m.db.execute("DELETE FROM kv WHERE key='tokens_day'")
+        m.db.execute("DELETE FROM tokens")
+        self.fake.issued.clear()
+        self.assertEqual(m.fetch_tokens(self.a.dev.hub, self.a.api.registry.current()), 64)
+
+
+class N1ReportsOffUnlessLumaTurnsThemOn(AppsBase):
+    def test_no_reports_and_no_tokens_without_the_switch(self):
+        self.a.reports = False
+        self.ready(self.a)
+        m = self.a.api.metrics
+        self.assertEqual({k for k in self.fake.issued if k[0] == self.a.dev.hub.device}, set(), "no tokens are even asked for")
+        m._put_kv("reports_through", "2026-01-01")
+        self.a.sync()
+        self.assertEqual(m.db.execute("SELECT COUNT(*) FROM reports WHERE state='due'").fetchone()[0], 0)
+        self.assertEqual(m.send_one(metrics.today(), self.keys.owner, APP, self.a.api.registry.current()), "off")
+
+    def test_turning_reports_off_stops_those_waiting(self):
+        self.ready(self.a)
+        self.a.api.save(self.a.ctx(), "saves", [["s", b"x", ""]], {})
+        m = self.a.api.metrics
+        m._put_kv("reports_through", (metrics.datetime.now(metrics.timezone.utc) - metrics.timedelta(days=3)).strftime("%Y-%m-%d"))
+        self.a.sync()
+        self.assertGreater(m.db.execute("SELECT COUNT(*) FROM reports WHERE state='due'").fetchone()[0], 0)
+        self.a.reports = False
+        self.a.sync()
+        self.assertEqual(m.db.execute("SELECT COUNT(*) FROM reports WHERE state='due'").fetchone()[0], 0)
+
+    def test_a_hub_not_collecting_gets_nothing_that_day(self):
+        self.fake.collecting = False
+        self.ready(self.a)
+        m = self.a.api.metrics
+        self.assertEqual(m.tokens_today(), 0)
+        self.assertFalse(m.enabled(), "the Hub said {collecting: false}: off for the rest of the day")
+        self.fake.collecting = True
+        self.a.sync()
+        self.assertEqual(m.tokens_today(), 0, "not asked again today")
+
+    def test_a_report_answered_collecting_false_stops_the_rest(self):
+        self.ready(self.a)
+        m = self.a.api.metrics
+        m.db.execute("INSERT INTO reports VALUES(?,?,?,?,?,0)", ("2026-11-20", self.keys.owner, APP, time.time() - 60, "due"))
+        m.db.execute("INSERT INTO reports VALUES(?,?,?,?,?,0)", ("2026-11-21", self.keys.owner, APP, time.time() - 60, "due"))
+        self.fake.collecting = False
+        self.assertEqual(m.send_one("2026-11-20", self.keys.owner, APP, self.a.api.registry.current()), "off")
+        self.assertEqual(m.db.execute("SELECT COUNT(*) FROM reports WHERE state='due'").fetchone()[0], 0)
+
+    def test_the_switch_is_a_root_owned_config_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "luma-connect-sync"
+            folder.mkdir(mode=0o755)
+            path = folder / "config.json"
+            self.assertFalse(metrics.reports_switch((path,)), "no file: off")
+            path.write_text(json.dumps({"apps": {"reports": True}}))
+            path.chmod(0o644)
+            self.assertEqual(metrics.reports_switch((path,)), os.getuid() == 0, "on only when root owns it")
+            path.chmod(0o666)
+            self.assertFalse(metrics.reports_switch((path,)), "anyone can write it: off")
+            path.chmod(0o644)
+            path.write_text(json.dumps({"apps": {"reports": "yes"}}))
+            self.assertFalse(metrics.reports_switch((path,)), "only true turns it on")
+
+
+class N1PresenceSaysNothing(AppsBase):
+    def test_every_installed_approved_app_reports_every_day_whether_it_ran_or_not(self):
+        self.ready(self.a)                                          # installed and allowed; it never even called
+        m = self.a.api.metrics
+        self.assertEqual(self.a.api.known_stores(), [])
+        three_days_ago = (metrics.datetime.now(metrics.timezone.utc) - metrics.timedelta(days=3)).strftime("%Y-%m-%d")
+        m._put_kv("reports_through", three_days_ago)
+        self.a.sync()
+        days = sorted(r[0] for r in m.db.execute("SELECT day FROM reports WHERE app=? AND state='due'", (APP,)).fetchall())
+        self.assertEqual(len(days), 2, "yesterday and the day before, with no counters for either")
+        self.a.sync()
+        self.assertEqual(m.db.execute("SELECT COUNT(*) FROM reports").fetchone()[0], 2, "each day once")
+
+    def test_an_app_switched_off_here_isnt_reported(self):
+        self.ready(self.a)
+        self.a.cycle.set_enabled(self.keys.owner, APP, False)
+        m = self.a.api.metrics
+        m.db.execute("DELETE FROM reports")
+        m._put_kv("reports_through", (metrics.datetime.now(metrics.timezone.utc) - metrics.timedelta(days=3)).strftime("%Y-%m-%d"))
+        self.a.sync()
+        self.assertEqual(m.db.execute("SELECT COUNT(*) FROM reports").fetchone()[0], 0)
+
+    def test_the_app_version_doesnt_say_whether_it_ran(self):
+        self.ready(self.a)
+        m = self.a.api.metrics
+        m.context(self.keys.owner, APP, "2.0")
+        m.db.execute("DELETE FROM counters")
+        self.assertEqual(m.report_body("2026-11-02", self.keys.owner, APP)["context"]["app_version"], "2.0")
+
+
+class _FixedRng:
+    def __init__(self, index: int, draw: float) -> None:
+        self.index, self.draw = index, draw
+
+    def randrange(self, n: int) -> int:
+        return self.index % n
+
+    def random(self) -> float:
+        return self.draw
+
+
+class N1Memoized(AppsBase):
+    def test_the_field_and_its_response_are_fixed_for_the_month(self):
+        self.ready(self.a)
+        m = self.a.api.metrics
+        fields = {m.report_body(f"2026-11-{d:02d}", self.keys.owner, APP)["estimate"]["field"] for d in range(1, 29)}
+        self.assertEqual(len(fields), 1, "one field all month")
+        self.assertEqual(m.db.execute("SELECT COUNT(*) FROM memo").fetchone()[0], 1, "one permanent response spent")
+
+    def test_a_value_seen_before_reuses_its_response(self):
+        self.ready(self.a)
+        m = self.a.api.metrics
+        field_index = metrics.LDP_FIELDS.index("records")
+        first = m._monthly("2026-10-03", self.keys.owner, APP, _FixedRng(field_index, 0.999))
+        second = m._monthly("2026-11-03", self.keys.owner, APP, _FixedRng(field_index, 0.0))
+        self.assertEqual(first, second, "the same (field, bucket) in a later month: the kept response, not a new draw")
+        self.assertEqual(m.db.execute("SELECT COUNT(*) FROM memo").fetchone()[0], 1)
+
+    def test_a_change_mid_month_neither_spends_nor_shows(self):
+        self.ready(self.a)
+        m = self.a.api.metrics
+        index = metrics.LDP_FIELDS.index("records")
+        before = m._monthly("2026-11-03", self.keys.owner, APP, _FixedRng(index, 0.0))
+        m.db.execute("INSERT OR REPLACE INTO counters VALUES(?,?,?,?)", ("2026-11-04", self.keys.owner, APP,
+                     json.dumps({**metrics.empty(), "usage": {**metrics.empty()["usage"], "records": 5000}})))
+        after = m._monthly("2026-11-04", self.keys.owner, APP, _FixedRng(index, 0.0))
+        self.assertEqual(before, after)
+        self.assertEqual(m.db.execute("SELECT COUNT(*) FROM memo").fetchone()[0], 1)
+
+    def test_each_report_rerandomizes_the_kept_response(self):
+        self.ready(self.a)
+        m = self.a.api.metrics
+        _field, kept = m._monthly("2026-11-03", self.keys.owner, APP, random.Random(1))
+        seen = [m.report_body("2026-11-03", self.keys.owner, APP)["estimate"]["bucket"] for _ in range(400)]
+        p2, _q2 = metrics.rr_probabilities(metrics.LDP_EPSILON_REPORT)
+        self.assertAlmostEqual(seen.count(kept) / len(seen), p2, delta=0.08)
+        self.assertGreater(len(set(seen)), 3)
 
 
 class M2ReportsSpreadOut(AppsBase):
@@ -287,6 +467,73 @@ class M9OpenCopies(AppsBase):
         self.assertEqual(caught.exception.limit, "open_bytes")
 
 
+class N9OpenCopiesAreCappedWhileHeld(unittest.TestCase):
+    """Copies count against the app's cap while any of its processes holds them, and are truncated after."""
+    def setUp(self):
+        self.now = [1000.0]
+        self.held = (set(), set())
+        self.copies = asset_io.OpenCopies(10_000, 3, scope_of=lambda pid: "/app.scope" if pid else None,
+                                          held_in=lambda scope: self.held, clock=lambda: self.now[0])
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def copy(self, size: int) -> tuple[int, int]:
+        own = os.open(self.tmp.name, os.O_RDWR | os.O_TMPFILE, 0o400)
+        os.write(own, b"x" * size)
+        readable = os.open(f"/proc/self/fd/{own}", os.O_RDONLY)
+        self.copies.track("app", self.copies.admit("app", 1, size), own)
+        return readable, own
+
+    def test_one_copy_always_fits_more_only_within_the_cap(self):
+        first, _ = self.copy(50_000)                      # larger than the cap on its own: still allowed
+        with self.assertRaises(ApiError) as caught:
+            self.copies.admit("app", 1, 10)
+        self.assertEqual(caught.exception.limit, "open_bytes")
+        os.close(first)
+
+    def test_a_held_copy_stays_counted_a_released_one_is_truncated(self):
+        readable, _ = self.copy(6_000)
+        st = os.fstat(readable)
+        self.now[0] += asset_io.OpenCopies.GRACE + 1
+        self.held = ({(st.st_dev, st.st_ino)}, set())
+        self.assertEqual(self.copies.reclaim(), 0)
+        with self.assertRaises(ApiError):
+            self.copies.admit("app", 1, 5_000)
+        self.held = (set(), {st.st_ino})                  # only mapped now: still held
+        self.assertEqual(self.copies.reclaim(), 0)
+        self.held = (set(), set())
+        self.assertEqual(self.copies.admit("app", 1, 5_000), "/app.scope", "released: reclaimed to make room")
+        self.assertEqual(os.fstat(readable).st_size, 0, "truncated: its blocks are free even if something kept it")
+        os.close(readable)
+
+    def test_a_fresh_copy_is_never_reclaimed(self):
+        readable, _ = self.copy(100)
+        self.assertEqual(self.copies.reclaim(), 0, "the reply carrying it may still be on its way")
+        self.assertEqual(os.fstat(readable).st_size, 100)
+        os.close(readable)
+
+    def test_count_cap_and_unknown_caller(self):
+        for _ in range(3):
+            os.close(self.copy(10)[0])
+        with self.assertRaises(ApiError):
+            self.copies.admit("app", 1, 10)
+        with self.assertRaises(ApiError) as caught:
+            self.copies.admit("other", 0, 10)
+        self.assertEqual(caught.exception.kind, "failed")
+
+    def test_the_real_scan_sees_this_process_holding_a_copy(self):
+        scope = asset_io.scope_of(os.getpid())
+        if scope is None or not Path(f"/sys/fs/cgroup{scope}/cgroup.procs").exists():
+            self.skipTest("no readable cgroup here")
+        own = os.open(self.tmp.name, os.O_RDWR | os.O_TMPFILE, 0o400)
+        readable = os.open(f"/proc/self/fd/{own}", os.O_RDONLY)
+        st = os.fstat(readable)
+        fds, _maps = asset_io.held_in(scope)
+        self.assertIn((st.st_dev, st.st_ino), fds)
+        os.close(readable)
+        os.close(own)
+
+
 class L1LocalQuotas(AppsBase):
     def test_reads_create_no_zone_and_writes_check_the_zone_limit(self):
         self.publish([self.entry(limits={"zones": 1}, labels=["saves", "library"])])
@@ -365,10 +612,12 @@ class M10PurgeNeedsTwoRegistries(AppsBase):
         self.assertEqual(self.a.ctx().status, "revoked", "stopped at once")
         self.assertGreater(self.zones_left(), 0, "but nothing deleted on one registry")
         self.publish([self.entry(state="revoked", purge=True)], issued_offset=2 * 3_600_000)
+        self.later(2 * 3_600_000)
         self.refresh()
         self.a.sync()
         self.assertGreater(self.zones_left(), 0, "a second registry only 2 hours later isn't enough")
         self.publish([self.entry(state="revoked", purge=True)], issued_offset=13 * 3_600_000)
+        self.later(13 * 3_600_000)
         self.refresh()
         self.a.sync()
         self.assertEqual(self.zones_left(), 0, "two registries 13 hours apart: purged")
@@ -381,12 +630,49 @@ class M10PurgeNeedsTwoRegistries(AppsBase):
         self.refresh()
         self.a.sync()
         self.publish([self.entry(state="suspended")], issued_offset=6 * 3_600_000)
+        self.later(6 * 3_600_000)
         self.refresh()
         self.a.sync()
         self.publish([self.entry(state="revoked", purge=True)], issued_offset=13 * 3_600_000)
+        self.later(13 * 3_600_000)
         self.refresh()
         self.a.sync()
         self.assertGreater(self.zones_left(), 0, "the count starts again after a registry without the purge")
+
+
+class N4PurgeDelayUsesTheDevicesClock(AppsBase):
+    def zones_left(self) -> int:
+        return sum(1 for acct in self.fake.accounts.values() for z in acct["zones"].values() if (z.get("owner") or "").startswith("t"))
+
+    def setUp(self):
+        super().setUp()
+        self.ready()
+        self.a.api.save(self.a.ctx(), "saves", [["s", b"x", ""]], {})
+        self.a.sync()
+
+    def test_two_registries_signed_12_hours_apart_but_seen_minutes_apart_wait(self):
+        self.publish([self.entry(state="revoked", purge=True)], issued_offset=-13 * 3_600_000)
+        self.refresh()
+        self.a.sync()
+        self.publish([self.entry(state="revoked", purge=True)])
+        self.refresh()
+        self.a.sync()
+        self.assertGreater(self.zones_left(), 0, "12 hours of signing time, minutes of device time: no purge")
+        self.later(12 * 3_600_000 + 60_000, self.a)
+        self.refresh()
+        self.a.sync()
+        self.assertEqual(self.zones_left(), 0, "12 hours on the device's own clock: purged")
+
+    def test_a_registry_from_the_future_counts_for_nothing(self):
+        self.publish([self.entry(state="revoked", purge=True)], issued_offset=3_600_000)
+        self.refresh()
+        self.a.sync()
+        self.assertEqual(self.a.api.local.get("purge_seen", {}), {}, "issued an hour ahead of this device: not recorded")
+        self.later(14 * 3_600_000, self.a)
+        self.publish([self.entry(state="revoked", purge=True)], issued_offset=14 * 3_600_000)
+        self.refresh()
+        self.a.sync()
+        self.assertGreater(self.zones_left(), 0, "the first sighting starts now, not at the future registry")
 
 
 class L7RemovalIsCareful(AppsBase):

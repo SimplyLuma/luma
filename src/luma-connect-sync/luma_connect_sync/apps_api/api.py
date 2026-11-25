@@ -29,7 +29,7 @@ from . import assets as asset_io
 from . import directory as dirmod
 from . import identity, model
 from .limits import (MAX_ASSETS_PER_RECORD, MAX_HELD_PER_APP, MAX_INLINE_ASSET, MAX_LEASE_SECONDS, MAX_LEASES, MAX_LIST,
-                     MAX_ON_DEMAND_ASSET, MAX_RECORDS_PER_CALL, OPEN_BYTES, OUTBOX_CAP, REREQUESTS_PER_DAY, ApiError, Bucket,
+                     MAX_ON_DEMAND_ASSET, MAX_RECORDS_PER_CALL, OPEN_BYTES, OPEN_COPIES, OUTBOX_CAP, REREQUESTS_PER_DAY, ApiError, Bucket,
                      CallGate, check_base, check_label, check_name, check_value)
 from .store import DELETE_DROPPED, DELETED, HELD, QUEUED, AppStore
 
@@ -159,6 +159,7 @@ class AppsApi:
         self.status_seen: dict[str, str] = {}
         self.cycle = None
         self.open_budget: dict[str, Bucket] = {}
+        self.copies = asset_io.OpenCopies(*OPEN_COPIES)
 
     def attach(self, sync) -> None:
         """Signed in (or the Sync object was rebuilt): use its Hub, account and device from now on."""
@@ -695,10 +696,18 @@ class AppsApi:
                 "flags": self.asset_flags(ctx.store, entry)}
         local = ctx.store.file(entry["id"])
         if local:
+            try:
+                scope = self.copies.admit(ctx.store.key, ctx.caller.pid, int(local["size"]))
+            except ApiError as error:
+                if error.limit:
+                    self.metrics.refusal(ctx.owner, ctx.app, error.limit)
+                raise
             bucket = self.open_budget.setdefault(ctx.store.key, Bucket(*OPEN_BYTES))
             if not bucket.take(int(local["size"])):
                 raise self._refuse(ctx, "rate_limited", "This app opened too many asset bytes this hour.", "open_bytes")
-            return "here", info, asset_io.private_copy(ctx.store, entry["id"])
+            readable, own = asset_io.private_copy(ctx.store, entry["id"])
+            self.copies.track(ctx.store.key, scope, own)
+            return "here", info, readable
         holder, where = self._where(ctx, entry)
         if holder:
             info.update(holder=holder, where=where)

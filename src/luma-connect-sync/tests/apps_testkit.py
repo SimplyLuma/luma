@@ -59,6 +59,14 @@ def registry_body(version: int, apps: list[dict], token_keys: list[dict], *, iss
                        "tokens": {"issuer": "hub.simplyluma.com", "keys": token_keys}}, indent=1, sort_keys=True).encode()
 
 
+def month_key(token_id: str, spki_b64: str, now_ms: int) -> dict:
+    """The token key of the calendar month ``now_ms`` falls in, valid for the whole month and a day either side."""
+    from luma_connect_sync.apps_api import metrics
+    slot = metrics.slot_of(now_ms)
+    return {"id": token_id, "spki": spki_b64, "slot": slot, "not_before": metrics.month_start_ms(slot) - 86_400_000,
+            "not_after": metrics.month_start_ms(metrics.next_slot(slot)) + 86_400_000}
+
+
 def owner(remote_url: str, fingerprints: list[str]) -> str:
     fprs = sorted({f.upper() for f in fingerprints})
     return "flatpak:" + hashlib.sha256(lp(remote_url.rstrip("/"), *fprs)).hexdigest()[:32]

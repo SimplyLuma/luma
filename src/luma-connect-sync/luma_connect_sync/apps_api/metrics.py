@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Per-app counters and the daily anonymous report (ADR-057 §10.5; connect-sync-apps-hub.md §5, §6).
 
-Counters live on the device per (owner, app, UTC day). Once a day ends,
-each app that ran gets one report, sent at its own random time in the next
-24 hours on a fresh connection, authorised by a single-use anonymous token
-and carrying no account, device or zone identifier. Tokens come 64 a day,
-whatever is needed, from the signed member request the device already makes.
+Reports are off unless the switch ``apps.reports`` is on (review N1): a
+root-owned config file Luma ships, ``{"apps": {"reports": true}}``. The
+Hub's own switch is ``config.sync.apps.reports``; while it is off the Hub
+answers ``{"collecting": false}`` and the device sends nothing that day.
+While they are on, every ended UTC day gets one report for every approved app installed
+here whose sync is switched on, whether or not the app ran that day, each
+sent at its own random time on a fresh connection, authorised by a
+single-use anonymous token under the token key of the current calendar
+month, and carrying no account, device or zone identifier. Every number in
+a report goes through memoized randomized response.
 """
 from __future__ import annotations
 
@@ -18,6 +23,7 @@ import platform
 import random
 import re
 import sqlite3
+import stat
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -39,9 +45,29 @@ USAGE_PEAKS = ("record_bytes_peak", "asset_bytes_peak", "records", "assets")
 HEALTH_SUMS = ("conflicts", "siblings_created", "siblings_resolved", "too_many_siblings", "held_writes")
 VERSION = re.compile(r"[0-9A-Za-z.+~_-]{1,64}")
 MAX_AGE_DAYS = 7
-TOKEN_KEY_AGE_MS = 7 * 86_400_000          # a token key is used only once it has been public this long (M1)
-TOKEN_KEY_LIFETIME_MS = 30 * 86_400_000    # and only if it is valid at least this long
-TOKEN_KEYS_AT_ONCE = 2
+CONFIG_PATHS = (Path("/etc/luma-connect-sync/config.json"), Path("/usr/share/luma-connect-sync/config.json"))
+
+
+def reports_switch(paths=CONFIG_PATHS) -> bool:
+    """``apps.reports`` from the first config file that exists: /etc (an administrator's) before /usr/share (the
+    image's). Off when neither says true, or when the file isn't a root-owned regular file in a root-owned folder
+    that no one else can write (the switch decides what leaves the device)."""
+    for path in paths:
+        try:
+            info, folder = os.lstat(path), os.lstat(path.parent)
+        except OSError:
+            continue
+        if not (stat.S_ISREG(info.st_mode) and stat.S_ISDIR(folder.st_mode) and info.st_uid == 0 and folder.st_uid == 0
+                and not (info.st_mode | folder.st_mode) & 0o022):
+            log.warning("%s isn't a root-owned file only root can write; usage reports stay off", path)
+            return False
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return False
+        apps = data.get("apps") if isinstance(data, dict) else None
+        return isinstance(apps, dict) and apps.get("reports") is True
+    return False
 
 
 def today(now: float | None = None) -> str:
@@ -85,43 +111,74 @@ def coarse_version(raw: str) -> str:
     return base
 
 
-# ---------------------------------------------------------------- local differential privacy (review C1)
-# Every quantity the Hub could also compute for a (device, app tag) is reported only as a log-4 bucket (16 buckets:
-# 0, then 1 + floor(log4(q)), capped at 15), for ONE field chosen at random per report, through k-ary randomized
-# response with epsilon = 2: the true bucket with probability p = e^2 / (e^2 + 15) ~ 0.330, each other bucket with
-# q = 1 / (e^2 + 15) ~ 0.0447. The Hub estimates each field's distribution over n reports for that field as
-# (count_j - n q) / (p - q) per bucket (connect-sync-apps-hub.md section 6).
+# ---------------------------------------------------------------- local differential privacy (reviews C1, N1)
+# Every number in a report is one field, as a log-4 bucket (16 buckets: values below 1, 0 included, are bucket 0;
+# then 1 + floor(log4(v)), capped at 15), sent through two layers of k-ary randomized response, as in RAPPOR:
+# - permanent: once per (app, field, true bucket) this device draws a response with epsilon = 2 and keeps it for
+#   good, so the same value reported again costs nothing more;
+# - monthly: the field and its true bucket are fixed at the first report of each UTC month, so a value that
+#   changes mid-month neither spends a new response nor shows the day it changed;
+# - instantaneous: each report re-randomizes the kept response with epsilon = 4, so reports of one device
+#   don't repeat one fixed value that would tie them together.
+# The Hub's estimate per bucket over n reports of a field is (count_j - n q') / (p' - q') with the composed
+# p' and q' of ldp_channel() (connect-sync-apps-hub.md section 6).
 LDP_FIELDS = ("record_bytes", "asset_bytes", "records", "assets", "hub_up_bytes", "hub_down_bytes", "writes", "outbox_bytes",
-              "write_calls", "latency_s")
+              "write_calls", "latency_s", "conflicts", "siblings_resolved", "too_many_siblings", "held_writes", "refusals",
+              "errors", "reads")
 LDP_BUCKETS = 16
-LDP_EPSILON = 2.0
-# Refusals answered to an app's call; the send budget's (rate_writes, rate_bytes) shape what the Hub sees, so they stay out.
-API_REFUSALS = tuple(r for r in REFUSALS if r not in ("rate_writes", "rate_bytes"))
+LDP_EPSILON = 2.0           # permanent, memoized
+LDP_EPSILON_REPORT = 4.0    # instantaneous, fresh in every report
 WRITE_METHODS = ("Save", "Delete", "PutAsset", "RemoveAsset", "Lease", "Release", "ResolveSiblings", "DeleteZone")
 READ_METHODS = ("GetStatus", "Subscribe", "FetchChanges", "Get", "List", "OpenAsset", "RequestAsset", "PinAsset", "EvictAsset")
 
 
 def ldp_bucket(value: float) -> int:
-    if value <= 0:
-        return 0
+    if not value >= 1:
+        return 0            # below 1, zero and anything that isn't a number
     return min(LDP_BUCKETS - 1, 1 + int(math.floor(math.log(value, 4) + 1e-9)))
+
+
+def rr_probabilities(epsilon: float) -> tuple[float, float]:
+    """(p, q): the chance of answering the true bucket, and each other bucket, in k-ary randomized response."""
+    return math.exp(epsilon) / (math.exp(epsilon) + LDP_BUCKETS - 1), 1 / (math.exp(epsilon) + LDP_BUCKETS - 1)
+
+
+def ldp_channel() -> tuple[float, float]:
+    """(p', q') of the permanent and instantaneous layers composed: again a symmetric k-ary channel."""
+    p1, q1 = rr_probabilities(LDP_EPSILON)
+    p2, q2 = rr_probabilities(LDP_EPSILON_REPORT)
+    k = LDP_BUCKETS
+    return p1 * p2 + (k - 1) * q1 * q2, p1 * q2 + q1 * p2 + (k - 2) * q1 * q2
 
 
 def randomized_response(bucket: int, epsilon: float = LDP_EPSILON, rng: random.Random | None = None) -> int:
     rng = rng or random.SystemRandom()
-    p = math.exp(epsilon) / (math.exp(epsilon) + LDP_BUCKETS - 1)
+    p, _q = rr_probabilities(epsilon)
     if rng.random() < p:
         return bucket
     other = rng.randrange(LDP_BUCKETS - 1)
     return other if other < bucket else other + 1
 
 
-def ldp_estimate(counts: list[int], epsilon: float = LDP_EPSILON) -> list[float]:
-    """The Hub's unbiased estimate of how many devices fell in each bucket, from the reported buckets' counts."""
+def ldp_estimate(counts: list[int]) -> list[float]:
+    """The Hub's unbiased estimate of how many reports had each true bucket, from the reported buckets' counts."""
     n = sum(counts)
-    p = math.exp(epsilon) / (math.exp(epsilon) + LDP_BUCKETS - 1)
-    q = 1 / (math.exp(epsilon) + LDP_BUCKETS - 1)
+    p, q = ldp_channel()
     return [(c - n * q) / (p - q) for c in counts]
+
+
+def month_start_ms(slot: str) -> int:
+    year, month = int(slot[:4]), int(slot[5:7])
+    return int(datetime(year, month, 1, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def next_slot(slot: str) -> str:
+    year, month = int(slot[:4]), int(slot[5:7])
+    return f"{year + month // 12}-{month % 12 + 1:02d}"
+
+
+def slot_of(now_ms: int) -> str:
+    return datetime.fromtimestamp(now_ms / 1000, timezone.utc).strftime("%Y-%m")
 
 
 def arch() -> str:
@@ -130,7 +187,7 @@ def arch() -> str:
 
 
 class Metrics:
-    def __init__(self, path: Path, device_class: str, report_url: str = REPORT_URL, opener=None) -> None:
+    def __init__(self, path: Path, device_class: str, report_url: str = REPORT_URL, opener=None, switch=None) -> None:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -144,11 +201,27 @@ class Metrics:
             CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, key_id TEXT NOT NULL,
                 token TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS memo(owner TEXT NOT NULL, app TEXT NOT NULL, field TEXT NOT NULL, bucket INTEGER NOT NULL,
+                answer INTEGER NOT NULL, PRIMARY KEY(owner, app, field, bucket));
+            CREATE TABLE IF NOT EXISTS months(owner TEXT NOT NULL, app TEXT NOT NULL, month TEXT NOT NULL, field TEXT NOT NULL,
+                answer INTEGER NOT NULL, PRIMARY KEY(owner, app, month));
         """)
         self.device_class = device_class if device_class in ("computer", "handheld", "tv") else "computer"
         self.report_url = report_url
         self.opener = opener
         self.buffer: dict[tuple[str, str], dict] = {}
+        self.switch = switch or reports_switch
+
+    def enabled(self) -> bool:
+        """Reports on: the device's ``apps.reports`` switch is on, and the Hub hasn't said today that it isn't
+        collecting."""
+        return bool(self.switch()) and self._kv("hub_off") != today()
+
+    def _hub_off(self) -> None:
+        log.info("The Hub isn't collecting usage reports; none are sent today")
+        self._put_kv("hub_off", today())
+        with self.lock:
+            self.db.execute("UPDATE reports SET state='skipped' WHERE state='due'")
 
     # ------------------------------------------------------------ counting
     def _data(self, owner: str, app: str, day: str) -> dict:
@@ -202,19 +275,20 @@ class Metrics:
         self._update(owner, app, lambda d: d["health"]["latency"].__setitem__(name, d["health"]["latency"][name] + 1))
 
     def context(self, owner: str, app: str, app_version: str) -> None:
+        """The app's version, kept per app rather than per day: a report for a day the app didn't run carries it too,
+        so the version never says whether the app ran (review N1)."""
+        if not owner.startswith("flatpak:"):
+            return
         version = app_version if VERSION.fullmatch(app_version or "") else "0"
-        self._update(owner, app, lambda d: d.__setitem__("context", {"app_version": version}))
+        versions = self._kv("app_versions", {})
+        if versions.get(f"{owner}\n{app}") != version:
+            versions[f"{owner}\n{app}"] = version
+            self._put_kv("app_versions", versions)
 
     # ------------------------------------------------------------ reports
-    def report_body(self, day: str, owner: str, app: str, rng: random.Random | None = None) -> dict:
-        """Report v2 (review C1). Nothing in it can be matched to what the Hub sees per device or app tag:
-        - one usage field, picked at random, as a randomized-response bucket (see LDP_* above);
-        - health the Hub can't observe at all, exactly: conflicts and resolutions decided on this device, writes
-          held here, refusals and errors answered to the app, and calls that only read the device's copy.
-        """
-        rng = rng or random.SystemRandom()
-        with self.lock:
-            data = self._data(owner, app, day)
+    @staticmethod
+    def truth(data: dict) -> dict:
+        """Every number a report can carry, for one (app, day); only one of them goes out, randomized."""
         u, h = data["usage"], data["health"]
         calls = u.get("calls", {})
         latency = h.get("latency", {})
@@ -227,39 +301,83 @@ class Metrics:
                 if seen * 2 >= arrivals:
                     median = limit
                     break
-        truth = {"record_bytes": u.get("record_bytes_peak", 0), "asset_bytes": u.get("asset_bytes_peak", 0),
-                 "records": u.get("records", 0), "assets": u.get("assets", 0), "hub_up_bytes": u.get("hub_up_bytes", 0),
-                 "hub_down_bytes": u.get("hub_down_bytes", 0), "writes": u.get("writes", 0),
-                 "outbox_bytes": h.get("outbox_peak_bytes", 0), "write_calls": sum(int(calls.get(m, 0)) for m in WRITE_METHODS),
-                 "latency_s": median}
-        field = LDP_FIELDS[rng.randrange(len(LDP_FIELDS))]
-        estimate = {"field": field, "bucket": randomized_response(ldp_bucket(float(truth[field])), rng=rng)}
-        health = {"conflicts": int(h.get("conflicts", 0)), "siblings_resolved": int(h.get("siblings_resolved", 0)),
-                  "too_many_siblings": int(h.get("too_many_siblings", 0)), "held_writes": int(h.get("held_writes", 0)),
-                  "refusals": {k: int(v) for k, v in sorted(h.get("refusals", {}).items()) if k in API_REFUSALS},
-                  "errors": {k: int(v) for k, v in sorted(h.get("errors", {}).items()) if k in ERRORS}}
-        reads = {m: int(calls.get(m, 0)) for m in READ_METHODS if calls.get(m)}
-        context = {"class": self.device_class, "arch": arch(), "app_version": data.get("context", {}).get("app_version", "0"),
-                   "luma_version": luma_version()}
-        return {"v": 2, "day": day, "owner": owner, "app": app, "context": context, "estimate": estimate, "health": health,
-                "reads": reads}
+        return {"record_bytes": u.get("record_bytes_peak", 0), "asset_bytes": u.get("asset_bytes_peak", 0),
+                "records": u.get("records", 0), "assets": u.get("assets", 0), "hub_up_bytes": u.get("hub_up_bytes", 0),
+                "hub_down_bytes": u.get("hub_down_bytes", 0), "writes": u.get("writes", 0),
+                "outbox_bytes": h.get("outbox_peak_bytes", 0), "write_calls": sum(int(calls.get(m, 0)) for m in WRITE_METHODS),
+                "latency_s": median, "conflicts": h.get("conflicts", 0), "siblings_resolved": h.get("siblings_resolved", 0),
+                "too_many_siblings": h.get("too_many_siblings", 0), "held_writes": h.get("held_writes", 0),
+                "refusals": sum(int(v) for k, v in h.get("refusals", {}).items() if k in REFUSALS),
+                "errors": sum(int(v) for k, v in h.get("errors", {}).items() if k in ERRORS),
+                "reads": sum(int(calls.get(m, 0)) for m in READ_METHODS)}
 
-    def schedule(self, approved, now: float | None = None) -> int:
-        """Days that have ended get one report per app that ran, each due at its own random time in the next 24 hours."""
+    def _monthly(self, day: str, owner: str, app: str, rng: random.Random) -> tuple[str, int]:
+        """(field, kept response) for this app this month: fixed at the month's first report, from a response drawn
+        once per (app, field, true bucket) and kept for good (RAPPOR's permanent randomized response)."""
+        month = day[:7]
+        with self.lock:
+            row = self.db.execute("SELECT field, answer FROM months WHERE owner=? AND app=? AND month=?",
+                                  (owner, app, month)).fetchone()
+            if row and row[0] in LDP_FIELDS:
+                return row[0], int(row[1])
+            field = LDP_FIELDS[rng.randrange(len(LDP_FIELDS))]
+            bucket = ldp_bucket(float(self.truth(self._data(owner, app, day))[field]))
+            kept = self.db.execute("SELECT answer FROM memo WHERE owner=? AND app=? AND field=? AND bucket=?",
+                                   (owner, app, field, bucket)).fetchone()
+            if kept is None:
+                answer = randomized_response(bucket, LDP_EPSILON, rng)
+                self.db.execute("INSERT INTO memo VALUES(?,?,?,?,?)", (owner, app, field, bucket, answer))
+            else:
+                answer = int(kept[0])
+            self.db.execute("INSERT OR REPLACE INTO months VALUES(?,?,?,?,?)", (owner, app, month, field, answer))
+            oldest = (datetime.strptime(month + "-01", "%Y-%m-%d") - timedelta(days=100)).strftime("%Y-%m")
+            self.db.execute("DELETE FROM months WHERE month<?", (oldest,))
+            return field, answer
+
+    def report_body(self, day: str, owner: str, app: str, rng: random.Random | None = None) -> dict:
+        """Report v3 (review N1): the app, the day, the device's coarse context and one randomized number. No count
+        of anything goes out as it is: what the Hub could match against what it serves a device or an app tag
+        (reads, conflicts, refusals, errors, usage) is one of the randomized fields."""
+        rng = rng or random.SystemRandom()
+        field, kept = self._monthly(day, owner, app, rng)
+        estimate = {"field": field, "bucket": randomized_response(kept, LDP_EPSILON_REPORT, rng)}
+        context = {"class": self.device_class, "arch": arch(),
+                   "app_version": self._kv("app_versions", {}).get(f"{owner}\n{app}", "0"), "luma_version": luma_version()}
+        return {"v": 3, "day": day, "owner": owner, "app": app, "context": context, "estimate": estimate}
+
+    def days_to_schedule(self, now: float | None = None) -> bool:
+        return self._kv("reports_through") != today((now if now is not None else time.time()) - 86400)
+
+    def schedule(self, apps, enabled: bool, now: float | None = None) -> int:
+        """Every ended day gets one report for every app in ``apps`` (the approved apps installed here with sync
+        switched on), whether or not each app ran that day, so a report says nothing about use (review N1). Each is
+        due at its own random time in the next 24 hours. With reports off nothing is scheduled and nothing waiting
+        goes out; turned on, they start with the next day that ends."""
         now = now if now is not None else time.time()
-        current = today(now)
+        yesterday = today(now - 86400)
+        oldest = (datetime.fromtimestamp(now, timezone.utc) - timedelta(days=MAX_AGE_DAYS)).strftime("%Y-%m-%d")
         added = 0
         with self.lock:
-            rows = self.db.execute("SELECT day, owner, app FROM counters WHERE day<?", (current,)).fetchall()
-            for day, owner, app in rows:
-                if self.db.execute("SELECT 1 FROM reports WHERE day=? AND owner=? AND app=?", (day, owner, app)).fetchone():
-                    continue
-                state = "due" if approved(owner, app) else "skipped"
-                self.db.execute("INSERT INTO reports VALUES(?,?,?,?,?,0)", (day, owner, app, now + random.uniform(60, 86400), state))
-                added += 1
-            oldest = (datetime.fromtimestamp(now, timezone.utc) - timedelta(days=MAX_AGE_DAYS)).strftime("%Y-%m-%d")
             self.db.execute("DELETE FROM reports WHERE day<?", (oldest,))
             self.db.execute("DELETE FROM counters WHERE day<?", (oldest,))
+            last = self._kv("reports_through")
+            self._put_kv("reports_through", yesterday)
+            if not enabled:
+                self.db.execute("UPDATE reports SET state='skipped' WHERE state='due'")
+                return 0
+            days, day = [], yesterday
+            while day >= oldest and (day > last if last else not days):
+                days.append(day)
+                day = (datetime.strptime(day, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+            for day in days:
+                for owner, app in apps:
+                    if not owner.startswith("flatpak:"):
+                        continue
+                    if self.db.execute("SELECT 1 FROM reports WHERE day=? AND owner=? AND app=?", (day, owner, app)).fetchone():
+                        continue
+                    self.db.execute("INSERT INTO reports VALUES(?,?,?,?,?,0)",
+                                    (day, owner, app, now + random.uniform(60, 86400), "due"))
+                    added += 1
         return added
 
     def due(self, now: float | None = None) -> list[tuple[str, str, str]]:
@@ -306,36 +424,40 @@ class Metrics:
         with self.lock:
             self.db.execute("INSERT INTO kv VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
 
-    def eligible_keys(self, snapshot, now_ms: int | None = None) -> list[dict]:
-        """Token keys this device will use (review M1): listed in a verified registry for at least 7 days, valid now,
-        valid for at least 30 days in all, at most two valid at once, and each new key overlapping the last one used,
-        so a Hub can't hand a few devices a key of their own and recognise their reports by it."""
+    def slot_key(self, snapshot, now_ms: int | None = None) -> dict | None:
+        """The token key of the current calendar slot (one per UTC month; review N2), or None: then this device
+        sends nothing until the next slot. A Hub serving one device an old registry, or a key of its own, can't
+        make that device's reports stand out; it can only silence them.
+        - exactly one key in the verified registry names the slot, and it is valid for the whole month;
+        - it is the key this device first saw for the slot: a registry naming another one is a split view."""
+        if snapshot is None:
+            return None
         now = now_ms if now_ms is not None else int(time.time() * 1000)
-        seen = self._kv("token_keys_seen", {})
-        for key in snapshot.tokens.get("keys", []):
-            seen.setdefault(key["id"], now)
-        self._put_kv("token_keys_seen", seen)
-        valid = snapshot.token_keys(now)
-        if len(valid) > TOKEN_KEYS_AT_ONCE:
-            return []
-        last = self._kv("token_key_last")
-        out = []
-        for key in valid:
-            if key["not_after"] - key["not_before"] < TOKEN_KEY_LIFETIME_MS or now - int(seen.get(key["id"], now)) < TOKEN_KEY_AGE_MS:
-                continue
-            if last and key["id"] != last["id"] and key["not_before"] > int(last["not_after"]):
-                continue
-            out.append(key)
-        return out
+        slot = slot_of(now)
+        named = [k for k in snapshot.tokens.get("keys", []) if k.get("slot") == slot]
+        if len(named) != 1:
+            return None
+        key = named[0]
+        if key["not_before"] > month_start_ms(slot) or key["not_after"] < month_start_ms(next_slot(slot)):
+            return None
+        pinned = self._kv("token_slots", {})
+        if pinned.get(slot, key["id"]) != key["id"]:
+            log.warning("The app registry names a second token key for %s; no reports this month", slot)
+            return None
+        if slot not in pinned:
+            pinned = {s: k for s, k in pinned.items() if s >= slot_of(now - 100 * 86_400_000)}
+            pinned[slot] = key["id"]
+            self._put_kv("token_slots", pinned)
+        return key
 
     def fetch_tokens(self, hub, snapshot) -> int:
-        """Ask for exactly 64 tokens under an eligible registry key and keep those whose signatures check out."""
-        if snapshot is None or self.fetched_today():
+        """With reports on, ask for exactly 64 tokens a day under the current slot's key and keep those whose
+        signatures check out."""
+        if snapshot is None or not self.enabled() or self.fetched_today():
             return 0
-        keys = self.eligible_keys(snapshot)
-        if not keys:
+        entry = self.slot_key(snapshot)
+        if entry is None:
             return 0
-        entry = max(keys, key=lambda k: k["not_before"])
         key = tk.load_key(entry["spki"])
         kid = bytes.fromhex(entry["id"])
         issuer = snapshot.tokens.get("issuer") or tk.ISSUER
@@ -345,6 +467,9 @@ class Metrics:
             requests.append(base64.urlsafe_b64encode(request).rstrip(b"=").decode())
             pending.append(state)
         answer = hub.post("metrics/tokens", {"requests": requests})
+        if isinstance(answer, dict) and answer.get("collecting") is False:
+            self._hub_off()
+            return 0
         if answer.get("key_id") != entry["id"] or len(answer.get("responses") or []) != tk.DAILY:
             raise tk.TokenError("the Hub answered under another key, or with the wrong number of signatures")
         kept = []
@@ -357,11 +482,11 @@ class Metrics:
                 self.db.execute("INSERT INTO tokens(day, key_id, token) VALUES(?,?,?)",
                                 (today(), entry["id"], base64.urlsafe_b64encode(token).rstrip(b"=").decode()))
             self.db.execute("INSERT INTO kv VALUES('tokens_day',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(today()),))
-        self._put_kv("token_key_last", {"id": entry["id"], "not_after": entry["not_after"]})
         return len(kept)
 
     def _take_token(self, snapshot) -> str | None:
-        valid = {k["id"] for k in snapshot.token_keys()} if snapshot else set()   # tokens were only made under eligible keys
+        key = self.slot_key(snapshot)
+        valid = {key["id"]} if key else set()         # only the current slot's key: every device uses the same one
         with self.lock:
             self.db.execute("DELETE FROM tokens WHERE day<>?", (today(),))
             row = self.db.execute("SELECT id, key_id, token FROM tokens ORDER BY RANDOM() LIMIT 1").fetchone()
@@ -374,7 +499,10 @@ class Metrics:
         return row[2]
 
     def send_one(self, day: str, owner: str, app: str, snapshot) -> str:
-        """Send one report on a fresh connection; 'sent', 'dropped' or 'later'."""
+        """Send one report on a fresh connection; 'sent', 'dropped', 'later' or 'off'."""
+        if snapshot is None or not self.enabled():
+            self._mark(day, owner, app, "skipped")
+            return "off"
         token = self._take_token(snapshot)
         if token is None:
             self._mark(day, owner, app, "", retry_in=random.uniform(1800, 7200))
@@ -386,7 +514,15 @@ class Metrics:
                                    "User-Agent": USER_AGENT, "Connection": "close"})
         try:
             with (self.opener or _OPENER).open(request, timeout=30) as response:
-                response.read(1024)
+                answer = response.read(1024)
+            try:
+                collecting = json.loads(answer).get("collecting") if answer else None
+            except (ValueError, AttributeError):
+                collecting = None
+            if collecting is False:
+                self._mark(day, owner, app, "skipped")
+                self._hub_off()
+                return "off"
             self._mark(day, owner, app, "sent")
             return "sent"
         except HTTPError as error:

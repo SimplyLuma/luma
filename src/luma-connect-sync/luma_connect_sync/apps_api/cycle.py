@@ -29,6 +29,7 @@ log = logging.getLogger("luma-connect-sync")
 DOWNLOAD_PER_CYCLE = 256 * 1024 * 1024
 DAY_MS = 86_400_000
 PURGE_CONFIRM_MS = 12 * 3_600_000
+FUTURE_SKEW_MS = 5 * 60_000         # how far in the future a registry's issued_at may be (review N4)
 
 
 class Stop(Exception):
@@ -107,12 +108,28 @@ class AppsCycle:
         self._cleanup()
         api.local.put("apps_budget", self.budget.state())
         api.local.put("apps_hlc", api.hlc.state())
-        api.metrics.schedule(lambda o, a: self._approved_entry(o, a) is not None or self._listed(o, a))
+        self._schedule_reports()
         return summary
 
-    def _listed(self, owner: str, app: str) -> bool:
-        snapshot = self.api.registry.snapshot
-        return bool(snapshot and snapshot.entry(owner, app))
+    def _schedule_reports(self) -> None:
+        """One report a day for every approved app installed here with its sync switched on, whether it ran or not
+        (review N1); none at all while the ``apps.reports`` switch is off or the Hub isn't collecting."""
+        api = self.api
+        enabled = api.metrics.enabled()
+        apps: list[tuple[str, str]] = []
+        if enabled and api.metrics.days_to_schedule():
+            installed = self.installed()
+            if installed is None:
+                return                  # the installations couldn't be read: schedule on the next cycle
+            current = api.registry.current(api.wall())
+            for app, (installation, commit) in sorted(installed.items()):
+                if current is None or not current.entries_for(app):
+                    continue
+                caller = identity.Caller(app, "flatpak", 0, "", installation, commit, Path())
+                found = api.resolver.identity(caller, api.registry.snapshot)
+                if found.state == "approved" and found.owner.startswith("flatpak:") and self._sendable(found.owner, app):
+                    apps.append((found.owner, app))
+        api.metrics.schedule(apps, enabled)
 
     def _approved_entry(self, owner: str, app: str) -> dict | None:
         current = self.api.registry.current(self.api.wall())
@@ -159,7 +176,10 @@ class AppsCycle:
                 api.events.append((store.key, "StatusChanged", "", {}))
                 log.info("Luma %s an app; %d queued writes dropped", entry["state"], dropped)
         # A purge deletes data everywhere, so it is acted on only when two verified registries, of different versions
-        # signed at least 12 hours apart, both list it; until then the app is only stopped (review M10).
+        # signed at least 12 hours apart, both list it (review M10), and this device has itself seen the purge listed for
+        # at least 12 hours by its own clock: a registry key alone can't sign "12 hours" in one minute (review N4). A
+        # registry signed more than five minutes in this device's future counts for neither end.
+        now = api.wall()
         seen = api.local.get("purge_seen", {})
         listed = set()
         for entry in snapshot.apps:
@@ -167,11 +187,14 @@ class AppsCycle:
                 continue
             key = f"{entry['owner']}\n{entry['app']}"
             listed.add(key)
-            first = seen.get(key)
-            if first is None or snapshot.version < first["version"]:
-                seen[key] = {"version": snapshot.version, "issued_at": snapshot.issued_at}
+            if snapshot.issued_at > now + FUTURE_SKEW_MS:
                 continue
-            if snapshot.version != first["version"] and snapshot.issued_at - int(first["issued_at"]) >= PURGE_CONFIRM_MS:
+            first = seen.get(key)
+            if first is None or snapshot.version < first["version"] or "seen_at" not in first:
+                seen[key] = {"version": snapshot.version, "issued_at": snapshot.issued_at, "seen_at": now}
+                continue
+            if snapshot.version != first["version"] and snapshot.issued_at - int(first["issued_at"]) >= PURGE_CONFIRM_MS \
+                    and now - int(first["seen_at"]) >= PURGE_CONFIRM_MS:
                 self._purge(entry["owner"], entry["app"], reason="revoked")
         seen = {k: v for k, v in seen.items() if k in listed}
         api.local.put("purge_seen", seen)

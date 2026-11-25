@@ -62,9 +62,8 @@ class Refused(Exception):
 APP_TAG = re.compile(r"t[0-9a-f]{32}")
 APP_DEFAULTS = {"record_bytes": 100 * 1000 ** 2, "asset_bytes": 1000 ** 3, "zones": 16, "records": 100_000}
 REPORT_FIELDS = {"record_bytes", "asset_bytes", "records", "assets", "hub_up_bytes", "hub_down_bytes", "writes", "outbox_bytes",
-                 "write_calls", "latency_s"}
-REPORT_METHODS = {"GetStatus", "Subscribe", "Save", "Delete", "FetchChanges", "Get", "List", "PutAsset", "RemoveAsset", "OpenAsset",
-                  "RequestAsset", "PinAsset", "EvictAsset", "Lease", "Release", "ResolveSiblings", "DeleteZone"}
+                 "write_calls", "latency_s", "conflicts", "siblings_resolved", "too_many_siblings", "held_writes", "refusals",
+                 "errors", "reads"}
 
 
 class FakeHub:
@@ -85,6 +84,7 @@ class FakeHub:
         self.token_key = None             # the RSA private key the Hub issues with
         self.token_key_id = ""
         self.registry_apps: set[tuple[str, str]] = set()
+        self.collecting = True                                    # config.sync.apps.reports
         self.issued: dict[tuple[str, str], int] = {}              # (device, day) -> tokens issued
         self.issuance_log: list[dict] = []                         # everything the Hub saw at issuance (linkability tests)
         self.spent: set[bytes] = set()
@@ -445,6 +445,8 @@ class FakeHub:
 
     def issue_tokens(self, device: str, data: dict):
         from luma_connect_sync.apps_api import tokens as tk
+        if not self.collecting:
+            return 200, {"collecting": False}       # config.sync.apps.reports off
         requests = data.get("requests")
         if not isinstance(requests, list) or len(requests) != tk.DAILY:
             raise Refused(400, "token_count")
@@ -467,6 +469,8 @@ class FakeHub:
     def report(self, authorization: str, body: bytes, headers: dict):
         from luma_connect_sync.apps_api import tokens as tk
         self.reports_seen.append({"headers": dict(headers), "body": body})
+        if not self.collecting:
+            return 200, {"collecting": False}
         match = re.fullmatch(r'PrivateToken token="?([A-Za-z0-9_-]+)"?', authorization.strip())
         if not match or self.token_key is None:
             raise Refused(401, "bad_token")
@@ -485,8 +489,7 @@ class FakeHub:
             raise Refused(413, "too_large")
         try:
             report = json.loads(body)
-            assert set(report) == {"v", "day", "owner", "app", "context", "estimate", "health", "reads"} and report["v"] == 2
-            assert set(report["reads"]) <= REPORT_METHODS
+            assert set(report) == {"v", "day", "owner", "app", "context", "estimate"} and report["v"] == 3
             assert report["estimate"]["field"] in REPORT_FIELDS and 0 <= report["estimate"]["bucket"] < 16
         except (ValueError, AssertionError, KeyError, TypeError):
             raise Refused(400, "bad_report") from None
@@ -494,13 +497,10 @@ class FakeHub:
             raise Refused(404, "unknown_app")
         ctx = report["context"]
         cell = (report["app"], report["day"], ctx["class"], ctx["arch"], ctx["app_version"], ctx["luma_version"])
-        agg = self.aggregates.setdefault(cell, {"devices": 0, "estimates": {}, "conflicts": 0, "reads": {}})
-        agg["devices"] += 1
+        agg = self.aggregates.setdefault(cell, {"reports": 0, "estimates": {}})
+        agg["reports"] += 1
         counts = agg["estimates"].setdefault(report["estimate"]["field"], [0] * 16)
         counts[report["estimate"]["bucket"]] += 1
-        agg["conflicts"] += report["health"]["conflicts"]
-        for method, n in report["reads"].items():
-            agg["reads"][method] = agg["reads"].get(method, 0) + n
         return 204, b""
 
     @staticmethod

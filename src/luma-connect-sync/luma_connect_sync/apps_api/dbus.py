@@ -146,6 +146,14 @@ class AppsPortal:
         connection.register_object(OBJECT_PATH, node.interfaces[0], self._call, None, None)
         connection.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus",
                                     None, Gio.DBusSignalFlags.NONE, self._name_owner_changed)
+        GLib.timeout_add_seconds(60, self._reclaim_copies)
+
+    def _reclaim_copies(self) -> bool:
+        """Once a minute: free the asset copies apps have let go of (review N9)."""
+        api = self.api_provider()
+        if api is not None and api.copies.tracked():
+            threading.Thread(target=api.copies.reclaim, name="luma-sync-copies", daemon=True).start()
+        return True
 
     def _name_owner_changed(self, _conn, _sender, _path, _iface, _signal, params) -> None:
         name, _old, new = params.unpack()

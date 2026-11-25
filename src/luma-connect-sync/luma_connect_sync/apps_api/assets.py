@@ -10,9 +10,12 @@
   random per-asset salt in front, so an asset's pieces are its own and can
   be deleted with it. Small assets are padded to their Padmé length, at
   least 1 KiB; large ones get random filler pieces up to Padmé(size).
-- Out: ``OpenAsset`` answers a fresh memfd holding a copy, sealed against
-  writes, growth and shrinking and reopened read-only, never a descriptor
-  of the service's own files.
+- Out: ``OpenAsset`` answers a private copy reopened read-only (a sealed
+  memfd up to 4 MiB, else an unnamed file on the store's disk), never a
+  descriptor of the service's own files. Copies count against the app's
+  open-copy cap until no process of the app holds them; then the service
+  truncates them, which frees their space even from a path-only descriptor
+  or a mapping it can't see (review N9).
 """
 from __future__ import annotations
 
@@ -23,6 +26,7 @@ import hashlib
 import os
 import secrets
 import stat
+import threading
 import time
 from pathlib import Path
 
@@ -139,11 +143,12 @@ def copy_in(fd: int, store, asset: str, cap: int, deadline: float = COPY_DEADLIN
 SMALL_COPY = 4 * 1024 * 1024     # copies up to this size are sealed memfds; larger ones are private files on disk (M9)
 
 
-def private_copy(store, asset: str) -> int:
-    """A read-only descriptor of a private copy of the asset, never of the service's own file (§3.4).
+def private_copy(store, asset: str) -> tuple[int, int]:
+    """(read-only descriptor for the app, the service's own writable one) of a private copy of the asset (§3.4).
 
-    Up to 4 MiB: a sealed memfd. Larger: an unnamed file (O_TMPFILE) on the store's disk, a reflink where the
-    filesystem has them, reopened read-only, so open copies don't sit in memory (review M9).
+    Up to 4 MiB: a memfd sealed against writes and growth. Larger: an unnamed file (O_TMPFILE) on the store's
+    disk, a reflink where the filesystem has them, so open copies don't sit in memory (review M9). Neither is
+    sealed against shrinking: the service truncates a copy once the app has let go of it (OpenCopies).
     """
     source = store.open_file(asset, os.O_RDONLY)
     try:
@@ -152,10 +157,11 @@ def private_copy(store, asset: str) -> int:
             fd = os.memfd_create("luma-sync-asset", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
             try:
                 os.sendfile(fd, source, 0, size) if size else None
-                fcntl.fcntl(fd, fcntl.F_ADD_SEALS, SEALS_NEEDED | fcntl.F_SEAL_SEAL)
-                return os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC)
-            finally:
+                fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL)
+                return os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC), fd
+            except BaseException:
                 os.close(fd)
+                raise
         fd = os.open(store.folder, os.O_RDWR | os.O_TMPFILE | os.O_CLOEXEC, 0o400)
         try:
             try:
@@ -167,11 +173,138 @@ def private_copy(store, asset: str) -> int:
                     if sent <= 0:
                         break
                     done += sent
-            return os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC)
-        finally:
+            return os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC), fd
+        except BaseException:
             os.close(fd)
+            raise
     finally:
         os.close(source)
+
+
+def scope_of(pid: int) -> str | None:
+    """The cgroup (an app's systemd scope) a process runs in, from /proc/<pid>/cgroup; None when unreadable."""
+    try:
+        for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
+            if line.startswith("0::/"):
+                return line[3:]
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def held_in(scope: str) -> tuple[set[tuple[int, int]], set[int]]:
+    """What the processes of a cgroup hold: (device, inode) of every open descriptor, and the inodes of every
+    file mapping (/proc/<pid>/maps names a mapping's device differently from stat on some filesystems, so only
+    its inode is compared: a collision keeps a copy counted longer, never frees one in use)."""
+    fds: set[tuple[int, int]] = set()
+    maps: set[int] = set()
+    try:
+        pids = Path(f"/sys/fs/cgroup{scope}/cgroup.procs").read_text().split()
+    except OSError:
+        return fds, maps
+    for pid in pids:
+        try:
+            names = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            continue
+        for name in names:
+            try:
+                st = os.stat(f"/proc/{pid}/fd/{name}")
+                fds.add((st.st_dev, st.st_ino))
+            except OSError:
+                continue
+        try:
+            with open(f"/proc/{pid}/maps", "rb") as f:
+                for line in f:
+                    parts = line.split(None, 5)
+                    if len(parts) >= 5 and parts[4] != b"0":
+                        maps.add(int(parts[4]))
+        except (OSError, ValueError):
+            continue
+    return fds, maps
+
+
+class OpenCopies:
+    """Private copies an app holds open, per app (review N9).
+
+    A copy counts against its app's cap from the moment it is made until no process of the app's cgroup holds a
+    descriptor or a mapping of it. Then the service truncates it and lets go: that frees the space at once, even
+    if the app kept a path-only descriptor (which /proc doesn't show as open data) or handed the descriptor to a
+    process outside its cgroup. A copy younger than GRACE is always counted: the reply carrying it may still be on
+    its way. One copy may always be open, whatever its size; more only within ``cap`` bytes and ``count``.
+    """
+    GRACE = 120.0
+
+    def __init__(self, cap: int, count: int, *, scope_of=scope_of, held_in=held_in, clock=time.monotonic) -> None:
+        self.cap, self.count = cap, count
+        self.scope_of, self.held_in, self.clock = scope_of, held_in, clock
+        self.copies: dict[str, list[dict]] = {}
+        self.lock = threading.Lock()
+
+    def bytes(self, key: str) -> int:
+        with self.lock:
+            return sum(c["size"] for c in self.copies.get(key, []))
+
+    def tracked(self) -> bool:
+        with self.lock:
+            return any(self.copies.values())
+
+    def reclaim(self, key: str | None = None) -> int:
+        """Truncate and drop the copies no process of their app holds any more; the bytes freed."""
+        freed = 0
+        with self.lock:
+            keys = [key] if key is not None else list(self.copies)
+            now = self.clock()
+            for k in keys:
+                kept = []
+                seen: dict[str, tuple[set, set]] = {}
+                for copy in self.copies.get(k, []):
+                    if now - copy["made"] < self.GRACE:
+                        kept.append(copy)
+                        continue
+                    if copy["scope"] not in seen:
+                        seen[copy["scope"]] = self.held_in(copy["scope"])
+                    fds, maps = seen[copy["scope"]]
+                    if (copy["dev"], copy["ino"]) in fds or copy["ino"] in maps:
+                        kept.append(copy)
+                        continue
+                    try:
+                        os.ftruncate(copy["fd"], 0)
+                    except OSError:
+                        pass
+                    os.close(copy["fd"])
+                    freed += copy["size"]
+                if kept:
+                    self.copies[k] = kept
+                else:
+                    self.copies.pop(k, None)
+        return freed
+
+    def admit(self, key: str, pid: int, size: int) -> str:
+        """The caller's scope when one more copy of ``size`` bytes fits; raises the ``open_bytes`` refusal if not."""
+        scope = self.scope_of(pid)
+        if scope is None:
+            raise ApiError("failed", "The app's processes couldn't be found to hand it a copy.")
+        for attempt in (0, 1):
+            with self.lock:
+                held = self.copies.get(key, [])
+                fits = not held or (len(held) < self.count and sum(c["size"] for c in held) + size <= self.cap)
+            if fits:
+                return scope
+            if attempt == 0:
+                self.reclaim(key)
+        raise ApiError("rate_limited", "This app holds too many open asset copies; close some first.", "open_bytes")
+
+    def track(self, key: str, scope: str, fd: int) -> None:
+        st = os.fstat(fd)
+        with self.lock:
+            self.copies.setdefault(key, []).append({"fd": fd, "scope": scope, "dev": st.st_dev, "ino": st.st_ino,
+                                                    "size": st.st_size, "made": self.clock()})
+
+    def forget(self, key: str) -> None:
+        with self.lock:
+            for copy in self.copies.pop(key, []):
+                os.close(copy["fd"])        # the app's descriptors stay valid; the cap just stops counting them
 
 
 # ---------------------------------------------------------------- pieces

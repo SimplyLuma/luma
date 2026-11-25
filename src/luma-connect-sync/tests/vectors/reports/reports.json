@@ -15,23 +15,7 @@
      "bucket": 7,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
     "v": 1
    },
    "why": "v1 (exact usage) is withdrawn"
@@ -52,28 +36,82 @@
      "field": "record_bytes"
     },
     "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
+     "conflicts": 1
     },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
+    "reads": {},
+    "v": 2
+   },
+   "why": "v2 (exact health and reads) is withdrawn"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.2026w48"
     },
+    "day": "2026-11-23",
+    "estimate": {
+     "bucket": 7,
+     "field": "record_bytes"
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
     "usage": {
      "writes": 37
     },
-    "v": 2
+    "v": 3
    },
    "why": "exact usage is refused"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.2026w48"
+    },
+    "day": "2026-11-23",
+    "estimate": {
+     "bucket": 7,
+     "field": "record_bytes"
+    },
+    "health": {
+     "conflicts": 1
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "v": 3
+   },
+   "why": "exact health is refused"
+  },
+  {
+   "answer": 400,
+   "body": {
+    "app": "org.example.Game",
+    "context": {
+     "app_version": "1.4.2",
+     "arch": "aarch64",
+     "class": "tv",
+     "luma_version": "44.2026w48"
+    },
+    "day": "2026-11-23",
+    "estimate": {
+     "bucket": 7,
+     "field": "record_bytes"
+    },
+    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
+    "reads": {
+     "FetchChanges": 9
+    },
+    "v": 3
+   },
+   "why": "exact reads are refused"
   },
   {
    "answer": 400,
@@ -91,24 +129,8 @@
      "bucket": 7,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "unknown top-level field"
   },
@@ -127,24 +149,8 @@
      "bucket": 7,
      "field": "zones"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "unknown estimate field"
   },
@@ -163,24 +169,8 @@
      "bucket": 16,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "bucket out of range"
   },
@@ -199,24 +189,8 @@
      "bucket": -1,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "negative bucket"
   },
@@ -232,212 +206,13 @@
     },
     "day": "2026-11-23",
     "estimate": {
-     "bucket": 7,
+     "bucket": 1.5,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": -1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
-   "why": "negative count"
-  },
-  {
-   "answer": 400,
-   "body": {
-    "app": "org.example.Game",
-    "context": {
-     "app_version": "1.4.2",
-     "arch": "aarch64",
-     "class": "tv",
-     "luma_version": "44.2026w48"
-    },
-    "day": "2026-11-23",
-    "estimate": {
-     "bucket": 7,
-     "field": "record_bytes"
-    },
-    "health": {
-     "conflicts": 9007199254740992,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
-    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
-   },
-   "why": "count over 2^53-1"
-  },
-  {
-   "answer": 400,
-   "body": {
-    "app": "org.example.Game",
-    "context": {
-     "app_version": "1.4.2",
-     "arch": "aarch64",
-     "class": "tv",
-     "luma_version": "44.2026w48"
-    },
-    "day": "2026-11-23",
-    "estimate": {
-     "bucket": 7,
-     "field": "record_bytes"
-    },
-    "health": {
-     "conflicts": 1.5,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
-    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
-   },
-   "why": "float count"
-  },
-  {
-   "answer": 400,
-   "body": {
-    "app": "org.example.Game",
-    "context": {
-     "app_version": "1.4.2",
-     "arch": "aarch64",
-     "class": "tv",
-     "luma_version": "44.2026w48"
-    },
-    "day": "2026-11-23",
-    "estimate": {
-     "bucket": 7,
-     "field": "record_bytes"
-    },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
-    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3,
-     "Save": 1
-    },
-    "v": 2
-   },
-   "why": "a write method in reads"
-  },
-  {
-   "answer": 400,
-   "body": {
-    "app": "org.example.Game",
-    "context": {
-     "app_version": "1.4.2",
-     "arch": "aarch64",
-     "class": "tv",
-     "luma_version": "44.2026w48"
-    },
-    "day": "2026-11-23",
-    "estimate": {
-     "bucket": 7,
-     "field": "record_bytes"
-    },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1,
-      "rate_writes": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
-    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
-   },
-   "why": "the send budget's refusal"
-  },
-  {
-   "answer": 400,
-   "body": {
-    "app": "org.example.Game",
-    "context": {
-     "app_version": "1.4.2",
-     "arch": "aarch64",
-     "class": "tv",
-     "luma_version": "44.2026w48"
-    },
-    "day": "2026-11-23",
-    "estimate": {
-     "bucket": 7,
-     "field": "record_bytes"
-    },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2,
-      "oops": 1
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
-    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
-   },
-   "why": "unknown error kind"
+   "why": "float bucket"
   },
   {
    "answer": 400,
@@ -454,24 +229,8 @@
      "bucket": 7,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "bad class"
   },
@@ -490,24 +249,8 @@
      "bucket": 7,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "bad arch"
   },
@@ -526,24 +269,8 @@
      "bucket": 7,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "exact nightly id as luma_version"
   },
@@ -562,24 +289,8 @@
      "bucket": 7,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "bad app_version"
   },
@@ -598,24 +309,8 @@
      "bucket": 7,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "day too old (today - 8)"
   },
@@ -634,24 +329,8 @@
      "bucket": 7,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "day in the future"
   },
@@ -670,24 +349,8 @@
      "bucket": 7,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "unknown app"
   },
@@ -706,24 +369,8 @@
      "bucket": 7,
      "field": "record_bytes"
     },
-    "health": {
-     "conflicts": 1,
-     "errors": {
-      "invalid": 2
-     },
-     "held_writes": 0,
-     "refusals": {
-      "rate_calls": 1
-     },
-     "siblings_resolved": 1,
-     "too_many_siblings": 0
-    },
     "owner": "flatpak:2efcecd2766108699a0376bc5d77359b",
-    "reads": {
-     "FetchChanges": 9,
-     "GetStatus": 3
-    },
-    "v": 2
+    "v": 3
    },
    "why": "app under another owner"
   }
@@ -732,6 +379,10 @@
   "bucket_of": [
    [
     0,
+    0
+   ],
+   [
+    0.5,
     0
    ],
    [
@@ -764,7 +415,8 @@
    ]
   ],
   "buckets": 16,
-  "epsilon": 2.0,
+  "epsilon_permanent": 2.0,
+  "epsilon_report": 4.0,
   "estimator_example": {
    "counts": [
     18,
@@ -785,26 +437,45 @@
     18
    ],
    "estimate": [
-    -47.73741,
-    -47.73741,
-    -47.73741,
-    1003.547275,
-    -47.73741,
-    -47.73741,
-    -47.73741,
-    -47.73741,
-    372.776464,
-    -47.73741,
-    -47.73741,
-    -47.73741,
-    -47.73741,
-    -47.73741,
-    -47.73741,
-    -47.73741
+    -75.197286,
+    -75.197286,
+    -75.197286,
+    1289.914555,
+    -75.197286,
+    -75.197286,
+    -75.197286,
+    -75.197286,
+    470.84745,
+    -75.197286,
+    -75.197286,
+    -75.197286,
+    -75.197286,
+    -75.197286,
+    -75.197286,
+    -75.197286
    ]
   },
-  "p": 0.330029818,
-  "q": 0.044664679
+  "fields": [
+   "record_bytes",
+   "asset_bytes",
+   "records",
+   "assets",
+   "hub_up_bytes",
+   "hub_down_bytes",
+   "writes",
+   "outbox_bytes",
+   "write_calls",
+   "latency_s",
+   "conflicts",
+   "siblings_resolved",
+   "too_many_siblings",
+   "held_writes",
+   "refusals",
+   "errors",
+   "reads"
+  ],
+  "p": 0.268527075,
+  "q": 0.048764862
  },
  "today_for_checks": "2026-11-24",
  "valid": [
@@ -821,29 +492,13 @@
     "bucket": 7,
     "field": "record_bytes"
    },
-   "health": {
-    "conflicts": 1,
-    "errors": {
-     "invalid": 2
-    },
-    "held_writes": 0,
-    "refusals": {
-     "rate_calls": 1
-    },
-    "siblings_resolved": 1,
-    "too_many_siblings": 0
-   },
    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-   "reads": {
-    "FetchChanges": 9,
-    "GetStatus": 3
-   },
-   "v": 2
+   "v": 3
   },
   {
    "app": "org.example.Game",
    "context": {
-    "app_version": "1.4.2",
+    "app_version": "0",
     "arch": "x86_64",
     "class": "computer",
     "luma_version": "44"
@@ -851,19 +506,10 @@
    "day": "2026-11-23",
    "estimate": {
     "bucket": 0,
-    "field": "latency_s"
-   },
-   "health": {
-    "conflicts": 0,
-    "errors": {},
-    "held_writes": 0,
-    "refusals": {},
-    "siblings_resolved": 0,
-    "too_many_siblings": 0
+    "field": "reads"
    },
    "owner": "flatpak:e38f143aeb73bbb445bb01f0af2083bf",
-   "reads": {},
-   "v": 2
+   "v": 3
   }
  ],
  "valid_for_revoked_or_suspended": "a report for org.example.Notes or org.example.Recipes is accepted (any state in the registry)"
