@@ -806,14 +806,52 @@ class RealImage(unittest.TestCase):
             self.assertEqual([reason for reason in other if "reserved namespace" not in reason], first, app)
             self.assertTrue(flatpak_guard.full_control(self.metadata(app), app, first_party=True), app)
             self.assertFalse(any("AppData1" in reason or "X-Luma" in reason for reason in first), app)
-        self.assertEqual(flatpak_guard.full_control_reasons(self.metadata("io.luma.Monitor"), "io.luma.Monitor",
-                                                            with_luma_flatpak=True, first_party=True),
-                         ["session bus talk org.project_luma.ShellState1", "session bus talk org.projectluma.MonitorHost1"])
+        with mock.patch.dict(flatpak_guard._VERSIONS, {"luma-shell-state": ""}):  # an image without the check
+            self.assertEqual(flatpak_guard.full_control_reasons(self.metadata("io.luma.Monitor"), "io.luma.Monitor",
+                                                                with_luma_flatpak=True, first_party=True),
+                             ["session bus talk org.project_luma.ShellState1",
+                              "session bus talk org.projectluma.MonitorHost1"])
 
     def test_every_scoped_luma_service_says_why(self):
         scoped = flatpak_guard.narrow_grants()["session_bus"]["talk_scoped_to_caller"]["names"]
-        self.assertEqual(sorted(scoped), ["org.projectluma.AppData1"])
+        self.assertEqual(sorted(scoped), ["org.project_luma.ShellState1", "org.projectluma.AppData1"])
         self.assertTrue(all(isinstance(why, str) and len(why) > 80 for why in scoped.values()))
+
+    def test_shell_state_is_narrow_only_where_the_installed_service_checks_its_callers(self):
+        monitor = self.metadata("io.luma.Monitor")
+        def reasons(version):
+            with mock.patch.dict(flatpak_guard._VERSIONS, {"luma-shell-state": version}):
+                return flatpak_guard.full_control_reasons(monitor, "io.luma.Monitor", with_luma_flatpak=True,
+                                                          first_party=True)
+        for version in ("", "0.2.0-1.luma.41.fc44", "0.1.9-1.luma.60.fc44"):  # absent, or before the check
+            self.assertIn("session bus talk org.project_luma.ShellState1", reasons(version), version)
+        for version in ("0.2.0-1.luma.42.fc44", "0.2.0-1.luma.43.fc44", "0.3.0-1.luma.1.fc44"):
+            self.assertEqual(reasons(version), ["session bus talk org.projectluma.MonitorHost1"], version)
+
+    def test_the_installed_version_is_asked_of_rpm_once(self):
+        calls = []
+        def run(command, **_kw):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, "0.2.0-1.luma.42.fc44", "")
+        with mock.patch.dict(flatpak_guard._VERSIONS, {}, clear=True), mock.patch.object(flatpak_guard.subprocess, "run", run):
+            self.assertEqual(flatpak_guard._installed_version("luma-shell-state"), "0.2.0-1.luma.42.fc44")
+            self.assertEqual(flatpak_guard._installed_version("luma-shell-state"), "0.2.0-1.luma.42.fc44")
+        self.assertEqual(calls, [["rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}", "luma-shell-state"]])
+        with mock.patch.dict(flatpak_guard._VERSIONS, {}, clear=True), \
+                mock.patch.object(flatpak_guard.subprocess, "run", side_effect=OSError("no rpm")):
+            self.assertEqual(flatpak_guard._installed_version("luma-shell-state"), "")
+
+    def test_every_first_party_app_on_the_image(self):
+        # The 23 of a nightly, with the shell state's check installed (2026-11-25): 23 full control.
+        apps = sorted(path.name for path in (self.IMAGE / "app").iterdir())
+        self.assertEqual(len(apps), 23)
+        with mock.patch.dict(flatpak_guard._VERSIONS, {"luma-shell-state": "0.2.0-1.luma.42.fc44"}):
+            found = {app: flatpak_guard.full_control_reasons(self.metadata(app), app, with_luma_flatpak=True,
+                                                             first_party=True) for app in apps}
+        self.assertEqual(found["io.luma.Monitor"], ["session bus talk org.projectluma.MonitorHost1"])
+        self.assertEqual(found["org.projectluma.Viewer"], ["session bus talk org.projectluma.ApplicationDirectory1"])
+        self.assertFalse(any("ShellState1" in reason for reasons in found.values() for reason in reasons))
+        self.assertEqual(sum(bool(reasons) for reasons in found.values()), 23)
 
 
 class LumaNames(FakeFlatpak, unittest.TestCase):

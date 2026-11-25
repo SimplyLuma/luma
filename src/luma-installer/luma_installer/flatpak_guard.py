@@ -622,6 +622,53 @@ def _filesystem_narrow(key: str, app: str, grants: dict) -> bool:
     return False
 
 
+def _installed_version(package: str) -> str:
+    """VERSION-RELEASE of an installed package, "" when it is not installed or rpm cannot say."""
+    if package in _VERSIONS:
+        return _VERSIONS[package]
+    try:
+        done = subprocess.run(["rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}", package], capture_output=True,
+                              text=True, timeout=20)
+        found = done.stdout.strip() if done.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        found = ""
+    _VERSIONS[package] = found
+    return found
+
+
+_VERSIONS: dict[str, str] = {}
+
+
+def _version_key(value: str) -> list:
+    """rpm's ordering, enough for VERSION-RELEASE with dist tags: numeric and alphabetic runs."""
+    import re
+    return [(0, int(part)) if part.isdigit() else (1, part) for part in re.findall(r"\d+|[A-Za-z]+", value)]
+
+
+def _at_least(found: str, wanted: str) -> bool:
+    if not found:
+        return False
+    try:
+        import rpm  # type: ignore[import-not-found]
+        split = lambda value: (None, *value.rsplit("-", 1))  # noqa: E731
+        return rpm.labelCompare(split(found), split(wanted)) >= 0
+    except ImportError:
+        return _version_key(found) >= _version_key(wanted)
+
+
+def _scoped_names(group: dict) -> list[str]:
+    """The names of a caller-scoped group that count here: one with a requirement only where the
+    installed package has the check (an older image keeps it as full control)."""
+    requires = group.get("requires", {})
+    found = []
+    for name in group.get("names", {}):
+        need = requires.get(name)
+        if need and not _at_least(_installed_version(need.get("package", "")), need.get("version", "")):
+            continue
+        found.append(name)
+    return found
+
+
 def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
                          with_luma_flatpak: bool | None = None, first_party: bool = False) -> list[str]:
     """Why an application is full control: every grant it effectively has that is not on the list
@@ -656,7 +703,7 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
     session = grants.get("session_bus", {})
     talk = [*session.get("talk", {}).get("names", []),
             *(session.get("talk_with_luma_flatpak", {}).get("names", []) if luma else []),
-            *session.get("talk_scoped_to_caller", {}).get("names", {})]
+            *_scoped_names(session.get("talk_scoped_to_caller", {}))]
     own = session.get("own", {}).get("names", [])
     for section, allowed_talk, allowed_own in (("Session Bus Policy", talk, own),
                                                ("System Bus Policy", grants.get("system_bus", {}).get("talk", {})
