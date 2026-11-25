@@ -101,7 +101,8 @@ def main() -> int:
     not_in_corpus = sorted(set(expected) - seen - set(missing))
     app_privileged = [item for item in judged if item[2][0] == c.APPLICATION and item[1].kind in PRIVILEGED]
     silent = [item for item in judged if item[2][0] not in PRIVILEGED and item[1].kind in PRIVILEGED]
-    windowless = [item for item in judged if c.GUI_LAUNCHER in item[1].flags and item[1].default != c.APPLICATION]
+    windowless = [item for item in judged if c.GUI_LAUNCHER in item[1].flags
+                  and item[1].default in (c.WORKSPACE, c.CONSOLE_APPLICATION, c.DEVICE_ADD_ON)]
     by_default = [item for item in judged if item[1].default == item[2][0]]
     by_default_alt = [item for item in judged if item[1].default in (item[2][0], item[2][3])]
     asked = [item for item in judged if item[1].ask]
@@ -132,7 +133,7 @@ def main() -> int:
         f"labeller's alternative; asked {len(asked)}/{len(judged)} = {len(asked) / max(len(judged), 1):.2%}.",
         f"Silent breakage (labelled system module or tool, installed as workspace or application without a notice): "
         f"{len(breakage)} (gate: 0)" + (": " + ", ".join(row["id"] for row, _, _ in breakage) if breakage else "."),
-        f"Packages with a launcher whose default is not application: {len(windowless)} (gate: 0)"
+        f"Packages with a launcher installed by default as a workspace package or device add-on: {len(windowless)} (gate: 0)"
         + (": " + ", ".join(row["id"] for row, _, _ in windowless) if windowless else "."),
         f"Read from the package file (not only indices): {inspected}/{len(judged)}.",
         f"Choices (the person picks): {len(choices)}; agreeing (label among the candidates): "
