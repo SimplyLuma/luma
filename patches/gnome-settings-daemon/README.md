@@ -42,3 +42,17 @@ settings keys remain compatible, with the enable key defaulting to false; even
 a retained true value cannot activate code absent from the binary. Packaged
 checks reject the campaign title, body and URL in gsd-housekeeping. Other
 notifications and housekeeping tasks retain their existing behavior.
+
+`0004-luma-power-display-on-resume.patch` adds the power key
+`display-on-resume` (default true: upstream behaviour). A handset resumes from
+suspend to idle for Wi-Fi wake packets and timers, and gsd-power turned the
+panel on after every resume, then took Mutter's idle-time reset and the
+Shell's `WakeUpScreen` as user activity, so a phone in a pocket lit its lock
+screen (and its keyboard) every couple of minutes. When the key is false the
+screen stays off at resume and, for `DARK_RESUME_GRACE_MS` (2 s), those two
+are ignored; the user-active watch is re-armed, so real input still unidles.
+The choice is taken when the suspend starts, because both can arrive before
+logind's `PrepareForSleep(false)`. The handheld Shell's power key wakes the
+screen. Luma's handheld profile (`config/mobile/luma-shell-handheld.dconf`)
+sets it false; it only matters on devices that suspend (Husky). Packaged
+checks require the key in gsd-power and its schema.

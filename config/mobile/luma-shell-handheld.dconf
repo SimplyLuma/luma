@@ -33,6 +33,9 @@ power-button-action='nothing'
 # sleeping phone unable to receive calls or notifications.
 sleep-inactive-ac-type='nothing'
 sleep-inactive-battery-type='nothing'
+# Where a device does suspend (Husky), a resume woken by Wi-Fi or a timer
+# leaves the screen off; the power key wakes it (gnome-settings-daemon 0004).
+display-on-resume=false
 
 [org/gnome/desktop/interface]
 # The phone status bar is deliberately time-only. The shared desktop retains
