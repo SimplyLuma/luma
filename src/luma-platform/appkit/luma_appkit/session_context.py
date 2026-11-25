@@ -9,6 +9,16 @@ from .context import AppContext, InputMode, PresentationMode, context_from_sessi
 _broker = None
 
 
+def _set_insets_itself(window, insets_itself):
+    try:
+        from gi.repository import LumaUI
+    except ImportError:
+        return
+    setter = getattr(LumaUI, "window_set_insets_itself", None)
+    if setter is not None:
+        setter(window, insets_itself)
+
+
 def _apply_window_context(window, context):
     """Apply the shared window frame policy without replacing app content.
 
@@ -26,6 +36,9 @@ def _apply_window_context(window, context):
     if window.window_controls is not None:
         window.window_controls.set_visible(decorated)
     window._toolbar_view.set_extend_content_to_top_edge(not decorated)
+    # The handheld frame keeps clear of the Shell's status and gesture bars;
+    # saying so leaves the window the whole screen (Mutter insets-itself).
+    _set_insets_itself(window, not decorated)
     for name, enabled in (("lumaui-phone-device", phone),
                           ("lumaui-tv", context.tv),
                           ("lumaui-tablet-mode", context.device_class == "tablet"),

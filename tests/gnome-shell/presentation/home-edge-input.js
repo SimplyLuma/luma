@@ -26,9 +26,9 @@ Main.actionMode=2;assert.equal(start(180,399),false,'modal panels and switcher o
 p._tasks.navigationEnabled=false;assert.equal(start(180,399),false,'lock, greeter and Desktop cannot navigate');p._tasks.navigationEnabled=true;
 p._gestureBar.visible=false;assert.equal(start(180,399),false);p._gestureBar.visible=true;
 const visibility = source.slice(source.indexOf('    _syncGestureVisibility() {'),source.indexOf('    _setStatusWindow('));
-const visibilityContext=vm.createContext({Main:{sessionMode:{},panel:{statusArea:{quickSettings:{menu:{isOpen:false}}}}},peekNotificationLip:()=>null});
+const visibilityContext=vm.createContext({Main:{sessionMode:{},layoutManager:{keyboardBox:{get_parent:()=>({})}},panel:{statusArea:{quickSettings:{menu:{isOpen:false}}}}},peekNotificationLip:()=>null});
 vm.runInContext(`this.Fixture=class {${visibility}}`,visibilityContext);
-const v=new visibilityContext.Fixture();v._gestureBar={};v.mode='mobile';v._syncGestureVisibility();
+const v=new visibilityContext.Fixture();v._barsStepAside=()=>false;v._gestureBar={get_parent:()=>null};v.mode='mobile';v._syncGestureVisibility();
 assert.equal(v._gestureBar.reactive,false,'Mobile leaves app buttons at the bottom reachable');
 v.mode='tablet';v._syncGestureVisibility();assert.equal(v._gestureBar.reactive,true,'Tablet keeps its existing Home control');
 assert.ok(source.includes('global.stage.remove_action(this._homePan)'), 'teardown removes the stage recognizer');

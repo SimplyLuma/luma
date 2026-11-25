@@ -7,6 +7,7 @@
 #include "luma-navigation-sidebar.h"
 #include "luma-ui-private.h"
 #include "luma-tv-frame-private.h"
+#include "luma-window-shape.h"
 
 #ifdef LUMA_HAVE_DESKTOP_APP_INFO
 #include <gio/gdesktopappinfo.h>
@@ -75,6 +76,9 @@ static void apply_window_context(GtkWindow *window, GtkWidget *titlebar,
   else
     gtk_widget_add_css_class(GTK_WIDGET(window), "lumaui-phone-device");
   gtk_window_set_decorated(window, decorated);
+  /* The handheld frame keeps clear of the Shell's status and gesture bars:
+   * the Shell then leaves the window the whole screen. */
+  luma_window_set_insets_itself(window, !decorated);
   gtk_widget_set_visible(titlebar, decorated);
   gtk_widget_set_can_target(titlebar, decorated);
   if (luma_context_get_touch_targets(context))

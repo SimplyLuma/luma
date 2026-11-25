@@ -14,7 +14,7 @@ srpm_sha256=e11d5b0cb6d7736b10bbbdc6867037dc2a32783e0576f38a11563f1a47b9d3e2
 protocol_sha256=e463b7863c97d7be05489b52b15cd0b3a5d8290b51340f62023b47d03b4217e3
 # Luma's own protocol; the developer platform builds its client from the same
 # file (src/luma-platform/ui/meson.build).
-shape_protocol_sha256=a91d4786df709b563614c127ded9e1fe25fa3c515bf06e72836603c46c94eebe
+shape_protocol_sha256=15b37b07e433dc189b6dea7632fdc2cf348da0aa9ccb88dc35bebe8f90aada5d
 capture_protocol_sha256=0f8c54615183658ea91b265196f9bec545f235c9f337060e379ac30e5351bdee
 # wlroots' wlr-layer-shell-unstable-v1 (version 5), vendored as published.
 layer_shell_protocol_sha256=87e0b9c837aecd6977f76f3c47d73088b7159871f5d979dc1840f6cadb5e2ed8
@@ -173,6 +173,10 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/mutter.spec" \
       grep -aFq "zwlr_layer_shell_v1" \
         ./usr/lib64/libmutter-18.so.0.0.0
       grep -aFq "meta_wayland_compositor_set_layer_shell_grants" \
+        ./usr/lib64/libmutter-18.so.0.0.0
+      grep -aFq "_LUMA_WINDOW_INSETS_ITSELF" \
+        ./usr/lib64/libmutter-18.so.0.0.0
+      grep -aFq "meta_window_set_fullscreen_insets" \
         ./usr/lib64/libmutter-18.so.0.0.0
       if grep -aFq "Dropped %u key event" ./usr/lib64/libmutter-18.so.0.0.0; then
         echo "error: this Mutter still drops keys typed during a focus handover" >&2

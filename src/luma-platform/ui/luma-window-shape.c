@@ -3,7 +3,9 @@
 
 /* Binds luma_window_shape_v1 (src/luma-platform/protocols), which Luma's
  * Mutter implements. Off Wayland, or on a compositor without the protocol,
- * every call is a no-op and luma_window_set_aspect_ratio() says so. */
+ * every call is a no-op and luma_window_set_aspect_ratio() says so. On X11,
+ * luma_window_set_insets_itself() sets the _LUMA_WINDOW_INSETS_ITSELF
+ * property instead. */
 #ifdef LUMA_HAVE_WAYLAND
 #include <gdk/wayland/gdkwayland.h>
 #include <wayland-client.h>
@@ -14,11 +16,16 @@ struct wl_registry;
 struct luma_window_shape_manager_v1;
 struct luma_window_shape_v1;
 #endif
+#ifdef LUMA_HAVE_X11
+#include <gdk/x11/gdkx.h>
+#include <X11/Xatom.h>
+#endif
 
 typedef struct {
   struct wl_registry *registry;
   struct luma_window_shape_manager_v1 *manager;
   guint32 manager_name;
+  guint32 manager_version;
 } ShapeDisplay;
 
 typedef struct {
@@ -34,6 +41,9 @@ typedef struct {
   int sent_height;
   int sent_base_width;
   int sent_base_height;
+  gboolean insets_itself;
+  /* What the compositor was last told; -1 when nothing was sent. */
+  int sent_insets;
   gulong realize_handler;
   gulong unrealize_handler;
   gulong layout_handler;
@@ -45,14 +55,16 @@ static GQuark window_quark;
 #ifdef LUMA_HAVE_WAYLAND
 static void
 registry_global(void *data, struct wl_registry *registry, guint32 name,
-                const char *interface, guint32 version G_GNUC_UNUSED) {
+                const char *interface, guint32 version) {
   ShapeDisplay *self = data;
 
   if (self->manager == NULL &&
       g_str_equal(interface, luma_window_shape_manager_v1_interface.name)) {
     self->manager_name = name;
-    self->manager = wl_registry_bind(
-        registry, name, &luma_window_shape_manager_v1_interface, 1);
+    self->manager_version = MIN(version, 2);
+    self->manager = wl_registry_bind(registry, name,
+                                     &luma_window_shape_manager_v1_interface,
+                                     self->manager_version);
   }
 }
 
@@ -136,11 +148,95 @@ measure_base(WindowShape *self, int *base_width, int *base_height) {
                      0);
 }
 
-static void
-window_shape_sync(WindowShape *self) {
 #ifdef LUMA_HAVE_WAYLAND
+/* Returns whether a request went out. */
+static gboolean
+window_shape_sync_aspect(WindowShape *self) {
   int base_width;
   int base_height;
+
+  if (self->width == 0) {
+    if (self->sent_width == 0)
+      return FALSE;
+    luma_window_shape_v1_unset_aspect_ratio(self->shape);
+    self->sent_width = self->sent_height = 0;
+    self->sent_base_width = self->sent_base_height = 0;
+    return TRUE;
+  }
+
+  measure_base(self, &base_width, &base_height);
+  /* A content widget that is not laid out yet has no size; wait for the
+   * layout that gives it one rather than send the whole window as base. */
+  if (self->content != NULL && gtk_widget_get_visible(self->content) &&
+      (gtk_widget_get_width(self->content) <= 0 ||
+       gtk_widget_get_height(self->content) <= 0))
+    return FALSE;
+  if (self->sent_width == self->width && self->sent_height == self->height &&
+      self->sent_base_width == base_width &&
+      self->sent_base_height == base_height)
+    return FALSE;
+  luma_window_shape_v1_set_aspect_ratio(self->shape, self->width, self->height,
+                                        base_width, base_height);
+  self->sent_width = self->width;
+  self->sent_height = self->height;
+  self->sent_base_width = base_width;
+  self->sent_base_height = base_height;
+  return TRUE;
+}
+
+static gboolean
+window_shape_sync_insets(WindowShape *self) {
+  if (self->display->manager_version < 2 ||
+      self->sent_insets == self->insets_itself)
+    return FALSE;
+  luma_window_shape_v1_set_insets_itself(
+      self->shape, self->insets_itself ? LUMA_WINDOW_SHAPE_V1_INSETS_SELF
+                                       : LUMA_WINDOW_SHAPE_V1_INSETS_NONE);
+  self->sent_insets = self->insets_itself;
+  return TRUE;
+}
+#endif
+
+#ifdef LUMA_HAVE_X11
+/* GTK deprecates its X11 backend, not the X11 calls an app still needs. */
+G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+static void
+window_shape_sync_x11(WindowShape *self) {
+  GdkDisplay *display = gdk_surface_get_display(self->surface);
+  Atom atom;
+
+  if (self->sent_insets == self->insets_itself)
+    return;
+  atom = gdk_x11_get_xatom_by_name_for_display(display,
+                                               "_LUMA_WINDOW_INSETS_ITSELF");
+  if (self->insets_itself) {
+    long value = 1;
+
+    XChangeProperty(gdk_x11_display_get_xdisplay(display),
+                    gdk_x11_surface_get_xid(self->surface), atom, XA_CARDINAL,
+                    32, PropModeReplace, (unsigned char *)&value, 1);
+  } else {
+    XDeleteProperty(gdk_x11_display_get_xdisplay(display),
+                    gdk_x11_surface_get_xid(self->surface), atom);
+  }
+  self->sent_insets = self->insets_itself;
+}
+G_GNUC_END_IGNORE_DEPRECATIONS
+#endif
+
+static void
+window_shape_sync(WindowShape *self) {
+#ifdef LUMA_HAVE_X11
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  const gboolean x11 = self->surface != NULL && GDK_IS_X11_SURFACE(self->surface);
+  G_GNUC_END_IGNORE_DEPRECATIONS
+  if (x11) {
+    window_shape_sync_x11(self);
+    return;
+  }
+#endif
+#ifdef LUMA_HAVE_WAYLAND
+  gboolean sent;
 
   if (self->surface == NULL || self->display == NULL)
     return;
@@ -148,44 +244,26 @@ window_shape_sync(WindowShape *self) {
   if (self->shape == NULL) {
     struct wl_surface *wl_surface;
 
-    if (self->width == 0 || self->display->manager == NULL)
+    if ((self->width == 0 && !self->insets_itself) ||
+        self->display->manager == NULL)
       return;
     wl_surface = gdk_wayland_surface_get_wl_surface(self->surface);
     if (wl_surface == NULL)
       return;
     self->shape = luma_window_shape_manager_v1_get_window_shape(
         self->display->manager, wl_surface);
-    self->sent_width = self->sent_height = -1;
-  }
-
-  if (self->width == 0) {
-    if (self->sent_width == 0)
-      return;
-    luma_window_shape_v1_unset_aspect_ratio(self->shape);
+    /* A new object has neither a ratio nor insets. */
     self->sent_width = self->sent_height = 0;
     self->sent_base_width = self->sent_base_height = 0;
-  } else {
-    measure_base(self, &base_width, &base_height);
-    /* A content widget that is not laid out yet has no size; wait for the
-     * layout that gives it one rather than send the whole window as base. */
-    if (self->content != NULL && gtk_widget_get_visible(self->content) &&
-        (gtk_widget_get_width(self->content) <= 0 ||
-         gtk_widget_get_height(self->content) <= 0))
-      return;
-    if (self->sent_width == self->width && self->sent_height == self->height &&
-        self->sent_base_width == base_width &&
-        self->sent_base_height == base_height)
-      return;
-    luma_window_shape_v1_set_aspect_ratio(self->shape, self->width,
-                                          self->height, base_width,
-                                          base_height);
-    self->sent_width = self->width;
-    self->sent_height = self->height;
-    self->sent_base_width = base_width;
-    self->sent_base_height = base_height;
+    self->sent_insets = FALSE;
   }
 
-  /* The request is double-buffered: make sure a commit carries it. */
+  sent = window_shape_sync_aspect(self);
+  sent = window_shape_sync_insets(self) || sent;
+  if (!sent)
+    return;
+
+  /* The requests are double-buffered: make sure a commit carries them. */
   gdk_wayland_surface_force_next_commit(self->surface);
   gdk_surface_queue_render(self->surface);
 #else
@@ -200,6 +278,7 @@ destroy_shape(WindowShape *self) {
   g_clear_pointer(&self->shape, luma_window_shape_v1_destroy);
 #endif
   self->sent_width = self->sent_height = -1;
+  self->sent_insets = -1;
 }
 
 static void
@@ -255,6 +334,7 @@ window_shape_for(GtkWindow *window) {
   self = g_new0(WindowShape, 1);
   self->window = window;
   self->sent_width = self->sent_height = -1;
+  self->sent_insets = -1;
   g_object_set_qdata_full(G_OBJECT(window), window_quark, self,
                           window_shape_free);
   self->realize_handler = g_signal_connect(
@@ -308,4 +388,40 @@ luma_window_set_aspect_content(GtkWindow *window, GtkWidget *content) {
   if (content != NULL)
     g_object_add_weak_pointer(G_OBJECT(content), (gpointer *)&self->content);
   window_shape_sync(self);
+}
+
+gboolean
+luma_window_set_insets_itself(GtkWindow *window, gboolean insets_itself) {
+  WindowShape *self;
+
+  g_return_val_if_fail(GTK_IS_WINDOW(window), FALSE);
+
+  self = window_shape_for(window);
+  self->insets_itself = !!insets_itself;
+  window_shape_sync(self);
+#ifdef LUMA_HAVE_X11
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  if (GDK_IS_X11_DISPLAY(gtk_widget_get_display(GTK_WIDGET(window))))
+    return TRUE;
+  G_GNUC_END_IGNORE_DEPRECATIONS
+#endif
+  {
+    ShapeDisplay *display =
+        shape_display_for(gtk_widget_get_display(GTK_WIDGET(window)));
+
+    return display != NULL && display->manager != NULL &&
+           display->manager_version >= 2;
+  }
+}
+
+gboolean
+luma_window_get_insets_itself(GtkWindow *window) {
+  WindowShape *self;
+
+  g_return_val_if_fail(GTK_IS_WINDOW(window), FALSE);
+
+  if (window_quark == 0)
+    return FALSE;
+  self = g_object_get_qdata(G_OBJECT(window), window_quark);
+  return self != NULL && self->insets_itself;
 }

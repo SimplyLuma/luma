@@ -20,7 +20,8 @@ function run() {
             ['mobile', false, true, true],
         ]) {
             const writes = {};
-            const context = {mode, _manage: () => managed};
+            // A window that does not inset itself starts between the bars.
+            const context = {mode, _manage: () => managed, windowInsets: () => ({top: 10, bottom: 6})};
             const window = {get_transient_for: () => transient ? {} : null,
                 get_monitor: () => Main.layoutManager.primaryIndex};
             configure.call(context, window, {
@@ -30,8 +31,8 @@ function run() {
             });
             check(`${mode}/${transient}/${managed}: placement scope`, expected ?
                 writes.fullscreen === true && writes.size[0] === monitor.width &&
-                writes.size[1] === monitor.height && writes.position[0] === monitor.x &&
-                writes.position[1] === monitor.y : Object.keys(writes).length === 0);
+                writes.size[1] === monitor.height - 16 && writes.position[0] === monitor.x &&
+                writes.position[1] === monitor.y + 10 : Object.keys(writes).length === 0);
         }
         // The prepared runtime owns realized, deliberately unmapped windows.
         // They may still receive an initial configure if presented later.

@@ -38,6 +38,11 @@ if [ -n "${PRESENTATION_SCALE:-}" ]; then
     printf "[org/gnome/desktop/interface]\nscaling-factor=uint32 %s\n" "$PRESENTATION_SCALE" \
         >> "$HOME/.config/glib-2.0/settings/keyfile"
 fi
+if [ "${PRESENTATION_FRACTIONAL:-0}" = 1 ]; then
+    # Fractional monitor scales (logical layout), as Luma's tablets use.
+    printf "[org/gnome/mutter]\nexperimental-features=['scale-monitor-framebuffer', 'xwayland-native-scaling']\n" \
+        >> "$HOME/.config/glib-2.0/settings/keyfile"
+fi
 if [ -n "${PRESENTATION_INITIAL_MODE:-}" ]; then
     # Start the session already in this presentation, as a phone or tablet does.
     printf "[org/project_luma/shell-state]\npresentation-mode='%s'\n" "$PRESENTATION_INITIAL_MODE" \
@@ -92,7 +97,7 @@ dbus-send --system --print-reply --dest=org.freedesktop.DBus / org.freedesktop.D
 # Setters answer only the Shell and Settings; the AppKit fixture drives the
 # presentation itself, so the service (not the fixture) names it trusted.
 export LUMA_SHELL_STATE_TRUSTED="$PRESENTATION_SOURCE/tests/gnome-shell/presentation/appkit-window.py"
-timeout 120 dbus-run-session -- bash -c '
+timeout "${PRESENTATION_TIMEOUT:-120}" dbus-run-session -- bash -c '
   python3 "$PRESENTATION_SOURCE/src/luma-shell-state/luma-shell-state-service" > "$PRESENTATION_OUT/state.log" 2>&1 &
   state=$!
   trap "kill $state 2>/dev/null || true" EXIT

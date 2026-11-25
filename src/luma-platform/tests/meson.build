@@ -119,7 +119,7 @@ test(
 window_shape_test = executable(
   'test-luma-window-shape',
   'test-window-shape.c',
-  dependencies: ui_dep,
+  dependencies: [ui_dep, x11_dep],
 )
 test(
   'window-shape',
