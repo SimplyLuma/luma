@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.111%{?dist}
+Release:        1.luma.112%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -439,7 +439,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
-* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.112
 - Every person's global Flatpak override keeps Luma's records, Flatpak's
   overrides, autostart, user services and the session's runtime sockets from
   every Flatpak, at sign-in and whenever the overrides change
