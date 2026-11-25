@@ -69,14 +69,13 @@ ${between(added, '    get steppedAside()', '        this._render();\n    }')}
 }`)(lipStepsAside, {Urgency});
 assert.match(added, /isMonitorCaptured\(monitor\.index\) && !this\.steppedAside;\n {8}this\.reactive = !this\.steppedAside;/,
     '_place() hides the lip and takes its input while it steps aside');
-assert.match(lipPatch, /\n {5}receive\(notification, quiet = false\) \{\n .*\n\+ {8}if \(lipStepsAside\(this\._stepAside, \{critical: notification\.urgency === MessageTray\.Urgency\.CRITICAL\}\)\)\n\+ {12}quiet = true;/,
+assert.match(lipPatch, /\n {5}receive\(notification, quiet = false\) \{\n .*\n\+ {8}if \(this\._asideFor\(notification\)\) quiet = true;/,
     'receive(): only a critical notification comes up while the lip is aside');
 const lip = Object.assign(new Lip(), {_current: null, visible: true, reactive: true, isOpen: false,
     close() { this.isOpen = false; }, _rest() { this._current = null; },
     _render() { this.visible = !this.steppedAside; this.reactive = !this.steppedAside; },
     receive(notification) {
-        if (!lipStepsAside(this._stepAside, {critical: notification.urgency === Urgency.CRITICAL}))
-            this._current = notification;
+        if (!this._asideFor(notification)) this._current = notification;
         this._render();
     }});
 const lipShown = () => [lip.visible, lip.reactive].join();
