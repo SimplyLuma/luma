@@ -79,6 +79,28 @@ class GlobalOverride(unittest.TestCase):
             self.assertEqual(flatpak_guard.assert_global(runner=runner, path=override), ["xdg-run/luma-permissions"])
             self.assertIn("~/Projects", flatpak_guard.current(override))
 
+    def test_every_flatpak_may_talk_to_the_app_menu_registrar(self):
+        with Session() as session:
+            override = session.home / ".local/share/flatpak/overrides/global"
+            calls = []
+
+            def runner(command, **_keywords):
+                calls.append(command)
+                names = [argument.split("=", 1)[1] for argument in command if argument.startswith("--talk-name=")]
+                override.parent.mkdir(parents=True, exist_ok=True)
+                override.write_text("[Session Bus Policy]\n" + "".join(f"{name}=talk\n" for name in names))
+                return subprocess.CompletedProcess(command, 0, "", "")
+            self.assertEqual(flatpak_guard.assert_default_talk(runner=runner, path=override),
+                             ["com.canonical.AppMenu.Registrar"])
+            self.assertEqual(calls[0], ["flatpak", "override", "--user", "--talk-name=com.canonical.AppMenu.Registrar"])
+            self.assertEqual(flatpak_guard.assert_default_talk(runner=runner, path=override), [])  # idempotent
+            # The person's own choice for the name stays.
+            override.write_text("[Session Bus Policy]\ncom.canonical.AppMenu.Registrar=none\n")
+            self.assertEqual(flatpak_guard.assert_default_talk(runner=runner, path=override), [])
+            self.assertEqual(len(calls), 1)
+            # It is a narrow grant: never a full-control reason.
+            self.assertIn("com.canonical.AppMenu.Registrar", flatpak_guard.narrow_grants()["session_bus"]["talk"]["names"])
+
     @unittest.skipUnless(shutil.which("flatpak"), "needs flatpak")
     def test_flatpak_takes_them_in_a_global_override(self):
         with Session() as session:
