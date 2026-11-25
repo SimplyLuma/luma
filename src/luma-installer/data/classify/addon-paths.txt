@@ -208,7 +208,11 @@
 /usr/libexec/news/*
 /usr/libexec/initial-setup/*
 /usr/share/initial-setup/*
-# web-server configuration of a web application (it goes with that server)
+
+[web-server]
+# Web-server configuration snippets: they go with that server only when the package is the
+# server's own plug-in (a module from [system] or a service of its own); a snippet beside data
+# (javascript-common) or a web application's files does not make a system module.
 /etc/apache2/conf-available/*
 /etc/apache2/sites-available/*
 /etc/httpd/conf.d/*

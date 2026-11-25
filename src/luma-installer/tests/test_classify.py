@@ -1070,6 +1070,30 @@ class BlindAuditRules(unittest.TestCase):
         self.assertTrue(any("another package of its source" in reason for reason in result.reasons))
         self.assertEqual(run(base).kind, c.SYSTEM_MODULE)  # its own unit still decides
 
+    def test_a_siblings_files_named_after_the_request_stay_the_requests(self):
+        source = {"Source": "console-setup"}
+        setup = package("console-setup", "/bin/setupcon", "/usr/bin/ckbcomp", "/usr/share/console-setup/console-setup",
+                        "/usr/share/console-setup/pc105.tree", fields=source,
+                        depends=("console-setup-linux", "keyboard-configuration"))
+        linux = package("console-setup-linux", "/etc/console-setup/compose.ISO-8859-1.inc",
+                        "/usr/lib/systemd/system/console-setup.service", "/usr/lib/systemd/system/keyboard-setup.service",
+                        "/lib/console-setup/keyboard-setup.sh", "/lib/udev/rules.d/90-console-setup.rules",
+                        fields=source)
+        keyboard = package("keyboard-configuration", "/usr/share/console-setup/keyboard",
+                           "/usr/share/initramfs-tools/hooks/console_setup",
+                           "/usr/share/initramfs-tools/scripts/init-top/console_setup", fields=source)
+        self.assertEqual(run(setup, linux, keyboard).kind, c.SYSTEM_MODULE)
+        source = {"Source": "gamemode"}
+        gamemode = package("gamemode", "/etc/security/limits.d/10-gamemode.conf", "/usr/games/gamemoderun",
+                           "/usr/games/gamemodelist", "/usr/libexec/cpucorectl", "/usr/libexec/procsysctl",
+                           fields=source, depends=("gamemode-daemon", "libgamemode0"))
+        daemon = package("gamemode-daemon", "/usr/bin/gamemoded", "/usr/lib/systemd/user/gamemoded.service",
+                         "/usr/share/dbus-1/services/com.feralinteractive.GameMode.service",
+                         "/usr/share/polkit-1/actions/com.feralinteractive.GameMode.policy",
+                         "/usr/share/polkit-1/rules.d/gamemode.rules", fields=source)
+        library = package("libgamemode0", "/usr/lib/x86_64-linux-gnu/libgamemode.so.0", fields=source)
+        self.assertEqual(run(gamemode, daemon, library).choices, (c.WORKSPACE, c.SYSTEM_MODULE))
+
     def test_add_on_of_names_an_application_with_a_window(self):
         readline = package("readline-common", "/usr/share/readline/inputrc", fields={"Source": "readline"})
         library = package("libreadline8t64", "/usr/lib/x86_64-linux-gnu/libreadline.so.8", depends=("readline-common",),
@@ -1100,7 +1124,6 @@ class BlindAuditRules(unittest.TestCase):
     def test_boot_chain_greeters_and_printer_drivers_are_system_modules(self):
         for top in (package("grub2-pc", "/boot/grub2/grub.cfg", "/etc/grub2.cfg", family="rpm"),
                     package("shim-x64", "/boot/efi/EFI/fedora/shimx64.efi", family="rpm"),
-                    package("initramfs-tools-bin", "/usr/lib/initramfs-tools/bin/wait-for-root"),
                     package("terminus-fonts-grub2", "/usr/share/grub/ter-x16n.pf2", family="rpm"),
                     package("lightdm-gtk", "/usr/bin/lightdm-gtk-greeter", "/usr/share/xgreeters/lightdm-gtk-greeter.desktop",
                             family="rpm"),
@@ -1172,11 +1195,48 @@ class BlindAuditRules(unittest.TestCase):
         self.assertEqual(c.classify(Request(data, (), dependents=(panel,), curated=False)).kind, c.WORKSPACE)
 
     def test_etc_only_configuration_and_web_applications(self):
-        profile = package("console-login-helper-messages-profile", "/etc/profile.d/clhm.sh",
+        profile = package("console-login-helper-messages-profile",
+                          "/etc/profile.d/console-login-helper-messages-profile.sh",
+                          "/usr/lib/tmpfiles.d/console-login-helper-messages-profile.conf",
                           "/usr/share/console-login-helper-messages/profile.sh", family="rpm")
         self.assertEqual(run(profile).kind, c.SYSTEM_MODULE)
+        server = package("cobbler", "/usr/bin/cobblerd", "/etc/httpd/conf.d/cobbler.conf",
+                         "/usr/lib/systemd/system/cobblerd.service", family="rpm")
+        self.assertEqual(run(server).kind, c.SYSTEM_MODULE)
+
+    def test_login_shell_snippets_alone_follow_the_shell(self):
+        prompt = package("bash-color-prompt", "/etc/profile.d/bash-color-prompt.sh",
+                         "/usr/share/doc/bash-color-prompt/README.md", "/usr/share/licenses/bash-color-prompt/COPYING",
+                         fields={"Source": "shell-color-prompt"}, family="rpm")
+        self.assertEqual(run(prompt).kind, c.WORKSPACE)
+        completion = package("bash-completion", "/etc/profile.d/bash_completion.sh",
+                             "/usr/share/bash-completion/bash_completion",
+                             "/usr/share/bash-completion/completions-core/7z.bash", depends=("bash",), family="rpm")
+        self.assertEqual(run(completion).kind, c.WORKSPACE)
+        editor = package("nano-default-editor", "/etc/profile.d/nano-default-editor.csh",
+                         "/etc/profile.d/nano-default-editor.sh", "/usr/share/fish/vendor_conf.d/nano-default-editor.fish",
+                         fields={"Source": "nano"}, family="rpm")
+        meta = package("default-editor", depends=("nano-default-editor",), fields={"Source": "nano"}, family="rpm")
+        result = run(meta, editor)
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertIn(c.TRANSITIONAL, result.flags)
+        self.assertFalse(any("system-wide configuration" in reason for reason in result.reasons))
+
+    def test_a_web_server_snippet_beside_data_is_not_a_system_module(self):
+        common = package("javascript-common", "/etc/apache2/conf-available/javascript-common.conf",
+                         "/etc/lighttpd/conf-available/90-javascript-alias.conf",
+                         "/usr/share/lintian/overrides/javascript-common")
+        self.assertEqual(run(common).kind, c.WORKSPACE)
         web = package("phpmyadmin", "/etc/phpmyadmin/apache.conf", "/usr/share/phpmyadmin/index.php")
-        self.assertEqual(run(web).kind, c.SYSTEM_MODULE)
+        self.assertNotIn(c.SYSTEM_MODULE, (run(web).kind,) + run(web).choices)
+
+    def test_initramfs_tools_helpers_are_not_hooks(self):
+        helpers = package("initramfs-tools-bin", "/usr/lib/initramfs-tools/bin/gcc_s1-stub",
+                          "/usr/lib/initramfs-tools/bin/wait-for-root", depends=("libc6", "libgcc-s1", "libudev1"))
+        self.assertEqual(run(helpers).kind, c.WORKSPACE)
+        for path in ("/usr/share/initramfs-tools/scripts/init-top/x", "/usr/share/initramfs-tools/scripts/local-premount/y",
+                     "/etc/initramfs-tools/conf.d/resume"):
+            self.assertEqual(run(package("initramfs-part", path)).kind, c.SYSTEM_MODULE, path)
 
     def test_sudo_front_ends_and_score_file_games(self):
         self.assertEqual(run(package("lxqt-sudo", "/usr/bin/lxsudo", "/usr/bin/lxsu")).kind, c.SYSTEM_TOOL)

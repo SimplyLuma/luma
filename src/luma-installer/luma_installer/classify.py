@@ -273,7 +273,7 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
                           "/usr/lib/systemd/system-sleep/*", "/lib/systemd/system-sleep/*",
                           "/usr/share/plymouth/*", "/usr/lib/plymouth/*")),
     ("boot chain files", ("/boot/*", "/usr/lib/grub/*", "/usr/share/grub/*", "/usr/lib/efi/*", "/usr/lib/shim/*",
-                          "/usr/lib/initramfs-tools/*", "/usr/lib/EXTLINUX/*", "/usr/lib/systemd/boot/*")),
+                          "/usr/lib/EXTLINUX/*", "/usr/lib/systemd/boot/*")),
     ("a display manager's greeter or theme", ("/usr/share/xgreeters/*", "/usr/share/lightdm/lightdm.conf.d/*",
                                               "/etc/lightdm/*", "/usr/share/sddm/themes/*", "/etc/sddm.conf.d/*",
                                               "/usr/lib/sddm/sddm.conf.d/*")),
@@ -293,9 +293,16 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
 STRONG_MARKERS = ("system service", "kernel modules", "DKMS", "firmware", "boot chain", "an init system",
                   "the X server or its drivers", "a display manager's greeter", "a CUPS printer driver")
 # System-wide configuration a package may consist of alone (ADR rule 1): a system module.
-SYSTEM_CONFIGURATION = ("/etc/profile.d/*", "/etc/krb5.conf", "/etc/krb5.conf.d/*", "/etc/security/*", "/etc/ssh/*",
+SYSTEM_CONFIGURATION = ("/etc/krb5.conf", "/etc/krb5.conf.d/*", "/etc/security/*", "/etc/ssh/*",
                         "/etc/issue.d/*", "/etc/motd.d/*", "/usr/lib/motd.d/*",
                         "/etc/environment.d/*", "/usr/lib/environment.d/*", "/etc/ld.so.conf.d/*", "/etc/login.defs")
+# Login-shell snippets: every shell reads them, the workspace's too. Alone (a prompt, completion
+# loading, a default editor) they configure the person's shell; beside system state (tmpfiles.d)
+# or other system-wide configuration they are part of it.
+SHELL_CONFIGURATION = ("/etc/profile.d/*",)
+# Files that never change what a package is: documentation and licences.
+DOCUMENTATION = ("/usr/share/doc/*", "/usr/share/doc-base/*", "/usr/share/man/*", "/usr/share/info/*",
+                 "/usr/share/locale/*", "/usr/share/lintian/*", "/usr/share/bug/*", "/usr/share/licenses/*")
 ASK_MARKERS = ("PAM modules", "a PAM service configuration", "PAM stack profiles", "NSS modules", "a FUSE filesystem",
                "a mount helper", "package manager configuration")
 
@@ -629,24 +636,40 @@ def _system_markers(package: PackageInfo, facts: "_Facts | None" = None, owner: 
     payload = [path for path in package.files if not _neutral(path)]
     if payload and all(_matches(path, PACKAGE_MANAGER_CONFIG) for path in payload):
         found.append(f"package manager configuration: {payload[0]} ({package.name})")
-    plugins = [path for path in payload if _system_plugin(path)]
-    if plugins:
-        found.append(f"a plugin or configuration of a system daemon: {plugins[0]} ({package.name})")
-    if payload and any(_matches(path, SYSTEM_CONFIGURATION) for path in payload) and \
+    plugins = [path for path in payload if _system_plugin(path, web=False)]
+    web = [path for path in payload if _matches(path, data_sections("addon-paths.txt").get("web-server", ()))]
+    if plugins or (web and units):  # a web-server snippet counts only beside the server's own module or a service
+        found.append(f"a plugin or configuration of a system daemon: {(plugins or web)[0]} ({package.name})")
+    config = [path for path in package.files if not _matches(path, DOCUMENTATION)]
+    system = [path for path in config if _matches(path, SYSTEM_CONFIGURATION)]
+    shell = [path for path in config if _matches(path, SHELL_CONFIGURATION)]
+    state = [path for path in config if path.startswith("/usr/lib/tmpfiles.d/")]
+    if (system or (shell and state)) and \
             all(path.startswith(("/etc/", "/usr/lib/tmpfiles.d/")) or _matches(path, SYSTEM_CONFIGURATION)
-                or (path.startswith("/usr/share/") and path.endswith(".sh")) for path in payload):
-        found.append(f"system-wide configuration only: {payload[0]} ({package.name})")
+                or (path.startswith("/usr/share/") and path.endswith(".sh")) for path in config):
+        first = (system or shell)[0]
+        found.append(f"system-wide configuration only: {first} ({package.name})")
     if _matches(package.name, data_sections("addon-paths.txt").get("system-names", ())):
         found.append(f"a CUPS printer driver (named as one: {package.name})")
     return found
 
 
-def _system_plugin(path: str) -> bool:
-    """A file in a system daemon's plugin, module or configuration folder (addon-paths.txt [system];
-    a pattern starting with '=' matches files directly in that folder only)."""
+def _named_after(path: str, name: str) -> bool:
+    """A file named after a package: its name before the first dot, without an ordering
+    prefix ("10-"), equals the package name ('_' and '-' alike)."""
+    stem = re.sub(r"^[0-9]+[-_]", "", Path(path).name).split(".", 1)[0]
+    return stem.replace("_", "-").lower() == name.replace("_", "-").lower()
+
+
+def _system_plugin(path: str, web: bool = True) -> bool:
+    """A file in a system daemon's plugin, module or configuration folder (addon-paths.txt [system],
+    and [web-server] unless ``web`` is false; a pattern starting with '=' matches files directly in
+    that folder only)."""
+    sections = data_sections("addon-paths.txt")
+    patterns = sections.get("system", ()) + (tuple(sections.get("web-server", ())) if web else ())
     return any(fnmatch.fnmatchcase(path, pattern[1:]) and path.count("/") == pattern.count("/")
                if pattern.startswith("=") else fnmatch.fnmatchcase(path, pattern)
-               for pattern in data_sections("addon-paths.txt").get("system", ()))
+               for pattern in patterns)
 
 
 def _service_markers(reason: str) -> bool:
@@ -1283,8 +1306,15 @@ def _classify(request: Request) -> Classification:
         if runs:  # a unit that runs the request's own daemon program (nginx and nginx-common) is its own
             markers[name] = [f"system service {Path(runs[0]).name} ({name})"]
         elif markers[name]:
-            facts.because(f"system parts of {name}, another package of its source, stay with it ({markers[name][0]})")
-            markers[name] = []
+            # its files named after the request (console-setup.service in console-setup-linux,
+            # gamemode.rules in gamemode-daemon) are the request's own; only the rest stay with it
+            named = tuple(path for path in sibling.files if _named_after(path, top.name))
+            kept = _system_markers(PackageInfo(name, sibling.version, sibling.family, fields=sibling.fields,
+                                               depends=sibling.depends, files=named), None, owner, False) if named else []
+            moved = [reason for reason in markers[name] if reason not in kept]
+            if moved:
+                facts.because(f"system parts of {name}, another package of its source, stay with it ({moved[0]})")
+            markers[name] = kept
     other_services = [reason for package in others for reason in _system_markers(package)
                       if _service_markers(reason)]
     if other_services:
