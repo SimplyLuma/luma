@@ -745,6 +745,16 @@
       "max_count": 4
     },
     {
+      "id": "connect-sync-card-names-cut",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "states": ["sync-lower", "newkey-lower"],
+      "reason": "Ruling 2026-11-24 (Website), connect-sync-card-names on the six-row page: in the scrolled states the top edge cuts What syncs, whose first words showing are Apps installed's line; the reference names the card after them and the comparator pairs it with that row in Settings.",
+      "subject": "^card \"Installs them on your other computers · offered on other devices\"$",
+      "prop": "^(size|position)$",
+      "max_count": 2
+    },
+    {
       "id": "connect-sync-restore-artwork",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["valet-restore"],
@@ -811,12 +821,13 @@
       "id": "connect-sync-clipped-card",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync"],
-      "states": ["newkey-lower"],
-      "reason": "The new-key page has no storage bar, so at its deepest scroll the window's top edge still cuts What syncs. The reference measures that card whole (above the window too), Settings only where it shows, so its visible rows sit about 214 px apart from it in the two; their places on the page agree within the whole-pixel rows' drift.",
+      "states": ["sync-lower", "newkey-lower"],
+      "reason": "Ruling 2026-11-24 (Website), on the six-row page: in the scrolled states the scroller's top edge cuts What syncs through Apps installed's line. The reference measures what crosses that edge whole, Settings only where it shows, so the line and its package tile differ in place or in whether they count as shown. Only the elements crossing the top edge; anything below it is a real difference.",
       "group": "row groups",
-      "subject": "^text \"(Off: each device|Keyboard|Layouts and your|Wi-Fi networks|Networks and their|Passwords and sign-ins|Never your SSH|Browser|Viola’s bookmarks)",
-      "prop": "^position$",
-      "max_delta": 230
+      "subject": "^(text \"Installs them on your other computers|icon package$)",
+      "prop": "^(position|missing|extra)$",
+      "max_delta": 8,
+      "max_count": 3
     },
     {
       "id": "connect-sync-newkey-rewrap",
