@@ -27,6 +27,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from .errors import InstallerError
@@ -191,7 +192,8 @@ def _state_path(app_id: str) -> Path:
     return _data_home() / "luma" / "installer" / "permission-backups" / f"{app_id}.luma.json"
 
 
-def apply(app_id: str, level_name: str, folders: list[str], *, runner=subprocess.run, declared: list[str] | None = None) -> list[str]:
+def apply(app_id: str, level_name: str, folders: list[str], *, runner=subprocess.run, declared: list[str] | None = None,
+          force: bool = False) -> list[str]:
     """Make the Flatpak's override say exactly: the person's own override, Luma's exclusions, Luma's grants."""
     if not _APP_ID.fullmatch(app_id):
         raise InstallerError("The Flatpak application ID is invalid.")
@@ -207,18 +209,15 @@ def apply(app_id: str, level_name: str, folders: list[str], *, runner=subprocess
     _backup_once(app_id, root)
     backup = json.loads((root / "luma/installer/permission-backups" / f"{app_id}.json").read_text(encoding="utf-8"))
     override = root / "flatpak" / "overrides" / app_id
-    from .flatpak_guard import FIRST_PARTY_SHARED, declared_exclusions
-    # What it declares inside Luma's own places stays taken away (flatpak_guard,
-    # which also decides whether a first-party name is Luma's own copy).
-    guarded = [f"--nofilesystem={name}" for name in declared_exclusions(declared)
-               if name not in FIRST_PARTY_SHARED.get(app_id, ())]
-    arguments = [*guarded, *exclusions(app_id, declared), *grants(level_name, folders)]
+    arguments = [*exclusions(app_id, declared), *grants(level_name, folders)]
     wanted = {"arguments": arguments}
     state = _state_path(app_id)
     try:
-        if json.loads(state.read_text(encoding="utf-8")) == wanted and override.exists():
+        recorded = json.loads(state.read_text(encoding="utf-8"))
+        if not force and {"arguments": recorded.get("arguments")} == wanted and \
+                recorded.get("override_sha256") == _digest(override):
             return arguments
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
         pass
     # Back to the person's own override (never wider than the bundle itself), then Luma's lines on top.
     original = narrow_override(backup.get("original_override"), metadata)
@@ -237,9 +236,41 @@ def apply(app_id: str, level_name: str, folders: list[str], *, runner=subprocess
             raise InstallerError("The app's file access could not be saved.") from error
         if done.returncode:
             raise InstallerError("The app's file access could not be saved: " + (done.stderr or "").strip()[-200:])
+    # What it would reach inside Luma's own places stays taken away, as flatpak spells it.
+    from .flatpak_guard import guard_application, installations_of
+    installations, shared = installations_of(app_id)
+    if installations:
+        try:
+            guard_application(app_id, installations, shared, runner=runner)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"luma-flatpak-guard: {app_id}: {error}", file=sys.stderr)
     state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    state.write_text(json.dumps(wanted), encoding="utf-8")
+    state.write_text(json.dumps({**wanted, "override_sha256": _digest(override)}), encoding="utf-8")
     return arguments
+
+
+def _digest(path: Path) -> str:
+    import hashlib
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def reassert(app_id: str, *, store=None, runner=subprocess.run) -> bool:
+    """Luma's permission store decides: an override that changed since Luma last wrote it
+    (by the application, or anyone) is written again from Luma's record. True if rewritten."""
+    if store is None or not store.store.lookup("luma", "files").get(app_id):
+        return False
+    state = _state_path(app_id)
+    try:
+        recorded = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        recorded = {}
+    if isinstance(recorded, dict) and recorded.get("override_sha256") == _digest(_data_home() / "flatpak/overrides" / app_id):
+        return False
+    apply(app_id, store.level(app_id), store.named_folders(app_id), runner=runner, force=True)
+    return True
 
 
 def forget(app_id: str) -> None:

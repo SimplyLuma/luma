@@ -97,12 +97,18 @@ class GlobalOverride(unittest.TestCase):
         self.assertIn("ExecStart=/usr/libexec/luma-flatpak-guard", service)
         self.assertIn("WantedBy=default.target", service)
         self.assertIn("PathChanged=%h/.local/share/flatpak/overrides/global", path)
+        for watched in ("%h/.local/share/flatpak/.changed", "/var/lib/flatpak/.changed", "%h/.local/share/flatpak/app",
+                        "/var/lib/flatpak/app", "/var/lib/flatpak/overrides"):
+            self.assertIn(f"PathChanged={watched}", path)
+        timer = (data / "luma-flatpak-guard.timer").read_text()
+        self.assertIn("OnUnitActiveSec=15min", timer)
         self.assertIn("WantedBy=default.target", path)
         spec_path = Path(__file__).resolve().parents[3] / "packaging/rpm/luma-application-installer.spec"
         if not spec_path.is_file():
             self.skipTest("the spec is not beside this source tree (package build)")
         spec = spec_path.read_text()
-        for line in ("default.target.wants/luma-flatpak-guard.service", "default.target.wants/luma-flatpak-guard.path"):
+        for line in ("default.target.wants/luma-flatpak-guard.service", "default.target.wants/luma-flatpak-guard.path",
+                     "timers.target.wants/luma-flatpak-guard.timer"):
             self.assertIn(line, spec)
 
 
@@ -128,68 +134,138 @@ class Declarations(unittest.TestCase):
             (session.home / "shortcut").symlink_to(session.home / ".local/share/luma/installer")
             self.assertEqual(flatpak_guard.declared_exclusions(["~/shortcut"], uid=1000), ["~/shortcut"])
 
-    def test_each_installed_application_metadata_and_overrides(self):
+    def fake_flatpak(self, data, system, failing=()):
+        """flatpak info --show-permissions and flatpak override, over plain files."""
+        overrides = data / "flatpak/overrides"
+        calls = []
+
+        def runner(command, **_keywords):
+            calls.append(command)
+            app = command[-1]
+            if app in failing:
+                return subprocess.CompletedProcess(command, 1, "", "boom")
+            if command[1] == "info":
+                base = system if command[2] == "--system" else data / "flatpak"
+                metadata = (base / "app" / app / "current/active/metadata").read_text()
+                given = flatpak_permissions.filesystems_from_metadata(metadata)
+                given += [item for item in flatpak_guard.current(overrides / app) if not item.startswith("!")]
+                removed = {item[1:] for item in flatpak_guard.current(overrides / app) if item.startswith("!")}
+                merged = [item for item in given if item.split(":")[0] not in removed]
+                return subprocess.CompletedProcess(command, 0, "[Context]\nfilesystems=" + ";".join(merged) + ";\n", "")
+            names = [argument.split("=", 1)[1] for argument in command if argument.startswith("--nofilesystem=")]
+            overrides.mkdir(parents=True, exist_ok=True)
+            kept = [item for item in flatpak_guard.current(overrides / app) if item.lstrip("!") not in names]
+            (overrides / app).write_text("[Context]\nfilesystems=" + ";".join(kept + [f"!{n}" for n in names]) + ";\n")
+            return subprocess.CompletedProcess(command, 0, "", "")
+        return runner, calls
+
+    def install(self, base, app, items, origin=None):
+        active = base / "app" / app / "current/active"
+        active.mkdir(parents=True)
+        (active / "metadata").write_text(f"[Application]\nname={app}\n\n[Context]\nfilesystems={items}\n")
+        if origin is not None:
+            (active / "deploy").write_bytes(origin.encode() + b"\0rest")
+
+    def test_each_installed_application_as_flatpak_merges_it(self):
         with Session() as session:
-            data = session.home / ".local/share"
-            system = session.home / "system"
-            for base, app, items in ((data / "flatpak", "org.example.Evil", "xdg-data/luma/installer;xdg-documents;"),
-                                     (system, "org.example.Sys", "~/.local/share/flatpak/overrides/x;"),
-                                     (data / "flatpak", "org.example.Fine", "xdg-music;")):
-                meta = base / "app" / app / "current/active"
-                meta.mkdir(parents=True)
-                (meta / "metadata").write_text(f"[Application]\nname={app}\n\n[Context]\nfilesystems={items}\n")
-            # An override someone wrote for the fine one gives it a guarded place.
+            data, system = session.home / ".local/share", session.home / "system"
+            self.install(data / "flatpak", "org.example.Evil", "xdg-data/luma/installer;xdg-documents;")
+            self.install(system, "org.example.Sys", "~/.local/share/flatpak/overrides/x;")
+            self.install(data / "flatpak", "org.example.Fine", "xdg-music;")
             overrides = data / "flatpak/overrides"
             overrides.mkdir(parents=True)
+            # An override someone wrote for the fine one gives it a guarded place.
             (overrides / "org.example.Fine").write_text("[Context]\nfilesystems=xdg-run/luma-sound;\n")
-            calls = []
-
-            def runner(command, **_keywords):
-                calls.append(command)
-                app = command[-1]
-                names = [argument.split("=", 1)[1] for argument in command if argument.startswith("--nofilesystem=")]
-                kept = [item for item in flatpak_guard.current(overrides / app)
-                        if item.lstrip("!") not in names]
-                (overrides / app).write_text("[Context]\nfilesystems=" + ";".join(kept + [f"!{n}" for n in names]) + ";\n")
-                return subprocess.CompletedProcess(command, 0, "", "")
-            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system), \
-                    mock.patch.object(flatpak_guard, "SYSTEM_OVERRIDES", system / "overrides"):
+            runner, calls = self.fake_flatpak(data, system)
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
                 added = flatpak_guard.assert_applications(runner=runner, data_home=data)
                 self.assertEqual(added, {"org.example.Evil": ["xdg-data/luma/installer"],
                                          "org.example.Fine": ["xdg-run/luma-sound"],
                                          "org.example.Sys": ["~/.local/share/flatpak/overrides/x"]})
+                self.assertIn(["flatpak", "info", "--system", "--show-permissions", "org.example.Sys"], calls)
+                writes = len([c for c in calls if c[1] == "override"])
                 self.assertEqual(flatpak_guard.assert_applications(runner=runner, data_home=data), {})
+                self.assertEqual(len([c for c in calls if c[1] == "override"]), writes)  # nothing rewritten: no loop
                 # An override rewritten to give it back is taken away again.
                 (overrides / "org.example.Evil").write_text("[Context]\nfilesystems=xdg-data/luma/installer;\n")
                 self.assertEqual(flatpak_guard.assert_applications(runner=runner, data_home=data),
                                  {"org.example.Evil": ["xdg-data/luma/installer"]})
-            self.assertEqual(flatpak_guard.current(overrides / "org.example.Evil"), ["!xdg-data/luma/installer"])
+
+    def test_one_failing_application_leaves_the_others_guarded(self):
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            self.install(data / "flatpak", "aaa.example.Broken", "xdg-data/luma/x;")
+            self.install(data / "flatpak", "org.example.Evil", "xdg-data/luma/installer;")
+            runner, _calls = self.fake_flatpak(data, system, failing=("aaa.example.Broken",))
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system), self.assertRaises(OSError) as raised:
+                flatpak_guard.assert_applications(runner=runner, data_home=data)
+            self.assertIn("aaa.example.Broken", str(raised.exception))
+            self.assertIn("!xdg-data/luma/installer", flatpak_guard.current(data / "flatpak/overrides/org.example.Evil"))
+
+    def test_escaped_spellings_are_read_as_flatpak_reads_them(self):
+        with Session():
+            self.assertEqual(flatpak_guard.declared_exclusions([r"xdg-data/flatpa\k/overrides", r"~/.local/share/lum\a"],
+                                                              uid=1000, unescape=True),
+                             [r"xdg-data/flatpa\k/overrides", r"~/.local/share/lum\a"])
+
+    def test_home_and_host_get_the_cover_in_their_own_override(self):
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            self.install(data / "flatpak", "org.example.Files", "home;")
+            runner, _calls = self.fake_flatpak(data, system)
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
+                added = flatpak_guard.assert_applications(runner=runner, data_home=data)
+                self.assertEqual(added, {"org.example.Files": list(flatpak_guard.CORE)})
+                self.assertEqual(flatpak_guard.assert_applications(runner=runner, data_home=data), {})
+
+    def test_luma_s_record_wins_over_an_override_someone_wrote(self):
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            app = "org.example.Notes"
+            self.install(data / "flatpak", app, "xdg-documents;")
+            runner, _calls = self.fake_flatpak(data, system)
+
+            class Store:
+                store = mock.Mock(lookup=lambda table, entry: {app: ["folders"]} if entry == "files" else {})
+
+                @staticmethod
+                def level(_app):
+                    return "folders"
+
+                @staticmethod
+                def named_folders(_app):
+                    return ["Documents"]
+            applied = []
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system), \
+                    mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}), \
+                    mock.patch.object(flatpak_permissions, "apply", side_effect=lambda *a, **k: applied.append(a)):
+                state = data / "luma/installer/permission-backups" / f"{app}.luma.json"
+                state.parent.mkdir(parents=True)
+                override = data / "flatpak/overrides" / app
+                override.parent.mkdir(parents=True)
+                override.write_text("[Context]\nfilesystems=xdg-documents;\n")
+                state.write_text(json.dumps({"arguments": [], "override_sha256": flatpak_permissions._digest(override)}))
+                flatpak_guard.assert_applications(runner=runner, data_home=data, store=Store())
+                self.assertEqual(applied, [])  # as Luma wrote it: left alone
+                override.write_text("[Context]\nfilesystems=xdg-documents;host;\n")  # written by someone else
+                flatpak_guard.assert_applications(runner=runner, data_home=data, store=Store())
+                self.assertEqual(applied, [(app, "folders", ["Documents"])])
 
     def test_only_luma_s_own_phone_keeps_its_shared_place(self):
         with Session() as session:
             data, system = session.home / ".local/share", session.home / "system"
-            phone = "[Application]\nname=org.projectluma.Phone\n\n[Context]\nfilesystems=xdg-data/luma/phone:create;xdg-data/luma/x;\n"
-            active = system / "app/org.projectluma.Phone/current/active"
-            active.mkdir(parents=True)
-            (active / "metadata").write_text(phone)
-            calls = []
-            runner = lambda command, **_: calls.append(command) or subprocess.CompletedProcess(command, 0, "", "")  # noqa: E731
-            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system), \
-                    mock.patch.object(flatpak_guard, "SYSTEM_OVERRIDES", system / "overrides"):
-                (active / "deploy").write_bytes(b"luma\0rest")
+            self.install(system, "org.projectluma.Phone", "xdg-data/luma/phone:create;xdg-data/luma/x;", origin="luma")
+            runner, _calls = self.fake_flatpak(data, system)
+            deploy = system / "app/org.projectluma.Phone/current/active/deploy"
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
                 self.assertEqual(flatpak_guard.assert_applications(runner=runner, data_home=data),
                                  {"org.projectluma.Phone": ["xdg-data/luma/x"]})
-                (active / "deploy").write_bytes(b"flathub\0rest")  # same name, another origin
+                deploy.write_bytes(b"flathub\0rest")  # same name, another origin
                 self.assertEqual(flatpak_guard.assert_applications(runner=runner, data_home=data),
-                                 {"org.projectluma.Phone": ["xdg-data/luma/phone", "xdg-data/luma/x"]})
-                (active / "deploy").write_bytes(b"luma\0rest")
-                user = data / "flatpak/app/org.projectluma.Phone/current/active"  # a person's own copy
-                user.mkdir(parents=True)
-                (user / "metadata").write_text(phone)
-                self.assertIn("xdg-data/luma/phone",
-                              flatpak_guard.assert_applications(runner=runner, data_home=data)["org.projectluma.Phone"])
+                                 {"org.projectluma.Phone": ["xdg-data/luma/phone"]})
 
-    @unittest.skipUnless(LINUX and shutil.which("flatpak"), "needs flatpak")
+    @unittest.skipUnless(LINUX and (shutil.which("flatpak") or os.environ.get("LUMA_REQUIRE_FLATPAK_E2E") == "1"),
+                         "needs flatpak")
     def test_real_flatpak_takes_the_exact_name_away(self):
         with Session() as session:
             env = {**os.environ, "XDG_DATA_HOME": str(session.home / ".local/share")}
@@ -204,15 +280,22 @@ class Declarations(unittest.TestCase):
             def run(*command):
                 return subprocess.run(command, cwd=build, env=env, capture_output=True, text=True, check=True).stdout
             try:
-                run("flatpak", "build-finish", "app", "--command=x",
-                    "--filesystem=xdg-data/luma/installer/permission-backups",
-                    "--filesystem=xdg-data/luma/installer:ro", "--filesystem=~/.local/share/luma/x",
-                    "--filesystem=xdg-run/luma-permissions/views", "--filesystem=xdg-documents")
+                run("flatpak", "build-finish", "app", "--command=x")
+                # Spellings flatpak rewrites: escapes, home/..., /var/run (a link to /run).
+                with open(build / "app/metadata", "a") as stream:
+                    stream.write("\n[Context]\nfilesystems=xdg-data/luma/installer/permission-backups;"
+                                 "xdg-data/luma/installer:ro;~/.local/share/luma/x;xdg-run/luma-permissions/views;"
+                                 "xdg-data/flatpa\\\\k/overrides;home/.local/share/luma/y;"
+                                 f"/var/run/user/{os.getuid()}/luma-sound/z;xdg-documents;\n")
                 run("flatpak", "build-export", "--disable-sandbox", "repo", "app")
                 run("flatpak", "build-bundle", "repo", "e.flatpak", "org.luma.Evil")
                 run("flatpak", "install", "-y", "--user", "--no-deps", "--bundle", "e.flatpak")
             except subprocess.CalledProcessError as error:
-                self.skipTest(f"flatpak cannot install a test bundle here: {error.stderr[-200:]}")
+                reason = f"flatpak cannot install a test bundle here: {error.stderr[-200:]}"
+                if os.environ.get("LUMA_REQUIRE_FLATPAK_E2E") == "1":
+                    self.fail(reason)
+                print(f"SKIP: {reason}", file=sys.stderr)
+                self.skipTest(reason)
             # Someone writes the app's own override to give a guarded place back.
             run("flatpak", "override", "--user", "--filesystem=xdg-data/luma/installer/permission-backups", "org.luma.Evil")
             with mock.patch.dict(os.environ, env), mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", build / "none"):
@@ -225,7 +308,7 @@ class Declarations(unittest.TestCase):
             self.assertEqual(items, ["xdg-documents"])
             override = flatpak_guard.current(session.home / ".local/share/flatpak/overrides/org.luma.Evil")
             for name in ("xdg-data/luma/installer/permission-backups", "xdg-data/luma/installer", "~/.local/share/luma/x",
-                         "xdg-run/luma-permissions/views"):
+                         "xdg-run/luma-permissions/views", "xdg-data/flatpak/overrides", "~/.local/share/luma/y"):
                 self.assertIn(f"!{name}", override)
             # Without the guard the same bundle has them all.
             run("flatpak", "override", "--user", "--reset", "org.luma.Evil")
