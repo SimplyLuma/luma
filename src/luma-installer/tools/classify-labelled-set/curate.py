@@ -20,6 +20,7 @@ fixed-seed 5 % sample of the unanimous ones, goes to the review queue (review_qu
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import gzip
 import io
 import json
@@ -258,6 +259,53 @@ def classify_rows(rows: list[dict], release: str) -> dict[str, c.Classification]
     return out
 
 
+def archive_launchers(rows: list[dict], appstream: dict[str, set[str]]) -> set[str]:
+    """Packages of the archive with a launcher a person sees: an AppStream desktop application,
+    or a target row's visible launcher (inspected) or /usr/share/applications entry (index)."""
+    found = {name for name, kinds in appstream.items() if kinds & {"desktop-application", "desktop"}}
+    for row in rows:
+        package = row["package"]
+        if package.get("inspected"):
+            visible = any(entry.get("no_display") is not True and not entry.get("terminal")
+                          for entry in package.get("desktop", ()))
+        else:
+            visible = any(fnmatchcase(path, "/usr/share/applications/*.desktop") for path in package["files"])
+        if visible:
+            found.add(package["name"])
+    return found
+
+
+def archive_host(package: c.PackageInfo, launchers: set[str], by_source: dict[str, set[str]]) -> str:
+    """The application an inert package is made for, found in the whole archive when the request
+    does not bring it: its source or a name prefix whose packages have a launcher, with the
+    package's own files in that application's directories (none at all: transitional)."""
+    if re.search(r"-(dev|dbg|doc)$", package.name):
+        return ""
+    parts = package.name.split("-")
+    roots = [c._source(package)] + ["-".join(parts[:index]) for index in range(len(parts) - 1, 0, -1)]
+    payload = [path for path in c._payload(package) if not path.startswith("/usr/include/")]
+    for root in dict.fromkeys(root for root in roots if root != package.name and len(root) > 2):
+        apps = sorted(name for name in by_source.get(root, set()) | {root} if name in launchers)
+        inside = [path for path in payload if re.search(rf"/{re.escape(root)}[-_/]", path)]
+        if apps and (2 * len(inside) > len(payload) or not c._payload(package)):
+            return root if root in by_source.get(root, ()) else apps[0]
+    return ""
+
+
+def with_archive_host(package: c.PackageInfo, result: c.Classification, launchers: set[str],
+                      by_source: dict[str, set[str]]) -> c.Classification:
+    """An inert workspace package made for an application the archive has: that application's add-on."""
+    if result.kind != c.WORKSPACE or result.choices or result.refused or result.add_on_of:
+        return result
+    host = archive_host(package, launchers, by_source)
+    if not host:
+        return result
+    return dataclasses.replace(result, kind=c.APPLICATION, default=c.APPLICATION, add_on_of=host,
+                               flags=result.flags + (c.APPLICATION_ADD_ON,),
+                               reasons=(f"data or plugins for the application {host} (in the archive, not in "
+                                        "the request): added to that application's tree",) + result.reasons)
+
+
 def needs_file(row: dict, result: c.Classification) -> bool:
     files = row["package"]["files"]
     return result.kind in (c.CHOICE, c.SYSTEM_TOOL, c.APPLICATION) or any(
@@ -301,6 +349,13 @@ def curate(family: str, meta: Path, work: Path, names: list[str], commit: str) -
     results = classify_rows(rows, release)
     mapping = read_map()
     appstream = appstream_types(meta, family)
+    launchers = archive_launchers(rows, appstream)
+    by_source: dict[str, set[str]] = defaultdict(set)
+    for name, fields in (bc.load_ubuntu(meta) if family == "deb" else bc.load_fedora(meta)).items():
+        by_source[(fields.get("Source") or name).split()[0]].add(name)
+    for row in rows:
+        name = row["package"]["name"]
+        results[name] = with_archive_host(info(row["package"]), results[name], launchers, by_source)
     tags = debtags(meta) if family == "deb" else {}
     groups = comps_groups(meta) if family == "rpm" else {}
     if family == "rpm":
@@ -390,6 +445,13 @@ def popularity(meta: Path, family: str, names: list[str]) -> tuple[dict[str, flo
     return weight, weight
 
 
+def fill_add_on_of(reviewed: dict, candidate: dict) -> None:
+    """A reviewed "application" without a host takes the candidate's add_on_of (the decision stays)."""
+    if reviewed.get("kind") == candidate.get("kind") == c.APPLICATION and candidate.get("add_on_of") and \
+            not reviewed.get("add_on_of") and not reviewed.get("choices"):
+        reviewed["add_on_of"] = candidate["add_on_of"]
+
+
 def finalize(meta: Path, candidates: list[Path], out: Path, queues: Path, review: int,
              keep: Path | None = None) -> dict:
     """Recompute opinions, keep the harm-relevant queue, rank it by installs and mark the top
@@ -411,6 +473,7 @@ def finalize(meta: Path, candidates: list[Path], out: Path, queues: Path, review
             for name, entry in kept_entries[release].items():
                 if name in data["entries"]:
                     data["entries"][name]["agreement"] = "reviewed"
+                    fill_add_on_of(entry, data["entries"][name])
             data["list_version"] = int(previous.get("list_version", 1)) + 1
         family = "deb" if release.startswith("ubuntu") else "rpm"
         rows, unanimous, audited = review_queue.queue_rows(data["entries"], release)
