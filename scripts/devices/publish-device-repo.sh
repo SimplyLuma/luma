@@ -41,10 +41,13 @@ for rpm_file in "$@"; do
   [ -f "$rpm_file" ] || fail "no such package: $rpm_file"
   added[$(rpm -qp --nosignature --qf '%{NAME}.%{ARCH}' "$rpm_file")]=1
 done
+# A first publication starts from an empty repository (no Packages/*.rpm).
+shopt -s nullglob
 for rpm_file in "$current"/Packages/*.rpm; do
   key=$(rpm -qp --nosignature --qf '%{NAME}.%{ARCH}' "$rpm_file")
   [ -n "${added[$key]:-}" ] || cp -a "$rpm_file" "$new/Packages/"
 done
+shopt -u nullglob
 cp -a "$@" "$new/Packages/"
 
 fpr=$(luma_os_gpg_fingerprint)
