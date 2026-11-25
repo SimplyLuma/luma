@@ -194,8 +194,11 @@ class Proof:
         probe = ""
         for _attempt in range(4):
             # Stop whatever keyring the session (or D-Bus activation) started, then one with a throwaway password.
+            # The secret portal keeps each app's secret in the login keyring: a new login keyring can't open the apps'
+            # own keyring files from an earlier run ("couldn't calculate mac"), so those TEST-ONLY files go with it.
             self.ssh(name, f"systemctl --user -M {USER}@ stop gnome-keyring-daemon.service gnome-keyring-daemon.socket 2>/dev/null; "
-                           f"pkill -u {USER} -f gnome-keyring-daemon; sleep 2; rm -f {HOME}/.local/share/keyrings/login.keyring", check=False)
+                           f"pkill -u {USER} -f gnome-keyring-daemon; sleep 2; rm -f {HOME}/.local/share/keyrings/login.keyring "
+                           f"{HOME}/.var/app/*/data/keyrings/default.keyring", check=False)
             self.user(name, "head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=secrets --daemonize >/dev/null; sleep 3", check=False)
             probe = self.user(name, "python3 -c \"import gi; gi.require_version('Secret','1'); from gi.repository import Secret; "
                                     "print(Secret.Collection.for_alias_sync(Secret.Service.get_sync(Secret.ServiceFlags.LOAD_COLLECTIONS, None), "
