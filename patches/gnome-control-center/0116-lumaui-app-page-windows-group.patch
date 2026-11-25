@@ -140,7 +140,7 @@ index 0000000..0353ad1
 +  GtkBox *card = cf_group (v, "Windows", NULL);
 +  gtk_widget_set_name (gtk_widget_get_parent (GTK_WIDGET (card)), "ap-windows");
 +  const char *title = "Reopen with your windows";
-+  const char *line = self_out ? "This app doesn't reopen its windows"
++  const char *line = self_out ? "This app doesn’t reopen its windows"
 +                              : "After a restart, and when you continue on another device";
 +  GtkWidget *visual = luma_switch_new (FALSE);
 +  gtk_switch_set_active (GTK_SWITCH (visual), on);

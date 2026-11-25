@@ -48,6 +48,8 @@ for mode in ${MODES:-dark light}; do
   scheme=$([ "$mode" = dark ] && echo prefer-dark || echo prefer-light)
   # The conform backdrops: #808080 for light, the reference's dark desktop for dark.
   backdrop=$([ "$mode" = dark ] && echo '#0f1218' || echo '#808080')
+  # A phone lip card is the dark lip material in both modes, over #0f1218.
+  [ "$posture" = phone ] && backdrop='#0f1218'
   cat >"$out/config/glib-2.0/settings/keyfile" <<KEYFILE
 [org/gnome/shell]
 welcome-dialog-last-shown-version='999'

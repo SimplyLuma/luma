@@ -81,6 +81,38 @@ function cardOf(banner) {
     return find(global.stage)?.get_parent() ?? null;
 }
 
+// The pixel pass's backdrop: only the card and the desktop background show
+// (no home widgets, no status bar), over the plain #0f1218. Returns undo.
+function isolate(card) {
+    const keep = new Set();
+    for (const end of [card, Main.layoutManager._backgroundGroup]) {
+        for (let a = end; a; a = a.get_parent())
+            keep.add(a);
+    }
+    const hidden = [];
+    const walk = actor => {
+        for (const child of actor.get_children()) {
+            if (child === card || child === Main.layoutManager._backgroundGroup)
+                continue;
+            if (keep.has(child)) {
+                walk(child);
+            } else if (child.visible) {
+                child.hide();
+                hidden.push(child);
+            }
+        }
+    };
+    walk(global.stage);
+    return () => hidden.forEach(actor => actor.show());
+}
+
+async function isolated(name, card) {
+    const undo = isolate(card);
+    await sleep(300);
+    await shoot(name, card);
+    undo();
+}
+
 async function phone() {
     const p = Main.presentation;
     p._snapshot({...(p._state ?? {}), presentation: {...(p._state?.presentation ?? {}), effective: 'mobile', selected: 'mobile'}});
@@ -89,11 +121,11 @@ async function phone() {
     banner.offerApp({device: 'ThinkPad', app: NOTES, document: 'Packing list', others: 7,
         taken: Date.now() / 1000 - 240}, () => {}, () => {});
     await sleep(900);
-    await shoot('offer', cardOf(banner));
+    await isolated('offer', cardOf(banner));
     banner.restoringApp({device: 'ThinkPad', app: NOTES, document: 'Packing list'});
     banner._started = GLib.get_monotonic_time() - 14 * 1000 * 1000;   // the reference's bar at 70 %
     await sleep(900);
-    await shoot('restoring', cardOf(banner));
+    await isolated('restoring', cardOf(banner));
     banner.close();
     await sleep(1200);
     banner.result({result: RESULT, apps: APPS, device: 'ThinkPad', at: Date.now() / 1000 - 240});
