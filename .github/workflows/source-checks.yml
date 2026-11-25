@@ -44,6 +44,8 @@ jobs:
         run: |
           gjs -m tests/gnome-shell/presentation/status-glyphs.js
           gjs -m tests/gnome-shell/presentation/cellular-status.js
+      - name: Handheld bars give way to an application's own fullscreen
+        run: node tests/gnome-shell/presentation/client-fullscreen-bars.js
   public-source-contracts:
     strategy:
       fail-fast: false

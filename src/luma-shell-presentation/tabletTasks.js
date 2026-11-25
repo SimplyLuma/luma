@@ -610,8 +610,9 @@ export class TabletTasks {
             this.home._gestureBar.set_position(m.x, m.y + m.height - 28 * this.home._scale);
             this.home._gestureBar.set_size(m.width, 28 * this.home._scale);
         }
-        if (this.home._gestureBar) this.home._gestureBar.visible = this.enabled
-            ? !Main.sessionMode.isLocked && !this._switcherPopup : this.home.mode === 'mobile' && !Main.sessionMode.isLocked;
+        // The bar steps aside for an application that asked for fullscreen.
+        if (this.home._gestureBar) this.home._gestureBar.visible = !this.home._barsStepAside?.() && (this.enabled
+            ? !Main.sessionMode.isLocked && !this._switcherPopup : this.home.mode === 'mobile' && !Main.sessionMode.isLocked);
         if (!this.enabled) this.closeOverlay();
         this.updateInk();
     }
