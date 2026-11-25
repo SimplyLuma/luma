@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.155%{?dist}
+Release:        1.luma.156%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -382,6 +382,12 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.156
+- Phone sheets: save prompts, app questions and delete confirmations rise
+  from the action bar's place on phones, tablets and the Fold; a swipe down
+  cancels. LumaSheetRole, luma_sheet_button_set_role/get_role,
+  luma_save_sheet_add_choice, LUMA_SAVE_CHOICE_OTHER.
+
 * Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
 - MediaRow (C, luma_appkit): one playing app as its content: artwork badged
   with the app's icon (the icon on a neutral tile without artwork), a title
