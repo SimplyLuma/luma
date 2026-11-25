@@ -662,6 +662,12 @@ class PackageFacts(unittest.TestCase):
                           "/usr/lib/x86_64-linux-gnu/qt5/plugins/kf5/propertiesdialog/sambausershareplugin.so",
                           "/usr/share/dbus-1/system-services/org.kde.filesharing.samba.service")
         self.assertEqual(run(sharing).choices, (c.DEVICE_ADD_ON, c.SYSTEM_MODULE))
+        helper = package("kdenetwork-filesharing",
+                         "/usr/lib/x86_64-linux-gnu/qt5/plugins/kf5/propertiesdialog/sambausershareplugin.so",
+                         "/usr/lib/x86_64-linux-gnu/libexec/kauth/authhelper", "/usr/share/polkit-1/actions/x.policy",
+                         "/usr/share/dbus-1/system-services/org.kde.filesharing.samba.service",
+                         "/usr/share/dbus-1/system.d/org.kde.filesharing.samba.conf")
+        self.assertEqual(run(helper).choices, (c.DEVICE_ADD_ON, c.SYSTEM_MODULE))
 
 
 class HardCases(unittest.TestCase):

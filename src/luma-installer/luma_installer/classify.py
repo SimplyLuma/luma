@@ -1114,6 +1114,10 @@ def _classify(request: Request) -> Classification:
         for reason in found:
             facts.because(reason)
         decision = _decide(found, _user_payload(own), _signed_system_module(top))
+        session_parts = _any(own_payload, data_sections("addon-paths.txt").get("session", ()))
+        if decision == SYSTEM_MODULE and session_parts and not any(_strength(reason) == "strong" for reason in found):
+            facts.because(f"a desktop add-on ({session_parts[0]}) with system parts: the person chooses")
+            return result(CHOICE, choices=(DEVICE_ADD_ON, SYSTEM_MODULE), parts=members)
         if decision == SYSTEM_MODULE:
             if any(_strength(reason) == "ask" for reason in found) and _signed_system_module(top):
                 facts.flag(SIGNED_SYSTEM_MODULE)
