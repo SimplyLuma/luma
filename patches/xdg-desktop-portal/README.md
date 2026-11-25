@@ -62,9 +62,7 @@ from the SRPM pinned in `config/desktop/inputs.env` (desktop-components group
   chosen files go through the document portal (the launchers bind
   `doc/by-app/ID`), prompts name the application. A peer in the domain that
   cannot be named is refused, never treated as the host. Luma-specific.
-  **Not yet in the spec:** wiring it is `Patch1005` and Release `luma.5` in
-  `0000-luma-fedora-spec.patch` together with `XDG_DESKTOP_PORTAL_LUMA_RELEASE=1.luma.5`
-  in `config/desktop/inputs.env`, which open PRs also change. Until then the
-  installer keeps the folders applications always had
-  (`sandbox_permissions.portal_names_applications`).
+  In the spec from release `luma.5`. The installer keeps the folders
+  applications always had until `sandbox_permissions.portal_names_applications`
+  is turned on.
 

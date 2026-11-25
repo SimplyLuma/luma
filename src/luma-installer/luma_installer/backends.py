@@ -307,6 +307,8 @@ def _install_flatpak(report: PackageReport) -> str:
         flatpak_id = report.details.get("Application ID", report.title)
         from .flatpak_backend import install as install_flatpak_transaction
         install_flatpak_transaction(report)
+        from .flatpak_guard import refresh as guard_flatpaks
+        guard_flatpaks()
         verification = _run(["flatpak", "info", "--user", flatpak_id])
         if not verification.stdout.strip():
             raise InstallerError("Flatpak completed without publishing the reviewed application.")
