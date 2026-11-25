@@ -26,7 +26,7 @@ flatpak build "$app" sh -c '
   cc -O1 -Wall -Werror -I/app/src/new /app/src/new/probe.c /app/src/new/luma-context.c -o /app/bin/probe $(pkg-config --cflags --libs gio-2.0)
   cc -O1 -DBASELINE -I/app/src/old /app/src/old/probe.c /app/src/old/luma-context.c -o /app/bin/probe-baseline $(pkg-config --cflags --libs gio-2.0)' 2>&1 | tee "$EVIDENCE/probe-build.log"
 flatpak build-finish "$app" --command=probe >/dev/null
-flatpak build-export -q "$work/repo" "$app"
+flatpak build-export "$work/repo" "$app" >/dev/null
 flatpak --user remote-add --no-gpg-verify probe "$work/repo"
 flatpak --user install -y --noninteractive probe org.projectluma.PresentationProbe >/dev/null
 flatpak info --user --show-permissions org.projectluma.PresentationProbe > "$EVIDENCE/probe-permissions.txt"
