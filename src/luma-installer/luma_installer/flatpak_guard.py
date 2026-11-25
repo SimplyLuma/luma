@@ -863,6 +863,40 @@ def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str
     return list(dict.fromkeys(places)), names
 
 
+LUMA_BUS_NAMESPACES = ("org.projectluma", "org.project_luma", "io.luma")
+
+
+def _rule_name(rule: str) -> str:
+    return rule[:-2] if rule.endswith(".*") else rule
+
+
+def _covers_luma(rule: str) -> bool:
+    """A bus policy key that reaches a name of Luma's own (the same test as Depot review's)."""
+    name = _rule_name(rule.strip()).lower()
+    return name in ("*", "") or any(name == space or name.startswith(space + ".") or space.startswith(name + ".")
+                                    for space in LUMA_BUS_NAMESPACES)
+
+
+def squatted(app: str, parser: configparser.ConfigParser, *, first_party: bool | None = None) -> list[str]:
+    """Bus names to take away (policy none) from an application not of Luma's origin, whatever
+    else it may keep: owning a hard-reserved name, or the namespace above one (it could answer for
+    the desktop, its portals, its keyring or Luma's services if it started first), and talking to
+    or seeing Luma's own services. The application's own ID, which flatpak lets it own whatever
+    its override says, is refused at install (``reserved_id``)."""
+    if first_party is None:
+        first_party = luma_origin(app)
+    if first_party or not parser.has_section("Session Bus Policy"):
+        return []
+    found = []
+    for rule, value in parser.items("Session Bus Policy"):
+        policy = _POLICY.get(value.strip(), 0)
+        if policy >= _POLICY["own"] and (rule.strip() == "*" or reserved_tier(_rule_name(rule.strip())) == "hard"):
+            found.append(rule)
+        elif policy >= _POLICY["see"] and _covers_luma(rule):
+            found.append(rule)
+    return found
+
+
 def _write_cancellations(app: str, places: list[str], names: list[str], data_home: Path, *, runner,
                          locks: list[str] = ()) -> list[str]:
     """Only what the application's override does not already take away, in one flatpak override."""
@@ -969,6 +1003,7 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
     locks: list[str] = []
     control = False  # disclosed as full control (store flag)
     escape = False   # the guard keeps only its covers
+    squats: list[str] = []  # reserved names it may not own or Luma services it may not reach
     for entry in installations:
         ref, installation = entry if isinstance(entry, tuple) else (app, entry)
         try:
@@ -980,6 +1015,7 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         places += found_places
         names += found_names
         first = luma_origin(app, data_home)
+        squats += squatted(app, parser, first_party=first)
         control = control or full_control(parser, app, first_party=first)
         from .flatpak_permissions import FIRST_PARTY
         if not first and app.startswith(FIRST_PARTY):
@@ -1002,6 +1038,7 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
             pass
     if escape:
         names = []
+    names += squats  # even for an application that escapes: no reserved name answers for it
     places, names, locks = list(dict.fromkeys(places)), list(dict.fromkeys(names)), list(dict.fromkeys(locks))
     _release_lock(app, data_home, {*places, *names, *[f"{name}:ro" for name in locks]})
     return _write_cancellations(app, places, names, data_home, runner=runner, locks=locks)

@@ -180,7 +180,7 @@ class FakeFlatpak:
                 for app, items in added.items()}
 
 
-def real_bundle(test, session, app, filesystems):
+def real_bundle(test, session, app, filesystems, extra=""):
     """A bundle installed for this person with real flatpak (no runtime needed): its run()."""
     env = {**os.environ, "XDG_DATA_HOME": str(session.home / ".local/share")}
     build = session.home / f"build-{app}"
@@ -195,7 +195,7 @@ def real_bundle(test, session, app, filesystems):
     try:
         run("flatpak", "build-finish", "app", "--command=x")
         with open(build / "app/metadata", "a") as stream:
-            stream.write("\n[Context]\nfilesystems=" + ";".join(filesystems) + ";\n")
+            stream.write("\n[Context]\nfilesystems=" + ";".join(filesystems) + ";\n" + extra)
         run("flatpak", "build-export", "--disable-sandbox", "repo", "app")
         run("flatpak", "build-bundle", "repo", "e.flatpak", app)
         run("flatpak", "install", "-y", "--user", "--no-deps", "--bundle", "e.flatpak")
@@ -953,6 +953,63 @@ class LumaNames(FakeFlatpak, unittest.TestCase):
             for app in ("org.gnome.Calculator", "org.gnome.Epiphany", "org.freedesktop.Bustle"):  # soft: installable
                 with self.assertRaisesRegex(RuntimeError, "resolved"):
                     depot_flatpak.transaction(mock.Mock(), mock.Mock(remote="flathub", app_id=app))
+
+
+class Squatting(FakeFlatpak, unittest.TestCase):
+    """No Flatpak of anyone else's owns a name the desktop or Luma answers to, or reaches Luma's own."""
+
+    def parser(self, policy):
+        return flatpak_permissions._keyfile("[Session Bus Policy]\n" + "".join(f"{k}={v}\n" for k, v in policy.items()))
+
+    def test_what_is_taken_away(self):
+        policy = {"org.projectluma.AppPermissions1": "own", "org.freedesktop.impl.portal.desktop.luma.background": "own",
+                  "org.*": "own", "io.luma.Fabcdefghijklmn": "own", "org.projectluma.Terminal": "talk",
+                  "org.project_luma.*": "see", "io.luma.Secrets.x": "talk",
+                  # kept: its own namespace, a soft collision, talk to the desktop's public services
+                  "com.example.App.Helper": "own", "org.gnome.Epiphany.WebAppProvider": "own",
+                  "org.freedesktop.Notifications": "talk", "org.freedesktop.secrets": "talk",
+                  "org.kde.StatusNotifierWatcher": "talk"}
+        self.assertEqual(flatpak_guard.squatted("com.example.App", self.parser(policy), first_party=False),
+                         ["org.projectluma.AppPermissions1", "org.freedesktop.impl.portal.desktop.luma.background",
+                          "org.*", "io.luma.Fabcdefghijklmn", "org.projectluma.Terminal", "org.project_luma.*",
+                          "io.luma.Secrets.x"])
+        self.assertEqual(flatpak_guard.squatted("org.projectluma.Notes", self.parser(policy), first_party=True), [])
+
+    def test_the_guard_writes_none_even_for_an_application_that_escapes(self):
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            squat = "\n[Session Bus Policy]\norg.projectluma.AppPermissions1=own\norg.projectluma.Terminal=talk\n"
+            self.install(data / "flatpak", "org.example.Squat", "xdg-download;", extra=squat)
+            self.install(data / "flatpak", "org.example.Ide", "host;", extra="sockets=session-bus;\n" + squat)
+            runner, _calls = self.fake_flatpak(data, system)
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
+                flatpak_guard.assert_applications(runner=runner, data_home=data)
+            for app in ("org.example.Squat", "org.example.Ide"):
+                policy = flatpak_guard._bus_policy(data / "flatpak/overrides" / app)
+                self.assertEqual(policy.get("org.projectluma.AppPermissions1"), "none", app)
+                self.assertEqual(policy.get("org.projectluma.Terminal"), "none", app)
+
+    @unittest.skipUnless(LINUX and (shutil.which("flatpak") or os.environ.get("LUMA_REQUIRE_FLATPAK_E2E") == "1"),
+                         "needs flatpak")
+    def test_real_flatpak_takes_the_own_away(self):
+        with Session() as session:
+            run, env = real_bundle(self, session, "org.luma.Squat", ["xdg-download"],
+                                   extra="\n[Session Bus Policy]\norg.projectluma.AppPermissions1=own\n"
+                                         "org.projectluma.*=talk\norg.example.Mine=own\n")
+            before = run("flatpak", "info", "--user", "--show-permissions", "org.luma.Squat")
+            self.assertIn("org.projectluma.AppPermissions1=own", before)
+            with mock.patch.dict(os.environ, env), mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION",
+                                                                     session.home / "none"):
+                flatpak_guard.assert_applications()
+            shown = run("flatpak", "info", "--user", "--show-permissions", "org.luma.Squat")
+            # flatpak's own merge: the override's none replaces the bundle's own and talk by the same key
+            # (a name at none is not listed at all), and the bus proxy is given neither.
+            self.assertNotIn("org.projectluma.AppPermissions1", shown)
+            self.assertNotIn("org.projectluma.*", shown)
+            self.assertIn("org.example.Mine=own", shown)
+            policy = flatpak_guard._bus_policy(session.home / ".local/share/flatpak/overrides/org.luma.Squat")
+            self.assertEqual((policy.get("org.projectluma.AppPermissions1"), policy.get("org.projectluma.*")),
+                             ("none", "none"))
 
 
 class ReadOnlySocket(unittest.TestCase):
