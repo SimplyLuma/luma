@@ -40,7 +40,7 @@ if [ -n "${PRESENTATION_SCALE:-}" ]; then
 fi
 if [ -n "${PRESENTATION_INITIAL_MODE:-}" ]; then
     # Start the session already in this presentation, as a phone or tablet does.
-    printf "[org/project_luma/shell-state]\npresentation-mode='%s'\n" "$PRESENTATION_INITIAL_MODE" \
+    printf "[org/project-luma/shell-state]\npresentation-mode='%s'\n" "$PRESENTATION_INITIAL_MODE" \
         >> "$HOME/.config/glib-2.0/settings/keyfile"
 fi
 if [ "${PRESENTATION_DESKTOP_DRAG_ONLY:-0}" = 1 ] || [ "${PRESENTATION_OPTIONS_ONLY:-0}" = 1 ]; then

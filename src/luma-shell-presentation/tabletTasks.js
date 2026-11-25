@@ -615,6 +615,7 @@ export class TabletTasks {
             ? !Main.sessionMode.isLocked && !this._switcherPopup : this.home.mode === 'mobile' && !Main.sessionMode.isLocked);
         if (!this.enabled) this.closeOverlay();
         this.updateInk();
+        this.home._appMenus?.sync();
     }
 
     _showLane(side) {
@@ -627,7 +628,7 @@ export class TabletTasks {
         this._dragSurface.show();
     }
     hideLane() { this._liftGhost?.destroy(); this._liftGhost = null; this._dragSurface.hide(); }
-    attachDrag(actor, info = null, window = null, lifecycle = null) {
+    attachDrag(actor, info = null, window = null, lifecycle = null, onHold = null) {
         const source = {tabletTasks: this, info, window,
             getDragActor: () => {
                 if (info) return new St.Icon({gicon: info.get_icon(), icon_size: 64});
@@ -659,11 +660,15 @@ export class TabletTasks {
         });
         draggable.connect('drag-end', (_drag, _time, success) => {
             if (this._destroyed) { lifecycle?.end(false); return; }
+            // A long press released where it began is a hold, not a drag.
+            const still = Math.hypot((draggable._dragX ?? 0) - (draggable._dragStartX ?? 0),
+                (draggable._dragY ?? 0) - (draggable._dragStartY ?? 0)) < 16 * this.home._scale;
             DND.removeDragMonitor(this._monitor); this.hideLane(); this._activeDrag = null;
             const overlay = this._overlay;
             GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
                 lifecycle?.end(success);
                 if (!this._destroyed && this._overlay === overlay) this.closeOverlay();
+                if (!this._destroyed && !success && still) onHold?.();
                 return GLib.SOURCE_REMOVE;
             });
         });
@@ -704,7 +709,19 @@ export class TabletTasks {
             else { popup.destroy(); this.home.showHome(); }
         });
         popup.add_action_full('LumaGridHome', Clutter.EventPhase.CAPTURE, home);
-        if (!this.enabled) return; // Split placement belongs to Tablet only.
+        // A long press on a card opens that app's drawer (ADR-058).
+        const holdFor = card => () => {
+            if (popup._destroyed) return;
+            const window = card.window;
+            popup.destroy();
+            Main.activateWindow(window);
+            this.home._appMenus?.open({window});
+        };
+        if (!this.enabled) {
+            for (const card of popup._cards ?? [])
+                if (this.home._windows.has(card.window)) this.home._appMenus?.attachHold(card, holdFor(card));
+            return; // Split placement belongs to Tablet only.
+        }
         for (const card of popup._cards) {
             if (!this.home._windows.has(card.window)) continue;
             this.attachDrag(card, null, card.window, {base,
@@ -723,7 +740,7 @@ export class TabletTasks {
                         popup.grab_key_focus();
                     }
                 },
-            });
+            }, holdFor(card));
         }
     }
     peek() {
@@ -753,7 +770,7 @@ export class TabletTasks {
         const header = new St.BoxLayout({style_class: 'luma-tablet-task-header'});
         header.add_child(new St.Label({text: title, x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
         header.add_child(control(_('Close'), () => this.closeOverlay(), 'window-close-symbolic'));
-        panel.add_child(header); this._overlay = backdrop; this._panelActor = panel;
+        panel.add_child(header); this._overlay = backdrop; this._panelActor = panel; this.home._appMenus?.sync();
         backdrop.connect('button-press-event', (_actor, event) => {
             if (event.get_source() !== backdrop) return Clutter.EVENT_PROPAGATE;
             this.closeOverlay(); return Clutter.EVENT_STOP;
@@ -816,6 +833,7 @@ export class TabletTasks {
         this._modalGrab = null;
         this._chrome = this._chrome.filter(actor => actor !== overlay);
         Main.layoutManager.removeChrome(overlay); overlay.destroy();
+        this.home._appMenus?.sync();
     }
     destroy() {
         this.endNavigation();

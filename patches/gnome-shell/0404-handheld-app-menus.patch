@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Wed, 25 Nov 2026 20:00:00 -0600
+Subject: [PATCH] Handheld app menus: register the app chip and drawer
+
+ADR-058: lumaPresentation/appMenus.js (the app chip, the app drawer and
+the handheld window settings), appMenuModel.js (the pure menu model),
+appMenuSources.js (org.gtk.Menus and DBusMenu clients, the AppMenu
+Registrar), appMenus.css, and the Lucide icons the drawer uses.
+
+---
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -204,6 +204,10 @@
+     <file>ui/lumaPresentation/tvAppSwitcherModel.js</file>
+     <file>ui/lumaPresentation/tvPointer.js</file>
+     <file>ui/lumaPresentation/callerWindow.js</file>
++    <file>ui/lumaPresentation/appMenus.js</file>
++    <file>ui/lumaPresentation/appMenuModel.js</file>
++    <file>ui/lumaPresentation/appMenuSources.js</file>
++    <file>ui/lumaPresentation/appMenus.css</file>
+     <file>ui/lumaPresentation/cellularStatus.js</file>
+     <file>ui/lumaPresentation/mediaRow.js</file>
+     <file>ui/lumaPresentation/mediaRowTokens.js</file>
+diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
+--- a/data/gnome-shell-icons.gresource.xml
++++ b/data/gnome-shell-icons.gresource.xml
+@@ -71,6 +71,15 @@
+     <file preprocess="xml-stripblanks">scalable/status/luma-keycap-move-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/luma-keycap-settings-2-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/luma-keycap-smile-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-app-menu-app-window-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-app-menu-check-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-app-menu-chevron-down-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-app-menu-chevron-left-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-app-menu-chevron-right-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-app-menu-columns-2-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-app-menu-info-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-app-menu-search-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-app-menu-x-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/osk-caps-lock-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/osk-delete-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/osk-emoji-picker-symbolic.svg</file>
+-- 
+2.43.0

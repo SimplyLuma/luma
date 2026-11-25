@@ -28,6 +28,7 @@ import {HomeWidgets} from './widgets.js';
 import {TabletTasks, HandheldMotion, HandheldBackNavigation} from './tabletTasks.js';
 import {SwitcherDrag} from './switcherDrag.js';
 import {HandheldOptions, StatusPulls} from './handheldOptions.js';
+import {HandheldAppMenus} from './appMenus.js';
 import {tabletFrame} from './frameTokens.js';
 import {TvPresentation} from './tv.js';
 import {gettext as _} from 'gettext';
@@ -329,8 +330,11 @@ export class Presentation {
             this._syncVisibility();
             this._queueVisibilitySync();
         });
-        this._connect(Main.screenShield, 'locked-changed', () => this._queueVisibilitySync());
-        this._connect(Main.screenShield, 'active-changed', () => this._queueVisibilitySync());
+        // A session that cannot lock (no display manager) has no shield.
+        if (Main.screenShield) {
+            this._connect(Main.screenShield, 'locked-changed', () => this._queueVisibilitySync());
+            this._connect(Main.screenShield, 'active-changed', () => this._queueVisibilitySync());
+        }
         if (Main.keyboard)
             this._connect(Main.keyboard, 'visibility-changed', () => this._syncGestureVisibility());
         this._connect(Main.overview, 'showing', () => {
@@ -357,6 +361,9 @@ export class Presentation {
         this._addModeOptions();
         this._handheldOptions = new HandheldOptions(this);
         this._statusPulls = new StatusPulls(this);
+        // ADR-058: the app chip, the app drawer and the AppMenu Registrar
+        // (owned in every mode).
+        this._appMenus = new HandheldAppMenus(this);
         this._syncAccessibilityStyles();
         Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION,
             Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, null, BUS, PATH, BUS,
@@ -372,7 +379,10 @@ export class Presentation {
                     this._connect(proxy, 'notify::g-name-owner', () => this._refresh());
                     this._refresh();
                 } catch (error) {
-                    if (!this._destroyed) console.warn(`Presentation state unavailable: ${error.message}`);
+                    if (this._destroyed) return;
+                    console.warn(`Presentation state unavailable: ${error.message}`);
+                    // Desktop without the service: undo a handheld session's settings.
+                    this._appMenus.setHandheld(false);
                 }
             });
     }
@@ -449,6 +459,7 @@ export class Presentation {
         if (this.mode === mode) {
             if ((favoritesChanged || homeChanged) && mode !== 'desktop') this._queueRebuild();
             this._tv.setActive(tv);
+            this._appMenus.setHandheld(mode !== 'desktop');
             return;
         }
         const previous = this.mode;
@@ -471,6 +482,7 @@ export class Presentation {
         }
         this._tasks.setMode();
         this._tv.setActive(tv);
+        this._appMenus.setHandheld(mode !== 'desktop');
     }
 
     // Runs on every monitor change: the primary display's connector picks its
@@ -726,6 +738,23 @@ export class Presentation {
         Main.shelf?._sync();
     }
 
+    // ADR-058: a client's own minimize (its button, a gesture) of the app
+    // on screen is going Home; the app keeps running. The Shell's own
+    // minimizes are in _homeMinimized first.
+    _clientMinimized(window) {
+        if (!window.minimized) {
+            this._homeMinimized.delete(window);
+            return;
+        }
+        if (this._homeMinimized.has(window) || this._home.visible || this.mode === 'desktop' ||
+            Main.sessionMode.isLocked || window !== this._statusWindow) return;
+        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            if (!this._destroyed && this.mode !== 'desktop' && window.minimized && !this._home.visible)
+                this.showHome();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _queueKeep(window) {
         const saved = this._windows.get(window);
         if (!saved || saved.keepSource) return;
@@ -830,6 +859,7 @@ export class Presentation {
             // unmaximizes it) is put back.
             this._windows.get(window).keepIds = ['notify::fullscreen', 'notify::maximized-horizontally',
                 'notify::maximized-vertically'].map(signal => window.connect(signal, () => this._queueKeep(window)));
+            this._windows.get(window).keepIds.push(window.connect('notify::minimized', () => this._clientMinimized(window)));
             // An application that asks for fullscreen in a side-by-side pair
             // takes the whole screen.
             if (typeof window.get_client_fullscreen === 'function') {
@@ -857,6 +887,7 @@ export class Presentation {
         this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
         this._syncGestureVisibility();
         this._tasks?.sync();
+        this._appMenus?.sync();
     }
 
     // Peeked bars stay while the pull lasts (holding) and PEEK_MS after it,
@@ -951,10 +982,11 @@ export class Presentation {
         }
         this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
         this._syncGestureVisibility();
-        if (!unlocked) { this._home.hide(); this._handheldOptions.close(); }
+        if (!unlocked) { this._home.hide(); this._handheldOptions.close(); this._appMenus?.close(); }
         if (!unlocked) this._editor.setEditing(false);
         this._editor.syncVisibility();
         this._tasks.setMode();
+        this._appMenus?.sync();
     }
 
     _syncGestureVisibility() {
@@ -1012,6 +1044,7 @@ export class Presentation {
         this._status.set_style(`padding: 0 ${this._safeStatus?.right ?? this._statusInset ?? 24}px 0 ${this._safeStatus?.left ?? this._statusInset ?? 24}px;` +
             `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};`);
         this._tasks?.updateInk();
+        this._appMenus?.updateInk();
     }
 
     _queueInkSample() {
@@ -1397,7 +1430,11 @@ export class Presentation {
             item.get_child().get_first_child().icon_size = compact ? size - 4 : size;
             item.set_size(size * scale, size * scale);
             dock.add_child(item);
-            if (draggable) this._tasks.attachDrag(item, info);
+            // A long press opens the app drawer for this app (ADR-058); in
+            // Tablet it is also the start of a drag to a side.
+            const hold = () => this._appMenus.open({app: this._appSystem.lookup_app(info.get_id())});
+            if (draggable) this._tasks.attachDrag(item, info, null, null, hold);
+            else this._appMenus.attachHold(item, hold);
         }
         const search = button(_('Search'), () => Main.lumaSearch?.open(), 'luma-converged-dock-search');
         search.set_style(`width: ${size}px; height: ${size}px; border-radius: ${size * 16 / 60}px;`);
@@ -1469,6 +1506,8 @@ export class Presentation {
         this.mode = 'desktop';
         Main.shelf?.setPresentationMode?.('desktop');
         this._leaveHandheld();
+        this._appMenus.setHandheld(false);
+        this._appMenus.destroy();
         this._statusPulls.destroy();
         this._handheldOptions.destroy();
         this._gridDrag.destroy();

@@ -220,9 +220,12 @@ export function visiblePageRange(progress, pages) {
 
 // Pull regions use painted chrome geometry. Padding grows the notification
 // target without moving the nib or overlapping the clock/right indicators.
-export function statusPullZone(x, y, {status, clock = null, island = null, right, scale = 1}) {
+export function statusPullZone(x, y, {status, clock = null, island = null, right, app = null, scale = 1}) {
     if (x < status.x || x > status.x + status.width || y < status.y ||
         y > status.y + Math.max(status.height, 44 * scale)) return null;
+    // The app chip (ADR-058): its width plus 8 px each side, the full status
+    // height. The rest of the top edge stays Now's.
+    if (app && app.width > 0 && x >= app.x - 8 * scale && x <= app.x + app.width + 8 * scale) return 'app';
     if (island) {
         const center = island.x + island.width / 2;
         const half = Math.max(96 * scale, island.width + 48 * scale) / 2;

@@ -492,7 +492,7 @@ export class StatusPulls {
             this.owner = this.pending;
             if (this.owner === 'peek') this.home.peekBars(true);
             else if (this.owner === 'notifications') peekNotificationLip()?._beginPull(false);
-            else if (this.home.mode === 'mobile') this.home._handheldOptions.beginPull();
+            else if (this.owner === 'options' && this.home.mode === 'mobile') this.home._handheldOptions.beginPull();
         });
         this.pan.connect('pan-update', gesture => {
             const delta = gesture.get_accumulated_delta_abs().get_y();
@@ -500,6 +500,9 @@ export class StatusPulls {
             else if (this.owner === 'options') {
                 if (this.home.mode === 'mobile') this.home._handheldOptions.updatePull(delta);
                 else if (delta > 24 * this.home._scale) this.home._handheldOptions.open();
+            } else if (this.owner === 'app' && delta > 24 * this.home._scale && !this.home._appMenus?.isOpen) {
+                // A pull down on the app chip opens the app drawer (ADR-058).
+                this.home._appMenus?.openFocused();
             }
         });
         this.pan.connect('end', () => this._end(false));
@@ -509,7 +512,7 @@ export class StatusPulls {
     _pick(gesture) {
         const p = this.home;
         if (p.mode === 'desktop' || Main.sessionMode.isLocked || Main.sessionMode.isGreeter ||
-            Main.actionMode !== Shell.ActionMode.NORMAL || p._handheldOptions.isOpen) return null;
+            Main.actionMode !== Shell.ActionMode.NORMAL || p._handheldOptions.isOpen || p._appMenus?.isOpen) return null;
         const lip = peekNotificationLip();
         if (lip?.isOpen) return null;
         const event = gesture.get_point_event(0);
@@ -531,7 +534,8 @@ export class StatusPulls {
             ? rect(lip) : null;
         const target = statusPullZone(...start, {status: rect(p._status),
             clock: p.mode === 'mobile' ? rect(p._clockButton) : null,
-            right: rect(p._statusRight), island, scale: p._scale});
+            right: rect(p._statusRight), island, scale: p._scale,
+            app: p._appMenus?.chipTarget?.visible ? rect(p._appMenus.chip) : null});
         if (target === 'notifications' && island && start[0] >= island.x && start[0] <= island.x + island.width &&
             start[1] >= island.y && start[1] <= island.y + island.height) return null;
         return target;

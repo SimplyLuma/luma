@@ -370,7 +370,7 @@ install -m 0644 "$repo_root/patches/gnome-shell/0326-tv-screen-edges.patch" "$rp
 install -m 0644 "$repo_root/patches/gnome-shell/0327-tv-quick-panel.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/gnome-shell/0328-tv-app-switcher.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tools/check-shell-shadows.py" "$rpmbuild_dir/SOURCES/"
-for source in safeAreas.js powerButton.js incomingCall.js presentation.js layout.js grid.js homeEditor.js widgets.js tabletTasks.js handheldOptions.js frameTokens.js switcherDrag.js statusGrid.js fillSlider.js optionsSurface.js optionsSurface.css presentation.css appDrawer.js launcherFolders.js fileFaces.js launcherModel.js launcherFolders.css launcher.svg keycap.js keycapTokens.js keycap.css tv.js tvModel.js tvTokens.js tv-backdrop.jpg tvKeyboard.js tvInput.js tvInputModel.js tvDialogs.js tvDialogsModel.js tvScreenEdges.js tvQuickPanel.js tvQuickPanelModel.js tvAppSwitcher.js tvAppSwitcherModel.js tvPointer.js cellularStatus.js mediaRow.js mediaRowTokens.js soundPage.js soundPageModel.js callerWindow.js; do
+for source in safeAreas.js powerButton.js incomingCall.js presentation.js layout.js grid.js homeEditor.js widgets.js tabletTasks.js handheldOptions.js frameTokens.js switcherDrag.js statusGrid.js fillSlider.js optionsSurface.js optionsSurface.css presentation.css appDrawer.js launcherFolders.js fileFaces.js launcherModel.js launcherFolders.css launcher.svg keycap.js keycapTokens.js keycap.css tv.js tvModel.js tvTokens.js tv-backdrop.jpg tvKeyboard.js tvInput.js tvInputModel.js tvDialogs.js tvDialogsModel.js tvScreenEdges.js tvQuickPanel.js tvQuickPanelModel.js tvAppSwitcher.js tvAppSwitcherModel.js tvPointer.js cellularStatus.js mediaRow.js mediaRowTokens.js soundPage.js soundPageModel.js callerWindow.js appMenus.js appMenuModel.js appMenuSources.js appMenus.css; do
   install -m 0644 "$repo_root/src/luma-shell-presentation/$source" "$rpmbuild_dir/SOURCES/"
 done
 install -m 0644 "$repo_root/LICENSES/CC-BY-SA-4.0.txt" "$rpmbuild_dir/SOURCES/"
@@ -421,6 +421,11 @@ python3 "$repo_root/scripts/developer/generate-keycap-shell-icons.py" --check
   cd "$repo_root/src/luma-shell-presentation/keycap-icons"
   tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
     -cf "$rpmbuild_dir/SOURCES/keycap-icons.tar" LICENSE luma-keycap-*-symbolic.svg
+)
+(
+  cd "$repo_root/src/luma-shell-presentation/app-menu-icons"
+  tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
+    -cf "$rpmbuild_dir/SOURCES/app-menu-icons.tar" LICENSE luma-app-menu-*-symbolic.svg
 )
 install -m 0644 "$repo_root/tests/gnome-shell/screen-sharing.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/search/ranking-gjs.js" "$rpmbuild_dir/SOURCES/search-ranking-gjs.js"

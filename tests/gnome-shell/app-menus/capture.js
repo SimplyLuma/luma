@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+// Conform captures for ADR-058, the Design Center's mockups/app-menus states:
+// own (an app with its own header: Bookshelf, GTK 4, exports nothing),
+// own-qt (Tessera, Qt, its menubar exported), menu, sub (inside Edit) and
+// sys (Bookshelf's drawer), dark and light, at the run's monitor and scale.
+// Writes <form>-<state>-<dark|light>.png to PRESENTATION_OUT.
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+const results = [];
+const out = GLib.getenv('PRESENTATION_OUT');
+const source = GLib.getenv('PRESENTATION_SOURCE');
+const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { resolve(); return GLib.SOURCE_REMOVE; }));
+function check(name, ok, detail = '') {
+    results.push({name, ok: Boolean(ok), detail: String(detail)});
+    console.log(`[app-menus-capture] ${ok ? 'PASS' : 'FAIL'} ${name} ${detail}`);
+}
+async function until(fn, ms = 10000) {
+    const end = GLib.get_monotonic_time() + ms * 1000;
+    let value;
+    while (!(value = fn()) && GLib.get_monotonic_time() < end) await sleep(50);
+    return value;
+}
+async function shot(name) {
+    Gio._promisify(Shell.Screenshot.prototype, 'screenshot_stage_to_content');
+    Gio._promisify(Shell.Screenshot, 'composite_to_stream');
+    const [content, scale] = await new Shell.Screenshot().screenshot_stage_to_content();
+    const stream = Gio.File.new_for_path(`${out}/${name}.png`).replace(null, false, Gio.FileCreateFlags.NONE, null);
+    await Shell.Screenshot.composite_to_stream(content.get_texture(), 0, 0,
+        global.stage.width, global.stage.height, scale, null, 0, 0, 1, stream);
+    stream.close(null);
+}
+function desktopFile(id, name, icon) {
+    const dir = `${GLib.get_home_dir()}/.local/share/applications`;
+    GLib.mkdir_with_parents(dir, 0o755);
+    GLib.file_set_contents(`${dir}/${id}.desktop`,
+        `[Desktop Entry]\nType=Application\nName=${name}\nExec=true\nIcon=${icon}\nX-Flatpak=${id}\n`);
+}
+const children = [];
+function launch(argv, env = {}) {
+    const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
+    for (const [k, v] of Object.entries(env)) launcher.setenv(k, v, true);
+    children.push(launcher.spawnv(argv));
+}
+const windowFor = title => global.get_window_actors().map(a => a.meta_window).find(w => w.get_title() === title);
+
+async function work() {
+    const p = Main.presentation, am = p._appMenus;
+    await until(() => p.mode !== 'desktop');
+    const form = p.mode === 'tablet' ? 'tablet' : 'phone';
+    St.Settings.get().enable_animations = false;
+    desktopFile('org.example.Tessera', 'Tessera', 'applications-graphics');
+    desktopFile('org.example.Bookshelf', 'Bookshelf', 'accessories-dictionary');
+    await sleep(800);
+    launch(['python3', `${source}/tests/gnome-shell/app-menus/qt-menubar.py`, '--mockup',
+        '--app-id', 'org.example.Tessera', '--title', 'Tessera'], {QT_QPA_PLATFORM: 'wayland', XDG_CURRENT_DESKTOP: 'GNOME'});
+    launch(['python3', `${source}/tests/gnome-shell/app-menus/gtk-menubar.py`, '--gtk', '4', '--no-menubar',
+        '--app-id', 'org.example.Bookshelf', '--title', 'Bookshelf']);
+    const tessera = await until(() => windowFor('Tessera'), 15000);
+    const bookshelf = await until(() => windowFor('Bookshelf'), 15000);
+    check('both apps map', tessera && bookshelf);
+    const state = new Gio.Settings({schema_id: 'org.project_luma.shell-state'});
+    for (const mode of ['dark', 'light']) {
+        state.set_string('surface-treatment', mode);
+        await sleep(300);
+        const focus = async window => {
+            Main.activateWindow(window);
+            await until(() => p._statusWindow === window && am.chipTarget.visible);
+            await sleep(600);
+        };
+        await focus(bookshelf);
+        await shot(`${form}-own-${mode}`);
+        await focus(tessera);
+        await until(() => am.source?.tree?.length >= 7);
+        check(`${mode}: Tessera's menus exported`, am.source?.tree?.length >= 7, am.source?.kind);
+        await shot(`${form}-own-qt-${mode}`);
+        let d = am.openFocused();
+        await sleep(400);
+        await shot(`${form}-menu-${mode}`);
+        d._activate(d.source.tree.find(n => n.label === 'Edit'));
+        await until(() => d.describe().rows.length > 10, 3000);
+        global.stage.set_key_focus(null);
+        await sleep(400);
+        await shot(`${form}-sub-${mode}`);
+        am.close();
+        await focus(bookshelf);
+        d = am.openFocused();
+        global.stage.set_key_focus(null);
+        await sleep(400);
+        await shot(`${form}-sys-${mode}`);
+        am.close();
+        await sleep(200);
+        check(`${mode}: five states captured`, true, form);
+    }
+}
+
+export function init() {
+    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 4000, () => {
+        work().catch(error => check('capture completed', false, `${error}\n${error.stack}`)).finally(() => {
+            for (const child of children) child.force_exit();
+            GLib.file_set_contents(`${out}/results.json`, JSON.stringify(results, null, 2));
+            global.context.terminate();
+        });
+        return GLib.SOURCE_REMOVE;
+    });
+}
+export async function run() { await new Promise(() => {}); }
