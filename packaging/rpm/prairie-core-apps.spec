@@ -708,10 +708,13 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 
 %changelog
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
-- Photos: the photo is the edit bar's target (ActionEditor target=, platform
-  1.luma.157), so dragging the crop frame works and keeps the editor open.
+- Photos: the photo is the edit bar's target (ActionEditor target=, this
+  platform release), so dragging the crop frame works and keeps the editor open.
   tests/photos_free_crop_runtime.py is a plain check again and also asserts
   the editor stays open.
+- Background agents' values go to their readers only (the app, the person's
+  programs, bound signed apps for the shared values), unicast; any other
+  app reads nothing.
 
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.138
 - Notes: the note shown and open text files, with text not saved yet, come

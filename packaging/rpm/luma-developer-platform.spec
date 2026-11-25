@@ -389,6 +389,15 @@ done
 - ActionEditor(target=) and luma_action_editor_set_target(): the content an
   editor works on in place; a press or Esc there does not fold it.
   LUMAUI_API_LEVEL 16, LUMA_UI_API_LEVEL 13.
+- Callers are held by their pidfd; a ProcessFD the bus names but doesn't
+  deliver is refused; only a bus that offers none falls back to the pid and
+  its start time.
+- luma_appkit.agent_readers: an agent's Values property and its changes
+  reach only the app, the person's own programs, and bound signed apps (the
+  agent's shared values); nothing else, and only by unicast.
+  A signed Luma app's own sandbox must also be its signed deployment, and
+  Luma's launcher sandboxes (app-luma-* scopes, host D-Bus proxies) are
+  never the host.
 
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
 - Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'
