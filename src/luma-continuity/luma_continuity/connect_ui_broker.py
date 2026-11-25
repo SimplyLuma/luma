@@ -17,8 +17,33 @@ METHOD = 'ConnectCloudRequest'
 LIMIT = 262144
 
 
+def _host_app(pid):
+    """The app scope a host process runs in (app-gnome-ID-PID.scope), or ''."""
+    import re
+    try:
+        line = Path(f'/proc/{pid}/cgroup').read_text().strip().splitlines()[-1]
+    except (OSError, IndexError):
+        return ''
+    match = re.search(r'/app-(?:gnome|flatpak|luma)-(.+?)-[0-9]+\.scope$', line)
+    return match.group(1).replace('\\x2d', '-') if match else ''
+
+
+def _same_host(pid):
+    try:
+        root, host = Path(f'/proc/{pid}/root').stat(), Path('/proc/self/root').stat()
+        return ((root.st_dev, root.st_ino) == (host.st_dev, host.st_ino)
+                and os.readlink(f'/proc/{pid}/ns/mnt') == os.readlink('/proc/self/ns/mnt'))
+    except OSError:
+        return False
+
+
 def require_connect_if_sandbox(connection, sender, method):
-    """Existing native session callers remain native; sandboxes need signed UI."""
+    """Existing native session callers remain native; sandboxes need signed UI.
+
+    Returns (app, sandboxed): the signed app a sandbox proved, or the app
+    scope a native caller runs in. A caller without a sandbox file must see
+    this session's own filesystem: a process in another mount namespace (a
+    sandbox of another kind) is not native."""
     from gi.repository import GLib, Gio
     def credential(method):
         return connection.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
@@ -33,12 +58,16 @@ def require_connect_if_sandbox(connection, sender, method):
         with Path(f'/proc/{pid}/root/.flatpak-info').open() as stream:
             stream.read(1)
     except FileNotFoundError:
+        if not _same_host(pid):
+            raise PermissionError('Connect callers outside a Flatpak must be this session\'s own programs.')
+        app = _host_app(pid)
         if _start(pid) != before: raise PermissionError('Connect caller changed.')
-        return
+        return app, False
     app = authenticate(connection, sender)
     phone_calls = {'GetCallState','ExchangeCall','StartCallAudio','StopCallAudio','SetCallAudioMuted'}
     if app != APP and not (app == 'org.projectluma.Phone' and method in phone_calls):
         raise PermissionError('Only the installed Connect interface may change this account.')
+    return app, True
 
 
 def execute(arguments, timeout, input_text, cancelled):

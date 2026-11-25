@@ -1,0 +1,208 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Who may read an agent's published values, and what each reader sees.
+
+An agent's Values (unread counts, link state, account status) used to be a
+property anyone could Get and a PropertiesChanged everyone heard. Now:
+
+* the person's own programs (a host process in this session's filesystem:
+  the Shell's dock, Settings, the app's native UI) read every value. That is
+  same-user trust, not a boundary: such a program can read the app's files;
+* the app's own sandbox (a Flatpak whose /.flatpak-info, written by flatpak
+  and bound read-only into its D-Bus proxy, names the agent's app) reads
+  every value;
+* an app the agent names as bound (``bound``), and only once the installer's
+  authenticate() has shown it is that signed Luma app, reads the ``shared``
+  values only;
+* anything else (another sandbox, one whose sandbox file can't be read, a
+  process in another filesystem namespace) reads nothing.
+
+Values reach readers by unicast only: a reader admitted by a Get hears later
+changes; the Shell, Phosh and Settings, when they hold their names, hear them
+too.
+"""
+
+from __future__ import annotations
+
+import configparser
+import os
+import re
+from pathlib import Path
+from typing import Callable
+
+from gi.repository import Gio, GLib
+
+ALL, SHARED = "all", "shared"
+#: Host listeners told of every change while they run.
+TRUSTED_LISTENERS = ("org.gnome.Shell", "sm.puri.Phosh", "org.gnome.Settings")
+_LIMIT = 256
+
+
+def _pidfd_pid(fd: int) -> int:
+    try:
+        for line in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
+            if line.startswith("Pid:"):
+                return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def _same_host(pid: int, proc: Path) -> bool:
+    try:
+        root, host = (proc / str(pid) / "root").stat(), (proc / "self/root").stat()
+        return ((root.st_dev, root.st_ino) == (host.st_dev, host.st_ino)
+                and os.readlink(proc / str(pid) / "ns/mnt") == os.readlink(proc / "self/ns/mnt"))
+    except OSError:
+        return False
+
+
+def sandbox_name(pid: int, proc: Path = Path("/proc")) -> str | None:
+    """The Flatpak app a process belongs to; "" for none; None when unreadable."""
+    try:
+        text = (proc / str(pid) / "root/.flatpak-info").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeError):
+        return None
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(text)
+    except configparser.Error:
+        return None
+    return parser.get("Application", "name", fallback="") or None
+
+
+def _shell_unit(pid: int, proc: Path) -> bool:
+    try:
+        lines = (proc / str(pid) / "cgroup").read_text().strip().splitlines()
+    except OSError:
+        return False
+    leaf = lines[-1].rstrip("/").rsplit("/", 1)[-1] if lines else ""
+    return re.fullmatch(r"org\.gnome\.Shell@[A-Za-z0-9_-]+\.service", leaf) is not None
+
+
+def classify(app_id: str, bound: frozenset[str], *, pid: int, proc: Path = Path("/proc"),
+             authenticate: Callable[[], str] | None = None,
+             owns_shell: Callable[[], bool] | None = None) -> str | None:
+    """ALL, SHARED or None for the process behind a reader."""
+    name = sandbox_name(pid, proc)
+    if name is None or (name == "" and not _same_host(pid, proc)):
+        # GNOME Shell is non-dumpable (a file capability): unreadable, it is
+        # still the Shell when it runs in its own unit and holds its name.
+        if _shell_unit(pid, proc) and owns_shell is not None and owns_shell():
+            return ALL
+        return None
+    if name == "":
+        return ALL
+    if name == app_id:
+        return ALL
+    if name in bound and authenticate is not None:
+        try:
+            return SHARED if authenticate() == name else None
+        except Exception:  # noqa: BLE001 -- unsigned or altered: not the bound app
+            return None
+    return None
+
+
+def _authenticate(connection: Gio.DBusConnection, sender: str) -> str:
+    from luma_installer.app_data_broker import authenticate
+    return authenticate(connection, sender)
+
+
+class Readers:
+    def __init__(self, connection: Gio.DBusConnection, app_id: str, *, bound=(), shared=(),
+                 proc: Path = Path("/proc")) -> None:
+        self.connection = connection
+        self.app_id = app_id
+        self.bound = frozenset(bound)
+        self.shared = frozenset(shared)
+        self.proc = proc
+        self._readers: dict[str, str] = {}
+        self._subscription = connection.signal_subscribe(
+            "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus",
+            None, Gio.DBusSignalFlags.NONE, self._owner_changed)
+
+    def close(self) -> None:
+        if self._subscription:
+            self.connection.signal_unsubscribe(self._subscription)
+            self._subscription = 0
+
+    def _owner_changed(self, _connection, _sender, _path, _interface, _signal, parameters) -> None:
+        name, _old, new = parameters.unpack()
+        if name.startswith(":") and not new:
+            self._readers.pop(name, None)
+
+    def admit(self, sender: str | None) -> str | None:
+        """The reader's scope, remembered so it hears later changes."""
+        if not sender:
+            return ALL  # a call from inside this process
+        if sender in self._readers:
+            return self._readers[sender]
+        scope = self._resolve(sender)
+        if scope is not None and len(self._readers) < _LIMIT:
+            self._readers[sender] = scope
+        return scope
+
+    def _resolve(self, sender: str) -> str | None:
+        pidfd = -1
+        try:
+            result, fds = self.connection.call_with_unix_fd_list_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                "GetConnectionCredentials", GLib.Variant("(s)", (sender,)),
+                GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE, 5000, None, None)
+            values = result.unpack()[0]
+            pid, uid, index = values.get("ProcessID"), values.get("UnixUserID"), values.get("ProcessFD")
+            if isinstance(index, int) and fds is not None and 0 <= index < fds.get_length():
+                pidfd = fds.get(index)
+            if not isinstance(pid, int) or pid <= 0 or uid != os.getuid():
+                return None
+            if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+                return None
+            scope = classify(self.app_id, self.bound, pid=pid, proc=self.proc,
+                             authenticate=lambda: _authenticate(self.connection, sender),
+                             owns_shell=lambda: self._owner("org.gnome.Shell") == sender)
+            if pidfd >= 0 and _pidfd_pid(pidfd) != pid:
+                return None
+            return scope
+        except GLib.Error:
+            return None
+        finally:
+            if pidfd >= 0:
+                os.close(pidfd)
+
+    def _owner(self, name: str) -> str:
+        try:
+            return self.connection.call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
+                GLib.Variant("(s)", (name,)), GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NONE,
+                1000, None).unpack()[0]
+        except GLib.Error:
+            return ""
+
+    def values_for(self, scope: str | None, values: dict[str, GLib.Variant]) -> dict[str, GLib.Variant] | None:
+        if scope == ALL:
+            return dict(values)
+        if scope == SHARED:
+            return {name: value for name, value in values.items() if name in self.shared}
+        return None
+
+    def listeners(self) -> dict[str, str]:
+        """Every reader to tell of a change, with its scope."""
+        found = dict(self._readers)
+        for name in TRUSTED_LISTENERS:
+            owner = self._owner(name)
+            if owner and owner not in found:
+                scope = self.admit(owner)
+                if scope is not None:
+                    found[owner] = scope
+        return found
+
+    def emit(self, path: str, interface: str, values: dict[str, GLib.Variant]) -> None:
+        """PropertiesChanged for Values, to each reader with what it may see."""
+        for destination, scope in self.listeners().items():
+            visible = self.values_for(scope, values)
+            if visible is None:
+                continue
+            self.connection.emit_signal(
+                destination, path, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                GLib.Variant("(sa{sv}as)", (interface, {"Values": GLib.Variant("a{sv}", visible)}, [])))

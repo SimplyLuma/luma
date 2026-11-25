@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.154%{?dist}
+Release:        1.luma.155%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -382,6 +382,11 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
+- luma_appkit.agent_readers: an agent's Values property and its changes
+  reach only the app, the person's own programs, and bound signed apps (the
+  agent's shared values); nothing else, and only by unicast.
+
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
 - Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'
   On screen permissions.

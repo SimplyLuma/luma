@@ -80,4 +80,42 @@ class ConnectUI(unittest.TestCase):
         with patch('pathlib.Path.open',side_effect=OSError('proc unavailable')):
             with self.assertRaises(OSError):require_connect_if_sandbox(NativeSender(),':native','GetState')
 
+
+class NativeMeansThisSession(unittest.TestCase):
+    """A caller without a sandbox file is native only in this session's filesystem."""
+
+    def test_a_process_in_another_mount_namespace_is_refused(self):
+        import shutil, subprocess, time
+        if not shutil.which('unshare') or subprocess.run(['unshare', '-Urm', 'true'], capture_output=True).returncode:
+            self.skipTest('no unprivileged mount namespaces here')
+        child = subprocess.Popen(['unshare', '-Urm', 'sleep', '30'])
+        self.addCleanup(child.kill)
+        time.sleep(0.3)
+        class Foreign(NativeSender):
+            def call_sync(self, *args):
+                method = args[3]
+                return SimpleNamespace(unpack=lambda: (os.getuid(),) if method == 'GetConnectionUnixUser' else (child.pid,))
+        with self.assertRaises(PermissionError):
+            require_connect_if_sandbox(Foreign(), ':foreign', 'GetState')
+
+    def test_this_session_is_native_and_named_by_its_scope(self):
+        app, sandboxed = require_connect_if_sandbox(NativeSender(), ':native', 'GetState')
+        self.assertFalse(sandboxed)
+
+
+class ReplyGoesToConnectOnly(unittest.TestCase):
+    def test_the_phone_notification_is_unicast_to_connect(self):
+        from unittest.mock import Mock
+        from gi.repository import GLib as RealGLib
+        from luma_continuity.daemon import Daemon
+        daemon = Daemon.__new__(Daemon)
+        daemon.GLib = RealGLib
+        daemon.connection = Mock()
+        daemon._connect_listeners = set()
+        daemon._remember_connect(':1.40')
+        daemon._emit_reply({'title': 'Mum', 'text': 'call me'})
+        destinations = [call.args[0] for call in daemon.connection.emit_signal.call_args_list]
+        self.assertEqual(destinations, [':1.40'])
+        self.assertNotIn(None, destinations)
+
 if __name__=='__main__':unittest.main()

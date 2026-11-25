@@ -2,7 +2,7 @@
 
 Name:           prairie-core-apps
 Version:        0.1.0
-Release:        1.luma.138%{?dist}
+Release:        1.luma.139%{?dist}
 Summary:        Project Luma responsive core applications
 License:        Apache-2.0 AND CC-BY-SA-4.0
 URL:            https://project-luma.local/apps
@@ -707,6 +707,11 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %dir %{_sysconfdir}/skel/Photos
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.139
+- Background agents' values go to their readers only (the app, the person's
+  programs, bound signed apps for the shared values), unicast; any other
+  app reads nothing.
+
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.138
 - Notes: the note shown and open text files, with text not saved yet, come
   back after a restart and on another device (luma_appkit.restore, ADR-055).
