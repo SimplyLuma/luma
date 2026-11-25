@@ -105,7 +105,7 @@ def inspect_flatpak(upload: Path, work: Path) -> dict:
     checkout = work / "files"
     run(["ostree", "checkout", f"--repo={repo}", "--user-mode", commit, str(checkout)], timeout=900)
     installed = sum(p.lstat().st_size for p in checkout.rglob("*") if p.is_file() and not p.is_symlink())
-    reach = words.flatpak_reach(metadata_text)
+    reach = words.flatpak_reach(metadata_text, runtime_metadata(application.get("runtime", "")))
     return {
         "format": "flatpak", "app_id": app_id, "arch": arch, "branch": branch, "ref": ref,
         "commit": commit, "runtime": application.get("runtime", ""), "sdk": application.get("sdk", ""),
@@ -114,6 +114,18 @@ def inspect_flatpak(upload: Path, work: Path) -> dict:
         "installed_size": installed, "scan_root": str(checkout),
         "reach": reach,
     }
+
+
+def runtime_metadata(runtime: str) -> str | None:
+    """The runtime's metadata as installed on the reviewer (its [Context] is part of what the
+    app gets); None when it is not installed here."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9_]+/[A-Za-z0-9._-]+", runtime or ""):
+        return None
+    for installation in ("--system", "--user"):
+        done = run(["flatpak", "info", installation, "--show-metadata", f"runtime/{runtime}"], check=False, timeout=60)
+        if done.returncode == 0 and done.stdout.strip():
+            return done.stdout
+    return None
 
 
 # -- Universal packages --------------------------------------------------------

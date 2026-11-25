@@ -511,16 +511,15 @@ class CallerAdmissionTests(unittest.TestCase):
             self.assertIsNone(state.admit_caller(facts))
             self.assertIsNone(state.admit_caller(facts, extra=("/usr/bin/gnome-control-center",)))
 
-    def test_a_hidden_process_is_a_sandbox_unless_it_is_the_shell_unit(self):
+    def test_an_unreadable_process_is_a_sandbox_even_in_the_shells_unit(self):
+        # A host program can start itself as org.gnome.Shell@x, make itself
+        # non-dumpable and take org.gnome.Shell (owned with ALLOW_REPLACEMENT).
         hidden = self.facts(exe=None, flatpak=None, same_root=None, same_mnt=None, argv=["/usr/bin/gnome-shell"])
-        shell = "0::/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@wayland.service\n"
-        self.assertEqual(state.admit_caller({**hidden, "cgroup": shell}), "org.gnome.Shell")
-        self.assertEqual(state.admit_caller({**hidden, "cgroup": "0::/user.slice/user-1000.slice/session-3.scope"}),
-                         "org.gnome.Shell")
-        # A process that made itself unreadable elsewhere (argv says gnome-shell) is a sandbox.
-        self.assertEqual(state.sandbox_reason(hidden), "unreadable process")
-        self.assertIsNone(state.admit_caller(hidden))
-        self.assertIsNone(state.admit_caller({**hidden, "cgroup": "0::/app.slice/app-flatpak-org.x.Y-1.scope"}))
+        for cgroup in ("0::/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@x.service\n",
+                       "0::/user.slice/user-1000.slice/session-3.scope", "0::/app.slice/app-flatpak-org.x.Y-1.scope"):
+            with self.subTest(cgroup=cgroup):
+                self.assertTrue(state.sandbox_reason({**hidden, "cgroup": cgroup}))
+                self.assertIsNone(state.admit_caller({**hidden, "cgroup": cgroup}))
         for one in ("flatpak", "same_root", "same_mnt"):
             partly = {**self.facts(exe="/usr/bin/gnome-control-center"), one: None}
             self.assertEqual(state.sandbox_reason(partly), "unreadable process", one)
@@ -557,6 +556,48 @@ class CallerAdmissionTests(unittest.TestCase):
         self.assertFalse(facts["flatpak"])
         self.assertEqual(state.sandbox_reason(facts), "")
         self.assertTrue(facts["exe"].startswith("/"))
+
+
+class ProcessHandleTests(unittest.TestCase):
+    class Fds:
+        def __init__(self, descriptors, broken=False):
+            self.descriptors, self.broken = descriptors, broken
+
+        def get_length(self):
+            return len(self.descriptors)
+
+        def get(self, index):
+            if self.broken:
+                raise RuntimeError("invalid descriptor")
+            return self.descriptors[index]
+
+    def test_a_bus_without_process_descriptors_falls_back_to_the_pid(self):
+        self.assertEqual(state.delivered_pidfd({"ProcessID": 42}, None), -1)
+        self.assertEqual(state.delivered_pidfd({"ProcessID": 42}, self.Fds([])), -1)
+
+    def test_a_named_but_undelivered_descriptor_is_refused(self):
+        for values, fds in (({"ProcessFD": 0}, None),
+                            ({"ProcessFD": 0}, self.Fds([])),
+                            ({"ProcessFD": 3}, self.Fds([7])),
+                            ({"ProcessFD": -1}, self.Fds([7])),
+                            ({"ProcessFD": "0"}, self.Fds([7])),
+                            ({"ProcessFD": True}, self.Fds([7])),
+                            ({"ProcessFD": 0}, self.Fds([7], broken=True)),
+                            ({"ProcessFD": 0}, self.Fds([-1]))):
+            with self.subTest(values=values), self.assertRaises(PermissionError):
+                state.delivered_pidfd(values, fds)
+
+    def test_a_delivered_descriptor_is_used(self):
+        self.assertEqual(state.delivered_pidfd({"ProcessFD": 1}, self.Fds([5, 9])), 9)
+
+    def test_start_time_holds_the_pid_without_a_descriptor(self):
+        with tempfile.TemporaryDirectory() as folder:
+            proc = pathlib.Path(folder)
+            (proc / "42").mkdir()
+            fields = " ".join(str(n) for n in range(3, 53))
+            (proc / "42/stat").write_text(f"42 (odd) name) {fields}\n")
+            self.assertEqual(state.process_start(42, proc), "22")
+            self.assertIsNone(state.process_start(43, proc))
 
 
 if __name__ == "__main__":

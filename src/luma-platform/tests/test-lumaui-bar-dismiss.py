@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Light dismiss: a grown action bar folds on a primary press outside it, or Esc.
 
-The press is watched on the window in the capture phase and claimed, so it
-never reaches what is under it (an ArrangeView canvas does not select or drag).
-A press inside the bar, or on another layer over the island, is not outside.
-A field in the bar with an edit commits first: it loses focus.
+The press is watched on the window in the capture phase and never claimed, so
+it still reaches what is under it (test-lumaui-bar-dismiss-pointer.py drags with
+a real pointer). A press inside the bar, or on another layer over the island, is
+not outside, nor is a press or Esc on the editor's target (the content it edits
+in place). A field in the bar with an edit commits first: it loses focus.
 """
 import time
 
@@ -124,6 +125,31 @@ settle()
 assert keys[0].emit("key-pressed", Gdk.KEY_Escape, 0, 0) is True
 assert center.state == "bar"
 
+# An editor that works on content in place (target=) keeps it: a press or Esc there is part of the edit.
+photo = Gtk.Entry(hexpand=True)  # stands for Photos' viewport; focusable, as it is while cropping
+body.prepend(photo)
+editor = ActionEditor("Edit", "sliders-horizontal", body=Gtk.Box(), target=photo)
+assert editor.target is photo
+center.set_editor(editor)
+center.grow()
+settle()
+assert center.state == "editor"
+px, py = centre(photo, window)
+hit = window.pick(px, py, Gtk.PickFlags.DEFAULT)
+assert hit is photo or hit.is_ancestor(photo), hit
+press.emit("pressed", 1, px, py)
+settle()
+assert center.state == "editor", "a press on the editor's target does not fold it"
+photo.grab_focus()
+settle()
+assert keys[0].emit("key-pressed", Gdk.KEY_Escape, 0, 0) is False, "Esc on the target is the content's"
+assert center.state == "editor"
+x, y = centre(canvas, window)
+press.emit("pressed", 1, x, y)
+settle()
+assert center.state == "bar", "a press on other content still folds it"
+body.remove(photo)
+
 # Unrooted, the window no longer carries the bar's controllers.
 body.remove(canvas)
 center.get_parent().remove_overlay(center)
@@ -131,4 +157,4 @@ settle()
 assert not controllers(window, Gtk.GestureClick) and not controllers(window, Gtk.EventControllerKey)
 window.destroy()
 settle(0.1)
-print("ActionCenter light dismiss: outside press, Esc, inside press, other layer, editor, field commit PASS")
+print("ActionCenter light dismiss: outside press, Esc, inside press, other layer, editor, target, field commit PASS")

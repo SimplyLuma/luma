@@ -8,17 +8,25 @@ set -euo pipefail
 # The signed baseline owns launch/service/MIME activation. Resolve before any
 # native profile or session writes; a missing signed owner requires repair.
 if [ ! -e /.flatpak-info ]; then
-  if target=$(/usr/bin/python3 -I -m luma_installer.native_app_roles --resolve com.rhyme.viola); then
+  problem=$(mktemp)
+  if target=$(/usr/bin/python3 -I -m luma_installer.native_app_roles --resolve com.rhyme.viola 2>"$problem"); then
     status=0
   else
     status=$?
   fi
+  # The resolver names a failure as one line: its code, a tab, what failed.
+  code=$(head -n 1 -- "$problem" | cut -f 1)
+  rm -f -- "$problem"
   case "$status" in
     0) [ -z "$target" ] || exit 1 ;;
     10)
       [[ "$target" =~ ^app/com\.rhyme\.viola/(x86_64|aarch64)/(stable|beta|nightly)$ ]] || exit 1
       exec /usr/bin/flatpak run --system "$target" "$@" ;;
     *)
+      [[ "$code" =~ ^[a-z-]{1,32}$ ]] || code=unknown
+      # The installer's repair window names the problem and its one fix; an
+      # installer from before it has only the general notice.
+      /usr/bin/python3 -I -m luma_installer.native_app_roles --repair-window com.rhyme.viola "$code" && exit 1
       exec /usr/bin/python3 -I -c 'from luma_appkit.migration_startup import show_failure; show_failure("The signed browser installation needs repair. Open Depot or retry the Luma installer.")' ;;
   esac
 fi

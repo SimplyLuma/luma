@@ -4,7 +4,7 @@
 
   ci.py run --commit SHA [--base SHA]     source checks + package builds for SHA
   ci.py toolkit --commit SHA              an interim toolkit cohort built from SHA
-  ci.py cohort-pin --commit SHA           the `interim = {...}` pin line for that cohort
+  ci.py cohort-pin --commit SHA [--write F] [--partial]  the "interim" pin for that cohort
   ci.py record --commit SHA --job NAME --status pass|fail
   ci.py show --commit SHA
 
@@ -15,7 +15,9 @@
     jobs whose `paths` filters match the change base..SHA, with the matrices
     their own selectors print (desktop-package-matrix.py, desktop-ui-matrix.py),
     each in a fresh checkout inside the workflow's pinned Fedora image, with
-    LUMA_RPM_BUILDER_DIRECT=1, under luma-heavy.
+    LUMA_RPM_BUILDER_DIRECT=1, under luma-heavy. A workflow or action edit
+    selects no build here (interim jobs use their own steps), except changed
+    run steps of desktop-packages.yml.
 x86_64 jobs run here. aarch64 jobs are written out as pending; ci-arm.sh runs
 them in the Mac's native ARM VM and records them. A change to the toolkit cohort's
 inputs (desktop-toolkit.yml paths) fails admission until a cohort built from it is
@@ -23,9 +25,10 @@ pinned: `toolkit` builds that cohort from a branch commit as the workflow's
 incremental dispatch does (GTK, Adwaita and fonts reused from the pinned GitHub run,
 authenticated by its archive digest; the platform rebuilt), on both CPUs, and writes
 ARTIFACTS/<sha>/toolkit-cohort-<arch>.json: the commit, tree, image, steps, the
-reused providers' receipt and the SHA-256 of every uploaded file. The branch then
-pins those record digests in scripts/os/admit-desktop-toolkit.py (`interim`), which
-admits the cohort only from this run directory, mounted read-only in every job.
+reused providers' receipt and the SHA-256 of every uploaded file. merge-branch.sh
+builds it from a release commit that moves a toolkit package and pins those record
+digests in config/os/desktop-toolkit-cohort.json ("interim") on top; admission takes
+the cohort only from this run directory, mounted read-only in every job.
 
 Artifacts land in ARTIFACTS/<sha>/<artifact name>/ with the paths the GitHub
 upload kept, so tools/nightly-preflight.py --artifacts finds a pin's RPM under
@@ -56,6 +59,29 @@ TOOLS = 'git podman cpio curl patch rpm-build rpmdevtools dnf5-plugins python3 f
 
 def sh(*args, **kw):
     return subprocess.run(args, check=True, capture_output=True, text=True, **kw).stdout
+
+
+# scripts/os/release-at-merge.py INTERIM_BOT: the forge's release commits.
+RELEASER = ('Luma interim release', 'interim-release@luma-build.invalid')
+
+
+def check_view(src, commit, base):
+    """The commit Source checks run on. An interim release commit sits on its
+    merge commit, so checks reading HEAD^1 would see only the release; they get
+    the release's tree as one commit on main instead (its Release-through still
+    names the merge), as GitHub checks a pull request's test merge."""
+    parents = sh('git', '-C', str(src), 'rev-parse', f'{commit}^@').split()
+    body = sh('git', '-C', str(src), 'log', '-1', '--format=%B', commit)
+    through = re.search(r'^Release-through: ([0-9a-f]{40})$', body, re.M)
+    author = sh('git', '-C', str(src), 'log', '-1', '--format=%ae', commit).strip()
+    if author != RELEASER[1] or not through or parents == [base]:
+        return commit
+    env = dict(os.environ, GIT_AUTHOR_NAME=RELEASER[0], GIT_AUTHOR_EMAIL=RELEASER[1],
+               GIT_COMMITTER_NAME=RELEASER[0], GIT_COMMITTER_EMAIL=RELEASER[1])
+    view = sh('git', '-C', str(src), 'commit-tree', f'{commit}^{{tree}}', '-p', base, '-m',
+              f'Source checks of {commit}', '-m', f'Release-through: {through.group(1)}', env=env).strip()
+    sh('git', '-C', str(src), 'update-ref', 'refs/interim/check-view', view)  # job clones take refs
+    return view
 
 
 def now():
@@ -140,6 +166,21 @@ def norm(name):
     return re.sub(r'[^A-Z0-9]', '_', name.upper())
 
 
+def inert(src, base, path):
+    """A workflow or action edit that cannot change what interim CI builds: it
+    writes its own build steps and runs no `uses:` action, except the run steps
+    it reads from desktop-packages.yml, which count when they differ."""
+    if path == '.github/workflows/desktop-packages.yml':
+        import yaml
+
+        def runs(text):
+            workflow = yaml.safe_load(text) if text else {}
+            return [step['run'] for job in (workflow or {}).get('jobs', {}).values() for step in job.get('steps', []) if 'run' in step]
+        done = subprocess.run(['git', '-C', str(src), 'show', f'{base}:{path}'], text=True, capture_output=True)
+        return runs(done.stdout if done.returncode == 0 else '') == runs((src / path).read_text())
+    return path.startswith(('.github/workflows/', '.github/actions/'))
+
+
 def package_jobs(src, base, changed, full=False):
     """The package jobs GitHub would run. By default narrowed for the interim: a change to
     config/desktop/inputs.env makes GitHub rebuild every component on both CPUs; here only
@@ -150,7 +191,7 @@ def package_jobs(src, base, changed, full=False):
     old = dict(line.split('=', 1) for line in sh('git', '-C', str(src), 'show', f'{base}:config/desktop/inputs.env').splitlines()
                if line and not line.startswith('#') and '=' in line)
     keys = {key for key in old.keys() | values.keys() if old.get(key) != values.get(key)}
-    narrow = list(changed) if full else [p for p in changed if p != 'config/desktop/inputs.env']
+    narrow = list(changed) if full else [p for p in changed if p != 'config/desktop/inputs.env' and not inert(src, base, p)]
 
     def hit(name):
         n = norm(name)
@@ -161,9 +202,13 @@ def package_jobs(src, base, changed, full=False):
     # GitHub rebuilds the toolkit cohort for these paths (inputs.env among them). Interim CI
     # cannot build a cohort that a GitHub run must admit, so it proves the pinned cohort still
     # admits instead: the admission fails closed when a toolkit input really changed.
+    interim = json.loads((src / 'config/os/desktop-toolkit-cohort.json').read_text()).get('interim') \
+        if (src / 'config/os/desktop-toolkit-cohort.json').exists() else None
     if triggered(load(src, 'desktop-toolkit.yml'), changed):
         for arch in ('x86_64', 'aarch64'):
-            jobs.append({'name': f'desktop-toolkit/admission/{arch}', 'kind': 'check', 'arch': 'x86_64',
+            # A CPU whose interim cohort is still owed (pinned --partial): pending with the ARM jobs.
+            owed = bool(interim) and arch not in interim['records']
+            jobs.append({'name': f'desktop-toolkit/admission/{arch}', 'kind': 'check', 'arch': arch if owed else 'x86_64',
                          'image': CHECK_IMAGE, 'env': {'LUMA_TARGET_ARCHITECTURE': arch},
                          'steps': [{'name': f'Pinned toolkit cohort still admits ({arch}); a changed toolkit '
                                     'input needs a new cohort (a GitHub run, or ci.py toolkit and its pin)',
@@ -469,6 +514,9 @@ def cmd_run(args):
             return 1
         record['jobs'] = jobs
         record['new_pins'] = new_pins(src, base, commit)
+        view = check_view(src, commit, base)
+        if view != commit:
+            record['check_view'] = view
         if args.plan:
             for nevra in record['new_pins']:
                 print(f'pin    {nevra}')
@@ -487,7 +535,8 @@ def cmd_run(args):
         if args.reuse_builds:
             first = sh('git', '-C', str(REPO), 'rev-parse', '--verify', f'{args.reuse_builds}^{{commit}}').strip()
             # A build is stale when main's own changes since the first merge select that job too.
-            first_base = sh('git', '-C', str(REPO), 'rev-parse', f'{first}^1').strip()
+            first_base = json.loads((ARTIFACTS / first / 'ci.json').read_text()).get('base') or \
+                sh('git', '-C', str(REPO), 'rev-parse', f'{first}^1').strip()
             moved = sh('git', '-C', str(src), 'diff', '--name-only', first_base, base).split()
             stale = {job['name'] for job in package_jobs(src, first_base, moved, full=args.full)} if moved else set()
             for job in json.loads((ARTIFACTS / first / 'ci.json').read_text()).get('jobs', []):
@@ -521,7 +570,7 @@ def cmd_run(args):
                 job['result'] = {'status': 'pending', 'reason': '--only-checks'}
             else:
                 print(f'{now()} {job["name"]} ...', flush=True)
-                job['result'] = run_job(job, commit, workdir / 'src', workdir, out)
+                job['result'] = run_job(job, view if job['kind'] == 'check' else commit, workdir / 'src', workdir, out)
                 print(f'{now()} {job["name"]} {job["result"]["status"]}', flush=True)
             save(out, record)
         return finish(out, record)
@@ -584,17 +633,28 @@ def cmd_toolkit(args):
 
 
 def cmd_cohort_pin(args):
-    """The admission pin for a passed interim toolkit cohort, both CPUs."""
+    """The admission pin for a passed interim toolkit cohort: "interim" in
+    config/os/desktop-toolkit-cohort.json. Both CPUs, or with --partial the
+    ones that passed (the others stay owed: their admission refuses)."""
     record = json.loads((ARTIFACTS / args.commit / 'ci.json').read_text())
     if record.get('kind') != 'toolkit':
         raise SystemExit(f'{args.commit[:12]} is not an interim toolkit cohort run')
     records = {}
     for job in record['jobs']:
         result = job.get('result', {})
-        if result.get('status') != 'pass' or not result.get('cohort_record_sha256'):
+        if result.get('status') == 'pass' and result.get('cohort_record_sha256'):
+            records[job['arch']] = result['cohort_record_sha256']
+        elif not (args.partial and result.get('status') == 'pending'):
             raise SystemExit(f'{job["name"]}: {result.get("status", "not run")} (both CPUs must pass first)')
-        records[job['arch']] = result['cohort_record_sha256']
-    print(f"interim = {{'commit': '{args.commit}', 'records': {dict(sorted(records.items()))!r}}}")
+    if not records:
+        raise SystemExit('no CPU of this cohort passed')
+    pin = {'commit': record['commit'], 'records': dict(sorted(records.items()))}
+    if args.write:
+        path = Path(args.write)
+        data = json.loads(path.read_text())
+        data['interim'] = pin
+        path.write_text(json.dumps(data, indent=2) + '\n')
+    print(json.dumps(pin, sort_keys=True))
     return 0
 
 
@@ -672,6 +732,8 @@ def main():
     toolkit.add_argument('--commit', required=True)
     pin = sub.add_parser('cohort-pin')
     pin.add_argument('--commit', required=True)
+    pin.add_argument('--write', help='config/os/desktop-toolkit-cohort.json to write the pin into')
+    pin.add_argument('--partial', action='store_true', help='pin the CPUs that passed; pending ones stay owed')
     show = sub.add_parser('show')
     show.add_argument('--commit', required=True)
     show.add_argument('--json', action='store_true')

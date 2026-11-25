@@ -61,7 +61,13 @@ from the SRPM pinned in `config/desktop/inputs.env` (desktop-components group
   sandboxed: permissions are stored under `org.projectluma.Installed.ID`,
   chosen files go through the document portal (the launchers bind
   `doc/by-app/ID`), prompts name the application. A peer in the domain that
-  cannot be named is refused, never treated as the host. Luma-specific.
+  cannot be named is refused, never treated as the host. Identify is asked
+  by unique name, only of the name's verified owner: the root-owned
+  `/usr/libexec/luma-app-permissions` in `luma-app-permissions.service`, in
+  the portal's mount namespace, its pidfd checked or, without one, its start
+  time compared before and after (from `luma.6`); a host program that took
+  the name first is never asked. The verified owner is kept until
+  NameOwnerChanged or a different start time, so a lookup costs one call. Luma-specific.
   In the spec from release `luma.5`. The installer keeps the folders
   applications always had until `sandbox_permissions.portal_names_applications`
   is turned on.

@@ -5,9 +5,9 @@ Description=Luma bounded user Mod preferences
 Type=dbus
 BusName=org.projectluma.ModProfiles1
 ExecStart=/usr/bin/python3 -m luma_mods.profile_service
+# No mount namespacing: in a user manager it brings a user namespace, from
+# which callers' /proc entries (their Flatpak sandbox record) are unreadable.
 NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictNamespaces=yes
 LockPersonality=yes

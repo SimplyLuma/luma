@@ -44,13 +44,11 @@ for f in glob.glob(\"*_actions_artifacts_[0-9]*\"):
     if not f.endswith(\"_zip\") and json.load(open(f)).get(\"name\")==\"desktop-toolkit-x86_64\": skip.add(f+\"_zip\")
 print(\"\\n\".join(sorted(set(os.listdir(\".\"))-skip)))' | tar -c -T -" | vm bash -c 'tar -C ~/interim/gh-cache -x'
 printf '%s' "$record" | vm bash -c 'cat > ~/interim/ci.json'
-# An interim toolkit cohort the commit pins (scripts/os/admit-desktop-toolkit.py `interim`): its
+# An interim toolkit cohort the commit pins (config/os/desktop-toolkit-cohort.json "interim"): its
 # aarch64 run directory, read-only in the jobs as on luma-build, for the admission to verify.
 vm bash -c 'rm -rf ~/interim/toolkit && mkdir -p ~/interim/toolkit'
-cohort=$("${SSH[@]}" "git -C /srv/dev-storage/git/luma.git show '$commit:scripts/os/admit-desktop-toolkit.py'" | python3 -c 'import ast,sys
-for node in ast.parse(sys.stdin.read()).body:
-    if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "interim" for t in node.targets):
-        value = ast.literal_eval(node.value); print(value["commit"] if value else "")')
+cohort=$("${SSH[@]}" "git -C /srv/dev-storage/git/luma.git show '$commit:config/os/desktop-toolkit-cohort.json'" 2>/dev/null \
+  | python3 -c 'import json,sys; print((json.load(sys.stdin).get("interim") or {}).get("commit", ""))' 2>/dev/null || true)
 if [ -n "$cohort" ]; then
   "${SSH[@]}" "cd $ART/$cohort && tar -c ci.json toolkit-cohort-aarch64.json desktop-toolkit-aarch64" | vm bash -c "mkdir -p ~/interim/toolkit/$cohort && tar -C ~/interim/toolkit/$cohort -x"
   say "interim toolkit cohort ${cohort:0:8} (aarch64) copied to the VM"

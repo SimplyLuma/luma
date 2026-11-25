@@ -139,14 +139,29 @@ class AgentBus:
                              Gio.DBusCallFlags.NO_AUTO_START, 30_000, None, finished)
 
 
+def _authenticate(connection, sender):
+    from luma_installer.app_data_broker import authenticate
+    return authenticate(connection, sender)
+
+
+#: Who hears every agent's AgentChanged: the shells' dock and Settings, each
+#: checked by process (IdentityResolver.is_trusted_host) before it is told.
+TRUSTED_LISTENERS = ("org.gnome.Shell", "sm.puri.Phosh", "org.gnome.Settings")
+
+
 class BackgroundService:
     def __init__(self, connection: Gio.DBusConnection, *, layout: Layout | None = None,
-                 system_bus: Gio.DBusConnection | None = None) -> None:
+                 system_bus: Gio.DBusConnection | None = None,
+                 portal_connection: Gio.DBusConnection | None = None) -> None:
         self.connection = connection
         environment_trusted = tuple(
             item for item in os.environ.get("LUMA_BACKGROUND_EXTRA_TRUSTED_EXECUTABLES", "").split(":")
             if item)
-        self.identity = IdentityResolver(connection, extra_trusted=environment_trusted)
+        self.identity = IdentityResolver(connection, extra_trusted=environment_trusted,
+                                         authenticate=_authenticate)
+        # Apps that asked about their own agent, by connection: they hear its
+        # AgentChanged, and nothing about anyone else's.
+        self._listeners: dict[str, str] = {}
         state_home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
         config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         self.layout = layout or Layout.from_environment()
@@ -168,8 +183,12 @@ class BackgroundService:
         connection.register_object(OBJECT_PATH, node.interfaces[0], self._call, self._get_property, None)
         self.login_items = LoginItems(self.layout, lambda: self.manager.agents, self._agent_allowed)
         self._login_source = 0
-        self.portal = BackgroundPortal(connection, self.manager.portal_notify_background,
-                                       self.manager.cancel_prompt)
+        # The portal backend lives on a connection of its own, which apps can't
+        # name (they talk to Background1's), and answers only xdg-desktop-portal.
+        self.portal_connection = portal_connection or connection
+        self.portal = BackgroundPortal(self.portal_connection, self.manager.portal_notify_background,
+                                       self.manager.cancel_prompt,
+                                       is_frontend=IdentityResolver(self.portal_connection).is_portal_frontend)
         self.system_bus = system_bus
         self._sources = []
         self._foreground_subscription = connection.signal_subscribe(
@@ -275,12 +294,35 @@ class BackgroundService:
         if everything:
             self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, "AgentsChanged", None)
             apps |= set(self.manager.agents)
+        trusted = self._trusted_listeners() if apps else []
         for app in sorted(apps):
             if app in self.manager.agents:
-                description = agent_variant(self.manager.describe(app, reader="signal"))
-                self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, "AgentChanged",
-                                            GLib.Variant("(sa{sv})", (app, description)))
+                description = GLib.Variant("(sa{sv})", (app, agent_variant(
+                    self.manager.describe(app, reader="signal"))))
+                # Unicast: the dock, Settings, and the app's own connections.
+                own = [sender for sender, owner in self._listeners.items() if owner == app]
+                for destination in dict.fromkeys(trusted + own):
+                    self.connection.emit_signal(destination, OBJECT_PATH, INTERFACE, "AgentChanged",
+                                                description)
         return GLib.SOURCE_REMOVE
+
+    def _trusted_listeners(self) -> list[str]:
+        found = []
+        for name in TRUSTED_LISTENERS:
+            try:
+                owner = self.connection.call_sync(
+                    "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                    "GetNameOwner", GLib.Variant("(s)", (name,)), GLib.VariantType.new("(s)"),
+                    Gio.DBusCallFlags.NONE, 1_000, None).unpack()[0]
+                if self.identity.is_trusted_host(self.identity.resolve(owner)):
+                    found.append(owner)
+            except (GLib.Error, IdentityError):
+                continue
+        return found
+
+    def _readable(self, caller: Caller, app: str) -> bool:
+        """Settings and the dock read every agent; an app reads its own."""
+        return self.identity.is_trusted_host(caller) or (bool(caller.app_id) and caller.app_id == app)
 
     # -- Interface -----------------------------------------------------------
 
@@ -315,13 +357,23 @@ class BackgroundService:
         except (ValueError, ids.InvalidIdentifier) as error:
             self._error(invocation, "InvalidArgument", str(error))
 
+    def _listen(self, caller: Caller) -> None:
+        if caller.app_id and not self.identity.is_trusted_host(caller) and len(self._listeners) < 1024:
+            self._listeners[caller.sender] = caller.app_id
+
     def _method_ListAgents(self, caller: Caller, _parameters, invocation) -> None:
-        agents = [agent_variant(item) for item in self.manager.list(reader=caller.sender)]
+        self._listen(caller)
+        agents = [agent_variant(item) for item in self.manager.list(reader=caller.sender)
+                  if self._readable(caller, str(item.get("app-id", "")))]
         invocation.return_value(GLib.Variant("(aa{sv})", (agents,)))
 
     def _method_GetAgent(self, caller: Caller, parameters, invocation) -> None:
         (app,) = parameters.unpack()
-        description = agent_variant(self.manager.describe(ids.app_id(app), reader=caller.sender))
+        app = ids.app_id(app)
+        if not self._readable(caller, app):
+            raise Refused("an app can read only its own background agent")
+        self._listen(caller)
+        description = agent_variant(self.manager.describe(app, reader=caller.sender))
         invocation.return_value(GLib.Variant("(a{sv})", (description,)))
 
     def _method_SetAllowed(self, caller: Caller, parameters, invocation) -> None:
@@ -340,12 +392,19 @@ class BackgroundService:
         self.manager.set_allowed(app, bool(allowed), source)
         invocation.return_value(None)
 
-    def _method_ListLoginItems(self, _caller: Caller, _parameters, invocation) -> None:
-        items = [agent_variant(item) for item in self.login_items.list()]
+    def _own_login_item(self, caller: Caller, desktop_id: str) -> bool:
+        return self.identity.is_trusted_host(caller) or (
+            bool(caller.app_id) and desktop_id.removesuffix(".desktop") == caller.app_id)
+
+    def _method_ListLoginItems(self, caller: Caller, _parameters, invocation) -> None:
+        items = [agent_variant(item) for item in self.login_items.list()
+                 if self._own_login_item(caller, str(item.get("app-id", "")))]
         invocation.return_value(GLib.Variant("(aa{sv})", (items,)))
 
-    def _method_GetLoginItem(self, _caller: Caller, parameters, invocation) -> None:
+    def _method_GetLoginItem(self, caller: Caller, parameters, invocation) -> None:
         (desktop_id,) = parameters.unpack()
+        if not self._own_login_item(caller, str(desktop_id)):
+            raise Refused("an app can read only its own login item")
         try:
             item = self.login_items.describe(desktop_id)
         except LoginItemError as error:
@@ -402,6 +461,10 @@ class BackgroundService:
         name, _old, new = parameters.unpack()
         if name.startswith(':') and not new:
             self.manager.release_foreground(name)
+            getattr(self, "_listeners", {}).pop(name, None)
+            forget = getattr(getattr(self, "identity", None), "forget", None)
+            if callable(forget):
+                forget(name)
 
     def _method_RequestForeground(self, caller: Caller, _parameters, invocation) -> None:
         app = self._native_service_caller(caller)
@@ -502,8 +565,19 @@ def main(argv: list[str] | None = None) -> int:
         system_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
     except GLib.Error:
         system_bus = None
-    service = BackgroundService(connection, system_bus=system_bus)
+    try:
+        # A second connection for the portal backend: apps can talk to
+        # Background1's connection, never to this one's unique name.
+        portal_connection = Gio.DBusConnection.new_for_address_sync(
+            Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None),
+            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+            None, None)
+    except GLib.Error as error:
+        print(f"luma-background: no portal connection: {error.message}", file=sys.stderr)
+        return 1
+    service = BackgroundService(connection, system_bus=system_bus, portal_connection=portal_connection)
     owned = {"main": False, "requested": False}
+    exit_code = {"value": 0}
 
     def acquired(_connection, name) -> None:
         if name == BUS_NAME and not owned["main"]:
@@ -511,7 +585,10 @@ def main(argv: list[str] | None = None) -> int:
             service.start()
 
     def lost(_connection, name) -> None:
-        journal.send(f"Lost the bus name {name}; exiting", priority="error", event="stopped")
+        journal.send(f"Could not own or lost the bus name {name}; another process holds it; exiting",
+                     priority="error", event="stopped")
+        print(f"luma-background: the bus name {name} is taken by another process", file=sys.stderr)
+        exit_code["value"] = 1
         loop.quit()
 
     def ready() -> bool:
@@ -521,7 +598,10 @@ def main(argv: list[str] | None = None) -> int:
         if owned["requested"]:
             return GLib.SOURCE_REMOVE
         owned["requested"] = True
-        Gio.bus_own_name_on_connection(connection, BACKEND_NAME, Gio.BusNameOwnerFlags.NONE, None, None)
+        # Both names are taken outright or not at all: whoever holds one
+        # already would answer in this service's place, so the service stops.
+        Gio.bus_own_name_on_connection(portal_connection, BACKEND_NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
+                                       None, lost)
         Gio.bus_own_name_on_connection(connection, BUS_NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
                                        acquired, lost)
         return GLib.SOURCE_REMOVE
@@ -541,7 +621,7 @@ def main(argv: list[str] | None = None) -> int:
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: loop.quit() or GLib.SOURCE_REMOVE)
     loop.run()
     service.state.flush()
-    return 0
+    return exit_code["value"]
 
 
 if __name__ == "__main__":

@@ -94,6 +94,8 @@ class NativeWindows:
             lambda: window.native_event(name, payload) if not context['closed'] else False)
         services.on_native_menu = lambda model: GLib.idle_add(
             lambda: window.native_menu(model) if not context['closed'] else False)
+        services.on_native_find = lambda result: GLib.idle_add(
+            lambda: window.find.receive(result) if not context['closed'] else False)
         window.favicons = BrowserFavicons(services)
         window.page_input = PageInput(window.page, client, services, scoped_submit,
                                       self.error, input_submit=self.input_submit)

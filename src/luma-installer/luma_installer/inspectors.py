@@ -317,18 +317,59 @@ def architecture_is_compatible(report: PackageReport) -> bool:
     return False
 
 
+# The 32-bit half of each 64-bit device architecture, as Debian names it.
+THIRTY_TWO_BIT = {"x86_64": "i386", "aarch64": "armhf"}
+
+
 def needs_two_architectures(report: PackageReport) -> bool:
-    """A 32-bit x86 Debian package on a 64-bit x86 device: it runs from a tree that holds both."""
-    return report.kind == "deb" and report.architecture.lower() == "i386" and host_architecture() == "x86_64"
+    """A 32-bit Debian package on the matching 64-bit device: it runs from a tree that holds both.
+
+    i386 on x86_64 always runs. armhf on aarch64 runs only where the processor still executes
+    32-bit ARM code (Cortex-A76 does; Apple silicon and the newest Cortex-X cores do not)."""
+    if report.kind != "deb":
+        return False
+    host = host_architecture()
+    if report.architecture.lower() != THIRTY_TWO_BIT.get(host):
+        return False
+    return host != "aarch64" or runs_32bit_arm()
+
+
+_RUNS_32BIT_ARM: list[bool] = []
+
+
+def runs_32bit_arm() -> bool:
+    """Whether this ARM64 kernel and processor run 32-bit ARM programs.
+
+    The kernel refuses the PER_LINUX32 personality exactly when no core runs 32-bit code at EL0
+    (arm64_personality: system_supports_32bit_el0()), so `setarch linux32 true` answers without
+    executing a 32-bit program."""
+    if not _RUNS_32BIT_ARM:
+        try:
+            _RUNS_32BIT_ARM.append(_run(["setarch", "linux32", "true"], timeout=10).returncode == 0)
+        except InstallerError:
+            _RUNS_32BIT_ARM.append(False)
+    return _RUNS_32BIT_ARM[0]
 
 
 def architecture_name(value: str) -> str:
     """Describe the package and host independently in user-facing diagnostics."""
-    return {"amd64": "Intel/AMD 64-bit", "x86_64": "Intel/AMD 64-bit",
-            "arm64": "ARM64", "aarch64": "ARM64"}.get(value.lower(), value)
+    return {"amd64": "Intel/AMD 64-bit", "x86_64": "Intel/AMD 64-bit", "i386": "32-bit Intel/AMD",
+            "i686": "32-bit Intel/AMD", "arm64": "ARM64", "aarch64": "ARM64", "armhf": "32-bit ARM",
+            "armel": "32-bit ARM", "armv7hl": "32-bit ARM"}.get(value.lower(), value)
 
 
 def architecture_mismatch_message(report: PackageReport) -> str:
+    value = report.architecture.lower()
     package = architecture_name(report.architecture)
-    host = architecture_name(host_architecture())
-    return f"This application is built for {package}. This device uses {host}. Choose a {host} build."
+    host_arch = host_architecture()
+    host = architecture_name(host_arch)
+    article = "an" if host[:1] in "AEIOU" else "a"
+    if host_arch == "aarch64" and value in {"x86_64", "amd64", "i386", "i686"}:
+        # Running Intel/AMD programs on ARM (FEX) is not part of Luma yet: say that, instead of
+        # suggesting the person picked the wrong file.
+        return (f"This application is built for {package}. This device uses ARM64, and Luma cannot run "
+                f"Intel/AMD applications on ARM yet. Choose {article} {host} build if the publisher offers one.")
+    if host_arch == "aarch64" and value in {"armhf", "armel", "armv7hl"}:
+        return (f"This application is built for {package}. This device's processor cannot run 32-bit ARM "
+                f"programs. Choose {article} {host} build.")
+    return f"This application is built for {package}. This device uses {host}. Choose {article} {host} build."
