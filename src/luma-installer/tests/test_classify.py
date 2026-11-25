@@ -727,6 +727,73 @@ class KernelModulePaths(unittest.TestCase):
         self.assertNotIn(c.KERNEL_MODULE, run(package("odd", "/usr/lib/modules/6.12.0/foo.ko.js")).flags)
 
 
+class AdjudicatedReview(unittest.TestCase):
+    """Categories from the adjudicated review of the curated lists (round 5)."""
+
+    def test_application_add_ons_by_name_and_folder(self):
+        plugins = package("hexchat-plugins", "/usr/lib/x86_64-linux-gnu/hexchat/plugins/checksum.so")
+        self.assertEqual((run(plugins).kind, run(plugins).add_on_of), (c.APPLICATION, "hexchat"))
+        l10n = package("featherpad-l10n", "/usr/share/featherpad/translations/featherpad_de.qm")
+        self.assertEqual(run(l10n).add_on_of, "featherpad")
+        locale_only = package("lxqt-about-l10n", "/usr/share/locale/de/LC_MESSAGES/lxqt-about.mo")
+        self.assertEqual(run(locale_only).add_on_of, "lxqt-about")
+        ews = package("evolution-ews", "/usr/lib/evolution-data-server/camel-providers/libcamelews.so",
+                      "/usr/lib/evolution/modules/module-ews-configuration.so", depends=("evolution",))
+        self.assertEqual(run(ews, app("evolution")).add_on_of, "evolution")
+
+    def test_a_desktops_activities_are_applications(self):
+        activity = package("sugar-maze", "/usr/share/sugar/activities/Maze.activity/activity.py", depends=("sugar",),
+                           family="rpm")
+        sugar = package("sugar", "/usr/bin/sugar", "/usr/share/xsessions/sugar.desktop", family="rpm")
+        self.assertEqual((run(activity, sugar).kind, run(activity, sugar).add_on_of), (c.APPLICATION, "sugar"))
+
+    def test_one_desktop_dependency_does_not_make_a_desktop(self):
+        gui = package("blivet-gui", depends=("blivet-gui-runtime", "gnome-shell"), family="rpm")
+        runtime = app("blivet-gui-runtime", family="rpm")
+        self.assertNotIn(c.DESKTOP_ENVIRONMENT, run(gui, runtime).flags)
+
+    def test_a_command_line_tools_service_named_like_it_is_inert_with_a_notice(self):
+        fio = package("fio", "/usr/bin/fio", "/usr/share/man/man1/fio.1.gz", "/usr/lib/systemd/system/fio.service")
+        result = run(fio)
+        self.assertEqual(result.default, c.WORKSPACE)
+        self.assertIn(c.OPTIONAL_SERVICE, result.flags)
+        self.assertIn("system module", result.notice)
+
+    def test_a_daemons_own_service_decides_beside_client_tools(self):
+        named = package("bind9", "/usr/sbin/named", "/usr/bin/named-checkconf", "/usr/lib/systemd/system/named.service",
+                        depends=("bind9-libs",))
+        libs = package("bind9-libs", "/usr/lib/x86_64-linux-gnu/libdns.so.9", fields={"Source": "bind9"})
+        self.assertEqual(run(named, libs).kind, c.SYSTEM_MODULE)
+
+    def test_bindings_follow_their_library(self):
+        firewall = package("python3-firewall", "/usr/lib/python3/dist-packages/firewall/client.py",
+                           "/usr/share/polkit-1/rules.d/firewalld.rules")
+        result = run(firewall)
+        self.assertEqual(result.kind, c.WORKSPACE)
+        self.assertIn("system module", result.notice)
+
+    def test_the_x_server_and_its_drivers_are_system_modules(self):
+        for name, path in (("xserver-xorg-core", "/usr/lib/xorg/Xorg"),
+                           ("xserver-xorg-input-evdev", "/usr/lib/xorg/modules/input/evdev_drv.so")):
+            self.assertEqual(run(package(name, path)).kind, c.SYSTEM_MODULE, name)
+
+    def test_artwork_with_boot_themes_is_a_data_add_on(self):
+        base = package("desktop-base", "/usr/share/desktop-base/active-theme/wallpaper/contents/images/1920x1080.svg",
+                       "/usr/share/plymouth/themes/emerald/emerald.plymouth", "/usr/share/backgrounds/x.png")
+        self.assertEqual((run(base).kind, run(base).add_on), (c.DEVICE_ADD_ON, "data"))
+
+    def test_locales_and_video_decode_drivers_are_device_add_ons(self):
+        self.assertEqual(run(package("locales-all", "/usr/lib/locale/locale-archive")).kind, c.DEVICE_ADD_ON)
+        vaapi = package("mesa-va-drivers", "/usr/lib/x86_64-linux-gnu/dri/radeonsi_drv_video.so")
+        self.assertEqual(run(vaapi).add_on, "codecs")
+
+    def test_a_hidden_window_manager_is_a_desktop_component(self):
+        wm = PackageInfo("icewm", files=("/usr/bin/icewm",), desktop=(launcher("icewm", "icewm", no_display=True),))
+        result = run(wm)
+        self.assertEqual(result.kind, c.SYSTEM_MODULE)
+        self.assertIn(c.DESKTOP_COMPONENT, result.flags)
+
+
 class HardCases(unittest.TestCase):
     """Every row of the amendment's hard-case table."""
 

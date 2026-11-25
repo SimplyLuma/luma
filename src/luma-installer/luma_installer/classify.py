@@ -1230,7 +1230,10 @@ def _classify(request: Request) -> Classification:
     # An application's data or plugin package: no programs of its own, made for one
     # application (added to its tree), one desktop component, or one system module.
     native_scope = bool(_add_on_scope(top.files)[0])  # a device add-on by its paths stays one (themes, Files extensions)
-    host_app = None if application or native_scope else _application_served(request, own_payload)
+    own_signals = markers.get(top.name) or _session_daemon([top], []) or _any(top.files, UNIT_FILES)
+    host_app = None if application or native_scope or own_signals else _application_served(request, own_payload)
+    if host_app is not None and host_app[0] in (top.name, _source(top)) and not ADD_ON_NAME.match(top.name):
+        host_app = None  # a package is not its own add-on (tumbler and its tumbler-common)
     if host_app is not None:
         name, kind = host_app
         if kind == "desktop":
@@ -1456,8 +1459,10 @@ def _classify(request: Request) -> Classification:
     return _console(request, facts, files, result, rules, members)
 
 
+UNIT_FILES = ("*/systemd/system/*.service", "*/systemd/system/*.socket", "*/systemd/system/*.timer",
+              "*/systemd/user/*.service", "*/systemd/user/*.socket", "/etc/init.d/*")
 # Add-on packages named after their application: <application>-<add-on kind>.
-ADD_ON_NAME = re.compile(r"^([a-z0-9][a-z0-9.+]*?)-(plugins?|l10n|locale|i18n|translations|themes?|skins|footprints|"
+ADD_ON_NAME = re.compile(r"^([a-z0-9][a-z0-9.+-]*?)-(plugins?|l10n|locale|i18n|translations|themes?|skins|footprints|"
                          r"symbols|templates|data|common|extras|addons?|backends?|modules)$")
 ARTWORK = ("/usr/share/plymouth/themes/*", "/usr/share/backgrounds/*", "/usr/share/wallpapers/*",
            "/usr/share/desktop-base/*", "/usr/share/grub/themes/*", "/boot/grub/themes/*", "/usr/share/themes/*",
@@ -1560,11 +1565,6 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
         return None
     if any(SHARED_LIBRARY.match(path) for path in payload):
         return None
-    if affix and not affix.group(1).startswith(("lib", "python", "gir1.2", "perl", "ruby", "node", "texlive", "tex")):
-        root = affix.group(1)
-        inside = [path for path in payload if re.search(rf"/{re.escape(root)}([-/])", path)]
-        if 2 * len(inside) > len(payload):  # hexchat-plugins in /usr/lib/*/hexchat/, kicad-footprints
-            return root, "application"
     data_only = not any(".so" in Path(path).name for path in payload)
     for dependent in request.dependents if data_only else ():
         if top.name not in dependent.depends:
@@ -1574,6 +1574,11 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
             return dependent.name, "application"
         if _desktop_environment([dependent]) or _session_daemon([dependent], []):
             return dependent.name, "desktop"
+    if affix and not affix.group(1).startswith(("lib", "python", "gir1.2", "perl", "ruby", "node", "texlive", "tex")):
+        root = affix.group(1)
+        inside = [path for path in payload if re.search(rf"/{re.escape(root)}([-/])", path)]
+        if 2 * len(inside) > len(payload):  # hexchat-plugins in /usr/lib/*/hexchat/, kicad-footprints
+            return root, "application"
     for line in data_sections("addon-paths.txt").get("application", ()):
         pattern, _, owner = line.rpartition(" ")
         inside = [path for path in payload if fnmatch.fnmatchcase(path, pattern.strip())]

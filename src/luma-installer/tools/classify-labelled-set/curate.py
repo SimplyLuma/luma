@@ -390,15 +390,28 @@ def popularity(meta: Path, family: str, names: list[str]) -> tuple[dict[str, flo
     return weight, weight
 
 
-def finalize(meta: Path, candidates: list[Path], out: Path, queues: Path, review: int) -> dict:
+def finalize(meta: Path, candidates: list[Path], out: Path, queues: Path, review: int,
+             keep: Path | None = None) -> dict:
     """Recompute opinions, keep the harm-relevant queue, rank it by installs and mark the top
     REVIEW rows (shared out by queue size) for review; write the curated lists (unanimous and
     reviewed entries only), the candidates and the queues, and the install coverage."""
     work = {}
+    kept_entries: dict[str, dict] = {}
+    kept_rows: dict[str, list[dict]] = {}
     for path in candidates:
         recompute(meta, path, queues)  # opinions and agreement, in place
         data = json.loads(path.read_text())
         release = data["release"]
+        if keep is not None:  # reviewed entries and decided queue rows are kept as they are
+            previous = json.loads((keep / f"curated-{release}.json").read_text())
+            kept_entries[release] = {name: entry for name, entry in previous["entries"].items()
+                                     if entry.get("agreement") == "reviewed"}
+            kept_rows[release] = [row for row in review_queue.read_queue(keep / f"queue-{release}.tsv")
+                                  if row.get("decision")]
+            for name, entry in kept_entries[release].items():
+                if name in data["entries"]:
+                    data["entries"][name]["agreement"] = "reviewed"
+            data["list_version"] = int(previous.get("list_version", 1)) + 1
         family = "deb" if release.startswith("ubuntu") else "rpm"
         rows, unanimous, audited = review_queue.queue_rows(data["entries"], release)
         rank, weight = popularity(meta, family, list(data["entries"]))
@@ -414,24 +427,33 @@ def finalize(meta: Path, candidates: list[Path], out: Path, queues: Path, review
         audit = [row for row in rows if row["reason"] == "audit"]
         for row in audit:
             row["rank"], row["popularity"], row["review"] = "", f"{rank[row['name']]:g}", "audit"
-        review_queue.write_queue(queues / f"queue-{release}.tsv", queue + audit)
+        decided = kept_rows.get(release, [])
+        decided_names = {row["name"] for row in decided}
+        queue = [row for row in queue if row["name"] not in decided_names]
+        audit = [row for row in audit if row["name"] not in decided_names]
+        review_queue.write_queue(queues / f"queue-{release}.tsv", decided + queue + audit)
         entries = data["entries"]
-        listed = {name for name, entry in entries.items() if entry["agreement"] in ("unanimous", "reviewed")}
+        listed = {name for name, entry in entries.items() if entry["agreement"] == "unanimous"}
         to_review = {row["name"] for row in queue if row["review"] == "yes"}
         harmless = {name for name, entry in entries.items() if entry["agreement"] == "no-metadata"
                     and review_queue.harmless(entry)}
         curated = {key: value for key, value in data.items() if key != "entries"}
         curated["entries"] = {name: entries[name] for name in sorted(listed)}
-        curated["counts"] = {"entries": len(listed), "candidates": len(entries)}
+        curated["entries"].update(kept_entries.get(release, {}))
+        curated["entries"] = dict(sorted(curated["entries"].items()))
+        curated["counts"] = {"entries": len(curated["entries"]), "unanimous": len(listed),
+                             "reviewed": len(kept_entries.get(release, {})), "candidates": len(entries)}
         (out / f"curated-{release}.json").write_text(review_queue.canonical(curated))
         whole = sum(weight.values()) or 1
-        stats = {"candidates": len(entries), "unanimous": len(listed), "queue": len(queue),
+        stats = {"candidates": len(entries), "unanimous": len(listed), "reviewed_kept": len(kept_entries.get(release, {})),
+                 "decided_rows_kept": len(decided), "queue": len(queue),
                  "queue_by_reason": dict(sorted(defaultdict(int, {}).items())),
                  "marked_for_review": len(to_review), "long_tail": len(queue) - len(to_review), "audit": len(audit),
                  "harmless_without_vote": len(harmless),
-                 "coverage_now": sum(weight[name] for name in listed) / whole,
-                 "coverage_after_review": sum(weight[name] for name in listed | to_review) / whole,
-                 "coverage_with_safe_defaults": sum(weight[name] for name in listed | to_review | harmless) / whole}
+                 "coverage_now": sum(weight.get(name, 0) for name in curated["entries"]) / whole,
+                 "coverage_after_review": sum(weight.get(name, 0) for name in set(curated["entries"]) | to_review) / whole,
+                 "coverage_with_safe_defaults": sum(weight.get(name, 0) for name in set(curated["entries"]) | to_review
+                                                    | harmless) / whole}
         reasons = defaultdict(int)
         for row in queue:
             reasons[row["reason"]] += 1
@@ -443,8 +465,9 @@ def finalize(meta: Path, candidates: list[Path], out: Path, queues: Path, review
                     parts = line.split()
                     if not line.startswith("#") and len(parts) > 2 and parts[2].isdigit():
                         installs_all += float(parts[2])
-            stats["coverage_after_review_of_all_popcon"] = sum(weight[name] for name in listed | to_review) / installs_all
-            stats["coverage_now_of_all_popcon"] = sum(weight[name] for name in listed) / installs_all
+            stats["coverage_after_review_of_all_popcon"] = sum(weight.get(name, 0) for name in set(curated["entries"])
+                                                               | to_review) / installs_all
+            stats["coverage_now_of_all_popcon"] = sum(weight.get(name, 0) for name in curated["entries"]) / installs_all
             stats["weight"] = "Debian popcon installs (by_inst)"
         else:
             stats["coverage_label"] = "proxy (rev-deps × comps), not install data"
@@ -457,8 +480,13 @@ def finalize(meta: Path, candidates: list[Path], out: Path, queues: Path, review
 
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "--finalize":
+        keep = None
+        if "--keep" in sys.argv:  # --keep DIR: curated-<release>.json and queue-<release>.tsv to preserve
+            index = sys.argv.index("--keep")
+            keep = Path(sys.argv[index + 1])
+            del sys.argv[index:index + 2]
         meta, out, queues, review = Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), int(sys.argv[5])
-        summary = finalize(meta, [Path(item) for item in sys.argv[6:]], out, queues, review)
+        summary = finalize(meta, [Path(item) for item in sys.argv[6:]], out, queues, review, keep)
         print(json.dumps(summary, indent=2))
         return 0
     if len(sys.argv) > 1 and sys.argv[1] == "--recompute":
