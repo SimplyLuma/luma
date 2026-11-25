@@ -575,7 +575,9 @@ class NarrowGrants(unittest.TestCase):
                     "org.gnome.SettingsDaemon.X", "org.gnome.keyring.Y", "org.kde.KWin", "org.kde.plasmashell",
                     "org.projectluma.Depot", "org.freedesktop.secrets", "org.freedesktop", "org.freedesktop.portal",
                     "org.project_luma.ShellState1", "org.kde.plasma.Foo", "org.kde.kwalletd6", "org.kde.kwalletd",
-                    "org.kde.kglobalaccel", "org.gnome.Mutter.ScreenCast", "org.gnome.SessionManager"):
+                    "org.kde.kglobalaccel", "org.gnome.Mutter.ScreenCast", "org.gnome.SessionManager",
+                    "org.a11y.Bus", "org.gtk.vfs.Daemon", "org.gtk.MountOperationHandler", "ca.desrt.dconf",
+                    "org.gtk.GLib.PACRunner", "org.gtk"):
             self.assertEqual(self.reasons("sockets=wayland;", app=app), [f"application ID {app} is in a reserved namespace"],
                              app)
         self.assertEqual(flatpak_guard.full_control_reasons(flatpak_permissions._keyfile("[Context]\nsockets=wayland;\n"),
@@ -584,9 +586,9 @@ class NarrowGrants(unittest.TestCase):
         self.assertEqual(self.reasons("sockets=wayland;", app="org.gnome.Calculator"), [])
         # Soft: installable, disclosed. Session namespaces, the rest of freedesktop.org's projects, and an ID
         # equal to or above a session service in the list (reserved_ids.soft.services).
-        for app in ("org.gtk.vfs.Daemon", "org.a11y.Bus", "ca.desrt.dconf", "org.gnome.OnlineAccounts",
+        for app in ("org.gnome.OnlineAccounts",
                     "org.gnome.evolution.dataserver.Sources5", "com.canonical.Unity", "org.ayatana.Indicator",
-                    "org.freedesktop.Bustle", "org.freedesktop.fwupd", "org.gnome.Settings", "org.gtk",
+                    "org.freedesktop.Bustle", "org.freedesktop.fwupd", "org.gnome.Settings", "org.gtk.Notifications",
                     "org.gnome.Epiphany", "org.gnome.NautilusPreviewer", "com.feralinteractive.GameMode",
                     "org.pulseaudio", "io.snapcraft"):
             self.assertEqual(flatpak_guard.reserved_tier(app), "soft", app)
@@ -594,7 +596,7 @@ class NarrowGrants(unittest.TestCase):
             self.assertEqual(self.reasons("sockets=wayland;", app=app),
                              [f"application ID {app} can take over a system service name"], app)
         for app in ("org.gnome.SettingsX", "org.gtk.Demo4", "org.gnome.Epiphany.Devel", "org.kde.plasmatube",
-                    "org.gnome.Calculator"):
+                    "org.gnome.Calculator", "ca.desrt.dconf-editor"):
             self.assertEqual(flatpak_guard.reserved_tier(app), "", app)
             self.assertEqual(self.reasons("sockets=wayland;", app=app), [], app)
 
