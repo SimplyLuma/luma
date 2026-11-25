@@ -5,7 +5,7 @@
  Name:    xdg-desktop-portal
  Version: 1.22.1
 -Release: %autorelease
-+Release: %autorelease -e luma.6
++Release: %autorelease -e luma.5
  Summary: Portal frontend service to flatpak
  
  # doc/website is CC0-1.0 but it is not included in rpm
