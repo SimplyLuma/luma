@@ -9,17 +9,17 @@
 
 %global viola_version 0.2.10
 %global viola_build 8210
-%global native_release 51
+%global native_release 54
 # The native host is shared. Both CPUs use source-built engines from the same
-# tree (engine patches 0001-0010); each has its own release number.
+# tree (engine patches 0001-0011); each has its own release number.
 %ifarch aarch64
-%global engine_release 50
-%global approved_release 20261124-native50-arm-desktop
-%global engine_sha256 227a684dfca3b840f45fe78732af0d838a47086286065b73ce6353c0b791cae4
+%global engine_release 53
+%global approved_release 20261125-native53-arm-desktop
+%global engine_sha256 95c0b7d82870ecc077edfced66e0b5f05c13a483b02b2d912116a893bc92c9ab
 %else
-%global engine_release 49
-%global approved_release 20261124-native49-x86-desktop
-%global engine_sha256 dce029011780fb2c3f6393981a148fb49066c3cd5e2ed2377a2e9d19d16b0efa
+%global engine_release 52
+%global approved_release 20261125-native52-x86-desktop
+%global engine_sha256 f43ed8266605c640177c1a8d57f1ed3e5bee99f07bec46ef0d0ee2a52c43b92f
 %endif
 
 # Prebuilt Chromium engine: no debuginfo split and no automatic stripping (the
@@ -35,7 +35,7 @@
 
 Name:           viola-browser-stable
 Version:        151.0.7922.72
-Release:        15.viola%{viola_build}.native%{native_release}.creator20261124.1%{?dist}
+Release:        15.viola%{viola_build}.native%{native_release}.creator20261125.1%{?dist}
 Summary:        Viola web browser
 License:        GPL-3.0-only AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND IJG AND MIT AND GPL-2.0-or-later AND ISC AND OpenSSL AND (MPL-1.1 OR GPL-2.0-only OR LGPL-2.0-only)
 URL:            https://github.com/nmcmil/Viola
@@ -284,12 +284,13 @@ python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["engine_pa
 %{_mandir}/man1/viola-browser-stable.1*
 
 %changelog
-* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native51.creator20261124.1
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native54.creator20261125.1
 - Find on page in the page bar (Ctrl+F): the bar's row becomes the find field with its count, Previous, Next and Close.
 - Engine patch 0010 implements the overlay's find channels in the bridge's contract.
 - A channel the engine's bridge refuses no longer stops the host; that feature reports itself unavailable.
 - The launcher opens the installer's repair window for a signed-installation problem.
-- Engines native49 (x86) and native50 (ARM): native43 and native44 with 0010; only resources.pak differs.
+- The active match stays clear of the page bar (engine patch 0011: the match's rect in find:result).
+- Engines native52 (x86) and native53 (ARM): native43 and native44 with 0010 and 0011.
 
 * Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native48.creator20261121.1
 - Two open windows no longer rewrite each other's active tab in the shared workspace at frame rate (engine patch 0009); every pass pushed a new state to each sidebar and the host redrew it.

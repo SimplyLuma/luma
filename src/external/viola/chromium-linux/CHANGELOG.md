@@ -9,7 +9,10 @@
   wrap; Esc or Close clears the highlights and gives the page its focus back.
   A click into the page keeps it open; another tab, page or reload closes it.
   Engine patch 0010 puts the overlay's find channels into the bridge's
-  implemented contract. Host release native51.
+  implemented contract. The active match is scrolled clear of the page bar
+  (on TV, into the middle of the screen); engine patch 0011 adds the match's
+  rect to find:result. Host release native54, engines native52 (x86) and
+  native53 (ARM).
 - A channel the engine's bridge refuses (an engine without it) no longer stops
   the host: that one feature reports itself unavailable.
 - The launcher opens the installer's repair window, named for the problem,
