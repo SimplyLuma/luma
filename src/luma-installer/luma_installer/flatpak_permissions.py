@@ -228,24 +228,35 @@ def _planned_override(app_id: str, override: Path, original: str | None, argumen
     """The whole override, composed before anything is written: the person's own (narrowed),
     removals already there, Luma's lines, and what the guard takes away, by flatpak's spelling
     (``flatpak_guard.cancellations``, read before writing so no start sees a wider override)."""
-    from .flatpak_guard import CORE, STORE_NAMES, cancellations, full_control, guarded, installations_of, permissions
-    entries, shared = installations_of(app_id, runner=runner)
+    from .flatpak_guard import (CORE, STORE_NAMES, USER_DIRS_FILES, cancellations, full_control, guarded,
+                                installations_of, permissions, warn)
+    try:
+        entries, shared = installations_of(app_id, runner=runner)
+    except (OSError, subprocess.SubprocessError):
+        entries, shared = [], ()
     places: list[str] = []
     names: list[str] = []
+    locks: list[str] = []
     control = False
+    closed = not entries
     for ref, installation in entries:
         try:
             parser = permissions(ref, installation, runner=runner)
-        except (OSError, configparser.Error):
-            places += [*guarded(), *CORE]  # fail closed
-            names += list(STORE_NAMES)
+        except (OSError, configparser.Error, subprocess.SubprocessError) as error:
+            warn(f"{app_id}: {ref}: {error}; written locked down")
+            closed = True
             continue
-        found_places, found_names = cancellations(app_id, parser, shared)
+        found_places, found_names = cancellations(app_id, parser, shared, locks=locks)
         places += found_places
         names += found_names
         control = control or full_control(parser)
+    if closed:  # fail closed: the guard's next run gives back what it can verify
+        places += [*guarded(), *CORE]
+        names += list(STORE_NAMES)
+        locks += list(USER_DIRS_FILES)
+        control = False
     existing = [item[1:] for item in _items(_read(override), "filesystems") if item.startswith("!")]
-    return compose(original, arguments, places, [] if control else names, existing)
+    return compose(original, arguments, places, [] if control else names, existing, read_only=locks)
 
 
 def _read(path: Path) -> str:
@@ -264,7 +275,7 @@ def _items(text: str, key: str) -> list[str]:
 
 
 def compose(original: str | None, arguments: list[str], removed: list[str], silenced: list[str],
-            kept_removals: list[str]) -> str:
+            kept_removals: list[str], read_only: list[str] = ()) -> str:
     """An override as ``flatpak override`` would leave it, built in one go."""
     from .flatpak_guard import _base
     try:
@@ -287,7 +298,10 @@ def compose(original: str | None, arguments: list[str], removed: list[str], sile
         elif argument.startswith("--nofilesystem="):
             put("!" + argument.split("=", 1)[1])
     for place in removed:
-        put("!" + place)
+        if place not in read_only:
+            put("!" + place)
+    for place in dict.fromkeys(read_only):
+        put(place + ":ro")
     if filesystems:
         if not parser.has_section("Context"):
             parser.add_section("Context")
