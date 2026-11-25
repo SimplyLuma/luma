@@ -10,8 +10,8 @@ as every other application format on Luma (ADR-052). After the overrides are
 merged, for every bundle:
 
 - whatever it is given inside the places Luma and the session keep for
-  themselves is taken away: Luma's data and Flatpak's own
-  (xdg-data/luma, xdg-data/flatpak), what starts at sign-in
+  themselves is taken away: Luma's data, Flatpak's own and the person's
+  application entries (xdg-data/luma, flatpak, applications), what starts at sign-in
   (xdg-config/autostart, systemd, environment.d), the session's runtime
   sockets (xdg-run/luma-*, pulse, .flatpak, .dbus-proxy, bus, systemd,
   keyring), in any spelling and through links (realpath at this start), and
@@ -174,7 +174,7 @@ index 0bceca7..70f7a1b 100644
 + * Luma's flatpak does not start): Luma's records, Flatpak's own overrides,
 + * what starts at sign-in, the session's sockets. Relative to the data,
 + * configuration and runtime folders; a runtime entry ending in "-" is a prefix. */
-+static const char * const luma_protected_data[] = { "luma", "flatpak", NULL };
++static const char * const luma_protected_data[] = { "luma", "flatpak", "applications", NULL };
 +static const char * const luma_protected_config[] = { "autostart", "systemd", "environment.d", NULL };
 +static const char * const luma_protected_runtime[] = {
 +  "luma-", "pulse", ".flatpak", ".dbus-proxy", "bus", "systemd", "keyring", NULL
