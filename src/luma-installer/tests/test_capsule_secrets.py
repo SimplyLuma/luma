@@ -271,7 +271,7 @@ class Rules(unittest.TestCase):
              "org.freedesktop.Secret.Item.Label": GLib.Variant("s", "A")},
             (secrets.ROOT + "/session/s1", b"", b"new", "text/plain"), True))
         created = self.policy.handle(secrets.DEFAULT_ALIAS, secrets.COLLECTION_INTERFACE, "CreateItem", body).unpack()[0]
-        self.assertEqual(self.service.items[created], {"account": "a", secrets.ATTRIBUTE: "app-one"})
+        self.assertEqual(self.service.items[created], {"account": "a", secrets.ATTRIBUTE: "app-one", secrets.CREATED: "1"})
         shown = self.policy.handle(created, secrets.PROPERTIES, "Get",
                                    GLib.Variant("(ss)", (secrets.ITEM_INTERFACE, "Attributes"))).unpack()[0]
         self.assertEqual(shown, {"account": "a"})
@@ -280,7 +280,8 @@ class Rules(unittest.TestCase):
         self.assertEqual(everything["Attributes"], {"account": "a"})
         self.policy.handle(created, secrets.PROPERTIES, "Set", GLib.Variant(
             "(ssv)", (secrets.ITEM_INTERFACE, "Attributes", GLib.Variant("a{ss}", {"account": "b"}))))
-        self.assertEqual(self.service.items[created], {"account": "b", secrets.ATTRIBUTE: "app-one"})
+        # The broker's own marks survive the application's change and are never shown to it.
+        self.assertEqual(self.service.items[created], {"account": "b", secrets.ATTRIBUTE: "app-one", secrets.CREATED: "1"})
 
     def test_the_application_sees_one_collection_holding_its_entries(self):
         get = lambda path, interface, name: self.policy.handle(
@@ -367,6 +368,20 @@ class Adoption(unittest.TestCase):
         policy = secrets.Policy("app-one", self.service, adopt=True)
         self.assertEqual(self.search(policy, {}), [])
         self.assertNotIn(secrets.ATTRIBUTE, self.service.items[self.old])
+
+    def test_a_filter_keeps_entries_that_do_not_name_the_application(self):
+        refuse = secrets.Policy("app-one", self.service, adopt=True, adoptable=lambda attributes: False)
+        self.assertEqual(self.search(refuse, {"application": "chrome"}), [])
+        self.assertNotIn(secrets.ATTRIBUTE, self.service.items[self.old])
+        allow = secrets.Policy("app-one", self.service, adopt=True,
+                               adoptable=lambda attributes: attributes.get("application") == "chrome")
+        self.assertEqual(self.search(allow, {"application": "chrome"}), [self.old])
+        self.assertNotIn(secrets.CREATED, self.service.items[self.old])  # adopted, not created
+
+    def test_removal_deletes_only_what_the_broker_created(self):
+        self.assertEqual(secrets.removal({"a": "1", secrets.ATTRIBUTE: "t", secrets.CREATED: "1"}), "delete")
+        self.assertEqual(secrets.removal({"application": "chrome", secrets.ATTRIBUTE: "t"}), "untag")
+        self.assertEqual(secrets.untagged({"application": "chrome", secrets.ATTRIBUTE: "t"}), {"application": "chrome"})
 
     def test_nothing_is_adopted_once_the_record_no_longer_allows_it(self):
         self.assertEqual(self.search(secrets.Policy("app-one", self.service), {"application": "chrome"}), [])

@@ -783,6 +783,16 @@ class Broker:
                 pass
 
 
+def removal(attributes: dict[str, str]) -> str:
+    """What removing the application does to one of its entries: "delete" what its broker
+    created, "untag" an older entry it adopted (it may be another program's too)."""
+    return "delete" if attributes.get(CREATED) == "1" else "untag"
+
+
+def untagged(attributes: dict[str, str]) -> dict[str, str]:
+    return {key: value for key, value in attributes.items() if key not in (ATTRIBUTE, CREATED)}
+
+
 def forget(tag: str, address: str | None = None) -> int:
     """A removed application's entries: those its broker created are deleted; older
     entries it adopted only lose its mark (they may be another program's too).
@@ -805,12 +815,12 @@ def forget(tag: str, address: str | None = None) -> int:
                 attributes = dict(connection.call_sync(
                     SERVICE, path, PROPERTIES, "Get", GLib.Variant("(ss)", (ITEM_INTERFACE, "Attributes")), None,
                     Gio.DBusCallFlags.NONE, 30000, None).unpack()[0])
-                if attributes.get(CREATED) == "1":
+                if removal(attributes) == "delete":
                     connection.call_sync(SERVICE, path, ITEM_INTERFACE, "Delete", None, None,
                                          Gio.DBusCallFlags.NONE, 30000, None)
                     removed += 1
                 else:
-                    kept = {key: value for key, value in attributes.items() if key not in (ATTRIBUTE, CREATED)}
+                    kept = untagged(attributes)
                     connection.call_sync(SERVICE, path, PROPERTIES, "Set", GLib.Variant(
                         "(ssv)", (ITEM_INTERFACE, "Attributes", GLib.Variant("a{ss}", kept))), None,
                         Gio.DBusCallFlags.NONE, 30000, None)

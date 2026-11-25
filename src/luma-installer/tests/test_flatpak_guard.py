@@ -524,7 +524,7 @@ class Records(unittest.TestCase):
 
     def test_apply_running_uses_no_value_a_record_names(self):
         with Session("Documents") as session:
-            record(session, APP, "1", {"pid": os.getpid(), "home": "/etc", "keeper": 1, "backend": "bwrap",
+            record(session, APP, "1", {"pid": os.getpid(), "home": "/etc", "keeper": 77, "backend": "bwrap",
                                        "folders": ["Documents", "../../etc"]})
             applied = []
             with mock.patch.object(permission_views, "keeper_pid", return_value=0):
@@ -537,6 +537,11 @@ class Records(unittest.TestCase):
             pid, entries = applied[0]
             self.assertEqual(pid, 77)
             self.assertEqual([entry["real"] for entry in entries], [str(session.home / "Documents")])
+            # A keeper restarted since the start: said, and left for its next start.
+            with mock.patch.object(permission_views, "keeper_pid", return_value=78), \
+                    mock.patch.object(permission_views, "run_in_keeper") as keeper:
+                self.assertEqual(permission_views.apply_running(APP, {"Documents"}), ["stale 1"])
+            keeper.assert_not_called()
 
     def test_a_linked_record_is_not_read(self):
         with Session() as session:
@@ -584,7 +589,8 @@ class Links(unittest.TestCase):
         with mock.patch.object(permission_views, "bind", side_effect=lambda source, target: binds.append(
                 (os.readlink(source) if source.startswith("/proc/self/fd/") else source,
                  os.readlink(target) if target.startswith("/proc/self/fd/") else target))), \
-                mock.patch.object(permission_views, "_open_stub", side_effect=lambda path, name: os.open(
+                mock.patch.object(permission_views, "_read_only"), \
+                mock.patch.object(permission_views, "_open_stub", side_effect=lambda path, name, *_app: os.open(
                     "/", os.O_PATH | os.O_DIRECTORY)):
             permission_views.sync(entries)
         return binds

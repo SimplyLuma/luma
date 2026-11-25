@@ -349,8 +349,9 @@ class FailOpen(unittest.TestCase):
                                                   flatpak_view.SANDBOX_PULSE, "--", "notes"])
 
     def test_not_started_for_an_application_nothing_is_planned(self):
-        with mock.patch.object(os, "execve") as execve, mock.patch.object(os, "fork") as fork:
-            flatpak_view.main(["--args", "7", "--", "sh"])
+        with mock.patch.object(os, "execve", side_effect=SystemExit(0)) as execve, mock.patch.object(os, "fork") as fork:
+            with self.assertRaises(SystemExit):
+                flatpak_view.main(["--args", "7", "--", "sh"])
         fork.assert_not_called()
         self.assertEqual(execve.call_args[0][1], [flatpak_view.BWRAP, "--args", "7", "--", "sh"])
 
@@ -417,6 +418,72 @@ class Live(unittest.TestCase):
             model.set_folder(APP, "Documents", True)
         override.assert_called_with(APP, "folders", ["Documents"])
         running.assert_called_with(APP, {"Documents"})
+
+
+class KeeperStubs(unittest.TestCase):
+    """Per-application, read-only stubs in a real keeper namespace (as luma-app-views.service makes it)."""
+
+    def test_each_application_its_own_read_only_stub(self):
+        import shutil
+        import subprocess
+        import sys
+        import textwrap
+        required = os.environ.get("LUMA_REQUIRE_FLATPAK_E2E") == "1"
+        if not (sys.platform.startswith("linux") and shutil.which("unshare")):
+            if required:
+                self.fail("unshare is needed for the keeper test")
+            self.skipTest("needs Linux and unshare")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "home/Documents").mkdir(parents=True)
+            (root / "home/Documents/f").write_text("x")
+            (root / "run").mkdir(mode=0o700)
+            script = textwrap.dedent("""
+                import errno, json, os, subprocess, time
+                from luma_installer import permission_views as v
+                keeper = subprocess.Popen(["unshare", "--user", "--map-current-user", "--mount", "--propagation",
+                                           "shared", "sleep", "60"])
+                for _ in range(100):
+                    if os.readlink(f"/proc/{keeper.pid}/ns/mnt") != os.readlink("/proc/self/ns/mnt"):
+                        break
+                    time.sleep(0.02)
+                v._is_keeper = lambda pid: True
+                v._enter(keeper.pid)
+                out = {}
+                for app in ("org.example.A", "org.example.B"):
+                    view = v.View(app, "1", set())
+                    entries = view.entries()
+                    v.sync(entries)
+                    path = entries[0]["view"]
+                    out[app] = {"stub": entries[0]["stub"], "listing": None, "chmod": None}
+                    try:
+                        os.chmod(path, 0o777)
+                        out[app]["chmod"] = "changed"
+                    except OSError as error:
+                        out[app]["chmod"] = errno.errorcode.get(error.errno, str(error.errno))
+                    v.sync([dict(entries[0], granted=True)])
+                    out[app]["granted"] = os.listdir(path)
+                    v.sync([dict(entries[0], granted=False)])
+                    try:
+                        out[app]["revoked"] = os.listdir(path)
+                    except OSError as error:
+                        out[app]["revoked"] = errno.errorcode.get(error.errno, str(error.errno))
+                print(json.dumps(out))
+                keeper.kill()
+            """)
+            env = {**os.environ, "HOME": str(root / "home"), "XDG_RUNTIME_DIR": str(root / "run"),
+                   "PYTHONPATH": str(Path(permission_views.__file__).resolve().parent.parent)}
+            done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, timeout=60)
+            if done.returncode:
+                if required:
+                    self.fail(f"keeper test could not run: {done.stderr[-500:]}")
+                self.skipTest(f"no user namespace here: {done.stderr[-200:]}")
+            out = json.loads(done.stdout.strip().splitlines()[-1])
+            self.assertNotEqual(out["org.example.A"]["stub"], out["org.example.B"]["stub"])
+            for app in ("org.example.A", "org.example.B"):
+                self.assertEqual(out[app]["chmod"], "EROFS")  # nothing in a sandbox can change its stub
+                self.assertEqual(out[app]["granted"], ["f"])
+                self.assertIn(out[app]["revoked"], (["f"][:0], "EACCES"))
 
 
 if __name__ == "__main__":
