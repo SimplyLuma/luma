@@ -103,6 +103,17 @@ local_rpms=(
   "$weston_bundle/$LUMA_WESTON_RDP_NEVRA.rpm"
   "$weston_bundle/$LUMA_WESTON_VNC_NEVRA.rpm"
 )
+# The mobile session layer's flatpak is Luma's build (patches/flatpak), as on
+# the desktop image; config/mobile/ui-packages.txt leaves it out for this.
+if [ "$include_ui" -eq 1 ]; then
+  flatpak_release=${FLATPAK_AARCH64_NEVRA#flatpak-}
+  local_rpms+=(
+    "$repo_root/build/packages/flatpak/aarch64/RPMS/flatpak-$flatpak_release.rpm"
+    "$repo_root/build/packages/flatpak/aarch64/RPMS/flatpak-libs-$flatpak_release.rpm"
+    "$repo_root/build/packages/flatpak/aarch64/RPMS/flatpak-session-helper-$flatpak_release.rpm"
+    "$repo_root/build/packages/flatpak/aarch64/RPMS/flatpak-selinux-${flatpak_release%.aarch64}.noarch.rpm"
+  )
+fi
 
 for local_rpm in "${local_rpms[@]}"; do
   [ -f "$local_rpm" ] || die "missing shared Luma RPM: $local_rpm"

@@ -40,7 +40,7 @@ def show(rev: str, path: str) -> str | None:
 def release(text: str | None, series: bool) -> str | None:
     if text is None:
         return None
-    pattern = r"^\+Release:\s*(\S+)" if series else r"^Release:\s*(\S+)"
+    pattern = r"^\+Release:[ \t]*(\S[^\n]*?)[ \t]*$" if series else r"^Release:[ \t]*(\S[^\n]*?)[ \t]*$"
     match = re.search(pattern, text, re.M)
     return match.group(1) if match else None
 

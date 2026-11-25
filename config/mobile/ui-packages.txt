@@ -1,6 +1,8 @@
 # Fedora 44 AArch64 mobile-session layer validated first in the behavioral twin.
 # Exact versions freeze this experimental run. The physical diagnostic rootfs
 # remains separately defined by packages.txt.
+# flatpak is Luma's build (patches/flatpak, FLATPAK_AARCH64_NEVRA): compose-fp6-rootfs.sh
+# installs it from build/packages/flatpak/aarch64 with this layer.
 
 NetworkManager-1:1.56.1-2.fc44
 NetworkManager-wifi-1:1.56.1-2.fc44
@@ -11,7 +13,6 @@ alsa-utils-1.2.16-1.fc44
 bluez-5.87-3.fc44
 calls-50.0-1.fc44
 feedbackd-0.8.9-2.fc44
-flatpak-1.18.1-1.fc44
 iio-sensor-proxy-3.8-2.fc44
 phoc-0.56.0-2.fc44
 phosh-0.56.0-2.fc44
