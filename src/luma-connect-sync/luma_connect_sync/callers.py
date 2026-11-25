@@ -8,15 +8,20 @@ the /proc reads, so a pid that exits and is reused mid-check is refused, not mis
 pidfd (an old bus) the start time stands in, and the methods that hand out keys are refused outright.
 
 What this keeps out: apps in a sandbox (Flatpak, Luma's app sandboxes, snaps), which reach the session bus through
-a filtering proxy, and every host program other than the Shell and Settings for the methods that hand out keys or
-take a recovery key. What it cannot keep out: the person's own unsandboxed programs run as the same user, so they
-can also read the keystore directly. This follows luma-shell-state's check until the shared luma-caller-identity
-library replaces both.
+a filtering proxy and are refused on every method. For the methods that hand out keys or take a recovery key it
+also turns away other host programs that simply call in, such as a script in a terminal or over SSH.
+
+What it cannot keep out: the person's own unsandboxed programs run as the same user. Besides reading the keystore
+directly, one can send a call and then exec the Shell or Settings under the same pid (keeping the socket in a
+child), so a pid-based check sees the trusted program. The bus names below make that harder: the Settings name is
+held without replacement while Settings runs, and a second gnome-shell can't start. Only an OS-level identity (an
+SELinux domain for the trusted programs, taken by the broker at connect time) or a token handed out by the Shell
+closes it; that belongs to the shared luma-caller-identity library. This follows luma-shell-state's check until
+that library replaces both.
 """
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
@@ -30,13 +35,11 @@ TRUSTED_EXECUTABLES: Mapping[str, str] = {
     "/usr/bin/gnome-shell": "org.gnome.Shell",
     "/usr/bin/phosh": "sm.puri.Phosh",
     "/usr/libexec/phosh": "sm.puri.Phosh",
-    "/usr/bin/gnome-control-center": "",
+    # Settings calls on the session bus singleton its GApplication owns org.gnome.Settings on.
+    "/usr/bin/gnome-control-center": "org.gnome.Settings",
 }
 SANDBOX_CGROUP_MARKERS = ("/app-flatpak-", "/app-luma-", "/snap.")
 SANDBOX_LABEL_MARKERS = ("luma_application.process", ":container_t:")
-# GNOME Shell's own unit, or the login session scope a Shell started without user units runs in. Only used to let
-# a Shell whose /proc entries are unreadable through, and then only together with owning org.gnome.Shell.
-SHELL_UNIT = re.compile(r"org\.gnome\.Shell@[A-Za-z0-9_-]+\.service|session-[A-Za-z0-9]+\.scope")
 
 
 def pidfd_pid(fd: int) -> int:
@@ -98,11 +101,6 @@ def facts(pid: int, proc: Path = PROC) -> dict[str, Any]:
     return found
 
 
-def unit(found: Mapping[str, Any]) -> str:
-    lines = (found.get("cgroup") or "").strip().splitlines()
-    return lines[-1].split("::", 1)[-1].rstrip("/").rsplit("/", 1)[-1] if lines else ""
-
-
 def _hidden(found: Mapping[str, Any]) -> bool:
     return None in (found.get("flatpak"), found.get("same_root"), found.get("same_mnt"), found.get("exe"))
 
@@ -118,8 +116,9 @@ def sandbox_reason(found: Mapping[str, Any]) -> str:
         return "flatpak"
     if found.get("same_root") is False or found.get("same_mnt") is False:
         return "another filesystem namespace"
-    # A process can hide itself (prctl non-dumpable); only the Shell's own unit may be unreadable.
-    if _hidden(found) and not SHELL_UNIT.fullmatch(unit(found)):
+    # A process can hide itself (prctl non-dumpable). No unit name excuses that: any program can run in a login
+    # session scope or a unit named like the Shell's, and gnome-shell is dumpable (no file capabilities).
+    if _hidden(found):
         return "unreadable process"
     return ""
 
@@ -147,10 +146,6 @@ def required_name(found: Mapping[str, Any], *, trusted: Mapping[str, str] = TRUS
     """The bus name the caller must own to use the methods that hand out keys ("" for none), or None when it may not."""
     if sandbox_reason(found):
         return None
-    if _hidden(found):
-        # Only the Shell's unit gets here. Nothing about the process is trusted: it must hold org.gnome.Shell,
-        # which a sandbox cannot own and gnome-shell holds without replacement.
-        return "org.gnome.Shell"
     for path, name in trusted.items():
         if same_program(found, path, root_uid=root_uid):
             return name
@@ -160,15 +155,27 @@ def required_name(found: Mapping[str, Any], *, trusted: Mapping[str, str] = TRUS
     return None
 
 
+def _own_source_tree(service_file: str | Path) -> bool:
+    """The module runs from a checkout the person owns, not from an installed (root-owned) copy."""
+    try:
+        file = Path(service_file).resolve()
+        if file.is_relative_to("/usr") or os.getuid() == 0:
+            return False
+        return all(os.stat(path).st_uid == os.getuid() for path in (file, file.parent))
+    except OSError:
+        return False
+
+
 def extra_callers(callers_d: Path = CALLERS_D, *, service_file: str | Path = __file__,
                   environment: Mapping[str, str] = os.environ, root_uid: int = 0) -> tuple[str, ...]:
     """More programs allowed to use the methods that hand out keys, for test machines.
 
     From root-owned files in /etc/luma/connect-sync/callers.d (one absolute path per line; only root can add one,
-    and the program must itself be root-owned), and, only for a service run from a source tree, from
-    LUMA_CONNECT_SYNC_TRUSTED. Nothing ships in callers.d."""
+    and the program must itself be root-owned), and, only for a service run from the person's own source tree, from
+    LUMA_CONNECT_SYNC_TRUSTED. An installed copy (root-owned, wherever it lives: /usr, /usr/local on /var/usrlocal)
+    never reads the variable. Nothing ships in callers.d."""
     paths: list[str] = []
-    if not Path(service_file).resolve().is_relative_to("/usr"):
+    if _own_source_tree(service_file):
         paths += [path for path in environment.get(FIXTURE_ENV, "").split(":") if path.startswith("/")]
     try:
         folder = os.stat(callers_d)

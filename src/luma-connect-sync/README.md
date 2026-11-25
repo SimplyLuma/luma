@@ -95,7 +95,7 @@ Callers in a sandbox (Flatpak, ADR-052 store apps and capsules, snaps) are
 refused on every method. Setup, join, approval, removal, recovery,
 delete-everything and Continue calls answer only GNOME Shell (or Phosh), which
 must also own `org.gnome.Shell` (`sm.puri.Phosh`), and Settings
-(`gnome-control-center`). `luma_connect_sync/callers.py` names the caller by its
+(`gnome-control-center`, owning `org.gnome.Settings`). `luma_connect_sync/callers.py` names the caller by its
 process, never by its cgroup: the uid and pidfd from the bus broker
 (`GetConnectionCredentials`), then the cgroup, security label, filesystem
 namespace and executable from `/proc`, the executable compared by inode with the
@@ -105,7 +105,10 @@ pid reused mid-check is refused; without a pidfd those calls are refused.
 can allow another root-owned program (for example `/usr/bin/gdbus`) with a
 root-owned `/etc/luma/connect-sync/callers.d/*.conf`, one absolute path per
 line; nothing ships there. This keeps out sandboxes; it isn't a boundary against
-the person's own unsandboxed programs, which can read the keystore anyway.
+the person's own unsandboxed programs, which can read the keystore anyway, or
+send a call and then exec the Shell or Settings under the same pid. Closing
+that needs an OS-level identity (an SELinux domain for the trusted programs) or
+a Shell-issued token, planned with the shared caller-identity library.
 `ApproveJoin`, `RemoveDevice`, `DeleteAppData` and
 `SetEnabled(false)` need polkit `org.projectluma.connect-sync.manage`
 (`auth_self_keep`), `RevealRecoveryKey` needs
