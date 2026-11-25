@@ -276,8 +276,12 @@ def _planned_override(app_id: str, override: Path, original: str | None, argumen
         names += list(STORE_NAMES)
         locks += list(LOCKED_FILES)
         control = False
-    existing = [item[1:] for item in _items(_read(override), "filesystems") if item.startswith("!")]
-    return compose(original, arguments, places, [*([] if control else names), *squats], existing, read_only=locks)
+    from .flatpak_guard import record_covers
+    stale = record_covers() - set(places)  # an earlier guard's cover; stops the start
+    existing = [item[1:] for item in _items(_read(override), "filesystems")
+                if item.startswith("!") and item[1:].rstrip("/") not in stale]
+    return compose(original, arguments, places, [*([] if control else names), *squats], existing, read_only=locks,
+                   dropped=stale)
 
 
 def _read(path: Path) -> str:
@@ -296,14 +300,17 @@ def _items(text: str, key: str) -> list[str]:
 
 
 def compose(original: str | None, arguments: list[str], removed: list[str], silenced: list[str],
-            kept_removals: list[str], read_only: list[str] = ()) -> str:
+            kept_removals: list[str], read_only: list[str] = (), dropped: set[str] = frozenset()) -> str:
     """An override as ``flatpak override`` would leave it, built in one go."""
     from .flatpak_guard import _base
     try:
         parser = _keyfile(original or "")
     except configparser.Error:
         parser = _keyfile("")
-    filesystems = [item.strip() for item in parser.get("Context", "filesystems", fallback="").split(";") if item.strip()]
+    filesystems = [item.strip() for item in parser.get("Context", "filesystems", fallback="").split(";")
+                   if item.strip() and not (item.strip().startswith("!") and item.strip()[1:].rstrip("/") in dropped)]
+    if not filesystems and parser.has_option("Context", "filesystems"):
+        parser.remove_option("Context", "filesystems")
 
     def put(item: str) -> None:
         base = _base(item.lstrip("!"))

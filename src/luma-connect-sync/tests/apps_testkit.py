@@ -161,3 +161,67 @@ def flatpak_info(proc_root: Path, pid: int, app: str, app_path: Path, checksum: 
     except OSError:
         cgroup = "0::/\n"
     (proc_root / str(pid) / "cgroup").write_text(cgroup)
+
+
+class RawRsa:
+    """m^d mod n through the system's libcrypto (RSA_NO_PADDING), for the fake Hub's blind signatures.
+
+    Python's pow takes ~20 ms per 2048-bit private operation, and a device asks for 64 tokens a day, so a fake
+    Hub in pure Python spends seconds per test signing. ``tokens.blind_sign`` still checks every result.
+    ``for_key`` gives None where libcrypto can't be loaded; callers then use the Python form.
+    """
+    _lib = None
+    _keys: dict = {}
+
+    @classmethod
+    def for_key(cls, private):
+        n = private.public_key().public_numbers().n
+        if n not in cls._keys:
+            cls._keys[n] = cls._load(private)
+        return cls._keys[n]
+
+    @classmethod
+    def _crypto(cls):
+        if cls._lib is None:
+            import ctypes
+            import ctypes.util
+            lib = ctypes.CDLL(ctypes.util.find_library("crypto") or "libcrypto.so.3")
+            V, P, S = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t
+            lib.d2i_AutoPrivateKey.restype, lib.d2i_AutoPrivateKey.argtypes = V, [V, ctypes.POINTER(P), ctypes.c_long]
+            lib.EVP_PKEY_CTX_new.restype, lib.EVP_PKEY_CTX_new.argtypes = V, [V, V]
+            lib.EVP_PKEY_CTX_free.argtypes = [V]
+            lib.EVP_PKEY_decrypt_init.argtypes = [V]
+            lib.EVP_PKEY_CTX_set_rsa_padding.argtypes = [V, ctypes.c_int]
+            lib.EVP_PKEY_decrypt.argtypes = [V, P, ctypes.POINTER(S), P, S]
+            cls._lib = lib
+        return cls._lib
+
+    @classmethod
+    def _load(cls, private):
+        import ctypes
+        try:
+            lib = cls._crypto()
+        except (OSError, AttributeError):
+            return None
+        der = private.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.TraditionalOpenSSL,
+                                    serialization.NoEncryption())
+        cursor = ctypes.c_char_p(der)
+        pkey = lib.d2i_AutoPrivateKey(None, ctypes.byref(cursor), len(der))
+        if not pkey:
+            return None
+        size = (private.key_size + 7) // 8
+
+        def raw(m: bytes) -> bytes:
+            ctx = lib.EVP_PKEY_CTX_new(pkey, None)
+            if not ctx:
+                raise MemoryError("EVP_PKEY_CTX_new")
+            try:
+                out, length = ctypes.create_string_buffer(size), ctypes.c_size_t(size)
+                if (lib.EVP_PKEY_decrypt_init(ctx) != 1 or lib.EVP_PKEY_CTX_set_rsa_padding(ctx, 3) != 1
+                        or lib.EVP_PKEY_decrypt(ctx, out, ctypes.byref(length), m, len(m)) != 1):
+                    raise ValueError("libcrypto refused the raw RSA operation")
+                return out.raw[:length.value].rjust(size, b"\0")
+            finally:
+                lib.EVP_PKEY_CTX_free(ctx)
+        return raw
+
