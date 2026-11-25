@@ -234,7 +234,7 @@ def _planned_override(app_id: str, override: Path, original: str | None, argumen
     """The whole override, composed before anything is written: the person's own (narrowed),
     removals already there, Luma's lines, and what the guard takes away, by flatpak's spelling
     (``flatpak_guard.cancellations``, read before writing so no start sees a wider override)."""
-    from .flatpak_guard import (CORE, LOCKED_FILES, STORE_NAMES, cancellations, escapes, guarded, squatted,
+    from .flatpak_guard import (CORE, LOCKED_FILES, STORE_NAMES, cancellations, escapes, guarded, squatted, without,
                                 installations_of, permissions, warn)
     try:
         entries, shared = installations_of(app_id, runner=runner)
@@ -253,10 +253,12 @@ def _planned_override(app_id: str, override: Path, original: str | None, argumen
             warn(f"{app_id}: {ref}: {error}; written locked down")
             closed = True
             continue
+        taken = squatted(app_id, parser)
+        squats += taken
+        parser = without(parser, taken)  # judged by what it keeps
         found_places, found_names = cancellations(app_id, parser, shared, locks=locks)
         places += found_places
         names += found_names
-        squats += squatted(app_id, parser)
         control = control or escapes(parser)
     if closed:  # fail closed: the guard's next run gives back what it can verify
         places += [*guarded(), *CORE]

@@ -897,6 +897,20 @@ def squatted(app: str, parser: configparser.ConfigParser, *, first_party: bool |
     return found
 
 
+def without(parser: configparser.ConfigParser, names: list[str]) -> configparser.ConfigParser:
+    """The permissions as they are once ``names`` are taken away (policy none): what the guard
+    judges an application by after the names it may not reach are gone."""
+    if not names or not parser.has_section("Session Bus Policy"):
+        return parser
+    copy = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    copy.optionxform = str  # type: ignore[assignment]
+    copy.read_dict({section: dict(parser.items(section)) for section in parser.sections()})
+    for name in names:
+        if copy.has_option("Session Bus Policy", name):
+            copy.set("Session Bus Policy", name, "none")
+    return copy
+
+
 def _write_cancellations(app: str, places: list[str], names: list[str], data_home: Path, *, runner,
                          locks: list[str] = ()) -> list[str]:
     """Only what the application's override does not already take away, in one flatpak override."""
@@ -1011,12 +1025,16 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         except (OSError, configparser.Error, subprocess.SubprocessError) as error:
             lock_down(app, data_home, runner=runner, reason=f"{ref}: {error}")
             raise OSError(f"{app}: locked down: {error}") from error
+        first = luma_origin(app, data_home)
+        taken = squatted(app, parser, first_party=first)
+        squats += taken
+        # Disclosed by what it declares; guarded by what it keeps (an escape that went with a
+        # taken name is not one: the full guard applies).
+        control = control or full_control(parser, app, first_party=first)
+        parser = without(parser, taken)
         found_places, found_names = cancellations(app, parser, shared, locks=locks)
         places += found_places
         names += found_names
-        first = luma_origin(app, data_home)
-        squats += squatted(app, parser, first_party=first)
-        control = control or full_control(parser, app, first_party=first)
         from .flatpak_permissions import FIRST_PARTY
         if not first and app.startswith(FIRST_PARTY):
             # A Luma name without Luma's origin (a user copy that appeared later, a sideloaded bundle) gets

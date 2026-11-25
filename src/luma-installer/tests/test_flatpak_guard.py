@@ -990,6 +990,24 @@ class Squatting(FakeFlatpak, unittest.TestCase):
                 self.assertEqual(policy.get("org.projectluma.AppPermissions1"), "none", app)
                 self.assertEqual(policy.get("org.projectluma.Terminal"), "none", app)
 
+    def test_an_escape_through_a_taken_name_keeps_the_full_guard(self):
+        # Its only way out was Luma's Terminal: taken away, it is guarded as any other application,
+        # and still disclosed by the line it declares.
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            self.install(data / "flatpak", "org.example.Out", "xdg-download;",
+                         extra="\n[Session Bus Policy]\norg.projectluma.Terminal=talk\n")
+            runner, _calls = self.fake_flatpak(data, system)
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
+                flatpak_guard.assert_applications(runner=runner, data_home=data)
+            policy = flatpak_guard._bus_policy(data / "flatpak/overrides/org.example.Out")
+            self.assertEqual(policy.get("org.projectluma.Terminal"), "none")
+            self.assertEqual(policy.get("org.freedesktop.impl.portal.PermissionStore"), "none")  # the full guard
+            declared = flatpak_permissions._keyfile("[Session Bus Policy]\norg.projectluma.Terminal=talk\n")
+            self.assertTrue(flatpak_guard.escapes(declared))
+            self.assertFalse(flatpak_guard.escapes(flatpak_guard.without(declared, ["org.projectluma.Terminal"])))
+            self.assertEqual(flatpak_guard.disclosure_tier(declared, "org.example.Out"), 1)
+
     @unittest.skipUnless(LINUX and (shutil.which("flatpak") or os.environ.get("LUMA_REQUIRE_FLATPAK_E2E") == "1"),
                          "needs flatpak")
     def test_real_flatpak_takes_the_own_away(self):
