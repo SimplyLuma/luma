@@ -11,6 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {AppMenu} from 'resource:///org/gnome/shell/ui/appMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as SurfaceMaterials from 'resource:///org/gnome/shell/ui/lumaSurfaceMaterials.js';
+import * as SyncRestore from 'resource:///org/gnome/shell/ui/lumaConnectSyncRestore.js';
 import {appCells, catalogPage, PAGE_SIZE} from './launcherModel.js';
 
 class DrawerAppMenu extends AppMenu {
@@ -224,10 +225,14 @@ class AppDrawer extends St.Widget {
         label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         box.add_child(label);
         tile.child = box;
+        // Still restoring from the person's other devices (Connect Sync): dimmed,
+        // ringed, and opening it shows its row in Valet instead.
+        SyncRestore.attachTile(tile, item.app, art, box);
         tile.connect('clicked', () => {
             if (this._suppressClick || this._appMenu?.isOpen) return;
             this.close();
-            item.app.activate();
+            if (!SyncRestore.redirect(item.app))
+                item.app.activate();
         });
         const longPress = new Clutter.LongPressGesture();
         longPress.connect('recognize', () => this._popupAppMenu(tile, item.app));

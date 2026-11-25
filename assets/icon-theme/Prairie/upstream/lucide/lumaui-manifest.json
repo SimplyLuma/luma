@@ -606,6 +606,15 @@
       "gtk_symbolic_sha256": "16939eafc07fec45e07a483c7176bf493c2fcbb2969172ca039c61b25709999c"
     },
     {
+      "lucide": "cloud-alert",
+      "icon": "lumaui-cloud-alert-symbolic",
+      "source": "upstream/lucide/lumaui/cloud-alert.svg",
+      "sha256": "6f3723a7f2326a2d5bc6f4aefc3191b634aa2d9dc06e1e34b5608b0a19862d6f",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "37cb8d285c819e81fe195ca317ef95a294202ac7c1767d88279d96bf8af19cb5",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/cloud-alert.svg"
+    },
+    {
       "lucide": "cloud-fog",
       "icon": "lumaui-cloud-fog-symbolic",
       "source": "upstream/lucide/lumaui/cloud-fog.svg",
@@ -631,6 +640,15 @@
       "upstream_version": "1.48.0",
       "gtk_symbolic_sha256": "133f02d16bc493982ae3915ea33e15612200ca43e865a9b85fca3c539f7fd043",
       "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/cloud-moon.svg"
+    },
+    {
+      "lucide": "cloud-off",
+      "icon": "lumaui-cloud-off-symbolic",
+      "source": "upstream/lucide/lumaui/cloud-off.svg",
+      "sha256": "5f557be9c8411d521d4dbc109884bd7cd1926e12564b5b5e828beef3cbba257e",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "3f2bfeefec10fa5f5c122cb5b72bb8b141c3d23c7d3351789eeb9c2cdfb12f43",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/cloud-off.svg"
     },
     {
       "lucide": "cloud-rain",
@@ -1253,6 +1271,15 @@
       "gtk_symbolic_sha256": "b7a669c29fbfd813bf4791099b31cb666c33e6355fafd18edc21043898bbff33"
     },
     {
+      "lucide": "laptop",
+      "icon": "lumaui-laptop-symbolic",
+      "source": "upstream/lucide/lumaui/laptop.svg",
+      "sha256": "9d0cdbac2283afcbfd28fc58699cda2704684a8c260cfe5c2fc18a5e9935af1b",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "b2b7a65c7b683d3f86abe07765de724cc59997d050da8e01c9bb855c5e1d28a4",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/laptop.svg"
+    },
+    {
       "lucide": "layers",
       "icon": "lumaui-layers-symbolic",
       "source": "upstream/lucide/lumaui/layers.svg",
@@ -1382,6 +1409,15 @@
       "gtk_symbolic_sha256": "3c31bf2d2a0612f5cd4aa3f1fd8d7edd7d24e07e47171f81865620576a7c5b61"
     },
     {
+      "lucide": "loader-circle",
+      "icon": "lumaui-loader-circle-symbolic",
+      "source": "upstream/lucide/lumaui/loader-circle.svg",
+      "sha256": "b221d6be9d402358c9e39d1f45cb4a09b9a501b2b9657baa3a5552b4e87d31a5",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "8c458e96be62b4743920bc54fbd2773b27ad8544bd0499ed2a363b06812a2574",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/loader-circle.svg"
+    },
+    {
       "lucide": "lock",
       "icon": "lumaui-lock-symbolic",
       "source": "upstream/lucide/lumaui/lock.svg",
@@ -1396,6 +1432,15 @@
       "sha256": "184186f9355ee00f793fa3b56b88618e15d0aafbeabebbf6b417c5a59bacf5c2",
       "upstream_version": "1.48.0",
       "gtk_symbolic_sha256": "c6a4b1896bc86ff86b5a45538034a6c482c556d5589328c857e2f1f5af4421e1"
+    },
+    {
+      "lucide": "log-in",
+      "icon": "lumaui-log-in-symbolic",
+      "source": "upstream/lucide/lumaui/log-in.svg",
+      "sha256": "a0be5513c0831df0328ac964703e09077f555cc6cac6147093710a7065d89a17",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "71fed2c17fc464b9e156b7882fdb23f551851f53c9163d043c5c097c14396715",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/log-in.svg"
     },
     {
       "lucide": "log-out",
@@ -2200,6 +2245,15 @@
       "sha256": "7069fe705ce9ac8e6d2ffb16af7942a0e958a90be7691fa3cf81c6b86c30f8fa",
       "upstream_version": "1.48.0",
       "gtk_symbolic_sha256": "111b1eeae1e0605cb86ed6fc5f7599b474a562e79e93eb1c6fce1d718fdf289c"
+    },
+    {
+      "lucide": "shield-x",
+      "icon": "lumaui-shield-x-symbolic",
+      "source": "upstream/lucide/lumaui/shield-x.svg",
+      "sha256": "99ca58ac44fcce70058f9d75eefef0365bed1ec25ae084251ef384c9854d7f99",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "cc2ad0312f43b7c80f4356ae11f9dc017ff3d032392aef136066526c18a53137",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/shield-x.svg"
     },
     {
       "lucide": "shrink",
