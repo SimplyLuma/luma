@@ -647,7 +647,8 @@ def full_control_reasons(parser: configparser.ConfigParser, app: str = "", *,
     reasons += [f"shared {name}" for name in _list(parser, "shared") if name not in grants.get("shared", {})]
     session = grants.get("session_bus", {})
     talk = [*session.get("talk", {}).get("names", []),
-            *(session.get("talk_with_luma_flatpak", {}).get("names", []) if luma else [])]
+            *(session.get("talk_with_luma_flatpak", {}).get("names", []) if luma else []),
+            *session.get("talk_scoped_to_caller", {}).get("names", {})]
     own = session.get("own", {}).get("names", [])
     for section, allowed_talk, allowed_own in (("Session Bus Policy", talk, own),
                                                ("System Bus Policy", grants.get("system_bus", {}).get("talk", {})
@@ -681,11 +682,7 @@ def full_control(parser: configparser.ConfigParser, app: str = "", *, first_part
     """Not full control only when every grant it effectively has is a narrow one (``narrow_grants``):
     a document folder, its own data, the display, the GPU and the like. Anything else (home, host,
     any other path, the session bus, a wildcard, host commands, devices=all, anything unknown) can
-    reach outside its sandbox or round Luma's covers, and is disclosed as full control. Luma's own
-    applications (``first_party``: by origin, ``luma_origin``) are signed by Luma and talk to Luma's
-    own services; they are not disclosed, and are guarded all the same."""
-    if first_party:
-        return False
+    reach outside its sandbox or round Luma's covers, and is disclosed as full control, whoever made it."""
     try:
         return bool(full_control_reasons(parser, app, first_party=first_party, services=services))
     except Exception:  # noqa: BLE001 - unparsable: full control

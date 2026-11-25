@@ -692,19 +692,32 @@ class RealImage(unittest.TestCase):
     def test_luma_s_own_applications_stay_first_party(self):
         for app in self.OWN:
             self.assertTrue(flatpak_guard.luma_origin(app, self.data), app)
-            self.assertFalse(flatpak_guard.full_control(self.metadata(app), app, first_party=True, services=[]), app)
         # The Phone keeps its shared folder and Depot its manifest: no protected-path exclusions.
         for app in ("org.projectluma.Phone", "org.projectluma.Depot"):
             self.assertEqual(flatpak_permissions.exclusions(app, ["home"]), [], app)
-
-    def test_without_luma_s_origin_the_same_bundle_is_disclosed(self):
-        # The same metadata from anywhere else talks to Luma's services and is in its namespace.
-        for app in self.OWN:
-            self.assertTrue(flatpak_guard.full_control(self.metadata(app), app, first_party=False, services=[]), app)
         (self.data / "flatpak/app/org.projectluma.Phone").mkdir(parents=True)  # a same-named user copy
         self.assertFalse(flatpak_guard.luma_origin("org.projectluma.Phone", self.data))
         with mock.patch.object(flatpak_guard, "LUMA_REMOTE_DEFINITIONS", (Path("/nonexistent/luma.flatpakrepo"),)):
             self.assertFalse(flatpak_guard.luma_origin("org.projectluma.Depot", self.data))
+
+    def test_the_disclosure_is_the_same_whoever_made_it(self):
+        for app in self.OWN:
+            first = flatpak_guard.full_control_reasons(self.metadata(app), app, with_luma_flatpak=True,
+                                                       first_party=True, services=[])
+            other = flatpak_guard.full_control_reasons(self.metadata(app), app, with_luma_flatpak=True,
+                                                       first_party=False, services=[])
+            # Origin only lifts the reserved-namespace reason; every grant is judged as anyone's.
+            self.assertEqual([reason for reason in other if "reserved namespace" not in reason], first, app)
+            self.assertTrue(flatpak_guard.full_control(self.metadata(app), app, first_party=True, services=[]), app)
+            self.assertFalse(any("AppData1" in reason or "X-Luma" in reason for reason in first), app)
+        self.assertEqual(flatpak_guard.full_control_reasons(self.metadata("io.luma.Monitor"), "io.luma.Monitor",
+                                                            with_luma_flatpak=True, first_party=True, services=[]),
+                         ["session bus talk org.project_luma.ShellState1", "session bus talk org.projectluma.MonitorHost1"])
+
+    def test_every_scoped_luma_service_says_why(self):
+        scoped = flatpak_guard.narrow_grants()["session_bus"]["talk_scoped_to_caller"]["names"]
+        self.assertEqual(sorted(scoped), ["org.projectluma.AppData1"])
+        self.assertTrue(all(isinstance(why, str) and len(why) > 80 for why in scoped.values()))
 
 
 class LumaNames(FakeFlatpak, unittest.TestCase):
