@@ -63,4 +63,8 @@ To do (before this branch replaces the stock-flatpak guard as the boundary):
   every visible folder bound at its real path, the home itself private), so
   the Flatpak view should reuse `permission_views` for it and drop the
   home/host full-control rule for Luma's flatpak.
+  Its proof reruns the Flathub top-200 measurement (the same script as
+  luma-build `/srv/ssd-build/app-model-flatpak/measure/measure.py`, results
+  `proofs/measure-v2.txt`) with the read-only home view in place, and reports
+  the before/after share of escape-class and full-control applications.
 
