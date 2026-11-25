@@ -171,6 +171,12 @@ def build_tree(store: Store, application_id: str, kind: str, *, package_file: Pa
                                        parent=parent)
         except (InstallerError, OSError) as error:
             raise Fallback("build", f"The tree could not be stored: {error}") from error
+    except (Fallback, Cancelled):
+        if not existed:
+            # The package was kept for a tree that was never stored: the capsule it falls back to
+            # has its own copy, and nothing in the store will be rebuilt from this one.
+            store.drop_package(spec.sha256 if spec is not None else sha256)
+        raise
     finally:
         if built is not None:
             closure.remove_tree(built.root.parent)
@@ -187,25 +193,27 @@ def build_tree(store: Store, application_id: str, kind: str, *, package_file: Pa
         if not works:
             raise Fallback("launch", f"It did not start in the hidden test: {why}")
     except Fallback:
-        discard(store, application_id, ref, existed)
+        discard(store, application_id, ref, existed, spec.sha256)
         raise
     except Cancelled:
-        discard(store, application_id, ref, existed)
+        discard(store, application_id, ref, existed, spec.sha256)
         raise
     except (InstallerError, OSError) as error:
-        discard(store, application_id, ref, existed)
+        discard(store, application_id, ref, existed, spec.sha256)
         raise Fallback("launch", f"The checkout could not be prepared: {error}") from error
     return {"commit": commit, "tree": tree, "why": why,
             "graphics": {key: plan.get(key) for key in ("route", "fallback", "replaces_glibc", "nvidia", "reason")}}
 
 
-def discard(store: Store, application_id: str, ref: str, existed: str = "") -> None:
-    """Take a failed attempt out of the store again."""
+def discard(store: Store, application_id: str, ref: str, existed: str = "", sha256: str = "") -> None:
+    """Take a failed attempt out of the store again, with the package kept for it when nothing else uses it."""
     try:
         if existed and not ref.startswith("pending/"):
             store.promote(ref, existed)
         else:
             store.delete_ref(ref)
+        if not existed:
+            store.drop_package(sha256)
         store.collect()
     except (InstallerError, OSError):
         pass

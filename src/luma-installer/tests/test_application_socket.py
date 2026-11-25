@@ -34,13 +34,18 @@ class ApplicationSocketFiles(unittest.TestCase):
         entries = re.findall(r'\{\s*name\s*=\s*"([^"]+)"([^{}]*(?:\{[^{}]*\})?[^{}]*)\}',
                              settings("60-luma-application-socket.conf"))
         marked = {name: 'pipewire.client.access = "luma-application"' in rest for name, rest in entries}
-        self.assertEqual(marked, {"pipewire-0": False, "pipewire-0-manager": False, SOCKET: True})
+        # The applications' own PulseAudio servers connect on an unmarked socket of their own.
+        self.assertEqual(marked, {"pipewire-0": False, "pipewire-0-manager": False, SOCKET: True,
+                                  "pipewire-0-application-pulse": False})
 
     def test_session_manager_goes_by_the_socket(self):
-        rule = f'pipewire.sec.socket = "{SOCKET}"'
-        self.assertIn(rule, settings("70-luma-application-access.conf"))
-        self.assertNotIn("pipewire.access =", settings("70-luma-application-access.conf"))
-        self.assertIn(f'["pipewire.sec.socket"] ~= "{SOCKET}"', settings("application-capture.lua"))
+        script = settings("application-sound.lua")
+        self.assertIn(f'NATIVE_SOCKET = "{SOCKET}"', script)
+        self.assertIn('PULSE_SOCKET = "pipewire-0-application-pulse"', script)
+        # The application's ID is believed only on the servers' socket.
+        self.assertIn('if socket == PULSE_SOCKET and access == ACCESS then', script)
+        self.assertIn("luma/application-sound.lua", settings("70-luma-application-access.conf"))
+        self.assertNotIn("access.rules", settings("70-luma-application-access.conf"))
 
 
 @unittest.skipUnless(all(shutil.which(tool) for tool in ("pipewire", "pw-cli", "pw-dump")),
@@ -63,7 +68,8 @@ class ApplicationSocketServer(unittest.TestCase):
         self.server = subprocess.Popen(["pipewire"], env=self.environment,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 15
-        while not all((runtime / name).exists() for name in ("pipewire-0", "pipewire-0-manager", SOCKET)):
+        while not all((runtime / name).exists() for name in ("pipewire-0", "pipewire-0-manager", SOCKET,
+                                                              "pipewire-0-application-pulse")):
             if self.server.poll() is not None or time.monotonic() > deadline:
                 self.tearDown()
                 self.skipTest("no PipeWire server in this environment")

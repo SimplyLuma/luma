@@ -51,6 +51,44 @@ class Words(unittest.TestCase):
                                     "filesystems=home;\ndevices=all;\n")
         self.assertEqual(set(reach["words"]), {"Screen", "Files", "Devices", "Camera"})
 
+    def test_full_control_is_flagged_from_the_installer_s_own_test(self):
+        for context in ("filesystems=home;\n", "filesystems=host;\n", "sockets=session-bus;\n",
+                        "\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n",
+                        "\n[Session Bus Policy]\norg.freedesktop.systemd1=talk\n"):
+            reach = words.flatpak_reach("[Application]\nname=com.example.Ide\n[Context]\n" + context)
+            self.assertTrue(reach["full_control"], context)
+            out, summary = checks.permission_checks([{"reach": reach}], [])
+            self.assertTrue(summary["full_control"])
+            self.assertIn("full-control", {c["key"] for c in out})
+            self.assertTrue(all(c["ok"] for c in out))  # shown, never failed
+        for context in ("filesystems=xdg-music;\nsockets=wayland;fallback-x11;\ndevices=dri;\n", ""):
+            reach = words.flatpak_reach("[Application]\nname=com.example.Calm\n[Context]\n" + context)
+            self.assertFalse(reach["full_control"], context)
+        home_ro = words.flatpak_reach("[Application]\nname=com.example.Read\n[Context]\nfilesystems=home:ro;\n")
+        self.assertEqual(home_ro["full_control_reasons"], ["filesystem home:ro"])
+        # The session's PulseAudio and the whole keyring, with a stock flatpak.
+        reasons = words.flatpak_reach(METADATA)["full_control_reasons"]
+        self.assertIn("socket pulseaudio", reasons)
+        self.assertIn("session bus talk org.freedesktop.secrets", reasons)
+
+    def test_a_runtime_s_context_counts(self):
+        app = "[Application]\nname=com.example.Plain\nruntime=org.example.Odd/x86_64/1\n[Context]\nsockets=wayland;\n"
+        runtime = "[Runtime]\nname=org.example.Odd\n[Context]\nfilesystems=host-root;\n"
+        self.assertTrue(words.flatpak_reach(app, runtime)["full_control"])
+        self.assertFalse(words.flatpak_reach(app, "[Runtime]\nname=org.example.Odd\n")["full_control"])
+        unread = words.flatpak_reach(app, None)
+        self.assertFalse(unread["runtime_read"])
+        self.assertTrue(any("runtime" in note for note in unread["notes"]))
+        # The app takes a runtime grant away with "!".
+        self.assertFalse(words.flatpak_reach(app.replace("sockets=wayland;", "filesystems=!host-root;"),
+                                             runtime)["full_control"])
+
+    def test_reserved_namespaces_are_refused(self):
+        policy = {"reserved_prefixes": ["io.luma."]}
+        for app in ("org.freedesktop.impl.portal", "org.gnome.Shell.X", "org.kde.KWin", "io.luma.Secrets"):
+            self.assertIsNotNone(checks.reserved(app, policy, set()), app)
+        self.assertIsNone(checks.reserved("org.gnome.Calculator", policy, set()))
+
     def test_compare_names_missing_words(self):
         missing = words.compare(["Internet"], {"Internet": ["network"], "Camera": ["devices.camera"]})
         self.assertEqual([m["word"] for m in missing], ["Camera"])

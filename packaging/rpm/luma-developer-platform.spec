@@ -409,6 +409,8 @@ done
 - Semantic Broker: a caller that is not a Flatpak must be readable and in
   the broker's filesystem, and is refused in an app-luma-* scope or as a host
   xdg-dbus-proxy (Luma's launcher sandboxes).
+- Application directory: a sandboxed launch waits up to ten minutes, while the
+  person chooses the app in Open With.
 
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
 - Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'
