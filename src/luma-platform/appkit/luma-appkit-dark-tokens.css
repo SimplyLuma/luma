@@ -24,8 +24,9 @@
 @define-color luma_primary #30363c;
 @define-color luma_primary_ink #ffffff;
 @define-color luma_primary_hover #3a4149;
+@define-color luma_hairline rgba(255, 255, 255, 0.075);
 @define-color luma_line rgba(255, 255, 255, 0.08);
-@define-color luma_fill rgba(255, 255, 255, 0.038);
+@define-color luma_fill rgba(255, 255, 255, 0.06);
 @define-color luma_selected rgba(255, 255, 255, 0.108);
 @define-color luma_line_faint rgba(255, 255, 255, 0.065);
 

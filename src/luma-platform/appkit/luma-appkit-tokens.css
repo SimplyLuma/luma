@@ -30,7 +30,7 @@
 @define-color luma_primary_ink #ffffff;
 @define-color luma_primary_hover #466f99;
 @define-color luma_line rgba(39, 48, 56, 0.095);
-@define-color luma_fill rgba(39, 48, 56, 0.04);
+@define-color luma_fill rgba(20, 22, 27, 0.05);
 @define-color luma_selected rgba(39, 48, 56, 0.105);
 @define-color luma_line_faint rgba(42, 48, 56, 0.08);
 

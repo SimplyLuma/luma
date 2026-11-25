@@ -87,7 +87,7 @@
     "primary_ink": "#ffffff",
     "primary_hover": "#466f99",
     "line": "rgba(39, 48, 56, 0.095)",
-    "fill": "rgba(39, 48, 56, 0.04)",
+    "fill": "rgba(20, 22, 27, 0.05)",
     "selected": "rgba(39, 48, 56, 0.105)",
     "line_faint": "rgba(42, 48, 56, 0.08)"
   },
@@ -117,8 +117,9 @@
     "primary": "#30363c",
     "primary_ink": "#ffffff",
     "primary_hover": "#3a4149",
+    "hairline": "rgba(255, 255, 255, 0.075)",
     "line": "rgba(255, 255, 255, 0.08)",
-    "fill": "rgba(255, 255, 255, 0.038)",
+    "fill": "rgba(255, 255, 255, 0.06)",
     "selected": "rgba(255, 255, 255, 0.108)",
     "line_faint": "rgba(255, 255, 255, 0.065)"
   },

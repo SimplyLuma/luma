@@ -83,7 +83,7 @@
 @define-color luma_glass_content RGB(246 244 240 / 85%);
 @define-color luma_translucent_ink #2c343a;
 @define-color luma_translucent_line RGB(37 46 54 / 10.5%);
-@define-color luma_menu_passive rgba(39, 48, 56, 0.04);
+@define-color luma_menu_passive rgba(20, 22, 27, 0.05);
 @define-color luma_menu_pressed rgba(39, 48, 56, 0.105);
 @define-color luma_menu_destructive #b75048;
 
@@ -112,7 +112,7 @@
   @define-color luma_image #b58bd0;
   @define-color luma_audio #d19447;
   @define-color luma_code #65b58c;
-  @define-color luma_menu_passive rgba(255, 255, 255, 0.038);
+  @define-color luma_menu_passive rgba(255, 255, 255, 0.06);
   @define-color luma_menu_pressed rgba(255, 255, 255, 0.108);
   @define-color luma_menu_destructive #e97870;
 }
