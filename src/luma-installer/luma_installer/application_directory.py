@@ -8,13 +8,18 @@ document portal grant, not a path into another application's private data.
 Launch has the portal's open semantics, so a sandbox cannot start any host
 application with documents or addresses it picked (``launch_decision``):
 
-* the person's default application for every document or address opens
-  directly, as OpenURI/OpenFile would;
-* a signed Luma app (another sandbox) may be opened directly, with documents
-  the caller shared through the document portal, or with none;
+* a web address opens directly in the person's default for it, and a file in
+  the only application that can open it, as xdg-desktop-portal's OpenURI and
+  OpenFile do (src/open-uri.c: should_use_default_app, n_choices == 1);
+* a signed Luma app (another sandbox, decided by its signed system
+  deployment) may be opened directly, with documents the caller shared through
+  the document portal, or with none;
+* a program (by bytes or by name) is never handed over; an installer or
+  anything GIO calls executable always goes to the person;
 * one of Luma's own system apps may be opened with nothing to open;
 * anything else opens only once the person chooses it in the Open With
-  dialog of Luma's portal (the AppChooser backend), and only what they chose;
+  dialog of Luma's portal (the AppChooser backend, verified as the root-owned
+  program in its own unit), and only an app that can open it;
 * Filer, which lists the installed apps as a folder, may start any shown app
   with nothing to open, as the app grid does.
 
@@ -23,6 +28,7 @@ the host's own programs open applications through GIO and never come here.
 """
 import os
 import secrets
+import sys
 from pathlib import Path
 import re
 import time
@@ -115,73 +121,232 @@ def application_rows(mime):
 
 #: Callers that list the installed apps as a folder (Filer's Applications).
 LAUNCHERS = frozenset({'org.gnome.Nautilus'})
-FLATPAK_EXPORTS = ('/var/lib/flatpak/exports/share/applications',)
 PORTAL = 'org.freedesktop.impl.portal.desktop.luma'
 PORTAL_PATH = '/org/freedesktop/portal/desktop'
+PORTAL_BACKEND = '/usr/libexec/luma-portal-appchooser'
+PORTAL_UNIT = 'luma-portal-appchooser.service'
 #: How long the person may take to choose (the Open With dialog is open).
 CHOICE_TIMEOUT_MS = 10 * 60 * 1000
+#: Schemes whose default application opens without asking: xdg-desktop-portal's
+#: own rule (src/open-uri.c, should_use_default_app: http, https, ftp, mailto,
+#: webcal, calendar). Every file goes through the chooser there unless only one
+#: application can open it (n_choices == 1); Luma's own apps are the one
+#: addition here, since they are sandboxes too.
+WEB_SCHEMES = frozenset({'http', 'https'})
+#: Programs that would run on the host: never handed to another app.
+PROGRAM_TYPES = (
+    'application/x-executable', 'application/x-pie-executable', 'application/x-sharedlib',
+    'application/x-desktop', 'application/vnd.appimage', 'application/x-iso9660-appimage',
+    'application/x-shellscript', 'application/x-csh', 'text/x-python', 'text/x-python3',
+    'application/x-perl', 'application/x-ruby', 'application/x-ms-dos-executable',
+    'application/x-msdownload', 'application/vnd.microsoft.portable-executable', 'application/x-msi',
+    'application/x-ms-shortcut', 'application/x-bat', 'application/x-java-archive',
+    'application/x-java-jnlp-file')
+#: Installers and anything GIO says can be executable: only the person decides.
+INSTALLER_TYPES = (
+    'application/vnd.flatpak.ref', 'application/vnd.flatpak.repo', 'application/vnd.flatpak',
+    'application/x-rpm', 'application/x-redhat-package-manager', 'application/vnd.debian.binary-package',
+    'application/x-deb', 'application/vnd.snap')
 
 
-def _flatpak_exports():
-    return FLATPAK_EXPORTS + (os.path.join(GLib.get_user_data_dir(), 'flatpak/exports/share/applications'),)
+def _is_any(content_type, types):
+    return any(content_type == kind or Gio.content_type_is_a(content_type, kind) for kind in types)
+
+
+def is_program(content_type):
+    return bool(content_type) and _is_any(content_type, PROGRAM_TYPES)
+
+
+def needs_person(content_type):
+    """Executable or installing content: never opened without the person."""
+    return (not content_type or _is_any(content_type, INSTALLER_TYPES)
+            or Gio.content_type_can_be_executable(content_type))
+
+
+def content_types(uri):
+    """What the document is, by its bytes and by its name (the caller chose
+    both), or the scheme handler for an address. '' when it can't be read."""
+    parts = urlsplit(uri)
+    if parts.scheme in WEB_SCHEMES:
+        return ('x-scheme-handler/' + parts.scheme,)
+    name = os.path.basename(unquote(parts.path))
+    guessed = Gio.content_type_guess(name, None)[0] or ''
+    try:
+        info = Gio.File.new_for_uri(uri).query_info('standard::content-type', Gio.FileQueryInfoFlags.NONE, None)
+        sniffed = info.get_content_type() or ''
+    except GLib.Error:
+        sniffed = ''
+    return (sniffed, guessed)
 
 
 def _root_owned(path):
     try:
-        info = os.stat(path)
+        info = os.lstat(path)
     except OSError:
         return False
-    return info.st_uid == 0 and not info.st_mode & 0o022
+    import stat
+    return stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
 
 
-def is_signed_sibling(identity, filename, x_flatpak, signed_apps=None, exports=None):
-    """A signed Luma app, by the desktop file Flatpak exported for it (not a
-    look-alike in the person's own applications folder)."""
+def sibling_info(identity, *, resolve=None):
+    """A signed Luma app's desktop entry, from its signed system deployment.
+
+    Decided as authenticate decides a caller: native_app_roles.installed (the
+    luma remote, a signed deployed commit) in the system installation; the
+    entry is read from that deployment's own export, never through the
+    search path, where a same-ID user installation would shadow it."""
     from .native_app_roles import APPS
-    signed_apps = APPS if signed_apps is None else signed_apps
     app_id = identity.removesuffix('.desktop')
-    folder = os.path.dirname(filename or '')
-    return (app_id in signed_apps and x_flatpak == app_id
-            and folder in (exports if exports is not None else _flatpak_exports()))
+    if app_id not in APPS:
+        return None
+    try:
+        path = (resolve or _deployed_entry)(app_id)
+    except Exception:  # noqa: BLE001 -- not installed, unsigned, another source: not a sibling
+        return None
+    if not path or not _root_owned(path):
+        return None
+    info = Gio.DesktopAppInfo.new_from_filename(path)
+    return info if info is not None and info.get_string('X-Flatpak') == app_id else None
 
 
-def is_luma_system_app(identity, filename, owned=_root_owned):
+def _deployed_entry(app_id):
+    import gi
+    gi.require_version('Flatpak', '1.0')
+    from gi.repository import Flatpak
+    from .native_app_roles import installed
+    ref = installed(Flatpak.Installation.new_system(None), app_id)
+    return os.path.join(ref.get_deploy_dir(), 'export/share/applications', app_id + '.desktop')
+
+
+def system_info(identity, owned=_root_owned):
     """One of Luma's own apps installed with the system (root-owned, /usr)."""
-    return (identity.startswith('org.projectluma.') and os.path.dirname(filename or '') == '/usr/share/applications'
-            and owned(filename))
+    if not identity.startswith('org.projectluma.'):
+        return None
+    path = os.path.join('/usr/share/applications', identity)
+    return Gio.DesktopAppInfo.new_from_filename(path) if owned(path) else None
 
 
-def launch_decision(caller, identity, uris, *, sibling, system_app, defaults):
+def launch_decision(caller, identity, uris, *, sibling, system_app, kinds, web_default, sole_handler):
     """'launch' or 'ask' for a sandboxed caller's Launch; ValueError to refuse.
 
-    ``defaults`` holds the person's default application for each of ``uris``."""
+    ``kinds`` holds each document's content types (content_types); a web
+    address's default and a file's only handler come from the person's GIO
+    configuration."""
+    if any(is_program(kind) for group in kinds for kind in group):
+        raise ValueError('Apps cannot hand a program to another app.')
     if not uris:
         if sibling or system_app or caller in LAUNCHERS:
             return 'launch'
         raise ValueError('Apps can open only Luma apps this way.')
-    if sibling or all(default == identity for default in defaults):
+    if any(needs_person(kind) for group in kinds for kind in group if not kind.startswith('x-scheme-handler/')):
+        return 'ask'
+    if sibling:
+        return 'launch'
+    if all(urlsplit(uri).scheme in WEB_SCHEMES for uri in uris) and web_default:
+        return 'launch'
+    if all(urlsplit(uri).scheme == 'file' for uri in uris) and sole_handler:
         return 'launch'
     return 'ask'
 
 
-def default_for(uri):
-    """The desktop ID the person opens this document or address with, or None."""
-    parts = urlsplit(uri)
+def _handlers(content_type):
     try:
-        if parts.scheme in {'http', 'https'}:
-            app = Gio.AppInfo.get_default_for_uri_scheme(parts.scheme)
-        else:
-            info = Gio.File.new_for_uri(uri).query_info('standard::content-type', Gio.FileQueryInfoFlags.NONE, None)
-            content_type = info.get_content_type()
-            app = Gio.AppInfo.get_default_for_type(content_type, False) if content_type else None
+        return [app.get_id() for app in Gio.AppInfo.get_all_for_type(content_type) if app.get_id()]
+    except (TypeError, GLib.Error):
+        return []
+
+
+def _web_default(identity, uris):
+    for uri in uris:
+        app = Gio.AppInfo.get_default_for_uri_scheme(urlsplit(uri).scheme)
+        if app is None or app.get_id() != identity:
+            return False
+    return bool(uris)
+
+
+def _sole_handler(identity, kinds):
+    return bool(kinds) and all(_handlers(group[0] or group[-1]) == [identity] for group in kinds)
+
+
+def _bus(connection, method, value, signature):
+    return connection.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', method,
+        value, GLib.VariantType.new(signature), Gio.DBusCallFlags.NONE, 5000, None).unpack()
+
+
+def _start_time(pid, proc):
+    return (proc / str(pid) / 'stat').read_text().rsplit(')', 1)[1].split()[19]
+
+
+def trusted_backend(connection, proc=Path('/proc')):
+    """The unique name of Luma's AppChooser backend, once its owner is shown to
+    be the root-owned backend program started as its own unit (the caller
+    rules of luma-shell-state: process, not bus name)."""
+    try:
+        _bus(connection, 'StartServiceByName', GLib.Variant('(su)', (PORTAL, 0)), '(u)')
     except GLib.Error:
-        return None
-    return app.get_id() if app is not None else None
+        pass
+    owner = _bus(connection, 'GetNameOwner', GLib.Variant('(s)', (PORTAL,)), '(s)')[0]
+    pid = _bus(connection, 'GetConnectionUnixProcessID', GLib.Variant('(s)', (owner,)), '(u)')[0]
+    base = proc / str(pid)
+    before = _start_time(pid, proc)
+    interpreter = os.path.realpath('/usr/bin/python3')
+    executable, trusted = os.stat(base / 'exe'), os.stat(interpreter)
+    argv = (base / 'cmdline').read_bytes().split(b'\0')
+    unit = (base / 'cgroup').read_text().strip().splitlines()[-1].rstrip('/').rsplit('/', 1)[-1]
+    if not (_root_owned(interpreter) and _root_owned(PORTAL_BACKEND)
+            and (executable.st_dev, executable.st_ino) == (trusted.st_dev, trusted.st_ino)
+            and len(argv) > 1 and argv[1] == PORTAL_BACKEND.encode()
+            and unit == PORTAL_UNIT
+            and os.readlink(base / 'ns/mnt') == os.readlink(proc / 'self/ns/mnt')
+            and _start_time(pid, proc) == before):
+        raise ValueError('Open With is not available.')
+    return owner
+
+
+def ask_person(connection, caller, identity, uris, cancellable=None, *, backend=None):
+    """The desktop ID the person chose in the portal's Open With dialog.
+
+    The dialog is Luma's AppChooser backend, drawn by the host and verified
+    before it is asked, offering the apps for this kind of document with the
+    requested one among them. Only the requested app or one of those apps is
+    accepted back."""
+    content_type, name = _describe(uris[0])
+    try:
+        owner = (backend or trusted_backend)(connection)
+    except (GLib.Error, OSError, ValueError, IndexError) as error:
+        raise ValueError('Open With is not available.') from error
+    options = {'content_type': GLib.Variant('s', content_type), 'uri': GLib.Variant('s', uris[0]),
+               'last_choice': GLib.Variant('s', identity.removesuffix('.desktop')),
+               'modal': GLib.Variant('b', True)}
+    if name:
+        options['filename'] = GLib.Variant('s', name)
+    handle = f'{PORTAL_PATH}/request/luma_application_directory/t{secrets.token_hex(8)}'
+    try:
+        reply = connection.call_sync(owner, PORTAL_PATH, 'org.freedesktop.impl.portal.AppChooser',
+            'ChooseApplication', GLib.Variant('(ossasa{sv})', (handle, caller, '',
+            [identity.removesuffix('.desktop')], options)), GLib.VariantType.new('(ua{sv})'),
+            Gio.DBusCallFlags.NONE, CHOICE_TIMEOUT_MS, cancellable)
+    except GLib.Error as error:
+        if cancellable is not None and cancellable.is_cancelled():
+            try:
+                connection.call_sync(owner, handle, 'org.freedesktop.impl.portal.Request', 'Close',
+                                     None, None, Gio.DBusCallFlags.NONE, 2000, None)
+            except GLib.Error:
+                pass
+        raise ValueError('Choose the app to open this with in Open With.') from error
+    response, results = reply.unpack()
+    choice = results.get('choice') if response == 0 else None
+    if not choice:
+        raise ValueError('Nothing was opened.')
+    choice = validate_id(choice if choice.endswith('.desktop') else choice + '.desktop')
+    if choice != identity and choice not in _handlers(content_type):
+        raise ValueError('That app cannot open this.')
+    return choice
 
 
 def _describe(uri):
     parts = urlsplit(uri)
-    if parts.scheme in {'http', 'https'}:
+    if parts.scheme in WEB_SCHEMES:
         return 'x-scheme-handler/' + parts.scheme, ''
     name = os.path.basename(unquote(parts.path))
     try:
@@ -191,59 +356,38 @@ def _describe(uri):
         return Gio.content_type_guess(name, None)[0] or '', name
 
 
-def ask_person(connection, caller, identity, uris, cancellable=None):
-    """The desktop ID the person chose in the portal's Open With dialog.
-
-    The dialog is Luma's AppChooser backend, drawn by the host, offering the
-    apps for this kind of document with the requested one among them."""
-    content_type, name = _describe(uris[0])
-    options = {'content_type': GLib.Variant('s', content_type), 'uri': GLib.Variant('s', uris[0]),
-               'last_choice': GLib.Variant('s', identity.removesuffix('.desktop')),
-               'modal': GLib.Variant('b', True)}
-    if name:
-        options['filename'] = GLib.Variant('s', name)
-    handle = f'{PORTAL_PATH}/request/luma_application_directory/t{secrets.token_hex(8)}'
-    try:
-        reply = connection.call_sync(PORTAL, PORTAL_PATH, 'org.freedesktop.impl.portal.AppChooser',
-            'ChooseApplication', GLib.Variant('(ossasa{sv})', (handle, caller, '',
-            [identity.removesuffix('.desktop')], options)), GLib.VariantType.new('(ua{sv})'),
-            Gio.DBusCallFlags.NONE, CHOICE_TIMEOUT_MS, cancellable)
-    except GLib.Error as error:
-        if cancellable is not None and cancellable.is_cancelled():
-            try:
-                connection.call_sync(PORTAL, handle, 'org.freedesktop.impl.portal.Request', 'Close',
-                                     None, None, Gio.DBusCallFlags.NONE, 2000, None)
-            except GLib.Error:
-                pass
-        raise ValueError('Choose the app to open this with in Open With.') from error
-    response, results = reply.unpack()
-    choice = results.get('choice') if response == 0 else None
-    if not choice:
-        raise ValueError('Nothing was opened.')
-    return validate_id(choice if choice.endswith('.desktop') else choice + '.desktop')
+def _resolve(identity):
+    """The entry to start: a signed sibling's own, a Luma system app's, else GIO's."""
+    return sibling_info(identity) or system_info(identity) or Gio.DesktopAppInfo.new(identity)
 
 
 def launch_for(connection, caller, identity, uris, cancellable=None):
     """Launch for a signed sandboxed caller, under launch_decision."""
     validate_id(identity)
     values = validate_uris(uris)
-    app = Gio.DesktopAppInfo.new(identity)
+    sibling = sibling_info(identity)
+    system = None if sibling else system_info(identity)
+    app = sibling or system or Gio.DesktopAppInfo.new(identity)
     if app is None or not app.should_show():
         raise ValueError('This application is no longer installed.')
-    filename = app.get_filename()
-    decision = launch_decision(caller, identity, values,
-        sibling=is_signed_sibling(identity, filename, app.get_string('X-Flatpak')),
-        system_app=is_luma_system_app(identity, filename),
-        defaults=[default_for(uri) for uri in values])
+    kinds = [content_types(uri) for uri in values]
+    decision = launch_decision(caller, identity, values, sibling=sibling is not None,
+        system_app=system is not None, kinds=kinds, web_default=_web_default(identity, values),
+        sole_handler=_sole_handler(identity, kinds))
     if decision == 'ask':
         identity = ask_person(connection, caller, identity, values, cancellable)
-    return launch_application(identity, values)
+        app = _resolve(identity)
+    print(f'luma-application-directory: {caller} opened {identity} ({decision}, {len(values)} documents)',
+          file=sys.stderr, flush=True)
+    return _launch(app, values)
 
 
 def launch_application(identity, uris):
     validate_id(identity)
-    values = validate_uris(uris)
-    app = Gio.DesktopAppInfo.new(identity)
+    return _launch(Gio.DesktopAppInfo.new(identity), validate_uris(uris))
+
+
+def _launch(app, values):
     if app is None or not app.should_show():
         raise ValueError('This application is no longer installed.')
     if values:

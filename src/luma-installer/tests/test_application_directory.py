@@ -84,30 +84,55 @@ class MainContextAdmission(unittest.TestCase):
         self.assertEqual(GLib.Variant('(a(sssbbb))',([row],)).unpack(),([row],))
 
 
-class LaunchPolicy(unittest.TestCase):
-    """A sandbox opens what the person's defaults say, signed Luma apps, or what the person chooses."""
-    URI = 'file:///run/user/1000/doc/ab12/report.pdf'
+PDF = ('application/pdf', 'application/pdf')
 
-    def decide(self, uris=(), caller='org.projectluma.Notes', sibling=False, system_app=False, defaults=None):
-        return directory.launch_decision(caller, 'org.example.Host.desktop', list(uris), sibling=sibling,
-            system_app=system_app, defaults=defaults if defaults is not None else [None] * len(uris))
+
+class LaunchPolicy(unittest.TestCase):
+    """A sandbox opens web addresses in the person's default, a file in its only
+    app or a signed Luma app, and anything else only as the person chooses."""
+    URI = 'file:///run/user/1000/doc/ab12/report.pdf'
+    WEB = 'https://example.com/x'
+
+    def decide(self, uris=(), caller='org.projectluma.Notes', sibling=False, system_app=False, kinds=None,
+               web_default=False, sole_handler=False):
+        uris = list(uris)
+        if kinds is None:
+            kinds = [('x-scheme-handler/https',) if uri.startswith('https') else PDF for uri in uris]
+        return directory.launch_decision(caller, 'org.example.Host.desktop', uris, sibling=sibling,
+            system_app=system_app, kinds=kinds, web_default=web_default, sole_handler=sole_handler)
 
     def test_an_arbitrary_host_app_with_documents_needs_the_person(self):
         self.assertEqual(self.decide([self.URI]), 'ask')
-        self.assertEqual(self.decide(['https://example.com/x']), 'ask')
-        # Default for one document but not the other: still the person's call.
-        self.assertEqual(self.decide([self.URI, 'https://example.com/x'],
-                                     defaults=['org.example.Host.desktop', 'org.example.Browser.desktop']), 'ask')
+        self.assertEqual(self.decide([self.WEB]), 'ask')
+        self.assertEqual(self.decide([self.URI, self.WEB], web_default=True), 'ask')
 
-    def test_the_default_application_opens_directly(self):
-        self.assertEqual(self.decide([self.URI], defaults=['org.example.Host.desktop']), 'launch')
-        self.assertEqual(self.decide(['https://example.com/x'], defaults=['org.example.Host.desktop']), 'launch')
+    def test_xdg_desktop_portal_rules_open_directly(self):
+        self.assertEqual(self.decide([self.WEB], web_default=True), 'launch')
+        self.assertEqual(self.decide([self.URI], sole_handler=True), 'launch')
+        # A file's default alone is not enough (open-uri.c should_use_default_app).
+        self.assertEqual(self.decide([self.URI], web_default=True), 'ask')
+
+    def test_programs_are_never_handed_over(self):
+        for kind in ('application/x-ms-dos-executable', 'application/x-msdownload', 'application/x-java-archive',
+                     'application/x-desktop', 'application/x-shellscript', 'application/x-executable',
+                     'application/vnd.appimage', 'text/x-python'):
+            for sibling in (False, True):
+                with self.subTest(kind=kind, sibling=sibling), self.assertRaises(ValueError):
+                    self.decide([self.URI], sibling=sibling, sole_handler=True, kinds=[(kind, kind)])
+        # The name alone decides too: x.exe with a picture's bytes.
+        with self.assertRaises(ValueError):
+            self.decide([self.URI], sibling=True, kinds=[('image/png', 'application/x-ms-dos-executable')])
+
+    def test_installers_and_executable_content_always_ask(self):
+        for kind in ('application/vnd.flatpak.ref', 'application/vnd.flatpak.repo', 'application/x-rpm',
+                     'application/vnd.debian.binary-package', 'text/plain'):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.decide([self.URI], sibling=True, sole_handler=True, kinds=[(kind, kind)]), 'ask')
 
     def test_signed_luma_apps_open_directly(self):
         self.assertEqual(self.decide([self.URI], sibling=True), 'launch')
         self.assertEqual(self.decide([], sibling=True), 'launch')
         self.assertEqual(self.decide([], system_app=True), 'launch')
-        # A system app gets nothing to open without the person.
         self.assertEqual(self.decide([self.URI], system_app=True), 'ask')
 
     def test_a_bare_host_launch_is_refused_except_for_filer(self):
@@ -116,94 +141,140 @@ class LaunchPolicy(unittest.TestCase):
         self.assertEqual(self.decide([], caller='org.gnome.Nautilus'), 'launch')
         self.assertEqual(self.decide([self.URI], caller='org.gnome.Nautilus'), 'ask')
 
-    def test_a_sibling_is_the_flatpak_export_not_a_look_alike(self):
-        exports = ('/var/lib/flatpak/exports/share/applications',)
-        signed = frozenset({'org.projectluma.Photos'})
-        export = '/var/lib/flatpak/exports/share/applications/org.projectluma.Photos.desktop'
-        self.assertTrue(directory.is_signed_sibling('org.projectluma.Photos.desktop', export,
-                                                    'org.projectluma.Photos', signed, exports))
-        for filename, flatpak in (('/home/a/.local/share/applications/org.projectluma.Photos.desktop', 'org.projectluma.Photos'),
-                                  (export, None), (export, 'org.example.Other'), ('/usr/share/applications/x.desktop', None)):
-            self.assertFalse(directory.is_signed_sibling('org.projectluma.Photos.desktop', filename, flatpak, signed, exports))
-        self.assertFalse(directory.is_signed_sibling('org.example.Evil.desktop',
-            '/var/lib/flatpak/exports/share/applications/org.example.Evil.desktop', 'org.example.Evil', signed, exports))
+    def test_content_types_come_from_bytes_and_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'holiday.exe'
+            path.write_bytes(bytes.fromhex('89504e470d0a1a0a') + b'\0' * 64)
+            sniffed, guessed = directory.content_types(path.as_uri())
+            self.assertTrue(directory.is_program(guessed), guessed)
+            with self.assertRaises(ValueError):
+                directory.launch_decision('org.projectluma.Viewer', 'org.projectluma.Photos.desktop', [path.as_uri()],
+                    sibling=True, system_app=False, kinds=[(sniffed, guessed)], web_default=False, sole_handler=True)
 
-    def test_a_luma_system_app_is_root_owned_under_usr(self):
-        owned = lambda path: True
-        self.assertTrue(directory.is_luma_system_app('org.projectluma.NaturalVoices.desktop',
-            '/usr/share/applications/org.projectluma.NaturalVoices.desktop', owned))
-        self.assertFalse(directory.is_luma_system_app('org.projectluma.NaturalVoices.desktop',
-            '/home/a/.local/share/applications/org.projectluma.NaturalVoices.desktop', owned))
-        self.assertFalse(directory.is_luma_system_app('org.gnome.Terminal.desktop',
-            '/usr/share/applications/org.gnome.Terminal.desktop', owned))
-        self.assertFalse(directory.is_luma_system_app('org.projectluma.NaturalVoices.desktop',
-            '/usr/share/applications/org.projectluma.NaturalVoices.desktop', lambda path: False))
+    def test_a_sibling_is_its_signed_system_deployment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = Path(tmp) / 'org.projectluma.Photos.desktop'
+            entry.write_text('[Desktop Entry]\nType=Application\nName=Photos\nExec=/usr/bin/true %U\n'
+                             'X-Flatpak=org.projectluma.Photos\n')
+            owned = mock.patch.object(directory, '_root_owned', return_value=True)
+            with owned:
+                found = directory.sibling_info('org.projectluma.Photos.desktop', resolve=lambda app: str(entry))
+                self.assertIsNotNone(found)
+                self.assertEqual(found.get_filename(), str(entry))
+                # Not installed system-wide from the signed luma remote (a user-installation look-alike).
+                def unsigned(app): raise RuntimeError('other-source')
+                self.assertIsNone(directory.sibling_info('org.projectluma.Photos.desktop', resolve=unsigned))
+                # Not a maintained role at all.
+                self.assertIsNone(directory.sibling_info('org.example.Evil.desktop', resolve=lambda app: str(entry)))
+                entry.write_text(entry.read_text().replace('X-Flatpak=org.projectluma.Photos', 'X-Flatpak=org.example.Evil'))
+                self.assertIsNone(directory.sibling_info('org.projectluma.Photos.desktop', resolve=lambda app: str(entry)))
+            with mock.patch.object(directory, '_root_owned', return_value=False):
+                self.assertIsNone(directory.sibling_info('org.projectluma.Photos.desktop', resolve=lambda app: str(entry)))
 
-    def app(self, filename='/usr/share/applications/org.example.Host.desktop', flatpak=None):
+    def test_the_system_installation_is_the_only_one_read(self):
+        system, user = object(), object()
+        flatpak = mock.Mock(); flatpak.Installation.new_system.return_value = system
+        flatpak.Installation.new_user.return_value = user
+        ref = mock.Mock(); ref.get_deploy_dir.return_value = '/var/lib/flatpak/app/org.projectluma.Photos/x86_64/stable/abc'
+        with mock.patch.dict(sys.modules, {'gi.repository.Flatpak': flatpak}), \
+                mock.patch('gi.repository.Flatpak', flatpak, create=True), \
+                mock.patch('luma_installer.native_app_roles.installed', return_value=ref) as installed:
+            path = directory._deployed_entry('org.projectluma.Photos')
+        self.assertIs(installed.call_args[0][0], system)
+        self.assertEqual(path, '/var/lib/flatpak/app/org.projectluma.Photos/x86_64/stable/abc/'
+                               'export/share/applications/org.projectluma.Photos.desktop')
+
+    def app(self, filename='/usr/share/applications/org.example.Host.desktop'):
         app = mock.Mock(); app.should_show.return_value = True; app.get_filename.return_value = filename
-        app.get_string.return_value = flatpak
         return app
 
-    def test_asking_launches_only_what_the_person_chose(self):
-        connection = mock.Mock()
-        connection.call_sync.return_value = GLib.Variant('(ua{sv})', (0, {'choice': GLib.Variant('s', 'org.example.Chosen')}))
-        with mock.patch.object(Gio.DesktopAppInfo, 'new', return_value=self.app()), \
-                mock.patch.object(directory, 'default_for', return_value='org.example.Default.desktop'), \
+    def launch(self, connection, identity='org.example.Host.desktop', uris=None, *, sibling=None, kinds=None,
+               sole=False, handlers=('org.example.Host.desktop', 'org.example.Chosen.desktop')):
+        uris = uris or [self.URI]
+        with mock.patch.object(directory, 'sibling_info', return_value=sibling), \
+                mock.patch.object(directory, 'system_info', return_value=None), \
+                mock.patch.object(Gio.DesktopAppInfo, 'new', return_value=self.app()), \
+                mock.patch.object(directory, 'content_types', return_value=kinds or PDF), \
+                mock.patch.object(directory, '_describe', return_value=('application/pdf', 'report.pdf')), \
+                mock.patch.object(directory, '_handlers', return_value=list(handlers)), \
+                mock.patch.object(directory, '_sole_handler', return_value=sole), \
+                mock.patch.object(directory, 'trusted_backend', return_value=':1.77'), \
                 mock.patch.object(directory, 'validate_uris', side_effect=lambda values, *a, **k: list(values)), \
-                mock.patch.object(directory, 'launch_application', return_value=True) as launched:
-            self.assertTrue(directory.launch_for(connection, 'org.projectluma.Viewer', 'org.example.Host.desktop', [self.URI]))
-        launched.assert_called_once_with('org.example.Chosen.desktop', [self.URI])
+                mock.patch.object(directory, '_launch', return_value=True) as launched:
+            result = directory.launch_for(connection, 'org.projectluma.Viewer', identity, uris)
+        return result, launched
+
+    def chooser(self, choice):
+        connection = mock.Mock()
+        connection.call_sync.return_value = GLib.Variant('(ua{sv})', (0, {'choice': GLib.Variant('s', choice)}))
+        return connection
+
+    def test_asking_launches_only_what_the_person_chose_from_the_verified_backend(self):
+        connection = self.chooser('org.example.Chosen')
+        ok, launched = self.launch(connection)
+        self.assertTrue(ok)
+        launched.assert_called_once()
         args = connection.call_sync.call_args[0]
-        self.assertEqual((args[0], args[2], args[3]), (directory.PORTAL, 'org.freedesktop.impl.portal.AppChooser', 'ChooseApplication'))
-        handle, caller, _parent, choices, options = args[4].unpack()
+        self.assertEqual((args[0], args[2], args[3]), (':1.77', 'org.freedesktop.impl.portal.AppChooser', 'ChooseApplication'))
+        _handle, caller, _parent, choices, options = args[4].unpack()
         self.assertEqual((caller, choices, options['last_choice']), ('org.projectluma.Viewer', ['org.example.Host'], 'org.example.Host'))
+
+    def test_a_choice_that_cannot_open_the_document_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.launch(self.chooser('org.example.Evil'))
+
+    def test_an_unverified_backend_is_never_asked(self):
+        connection = self.chooser('org.example.Chosen')
+        with mock.patch.object(directory, 'trusted_backend', side_effect=ValueError('not the backend')), \
+                mock.patch.object(directory, '_describe', return_value=('application/pdf', 'report.pdf')), \
+                mock.patch.object(directory, '_launch') as launched, self.assertRaises(ValueError):
+            directory.ask_person(connection, 'org.projectluma.Viewer', 'org.example.Host.desktop', [self.URI])
+        connection.call_sync.assert_not_called(); launched.assert_not_called()
 
     def test_a_cancelled_or_missing_chooser_launches_nothing(self):
         for reply in (GLib.Variant('(ua{sv})', (1, {})), GLib.Error('no portal')):
             connection = mock.Mock()
             if isinstance(reply, GLib.Error): connection.call_sync.side_effect = reply
             else: connection.call_sync.return_value = reply
-            with mock.patch.object(Gio.DesktopAppInfo, 'new', return_value=self.app()), \
-                    mock.patch.object(directory, 'default_for', return_value=None), \
-                    mock.patch.object(directory, 'validate_uris', side_effect=lambda values, *a, **k: list(values)), \
-                    mock.patch.object(directory, 'launch_application') as launched, self.assertRaises(ValueError):
-                directory.launch_for(connection, 'org.projectluma.Viewer', 'org.example.Host.desktop', [self.URI])
-            launched.assert_not_called()
+            with self.assertRaises(ValueError):
+                self.launch(connection)
 
-    def test_defaults_and_siblings_launch_without_asking(self):
-        for app, default, uris in ((self.app(), 'org.example.Host.desktop', [self.URI]),
-                                   (self.app('/var/lib/flatpak/exports/share/applications/org.projectluma.Photos.desktop',
-                                             'org.projectluma.Photos'), None, [self.URI])):
-            identity = os.path.basename(app.get_filename())
+    def test_siblings_and_sole_handlers_launch_without_asking(self):
+        for sibling, sole in ((self.app('/var/lib/flatpak/app/x/export/share/applications/org.projectluma.Photos.desktop'), False),
+                              (None, True)):
             connection = mock.Mock()
-            with mock.patch.object(Gio.DesktopAppInfo, 'new', return_value=app), \
-                    mock.patch.object(directory, 'default_for', return_value=default), \
-                    mock.patch.object(directory, 'validate_uris', side_effect=lambda values, *a, **k: list(values)), \
-                    mock.patch.object(directory, 'launch_application', return_value=True) as launched:
-                self.assertTrue(directory.launch_for(connection, 'org.projectluma.Camera', identity, uris))
-            launched.assert_called_once_with(identity, uris)
-            connection.call_sync.assert_not_called()
+            ok, launched = self.launch(connection, sibling=sibling, sole=sole)
+            self.assertTrue(ok); launched.assert_called_once(); connection.call_sync.assert_not_called()
 
-    def test_default_for_reads_the_persons_choices(self):
+    def test_trusted_backend_is_the_root_owned_program_in_its_unit(self):
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp); apps = base / 'data/applications'; apps.mkdir(parents=True)
-            for name in ('Reader', 'Other', 'Browser'):
-                (apps / f'org.example.{name}.desktop').write_text(
-                    f'[Desktop Entry]\nType=Application\nName={name}\nExec=/usr/bin/true %U\n'
-                    'MimeType=application/x-luma-policy-probe;x-scheme-handler/https;\n')
-            (base / 'config').mkdir()
-            (base / 'config/mimeapps.list').write_text('[Default Applications]\n'
-                'application/x-luma-policy-probe=org.example.Reader.desktop\nx-scheme-handler/https=org.example.Browser.desktop\n')
-            code = (
-                'import sys; from gi.repository import Gio\n'
-                'from luma_installer.application_directory import default_for\n'
-                'print(default_for("https://example.com/x"))\n'
-                'print(Gio.AppInfo.get_default_for_type("application/x-luma-policy-probe", False).get_id())\n')
-            env = {**os.environ, 'XDG_DATA_HOME': str(base / 'data'), 'XDG_CONFIG_HOME': str(base / 'config'),
-                   'XDG_DATA_DIRS': str(base / 'empty'), 'XDG_CONFIG_DIRS': str(base / 'empty')}
-            result = subprocess.run([sys.executable, '-B', '-c', code], env=env, text=True, capture_output=True, timeout=15)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.split(), ['org.example.Browser.desktop', 'org.example.Reader.desktop'])
+            proc = Path(tmp); base = proc / '4242'; base.mkdir(); (proc / 'self').mkdir()
+            stat_line = '4242 (python3) S ' + ' '.join(['1'] * 18) + ' 777 0\n'
+            (base / 'stat').write_text(stat_line)
+            (base / 'ns').mkdir(); (proc / 'self/ns').mkdir()
+            os.symlink('mnt:[1]', base / 'ns/mnt'); os.symlink('mnt:[1]', proc / 'self/ns/mnt')
+            interpreter = os.path.realpath('/usr/bin/python3')
+            def answers(owner_exe, argv1, unit):
+                for name in ('exe',):
+                    if (base / name).is_symlink(): (base / name).unlink()
+                os.symlink(owner_exe, base / 'exe')
+                (base / 'cmdline').write_bytes(b'/usr/bin/python3\0' + argv1.encode() + b'\0')
+                (base / 'cgroup').write_text(f'0::/user.slice/user@1000.service/app.slice/{unit}\n')
+                connection = mock.Mock()
+                def call(_bus, _path, _iface, method, *_a):
+                    return {'StartServiceByName': GLib.Variant('(u)', (1,)), 'GetNameOwner': GLib.Variant('(s)', (':1.77',)),
+                            'GetConnectionUnixProcessID': GLib.Variant('(u)', (4242,))}[method]
+                connection.call_sync.side_effect = call
+                return connection
+            owned = mock.patch.object(directory, '_root_owned', return_value=True)
+            with owned:
+                self.assertEqual(directory.trusted_backend(answers(interpreter, directory.PORTAL_BACKEND,
+                                                                     directory.PORTAL_UNIT), proc), ':1.77')
+                for case in ((interpreter, '/home/a/fake-backend', directory.PORTAL_UNIT),
+                             (interpreter, directory.PORTAL_BACKEND, 'app-flatpak-org.example.Evil-1.scope'),
+                             ('/usr/bin/true', directory.PORTAL_BACKEND, directory.PORTAL_UNIT)):
+                    with self.subTest(case=case), self.assertRaises(ValueError):
+                        directory.trusted_backend(answers(*case), proc)
 
 
 if __name__=='__main__':unittest.main()
