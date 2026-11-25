@@ -47,6 +47,7 @@ line in the log; access is changed in Settings or with luma-appctl.
 from __future__ import annotations
 
 import configparser
+import json
 import os
 import subprocess
 import sys
@@ -154,6 +155,9 @@ def _resolve(item: str, uid: int) -> str:
                          ("~/", str(home))):
         if item.startswith(prefix):
             return os.path.join(root, item[len(prefix):])
+    # The whole folder (flatpak has no bare xdg-run).
+    if item in ("xdg-data", "xdg-config", "~"):
+        return {"xdg-data": data_home, "xdg-config": config_home, "~": str(home)}[item]
     return item if item.startswith("/") else ""
 
 
@@ -343,6 +347,18 @@ HOST_CONTROL = ("org.freedesktop.Flatpak", "org.freedesktop.systemd1")
 STORE_NAMES = ("org.freedesktop.impl.portal.PermissionStore", "org.freedesktop.impl.portal.*")
 
 
+# flatpak reads these at every start to place xdg-download and the like. Only the
+# person and full-control applications may ever change them: every other
+# application gets them read-only (``ro_locks``), and the guard trusts them
+# (``_user_dir``) only because of that.
+USER_DIRS_FILES = ("xdg-config/user-dirs.dirs", "xdg-config/user-dirs.locale")
+
+
+def warn(text: str) -> None:
+    """A warning in the journal (priority 4), not a quiet line."""
+    print(f"<4>luma-flatpak-guard: WARNING: {text}", file=sys.stderr, flush=True)
+
+
 def full_control(parser: configparser.ConfigParser) -> bool:
     if "session-bus" in _list(parser, "sockets"):
         return True
@@ -353,7 +369,7 @@ def full_control(parser: configparser.ConfigParser) -> bool:
 
 
 def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str, ...] = (), *,
-                  uid: int | None = None) -> tuple[list[str], list[str]]:
+                  uid: int | None = None, locks: list[str] | None = None) -> tuple[list[str], list[str]]:
     """(places, bus names) to take away from this application, by flatpak's own spelling.
 
     Places: inside a guarded place; for home or host, the guarded places
@@ -388,6 +404,19 @@ def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str
         parent = os.path.dirname(os.path.normpath(path))
         if any(parent == root or parent.startswith(root.rstrip("/") + "/") for root in writable):
             places.append(place)
+    if locks is not None and not full_control(parser):
+        # user-dirs.dirs decides where xdg-download and the others land: an application that can
+        # write it (by its own name or under a place it may write) gets it read-only; while it could
+        # still write it (not locked yet), none of its XDG user folders are trusted either.
+        dirs = [os.path.normpath(_resolve(name, uid)) for name in USER_DIRS_FILES]
+        reach = [path for path in dirs if any(path == root or path.startswith(root.rstrip("/") + "/")
+                                              for root in writable)]
+        if reach:
+            locks.extend(USER_DIRS_FILES)
+            locked = all(f"{name}:ro" in filesystems for name in USER_DIRS_FILES)
+            if not locked:
+                places += [_base(key) for key in filesystems
+                           if _base(key).split("/", 1)[0] in _USER_DIRS and _base(key) not in places]
     names = []
     if not full_control(parser):
         names = list(STORE_NAMES)
@@ -400,20 +429,84 @@ def cancellations(app: str, parser: configparser.ConfigParser, shared: tuple[str
     return list(dict.fromkeys(places)), names
 
 
-def _write_cancellations(app: str, places: list[str], names: list[str], data_home: Path, *, runner) -> list[str]:
+def _write_cancellations(app: str, places: list[str], names: list[str], data_home: Path, *, runner,
+                         locks: list[str] = ()) -> list[str]:
     """Only what the application's override does not already take away, in one flatpak override."""
     override = data_home / "flatpak" / "overrides" / app
     present = set(current(override))
     policy = _bus_policy(override)
-    absent = [place for place in places if f"!{place}" not in present]
+    absent = [place for place in places if f"!{place}" not in present and place not in locks]
     silent = [name for name in names if policy.get(name) != "none"]
-    if not absent and not silent:
+    readonly = [name for name in dict.fromkeys(locks) if f"{name}:ro" not in present]
+    if not absent and not silent and not readonly:
         return []
     done = runner(["flatpak", "override", "--user", *[f"--nofilesystem={place}" for place in absent],
+                   *[f"--filesystem={name}:ro" for name in readonly],
                    *[f"--no-talk-name={name}" for name in silent], app], capture_output=True, text=True, timeout=60)
     if done.returncode:
         raise OSError(f"flatpak override {app}: {(done.stderr or '').strip()[-300:]}")
-    return [*absent, *silent]
+    return [*absent, *[f"{name}:ro" for name in readonly], *silent]
+
+
+def _locked_state(data_home: Path, app: str) -> Path:
+    return data_home / "luma/installer/flatpak-guard/locked" / f"{app}.json"
+
+
+def lock_down(app: str, data_home: Path, *, runner=subprocess.run, reason: str = "") -> list[str]:
+    """Everything guarded taken away from ``app`` until a later run can read it again: every
+    guarded place, the covers, the store names, user-dirs read-only. What this adds is kept,
+    so that the run that verifies the application gives back exactly that."""
+    warn(f"{app}: {reason or 'its permissions could not be read'}; locked down until they can be")
+    override = data_home / "flatpak" / "overrides" / app
+    before_places = set(current(override))
+    before_names = _bus_policy(override)
+    written = _write_cancellations(app, list(dict.fromkeys([*guarded(), *CORE])), list(STORE_NAMES), data_home,
+                                   runner=runner, locks=list(USER_DIRS_FILES))
+    state = _locked_state(data_home, app)
+    try:
+        previous = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        previous = {}
+    added = {"places": sorted({*previous.get("places", []),
+                               *[item for item in written if "/" in item and not item.endswith(":ro")
+                                 and f"!{item}" not in before_places]}),
+             "ro": sorted({*previous.get("ro", []), *[item for item in written if item.endswith(":ro")
+                                                     and item not in before_places]}),
+             "names": sorted({*previous.get("names", []), *[item for item in written if "/" not in item
+                                                           and before_names.get(item) != "none"]})}
+    state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    state.write_text(json.dumps(added), encoding="utf-8")
+    return written
+
+
+def _release_lock(app: str, data_home: Path, keep: set[str]) -> None:
+    """A verified run: what a lock-down added and the verified guard does not need goes again."""
+    state = _locked_state(data_home, app)
+    try:
+        added = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    from .flatpak_permissions import _keyfile, _write_atomically
+    override = data_home / "flatpak" / "overrides" / app
+    try:
+        parser = _keyfile(override.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, configparser.Error):
+        parser = None
+    if parser is not None:
+        drop = {f"!{place}" for place in added.get("places", []) if place not in keep} | \
+               {item for item in added.get("ro", []) if item not in keep}
+        if parser.has_section("Context"):
+            items = [item for item in parser.get("Context", "filesystems", fallback="").split(";") if item]
+            parser.set("Context", "filesystems", ";".join(item for item in items if item not in drop) + ";")
+        if parser.has_section("Session Bus Policy"):
+            for name in added.get("names", []):
+                if name not in keep and parser.has_option("Session Bus Policy", name):
+                    parser.remove_option("Session Bus Policy", name)
+        from io import StringIO
+        stream = StringIO()
+        parser.write(stream, space_around_delimiters=False)
+        _write_atomically(override, stream.getvalue())
+    state.unlink(missing_ok=True)
 
 
 def _bus_policy(path: Path) -> dict[str, str]:
@@ -432,22 +525,23 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
 
     ``installations``: its refs as (ref, installation), or plain installation
     names (then the ID is the ref). Read as flatpak merges and spells it, so no
-    spelling, escape, runtime or branch hides a place; a ref flatpak cannot
-    describe is guarded completely (fail closed)."""
+    spelling, escape, runtime or branch hides a place. A ref flatpak cannot
+    describe (an error, a timeout) locks the application down (``lock_down``)
+    and raises, so the run is retried; a later run that reads it gives back
+    what the lock-down added."""
     data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     places: list[str] = []
     names: list[str] = []
+    locks: list[str] = []
     control = False
     for entry in installations:
         ref, installation = entry if isinstance(entry, tuple) else (app, entry)
         try:
             parser = permissions(ref, installation, runner=runner)
-        except (OSError, configparser.Error) as error:
-            print(f"luma-flatpak-guard: {app}: {error}; every guarded place taken away", file=sys.stderr)
-            places += [*guarded(), *CORE]
-            names += list(STORE_NAMES)
-            continue
-        found_places, found_names = cancellations(app, parser, shared)
+        except (OSError, configparser.Error, subprocess.SubprocessError) as error:
+            lock_down(app, data_home, runner=runner, reason=f"{ref}: {error}")
+            raise OSError(f"{app}: locked down: {error}") from error
+        found_places, found_names = cancellations(app, parser, shared, locks=locks)
         places += found_places
         names += found_names
         control = control or full_control(parser)
@@ -461,7 +555,9 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
             pass
     if control:
         names = []
-    return _write_cancellations(app, list(dict.fromkeys(places)), list(dict.fromkeys(names)), data_home, runner=runner)
+    places, names, locks = list(dict.fromkeys(places)), list(dict.fromkeys(names)), list(dict.fromkeys(locks))
+    _release_lock(app, data_home, {*places, *names, *[f"{name}:ro" for name in locks]})
+    return _write_cancellations(app, places, names, data_home, runner=runner, locks=locks)
 
 
 def assert_applications(*, runner=subprocess.run, data_home: Path | None = None, store=None) -> dict[str, list[str]]:
@@ -470,12 +566,26 @@ def assert_applications(*, runner=subprocess.run, data_home: Path | None = None,
     An application that fails is reported and the others are still guarded."""
     from .flatpak_permissions import _APP_ID, reassert
     data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    by_app: dict[str, list[tuple[str, str]]] = {}
-    for app, ref, installation in refs(runner=runner):
-        by_app.setdefault(app, []).append((ref, installation))
-    shared_of = {app: shared for app, (_texts, shared, _where) in installed(data_home).items()}
+    ensure_user_dirs()
+    known = installed(data_home)
     added: dict[str, list[str]] = {}
     failed: list[str] = []
+    by_app: dict[str, list[tuple[str, str]]] = {}
+    try:
+        for app, ref, installation in refs(runner=runner):
+            by_app.setdefault(app, []).append((ref, installation))
+    except (OSError, subprocess.SubprocessError) as error:
+        # Nothing can be read: every application found on disk is locked down.
+        for app in sorted(known):
+            if not _APP_ID.fullmatch(app):
+                continue
+            try:
+                added[app] = lock_down(app, data_home, runner=runner, reason=f"flatpak list: {error}")
+            except (OSError, subprocess.SubprocessError) as failure:
+                warn(f"{app}: could not be locked down: {failure}")
+            failed.append(app)
+        raise OSError(f"not guarded (flatpak list failed): {', '.join(failed) or 'none found'}") from error
+    shared_of = {app: shared for app, (_texts, shared, _where) in known.items()}
     for app, entries in sorted(by_app.items()):
         if not _APP_ID.fullmatch(app):
             continue
@@ -486,11 +596,37 @@ def assert_applications(*, runner=subprocess.run, data_home: Path | None = None,
             if names:
                 added[app] = names
         except (OSError, subprocess.SubprocessError, ValueError) as error:
-            print(f"luma-flatpak-guard: {app}: {error}", file=sys.stderr)
+            warn(f"{app}: {error}")
             failed.append(app)
     if failed:
         raise OSError(f"not guarded: {', '.join(failed)}")
     return added
+
+
+DEFAULT_USER_DIRS = """XDG_DESKTOP_DIR="$HOME/Desktop"
+XDG_DOWNLOAD_DIR="$HOME/Downloads"
+XDG_TEMPLATES_DIR="$HOME/Templates"
+XDG_PUBLICSHARE_DIR="$HOME/Public"
+XDG_DOCUMENTS_DIR="$HOME/Documents"
+XDG_MUSIC_DIR="$HOME/Music"
+XDG_PICTURES_DIR="$HOME/Pictures"
+XDG_VIDEOS_DIR="$HOME/Videos"
+"""
+
+
+def ensure_user_dirs() -> None:
+    """user-dirs.dirs exists, so its read-only bind exists in every sandbox and no application
+    can create it (the defaults, as xdg-user-dirs writes them)."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "user-dirs.dirs"
+    if path.exists():
+        return
+    try:
+        subprocess.run(["xdg-user-dirs-update"], capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(DEFAULT_USER_DIRS, encoding="utf-8")
 
 
 def installations_of(app: str, data_home: Path | None = None, *, runner=subprocess.run) -> tuple[list, tuple[str, ...]]:
