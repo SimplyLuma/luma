@@ -241,5 +241,38 @@ class NamesAreNotShared(unittest.TestCase):
         self.assertEqual(flags[module.BUS_NAME], module.Gio.BusNameOwnerFlags.DO_NOT_QUEUE)
 
 
+class NoHiddenShell(unittest.TestCase):
+    """A non-dumpable caller in an org.gnome.Shell@x unit holding org.gnome.Shell is not the Shell."""
+
+    def test_an_unreadable_caller_in_the_shells_unit_is_not_trusted(self):
+        proc = FakeProc()
+        self.addCleanup(proc.cleanup)
+        base = proc.base()
+        (base / 'cgroup').write_text('0::/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@x.service\n')
+        (base / 'cmdline').write_bytes(b'/usr/bin/gnome-shell\0')
+        (base / 'comm').write_text('gnome-shell\n')
+        real_stat, real_readlink = Path.stat, os.readlink
+        hidden = str(base)
+
+        def stat(path, *args, **kwargs):
+            if str(path).startswith(hidden + '/root'):
+                raise PermissionError(13, 'non-dumpable')
+            return real_stat(path, *args, **kwargs)
+
+        def readlink(path, *args, **kwargs):
+            if str(path).startswith(hidden + '/'):
+                raise PermissionError(13, 'non-dumpable')
+            return real_readlink(path, *args, **kwargs)
+
+        resolver_ = resolver(proc)
+        resolver_.connection.call_sync.side_effect = lambda *args: (
+            GLib.Variant('(s)', (':1.5',)) if args[3] == 'GetNameOwner' else GLib.Variant('(a{sv})', ({
+                'UnixUserID': GLib.Variant('u', os.getuid()), 'ProcessID': GLib.Variant('u', proc.pid)},)))
+        with mock.patch.object(Path, 'stat', stat), mock.patch.object(identity_module.os, 'readlink', readlink):
+            caller = resolver_.resolve(':1.5')
+        self.assertEqual(caller.executable, '')
+        self.assertFalse(resolver_.is_trusted_host(caller))
+
+
 if __name__ == '__main__':
     unittest.main()

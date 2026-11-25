@@ -119,15 +119,15 @@ class IdentityResolver:
 
     def _same_host(self, pid: int, unit: str) -> bool:
         """The caller sees the host's own filesystem (root and mount namespace).
-        Unreadable counts as foreign, except for GNOME Shell's own unit, whose
-        file capability makes it non-dumpable."""
+        Unreadable counts as foreign, whatever its unit: gnome-shell has no
+        file capability and is dumpable, and any program can run in a unit
+        named like the Shell's and take org.gnome.Shell (owned with
+        replacement allowed)."""
         process, own = self.proc / str(pid), self.proc / "self"
         try:
             root, host = (process / "root").stat(), (own / "root").stat()
             return (root.st_dev, root.st_ino) == (host.st_dev, host.st_ino) and \
                 os.readlink(process / "ns/mnt") == os.readlink(own / "ns/mnt")
-        except PermissionError:
-            return bool(re.fullmatch(r"org\.gnome\.Shell@[a-z0-9-]+\.service", unit))
         except OSError:
             return False
 
@@ -145,28 +145,12 @@ class IdentityResolver:
         return ""
 
     def _executable(self, pid: int) -> str:
-        process = self.proc / str(pid)
+        # An unreadable executable is no program at all: no command line, process
+        # name or unit stands in for it (all can be chosen by the caller).
         try:
-            return os.readlink(process / "exe")
-        except PermissionError:
-            pass
+            return os.readlink(self.proc / str(pid) / "exe")
         except OSError:
             return ""
-        # GNOME Shell carries a file capability, which makes it non-dumpable
-        # and its exe link unreadable to the user. Then require everything
-        # else the kernel reports to agree: the command, the process name,
-        # and the Shell's own systemd service; the bus-name check in
-        # is_trusted_host still applies on top.
-        try:
-            command = (process / "cmdline").read_bytes().split(b"\0")[0].decode()
-            name = (process / "comm").read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeError):
-            return ""
-        unit = self._unit(pid)
-        if command in {"/usr/bin/gnome-shell"} and name == "gnome-shell" \
-                and re.fullmatch(r"org\.gnome\.Shell@[a-z0-9-]+\.service", unit):
-            return command
-        return ""
 
     def resolve(self, sender: str) -> Caller:
         uid, pid = self._credentials(sender)
