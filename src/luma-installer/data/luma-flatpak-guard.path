@@ -9,6 +9,9 @@ PathChanged=/var/lib/flatpak/overrides
 # An application installed or updated, for this person or for everyone.
 PathChanged=%h/.local/share/flatpak/app
 PathChanged=/var/lib/flatpak/app
+# flatpak touches these after every transaction, by any tool (installs and updates).
+PathChanged=%h/.local/share/flatpak/.changed
+PathChanged=/var/lib/flatpak/.changed
 Unit=luma-flatpak-guard.service
 
 [Install]

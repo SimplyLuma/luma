@@ -169,6 +169,9 @@ install -D -m 0644 data/luma-flatpak-guard.service %{buildroot}%{_userunitdir}/l
 install -D -m 0644 data/luma-flatpak-guard.path %{buildroot}%{_userunitdir}/luma-flatpak-guard.path
 ln -s ../luma-flatpak-guard.service %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.service
 ln -s ../luma-flatpak-guard.path %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.path
+install -D -m 0644 data/luma-flatpak-guard.timer %{buildroot}%{_userunitdir}/luma-flatpak-guard.timer
+install -d %{buildroot}%{_userunitdir}/timers.target.wants
+ln -s ../luma-flatpak-guard.timer %{buildroot}%{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
 install -D -m 0644 data/luma-retired-system-apps.service %{buildroot}%{_unitdir}/luma-retired-system-apps.service
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../luma-retired-system-apps.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-retired-system-apps.service
@@ -370,6 +373,8 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_userunitdir}/luma-flatpak-guard.path
 %{_userunitdir}/default.target.wants/luma-flatpak-guard.service
 %{_userunitdir}/default.target.wants/luma-flatpak-guard.path
+%{_userunitdir}/luma-flatpak-guard.timer
+%{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
 %{_bindir}/luma-native-messaging
 %{_userunitdir}/luma-app-permissions.service
 %{_userunitdir}/luma-app-views.service
