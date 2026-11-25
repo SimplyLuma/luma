@@ -86,7 +86,6 @@ class Rules(unittest.TestCase):
             "/usr/share/ppd/foo/foo.ppd": "CUPS",
             "/usr/share/dbus-1/system-services/org.foo.service": "D-Bus system service",
             "/usr/lib/x86_64-linux-gnu/pcsc/drivers/foo.bundle/Info.plist": "smart-card",
-            "/usr/share/pam-configs/foo": "PAM stack profiles",
         }
         for path, reason in cases.items():
             result = run(package("foo", "/usr/sbin/food", path))
@@ -375,7 +374,7 @@ class Choice(unittest.TestCase):
                        "/usr/lib/x86_64-linux-gnu/libnss_compat.so.2")
         self.assertEqual(run(libc).kind, c.WORKSPACE)
         mdns = package("libnss-mdns", "/usr/lib/x86_64-linux-gnu/libnss_mdns4_minimal.so.2")
-        self.assertEqual(run(mdns).kind, c.SYSTEM_MODULE)
+        self.assertEqual(run(mdns).choices, (c.WORKSPACE, c.SYSTEM_MODULE))
 
     def test_an_add_ons_own_files_decide_before_the_application_it_needs(self):
         extension = package("nautilus-nextcloud", "/usr/share/nautilus-python/extensions/syncstate-Nextcloud.py",
@@ -522,13 +521,15 @@ class BlindRoundOne(unittest.TestCase):
         unsigned = run(package("pam-extra", "/usr/lib/x86_64-linux-gnu/security/pam_extra.so"))
         self.assertEqual(unsigned.kind, c.CHOICE)
         signed = run(package("libpam-modules", "/usr/lib/x86_64-linux-gnu/security/pam_unix.so"))
-        self.assertEqual(signed.kind, c.SYSTEM_MODULE)
-        self.assertIn(c.SIGNED_SYSTEM_MODULE, signed.flags)
+        self.assertEqual((signed.kind, signed.default), (c.CHOICE, c.WORKSPACE))  # round 5: always a choice
+        profiles = run(package("libpam-runtime", "/usr/share/pam-configs/unix", "/usr/sbin/pam-auth-update"))
+        self.assertEqual(profiles.kind, c.CHOICE)
 
     def test_g_a_language_module_with_a_unit_named_like_it_is_a_choice(self):
         php = run(package("php-xml", "/usr/lib64/php/modules/xml.so", "/usr/lib/systemd/system/php-xml.service",
                           family="rpm"))
-        self.assertEqual(php.kind, c.CHOICE)
+        self.assertEqual(php.kind, c.WORKSPACE)  # round 5: a binding follows its library, with a notice
+        self.assertIn("system module", php.notice)
 
     def test_h_tex_fonts_are_workspace_data_and_package_manager_windows_a_choice(self):
         tex = package("texlive-fonts-recommended", "/usr/share/texlive/texmf-dist/fonts/type1/urw/a.pfb")
@@ -906,11 +907,12 @@ class HardCases(unittest.TestCase):
         self.assertEqual(result.kind, c.WORKSPACE)
         self.assertIn(c.IMAGE_HAS_NAME, result.flags)
 
-    def test_login_shells_are_system_modules_offered_as_workspace_commands(self):
+    def test_login_shells_are_workspace_commands_with_a_notice(self):
         for name, path in (("zsh", "/usr/bin/zsh"), ("fish", "/usr/bin/fish")):
             result = run(package(name, path))
-            self.assertEqual((result.kind, result.fallback), (c.SYSTEM_MODULE, c.WORKSPACE), name)
+            self.assertEqual((result.kind, result.default), (c.WORKSPACE, c.WORKSPACE), name)
             self.assertIn(c.LOGIN_SHELL, result.flags)
+            self.assertIn("login shell", result.notice)
 
     def test_wine_from_the_distribution_is_lumas_windows_runtime(self):
         wine = package("wine", "/usr/bin/wine", depends=("wine64",))

@@ -15,6 +15,9 @@
 #            and workspace
 # [drivers]  scanner (SANE) backends: like codecs, add-ons in that release's
 #            trees and workspace, loaded by the applications' libsane
+# [application] "pattern application": plugin folders of one application that is not
+#            Luma's own desktop (Thunar, Caja, Nemo, Dolphin): the package is that
+#            application's add-on, added to its tree (kind application, add_on_of)
 # [session]  native code loaded into the session (input-method engines,
 #            Files and Shell extensions, portal backends). Toolkit modules
 #            (GTK, GIO, pixbuf loaders, Qt platform plugins) are not: they load into
@@ -47,6 +50,8 @@
 /usr/share/locale-langpack/*
 /usr/share/gnome/help-langpack/*
 /usr/share/X11/xkb/*
+/usr/lib/locale/*
+/usr/share/i18n/*
 # desktop themes and branding (colour schemes, Plasma themes, window decorations' data)
 /usr/share/color-schemes/*
 /usr/share/plasma/look-and-feel/*
@@ -64,6 +69,9 @@
 /etc/fonts/conf.avail/*
 /etc/fonts/conf.d/*
 /usr/share/X11/fonts/*
+/etc/X11/fonts/*
+/usr/share/fonts/X11/*
+/var/lib/defoma/*
 
 [codecs]
 /usr/lib*/gstreamer-1.0/*
@@ -73,6 +81,11 @@
 /usr/lib*/libdvdcss.so*
 /usr/lib*/libfdk-aac.so*
 /usr/lib*/mozilla/plugins/*
+# video decode drivers (VA-API, VDPAU)
+/usr/lib*/dri/*_drv_video.so
+/usr/lib/*/dri/*_drv_video.so
+/usr/lib*/vdpau/*
+/usr/lib/*/vdpau/*
 
 [drivers]
 /usr/lib*/sane/*
@@ -86,18 +99,12 @@
 /usr/lib*/xfce4/panel-plugins/*
 /usr/lib/*/xfce4/panel/plugins/*
 /usr/share/xfce4/panel/plugins/*
-/usr/lib*/thunarx-*/*
-/usr/lib/*/thunarx-*/*
 /usr/lib*/qt*/plugins/kf*/kio/*
-/usr/lib*/qt*/plugins/kf*/kfileitemaction/*
 /usr/lib*/qt*/plugins/kf*/thumbcreator/*
-/usr/lib*/qt*/plugins/dolphin/*
 /usr/lib*/qt*/plugins/kf*/propertiesdialog/*
 /usr/lib/*/qt*/plugins/kf*/propertiesdialog/*
 /usr/lib/*/qt*/plugins/kf*/kio/*
-/usr/lib/*/qt*/plugins/kf*/kfileitemaction/*
 /usr/lib/*/qt*/plugins/kf*/thumbcreator/*
-/usr/lib/*/qt*/plugins/dolphin/*
 # Plasma widgets, widget styles, window decorations and settings modules of the desktop
 /usr/share/plasma/plasmoids/*
 /usr/lib*/qt*/plugins/plasma/applets/*
@@ -123,10 +130,20 @@
 /usr/share/fcitx/*
 /usr/lib*/nautilus/extensions-*
 /usr/share/nautilus-python/extensions/*
-/usr/lib*/caja/extensions-*
-/usr/lib*/nemo/extensions-*
 /usr/share/gnome-shell/extensions/*
 /usr/share/xdg-desktop-portal/portals/*
 /usr/libexec/xdg-desktop-portal-*
 /usr/lib/systemd/user/xdg-desktop-portal-*
 /usr/share/dbus-1/services/org.freedesktop.impl.portal.*
+
+[application]
+/usr/lib*/thunarx-*/* thunar
+/usr/lib/*/thunarx-*/* thunar
+/usr/lib*/caja/extensions-* caja
+/usr/lib/*/caja/extensions-* caja
+/usr/lib*/nemo/extensions-* nemo
+/usr/lib/*/nemo/extensions-* nemo
+/usr/lib*/qt*/plugins/dolphin/* dolphin
+/usr/lib/*/qt*/plugins/dolphin/* dolphin
+/usr/lib*/qt*/plugins/kf*/kfileitemaction/* dolphin
+/usr/lib/*/qt*/plugins/kf*/kfileitemaction/* dolphin

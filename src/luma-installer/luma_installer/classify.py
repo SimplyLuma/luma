@@ -274,6 +274,8 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
                           "/usr/share/plymouth/*", "/usr/lib/plymouth/*")),
     ("CUPS filters, backends or PPDs", ("/usr/lib/cups/filter/*", "/usr/lib/cups/backend/*", "/usr/share/ppd/*",
                                         "/usr/share/cups/model/*", "/usr/lib/cups/driver/*")),
+    ("the X server or its drivers", ("/usr/lib/xorg/*", "/usr/lib64/xorg/*", "/usr/libexec/Xorg*", "/usr/bin/Xorg",
+                                     "/usr/lib/xorg/modules/*")),
     ("smart-card reader drivers", ("/usr/lib*/pcsc/drivers/*", "/usr/lib/*/pcsc/drivers/*")),
 )
 
@@ -283,8 +285,9 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
 #           unless the package is on Luma's signed list (data/classify/signed-list.txt)
 #   weak    everything else: decides when the package has nothing for a person beside it
 #           (no libraries, user commands or language modules), otherwise a choice
-STRONG_MARKERS = ("system service", "kernel modules", "DKMS", "firmware", "boot chain", "an init system")
-ASK_MARKERS = ("PAM modules", "a PAM service configuration", "NSS modules", "a FUSE filesystem")
+STRONG_MARKERS = ("system service", "kernel modules", "DKMS", "firmware", "boot chain", "an init system",
+                  "the X server or its drivers")
+ASK_MARKERS = ("PAM modules", "a PAM service configuration", "PAM stack profiles", "NSS modules", "a FUSE filesystem")
 
 DESKTOP_SESSIONS = ("/usr/share/xsessions/*.desktop", "/usr/share/wayland-sessions/*.desktop")
 # The programs that are a desktop: shells, compositors, window managers, session and settings daemons.
@@ -512,15 +515,19 @@ class _Owner:
     first: frozenset
     programs: frozenset
     commands: frozenset = frozenset()
+    user_commands: frozenset = frozenset()  # commands documented in manual section 1: the person's CLI
 
     @staticmethod
     def of(top: PackageInfo, own: Iterable[PackageInfo]) -> "_Owner":
         names = {_key(top.name), _key(_source(top))}
         programs = {_key(path) for package in own for path in package.files if _daemon_program(path)
                     and _matches(path, PROGRAM_PATTERNS + ("/usr/lib/*", "/lib/*"))}
+        own = list(own)
         commands = {_key(path) for package in own for path in package.files if path.startswith(BIN_DIRECTORIES)}
+        pages = {_key(re.sub(r"\.1[a-z]*(\.gz|\.xz|\.bz2|\.zst)?$", "", Path(path).name))
+                 for package in own for path in package.files if re.search(r"/man1/[^/]+\.1", path)}
         return _Owner(frozenset(names), frozenset({_first(top.name), _first(_source(top))}), frozenset(programs),
-                      frozenset(commands))
+                      frozenset(commands), frozenset(commands & pages))
 
     def service(self, unit: str, in_top: bool) -> str:
         """'strong' when a unit runs the request's daemon program, 'weak' when it is only named
@@ -529,6 +536,8 @@ class _Owner:
         if name in self.programs:
             return "strong"
         if name in self.names or (in_top and _first(unit) in self.first):
+            if name in self.user_commands:  # cvs, fio: the service runs the person's own command-line tool
+                return ""
             return "strong" if name in self.commands else "weak"  # named like it and runs its program (crio)
         return ""
 
@@ -617,7 +626,8 @@ def _user_payload(packages: Iterable[PackageInfo]) -> list[str]:
         for path in package.files:
             if "/security/" in path or "/libnss_" in path:
                 continue
-            if _matches(path, USER_PAYLOAD):
+            if SHARED_LIBRARY.match(path) or (_matches(path, USER_PAYLOAD) and not _matches(path, (
+                    "/usr/lib*/lib*.so*", "/lib*/lib*.so*", "/usr/lib/*/lib*.so*"))):
                 found.append(path)
             elif path.startswith(("/usr/bin/", "/bin/", "/usr/games/")) and not _daemon_program(path) \
                     and Path(path).name not in admin:
@@ -730,7 +740,9 @@ def _launchers(packages: tuple[PackageInfo, ...], launcher_packages: tuple[Packa
                 if entry.no_display and not entry.terminal and entry.exec:
                     program = Path(_program(entry.exec)[0]).name
                     if program in names:
-                        console.append("hidden:" + entry.path)  # a window opened from elsewhere
+                        manager = "WindowManager" in entry.categories or program.endswith("wm") or any(
+                            pattern.endswith("/" + program) for pattern in DESKTOP_PROGRAMS)
+                        console.append(("hidden-wm:" if manager else "hidden:") + entry.path)
                 continue
             if entry.terminal or "ConsoleOnly" in entry.categories:
                 console.append(entry.path)
@@ -912,6 +924,9 @@ def _with_defaults(result: Classification) -> Classification:
                       "to how it is now.")
     return dataclasses.replace(result, default=default, ask=ask, notice=notice)
 
+
+LOGIN_SHELL_NOTICE = ("Installed as a workspace package. Making it your login shell is a system change: one tap on "
+                      "its page installs it as a system module instead; undo returns it to how it is now.")
 
 _KIND_WORDS = {APPLICATION: "an application", WORKSPACE: "a workspace package",
                CONSOLE_APPLICATION: "a console application", DEVICE_ADD_ON: "a device add-on",
@@ -1130,7 +1145,8 @@ def _classify(request: Request) -> Classification:
         facts.because(f"maps to Luma's build: {target}")
         return result(SYSTEM_MODULE, module=target)
 
-    desktop_environment = _desktop_environment(own)
+    desktop_environment = _desktop_environment([top] + [package for package in own[1:]
+                                                        if package.name in _member_names(request)])
     if top.name in DESKTOP_PACKAGES:
         desktop_environment.append(f"a desktop: {top.name}")
     if meta:
@@ -1213,7 +1229,10 @@ def _classify(request: Request) -> Classification:
     scope, payload = _add_on_scope(_files(own[1:]) if meta else top.files)
     if not scope and not meta and len(own) > 1:  # an add-on split over packages of one source
         scope, payload = _add_on_scope(files)
-    if not scope and meta and members and all(kind == DEVICE_ADD_ON for kind, _ in members):
+    member_count = {kind: len(names) for kind, names in members}
+    add_on_members = member_count.get(DEVICE_ADD_ON, 0) + member_count.get(APPLICATION_ADD_ON, 0)
+    if not scope and meta and members and 2 * add_on_members >= sum(member_count.values()) and \
+            not set(member_count) & {SYSTEM_MODULE, SYSTEM_TOOL, APPLICATION}:  # language tasks
         scope, payload = "data", [f"members: {', '.join(name for _, names in members for name in names)}"]
     if scope:
         facts.because(f"{ADD_ON_REASONS[scope]} ({payload[0]})")
@@ -1255,8 +1274,13 @@ def _classify(request: Request) -> Classification:
         if any("TerminalEmulator" in item.categories for _, item in visible):
             facts.flag(TERMINAL_EMULATOR)
             facts.because("terminal emulator: runs on the host; its shells start through host-exec (full control)")
+    managers = [path[len("hidden-wm:"):] for path in console_launchers if path.startswith("hidden-wm:")]
     hidden_windows = [path[len("hidden:"):] for path in console_launchers if path.startswith("hidden:")]
-    console_launchers = [path for path in console_launchers if not path.startswith("hidden:")]
+    console_launchers = [path for path in console_launchers if not path.startswith(("hidden:", "hidden-wm:"))]
+    if not application and managers:
+        facts.flag(DESKTOP_COMPONENT)
+        facts.because(f"a window manager ({Path(managers[0]).name}, hidden from the menu): a desktop component")
+        return result(SYSTEM_MODULE, fallback="layering, labelled and asked")
     if not application and hidden_windows and not _any(own_payload, SYSTEM_MARKERS_ALL) and \
             not any(reason for package in own for reason in markers[package.name]):
         facts.flag(GUI_LAUNCHER)
@@ -1269,8 +1293,8 @@ def _classify(request: Request) -> Classification:
     shell = [reason for reason in markers.get(top.name, ()) if reason.startswith("a login shell")]
     if shell and not application:
         facts.flag(LOGIN_SHELL)
-        facts.because(shell[0] + "; Debian's build is offered as a workspace command only")
-        return result(SYSTEM_MODULE, fallback=WORKSPACE)
+        facts.because(shell[0] + ": a workspace command; making it the login shell is a system change")
+        return result(WORKSPACE, notice=LOGIN_SHELL_NOTICE)
 
     if application:
         # Rule 1 for an application: its own root service is split off with the
@@ -1320,7 +1344,26 @@ def _classify(request: Request) -> Classification:
     if found:
         for reason in found:
             facts.because(reason)
-        decision = _decide(found, _user_payload(own), _signed_system_module(top))
+        strong = any(_strength(reason) == "strong" for reason in found)
+        # Artwork and themes that also hold boot or session files (plymouth and grub themes,
+        # backgrounds, branding): a data add-on; the boot and session parts follow the device.
+        artwork = _any(own_payload, ARTWORK)
+        if own_payload and 3 * len(artwork) >= 2 * len(own_payload) and \
+                not any(reason.startswith(("kernel", "DKMS", "firmware", "an init system", "system service"))
+                        for reason in found):
+            facts.because(f"artwork and themes ({artwork[0]}): a data add-on")
+            return result(DEVICE_ADD_ON, add_on="data")
+        # A language binding, or a library's data package, follows the library: the workspace,
+        # with a notice for the system parts it carries (python3-firewall, gir1.2-*, lib*-data).
+        if not strong and (_binding(top, own_payload) or re.match(r"^lib.*-(data|common|bin|utils)$", top.name)):
+            what = next((reason for reason in found if _strength(reason) != "strong"), found[0])
+            facts.because("a language binding or library data: it follows its library")
+            return result(WORKSPACE, notice=(
+                f"Installed as a workspace package. It also carries system parts ({what}). One tap on its page "
+                "installs it as a system module instead; undo returns it to how it is now."))
+        decision = _decide(found, _user_payload([top] + [package for package in own[1:]
+                                                         if package.name in _member_names(request)]),
+                           _signed_system_module(top))
         session_parts = _any(own_payload, data_sections("addon-paths.txt").get("session", ()))
         if decision == SYSTEM_MODULE and session_parts and not any(_strength(reason) == "strong" for reason in found):
             facts.because(f"a desktop add-on ({session_parts[0]}) with system parts: the person chooses")
@@ -1386,6 +1429,26 @@ def _classify(request: Request) -> Classification:
     return _console(request, facts, files, result, rules, members)
 
 
+ARTWORK = ("/usr/share/plymouth/themes/*", "/usr/share/backgrounds/*", "/usr/share/wallpapers/*",
+           "/usr/share/desktop-base/*", "/usr/share/grub/themes/*", "/boot/grub/themes/*", "/usr/share/themes/*",
+           "/usr/share/icons/*", "/usr/share/sounds/*", "/usr/share/gnome-background-properties/*",
+           "/usr/share/images/*", "/usr/share/*/artwork/*", "/usr/share/*/branding/*", "/usr/share/lxqt/*",
+           "/usr/share/sddm/themes/*", "/usr/share/lightdm/*", "/usr/share/anaconda/pixmaps/*",
+           "/usr/share/fedora-logos/*", "/usr/share/*-logos/*", "*.png", "*.svg", "*.jpg", "*.jpeg", "*.webp")
+BINDING_PATHS = ("/usr/lib/python3*", "/usr/lib*/python3*", "/usr/share/perl5/*", "/usr/lib/*/perl*",
+                 "/usr/lib*/perl5/*", "/usr/lib*/girepository-1.0/*", "/usr/lib/*/girepository-1.0/*",
+                 "/usr/share/gir-1.0/*", "/usr/lib/ruby/*", "/usr/share/ruby*", "/usr/share/nodejs/*",
+                 "/usr/lib/node_modules/*")
+
+
+def _binding(top: PackageInfo, payload: list[str]) -> bool:
+    """A language binding: named as one (python3-*, gir1.2-*, lib*-perl, ruby-*, node-*) or mostly its files."""
+    if re.match(r"^(python3?-|gir1\.2-|ruby-|node-|php-|perl-|lua-)|-perl$", top.name):
+        return True
+    inside = _any(payload, BINDING_PATHS)
+    return bool(payload) and 2 * len(inside) > len(payload)
+
+
 def _decide(reasons: list[str], user_payload: list[str], signed: bool) -> str:
     """SYSTEM_MODULE or CHOICE for a request without a window and with rule-1 markers.
 
@@ -1397,9 +1460,8 @@ def _decide(reasons: list[str], user_payload: list[str], signed: bool) -> str:
         return CHOICE if libraries and any(reason.startswith("system service") for reason in reasons) \
             and not any(reason.startswith(("kernel", "DKMS", "firmware", "boot chain", "an init system"))
                         for reason in reasons) else SYSTEM_MODULE
-    if "ask" in strengths and not signed:
-        weak_alone = "weak" in strengths and not user_payload
-        return SYSTEM_MODULE if weak_alone else CHOICE
+    if "ask" in strengths:  # PAM, NSS, pam.d, pam-configs and FUSE: always the person's choice
+        return CHOICE
     return SYSTEM_MODULE if not user_payload else CHOICE
 
 
@@ -1471,6 +1533,11 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
             return dependent.name, "application"
         if _desktop_environment([dependent]) or _session_daemon([dependent], []):
             return dependent.name, "desktop"
+    for line in data_sections("addon-paths.txt").get("application", ()):
+        pattern, _, owner = line.rpartition(" ")
+        inside = [path for path in payload if fnmatch.fnmatchcase(path, pattern.strip())]
+        if inside and 2 * len(inside) > len(payload):
+            return owner.strip(), "application"
     by_name = {package.name: package for package in request.dependencies}
     for name in top.depends:
         dependency = by_name.get(name)
@@ -1486,6 +1553,9 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
         rest = tuple(package for package in request.dependencies if package.name != name)
         if classify(Request(dependency, rest)).kind == SYSTEM_MODULE:
             return name, "system"
+        core = re.match(r"^(.+)-(core|common|data|bin)$", name)
+        if core and not any(path.startswith(BIN_DIRECTORIES) for path in dependency.files):
+            return core.group(1), "application"  # libreoffice-core: the application is libreoffice
         if re.search(r"/(plugins?|extensions?|addons?|modules|themes|skins)/", inside[0]):
             return name, "application"
     return None
@@ -1524,8 +1594,9 @@ def _members(request: Request) -> tuple[tuple[str, tuple[str, ...]], ...]:
         if member is None:
             continue
         rest = tuple(package for package in request.dependencies if package.name != name)
-        kind = classify(Request(member, rest, request.arrival, request.release, request.origin,
-                                curated=request.curated)).kind
+        outcome = classify(Request(member, rest, request.arrival, request.release, request.origin,
+                                   curated=request.curated))
+        kind = APPLICATION_ADD_ON if outcome.kind == APPLICATION and outcome.add_on_of else outcome.kind
         grouped.setdefault(kind, []).append(name)
     return tuple((kind, tuple(names)) for kind, names in grouped.items())
 
