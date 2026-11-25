@@ -436,3 +436,10 @@ def reassert(app_id: str, *, store=None, runner=subprocess.run) -> bool:
     state.write_text(json.dumps({"arguments": recorded.get("arguments", arguments),
                                  "override_sha256": _digest(override)}), encoding="utf-8")
     return rewritten
+
+
+def forget(app_id: str) -> None:
+    try:
+        _state_path(app_id).unlink()
+    except FileNotFoundError:
+        pass
