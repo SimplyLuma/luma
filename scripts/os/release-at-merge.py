@@ -17,6 +17,10 @@ release and pins alone. The release on main plus one is written at merge.
       main commits whose source changes have no release yet; exit 1 if any
   release-at-merge.py release [--dry-run]
       the release job (.github/workflows/package-releases.yml)
+  release-at-merge.py commit
+      a local forge without GitHub (tools/interim/merge-branch.sh): release
+      what HEAD merged in a release commit on top of it; that commit is what
+      CI builds and what main moves to
 
 Tokens a change may write: @RELEASE@ in a package's own spec or spec patch (a
 %changelog entry: "- 0.1.0-@RELEASE@"), @RELEASE:<package>@ in any spec or spec
@@ -47,6 +51,9 @@ UI = {'gnome-shell', 'gnome-control-center', 'nautilus'}
 # open pull requests may keep theirs.
 HAND_RELEASES_FAIL_FROM = '2026-11-30'
 BOT = ('github-actions[bot]', '41898282+github-actions[bot]@users.noreply.github.com')
+# The interim forge's release commits (tools/interim/merge-branch.sh).
+INTERIM_BOT = ('Luma interim release', 'interim-release@luma-build.invalid')
+RELEASERS = {BOT[1], INTERIM_BOT[1]}
 CANDIDATE_SCHEMA = 'org.projectluma.release-candidate/v1'
 
 
@@ -81,6 +88,9 @@ def cmd_plan(args):
 
 
 def cmd_check(args):
+    # The release job's own commit on main sets releases by design.
+    if is_release_commit(args.head) and rev(args.base) in git('rev-parse', args.head + '^@').split():
+        return check_release_commit(args.base, args.head)
     base, head = Tree(args.base), Tree(args.head)
     changed = git('diff', '--name-only', f'{args.base}...{args.head}').splitlines()
     found = pr.packages(head)
@@ -178,6 +188,47 @@ def trailers(commit, root=None):
     return found
 
 
+def is_release_commit(commit, root=None):
+    return pr.THROUGH in trailers(commit, root) and \
+        git('log', '-1', '--format=%ae', commit, root=root).strip() in RELEASERS
+
+
+def released_by(base, head):
+    """{package: release} for the packages whose release moved from base to head."""
+    before, after = Tree(base), Tree(head)
+    moved = {}
+    for name, package in pr.packages(after).items():
+        new = pr.release_of(after.read(package.release_file), package.series)
+        if new and new != pr.release_of(before.read(package.release_file), package.series):
+            moved[name] = pr.plain(new)
+    return moved
+
+
+def check_release_commit(base, head):
+    """A release commit sets exactly the releases its range is owed. base is its
+    parent, or for the interim forge's Source checks the main commit its merge
+    went onto (one commit with the merge and its release, so checks that read
+    HEAD^1 see the whole change); releases the merged change set itself are
+    then already in Release-through."""
+    through = trailers(head)[pr.THROUGH]
+    moved = released_by(base, head)
+    changed = git('diff', '--name-only', base, head).splitlines()
+    if not moved and changed and set(changed) <= {COHORT}:
+        print(f'PASS release commit {rev(head)[:12]}: toolkit cohort pin only')
+        return 0
+    owed = {name: pr.plain(row['to']) for name, row in unreleased(through).items() if row['to']}
+    before = pr.releases(Tree(through))
+    problems = [f'{name} is owed {value} and gets {moved.get(name)}' for name, value in sorted(owed.items())
+                if moved.get(name) != value]
+    problems += [f'{name} {value} is not owed' for name, value in sorted(moved.items())
+                 if name not in owed and before.get(name) != value]
+    for problem in problems:
+        print(f'FAIL release commit {rev(head)[:12]}: {problem}')
+    if not problems:
+        print(f'PASS release commit {rev(head)[:12]}: ' + (', '.join(f'{n} {v}' for n, v in sorted(owed.items())) or 'nothing owed'))
+    return 1 if problems else 0
+
+
 def last_release(tip, root=None):
     """(release commit, Release-through) of the newest release commit on tip's
     first-parent history; before the first one, the main commit before
@@ -185,7 +236,7 @@ def last_release(tip, root=None):
     # Only the release job's own commits count; a message quoting the trailer does not.
     out = [line.split()[0] for line in git('log', '--first-parent', '-n', '2000', '--format=%H %ae',
                                            f'--grep=^{pr.THROUGH}: ', tip, root=root).splitlines()
-           if line.split()[1:] == [BOT[1]]]
+           if len(line.split()) == 2 and line.split()[1] in RELEASERS]
     if out:
         return out[0], trailers(out[0], root)[pr.THROUGH]
     intro = git('log', '--first-parent', '--diff-filter=A', '--format=%H', tip, '--',
@@ -209,8 +260,7 @@ def unreleased(tip, root=None):
     state = {}
     found = pr.packages(pr.Tree(root, tip))
     for commit in commits:
-        if pr.THROUGH in trailers(commit, root) and \
-                git('log', '-1', '--format=%ae', commit, root=root).strip() == BOT[1]:
+        if is_release_commit(commit, root):
             continue
         parent = rev(commit + '^1', root)
         base, head = pr.Tree(root, parent), pr.Tree(root, commit)
@@ -475,6 +525,35 @@ def cmd_release(args):
     return 1 if stuck else 0
 
 
+def cmd_commit(args):
+    tip = rev('HEAD')
+    todo = unreleased(tip)
+    if not todo:
+        print(f'{tip[:12]}: nothing to release')
+        return 0
+    stuck = sorted(name for name, row in todo.items() if not row['to'])
+    for name in stuck:
+        print(f"FAIL {name}: cannot count the release after {pr.plain(todo[name]['from'])}; set it by hand")
+    if stuck:
+        return 1
+    assigned = {name: row['to'] for name, row in todo.items()}
+    pr.apply(ROOT, assigned)
+    for name in sorted(assigned):
+        print(f"{name} {pr.plain(todo[name]['from'])} -> {pr.plain(assigned[name])}")
+    if TOOLKIT & set(assigned):
+        print(f"toolkit release ({', '.join(sorted(TOOLKIT & set(assigned)))}): its cohort is built from the release commit")
+    subject = 'release: ' + ', '.join(f'{n} {pr.plain(assigned[n])}' for n in sorted(assigned))
+    if len(subject) > 72:
+        subject = f'release: {len(assigned)} packages'
+    body = '\n'.join(f'{n} {pr.plain(assigned[n])}: built on this commit' for n in sorted(assigned))
+    env = {**os.environ, 'GIT_AUTHOR_NAME': INTERIM_BOT[0], 'GIT_AUTHOR_EMAIL': INTERIM_BOT[1],
+           'GIT_COMMITTER_NAME': INTERIM_BOT[0], 'GIT_COMMITTER_EMAIL': INTERIM_BOT[1]}
+    subprocess.run(['git', '-c', f'safe.directory={ROOT}', '-C', str(ROOT), 'commit', '--quiet', '-a', '-m', subject,
+                    '-m', body, '-m', f'{pr.THROUGH}: {tip}'], check=True, env=env)
+    print(f"release commit {rev('HEAD')[:12]} over {tip[:12]}")
+    return 0
+
+
 def push(env):
     for attempt in range(6):
         result = subprocess.run(['git', '-C', str(ROOT), 'push', '--quiet', 'origin', 'HEAD:refs/heads/main'],
@@ -507,9 +586,10 @@ def main():
     p.add_argument('--at')
     p = sub.add_parser('release')
     p.add_argument('--dry-run', action='store_true')
+    sub.add_parser('commit')
     args = parser.parse_args()
     return {'plan': cmd_plan, 'check': cmd_check, 'candidate': cmd_candidate,
-            'pending': cmd_pending, 'release': cmd_release}[args.command](args)
+            'pending': cmd_pending, 'release': cmd_release, 'commit': cmd_commit}[args.command](args)
 
 
 if __name__ == '__main__':

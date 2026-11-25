@@ -25,6 +25,10 @@ EXTRA = {'luma-developer-platform': (['src/luma-platform/'], 'packaging/rpm/luma
 # A release commit carries these trailers; Release-through names the last
 # main commit whose source changes it released.
 THROUGH = 'Release-through'
+# Values derived from a package's release outside its spec and pins, written
+# with it: {package: (path, pattern whose group 1 precedes the luma number)}.
+DERIVED = {'luma-application-installer': ('src/luma-installer/luma_installer/app_host_compatibility.py',
+                                          re.compile(r'^(SUPPORTED_INSTALLER_RELEASE\s*=\s*)\d+$', re.M))}
 TOKEN = re.compile(r'@RELEASE(?::([A-Za-z0-9._+-]+))?@')
 ARCH = r'(?:x86_64|aarch64|noarch|src)'
 NEVRA = re.compile(r'^(?P<name>.+)-(?P<version>(?:\d+:)?[^-]+)-(?P<release>[^-]+?)(?P<dist>\.fc\d+)?\.(?P<arch>' + ARCH + r')$')
@@ -320,6 +324,10 @@ def rewrite(path: str, text: str, assigned: dict[str, str], found: dict[str, Pac
         text = TOKEN.sub(token, text)
     if path in PIN_FILES:
         text = rewrite_pins(text, assigned, found, current)
+    for name, (derived, pattern) in DERIVED.items():
+        number = re.fullmatch(r'\d+\.luma\.(\d+)', plain(assigned[name])) if path == derived and name in assigned else None
+        if number:
+            text = pattern.sub(lambda match: match.group(1) + number.group(1), text)
     return text
 
 
@@ -409,6 +417,7 @@ def apply(root: Path, assigned: dict[str, str], tree: Tree | None = None) -> lis
     current = releases(tree, found)
     targets = set(PIN_FILES) | {p.release_file for p in found.values()}
     targets |= {p for p in tree.files('packaging/rpm/') if p.endswith('.spec')}
+    targets |= {path for path, _ in DERIVED.values()}
     changed = []
     for path in sorted(targets):
         text = tree.read(path)

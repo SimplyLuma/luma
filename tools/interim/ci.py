@@ -50,6 +50,29 @@ def sh(*args, **kw):
     return subprocess.run(args, check=True, capture_output=True, text=True, **kw).stdout
 
 
+# scripts/os/release-at-merge.py INTERIM_BOT: the forge's release commits.
+RELEASER = ('Luma interim release', 'interim-release@luma-build.invalid')
+
+
+def check_view(src, commit, base):
+    """The commit Source checks run on. An interim release commit sits on its
+    merge commit, so checks reading HEAD^1 would see only the release; they get
+    the release's tree as one commit on main instead (its Release-through still
+    names the merge), as GitHub checks a pull request's test merge."""
+    parents = sh('git', '-C', str(src), 'rev-parse', f'{commit}^@').split()
+    body = sh('git', '-C', str(src), 'log', '-1', '--format=%B', commit)
+    through = re.search(r'^Release-through: ([0-9a-f]{40})$', body, re.M)
+    author = sh('git', '-C', str(src), 'log', '-1', '--format=%ae', commit).strip()
+    if author != RELEASER[1] or not through or parents == [base]:
+        return commit
+    env = dict(os.environ, GIT_AUTHOR_NAME=RELEASER[0], GIT_AUTHOR_EMAIL=RELEASER[1],
+               GIT_COMMITTER_NAME=RELEASER[0], GIT_COMMITTER_EMAIL=RELEASER[1])
+    view = sh('git', '-C', str(src), 'commit-tree', f'{commit}^{{tree}}', '-p', base, '-m',
+              f'Source checks of {commit}', '-m', f'Release-through: {through.group(1)}', env=env).strip()
+    sh('git', '-C', str(src), 'update-ref', 'refs/interim/check-view', view)  # job clones take refs
+    return view
+
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
@@ -410,6 +433,9 @@ def cmd_run(args):
             return 1
         record['jobs'] = jobs
         record['new_pins'] = new_pins(src, base, commit)
+        view = check_view(src, commit, base)
+        if view != commit:
+            record['check_view'] = view
         if args.plan:
             for nevra in record['new_pins']:
                 print(f'pin    {nevra}')
@@ -428,7 +454,8 @@ def cmd_run(args):
         if args.reuse_builds:
             first = sh('git', '-C', str(REPO), 'rev-parse', '--verify', f'{args.reuse_builds}^{{commit}}').strip()
             # A build is stale when main's own changes since the first merge select that job too.
-            first_base = sh('git', '-C', str(REPO), 'rev-parse', f'{first}^1').strip()
+            first_base = json.loads((ARTIFACTS / first / 'ci.json').read_text()).get('base') or \
+                sh('git', '-C', str(REPO), 'rev-parse', f'{first}^1').strip()
             moved = sh('git', '-C', str(src), 'diff', '--name-only', first_base, base).split()
             stale = {job['name'] for job in package_jobs(src, first_base, moved, full=args.full)} if moved else set()
             for job in json.loads((ARTIFACTS / first / 'ci.json').read_text()).get('jobs', []):
@@ -462,7 +489,7 @@ def cmd_run(args):
                 job['result'] = {'status': 'pending', 'reason': '--only-checks'}
             else:
                 print(f'{now()} {job["name"]} ...', flush=True)
-                job['result'] = run_job(job, commit, workdir / 'src', workdir, out)
+                job['result'] = run_job(job, view if job['kind'] == 'check' else commit, workdir / 'src', workdir, out)
                 print(f'{now()} {job["name"]} {job["result"]["status"]}', flush=True)
             save(out, record)
         return finish(out, record)

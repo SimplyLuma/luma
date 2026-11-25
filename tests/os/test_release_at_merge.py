@@ -207,6 +207,17 @@ class Apply(unittest.TestCase):
         self.assertEqual(repo.read('config/desktop/packages.txt'), PACKAGES.replace('1.luma.202', '1.luma.203').replace(
             'luma-foo-0.1.0-1.luma.5', 'luma-foo-0.1.0-1.luma.6').replace('luma-foo-sdk-0.1.0-1.luma.5', 'luma-foo-sdk-0.1.0-1.luma.6'))
 
+    def test_installer_declares_its_release(self):
+        repo = Repo()
+        compat = 'src/luma-installer/luma_installer/app_host_compatibility.py'
+        repo.write({'packaging/rpm/luma-application-installer.spec': APP_SPEC.replace('luma-app', 'luma-application-installer')
+                    .replace('3.luma.1', '1.luma.111'),
+                    compat: 'X = 1\nSUPPORTED_INSTALLER_RELEASE = 111\n'})
+        pr.apply(repo.root, {'luma-application-installer': '1.luma.112%{?dist}'})
+        self.assertEqual(repo.read(compat), 'X = 1\nSUPPORTED_INSTALLER_RELEASE = 112\n')
+        pr.apply(repo.root, {'luma-foo': '1.luma.6%{?dist}'})
+        self.assertEqual(repo.read(compat), 'X = 1\nSUPPORTED_INSTALLER_RELEASE = 112\n')
+
     def test_admission_reads_a_source_as_its_build_did(self):
         repo = Repo()
         source = repo.git('rev-parse', 'HEAD')
@@ -223,7 +234,7 @@ class Apply(unittest.TestCase):
         release contract still holds and no pin is left behind."""
         with tempfile.TemporaryDirectory() as tmp:
             archive = subprocess.run(['git', '-C', str(ROOT), 'archive', 'HEAD', 'config', 'packaging', 'patches',
-                                      'scripts', 'tests/smoke', 'changes'], check=True, capture_output=True).stdout
+                                      'scripts', 'tests/smoke', 'changes', 'src/luma-installer/luma_installer/app_host_compatibility.py'], check=True, capture_output=True).stdout
             tarfile.open(fileobj=io.BytesIO(archive)).extractall(tmp, filter='data')
             tree = pr.Tree(Path(tmp))
             found = pr.packages(tree)
@@ -300,6 +311,45 @@ class Range(unittest.TestCase):
         with redirect_stdout(out):
             self.assertEqual(ram.cmd_pending(type('A', (), {'at': 'HEAD'})), 1)
         self.assertIn('UNRELEASED luma-foo', out.getvalue())
+
+    def test_interim_release_commit(self):
+        repo = self.repo
+        base = repo.commit('add release-at-merge', {'scripts/os/release-at-merge.py': '# real\n'})
+        # The merged change fixes the shell and sets a new luma-app version by hand.
+        merge = repo.commit("Merge branch 'shell'", {'patches/gnome-shell/0001-fix.patch': 'two\n',
+                                                     'packaging/rpm/luma-app.spec': APP_SPEC.replace('2.0', '2.1').replace('3.luma.1', '1.luma.1')})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ram.cmd_commit(None), 0)
+        release = repo.git('rev-parse', 'HEAD')
+        self.assertEqual(repo.git('rev-parse', 'HEAD^1'), merge)
+        self.assertEqual(repo.git('log', '-1', '--format=%ae %s'),
+                         f'{ram.INTERIM_BOT[1]} release: gnome-shell 1.luma.203')
+        self.assertIn('GNOME_SHELL_LUMA_RELEASE=1.luma.203', repo.read('config/desktop/inputs.env'))
+        self.assertEqual(ram.unreleased(release), {})
+        # Source checks run on the release commit: it sets exactly what it owes.
+        args = type('A', (), {'base': merge, 'head': release})
+        with redirect_stdout(out):
+            self.assertEqual(ram.cmd_check(args), 0)
+        self.assertIn('PASS release commit', out.getvalue())
+        # The forge's Source checks see merge and release as one commit on main.
+        env = {**os.environ, 'GIT_AUTHOR_NAME': ram.INTERIM_BOT[0], 'GIT_AUTHOR_EMAIL': ram.INTERIM_BOT[1],
+               'GIT_COMMITTER_NAME': ram.INTERIM_BOT[0], 'GIT_COMMITTER_EMAIL': ram.INTERIM_BOT[1]}
+        view = subprocess.run(['git', '-C', str(repo.root), 'commit-tree', release + '^{tree}', '-p', base,
+                               '-m', f'view\n\n{pr.THROUGH}: {merge}'], check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ram.cmd_check(type('A', (), {'base': base, 'head': view})), 0, out.getvalue())
+        repo.write({'config/desktop/inputs.env': repo.read('config/desktop/inputs.env').replace('LUMA_FOO_RELEASE=1.luma.5', 'LUMA_FOO_RELEASE=1.luma.6')})
+        repo.write({'packaging/rpm/luma-foo.spec': FOO_SPEC.replace('1.luma.5%', '1.luma.6%')})
+        subprocess.run(['git', '-C', str(repo.root), '-c', f'user.name={ram.INTERIM_BOT[0]}',
+                        '-c', f'user.email={ram.INTERIM_BOT[1]}', 'commit', '-q', '--amend', '-a', '--no-edit'], check=True)
+        args = type('A', (), {'base': merge, 'head': 'HEAD'})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ram.cmd_check(args), 1)
+        self.assertIn('FAIL release commit', out.getvalue())
 
     def test_check(self):
         repo = self.repo

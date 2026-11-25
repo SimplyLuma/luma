@@ -4,8 +4,14 @@
 #
 # Interim merge on luma-build while GitHub is unavailable. Merges BRANCH of the
 # interim repo (/srv/dev-storage/git/luma.git) into its main with a merge commit
-# (never a squash, so toolkit pins stay ancestors) and the rules GitHub enforced:
-#   1. release bumps: scripts/os/source-release-bump.py check --base main --head MERGE
+# (never a squash, so toolkit pins stay ancestors) and the rules GitHub enforced.
+# Releases are assigned at merge (docs/decisions/056-release-at-merge.md): on the
+# merge commit, scripts/os/release-at-merge.py commit writes main's release plus
+# one for every package the change touched (spec, @RELEASE@ changelogs, pins,
+# SUPPORTED_INSTALLER_RELEASE) as a release commit. That release commit is what
+# CI builds and what main moves to, so the pinned RPMs are exactly the ones built.
+#   1. releases: release-at-merge.py check --base main --head MERGE (the change
+#      leaves assignable releases to the merge)
 #   2. tests/smoke/package-release-contract.sh (pins, specs, fragments, and
 #      scripts/os/lib/release_notes.py validate)
 #   3. toolkit admission: when the change touches scripts/os/admit-desktop-toolkit.py
@@ -71,24 +77,37 @@ title="Merge branch '$branch'"; [ -n "$pr" ] && title="Merge pull request #$pr f
 export GIT_AUTHOR_NAME="$NAME" GIT_COMMITTER_NAME="$NAME" GIT_AUTHOR_EMAIL="$EMAIL" GIT_COMMITTER_EMAIL="$EMAIL"
 podman image exists localhost/luma-interim-ci:2 || nice -n 10 ionice -c3 podman build -q -t localhost/luma-interim-ci:2 -f "$HERE/Containerfile" "$HERE"
 
-merge_onto() { # merge_onto MAIN: the branch merged onto MAIN, checked out; prints nothing
+merge_onto() { # merge_onto MAIN: the branch merged onto MAIN and its release commit, checked out
   git -c advice.detachedHead=false checkout -q --detach "$1"
   git merge -q --no-ff --no-edit -m "$title" -m "Interim merge on luma-build while GitHub is unavailable (branch head ${head:0:12})." "$head" \
     || { git merge --abort || true; die "merge conflict with main ${1:0:8}: rebase $branch onto interim main"; }
+  [ -f scripts/os/release-at-merge.py ] || return 0
+  python3 -B scripts/os/release-at-merge.py commit > "$W/release.log" 2>&1 \
+    || { cat "$W/release.log"; die "no release at merge for $(git rev-parse --short HEAD)"; }
+  sed 's/^/  /' "$W/release.log"
+}
+
+merge_of() { # merge_of COMMIT: the merge commit (COMMIT, or the merge under its release commit)
+  if [ "$(git log -1 --format=%ae "$1")" = interim-release@luma-build.invalid ]; then git rev-parse "$1^1"; else git rev-parse "$1"; fi
 }
 
 rules() { # rules BASE MERGE: rules 1-3 in the pinned Fedora image the Source checks use
   local base=$1 merge=$2 toolkit=0 changed
+  local change; change=$(merge_of "$merge")
   changed=$(git diff --name-only "$base" "$merge")
   grep -qE '^(scripts/os/admit-desktop-toolkit.py|config/os/desktop-toolkit-provider-driver-equivalence.json|scripts/os/build-desktop-toolkit.sh|scripts/packages/build-(gtk4|libadwaita|luma-developer-platform|figtree-fonts).sh|patches/(gtk4|libadwaita)/|src/luma-platform/|packaging/rpm/(luma-developer-platform|google-figtree-fonts).spec)' <<< "$changed" && toolkit=1
   grep -qE '^(GTK4|LIBADWAITA|FIGTREE|LUMA_DEVELOPER_PLATFORM)_' <(git diff "$base" "$merge" -- config/desktop/inputs.env | sed -n 's/^[-+]//p') && toolkit=1
   podman run --rm --security-opt label=disable --pull=never -v "$W:$W" -w "$W/src" \
     -v "$HERE/gh:/opt/interim-gh/gh:ro" -v "$HERE/sync-noop:/opt/interim-gh/sync:ro" -v "$ROOT/cache/gh:/opt/interim-gh/cache:ro" \
     -e LUMA_INTERIM_GH_CACHE=/opt/interim-gh/cache -e PATH=/opt/interim-gh:/usr/bin:/bin -e TOOLKIT=$toolkit \
-    -e BASE="$base" -e HEAD_REV="$merge" localhost/luma-interim-ci:2 bash -c '
+    -e BASE="$base" -e HEAD_REV="$change" localhost/luma-interim-ci:2 bash -c '
       set -uo pipefail; git config --global --add safe.directory "*"; fail=0
       step() { echo "== $1"; shift; if "$@"; then echo "PASS rule"; else echo "FAIL rule"; fail=1; fi; }
-      step "release bumps (source-release-bump.py)" python3 -B scripts/os/source-release-bump.py check --base "$BASE" --head "$HEAD_REV"
+      if [ -f scripts/os/release-at-merge.py ]; then
+        step "releases assigned at merge (release-at-merge.py check)" python3 -B scripts/os/release-at-merge.py check --base "$BASE" --head "$HEAD_REV"
+      else
+        step "release bumps (source-release-bump.py)" python3 -B scripts/os/source-release-bump.py check --base "$BASE" --head "$HEAD_REV"
+      fi
       step "package release contract + release notes validate" bash tests/smoke/package-release-contract.sh
       step "release notes validate" python3 scripts/os/lib/release_notes.py validate --repo .
       if [ "$TOOLKIT" = 1 ]; then
@@ -124,14 +143,14 @@ while :; do
   if [ -n "$resume" ]; then
     merge=$(git rev-parse --verify -q "$resume^{commit}") || { git fetch -q origin "refs/interim/merge/$branch"; merge=$(git rev-parse FETCH_HEAD); }
     [ "${merge:0:${#resume}}" = "$resume" ] || die "no merge commit $resume (refs/interim/merge/$branch is ${merge:0:8})"
-    [ "$(git rev-parse "$merge^2")" = "$head" ] || die "$branch moved since ${merge:0:8} was built; merge again"
+    [ "$(git rev-parse "$(merge_of "$merge")^2")" = "$head" ] || die "$branch moved since ${merge:0:8} was built; merge again"
     git -c advice.detachedHead=false checkout -q --detach "$merge"
-    base=$(git rev-parse "$merge^1"); resume=
+    base=$(git rev-parse "$(merge_of "$merge")^1"); resume=
   else
     [ -n "${base:-}" ] || base=$(git rev-parse origin/main)
     merge_onto "$base"; merge=$(git rev-parse HEAD)
   fi
-  say "main ${base:0:8}, $branch ${head:0:8}, merge commit ${merge:0:8} ($(git diff --name-only "$base" "$merge" | wc -l) files)"
+  say "main ${base:0:8}, $branch ${head:0:8}, merge commit ${merge:0:8}$([ "$(merge_of "$merge")" = "$merge" ] || echo " (release commit over $(git rev-parse --short=8 "$(merge_of "$merge")"))") ($(git diff --name-only "$base" "$merge" | wc -l) files)"
   rules "$base" "$merge"
   LUMA_INTERIM_MERGE= git push -q -f origin "$merge:refs/interim/merge/$branch"
   ciargs=(--commit "$merge" --base "$base"); [ $checks_only = 1 ] && ciargs+=(--only-checks); [ $full = 1 ] && ciargs+=(--full)
