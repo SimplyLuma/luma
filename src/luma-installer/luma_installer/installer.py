@@ -1127,7 +1127,9 @@ class InstallerApplication(Adw.Application):
             self.do_activate()
             return 0
         args = command.get_arguments()[1:]
-        if len(args) == 2 and args[0] == "--remove":
+        if args[:1] == ["--restore"] and len(args) <= 2:
+            self.open_restore(args[1] if len(args) == 2 else None)
+        elif len(args) == 2 and args[0] == "--remove":
             InstallerWindow(self, remove_id=args[1]).present()
         elif len(args) == 2 and args[0] == "--review":
             InstallerWindow(self, review_key=args[1]).present()
@@ -1138,13 +1140,30 @@ class InstallerApplication(Adw.Application):
             self.do_activate()
         return 0
 
+    def open_restore(self, app_id=None):
+        """Restoring from your other devices (ADR-054): one window; asked again, it shows app_id's row."""
+        from .valet_restore import restore_window
+        window = next((w for w in self.get_windows() if getattr(w, 'restore_page', None) is not None), None)
+        if window is None:
+            window = restore_window(self, app_id)
+        elif app_id:
+            window.restore_page.wanted = app_id
+            window.restore_controller.refresh()
+            GLib.timeout_add(200, lambda: (window.restore_page.bring_wanted_into_view(), False)[1])
+        window.present()
+
     def do_startup(self):
         GLib.set_application_name('Valet')
         if os.environ.get('LUMA_VALET_FIXTURE'):
             self._fixture_state_dir = tempfile.TemporaryDirectory(prefix='valet-fixture-state-')
             os.environ['XDG_STATE_HOME'] = self._fixture_state_dir.name
         Adw.Application.do_startup(self)
-        if not os.environ.get('LUMA_VALET_FIXTURE') and not os.environ.get('LUMA_VALET_PREVIEW'):
+        # The restore banner's Show (valet_restore.SHOW_ACTION): the shell activates it on the running
+        # Valet, or starts Valet as a D-Bus service for it (io.luma.Valet.service).
+        show = Gio.SimpleAction.new('show-restore', None)
+        show.connect('activate', lambda *_a: self.open_restore())
+        self.add_action(show)
+        if not any(os.environ.get(k) for k in ('LUMA_VALET_FIXTURE', 'LUMA_VALET_RESTORE_FIXTURE', 'LUMA_VALET_PREVIEW')):
             cleanup_abandoned_user_transactions()
 
     def do_shutdown(self):
@@ -1154,7 +1173,9 @@ class InstallerApplication(Adw.Application):
 
     def do_activate(self):
         fixture = os.environ.get('LUMA_VALET_FIXTURE')
-        if fixture:
+        if os.environ.get('LUMA_VALET_RESTORE_FIXTURE'):
+            self.open_restore(os.environ.get('LUMA_VALET_RESTORE_APP') or None)
+        elif fixture:
             (self.get_active_window() or FixtureWindow(self, fixture)).present()
         elif self.remove_id:
             InstallerWindow(self, remove_id=self.remove_id).present()
@@ -1184,7 +1205,13 @@ def main(argv=None):
         return InstallerApplication().run([sys.argv[0]])
     if len(values) == 2 and values[0] == '--inspect-json': return inspect_json(Path(values[1]))
     if len(values) == 2 and values[0] in ('--remove', '--review'): return InstallerApplication().run([sys.argv[0], *values])
+    if values[:1] == ['--restore'] and len(values) <= 2: return InstallerApplication().run([sys.argv[0], *values])
+    if values == ['--gapplication-service']:
+        # D-Bus activation for a notification's action: no window until an action asks for one.
+        app = InstallerApplication()
+        app.set_inactivity_timeout(10000)
+        return app.run([sys.argv[0], *values])
     if values in ([], ['--choose']): return InstallerApplication().run([sys.argv[0]])
     if len(values) != 1 or values[0].startswith('-'):
-        print('usage: luma-install [FILE | FOLDER] | --remove APP_ID | --review APP', file=sys.stderr); return 2
+        print('usage: luma-install [FILE | FOLDER] | --remove APP_ID | --review APP | --restore [APP_ID]', file=sys.stderr); return 2
     return InstallerApplication().run([sys.argv[0], str(Path(values[0]).expanduser().absolute())])
