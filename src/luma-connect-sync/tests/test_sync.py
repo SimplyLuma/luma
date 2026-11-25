@@ -251,6 +251,18 @@ class DataTests(Base):
         siblings = self.a.appdata.siblings(ta)
         self.assertEqual([(v["path"], v["label"].startswith("Version from Desktop")) for v in siblings], [("data/documents/recipe.txt", True)],
                          "the losing copy is a labelled sibling on every device, never silently overwritten")
+        # Settings' versions page: the kept copy is listed, and Use this one… swaps it in, keeping what it replaces.
+        rows = self.b.appdata.kept_versions("org.example.Kiln")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["files"], ["data/documents/recipe.txt"])
+        self.assertEqual(rows[0]["kept_until"] - rows[0]["at"], 30 * 86400)
+        self.b.appdata.use_version(tb, rows[0]["label"])
+        self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), "from A\n")
+        after = self.b.appdata.kept_versions("org.example.Kiln")
+        self.assertEqual([r["files"] for r in after], [["data/documents/recipe.txt"]], "the replaced copy is kept in turn")
+        self.assertEqual([p.read_text() for p in self.b.appdata.versions_root.rglob("recipe.txt")], ["from B, newer\n"])
+        with self.assertRaises(Exception):
+            self.b.appdata.use_version(tb, "../../escape")
 
     def test_opt_out_and_delete(self) -> None:
         ta = self.a.target("org.example.Kiln")
@@ -272,6 +284,53 @@ class DataTests(Base):
         for rel in ("cache/x", ".cache/y", "tmp/z", "data/a.lock", "data/SingletonLock", "config/GPUCache/data_0"):
             self.assertTrue(appdata.is_excluded(rel, patterns), rel)
         self.assertFalse(appdata.is_excluded("data/documents/recipe.txt", patterns))
+
+    def test_restore_rows_name_the_source_and_the_size(self) -> None:
+        ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
+        self.fill(ta.folder)
+        self.assertEqual(self.a.appdata.sync_app(ta, quiet=True), "synced")
+        self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
+        expected = sum(p.stat().st_size for p in tb.folder.rglob("*") if p.is_file() and not p.is_symlink())
+        self.assertEqual(self.b.appdata.info("org.example.Kiln")["total"], expected)
+        # Sync.restore() reads the install record and the app's data state; no Hub needed.
+        from types import SimpleNamespace
+        from luma_connect_sync.sync import Sync
+        installs = {"install:flatpak:org.example.Kiln": {"state": "ready", "id": "org.example.Kiln", "name": "Kiln", "kind": "flatpak",
+                                                       "record": {"id": "org.example.Kiln", "from": "dev-a"}},
+                    "install:flatpak:org.example.Tide": {"state": "installing", "id": "org.example.Tide", "kind": "flatpak",
+                                                       "record": {"id": "org.example.Tide", "from": "dev-a"}}}
+        data = {"org.example.Kiln": {"state": "restoring", "progress": 0.44, "total": 410}}
+        fake = SimpleNamespace(_kv_prefix=lambda prefix: installs, appdata=SimpleNamespace(info=lambda app: data.get(app, {})))
+        rows = {r["app"]: r for r in Sync.restore(fake)}
+        self.assertEqual(rows["org.example.Kiln"], {"app": "org.example.Kiln", "name": "Kiln", "kind": "flatpak", "state": "restoring",
+                                                    "progress": 0.44, "reason": "", "from": "dev-a", "bytes": 410})
+        self.assertEqual((rows["org.example.Tide"]["state"], rows["org.example.Tide"]["bytes"], rows["org.example.Tide"]["from"]),
+                         ("installing", None, "dev-a"))
+
+    def test_state_says_set_up_member_and_name(self) -> None:
+        """Settings reads these to choose between the recovery key and joining, and to name the device."""
+        from types import SimpleNamespace
+        from luma_connect_sync.sync import Sync
+        b = self.device("ThinkPad")
+
+        def state(dev):
+            dev.account._state = None
+            fake = SimpleNamespace(local=dev.local, account=dev.account, hub=dev.hub,
+                                   settings=lambda: {"enabled": True, "categories": {}})
+            return Sync.state(fake)
+
+        # The account has Sync (self.a set it up); this device isn't in it yet. Before the person turns Sync on here,
+        # GetState makes no Hub request at all, so it can't say; ProbeAccount (turning Sync on) asks once: it joins.
+        if self.fake:
+            before = self.fake.requests
+            self.assertEqual((state(b)["set_up"], state(b)["member"], state(b)["device_name"]), (False, False, "ThinkPad"))
+            self.assertEqual(self.fake.requests, before, "inert until turned on")
+        probe = Sync.probe_account(SimpleNamespace(account=b.account, hub=b.hub))
+        self.assertEqual(probe, {"set_up": True, "member": False})
+        self.assertFalse(b.account.activated(), "a probe doesn't turn Sync on")
+        self.assertTrue(state(self.a)["member"])
+        self.joined(self.a, b)
+        self.assertTrue(state(b)["member"])
 
     def test_apps_zone_union(self) -> None:
         self.a.engine.save("apps", "flatpak:org.example.One", {"kind": "flatpak", "id": "org.example.One", "from": "a"})

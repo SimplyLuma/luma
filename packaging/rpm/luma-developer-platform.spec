@@ -387,6 +387,10 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Prairie: Lucide cloud-off, cloud-alert, laptop, loader-circle, log-in and
+  shield-x (Connect Sync).
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.157
 - LumaSyncStore (libluma-sync-1, LumaSync-1): an app's own records, assets
   and leases on every device of the person's account through the Sync

@@ -230,7 +230,9 @@ class Sync:
             return self._record("up_to_date", "", seconds=round(time.time() - started, 2))
 
     def _record(self, state: str, detail: str, **extra) -> dict:
-        self.last = {"state": state, "detail": detail, "at": int(time.time()), **extra}
+        prev = self.local.get("last", {})
+        since = prev.get("since", prev.get("at")) if prev.get("state") == state else int(time.time())
+        self.last = {"state": state, "detail": detail, "at": int(time.time()), "since": since, **extra}
         if state == "up_to_date":
             self.last["last_sync"] = int(time.time())
         else:
@@ -364,6 +366,13 @@ class Sync:
         self.local.put("suspicious", sorted(d for d, row in names.items() if row["state"] == "member" and d not in members))
 
     # ------------------------------------------------------------ what the UI reads
+    def probe_account(self) -> dict:
+        """One look at the account, asked for by the person turning Sync on here (Settings): does it have Sync, and is
+        this device in it. Doesn't turn Sync on, and keeps nothing; until then the service makes no Hub request."""
+        hub = self.account.state()
+        mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
+        return {"set_up": bool(hub.get("epoch")), "member": bool(mine and mine.get("state") == "member")}
+
     def state(self) -> dict:
         last = dict(self.local.get("last", {}))
         settings = self.settings()
@@ -377,7 +386,7 @@ class Sync:
         attention = None
         replaced = self.local.get("recovery_replaced")
         if state == "revoked":
-            attention = {"reason": "revoked", "detail": last.get("detail", "")}
+            attention = {"reason": "revoked", "detail": last.get("detail", ""), "at": last.get("since", last.get("at"))}
         elif replaced:
             # Review S1: never silent. Shown until the person reads the new words (RevealRecoveryKey) and acknowledges.
             attention = {"reason": "new_recovery_key", "at": replaced.get("at"),
@@ -395,7 +404,12 @@ class Sync:
                  "pending": "joining", "revoked": "attention", "attention": "attention"}.get(state, "syncing")
         if attention and shown == "up_to_date":
             shown = "attention"
+        mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
         return {"state": shown, "detail": last.get("detail", ""), "attention": attention, "last_sync": last.get("last_sync"),
+                # For Settings: turning Sync on sets the account up (no epoch yet) or asks to join it.
+                "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked",
+                "device_name": self.hub.registration.name,
+                "recovery": {"saved_at": self.local.get("recovery_saved_at")},
                 "enabled": settings["enabled"], "categories": settings["categories"], "phase_one": sorted(PHASE_ONE),
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
@@ -433,8 +447,11 @@ class Sync:
                 state, progress = "waiting", None
             else:
                 progress = None
+            record = entry.get("record") or {}
             rows.append({"app": app, "name": entry.get("name") or app, "kind": entry.get("kind"), "state": state,
-                         "progress": progress, "reason": entry.get("reason", "")})
+                         "progress": progress, "reason": entry.get("reason", ""),
+                         # The device the app came from (ListDevices names it) and, while its data comes over, its size.
+                         "from": record.get("from"), "bytes": data.get("total") if state == "restoring" else None})
         return rows
 
     def _kv_prefix(self, prefix: str) -> dict:

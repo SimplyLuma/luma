@@ -143,6 +143,24 @@ assert(M.noteRecords(sources, closed, 2).length === 2, 'capped');
 assert(M.noteAge(10).unit === 'now' && M.noteAge(240).value === 4 && M.noteAge(7300).unit === 'h' &&
     M.noteAge(200000).unit === 'd', 'how long ago');
 
+// A notification's actions wait in the list: OK drops them under it.
+const acted = {...full, notes: [{id: 7, title: 'ThinkPad joined', actions: ['Remove…', 'It was me']}]};
+assert(!M.panelRows(acted).some(row => row.kind === 'note-action'), 'closed until OK');
+const dropped = M.panelRows({...acted, open: {note: 7}}).filter(row => row.kind === 'note-action');
+assert(dropped.map(row => row.label).join('|') === 'Remove…|It was me' && dropped[1].action === 1, 'its actions, in order');
+assert(/native\.actions\?\.\[row\.action\];[\s\S]{0,200}action\?\.activate\(\)/.test(panel), 'an action row runs that action');
+
+// The shared TV toast: banners stay hidden on a TV; a short figure is the value, other words the sub line.
+assert(JSON.stringify(M.toastParts({title: 'Your apps are ready', body: '6 apps'})) ===
+    JSON.stringify({title: 'Your apps are ready', value: '6 apps', sub: null}), 'a figure is the value');
+assert(M.toastParts({title: 'Saved', body: 'Your photo is in Pictures.'}).sub === 'Your photo is in Pictures.', 'words are the sub');
+assert(M.toastParts({title: 'A', body: 'B', tvToast: {sub: 'C'}}).sub === 'C', "a notice's own TV words win");
+assert(/notification-request-banner/.test(home) && /new TvToast\(this\)/.test(home) && /toastParts\(notification\)/.test(home),
+    'tv.js routes what would be a banner to the TV toast');
+assert(tokens.toast.gap >= 14 && !/margin[^;`]*px\(\s*-|14 - t\.gap/.test(home.slice(home.indexOf('class TvToast'), home.indexOf('class TvPresentation'))),
+    'the toast never sets a negative margin (St wraps it)');
+assert(!/addTopChrome\([^)]*affectsInputRegion/.test(home), "addTopChrome takes no affectsInputRegion (Params refuses it and TV posture would stop half way in)");
+
 // One action per OK press (Pi, 1 Nov: one press of a held OK switched Wi-Fi off, then 24 more
 // presses without the repeat flag switched it on 24 times).
 {

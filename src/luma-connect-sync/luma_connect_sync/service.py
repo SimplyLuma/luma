@@ -68,7 +68,7 @@ def sandboxed(pid: int, proc: Path = PROC) -> str:
 
 
 # Methods that hand out keys or take a recovery key answer only the shell, Settings and a person's terminal (review M4).
-TRUSTED_ONLY = {"ConfirmJoin", "AcknowledgeRecoveryKey", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
+TRUSTED_ONLY = {"ProbeAccount", "ConfirmJoin", "AcknowledgeRecoveryKey", "UseVersion", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
 TRUSTED_UNITS = ("org.gnome.Shell@", "gnome-shell", "org.gnome.Settings", "gnome-control-center", "org.projectluma.Settings",
                  "app-gnome-org.gnome.Settings", "luma-settings")
@@ -256,6 +256,9 @@ class Service:
     def m_GetState(self, _sender):
         return self._json(self.sync.state())
 
+    def m_ProbeAccount(self, _sender):
+        return self._json(self.sync.probe_account())
+
     def m_SetEnabled(self, sender, on):
         if not on:
             self._require(sender, MANAGE_ACTION)
@@ -291,6 +294,7 @@ class Service:
             raise SyncStateError("no_setup", "Start again: the key wasn't shown on this device.")
         with self.sync.exclusive():
             self.sync.account.finish_setup(self.setup, {int(k): str(v) for k, v in answers.items()})
+        self.sync.local.put("recovery_saved_at", int(time.time()))
         self.setup = None
         self.wake.set()
         return None
@@ -400,6 +404,8 @@ class Service:
         self._require(sender, MANAGE_ACTION)
         with self.sync.exclusive():
             _epoch, words = self.sync.account.revoke(device, new_recovery=bool(new_recovery_key))
+        if words:
+            self.sync.local.put("recovery_saved_at", int(time.time()))
         self.sync.emit("StateChanged")
         # Words come back whenever the recovery key was replaced, including automatically because the device held it.
         return GLib.Variant("(as)", (words or [],))
@@ -450,7 +456,24 @@ class Service:
             kept = self.sync.appdata.siblings(target)
             if kept:
                 versions[app] = [{k: v for k, v in entry.items() if k != "file"} for entry in kept]
-        return self._json({"recent": self.sync.local.get("conflicts", []), "versions": versions})
+        kept = {app: rows for app in appdata.targets(self.sync.hub.device) if (rows := self.sync.appdata.kept_versions(app))}
+        return self._json({"recent": self.sync.local.get("conflicts", []), "versions": versions, "kept": kept})
+
+    def m_UseVersion(self, _sender, app, label):
+        """Settings' Use this one…: a copy kept after a conflict goes back in the app's folder while the app is closed."""
+        target = appdata.targets(self.sync.hub.device).get(app)
+        if target is None:
+            raise SyncStateError("unknown_app", "That app isn't on this device.")
+        if self.sync.watcher.is_running(app):
+            raise SyncStateError("app_running", f"Close {target.name or app} first.")
+        with self.sync.exclusive():
+            try:
+                self.sync.appdata.use_version(target, label)
+            except appdata.SnapshotAborted as error:
+                raise SyncStateError("no_version", str(error)) from None
+        self.sync.emit("AppsChanged")
+        self.wake.set()
+        return None
 
     # Sync for apps (ADR-057 §4, §9): what Settings shows and changes
     def _apps_ready(self):
