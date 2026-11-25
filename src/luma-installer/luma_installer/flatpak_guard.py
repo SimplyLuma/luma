@@ -231,7 +231,10 @@ def extra_installations(root: Path = Path("/etc/flatpak/installations.d")) -> li
     return found
 
 
-LUMA_REMOTE_DEFINITIONS = (Path("/usr/share/luma/installer/luma.flatpakrepo"),)
+# The installer's copy, then the image's static remote (configure-system.sh) it is installed from;
+# both under read-only /usr. Absent both, nothing is Luma's own.
+LUMA_REMOTE_DEFINITIONS = (Path("/usr/share/luma/installer/luma.flatpakrepo"),
+                           Path("/usr/share/flatpak/remotes.d/luma.flatpakrepo"))
 
 
 def _primary_keys(data: bytes) -> int:
@@ -678,7 +681,11 @@ def full_control(parser: configparser.ConfigParser, app: str = "", *, first_part
     """Not full control only when every grant it effectively has is a narrow one (``narrow_grants``):
     a document folder, its own data, the display, the GPU and the like. Anything else (home, host,
     any other path, the session bus, a wildcard, host commands, devices=all, anything unknown) can
-    reach outside its sandbox or round Luma's covers, and is disclosed as full control."""
+    reach outside its sandbox or round Luma's covers, and is disclosed as full control. Luma's own
+    applications (``first_party``: by origin, ``luma_origin``) are signed by Luma and talk to Luma's
+    own services; they are not disclosed, and are guarded all the same."""
+    if first_party:
+        return False
     try:
         return bool(full_control_reasons(parser, app, first_party=first_party, services=services))
     except Exception:  # noqa: BLE001 - unparsable: full control
