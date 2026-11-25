@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import configparser
 import os
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -161,3 +162,17 @@ def came_from_internet(path: str, downloads: str | None = None) -> bool:
         except OSError:
             return False
     return False
+
+
+def plain_path(path: str) -> bool:
+    """No control character or DEL: nothing in a name can act as a key at the prompt."""
+    return not any(ord(character) < 32 or ord(character) == 127 for character in path)
+
+
+def typed_command(path: str, *, confirm: bool) -> bytes:
+    """What is typed at the prompt for a program: its quoted path inside a
+    bracketed paste, so the shell inserts it literally, then Return unless
+    the person is to press it."""
+    if not plain_path(path):
+        raise ValueError("a program name with control characters is not typed")
+    return ("\x1b[200~" + shlex.quote(path) + "\x1b[201~" + ("" if confirm else "\n")).encode()

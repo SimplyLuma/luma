@@ -977,7 +977,7 @@ class TerminalWindow(AppWindow):
         status remain visible. Input waits for the session's shell to start.
         With `confirm` it is only typed: the person presses Return to run it.
         """
-        command = shlex.quote(path) + ("" if confirm else "\n")
+        command = typed_command(path, confirm=confirm).decode()
         pane_id = self.model.active_pane_id
         if pane_id in self._child_pids:
             terminal = self.terminals.get(pane_id)
@@ -1135,6 +1135,9 @@ class TerminalWindow(AppWindow):
                         developer_name="Project Luma").present(self)
 
 
+from .callers import plain_path, typed_command  # noqa: E402
+
+
 class TerminalApplication(Adw.Application):
     def __init__(self) -> None:
         # A fresh preview can coexist with the prior preview's live shells.
@@ -1142,11 +1145,9 @@ class TerminalApplication(Adw.Application):
         if os.environ.get("LUMA_TERM_PREVIEW_FRESH") == "1":
             flags |= Gio.ApplicationFlags.NON_UNIQUE
         super().__init__(application_id=APP_ID, flags=flags)
-        # Opens handled before the main loop runs are this process's own
-        # command line (the person, through a launcher). Everything after
-        # came over D-Bus from a caller GApplication does not name, so it
-        # opens folders only (luma_terminal.callers).
-        self._remote = False
+        # Open never runs anything: GApplication does not say who sent it.
+        # Programs run only through Terminal1.RunProgram, where the caller is
+        # known; a launcher handing Terminal a program goes there too (main).
         self._run_registration = 0
 
     def do_dbus_register(self, connection: Gio.DBusConnection, object_path: str) -> bool:
@@ -1175,7 +1176,7 @@ class TerminalApplication(Adw.Application):
             return
         file = Gio.File.new_for_uri(uri) if isinstance(uri, str) and uri.startswith("file:") else None
         path = file.get_path() if file is not None else None
-        if not path or not runnable_program(path):
+        if not path or not runnable_program(path) or not plain_path(path):
             invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "not a program on this computer")
             return
         self.hold()
@@ -1186,7 +1187,6 @@ class TerminalApplication(Adw.Application):
         invocation.return_value(None)
 
     def do_startup(self) -> None:
-        GLib.idle_add(self._loop_started)
         Adw.Application.do_startup(self)
         install_appkit()
         install_lumaui()
@@ -1195,20 +1195,16 @@ class TerminalApplication(Adw.Application):
     def do_activate(self) -> None:
         (self.props.active_window or TerminalWindow(self, fixture_from_environment())).present()
 
-    def _loop_started(self) -> bool:
-        self._remote = True
-        return GLib.SOURCE_REMOVE
-
     def do_open(self, files, _count, _hint) -> None:
         for file in files:
             path = file.get_path() if file.is_native() else None
-            self._open_path(path, run=not self._remote)
+            self._open_path(path, run=False)
 
     def _open_path(self, path: str | None, *, run: bool) -> None:
         program = path if path and runnable_program(path) else None
         if program and not run:
-            # Open over D-Bus names no caller: a folder, never a program
-            # (programs come through org.projectluma.Terminal1.RunProgram).
+            # Open names no caller: a folder, never a program (programs come
+            # through org.projectluma.Terminal1.RunProgram).
             self.do_activate()
             Toast.show(self.props.active_window.host,
                        "Apps can open Terminal at a folder, but can't run programs in it", kind="error")
@@ -1234,6 +1230,27 @@ class TerminalApplication(Adw.Application):
         window.present()
 
 
+def run_from_command_line(argv: list[str]) -> list[str] | None:
+    """The person's own launch (a launcher, a host shell) naming programs:
+    each goes to RunProgram, as this host process, and is taken out of argv,
+    so a program is never forwarded as Open. None when one could not be run."""
+    remaining = [argv[0]] if argv else []
+    for argument in argv[1:]:
+        file = Gio.File.new_for_commandline_arg(argument) if not argument.startswith("-") else None
+        path = file.get_path() if file is not None and file.is_native() else None
+        if not path or not runnable_program(path):
+            remaining.append(argument)
+            continue
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            bus.call_sync(APP_ID, "/" + APP_ID.replace(".", "/"), "org.projectluma.Terminal1", "RunProgram",
+                          GLib.Variant("(sa{sv})", (file.get_uri(), {})), None, Gio.DBusCallFlags.NONE, 25_000, None)
+        except GLib.Error as error:
+            print(f"luma-terminal: could not run {path}: {error.message}", file=sys.stderr)
+            return None
+    return remaining
+
+
 def runnable_program(path: str) -> bool:
     """A regular file on this computer the user may execute (Filer's Run)."""
     candidate = Path(path)
@@ -1241,7 +1258,15 @@ def runnable_program(path: str) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return TerminalApplication().run(sys.argv if argv is None else argv)
+    argv = list(sys.argv if argv is None else argv)
+    if "--gapplication-service" not in argv:
+        remaining = run_from_command_line(argv)
+        if remaining is None:
+            return 1
+        if len(remaining) < len(argv) and len(remaining) == 1:
+            return 0
+        argv = remaining
+    return TerminalApplication().run(argv)
 
 
 if __name__ == "__main__":

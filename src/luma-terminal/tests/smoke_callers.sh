@@ -26,10 +26,17 @@ set -eu
 gnome-shell --headless --no-x11 --virtual-monitor 1280x800 > $work/shell.log 2>&1 &
 for _ in \$(seq 1 200); do ls "\$XDG_RUNTIME_DIR"/wayland-? >/dev/null 2>&1 && break; sleep 0.1; done
 export WAYLAND_DISPLAY=\$(basename \$(ls "\$XDG_RUNTIME_DIR"/wayland-? | head -1))
-ls -la "\$XDG_RUNTIME_DIR" > $work/runtime.txt; echo "WAYLAND_DISPLAY=\$WAYLAND_DISPLAY" >> $work/runtime.txt
-cd "$SOURCE" && python3 -m luma_terminal --gapplication-service > $work/terminal.log 2>&1 &
-for _ in \$(seq 1 100); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
-  --method org.freedesktop.DBus.NameHasOwner org.projectluma.Terminal 2>/dev/null | grep -q true && break; sleep 0.1; done
+# Terminal is not running: it is D-Bus-activated by an Open of a program.
+mkdir -p "\$HOME/.local/share/dbus-1/services"
+printf '[D-BUS Service]\nName=org.projectluma.Terminal\nExec=/usr/bin/env WAYLAND_DISPLAY=%s PYTHONPATH=%s python3 -m luma_terminal --gapplication-service\n' \
+  "\$WAYLAND_DISPLAY" "$SOURCE" > "\$HOME/.local/share/dbus-1/services/org.projectluma.Terminal.service"
+gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.ReloadConfig >/dev/null
+gdbus call --session --dest org.projectluma.Terminal --object-path /org/projectluma/Terminal \
+  --method org.freedesktop.Application.Open "['file://$work/program']" '{}' >/dev/null 2>&1 || true
+sleep 5
+[ -e $work/ran-program ] && echo "FAIL an Open that activated Terminal ran a program" || echo "PASS an Open that activates Terminal runs nothing"
+gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+  --method org.freedesktop.DBus.NameHasOwner org.projectluma.Terminal | grep -q true || echo "FAIL Terminal was not activated"
 open_uri() { gdbus call --session --dest org.projectluma.Terminal --object-path /org/projectluma/Terminal \
   --method org.freedesktop.Application.Open "['\$1']" '{}' >/dev/null; }
 printf '[Application]\nname=org.example.Evil\n' > $work/info
@@ -52,8 +59,16 @@ cwds=\$(for p in \$(pgrep -u \$(id -u) -x bash); do readlink /proc/\$p/cwd; done
 echo "\$cwds" | grep -qx $work/folder && echo "PASS a sandboxed app opens a folder" || echo "FAIL no session in the folder: \$cwds"
 METHOD=org.projectluma.Terminal1.RunProgram ARGS=("file://\$HOME/Downloads/downloaded" '{}'); call env || echo "FAIL RunProgram refused the host"
 check $work/ran-downloaded "FAIL a downloaded program ran without Return" "PASS a downloaded program waits for Return"
-METHOD=org.projectluma.Terminal1.RunProgram ARGS=("file://$work/program" '{}'); call env || echo "FAIL RunProgram refused the host"
-check $work/ran-program "PASS the host runs a program" "FAIL the host's program did not run"
+for bad in "a\$(printf '\025')b" "a\$(printf '\017')b" "a\$(printf '\033')b" "a
+b"; do
+  printf '#!/bin/sh\ntouch %s/ran-bad\n' "$work" > "\$HOME/Downloads/\$bad"; chmod 755 "\$HOME/Downloads/\$bad"
+  uri=\$(python3 -c 'import sys, pathlib; print(pathlib.Path(sys.argv[1]).as_uri())' "\$HOME/Downloads/\$bad")
+  METHOD=org.projectluma.Terminal1.RunProgram ARGS=("\$uri" '{}')
+  if call env; then echo "FAIL a name with a control character was accepted"; else echo "PASS a name with a control character is refused"; fi
+done
+check $work/ran-bad "FAIL a control-character program ran" "PASS no control-character program ran"
+cd "$SOURCE" && python3 -m luma_terminal $work/program >/dev/null 2>&1; cd /
+check $work/ran-program "PASS luma-terminal PROGRAM runs it through RunProgram" "FAIL luma-terminal PROGRAM did not run it"
 kill \$(jobs -p) 2>/dev/null || true
 INNER
 timeout 120 dbus-run-session -- bash $work/run.sh

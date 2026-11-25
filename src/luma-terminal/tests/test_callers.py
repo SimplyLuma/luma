@@ -130,5 +130,19 @@ class OverTheBus(unittest.TestCase):
             self.assertEqual(seen[1], {'sandboxed': True, 'app': 'org.example.Evil', 'may_run': False})
 
 
+class TypedAtThePrompt(unittest.TestCase):
+    def test_control_characters_are_refused(self):
+        for name in ('a\x15b', 'a\x0fb', 'a\x1b[201~; rm -rf ~', 'a\nb', 'a\x7fb', 'a\rb'):
+            with self.subTest(name=repr(name)):
+                self.assertFalse(callers.plain_path('/home/a/Downloads/' + name))
+                with self.assertRaises(ValueError):
+                    callers.typed_command('/home/a/Downloads/' + name, confirm=True)
+
+    def test_a_program_is_pasted_literally(self):
+        typed = callers.typed_command("/home/a/Downloads/run me 'now'", confirm=True)
+        self.assertEqual(typed, b"\x1b[200~'/home/a/Downloads/run me '\"'\"'now'\"'\"''\x1b[201~")
+        self.assertTrue(callers.typed_command('/usr/bin/true', confirm=False).endswith(b'\x1b[201~\n'))
+
+
 if __name__ == '__main__':
     unittest.main()

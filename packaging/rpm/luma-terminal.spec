@@ -114,6 +114,10 @@ SHELL=/bin/bash XDG_DATA_HOME="$open_data" PYTHONPATH=$PWD GSK_RENDERER=cairo xv
   org.projectluma.Terminal1.RunProgram, which answers the host and the signed
   Files app only; any other app is refused. A program from the internet is
   typed at the prompt and runs when the person presses Return.
+- Open never runs a program, also when it starts Terminal. luma-terminal
+  PROGRAM hands the program to RunProgram from the launching process. A
+  program name with a control character is refused, and a program is typed
+  inside a bracketed paste.
 
 * Wed Nov 18 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.11
 - Package files are world-readable when the checkout has restrictive default ACLs.
