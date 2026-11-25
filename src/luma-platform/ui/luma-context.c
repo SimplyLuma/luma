@@ -145,9 +145,9 @@ static void portal_setting(LumaContext *self, const char *key, GVariant *value) 
   } else if (g_str_equal(key, "touchscreen") && g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN)) {
     self->from_portal.touch = g_variant_get_boolean(value);
   } else if (g_str_equal(key, "status-height") && g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32)) {
-    set_int(self, &self->status_height, (int)MIN(g_variant_get_uint32(value), G_MAXINT), PROP_STATUS_HEIGHT);
+    set_int(self, &self->status_height, (int)MIN(g_variant_get_uint32(value), (guint32)G_MAXINT), PROP_STATUS_HEIGHT);
   } else if (g_str_equal(key, "gesture-height") && g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32)) {
-    set_int(self, &self->gesture_height, (int)MIN(g_variant_get_uint32(value), G_MAXINT), PROP_GESTURE_HEIGHT);
+    set_int(self, &self->gesture_height, (int)MIN(g_variant_get_uint32(value), (guint32)G_MAXINT), PROP_GESTURE_HEIGHT);
   }
 }
 

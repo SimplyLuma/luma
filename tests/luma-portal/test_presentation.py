@@ -154,13 +154,18 @@ class Backend(unittest.TestCase):
         self.backend.update(shell=TABLET, bars=BARS)
         self.assertEqual(self.connection.signals, [])
         # Tablet to desktop: the Shell writes 0/0 after the switch.
-        self.backend.update(shell=dict(TABLET, Presentation="desktop", Posture="desktop"))
+        self.backend.update(shell=dict(TABLET, Presentation="desktop", Posture="desktop",
+                                       InputCapabilities={"touchscreen": False}))
         self.assertEqual(self.changed(), {"mode": "desktop", "presentation": "desktop",
-                                          "status-height": 0, "gesture-height": 0})
+                                          "status-height": 0, "gesture-height": 0,
+                                          "touchscreen": False})
+        # Insets go out before the mode they belong to.
+        self.assertEqual(self.connection.signals[-1][2][1], "mode")
         self.connection.signals.clear()
         self.backend.update(bars={"schema": 1, "mode": "desktop", "top": 0, "bottom": 0})
         self.assertEqual(self.connection.signals, [])
-        self.backend.update(shell=dict(TABLET, Presentation="desktop", Posture="tv"))
+        self.backend.update(shell=dict(TABLET, Presentation="desktop", Posture="tv",
+                                       InputCapabilities={"touchscreen": False}))
         self.assertEqual(self.changed(), {"mode": "tv"})
 
     def test_bars_change_alone(self):

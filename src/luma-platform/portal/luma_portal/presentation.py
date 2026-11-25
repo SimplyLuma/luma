@@ -101,9 +101,9 @@ def presentation_settings(shell: Mapping[str, Any] | None,
     # (the Shell writes it on change only) must not inset a desktop window.
     if presentation != "desktop" and bars is not None:
         status, gesture = _height(bars.get("top")), _height(bars.get("bottom"))
+    # Insertion order is emission order: insets and input before the mode,
+    # so a reader that relayouts on `mode` already has the new insets.
     settings = {
-        "mode": GLib.Variant("s", mode),
-        "presentation": GLib.Variant("s", presentation),
         "status-height": GLib.Variant("u", status),
         "gesture-height": GLib.Variant("u", gesture),
     }
@@ -111,6 +111,8 @@ def presentation_settings(shell: Mapping[str, Any] | None,
     touch = capabilities.get("touchscreen") if isinstance(capabilities, Mapping) else None
     if isinstance(touch, bool):
         settings["touchscreen"] = GLib.Variant("b", touch)
+    settings["presentation"] = GLib.Variant("s", presentation)
+    settings["mode"] = GLib.Variant("s", mode)
     return settings
 
 
