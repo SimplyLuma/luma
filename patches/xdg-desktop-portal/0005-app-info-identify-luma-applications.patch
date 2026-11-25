@@ -70,7 +70,7 @@ new file mode 100644
 index 0000000..6c17eb2
 --- /dev/null
 +++ b/src/xdp-app-info-luma.c
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,377 @@
 +/*
 + * Copyright © 2026 Project Luma
 + *
@@ -187,6 +187,45 @@ index 0000000..6c17eb2
 +  return theirs && ours && g_str_equal (theirs, ours);
 +}
 +
++/* The process start time (field 22 of /proc/PID/stat), or NULL. */
++static char *
++start_time (guint32 pid)
++{
++  g_autofree char *stat_text = read_proc ((int) pid, "stat");
++  const char *rest;
++  g_auto(GStrv) fields = NULL;
++
++  if (!stat_text || !(rest = strrchr (stat_text, ')')))
++    return NULL;
++  fields = g_strsplit (rest + 2, " ", 0);
++  /* After the command: state is field 3, start time field 22. */
++  return g_strv_length (fields) > 19 ? g_strdup (fields[19]) : NULL;
++}
++
++/* The verified owner, kept until the name changes hands or its process is
++ * no longer the one that was checked, so a lookup costs one Identify call. */
++G_LOCK_DEFINE_STATIC (verified_owner);
++static char *verified_owner_name;
++static guint32 verified_owner_pid;
++static char *verified_owner_start;
++static guint verified_owner_watch;
++
++static void
++forget_verified_owner (GDBusConnection *connection,
++                       const char      *sender_name,
++                       const char      *object_path,
++                       const char      *interface_name,
++                       const char      *signal_name,
++                       GVariant        *parameters,
++                       gpointer         user_data)
++{
++  G_LOCK (verified_owner);
++  g_clear_pointer (&verified_owner_name, g_free);
++  g_clear_pointer (&verified_owner_start, g_free);
++  verified_owner_pid = 0;
++  G_UNLOCK (verified_owner);
++}
++
 +/* The unique name of the installer's permission service, once its owner is
 + * shown to be that service by its process: the root-owned
 + * /usr/libexec/luma-app-permissions, run by its own user unit, on this
@@ -204,6 +243,8 @@ index 0000000..6c17eb2
 +  g_autofree char *cmdline = NULL;
 +  g_autofree char *cmdline_path = NULL;
 +  g_autofree char *expected_unit = NULL;
++  g_autofree char *started = NULL;
++  g_autofree char *started_after = NULL;
 +  g_autoptr(GVariant) values = NULL;
 +  g_autoptr(GVariant) index_value = NULL;
 +  struct stat program;
@@ -211,6 +252,29 @@ index 0000000..6c17eb2
 +  guint32 owner_pid = 0;
 +  int pidfd = -1;
 +  gboolean verified;
++
++  G_LOCK (verified_owner);
++  if (verified_owner_watch == 0)
++    verified_owner_watch =
++      g_dbus_connection_signal_subscribe (bus, "org.freedesktop.DBus", "org.freedesktop.DBus",
++                                          "NameOwnerChanged", "/org/freedesktop/DBus",
++                                          LUMA_PERMISSIONS_NAME, G_DBUS_SIGNAL_FLAGS_NONE,
++                                          forget_verified_owner, NULL, NULL);
++  if (verified_owner_name != NULL)
++    {
++      g_autofree char *now = start_time (verified_owner_pid);
++
++      if (now && g_strcmp0 (now, verified_owner_start) == 0)
++        {
++          char *cached = g_strdup (verified_owner_name);
++
++          G_UNLOCK (verified_owner);
++          return cached;
++        }
++      g_clear_pointer (&verified_owner_name, g_free);
++      g_clear_pointer (&verified_owner_start, g_free);
++    }
++  G_UNLOCK (verified_owner);
 +
 +  g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
 +                               "org.freedesktop.DBus", "StartServiceByName",
@@ -241,13 +305,20 @@ index 0000000..6c17eb2
 +  if (index_value && fds)
 +    pidfd = g_unix_fd_list_get (fds, g_variant_get_handle (index_value), NULL);
 +
++  /* Without a pidfd, the start time read before and after the checks is
++   * what shows the pid still names the same process. */
++  started = start_time (owner_pid);
 +  cgroup = read_proc ((int) owner_pid, "cgroup");
 +  expected_unit = g_strconcat ("/" LUMA_PERMISSIONS_UNIT, "\n", NULL);
 +  cmdline_path = g_strdup_printf ("/proc/%u/cmdline", owner_pid);
 +  if (!g_file_get_contents (cmdline_path, &cmdline, &length, NULL))
 +    g_clear_pointer (&cmdline, g_free);
 +
-+  verified = owner_pid > 0 &&
++  /* luma-app-permissions is a Python script run through its "#!/usr/bin/python3"
++   * line: argv[0] is the interpreter, argv[1] the program. A shebang that adds
++   * an option (python3 -I) moves the program to argv[2]; change the two
++   * together. */
++  verified = owner_pid > 0 && started != NULL &&
 +             (pidfd < 0 || pidfd_pid (pidfd) == (int) owner_pid) &&
 +             cgroup != NULL && g_str_has_suffix (cgroup, expected_unit) &&
 +             same_link ((int) owner_pid, "ns/mnt") &&
@@ -257,7 +328,9 @@ index 0000000..6c17eb2
 +               g_str_equal (cmdline + strlen (cmdline) + 1, LUMA_PERMISSIONS_PROGRAM))) &&
 +             stat (LUMA_PERMISSIONS_PROGRAM, &program) == 0 &&
 +             S_ISREG (program.st_mode) && program.st_uid == 0 &&
-+             (program.st_mode & 022) == 0 &&
++             (program.st_mode & 022) == 0;
++  started_after = start_time (owner_pid);
++  verified = verified && g_strcmp0 (started, started_after) == 0 &&
 +             (pidfd < 0 || pidfd_pid (pidfd) == (int) owner_pid);
 +  if (pidfd >= 0)
 +    close (pidfd);
@@ -268,6 +341,14 @@ index 0000000..6c17eb2
 +                   "%s is not held by Luma's permission service", LUMA_PERMISSIONS_NAME);
 +      return NULL;
 +    }
++
++  G_LOCK (verified_owner);
++  g_free (verified_owner_name);
++  g_free (verified_owner_start);
++  verified_owner_name = g_strdup (owner);
++  verified_owner_start = g_strdup (started);
++  verified_owner_pid = owner_pid;
++  G_UNLOCK (verified_owner);
 +
 +  return g_steal_pointer (&owner);
 +}
