@@ -242,6 +242,12 @@ export function barsStepAside(mode, {clientFullscreen = false, home = false, pee
     return (mode === 'tablet' || mode === 'mobile') && clientFullscreen && !home && !peek;
 }
 
+// The notification lip steps aside with the bars. A critical notification
+// (an incoming call, an alarm) still comes up over the application.
+export function lipStepsAside(barsAside, {critical = false} = {}) {
+    return Boolean(barsAside) && !critical;
+}
+
 // Logical height of the top-edge band a peek pull starts in. Thin, so the
 // application keeps its own controls below it.
 const PEEK_EDGE = 20;

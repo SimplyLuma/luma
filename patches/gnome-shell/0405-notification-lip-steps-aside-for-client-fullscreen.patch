@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Wed, 25 Nov 2026 23:00:00 -0600
+Subject: [PATCH] Notifications: the lip steps aside for a client's own
+ fullscreen
+
+NotificationLip.setStepAside(aside), called by the handheld presentation
+while the status and gesture bars step aside (Tablet and Mobile, the
+focused window asked for fullscreen itself, no peek). While aside the lip
+is hidden and not reactive, an open tray closes and a showing card rests;
+arrivals wait in the tray. A critical notification (an incoming call, an
+alarm) still comes up as a card over the application and the lip hides
+again when it rests. The rule is lipStepsAside() in
+lumaPresentation/layout.js.
+---
+ js/ui/lumaNotificationBeacon.js | 22 ++++++++++++++++++++--
+ 1 file changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
+index aaebe86..6b4b5e4 100644
+--- a/js/ui/lumaNotificationBeacon.js
++++ b/js/ui/lumaNotificationBeacon.js
+@@ -16,7 +16,7 @@ import * as MessageTray from './messageTray.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
+ import {peekCast} from './lumaCast.js';
+ import {LumaIconMask} from './iconMask.js';
+-import {notificationAccess} from './lumaPresentation/layout.js';
++import {lipStepsAside, notificationAccess} from './lumaPresentation/layout.js';
+ import {displayExclusions, statusInsets, surfaceInsets} from './lumaPresentation/safeAreas.js';
+ 
+ const MORPH_TIME = 460;
+@@ -175,6 +175,21 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+     get dnd() { return !this._settings.get_boolean('show-banners'); }
+     get isOpen() { return this._state === 'tray'; }
+     get state() { return this._state; }
++    get steppedAside() {
++        return lipStepsAside(this._stepAside, {critical: this._current?.urgency === MessageTray.Urgency.CRITICAL});
++    }
++
++    // Tablet and Mobile hand the screen to an application that asked for
++    // fullscreen itself: the lip steps aside with the status bar and comes
++    // back with it on a peek (Main.presentation). Critical notifications
++    // (an incoming call, an alarm) still come up over the application.
++    setStepAside(aside) {
++        aside = Boolean(aside);
++        if (this._stepAside === aside) return;
++        this._stepAside = aside;
++        if (this.steppedAside) { this.close(); this._rest(false); }
++        this._render();
++    }
+ 
+     _watch(source) {
+         if (this._sources.has(source)) return;
+@@ -231,6 +246,8 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+     // identity and notification policy have been resolved by the daemon.
+     receive(notification, quiet = false) {
+         if (mobileLock() && (!notificationsAvailable() || !notification.source.policy.showInLockScreen)) return;
++        if (lipStepsAside(this._stepAside, {critical: notification.urgency === MessageTray.Urgency.CRITICAL}))
++            quiet = true;
+         this._fresh = true;
+         this._breaths = BREATHS;
+         this._queueSync();
+@@ -461,7 +478,8 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+         const monitor = Main.layoutManager.primaryMonitor;
+         if (!monitor) return;
+         this.visible = notificationsAvailable() &&
+-            !peekCast()?.isMonitorCaptured(monitor.index);
++            !peekCast()?.isMonitorCaptured(monitor.index) && !this.steppedAside;
++        this.reactive = !this.steppedAside;
+         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+         const bottom = Main.shelf?.edgeOfIsland('dock') === 'top';
+         if (this._bottomAnchored !== bottom) {

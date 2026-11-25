@@ -855,8 +855,15 @@ export class Presentation {
         if (this._destroyed) return;
         const unlocked = !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter;
         this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
+        this._syncLipStepAside(unlocked);
         this._syncGestureVisibility();
         this._tasks?.sync();
+    }
+
+    // The notification lip steps aside with the bars; critical notifications
+    // still come up over the application (lipStepsAside()).
+    _syncLipStepAside(unlocked) {
+        peekNotificationLip()?.setStepAside?.(unlocked && this._barsStepAside());
     }
 
     // Peeked bars stay while the pull lasts (holding) and PEEK_MS after it,
@@ -950,6 +957,7 @@ export class Presentation {
             else this._releaseStatus();
         }
         this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
+        this._syncLipStepAside(unlocked);
         this._syncGestureVisibility();
         if (!unlocked) { this._home.hide(); this._handheldOptions.close(); }
         if (!unlocked) this._editor.setEditing(false);
@@ -1455,6 +1463,7 @@ export class Presentation {
 
     destroy() {
         this._destroyed = true;
+        peekNotificationLip()?.setStepAside?.(false);
         for (const [window, ids] of this._initialWindows)
             ids.forEach(id => window.disconnect(id));
         this._initialWindows.clear();
