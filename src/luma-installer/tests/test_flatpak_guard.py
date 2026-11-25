@@ -203,12 +203,16 @@ class Declarations(unittest.TestCase):
 
             def run(*command):
                 return subprocess.run(command, cwd=build, env=env, capture_output=True, text=True, check=True).stdout
-            run("flatpak", "build-finish", "app", "--command=x", "--filesystem=xdg-data/luma/installer/permission-backups",
-                "--filesystem=xdg-data/luma/installer:ro", "--filesystem=~/.local/share/luma/x",
-                "--filesystem=xdg-run/luma-permissions/views", "--filesystem=xdg-documents")
-            run("flatpak", "build-export", "--disable-sandbox", "repo", "app")
-            run("flatpak", "build-bundle", "repo", "e.flatpak", "org.luma.Evil")
-            run("flatpak", "install", "-y", "--user", "--no-deps", "--bundle", "e.flatpak")
+            try:
+                run("flatpak", "build-finish", "app", "--command=x",
+                    "--filesystem=xdg-data/luma/installer/permission-backups",
+                    "--filesystem=xdg-data/luma/installer:ro", "--filesystem=~/.local/share/luma/x",
+                    "--filesystem=xdg-run/luma-permissions/views", "--filesystem=xdg-documents")
+                run("flatpak", "build-export", "--disable-sandbox", "repo", "app")
+                run("flatpak", "build-bundle", "repo", "e.flatpak", "org.luma.Evil")
+                run("flatpak", "install", "-y", "--user", "--no-deps", "--bundle", "e.flatpak")
+            except subprocess.CalledProcessError as error:
+                self.skipTest(f"flatpak cannot install a test bundle here: {error.stderr[-200:]}")
             # Someone writes the app's own override to give a guarded place back.
             run("flatpak", "override", "--user", "--filesystem=xdg-data/luma/installer/permission-backups", "org.luma.Evil")
             with mock.patch.dict(os.environ, env), mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", build / "none"):
