@@ -1,25 +1,40 @@
 {
   "ubuntu-24.04": {
-    "rows": 7000,
-    "inspected_rows": 1252,
-    "download_bytes": 4333589674,
+    "candidates": 7000,
     "unanimous": 5441,
-    "disagree": 442,
-    "no-metadata": 1039,
-    "metadata-conflict": 78,
-    "audited": 272,
-    "queued": 1831
+    "queue": 975,
+    "queue_by_reason": {
+      "disagree": 442,
+      "metadata-conflict": 78,
+      "no-vote-harm": 455
+    },
+    "marked_for_review": 834,
+    "long_tail": 141,
+    "audit": 301,
+    "harmless_without_vote": 584,
+    "coverage_now": 0.7847009497982755,
+    "coverage_after_review": 0.918911684517019,
+    "coverage_with_safe_defaults": 0.9984358675157724,
+    "coverage_after_review_of_all_popcon": 0.3803124565351547,
+    "coverage_now_of_all_popcon": 0.32476629788433614,
+    "weight": "Debian popcon installs (by_inst)"
   },
   "fedora-45": {
-    "rows": 3000,
-    "inspected_rows": 1270,
-    "download_bytes": 10667833305,
-    "unanimous": 1454,
-    "disagree": 294,
-    "no-metadata": 1232,
-    "metadata-conflict": 20,
-    "audited": 73,
-    "queued": 1619
-  },
-  "note": "after the Section and rpm Group votes (curate.py --recompute); queued includes the audit sample"
+    "candidates": 3000,
+    "unanimous": 1259,
+    "queue": 778,
+    "queue_by_reason": {
+      "disagree": 227,
+      "metadata-conflict": 19,
+      "no-vote-harm": 532
+    },
+    "marked_for_review": 666,
+    "long_tail": 112,
+    "audit": 111,
+    "harmless_without_vote": 963,
+    "coverage_now": 0.263753820505696,
+    "coverage_after_review": 0.51549041400389,
+    "coverage_with_safe_defaults": 0.9922200611280911,
+    "weight": "proxy: (1 + reverse dependencies within the list) x 4 for a mandatory/default comps member, x 2 for an optional one"
+  }
 }
