@@ -3,13 +3,26 @@
 // 0049, MetaWindow:client-fullscreen) hides the status bar and the home
 // gesture bar; a pull from the top edge peeks them for a few seconds; leaving
 // fullscreen brings them back. Desktop is unchanged.
-// Run: node client-fullscreen-bars.js
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
+// Run: gjs -m client-fullscreen-bars.js (node client-fullscreen-bars.js works too).
 import {barsStepAside, peekPull} from '../../../src/luma-shell-presentation/layout.js';
 
-const read = path => fs.readFileSync(new URL(`../../../src/luma-shell-presentation/${path}`, import.meta.url), 'utf8');
+const gjs = typeof globalThis.ARGV !== 'undefined';
+const files = gjs ? (await import('gi://GLib')).default : await import('node:fs');
+const read = path => {
+    if (!gjs) return files.readFileSync(new URL(`../../../src/luma-shell-presentation/${path}`, import.meta.url), 'utf8');
+    const here = files.path_get_dirname(files.filename_from_uri(import.meta.url)[0]);
+    const file = files.build_filenamev([here, '..', '..', '..', 'src', 'luma-shell-presentation', path]);
+    return new TextDecoder().decode(files.file_get_contents(file)[1]);
+};
+const fail = message => { throw new Error(message); };
+const assert = {
+    ok: (value, message) => value || fail(message ?? 'expected a true value'),
+    equal: (actual, expected, message) => actual === expected ||
+        fail(`${message ?? 'equal'}: ${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`),
+    deepEqual: (actual, expected, message) => JSON.stringify(actual) === JSON.stringify(expected) ||
+        fail(`${message ?? 'deepEqual'}: ${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`),
+    match: (text, pattern, message) => pattern.test(text) || fail(message ?? `${pattern} not found`),
+};
 const source = read('presentation.js');
 const between = (text, start, end) => {
     const from = text.indexOf(start), to = text.indexOf(end, from);
@@ -49,14 +62,16 @@ const GLib = {
     timeout_add(_priority, ms, callback) { timers.set(++serial, {ms, callback}); return serial; },
     source_remove(id) { assert.ok(timers.delete(id), 'removes a live source'); },
 };
-const context = vm.createContext({Main, GLib, barsStepAside, peekNotificationLip: () => null});
-vm.runInContext(`${between(source, 'const PEEK_MS', '\n')}
+// The presentation's code runs with only these names in scope (and the
+// language's own globals), as node:vm gave it before.
+const context = {};
+new Function('Main', 'GLib', 'barsStepAside', 'peekNotificationLip', `${between(source, 'const PEEK_MS', '\n')}
 ${between(source, 'function clientFullscreen(window)', '\nfunction button')}
 this.clientFullscreen = clientFullscreen; this.PEEK_MS = PEEK_MS;
 this.Fixture = class {
 ${between(source, '    // Tablet and Mobile give the screen to an application', '    _syncStatusCompositing()')}
 ${between(source, '    _syncGestureVisibility()', '    _setStatusWindow(window)')}
-}`, context);
+}`).call(context, Main, GLib, barsStepAside, () => null);
 const runTimers = () => {
     const due = [...timers]; timers.clear();
     for (const [id, {ms, callback}] of due) if (callback()) timers.set(id, {ms, callback});
