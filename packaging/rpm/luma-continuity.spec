@@ -142,6 +142,9 @@ node shell/test-notification-export.mjs
   filesystem. The agent's values are read by Connect, the person's programs,
   and (enabled, phones-reachable, account only) Phone, Notes, Tasks and
   Contacts.
+- Luma's launcher sandboxes (app-luma-* scopes, host D-Bus proxies) are
+  never native Connect1 callers. Native Connect is named by its app scope,
+  which is same-user trust.
 
 * Wed Nov 04 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.68.experiment
 - Connect in TV posture: sign-in, pairing and device pages for the remote,

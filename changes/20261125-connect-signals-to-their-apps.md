@@ -1,7 +1,7 @@
 ---
 type: security
 component: Connect
-packages: [luma-continuity, prairie-core-apps, luma-developer-platform]
+packages: [luma-continuity, prairie-core-apps, luma-developer-platform, luma-ari]
 highlight: false
 ---
 Summary: Phone notifications and link status reach only the apps that need them

@@ -8,8 +8,11 @@ property anyone could Get and a PropertiesChanged everyone heard. Now:
   the Shell's dock, Settings, the app's native UI) read every value. That is
   same-user trust, not a boundary: such a program can read the app's files;
 * the app's own sandbox (a Flatpak whose /.flatpak-info, written by flatpak
-  and bound read-only into its D-Bus proxy, names the agent's app) reads
-  every value;
+  and bound read-only into its D-Bus proxy, names the agent's app; for a
+  signed Luma app also its signed deployment, authenticate()) reads every
+  value;
+* a process Luma's launchers sandbox (an app-luma-* scope, or a host
+  xdg-dbus-proxy that is not a Flatpak's) is a sandbox, never the host;
 * an app the agent names as bound (``bound``), and only once the installer's
   authenticate() has shown it is that signed Luma app, reads the ``shared``
   values only;
@@ -81,6 +84,33 @@ def _shell_unit(pid: int, proc: Path) -> bool:
     return re.fullmatch(r"org\.gnome\.Shell@[A-Za-z0-9_-]+\.service", leaf) is not None
 
 
+def _launcher_sandbox(pid: int, proc: Path) -> bool:
+    """A process Luma's own launchers sandbox, whatever its filesystem looks
+    like: one in an app-luma-* scope (store apps, capsules, AppImages), or a
+    D-Bus proxy (xdg-dbus-proxy) that is not a Flatpak's. Today those proxies
+    filter these names out; the identity rule does not rely on that."""
+    try:
+        lines = (proc / str(pid) / "cgroup").read_text().strip().splitlines()
+    except OSError:
+        return True
+    leaf = lines[-1].rstrip("/").rsplit("/", 1)[-1] if lines else ""
+    if leaf.startswith("app-luma-") and leaf.endswith(".scope"):
+        return True
+    try:
+        executable = os.readlink(proc / str(pid) / "exe").removesuffix(" (deleted)")
+    except OSError:
+        return False
+    return os.path.basename(executable) in {"xdg-dbus-proxy", "flatpak-dbus-proxy"}
+
+
+def _signed_luma_app(app_id: str) -> bool:
+    try:
+        from luma_installer.native_app_roles import APPS
+    except ImportError:
+        return False
+    return app_id in APPS
+
+
 def classify(app_id: str, bound: frozenset[str], *, pid: int, proc: Path = Path("/proc"),
              authenticate: Callable[[], str] | None = None,
              owns_shell: Callable[[], bool] | None = None) -> str | None:
@@ -93,9 +123,16 @@ def classify(app_id: str, bound: frozenset[str], *, pid: int, proc: Path = Path(
             return ALL
         return None
     if name == "":
-        return ALL
+        return None if _launcher_sandbox(pid, proc) else ALL
     if name == app_id:
-        return ALL
+        # A signed Luma app's ID is matched by its signed deployment too: a
+        # Flatpak from another source can carry the same ID.
+        if not _signed_luma_app(app_id):
+            return ALL
+        try:
+            return ALL if authenticate is not None and authenticate() == app_id else None
+        except Exception:  # noqa: BLE001 -- unsigned or altered
+            return None
     if name in bound and authenticate is not None:
         try:
             return SHARED if authenticate() == name else None

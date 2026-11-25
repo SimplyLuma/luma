@@ -28,6 +28,24 @@ def _host_app(pid):
     return match.group(1).replace('\\x2d', '-') if match else ''
 
 
+def _launcher_sandbox(pid, proc=Path('/proc')):
+    """Luma's launchers sandbox store apps, capsules and AppImages in an
+    app-luma-* scope and run their D-Bus proxy on the host: either is a
+    sandbox, never a native caller, whatever the proxy's filter allows."""
+    try:
+        line = (proc / str(pid) / 'cgroup').read_text().strip().splitlines()[-1]
+    except (OSError, IndexError):
+        return True
+    leaf = line.rstrip('/').rsplit('/', 1)[-1]
+    if leaf.startswith('app-luma-') and leaf.endswith('.scope'):
+        return True
+    try:
+        executable = os.readlink(proc / str(pid) / 'exe').removesuffix(' (deleted)')
+    except OSError:
+        return False
+    return os.path.basename(executable) in {'xdg-dbus-proxy', 'flatpak-dbus-proxy'}
+
+
 def _same_host(pid):
     try:
         root, host = Path(f'/proc/{pid}/root').stat(), Path('/proc/self/root').stat()
@@ -42,8 +60,14 @@ def require_connect_if_sandbox(connection, sender, method):
 
     Returns (app, sandboxed): the signed app a sandbox proved, or the app
     scope a native caller runs in. A caller without a sandbox file must see
-    this session's own filesystem: a process in another mount namespace (a
-    sandbox of another kind) is not native."""
+    this session's own filesystem and not be one of Luma's launcher
+    sandboxes: a process in another mount namespace, in an app-luma-* scope,
+    or a host xdg-dbus-proxy is not native.
+
+    A native caller is named by its app scope. That is same-user trust, not a
+    proof: any program of the person can start itself in Connect's scope (the
+    user's systemd manages those scopes), so a native "Connect" is whoever
+    the person runs as Connect."""
     from gi.repository import GLib, Gio
     def credential(method):
         return connection.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
@@ -58,7 +82,7 @@ def require_connect_if_sandbox(connection, sender, method):
         with Path(f'/proc/{pid}/root/.flatpak-info').open() as stream:
             stream.read(1)
     except FileNotFoundError:
-        if not _same_host(pid):
+        if not _same_host(pid) or _launcher_sandbox(pid):
             raise PermissionError('Connect callers outside a Flatpak must be this session\'s own programs.')
         app = _host_app(pid)
         if _start(pid) != before: raise PermissionError('Connect caller changed.')

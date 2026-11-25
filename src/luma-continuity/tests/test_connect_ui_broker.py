@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
 import os
+from pathlib import Path
 import threading
 import unittest
 from types import SimpleNamespace
@@ -117,5 +118,20 @@ class ReplyGoesToConnectOnly(unittest.TestCase):
         destinations = [call.args[0] for call in daemon.connection.emit_signal.call_args_list]
         self.assertEqual(destinations, [':1.40'])
         self.assertNotIn(None, destinations)
+
+
+class LauncherSandboxesAreNotNative(unittest.TestCase):
+    def test_app_luma_scopes_and_host_dbus_proxies(self):
+        import tempfile
+        from luma_continuity import connect_ui_broker
+        for leaf, exe, expected in (('app-luma-tool-42.scope', '/usr/bin/tool', True),
+                                    ('app-gnome-x-1.scope', '/usr/bin/xdg-dbus-proxy', True),
+                                    ('app-gnome-x-1.scope', '/usr/bin/python3', False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp) / '9'
+                base.mkdir()
+                (base / 'cgroup').write_text(f'0::/user.slice/user@1000.service/app.slice/{leaf}\n')
+                os.symlink(exe, base / 'exe')
+                self.assertIs(connect_ui_broker._launcher_sandbox(9, Path(tmp)), expected, (leaf, exe))
 
 if __name__=='__main__':unittest.main()

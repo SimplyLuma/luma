@@ -37,6 +37,7 @@ class Classify(unittest.TestCase):
         return agent_readers.classify(APP, frozenset({BOUND}), pid=77, proc=self.proc, **kwargs)
 
     def test_the_persons_programs_read_everything(self):
+        (self.base / 'cgroup').write_text('0::/user.slice/user@1000.service/app.slice/app-gnome-x-1.scope\n')
         os.symlink('/', self.base / 'root')
         os.symlink(os.readlink('/proc/self/ns/mnt'), self.base / 'ns/mnt')
         self.assertEqual(self.classify(), agent_readers.ALL)
@@ -66,6 +67,38 @@ class Classify(unittest.TestCase):
         # Unreadable (non-dumpable): neither a root nor a sandbox file can be seen.
         self.assertEqual(self.classify(owns_shell=lambda: True), agent_readers.ALL)
         self.assertIsNone(self.classify(owns_shell=lambda: False))
+
+
+class LauncherSandboxes(Classify):
+    """Luma's launcher sandboxes are never the host, whatever their filesystem."""
+
+    def host_like(self):
+        os.symlink('/', self.base / 'root')
+        os.symlink(os.readlink('/proc/self/ns/mnt'), self.base / 'ns/mnt')
+
+    def test_an_app_luma_scope_is_a_sandbox(self):
+        self.host_like()
+        (self.base / 'cgroup').write_text('0::/user.slice/user@1000.service/app.slice/app-luma-tool-42.scope\n')
+        self.assertIsNone(self.classify())
+
+    def test_a_host_dbus_proxy_without_a_sandbox_file_is_a_sandbox(self):
+        self.host_like()
+        (self.base / 'cgroup').write_text('0::/user.slice/user@1000.service/app.slice/app-gnome-x-1.scope\n')
+        os.symlink('/usr/bin/xdg-dbus-proxy', self.base / 'exe')
+        self.assertIsNone(self.classify())
+
+    def test_a_signed_luma_apps_own_sandbox_must_be_its_signed_deployment(self):
+        self.sandbox('org.projectluma.Connect')
+        connect = lambda **kwargs: agent_readers.classify('org.projectluma.Connect', frozenset(), pid=77,
+                                                          proc=self.proc, **kwargs)
+        try:
+            import luma_installer.native_app_roles  # noqa: F401
+        except ImportError:
+            self.skipTest('luma_installer is not importable here')
+        self.assertEqual(connect(authenticate=lambda: 'org.projectluma.Connect'), agent_readers.ALL)
+        self.assertIsNone(connect(authenticate=lambda: 'org.example.Other'))
+        def unsigned(): raise PermissionError('unsigned')
+        self.assertIsNone(connect(authenticate=unsigned))
 
 
 AGENT = textwrap.dedent("""
