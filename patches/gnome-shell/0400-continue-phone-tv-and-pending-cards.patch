@@ -1236,10 +1236,10 @@ index abdcb46..eb8c9e8 100644
              windows: offer.windows,
 diff --git a/js/ui/lumaTvContinue.js b/js/ui/lumaTvContinue.js
 new file mode 100644
-index 0000000..90425c4
+index 0000000..238b5a6
 --- /dev/null
 +++ b/js/ui/lumaTvContinue.js
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,304 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Continue on a TV (ADR-055 §6; design-center mockups/continue, target
 +// tv-home): no prompt. The TV home's hero, the slot that shows what to
@@ -1266,7 +1266,7 @@ index 0000000..90425c4
 +    title_gap: 22, title_size: 128, title_weight: 750, title_tracking: -0.05, title_line: 0.95,
 +    subtitle_gap: 18, subtitle_size: 30, subtitle_weight: 600,
 +    progress_gap: 25, track_width: 520, track_height: 6, track_label_gap: 20, label_size: 24, label_weight: 500,
-+    buttons_gap: 38, button_gap: 16,
++    buttons_gap: 39.5, button_gap: 16,
 +    button_height: 72, button_padding_x: 32, button_radius: 20, button_size: 28, button_weight: 650,
 +    button_icon: 30, button_spacing: 14,
 +    // The artwork's focus point (background-position 50% 40%).
@@ -1527,11 +1527,14 @@ index 0000000..90425c4
 +            const ink = focused ? m('key_ink') : m('ink');
 +            button.style = `height: ${px(HERO.button_height)}; padding: 0 ${px(HERO.button_padding_x)};
 +                border-radius: ${px(HERO.button_radius)};` +
++                // The edge is a ring outside the box (lumaui-tv.css --key-edge),
++                // so focus doesn't change the button's size; at rest the chip
++                // has no edge, only its drop.
 +                (focused
 +                    ? `background-gradient-direction: vertical; background-gradient-start: ${m('key_top')};
-+                       background-gradient-end: ${m('key_bottom')}; border: ${px(1.5)} solid ${m('key_rim')};
-+                       box-shadow: 0 ${px(3)} ${px(10)} ${m('key_drop')};`
-+                    : `background-color: ${m('chip')}; border: ${px(1.5)} solid ${m('chip_rim')};
++                       background-gradient-end: ${m('key_bottom')};
++                       box-shadow: 0 0 0 ${px(1.5)} ${m('key_rim')};`
++                    : `background-color: ${m('chip')};
 +                       box-shadow: 0 ${px(2)} ${px(5)} ${m('chip_drop')};`);
 +            box.style = `spacing: ${px(HERO.button_spacing)};`;
 +            glyph.icon_size = Math.round(HERO.button_icon * tv._u /
