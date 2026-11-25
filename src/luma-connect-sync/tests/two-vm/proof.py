@@ -411,6 +411,7 @@ done
     def s_conflict(self) -> None:
         path = f"$XDG_DATA_HOME/org.gnome.TextEditor/drafts/proof-draft"
         since = self.ssh("b", "date +%s").strip()       # only copies kept by this step count (a reused VM has older ones)
+        before = len(json.loads(self.cli("b", "conflicts") or "[]"))
         for name in ("a", "b"):
             self.user(name, "systemctl --user stop luma-connect-syncd")
         self.sandbox("a", DOC_APP, f'echo "conflict: a" > "{path}"')
@@ -420,7 +421,7 @@ done
         time.sleep(45)
         self.user("b", "systemctl --user start luma-connect-syncd")
         real = f"{HOME}/.var/app/{DOC_APP}/data/org.gnome.TextEditor/drafts/proof-draft"
-        ok, _ = self.wait("merge", lambda: bool(json.loads(self.cli("b", "conflicts"))), 240, 5)
+        ok, _ = self.wait("merge", lambda: len(json.loads(self.cli("b", "conflicts") or "[]")) > before, 240, 5)
         kept = self.ssh("b", f"find {HOME}/.local/share/luma/connect-sync/versions -type f -newermt @{since} "
                              f"-exec grep -l 'conflict: a' {{}} + 2>/dev/null | head -1", check=False).strip()
         self.emit("both changed: b keeps its newer copy and a's copy under versions/", ok and bool(kept) and "conflict: b" in self.ssh("b", f"cat {real}"), kept)
