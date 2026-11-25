@@ -49,7 +49,48 @@ class UserlandSelection(unittest.TestCase):
         self.assertTrue(all("check-valid-until=no" in line for line in sources))
 
 
+    def test_ubuntu_on_arm_reads_the_ports_archive(self):
+        noble = closure.USERLANDS["ubuntu-24.04"]
+        for architecture in ("aarch64", "armhf"):
+            sources = noble.sources_at("", architecture)
+            self.assertEqual(len(sources), 3)
+            self.assertTrue(all(line.startswith("deb http://ports.ubuntu.com/ubuntu-ports noble") for line in sources), sources)
+            self.assertTrue(sources[2].startswith("deb http://ports.ubuntu.com/ubuntu-ports noble-security "))
+        x86 = noble.sources_at("", "x86_64")
+        self.assertTrue(x86[0].startswith("deb http://archive.ubuntu.com/ubuntu noble "))
+        self.assertTrue(x86[2].startswith("deb http://security.ubuntu.com/ubuntu noble-security "))
+        # The snapshot service carries every architecture under one path.
+        self.assertEqual(noble.sources_at("20261101T000000Z", "aarch64"), noble.sources_at("20261101T000000Z", "x86_64"))
+        # Debian has one archive for all architectures.
+        self.assertEqual(closure.USERLANDS["debian-13"].sources_at("", "aarch64"), closure.USERLANDS["debian-13"].sources_at("", "x86_64"))
+        with patch.object(closure, "host_architecture", return_value="aarch64"):
+            self.assertIn("ports.ubuntu.com", noble.sources[0])
+        with patch.object(closure, "host_architecture", return_value="x86_64"):
+            self.assertIn("archive.ubuntu.com", noble.sources[0])
+
+    def test_ubuntu_bootstrap_on_arm_uses_ports(self):
+        with tempfile.TemporaryDirectory() as keys:
+            (Path(keys) / "ubuntu-archive-keyring.gpg").write_bytes(b"key")
+            with patch.dict("os.environ", {"LUMA_USERLAND_KEYS": keys}):
+                arm = closure.debootstrap_command(closure.USERLANDS["ubuntu-24.04"], Path("/r"), Path("/c"), "aarch64")
+                x86 = closure.debootstrap_command(closure.USERLANDS["ubuntu-24.04"], Path("/r"), Path("/c"), "x86_64")
+        self.assertEqual(arm[-3:], ["noble", "/r", "http://ports.ubuntu.com/ubuntu-ports"])
+        self.assertIn("--arch=arm64", arm)
+        self.assertEqual(x86[-1], "http://archive.ubuntu.com/ubuntu")
+
+
 class Specs(unittest.TestCase):
+    def test_a_32_bit_arm_package_rides_in_an_arm64_tree(self):
+        facts = PackageFacts("deb", "oldapp", "1", "armhf", ("libc6 (>= 2.17)",))
+        with patch.object(closure, "read_package", return_value=facts), \
+                patch.object(closure, "host_architecture", return_value="aarch64"):
+            spec, _candidates = closure.spec_for_file(Path("/x/oldapp.deb"))
+        self.assertEqual((spec.architecture, spec.foreign_architectures), ("aarch64", ("armhf",)))
+        with patch.object(closure, "read_package", return_value=facts), \
+                patch.object(closure, "host_architecture", return_value="x86_64"), \
+                self.assertRaises(closure.InstallerError):
+            closure.spec_for_file(Path("/x/oldapp.deb"))
+
     def test_a_name_with_an_architecture_adds_that_architecture(self):
         spec = closure.spec_for_name("zsnes:i386", "debian-12")
         self.assertEqual((spec.app_id, spec.package, spec.foreign_architectures), ("zsnes", "zsnes:i386", ("i386",)))

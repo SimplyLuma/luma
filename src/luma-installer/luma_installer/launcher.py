@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from . import capsule_display, capsule_identity, capsule_refresh, capsule_scope, capsule_secrets, sandbox_permissions
-from . import sandbox_seccomp, session_boundary
+from . import app_identity, sandbox_seccomp, session_boundary
 from . import capsule_runtime as runtime_policy
 from . import launch_guard
 from .desktop import read_record, safe_id
@@ -340,7 +340,8 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
     display = _start_display(runtime, str(record["sha256"]))
     session = session_boundary.view(runtime, capsule_runtime, dict(os.environ),
                                     accessibility=proxy.accessibility if proxy is not None else None,
-                                    bus_socket=bus_socket, display=display)
+                                    bus_socket=bus_socket, display=display,
+                                    app=app_identity.desktop_app_id(str(record.get("application_id") or record["sha256"])))
     arguments.extend(session.podman())
     if Path("/dev/dri").exists():
         arguments.extend(("--device", "/dev/dri"))
@@ -626,7 +627,8 @@ def _launch_appimage(record: dict[str, object], extra: list[str] | None = None) 
     display = _start_display(runtime, str(record["sha256"]))
     session = session_boundary.view(runtime, capsule_runtime, dict(os.environ),
                                     accessibility=proxy.accessibility if proxy is not None else None,
-                                    bus_socket=bus_socket, display=display)
+                                    bus_socket=bus_socket, display=display,
+                                    app=app_identity.desktop_app_id(str(record.get("application_id") or record["sha256"])))
     if display is not None:
         arguments.extend(("--dir", str(capsule_display.SOCKETS)))
     arguments.extend(session.bubblewrap())

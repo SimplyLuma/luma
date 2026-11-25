@@ -146,6 +146,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
+      - uses: ./.github/actions/release-candidate
+        with:
+          name: streamy-${{ matrix.architecture }}
       - name: Admit the checked LumaUI toolkit
         env:
           GH_TOKEN: ${{ github.token }}

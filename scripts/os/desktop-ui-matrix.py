@@ -7,7 +7,8 @@ import subprocess
 COMPONENTS = ['gnome-control-center', 'nautilus', 'gnome-shell']
 SHARED_FILES = {
     'config/desktop/inputs.env', 'scripts/os/build-desktop-ui.sh',
-    'scripts/os/admit-desktop-toolkit.py', 'scripts/packages/run-in-rpm-builder.sh',
+    'scripts/os/admit-desktop-toolkit.py', 'config/os/desktop-toolkit-cohort.json',
+    'scripts/os/lib/package_releases.py', 'scripts/packages/run-in-rpm-builder.sh',
     'scripts/packages/spec-release.sh', 'scripts/packages/patch-series.sh',
     'scripts/packages/fetch-source-rpm.sh', 'packaging/rpm/luma-developer-platform.spec',
     'packaging/rpm/google-figtree-fonts.spec', 'LICENSE.md',
