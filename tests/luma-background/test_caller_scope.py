@@ -34,6 +34,7 @@ class FakeProc:
         (base / 'ns').mkdir(parents=True)
         (base / 'root').mkdir()
         (base / 'cgroup').write_text('0::/user.slice/user@1000.service/app.slice/app-gnome-x-1.scope\n')
+        self.started('1000')
         (self.root / 'self').mkdir()
         os.symlink('/', self.root / 'self' / 'root')
         (self.root / 'self' / 'ns').mkdir()
@@ -42,14 +43,23 @@ class FakeProc:
     def base(self):
         return self.root / str(self.pid)
 
+    def started(self, start):
+        fields = ['S'] + ['0'] * 18 + [start] + ['0'] * 30
+        (self.root / str(self.pid) / 'stat').write_text(f'{self.pid} (x) {" ".join(fields)}\n')
+
     def cleanup(self):
         shutil.rmtree(self.root, ignore_errors=True)
 
 
-def resolver(proc, authenticate=None):
+def credentials(proc, extra=None, fds=None):
+    values = {'UnixUserID': GLib.Variant('u', os.getuid()), 'ProcessID': GLib.Variant('u', proc.pid)}
+    values.update(extra or {})
+    return GLib.Variant('(a{sv})', (values,)), fds
+
+
+def resolver(proc, authenticate=None, **kwargs):
     connection = mock.Mock()
-    connection.call_sync.return_value = GLib.Variant('(a{sv})', ({
-        'UnixUserID': GLib.Variant('u', os.getuid()), 'ProcessID': GLib.Variant('u', proc.pid)},))
+    connection.call_with_unix_fd_list_sync.return_value = credentials(proc, **kwargs)
     return IdentityResolver(connection, proc=proc.root, authenticate=authenticate)
 
 
@@ -71,6 +81,35 @@ class IdentityFailsClosed(unittest.TestCase):
         with self.assertRaises(IdentityError):
             resolver(self.proc).resolve(':1.5')
         info.write_text('[Application]\nname=../evil\n')
+        with self.assertRaises(IdentityError):
+            resolver(self.proc).resolve(':1.5')
+
+    def test_a_named_but_undelivered_process_descriptor_is_refused(self):
+        class Broken:
+            def get_length(self):
+                return 1
+
+            def get(self, _index):
+                raise GLib.Error('invalid descriptor')
+
+        for extra, fds in (({'ProcessFD': GLib.Variant('h', 0)}, None),
+                           ({'ProcessFD': GLib.Variant('h', 2)}, Gio.UnixFDList.new()),
+                           ({'ProcessFD': GLib.Variant('h', 0)}, Broken())):
+            with self.subTest(extra=extra, fds=fds), self.assertRaises(IdentityError):
+                resolver(self.proc, extra=extra, fds=fds).resolve(':1.5')
+
+    def test_without_a_process_descriptor_the_pid_is_held_by_its_start_time(self):
+        self.assertFalse(resolver(self.proc).resolve(':1.5').sandboxed)
+        resolve = resolver(self.proc)
+        real = resolve._resolve
+
+        def reused(*args):
+            self.proc.started('2000')  # the pid now names another process
+            return real(*args)
+
+        with mock.patch.object(resolve, '_resolve', reused), self.assertRaises(IdentityError):
+            resolve.resolve(':1.5')
+        (self.proc.base() / 'stat').unlink()
         with self.assertRaises(IdentityError):
             resolver(self.proc).resolve(':1.5')
 
@@ -265,9 +304,7 @@ class NoHiddenShell(unittest.TestCase):
             return real_readlink(path, *args, **kwargs)
 
         resolver_ = resolver(proc)
-        resolver_.connection.call_sync.side_effect = lambda *args: (
-            GLib.Variant('(s)', (':1.5',)) if args[3] == 'GetNameOwner' else GLib.Variant('(a{sv})', ({
-                'UnixUserID': GLib.Variant('u', os.getuid()), 'ProcessID': GLib.Variant('u', proc.pid)},)))
+        resolver_.connection.call_sync.return_value = GLib.Variant('(s)', (':1.5',))
         with mock.patch.object(Path, 'stat', stat), mock.patch.object(identity_module.os, 'readlink', readlink):
             caller = resolver_.resolve(':1.5')
         self.assertEqual(caller.executable, '')

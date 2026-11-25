@@ -42,6 +42,17 @@ class IdentityError(PermissionError):
     pass
 
 
+def _pidfd_pid(fd: int) -> int:
+    """The pid a pidfd refers to; 0 once the process has exited."""
+    try:
+        for line in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
+            if line.startswith("Pid:"):
+                return max(int(line.split()[1]), 0)
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
 @dataclass(frozen=True, slots=True)
 class Caller:
     sender: str
@@ -87,18 +98,47 @@ class IdentityResolver:
             if executable.startswith("/"):
                 self.trusted.setdefault(executable, "")
 
-    def _credentials(self, sender: str) -> tuple[int, int]:
+    def _credentials(self, sender: str) -> tuple[int, int, int]:
+        """(uid, pid, pidfd). pidfd is -1 only when the bus offers none; a bus
+        that names ProcessFD but doesn't deliver it is refused."""
         if not UNIQUE_NAME.fullmatch(sender or ""):
             raise IdentityError("caller has no unique bus name")
-        result = self.connection.call_sync(
+        result, fds = self.connection.call_with_unix_fd_list_sync(
             "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
             "GetConnectionCredentials", GLib.Variant("(s)", (sender,)),
-            GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE, 5_000, None)
+            GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE, 5_000, None, None)
         values = result.unpack()[0]
+        pidfd = -1
+        if "ProcessFD" in values:
+            index = values["ProcessFD"]
+            try:
+                if (isinstance(index, bool) or not isinstance(index, int) or fds is None
+                        or not 0 <= index < fds.get_length()):
+                    raise IdentityError("the bus named a process descriptor it did not deliver")
+                pidfd = fds.get(index)
+            except GLib.Error as error:
+                raise IdentityError("the bus delivered an invalid process descriptor") from error
+            if not isinstance(pidfd, int) or pidfd < 0:
+                raise IdentityError("the bus delivered an invalid process descriptor")
         uid, pid = values.get("UnixUserID"), values.get("ProcessID")
         if not isinstance(uid, int) or not isinstance(pid, int) or pid <= 0:
+            if pidfd >= 0:
+                os.close(pidfd)
             raise IdentityError("the bus did not report the caller's process")
-        return uid, pid
+        return uid, pid, pidfd
+
+    def _start(self, pid: int) -> str | None:
+        try:
+            return (self.proc / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[19]
+        except (OSError, IndexError):
+            return None
+
+    def _held(self, pid: int, pidfd: int, start: str | None) -> bool:
+        """The pid is still the process the bus named: by its pidfd, or, on a
+        bus that offers none, by its start time."""
+        if pidfd >= 0:
+            return _pidfd_pid(pidfd) == pid
+        return start is not None and self._start(pid) == start
 
     def _flatpak_app(self, pid: int) -> str:
         """The Flatpak's app ID; "" for a process that is not one. Anything
@@ -119,10 +159,12 @@ class IdentityResolver:
 
     def _same_host(self, pid: int, unit: str) -> bool:
         """The caller sees the host's own filesystem (root and mount namespace).
-        Unreadable counts as foreign, whatever its unit: gnome-shell has no
-        file capability and is dumpable, and any program can run in a unit
-        named like the Shell's and take org.gnome.Shell (owned with
-        replacement allowed)."""
+        Unreadable counts as foreign, whatever its unit. gnome-shell has no
+        file capability (checked on published nightly commits: only its
+        security.selinux label; Fedora's package sets no %caps), so it is
+        dumpable and readable; an unreadable caller is never the Shell, and
+        any program can run in a unit named like the Shell's and take
+        org.gnome.Shell (owned with replacement allowed)."""
         process, own = self.proc / str(pid), self.proc / "self"
         try:
             root, host = (process / "root").stat(), (own / "root").stat()
@@ -153,7 +195,18 @@ class IdentityResolver:
             return ""
 
     def resolve(self, sender: str) -> Caller:
-        uid, pid = self._credentials(sender)
+        uid, pid, pidfd = self._credentials(sender)
+        try:
+            start = self._start(pid) if pidfd < 0 else None
+            caller = self._resolve(sender, uid, pid)
+            if not self._held(pid, pidfd, start):
+                raise IdentityError("the caller has gone")
+            return caller
+        finally:
+            if pidfd >= 0:
+                os.close(pidfd)
+
+    def _resolve(self, sender: str, uid: int, pid: int) -> Caller:
         if uid != os.getuid():
             raise IdentityError("caller belongs to another user")
         flatpak = self._flatpak_app(pid)

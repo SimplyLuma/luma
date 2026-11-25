@@ -152,6 +152,9 @@ grep -qx 'SystemdService=luma-background-wake.service' \
   filesystem is never trusted by its executable.
 - A same-ID Flatpak exported ahead of a system package's desktop entry no
   longer stops that package's declared agent being generated.
+- A caller is held by its pidfd; a bus that names ProcessFD but doesn't
+  deliver it is refused; only a bus that offers none falls back to the pid,
+  held by its start time.
 - Both bus names are owned with DO_NOT_QUEUE; if either is taken the service
   exits with an error instead of running beside the holder.
 
