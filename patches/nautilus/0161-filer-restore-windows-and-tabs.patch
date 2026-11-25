@@ -1,0 +1,352 @@
+From: Project Luma <engineering@projectluma.org>
+Subject: [PATCH] Filer: windows come back with their tabs after a restart
+
+Adopt LumaRestore (ADR-055). Every Filer window gets the restore key
+filer-<n> (the lowest n not in use) before it is first shown. When the
+shell takes a snapshot, each window saves its tabs' URIs in tab order
+and the selected tab (a search tab saves the folder it searched), and the
+app saves Filer's one view, which is set again before any tab loads.
+When the shell starts Filer to restore it, activate re-creates the
+windows in the snapshot's order with their keys and tabs instead of
+opening Home. A location that isn't reachable (an unmounted disk or
+share, a folder not on this device) opens Home. Only URIs and the view
+are saved, never file contents. Fixture and test runs don't take part.
+
+SPDX-License-Identifier: GPL-3.0-or-later
+
+--- a/src/nautilus-application.c
++++ b/src/nautilus-application.c
+@@ -69,6 +69,7 @@
+ #include "nautilus-localsearch-utilities.h"
+ #include "nautilus-trash-monitor.h"
+ #include "nautilus-ui-utilities.h"
++#include "nautilus-view-info.h"
+ #include "nautilus-window.h"
+ 
+ struct _NautilusApplication
+@@ -183,6 +184,127 @@ menu_provider_init_callback (void)
+     nautilus_module_extension_list_free (providers);
+ }
+ 
++/* Project Luma: LumaRestore (ADR-055). Every Filer window gets the restore
++ * key "filer-<n>", the lowest n no other window has, before it is first
++ * shown; the shell puts the window with that key back where it was. */
++static gboolean
++filer_restore_enabled (void)
++{
++    return !g_test_initialized () && g_getenv ("LUMA_FILER_FIXTURE") == NULL;
++}
++
++static void
++filer_restore_key_window (NautilusApplication *self,
++                          NautilusWindow      *window)
++{
++    if (!filer_restore_enabled ())
++    {
++        return;
++    }
++
++    for (guint n = 1;; n++)
++    {
++        g_autofree char *key = g_strdup_printf ("filer-%u", n);
++        gboolean used = FALSE;
++
++        for (GList *l = self->windows; l != NULL && !used; l = l->next)
++        {
++            used = l->data != window &&
++                   g_strcmp0 (luma_window_get_restore_key (l->data), key) == 0;
++        }
++        if (!used)
++        {
++            luma_window_set_restore_key (GTK_WINDOW (window), key);
++            return;
++        }
++    }
++}
++
++/* Filer has one view for every folder (0048): it is the app's state, set
++ * again before any window loads a location. */
++static void
++filer_restore_save (LumaRestore  *restore,
++                    GVariantDict *state,
++                    gpointer      user_data)
++{
++    guint view_id = g_settings_get_enum (nautilus_preferences,
++                                         NAUTILUS_PREFERENCES_DEFAULT_FOLDER_VIEWER);
++    const char *view = view_id == NAUTILUS_VIEW_LIST_ID ? "list"
++                       : view_id == NAUTILUS_VIEW_COLUMN_ID ? "columns"
++                       : view_id == NAUTILUS_VIEW_GRID_ID ? "grid"
++                       : NULL;
++
++    if (view != NULL)
++    {
++        g_variant_dict_insert (state, "view", "s", view);
++    }
++}
++
++static void
++filer_restore_app (LumaRestore *restore,
++                   const char  *reason,
++                   GVariant    *state,
++                   gpointer     user_data)
++{
++    const char *view = NULL;
++
++    if (state == NULL || !g_variant_is_of_type (state, G_VARIANT_TYPE_VARDICT) ||
++        !g_variant_lookup (state, "view", "&s", &view))
++    {
++        return;
++    }
++
++    gint view_id = g_str_equal (view, "list") ? NAUTILUS_VIEW_LIST_ID
++                   : g_str_equal (view, "columns") ? NAUTILUS_VIEW_COLUMN_ID
++                   : g_str_equal (view, "grid") ? NAUTILUS_VIEW_GRID_ID
++                   : NAUTILUS_VIEW_INVALID_ID;
++
++    if (view_id != NAUTILUS_VIEW_INVALID_ID &&
++        g_settings_get_enum (nautilus_preferences,
++                             NAUTILUS_PREFERENCES_DEFAULT_FOLDER_VIEWER) != view_id)
++    {
++        g_settings_set_enum (nautilus_preferences,
++                             NAUTILUS_PREFERENCES_DEFAULT_FOLDER_VIEWER, view_id);
++    }
++}
++
++static void
++filer_restore_save_window (LumaRestore  *restore,
++                           GtkWindow    *window,
++                           GVariantDict *state,
++                           gpointer      user_data)
++{
++    if (NAUTILUS_IS_WINDOW (window))
++    {
++        nautilus_window_save_restore_state (NAUTILUS_WINDOW (window), state);
++    }
++}
++
++static void
++filer_restore_window (LumaRestore         *restore,
++                      const char          *reason,
++                      const char          *key,
++                      GVariant            *state,
++                      NautilusApplication *self)
++{
++    if (!g_str_has_prefix (key, "filer-"))
++    {
++        return;
++    }
++    for (GList *l = self->windows; l != NULL; l = l->next)
++    {
++        if (g_strcmp0 (luma_window_get_restore_key (l->data), key) == 0)
++        {
++            return;
++        }
++    }
++
++    NautilusWindow *window = nautilus_application_create_window (self, NULL);
++
++    luma_window_set_restore_key (GTK_WINDOW (window), key);
++    nautilus_window_restore_state (window, state);
++}
++
+ NautilusWindow *
+ nautilus_application_create_window (NautilusApplication *self,
+                                     const char          *startup_id)
+@@ -235,6 +357,8 @@ nautilus_application_create_window (NautilusApplication *self,
+         gtk_widget_add_css_class (GTK_WIDGET (window), "devel");
+     }
+ 
++    filer_restore_key_window (self, window);
++
+     g_debug ("Creating a new navigation window");
+ 
+     return window;
+@@ -647,6 +771,14 @@ nautilus_application_activate (GApplication *app)
+         return;
+     }
+ 
++    /* Started by the shell to bring Filer back (a restart, or Continue from
++     * another device): its windows come back with their tabs. */
++    if (filer_restore_enabled () &&
++        luma_restore_restore (luma_restore_get_default (GTK_APPLICATION (app))))
++    {
++        return;
++    }
++
+     files = g_malloc0 (2 * sizeof (GFile *));
+     files[0] = g_file_new_for_path (g_get_home_dir ());
+     nautilus_application_open (app, files, 1, NULL);
+@@ -1004,6 +1136,20 @@ nautilus_application_startup (GApplication *app)
+ 
+     luma_init ();
+ 
++    if (filer_restore_enabled ())
++    {
++        LumaRestore *restore = luma_restore_get_default (GTK_APPLICATION (self));
++
++        g_signal_connect (restore, "save",
++                          G_CALLBACK (filer_restore_save), NULL);
++        g_signal_connect (restore, "restore",
++                          G_CALLBACK (filer_restore_app), NULL);
++        g_signal_connect (restore, "save-window",
++                          G_CALLBACK (filer_restore_save_window), NULL);
++        g_signal_connect (restore, "restore-window",
++                          G_CALLBACK (filer_restore_window), self);
++    }
++
+     g_assert (display == NULL || gdk_display_get_default () == display);
+ 
+     gtk_window_set_default_icon_name (APPLICATION_ID);
+--- a/src/nautilus-window.c
++++ b/src/nautilus-window.c
+@@ -2954,6 +2954,136 @@ nautilus_window_get_locations (NautilusWindow *self)
+     return locations;
+ }
+ 
++/* Project Luma: LumaRestore (ADR-055). A window's state is its tabs'
++ * locations in tab order and the selected tab: URIs only, never what the
++ * files hold. */
++static GFile *
++restore_tab_location (NautilusWindowSlot *slot)
++{
++    GFile *location = nautilus_window_slot_get_location (slot);
++
++    if (location == NULL)
++    {
++        location = nautilus_window_slot_get_pending_location (slot);
++    }
++    if (location == NULL)
++    {
++        return NULL;
++    }
++    if (g_file_has_uri_scheme (location, SCHEME_SEARCH))
++    {
++        /* A search comes back as the folder it searched. */
++        NautilusFilesView *view = nautilus_window_slot_get_current_view (slot);
++        NautilusQuery *query = view != NULL ? nautilus_files_view_get_search_query (view) : NULL;
++
++        return query != NULL ? nautilus_query_get_location (query) : NULL;
++    }
++
++    return g_object_ref (location);
++}
++
++void
++nautilus_window_save_restore_state (NautilusWindow *self,
++                                    GVariantDict   *state)
++{
++    g_auto (GVariantBuilder) tabs = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_STRING_ARRAY);
++    AdwTabPage *selected = adw_tab_view_get_selected_page (self->tab_view);
++    guint n_pages = adw_tab_view_get_n_pages (self->tab_view);
++    guint active = 0;
++    guint saved = 0;
++
++    for (guint i = 0; i < n_pages; i++)
++    {
++        AdwTabPage *page = adw_tab_view_get_nth_page (self->tab_view, i);
++        g_autoptr (GFile) location = restore_tab_location (
++            NAUTILUS_WINDOW_SLOT (adw_tab_page_get_child (page)));
++
++        if (location == NULL)
++        {
++            continue;
++        }
++        g_autofree char *uri = g_file_get_uri (location);
++        if (page == selected)
++        {
++            active = saved;
++        }
++        g_variant_builder_add (&tabs, "s", uri);
++        saved++;
++    }
++    g_variant_dict_insert_value (state, "tabs", g_variant_builder_end (&tabs));
++    g_variant_dict_insert (state, "active", "u", active);
++}
++
++/* A location that isn't here (a disk not plugged in, a share not mounted,
++ * a folder from another device that isn't on this one) opens Home. */
++static gboolean
++restore_location_reachable (GFile *location)
++{
++    static const char * const own_schemes[] =
++    {
++        SCHEME_APPLICATIONS, SCHEME_NETWORK, SCHEME_NETWORK_VIEW,
++        SCHEME_RECENT, SCHEME_STARRED, SCHEME_TRASH, NULL
++    };
++
++    if (g_file_is_native (location))
++    {
++        return g_file_query_file_type (location, G_FILE_QUERY_INFO_NONE, NULL) ==
++               G_FILE_TYPE_DIRECTORY;
++    }
++    for (guint i = 0; own_schemes[i] != NULL; i++)
++    {
++        if (g_file_has_uri_scheme (location, own_schemes[i]))
++        {
++            return TRUE;
++        }
++    }
++
++    g_autoptr (GMount) mount = g_file_find_enclosing_mount (location, NULL, NULL);
++    return mount != NULL;
++}
++
++void
++nautilus_window_restore_state (NautilusWindow *self,
++                               GVariant       *state)
++{
++    g_autofree const char **tabs = NULL;
++    guint active = 0;
++    guint opened = 0;
++
++    if (state != NULL && g_variant_is_of_type (state, G_VARIANT_TYPE_VARDICT))
++    {
++        g_variant_lookup (state, "tabs", "^a&s", &tabs);
++        g_variant_lookup (state, "active", "u", &active);
++    }
++
++    for (guint i = 0; tabs != NULL && tabs[i] != NULL; i++)
++    {
++        g_autoptr (GFile) location = g_file_new_for_uri (tabs[i]);
++
++        if (!restore_location_reachable (location))
++        {
++            g_object_unref (location);
++            location = g_file_new_for_path (g_get_home_dir ());
++        }
++        /* Each tab opens after the one before it. */
++        nautilus_window_open_location_full (self, location,
++                                            opened > 0 ? NAUTILUS_OPEN_FLAG_NEW_TAB : 0,
++                                            NULL);
++        opened++;
++    }
++
++    if (opened == 0)
++    {
++        g_autoptr (GFile) home = g_file_new_for_path (g_get_home_dir ());
++
++        nautilus_window_open_location_full (self, home, 0, NULL);
++        return;
++    }
++
++    AdwTabPage *page = adw_tab_view_get_nth_page (self->tab_view, MIN (active, opened - 1));
++    set_active_slot (self, NAUTILUS_WINDOW_SLOT (adw_tab_page_get_child (page)));
++}
++
+ static void
+ on_is_maximized_changed (GObject    *object,
+                          GParamSpec *pspec,
+--- a/src/nautilus-window.h
++++ b/src/nautilus-window.h
+@@ -77,6 +77,11 @@ nautilus_window_get_active_location (NautilusWindow *self);
+ GList *
+ nautilus_window_get_locations (NautilusWindow *self);
+ 
++void nautilus_window_save_restore_state (NautilusWindow *self,
++                                         GVariantDict   *state);
++void nautilus_window_restore_state      (NautilusWindow *self,
++                                         GVariant       *state);
++
+ void     nautilus_window_show_about_dialog    (NautilusWindow *window);
+ 
+ void nautilus_window_show_operation_notification (NautilusWindow *window,
