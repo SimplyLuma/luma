@@ -42,13 +42,92 @@ def _data_home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 
 
-def declared_filesystems(app_id: str, runner=subprocess.run) -> list[str]:
-    """What the installed bundle itself asks for (its metadata, not overrides)."""
+def declared_metadata(app_id: str, runner=subprocess.run) -> str:
+    """The installed bundle's own metadata (not its overrides)."""
     try:
         done = runner(["flatpak", "info", "--show-metadata", app_id], capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
-        return []
-    return filesystems_from_metadata(done.stdout if done.returncode == 0 else "")
+        return ""
+    return done.stdout if done.returncode == 0 else ""
+
+
+def declared_filesystems(app_id: str, runner=subprocess.run) -> list[str]:
+    """What the installed bundle itself asks for (its metadata, not overrides)."""
+    return filesystems_from_metadata(declared_metadata(app_id, runner))
+
+
+_FS_RANK = {"ro": 0, "create": 1, "rw": 2}
+_BUS_RANK = {"none": 0, "see": 1, "talk": 2, "own": 3}
+_LISTS = ("filesystems", "shared", "sockets", "devices", "features", "persistent")
+
+
+def _keyfile(text: str) -> configparser.ConfigParser:
+    parser = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    parser.optionxform = str  # type: ignore[assignment]
+    parser.read_string(text)
+    return parser
+
+
+def _fs_mode(item: str) -> tuple[str, int]:
+    for mode in ("ro", "create", "rw"):
+        if item.endswith(":" + mode):
+            return item[: -len(mode) - 1], _FS_RANK[mode]
+    return item, _FS_RANK["rw"]
+
+
+def narrow_override(original: str | None, metadata: str) -> str | None:
+    """The person's override as Luma may restore it: never wider than the bundle's own metadata.
+
+    The backup lives in the person's data folder, which an application might
+    have been able to write. Restoring it may only take things away: removals
+    ("!...", "none") stay, and anything given is kept only where the metadata
+    gives the same thing at least as widely. host, home, a bus name, a device
+    the bundle never asked for are dropped."""
+    if original is None:
+        return None
+    try:
+        given, declared = _keyfile(original), _keyfile(metadata)
+    except configparser.Error:
+        return None
+    out = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    out.optionxform = str  # type: ignore[assignment]
+    if given.has_section("Context"):
+        kept: dict[str, str] = {}
+        for key in _LISTS:
+            items = [item.strip() for item in given.get("Context", key, fallback="").split(";") if item.strip()]
+            allowed = [item.strip() for item in declared.get("Context", key, fallback="").split(";") if item.strip()]
+            keep = []
+            for item in items:
+                if item.startswith("!") or key == "persistent":
+                    keep.append(item)
+                elif key == "filesystems":
+                    base, rank = _fs_mode(item)
+                    if any(_fs_mode(other)[0] == base and _fs_mode(other)[1] >= rank for other in allowed):
+                        keep.append(item)
+                elif item in allowed:
+                    keep.append(item)
+            if keep:
+                kept[key] = ";".join(keep) + ";"
+        if kept:
+            out["Context"] = kept
+    for section in ("Session Bus Policy", "System Bus Policy"):
+        if not given.has_section(section):
+            continue
+        kept = {}
+        for name, value in given.items(section):
+            ceiling = declared.get(section, name, fallback="none") if declared.has_section(section) else "none"
+            if _BUS_RANK.get(value.strip(), 99) <= _BUS_RANK.get(ceiling.strip(), 0):
+                kept[name] = value.strip()
+        if kept:
+            out[section] = kept
+    if given.has_section("Environment"):
+        out["Environment"] = dict(given.items("Environment"))  # inside the sandbox only
+    if not out.sections():
+        return ""
+    from io import StringIO
+    stream = StringIO()
+    out.write(stream, space_around_delimiters=False)
+    return stream.getvalue()
 
 
 def filesystems_from_metadata(text: str) -> list[str]:
@@ -113,7 +192,8 @@ def apply(app_id: str, level_name: str, folders: list[str], *, runner=subprocess
     if not _APP_ID.fullmatch(app_id):
         raise InstallerError("The Flatpak application ID is invalid.")
     from .valet_permissions import _backup_once
-    declared = declared_filesystems(app_id, runner) if declared is None else declared
+    metadata = declared_metadata(app_id, runner)
+    declared = filesystems_from_metadata(metadata) if declared is None else declared
     declared_level, _ = level(declared)
     if _RANK.get(level_name, 0) < _RANK[declared_level]:
         # Narrower than the bundle needs: Flatpak would hide its folders behind
@@ -123,7 +203,12 @@ def apply(app_id: str, level_name: str, folders: list[str], *, runner=subprocess
     _backup_once(app_id, root)
     backup = json.loads((root / "luma/installer/permission-backups" / f"{app_id}.json").read_text(encoding="utf-8"))
     override = root / "flatpak" / "overrides" / app_id
-    arguments = [*exclusions(app_id, declared), *grants(level_name, folders)]
+    from .flatpak_guard import FIRST_PARTY_SHARED, declared_exclusions
+    # What it declares inside Luma's own places stays taken away (flatpak_guard,
+    # which also decides whether a first-party name is Luma's own copy).
+    guarded = [f"--nofilesystem={name}" for name in declared_exclusions(declared)
+               if name not in FIRST_PARTY_SHARED.get(app_id, ())]
+    arguments = [*guarded, *exclusions(app_id, declared), *grants(level_name, folders)]
     wanted = {"arguments": arguments}
     state = _state_path(app_id)
     try:
@@ -131,8 +216,8 @@ def apply(app_id: str, level_name: str, folders: list[str], *, runner=subprocess
             return arguments
     except (OSError, ValueError):
         pass
-    # Back to the person's own override, then Luma's lines on top.
-    original = backup.get("original_override")
+    # Back to the person's own override (never wider than the bundle itself), then Luma's lines on top.
+    original = narrow_override(backup.get("original_override"), metadata)
     if original is None:
         try:
             override.unlink()
