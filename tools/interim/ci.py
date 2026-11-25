@@ -13,7 +13,9 @@
     jobs whose `paths` filters match the change base..SHA, with the matrices
     their own selectors print (desktop-package-matrix.py, desktop-ui-matrix.py),
     each in a fresh checkout inside the workflow's pinned Fedora image, with
-    LUMA_RPM_BUILDER_DIRECT=1, under luma-heavy.
+    LUMA_RPM_BUILDER_DIRECT=1, under luma-heavy. A workflow or action edit
+    selects no build here (interim jobs use their own steps), except changed
+    run steps of desktop-packages.yml.
 x86_64 jobs run here. aarch64 jobs are written out as pending; ci-arm.sh runs
 them in the Mac's native ARM VM and records them. A change that needs a new
 toolkit cohort (desktop-toolkit.yml paths) is refused: that cohort can only be
@@ -155,6 +157,21 @@ def norm(name):
     return re.sub(r'[^A-Z0-9]', '_', name.upper())
 
 
+def inert(src, base, path):
+    """A workflow or action edit that cannot change what interim CI builds: it
+    writes its own build steps and runs no `uses:` action, except the run steps
+    it reads from desktop-packages.yml, which count when they differ."""
+    if path == '.github/workflows/desktop-packages.yml':
+        import yaml
+
+        def runs(text):
+            workflow = yaml.safe_load(text) if text else {}
+            return [step['run'] for job in (workflow or {}).get('jobs', {}).values() for step in job.get('steps', []) if 'run' in step]
+        done = subprocess.run(['git', '-C', str(src), 'show', f'{base}:{path}'], text=True, capture_output=True)
+        return runs(done.stdout if done.returncode == 0 else '') == runs((src / path).read_text())
+    return path.startswith(('.github/workflows/', '.github/actions/'))
+
+
 def package_jobs(src, base, changed, full=False):
     """The package jobs GitHub would run. By default narrowed for the interim: a change to
     config/desktop/inputs.env makes GitHub rebuild every component on both CPUs; here only
@@ -165,7 +182,7 @@ def package_jobs(src, base, changed, full=False):
     old = dict(line.split('=', 1) for line in sh('git', '-C', str(src), 'show', f'{base}:config/desktop/inputs.env').splitlines()
                if line and not line.startswith('#') and '=' in line)
     keys = {key for key in old.keys() | values.keys() if old.get(key) != values.get(key)}
-    narrow = list(changed) if full else [p for p in changed if p != 'config/desktop/inputs.env']
+    narrow = list(changed) if full else [p for p in changed if p != 'config/desktop/inputs.env' and not inert(src, base, p)]
 
     def hit(name):
         n = norm(name)
