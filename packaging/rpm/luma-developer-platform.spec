@@ -382,6 +382,36 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- ActionCenter light dismiss (Python and C) no longer claims the press: it
+  folds a grown bar and the press goes on to what is under it, so a drag that
+  starts there works (Photos' crop frame, a canvas).
+- ActionEditor(target=) and luma_action_editor_set_target(): the content an
+  editor works on in place; a press or Esc there does not fold it.
+  LUMAUI_API_LEVEL 16, LUMA_UI_API_LEVEL 13.
+- Callers are held by their pidfd; a ProcessFD the bus names but doesn't
+  deliver is refused; only a bus that offers none falls back to the pid and
+  its start time.
+- luma_appkit.agent_readers: an agent's Values property and its changes
+  reach only the app, the person's own programs, and bound signed apps (the
+  agent's shared values); nothing else, and only by unicast.
+  A signed Luma app's own sandbox must also be its signed deployment, and
+  Luma's launcher sandboxes (app-luma-* scopes, host D-Bus proxies) are
+  never the host.
+- Semantic Broker: no mount namespacing in its unit (in the user manager it
+  brought a user namespace where callers' /proc entries are unreadable);
+  every caller it can't read is refused; Live Extensions are read only by
+  /usr/bin/gnome-shell in the host filesystem holding org.gnome.Shell; Flatpak
+  scopes resolve only with their .flatpak-info.
+- Semantic Broker: a caller is held by its pidfd through every check; a
+  ProcessFD the bus names but doesn't deliver is refused; only a bus that
+  offers none falls back to the pid and its start time.
+- Semantic Broker: a caller that is not a Flatpak must be readable and in
+  the broker's filesystem, and is refused in an app-luma-* scope or as a host
+  xdg-dbus-proxy (Luma's launcher sandboxes).
+- Application directory: a sandboxed launch waits up to ten minutes, while the
+  person chooses the app in Open With.
+
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
 - Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'
   On screen permissions.

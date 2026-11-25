@@ -281,6 +281,13 @@ class Store:
                 Path(kept).unlink(missing_ok=True)
         self.collect()
 
+    def drop_package(self, sha256: str) -> None:
+        """Delete the kept file of a package no application in the store was built from (a failed first build)."""
+        if not sha256 or self._package_in_use(sha256):
+            return
+        for kept in self.packages.glob(f"{sha256}.*"):
+            kept.unlink(missing_ok=True)
+
     def _package_in_use(self, sha256: str) -> bool:
         for ref in self.refs("app/"):
             try:

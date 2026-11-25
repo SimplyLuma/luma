@@ -67,8 +67,8 @@ check 'desktop and mobile pins remain one shared core-app package' \
 check 'broker ships a session-bus activation contract' \
   grep -Fq 'Name=org.projectluma.SemanticBroker1' \
   "$repo_root/src/luma-platform/broker/data/org.projectluma.SemanticBroker1.service"
-check 'broker service is hardened as a per-user service' \
-  grep -Fq 'ProtectSystem=strict' \
+check 'broker service is hardened without a mount namespace' \
+  sh -c 'grep -Fqx NoNewPrivileges=yes "$1" && ! grep -Eq "^(Private|Protect)[A-Za-z]+=" "$1"' sh \
   "$repo_root/src/luma-platform/broker/data/luma-semantic-broker.service"
 check 'generated design tokens are current' \
   python3 "$repo_root/scripts/developer/generate-luma-platform-tokens.py" --check

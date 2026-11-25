@@ -21,6 +21,7 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.7" date="2026-11-25" />
     <release version="0.1.6" date="2026-11-24" />
     <release version="0.1.5" date="2026-11-18"><description><p>Messages on a phone follows the new design: short conversations start under the title and bubbles keep to the design’s width.</p></description></release>
     <release version="0.1.4" date="2026-11-13" />

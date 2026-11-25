@@ -278,6 +278,8 @@ def update(application_id: str) -> str:
     kind = str(record.get("format", ""))
     if kind == "flatpak":
         _run(["flatpak", "update", "--user", "--noninteractive", "--assumeyes", str(record["flatpak_id"])])
+        from .flatpak_guard import refresh as guard_flatpaks
+        guard_flatpaks()
         return "Flatpak checked its signed origin and applied the newest compatible update."
     if capsule_refresh.managed(record):
         status = capsule_refresh.refresh(str(record["application_id"]), force=True)

@@ -10,6 +10,21 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## November 25, 2026: editors that work on content in place
+
+**Added**
+
+- `ActionEditor(target=)` and C `luma_action_editor_set_target()`: the
+  widget an action bar editor works on in place, such as a photo being
+  edited. A press or Esc on it is part of the edit and does not fold the
+  editor (platform 0.1.0-1.luma.157, C `LUMA_UI_API_LEVEL` 13,
+  `LUMAUI_API_LEVEL` 16).
+
+**Changed**
+
+- Light dismiss no longer consumes the press that folds a grown action bar:
+  the press reaches what is under it, so a drag that starts there works.
+
 ## November 23, 2026: windows and documents that come back
 
 **Added**
