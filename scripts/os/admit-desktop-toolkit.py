@@ -1,35 +1,47 @@
 #!/usr/bin/env python3
-"""Verify a pinned, successful native toolkit artifact before reuse in UI CI."""
+"""Verify a pinned, successful native toolkit artifact before reuse in UI CI.
+
+The pin is config/os/desktop-toolkit-cohort.json, which the release job writes
+when a toolkit package gets its release (docs/decisions/056-release-at-merge.md).
+A cohort is admitted when its recipes and sources at the commit it was built
+from, with the releases its build recorded (RELEASE-CANDIDATE.json in the
+archive) written in, are this checkout's byte for byte. In a pull request
+whose toolkit sources differ from the pinned cohort, the cohort the pull
+request's own toolkit run builds is admitted instead, once that run finishes.
+"""
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
 
-p = argparse.ArgumentParser(description=__doc__)
+ROOT = Path.cwd()
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'lib'))
+import package_releases  # noqa: E402
+
+p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument('--architecture', required=True, choices=['x86_64', 'aarch64'])
 p.add_argument('--output', type=Path, default=Path('build'))
 p.add_argument('--providers-only', action='store_true', help='Reuse only unchanged GTK, Adwaita and fonts before rebuilding the platform')
 p.add_argument('--run-id', type=int, help='Admit a successful toolkit cohort from this exact source revision')
 a = p.parse_args()
-# Temporary bring-up bootstrap: expired artifacts fail closed and require a
-# new successful matching toolkit cohort with refreshed run/archive receipts.
+pin = json.loads(Path('config/os/desktop-toolkit-cohort.json').read_text())
 # Whole-archive digests are GitHub's retained upload identities, not rebuild hashes.
-artifacts = {
-    'aarch64': (14801782469, 'aeb7bc1175f968dedf6d6f1f6ad4b03ac493ca530dfbed149e4761b38b2d0e5e'),
-    'x86_64': (14804375509, '171d00b9bca65bda901688014cd534ea2e90ff904f903f08f6bc97055bfb1fc7'),
-}
-run = 45136152290
-source = '097cdec201b9acb0ed7450a54d57612cd996a984'
-merge = source
-repo = 'SimplyLuma/luma'
-# Apply the same verified source and consumed-pin checks to the pinned whole
-# toolkit and explicitly selected runs. Unrelated application pins may advance.
-if not a.providers_only:
-    a.run_id = a.run_id or run
+artifacts = {arch: (row['id'], row['sha256']) for arch, row in pin['artifacts'].items()}
+run, source = pin['run'], pin['source']
+repo = os.environ.get('GITHUB_REPOSITORY', 'SimplyLuma/luma')
+WORKFLOW = '.github/workflows/desktop-toolkit.yml'
+# Provider recipes and inputs must still match the successful source revision
+# (package_releases.TOOLKIT_PATHS; config/desktop/inputs.env by its provider pins).
+def git(*args, **kw):
+    return subprocess.run(['git', '-c', f'safe.directory={ROOT}', *args], **kw)
+
+
 def api(path):
     for attempt in range(3):
         try:
@@ -38,59 +50,50 @@ def api(path):
             if attempt == 2:
                 raise
             time.sleep(2 * (attempt + 1))
+
+
+def differences(commit, assigned):
+    return package_releases.toolkit_differences(ROOT, commit, assigned, a.providers_only)
+
+
+def pull_request_run():
+    """This pull request's own toolkit run, once it finishes. GitHub starts it
+    beside this workflow when the pull request changes the toolkit."""
+    if os.environ.get('GITHUB_EVENT_NAME') != 'pull_request' or not os.environ.get('GITHUB_EVENT_PATH'):
+        return None
+    head = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())['pull_request']['head']['sha']
+    deadline = time.time() + 100 * 60
+    while time.time() < deadline:
+        runs = [r for r in api(f'actions/runs?head_sha={head}&event=pull_request&per_page=50')['workflow_runs']
+                if r['path'] == WORKFLOW]
+        if not runs:
+            return None
+        latest = max(runs, key=lambda r: r['created_at'])
+        if latest['status'] == 'completed':
+            assert latest['conclusion'] == 'success', f"this pull request's toolkit run {latest['id']} did not succeed"
+            return latest['id']
+        print(f"Waiting for this pull request's toolkit run {latest['id']}", flush=True)
+        time.sleep(60)
+    raise SystemExit("this pull request's toolkit run did not finish in 100 minutes")
+
+
 if a.run_id:
     assert not a.providers_only, 'select one admission mode'
+elif not a.providers_only:
+    changed, keys = differences(source, pin.get('assigned', {}))
+    if changed or keys:
+        own = pull_request_run()
+        if own:
+            print(f'Toolkit sources differ from the pinned cohort ({(changed + keys)[0]}); admitting run {own}')
+            a.run_id = own
+if a.run_id:
     run = a.run_id
 record = api(f'actions/runs/{run}')
 if a.run_id:
     source = record['head_sha']
     assert len(source) == 40 and all(c in '0123456789abcdef' for c in source)
-    merge = source
-    subprocess.run(['git', '-c', f'safe.directory={Path.cwd()}', 'merge-base', '--is-ancestor', source, 'HEAD'], check=True)
 assert record['conclusion'] == 'success' and record['head_sha'] == source, 'toolkit run identity/result mismatch'
-if a.run_id:
-    assert record['path'] == '.github/workflows/desktop-toolkit.yml' and record['name'] == 'Native desktop toolkit'
-# Provider recipes and inputs must still match the successful source revision.
-paths = ['config/desktop/inputs.env', 'scripts/os/build-desktop-toolkit.sh',
-         'scripts/packages/build-gtk4.sh', 'scripts/packages/build-libadwaita.sh',
-         'scripts/packages/build-luma-developer-platform.sh', 'scripts/packages/build-figtree-fonts.sh',
-         'scripts/packages/run-in-rpm-builder.sh', 'scripts/packages/fetch-source-rpm.sh',
-         'patches/gtk4', 'patches/libadwaita', 'src/luma-platform',
-         'packaging/rpm/luma-developer-platform.spec', 'scripts/fonts',
-         'packaging/fontconfig', 'packaging/rpm/google-figtree-fonts.spec',
-         'assets/icon-theme/Prairie/symbolic/actions/lumaui-*.svg', 'LICENSE.md', 'scripts/packages/spec-release.sh',
-         'tests/toolkit-native']
-if a.run_id:
-    paths.remove('config/desktop/inputs.env')
-if a.providers_only:
-    paths = ['scripts/packages/build-gtk4.sh', 'scripts/packages/build-libadwaita.sh',
-             'scripts/packages/build-figtree-fonts.sh', 'scripts/packages/run-in-rpm-builder.sh',
-             'scripts/packages/fetch-source-rpm.sh', 'scripts/packages/spec-release.sh',
-             'patches/gtk4', 'patches/libadwaita', 'scripts/fonts', 'packaging/fontconfig',
-             'packaging/rpm/google-figtree-fonts.spec', 'LICENSE.md']
-if a.providers_only or a.run_id:
-    def values(body):
-        return dict(line.split('=', 1) for line in body.splitlines() if line and not line.startswith('#') and '=' in line)
-    prior = values(subprocess.check_output(['git', '-c', f'safe.directory={Path.cwd()}', 'show', f'{source}:config/desktop/inputs.env'], text=True))
-    current = values(Path('config/desktop/inputs.env').read_text())
-    keys = [key for key in prior if key.startswith(('GTK4_', 'LIBADWAITA_', 'FIGTREE_', 'FEDORA_RPM_BUILD_CONTAINER') + (() if a.providers_only else ('LUMA_DEVELOPER_PLATFORM_',)))]
-    assert keys and all(prior[key] == current.get(key) for key in keys), 'toolkit provider pin changed'
-reviewed_driver_equivalence = {}
-if a.providers_only or a.run_id:
-    # These exact driver edits leave the already-built provider payloads and
-    # pinned compiler inputs unchanged. All unlisted changes still fail closed.
-    equivalence = json.loads(Path('config/os/desktop-toolkit-provider-driver-equivalence.json').read_text())
-    changed = subprocess.check_output(['git', '-c', f'safe.directory={Path.cwd()}', 'diff', '--name-only', source, 'HEAD', '--', *paths], text=True).splitlines()
-    for name in changed:
-        reviewed = (equivalence['reviewed_driver_changes'] if equivalence['source_revision'] == source
-                    else equivalence.get('additional_sources', {}).get(source, {}))
-        row = reviewed[name]
-        old = subprocess.check_output(['git', '-c', f'safe.directory={Path.cwd()}', 'show', f'{source}:{name}'])
-        assert hashlib.sha256(old).hexdigest() == row['from_sha256']
-        assert hashlib.sha256(Path(name).read_bytes()).hexdigest() == row['to_sha256']
-        reviewed_driver_equivalence[name] = row
-    paths = [name for name in paths if name not in reviewed_driver_equivalence]
-subprocess.run(['git', '-c', f'safe.directory={Path.cwd()}', 'diff', '--exit-code', source, 'HEAD', '--', *paths], check=True)
+assert record['path'] == WORKFLOW and record['name'] == 'Native desktop toolkit'
 if a.run_id:
     candidates = api(f'actions/runs/{run}/artifacts?per_page=100')['artifacts']
     selected = [row for row in candidates if row['name'] == f'desktop-toolkit-{a.architecture}']
@@ -101,7 +104,7 @@ if a.run_id:
 else:
     artifact_id, digest = artifacts[a.architecture]
 metadata = api(f'actions/artifacts/{artifact_id}')
-assert not metadata['expired'], 'bootstrap toolkit expired; build/check a new toolkit cohort and refresh its pinned receipts'
+assert not metadata['expired'], 'pinned toolkit expired; build/check a new toolkit cohort and refresh its pinned receipts'
 assert metadata['name'] == f'desktop-toolkit-{a.architecture}'
 assert metadata['workflow_run']['id'] == run and metadata['digest'] == f'sha256:{digest}'
 a.output.mkdir(parents=True, exist_ok=True)
@@ -129,6 +132,26 @@ with tempfile.TemporaryFile() as archive:
         for entry in z.infolist():
             if not any(part.startswith('work.') for part in Path(entry.filename).parts):
                 z.extract(entry, a.output)
+# The releases the cohort's build wrote over its source: none for a cohort
+# built from main (or before ADR-056). Covered by the archive digest.
+receipt = a.output / 'RELEASE-CANDIDATE.json'
+assigned = json.loads(receipt.read_text())['assigned'] if receipt.is_file() else {}
+changed, keys = differences(source, assigned)
+assert not keys, f'toolkit provider pin changed: {", ".join(keys)}'
+reviewed_driver_equivalence = {}
+# These exact driver edits leave the already-built provider payloads and
+# pinned compiler inputs unchanged. All unlisted changes still fail closed.
+equivalence = json.loads(Path('config/os/desktop-toolkit-provider-driver-equivalence.json').read_text())
+reviewed = (equivalence['reviewed_driver_changes'] if equivalence['source_revision'] == source
+            else equivalence.get('additional_sources', {}).get(source, {}))
+for name in [name for name in changed if name in reviewed]:
+    row = reviewed[name]
+    old = git('show', f'{source}:{name}', check=True, capture_output=True).stdout
+    assert hashlib.sha256(old).hexdigest() == row['from_sha256']
+    assert hashlib.sha256(Path(name).read_bytes()).hexdigest() == row['to_sha256']
+    reviewed_driver_equivalence[name] = row
+changed = [name for name in changed if name not in reviewed_driver_equivalence]
+assert not changed, f'toolkit source differs from the admitted cohort: {", ".join(changed)}'
 receipt_source = (a.output / 'SOURCE-REVISION').read_text().strip()
 if receipt_source != source:
     # Pull-request workflows build GitHub's test merge rather than head_sha.
@@ -158,4 +181,5 @@ if a.providers_only:
         shutil.rmtree(platform)
     (a.output / 'SOURCE-REVISION').unlink()
     (a.output / 'REUSED-TOOLKIT-PROVIDERS.json').write_text(json.dumps({'run': run, 'source': source, 'receipt_source': merge, 'artifact_id': artifact_id, 'archive_sha256': digest, 'platform_reused': False, 'reviewed_driver_equivalence': reviewed_driver_equivalence}, indent=2) + '\n')
+    (a.output / 'RELEASE-CANDIDATE.json').unlink(missing_ok=True)
 print(f'Admitted {len(rpms)} checked {a.architecture} toolkit RPMs from successful run {run}')

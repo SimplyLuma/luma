@@ -76,10 +76,30 @@ def setter(root, sha, nevra):
     return out.split()[-1] if out.split() else None
 
 
+def trailers(root, commit):
+    body = run('git', '-C', str(root), 'log', '-1', '--format=%B', commit)
+    return dict(re.findall(r'^([A-Za-z-]+):[ \t]*(.*)$', body, re.M))
+
+
 def runs(root, commit):
-    """CI runs of the pull request behind a main commit, its head first. Just
-    after a merge GitHub may not link the commit yet; the squash title's
-    (#N) or the merge commit's "Merge pull request #N" still names it."""
+    """CI runs whose RPMs a main commit pins.
+
+    A release commit (docs/decisions/056-release-at-merge.md, Release-through
+    trailer) names the runs it reused (Release-runs) and the pull requests it
+    released (Release-pulls); packages it rebuilt come from the runs on the
+    commit itself. Any other commit: the runs of the pull request behind it,
+    its head first. Just after a merge GitHub may not link the commit yet; the
+    squash title's (#N) or the merge commit's "Merge pull request #N" still
+    names it."""
+    marks = trailers(root, commit)
+    if 'Release-through' in marks:
+        found = [row['id'] for row in gh(f'repos/{REPO}/actions/runs?head_sha={commit}&per_page=100')['workflow_runs']]
+        found += [int(r) for r in marks.get('Release-runs', '').split() if int(r) not in found]
+        for number in marks.get('Release-pulls', '').split():
+            head = gh(f'repos/{REPO}/pulls/{number}')['head']['sha']
+            found += [row['id'] for row in gh(f'repos/{REPO}/actions/runs?head_sha={head}&per_page=100')['workflow_runs']
+                      if row['id'] not in found]
+        return found
     pulls = gh(f'repos/{REPO}/commits/{commit}/pulls')
     if not pulls:
         # Squash titles end in "(#N)"; merge commits (toolkit PRs merge with --merge) start "Merge pull request #N".
@@ -143,22 +163,35 @@ def main():
                         help='interim CI artifacts (tools/interim/ci.py), searched before GitHub')
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    # A main commit between a merge and its release commit pins the releases
+    # from before the merge, while its sources are the merged ones: an image
+    # built from it would ship the old RPMs under the new source revision.
+    pending = subprocess.run([sys.executable, '-I', str(args.root / 'scripts/os/release-at-merge.py'), 'pending',
+                              '--at', args.sha], capture_output=True, text=True)
+    if (args.root / 'scripts/os/release-at-merge.py').exists() and pending.returncode:
+        print(pending.stdout + pending.stderr, end='')
+        print(f'REFUSED {args.sha[:12]}: not every merged change has its release yet')
+        return 2
     have = {line.split()[0] for line in args.have.read_text().splitlines() if line.strip()}
     missing = sorted(pins(args.root, args.sha) - have)
+    setters = {nevra: setter(args.root, args.sha, nevra) for nevra in missing}
     unresolved = []
     for nevra in missing:
         if (args.out / f'{nevra}.rpm').exists():
             print(f'have    {nevra} (fetched with a sibling)')
             continue
-        commit = setter(args.root, args.sha, nevra)
+        commit = setters[nevra]
         source = None
+        # Siblings come along only when the same commit pinned them: another
+        # change's run can hold an RPM of the same NEVRA built from other source.
+        wanted = {n for n, c in setters.items() if c == commit}
         if commit and args.artifacts:
-            source = interim_artifact(Path(args.artifacts), commit, nevra, args.out, set(missing))
+            source = interim_artifact(Path(args.artifacts), commit, nevra, args.out, wanted)
             if source:
                 print(f'fetched {nevra} from interim CI {commit[:8]} ({source})')
         try:
             for run_id in runs(args.root, commit) if commit and not source else []:
-                source = fetch(run_id, nevra, args.out, set(missing))
+                source = fetch(run_id, nevra, args.out, wanted)
                 if source:
                     print(f'fetched {nevra} from run {run_id} ({source})')
                     break

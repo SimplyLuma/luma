@@ -1,0 +1,59 @@
+name: Package releases
+
+# Releases are assigned when a change merges (docs/decisions/056-release-at-merge.md).
+# After every merge this writes main's release plus one for each package whose
+# source changed, in its spec or spec patch, config/desktop/inputs.env and the
+# package lists, and pushes that as a release commit. The RPMs come from the
+# merged pull request's CI build when it built exactly that release; otherwise
+# they are rebuilt on the release commit. The toolkit cohort a release needs is
+# built and admitted before the release commit reaches main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/package-releases.yml'
+      - 'scripts/os/release-at-merge.py'
+      - 'scripts/os/lib/package_releases.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release job at a time; each one releases everything merged since the
+# last release commit, so a run GitHub replaces while it waits loses nothing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # A pull request that changes the release job sees what its own merge would release.
+  plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Release job checks and this change's releases
+        run: |
+          python3 -B -m unittest discover -s tests/os -p test_release_at_merge.py
+          python3 -B scripts/os/release-at-merge.py plan --base HEAD^1 --head HEAD
+  release:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          ref: main
+      - name: Release what merged since the last release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: python3 -B scripts/os/release-at-merge.py release | tee -a "$GITHUB_STEP_SUMMARY"
