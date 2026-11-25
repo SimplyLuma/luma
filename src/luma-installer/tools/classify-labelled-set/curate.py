@@ -363,7 +363,7 @@ def recompute(meta: Path, curated: Path, queues: Path) -> dict:
 
 def popularity(meta: Path, family: str, names: list[str]) -> tuple[dict[str, float], dict[str, float]]:
     """(rank key, install weight) per package. Ubuntu: Debian popcon installs. Fedora has no
-    popcon: a proxy, comps membership (mandatory/default x4, optional x2) times one plus the
+    popcon: a proxy (rev-deps × comps), not install data: comps membership (mandatory/default x4, optional x2) times one plus the
     reverse-dependency count within the list."""
     if family == "deb":
         installs: dict[str, float] = {}
@@ -447,8 +447,9 @@ def finalize(meta: Path, candidates: list[Path], out: Path, queues: Path, review
             stats["coverage_now_of_all_popcon"] = sum(weight[name] for name in listed) / installs_all
             stats["weight"] = "Debian popcon installs (by_inst)"
         else:
-            stats["weight"] = ("proxy: (1 + reverse dependencies within the list) x 4 for a mandatory/default comps "
-                               "member, x 2 for an optional one")
+            stats["coverage_label"] = "proxy (rev-deps × comps), not install data"
+            stats["weight"] = ("proxy (rev-deps × comps), not install data: (1 + reverse dependencies within the "
+                               "list) x 4 for a mandatory/default comps member, x 2 for an optional one")
         summary[release] = stats
     (queues / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary

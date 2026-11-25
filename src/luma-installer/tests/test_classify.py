@@ -706,35 +706,7 @@ class Round4(unittest.TestCase):
         self.assertEqual(svn.default, c.WORKSPACE)
         self.assertIn("a system module", svn.notice)
 
-    def test_the_curated_list_decides_first_for_its_release(self):
-        import json
-        import os
-        import tempfile
-        with tempfile.TemporaryDirectory() as folder:
-            for name in ("addon-paths.txt", "host-provided.txt", "inert-integration.txt", "kmod-map.txt",
-                         "signed-list.txt", "snap-transitional.txt", "system-tool.txt"):
-                (Path(folder) / name).write_text((Path(c.__file__).resolve().parent.parent / "data/classify" / name).read_text())
-            (Path(folder) / "curated-ubuntu-24.04.json").write_text(json.dumps({
-                "format": 1, "release": "ubuntu-24.04", "classifier_version": c.CLASSIFIER_VERSION,
-                "entries": {"ripgrep": {"kind": c.CONSOLE_APPLICATION, "source": "review"}}}))
-            os.environ[c.DATA_ENVIRONMENT] = folder
-            c.curated_list.cache_clear()
-            c.data_sections.cache_clear()
-            try:
-                curated = run(package("ripgrep", "/usr/bin/rg"), release="ubuntu-24.04", curated=True)
-                self.assertEqual((curated.kind, curated.source), (c.CONSOLE_APPLICATION, "curated:review"))
-                self.assertEqual(run(package("ripgrep", "/usr/bin/rg"), release="fedora-45", curated=True).kind,
-                                 c.WORKSPACE)
-                self.assertEqual(run(package("other", "/usr/bin/other"), release="ubuntu-24.04", curated=True).source,
-                                 "rules")
-                rules = c.classify(Request(package("ripgrep", "/usr/bin/rg"), release="ubuntu-24.04", curated=False))
-                self.assertEqual(rules.kind, c.WORKSPACE)
-                vendor = run(package("ripgrep", "/usr/bin/rg"), release="ubuntu-24.04", origin="vendor", curated=True)
-                self.assertEqual(vendor.source, "rules")
-            finally:
-                del os.environ[c.DATA_ENVIRONMENT]
-                c.curated_list.cache_clear()
-                c.data_sections.cache_clear()
+    # The curated list's use (signed, by name, release, origin) is tested in test_classify_signature.
 
 
 class HardCases(unittest.TestCase):

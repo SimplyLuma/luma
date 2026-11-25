@@ -922,20 +922,119 @@ _KIND_WORDS = {APPLICATION: "an application", WORKSPACE: "a workspace package",
 CURATED_ENVIRONMENT = "LUMA_CLASSIFY_CURATED"
 
 
+CURATED_PURPOSE = "luma-curated-classify"
+CURATED_KEY = "depot-classify.pub"           # pinned: shipped in data/classify
+CATALOGUE_KEYS = ("depot-catalog.pub", "depot-catalogue-v1.pub")  # never accepted for a curated list
+CATALOGUE_KEY_DIRECTORIES = (Path("/usr/share/luma/installer"), Path(__file__).resolve().parent.parent / "data")
+STATE_ENVIRONMENT = "LUMA_CLASSIFY_STATE"    # where the last list_version seen per release is kept
+_LOGGED: set[str] = set()
+
+
+class CuratedListRefused(ValueError):
+    """A curated list that must not be used: the rules decide instead."""
+
+
+def _log_once(release: str, message: str) -> None:
+    if release not in _LOGGED:
+        import logging
+        _LOGGED.add(release)
+        logging.getLogger(__name__).warning("curated list for %s ignored, the rules decide: %s", release, message)
+
+
+def _catalogue_keys() -> list:
+    from . import depot_signature
+    keys = []
+    directories = list(CATALOGUE_KEY_DIRECTORIES)
+    if os.environ.get(DATA_ENVIRONMENT):
+        directories.insert(0, Path(os.environ[DATA_ENVIRONMENT]))
+    for directory in directories:
+        for name in CATALOGUE_KEYS:
+            try:
+                keys.append(depot_signature.parse_public_key((directory / name).read_bytes()))
+            except (OSError, depot_signature.SignatureError):
+                continue
+    return keys
+
+
+def verify_curated(release: str, content: bytes, signature: bytes, key: bytes) -> dict:
+    """The list in CONTENT, when SIGNATURE verifies under the pinned KEY for RELEASE.
+
+    Refused: a signature by a Depot catalogue key (or a pinned key that is one), a trusted
+    comment whose purpose is not luma-curated-classify, a release in the comment or the list
+    other than RELEASE (no replay across releases), a list_version other than the comment's,
+    and any tampering. Returns the parsed list."""
+    import json
+    from . import depot_signature as ds
+    try:
+        pinned = ds.parse_public_key(key)
+        parsed = ds.parse_signature(signature)
+    except ds.SignatureError as error:
+        raise CuratedListRefused(str(error)) from error
+    for catalogue in _catalogue_keys():
+        if catalogue.key_id == parsed.key_id or catalogue.key == pinned.key or catalogue.key_id == pinned.key_id:
+            raise CuratedListRefused("signed with, or pinned to, a Depot catalogue key")
+    try:
+        comment = ds.verify(pinned, content, parsed)
+    except ds.SignatureError as error:
+        raise CuratedListRefused(str(error)) from error
+    fields = dict(item.split("=", 1) for item in comment.split() if "=" in item)
+    if fields.get("purpose") != CURATED_PURPOSE:
+        raise CuratedListRefused(f"signature purpose is {fields.get('purpose')!r}, not {CURATED_PURPOSE}")
+    if fields.get("release") != release:
+        raise CuratedListRefused(f"signature is for release {fields.get('release')!r}")
+    try:
+        data = json.loads(content.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise CuratedListRefused("the list is not JSON") from error
+    if data.get("format") != 1 or data.get("release") != release:
+        raise CuratedListRefused("the list is for another release or format")
+    if str(data.get("list_version")) != fields.get("version"):
+        raise CuratedListRefused("the list's version is not the signed one")
+    return data
+
+
+def _version_floor(release: str, version: int) -> None:
+    """Refuse a list_version lower than the last one seen for RELEASE (when state can be kept)."""
+    import json
+    state = os.environ.get(STATE_ENVIRONMENT) or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "luma", "classify-curated.json")
+    try:
+        seen = json.loads(Path(state).read_text())
+    except (OSError, ValueError):
+        seen = {}
+    if version < int(seen.get(release, 0)):
+        raise CuratedListRefused(f"list_version {version} is older than {seen[release]}, seen before")
+    if version > int(seen.get(release, 0)):
+        seen[release] = version
+        try:
+            Path(state).parent.mkdir(parents=True, exist_ok=True)
+            Path(state).write_text(json.dumps(seen))
+        except OSError:
+            pass
+
+
 @lru_cache(maxsize=None)
 def curated_list(release: str) -> dict:
-    """The curated list for a release ({} when there is none): data/classify/curated-<release>.json."""
-    import json
+    """The curated list for a release, verified ({} when there is none or it is refused).
+
+    data/classify/curated-<release>.json is used only when curated-<release>.json.minisig
+    verifies against the pinned data/classify/depot-classify.pub (verify_curated). Any failure
+    ignores the list, logs once, and the rules decide."""
     if os.environ.get(CURATED_ENVIRONMENT) == "0":
         return {}
     path = _data_file(f"curated-{release}.json")
     if path is None:
         return {}
+    key = _data_file(CURATED_KEY)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        if key is None:
+            raise CuratedListRefused("no pinned key")
+        data = verify_curated(release, path.read_bytes(), Path(str(path) + ".minisig").read_bytes(), key.read_bytes())
+        _version_floor(release, int(data.get("list_version") or 0))
+        return data
+    except (OSError, CuratedListRefused, ValueError) as error:
+        _log_once(release, str(error))
         return {}
-    return data if data.get("format") == 1 and data.get("release") == release else {}
 
 
 def curated_entry(release: str, name: str) -> dict | None:
