@@ -42,7 +42,8 @@ DESKTOP = "/usr/share/applications/*.desktop"
 POLICY = "/usr/share/polkit-1/actions/*.policy"
 AUTOSTART = "/etc/xdg/autostart/*.desktop"
 SESSION_BUS = "/usr/share/dbus-1/services/*.service"
-VERSION = 2  # facts read by this version; older entries are read again
+VERSION = 3  # facts read by this version; older entries are read again
+CURRENT = {"deb": 2, "rpm": 3}  # the version each family's reader last changed in
 MAX_SIZE = 400 * 1024 * 1024
 LOAD_LIMIT = float(os.environ.get("INSPECT_LOAD_LIMIT", "56"))
 WORKERS = int(os.environ.get("INSPECT_WORKERS", "4"))
@@ -158,7 +159,7 @@ def inspect_rpm(path: Path) -> dict:
             continue
         if mode & 0o6000:
             facts["setuid"].append(name)
-        if caps.strip():
+        if "cap_" in caps.lower():  # rpm prints "(none)" or nothing for a file without capabilities
             facts["capabilities"].append(name)
         if _wanted(name):
             wanted.append(name)
@@ -203,7 +204,7 @@ def main() -> int:
     facts_path, corpora = Path(sys.argv[1]), [Path(item) for item in sys.argv[2:]]
     facts = json.loads(facts_path.read_text()) if facts_path.exists() else {}
     todo = {key: data for key, data in wanted_packages(corpora).items()
-            if facts.get(key, {}).get("v") != VERSION and "error" not in facts.get(key, {"v": 0})}
+            if facts.get(key, {}).get("v", 0) < CURRENT[data["family"]] and "error" not in facts.get(key, {"v": 0})}
     print(f"{len(todo)} packages to read ({len(facts)} already read)", flush=True)
     work = facts_path.parent / "inspect-work"
     work.mkdir(exist_ok=True)

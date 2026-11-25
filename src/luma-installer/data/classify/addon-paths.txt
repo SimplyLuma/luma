@@ -92,6 +92,8 @@
 /usr/lib*/qt*/plugins/kf*/kfileitemaction/*
 /usr/lib*/qt*/plugins/kf*/thumbcreator/*
 /usr/lib*/qt*/plugins/dolphin/*
+/usr/lib*/qt*/plugins/kf*/propertiesdialog/*
+/usr/lib/*/qt*/plugins/kf*/propertiesdialog/*
 /usr/lib/*/qt*/plugins/kf*/kio/*
 /usr/lib/*/qt*/plugins/kf*/kfileitemaction/*
 /usr/lib/*/qt*/plugins/kf*/thumbcreator/*

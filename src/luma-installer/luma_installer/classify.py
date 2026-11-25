@@ -325,6 +325,7 @@ USER_PAYLOAD = ("/usr/lib*/lib*.so*", "/lib*/lib*.so*", "/usr/lib/*/lib*.so*", "
                 "/usr/lib/R/*", "/usr/share/gap*", "/usr/lib*/gap*", "/usr/share/java/*", "/usr/lib/node_modules/*",
                 "/usr/share/nodejs/*", "/usr/share/lua/*", "/usr/lib*/lua/*", "/usr/share/emacs/*")
 # Plugins that load into the desktop's own daemons (KDE's kded): a desktop component.
+SYSTEM_MARKERS_ALL = tuple(pattern for _, patterns in SYSTEM_MARKERS for pattern in patterns)
 DESKTOP_DAEMON_PLUGINS = ("/usr/lib*/qt*/plugins/kf*/kded/*", "/usr/lib/*/qt*/plugins/kf*/kded/*")
 DEVELOPMENT_FILES = ("/usr/include/*", "/usr/lib*/pkgconfig/*", "/usr/share/pkgconfig/*", "/usr/lib*/cmake/*",
                      "/usr/lib/*/cmake/*", "/usr/share/gir-1.0/*", "/usr/share/vala/*", "/usr/share/aclocal/*")
@@ -350,6 +351,8 @@ NEUTRAL = ("/usr/share/doc/*", "/usr/share/doc-base/*", "/usr/share/man/*", "/us
 BIN_DIRECTORIES = ("/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/usr/games/", "/usr/local/bin/")
 PROGRAM_PATTERNS = ("/usr/bin/*", "/usr/sbin/*", "/bin/*", "/sbin/*", "/usr/games/*", "/usr/libexec/*", "/opt/*",
                     "/usr/lib/*/bin/*", "/usr/share/*/bin/*")
+# Programs that start an application by its ID or script: the application is the package's.
+LAUNCH_WRAPPERS = ("gapplication", "gjs", "gjs-console", "flatpak-spawn")
 ELECTRON_MARKERS = ("*/resources/app.asar", "*/resources/app/package.json", "*/chrome_100_percent.pak",
                     "*/libEGL.so", "*/snapshot_blob.bin", "*/v8_context_snapshot.bin")
 # Interpreters the image carries: modules for them land in the workspace with its interpreter.
@@ -706,6 +709,10 @@ def _launchers(packages: tuple[PackageInfo, ...], launcher_packages: tuple[Packa
     for package in launcher_packages if launcher_packages is not None else packages:
         for entry in package.desktop:
             if entry.no_display is not False:  # hidden, or not known to be shown
+                if entry.no_display and not entry.terminal and entry.exec:
+                    program = Path(_program(entry.exec)[0]).name
+                    if program in names:
+                        console.append("hidden:" + entry.path)  # a window opened from elsewhere
                 continue
             if entry.terminal or "ConsoleOnly" in entry.categories:
                 console.append(entry.path)
@@ -716,6 +723,10 @@ def _launchers(packages: tuple[PackageInfo, ...], launcher_packages: tuple[Packa
                     programs.append(("", False))
                 continue
             program, arguments = _program(entry.exec)
+            if Path(program).name in LAUNCH_WRAPPERS and ships_program:  # gapplication launch org.gnome.Maps
+                visible.append((package, entry))
+                programs.append(("", False))
+                continue
             elevated = _matches(Path(program).name, wrappers)
             if Path(program).name in ("pkexec", "gksu", "gksudo", "kdesu", "kdesudo", "beesu", "su-to-root"):
                 program = arguments[0] if arguments else ""
@@ -724,8 +735,11 @@ def _launchers(packages: tuple[PackageInfo, ...], launcher_packages: tuple[Packa
                     visible.append((package, entry))
                     programs.append(("pkexec", True))
                 continue
-            in_package = program in files or Path(program).name in names or (
-                not program.startswith("/") and any(path.endswith("/" + program) for path in files))
+            base = Path(program).name
+            in_package = program in files or base in names or (
+                not program.startswith("/") and any(path.endswith("/" + program) for path in files)) or (
+                # a name the distribution's alternatives provide (emacs -> emacs-gtk)
+                any(name.startswith((base + "-", base + ".")) for name in names))
             if in_package:
                 visible.append((package, entry))
                 programs.append((program, elevated))
@@ -969,7 +983,8 @@ def _classify(request: Request) -> Classification:
 
     # An application's data or plugin package: no programs of its own, made for one
     # application (added to its tree), one desktop component, or one system module.
-    host_app = None if application else _application_served(request, own_payload)
+    native_scope = _add_on_scope(top.files)[0] in ("session", "codecs", "drivers")  # Files extensions stay device-wide
+    host_app = None if application or native_scope else _application_served(request, own_payload)
     if host_app is not None:
         name, kind = host_app
         if kind == "desktop":
@@ -1019,6 +1034,9 @@ def _classify(request: Request) -> Classification:
             facts.flag(IMAGE_HAS_NAME)
             facts.because("the image carries it; this copy serves the workspace")
             return result(WORKSPACE)
+        if daemon.startswith("/usr/share/dbus-1/services/"):
+            facts.because("a session service started on demand, not with every session: the person chooses")
+            return result(CHOICE, choices=(SYSTEM_MODULE, WORKSPACE))
         if _user_payload(own) or _any(files, ("/usr/lib*/gio/modules/*", "/usr/lib/*/gio/modules/*")):
             facts.because("a desktop component that also holds what a person uses directly: the person chooses")
             return result(CHOICE, choices=(SYSTEM_MODULE, WORKSPACE))
@@ -1030,7 +1048,15 @@ def _classify(request: Request) -> Classification:
         if any("TerminalEmulator" in item.categories for _, item in visible):
             facts.flag(TERMINAL_EMULATOR)
             facts.because("terminal emulator: runs on the host; its shells start through host-exec (full control)")
-    elif console_launchers:
+    hidden_windows = [path[len("hidden:"):] for path in console_launchers if path.startswith("hidden:")]
+    console_launchers = [path for path in console_launchers if not path.startswith("hidden:")]
+    if not application and hidden_windows and not _any(own_payload, SYSTEM_MARKERS_ALL) and \
+            not any(reason for package in own for reason in markers[package.name]):
+        facts.flag(GUI_LAUNCHER)
+        facts.because(f"a window opened from another program ({Path(hidden_windows[0]).name}, hidden from "
+                      "the menu): the person chooses")
+        return result(CHOICE, choices=(APPLICATION, WORKSPACE))
+    if not application and console_launchers:
         facts.because(f"launcher {Path(console_launchers[0]).name} opens a terminal: a console program")
 
     shell = [reason for reason in markers.get(top.name, ()) if reason.startswith("a login shell")]
@@ -1225,12 +1251,15 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
         return None
     if any(SHARED_LIBRARY.match(path) for path in payload):
         return None
-    for dependent in request.dependents:
-        if _desktop_environment([dependent]) or _session_daemon([dependent], []):
-            return dependent.name, "desktop"
+    data_only = not any(".so" in Path(path).name for path in payload)
+    for dependent in request.dependents if data_only else ():
+        if top.name not in dependent.depends:
+            continue
         visible, _, _ = _launchers((dependent,), (dependent,))
         if visible:
             return dependent.name, "application"
+        if _desktop_environment([dependent]) or _session_daemon([dependent], []):
+            return dependent.name, "desktop"
     by_name = {package.name: package for package in request.dependencies}
     for name in top.depends:
         dependency = by_name.get(name)

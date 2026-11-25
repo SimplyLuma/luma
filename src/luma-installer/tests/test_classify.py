@@ -213,7 +213,7 @@ class Rules(unittest.TestCase):
     def test_rule6_a_hidden_launcher_or_one_that_runs_nothing_of_the_package_is_not_an_application(self):
         hidden = package("handler", "/usr/bin/handler", "/usr/share/applications/handler.desktop",
                          desktop=(launcher("handler", "handler %u", no_display=True),))
-        self.assertEqual(run(hidden).kind, c.WORKSPACE)
+        self.assertEqual(run(hidden).choices, (c.APPLICATION, c.WORKSPACE))  # a window opened from elsewhere
         foreign = package("docs", "/usr/share/docs-html/index.html", "/usr/share/applications/docs.desktop",
                           desktop=(launcher("docs", "xdg-open /usr/share/docs-html/index.html"),))
         self.assertNotEqual(run(foreign).kind, c.APPLICATION)
@@ -482,7 +482,7 @@ class BlindRoundOne(unittest.TestCase):
 
     def test_d_data_of_a_desktop_component_goes_with_the_desktop(self):
         data = package("mutter-common", "/usr/share/mutter/x.xml", "/usr/lib/udev/rules.d/61-mutter.rules")
-        result = c.classify(Request(data, dependents=(package("mutter", "/usr/bin/mutter"),)))
+        result = c.classify(Request(data, dependents=(package("mutter", "/usr/bin/mutter", depends=("mutter-common",)),)))
         self.assertIn(c.DESKTOP_COMPONENT, result.flags)
         self.assertNotEqual(result.kind, c.DEVICE_REQUEST)
 
@@ -589,7 +589,7 @@ class BlindRoundTwo(unittest.TestCase):
                                              "/usr/share/dbus-1/services/org.gnome.keyring.SystemPrompter.service"),
                                session_services=(("/usr/share/dbus-1/services/org.gnome.keyring.SystemPrompter.service",
                                                   "/usr/libexec/gcr-prompter"),))
-        self.assertEqual(run(prompter).kind, c.SYSTEM_MODULE)
+        self.assertEqual(run(prompter).choices, (c.SYSTEM_MODULE, c.WORKSPACE))  # started on demand: a choice
         kded = package("bluedevil", "/usr/lib/x86_64-linux-gnu/qt5/plugins/kf5/kded/bluedevil.so")
         self.assertEqual(run(kded).kind, c.SYSTEM_MODULE)
         tray = PackageInfo("solaar", files=("/usr/bin/solaar", "/usr/share/applications/solaar.desktop",
@@ -622,6 +622,46 @@ class BlindRoundTwo(unittest.TestCase):
     def test_names_compare_without_versions(self):
         crio = package("cri-o1.36", "/usr/bin/crio", "/usr/lib/systemd/system/crio.service", family="rpm")
         self.assertEqual(run(crio).kind, c.SYSTEM_MODULE)
+
+
+class PackageFacts(unittest.TestCase):
+    """Facts only the package file has (round 3: the harness reads every package)."""
+
+    def test_a_launcher_through_gapplication_is_the_packages_window(self):
+        maps = PackageInfo("gnome-maps", files=("/usr/bin/gnome-maps", "/usr/share/applications/org.gnome.Maps.desktop"),
+                           desktop=(launcher("org.gnome.Maps", "gapplication launch org.gnome.Maps %U"),))
+        self.assertEqual(run(maps).kind, c.APPLICATION)
+
+    def test_a_launcher_naming_an_alternative_is_the_packages_window(self):
+        emacs = PackageInfo("emacs-gtk", files=("/usr/bin/emacs-gtk", "/usr/share/applications/emacs.desktop"),
+                            desktop=(launcher("emacs", "emacs %F"),))
+        self.assertEqual(run(emacs).kind, c.APPLICATION)
+
+    def test_a_window_hidden_from_the_menu_is_a_choice_never_silently_a_workspace(self):
+        wizard = PackageInfo("kmail-account-wizard", files=("/usr/bin/accountwizard",),
+                             desktop=(launcher("org.kde.accountwizard", "accountwizard", no_display=True),))
+        result = run(wizard)
+        self.assertEqual((result.kind, result.choices), (c.CHOICE, (c.APPLICATION, c.WORKSPACE)))
+        self.assertIn(c.GUI_LAUNCHER, result.flags)
+
+    def test_a_files_extension_stays_a_device_add_on_whatever_folder_it_uses(self):
+        extension = package("papers-nautilus", "/usr/lib64/nautilus/extensions-4/libpapers-properties-page.so",
+                            depends=("nautilus",), family="rpm")
+        result = run(extension, app("nautilus", family="rpm"))
+        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "session"))
+
+    def test_plugins_with_libraries_are_not_data_of_a_desktop_component(self):
+        module = package("ibus-gtk3", "/usr/lib64/gtk-3.0/3.0.0/immodules/im-ibus.so", family="rpm")
+        ibus = PackageInfo("ibus", family="rpm", depends=("ibus-gtk3",), files=("/usr/bin/ibus-daemon",
+                                                                                "/etc/xdg/autostart/ibus.desktop"),
+                           autostart=(("/etc/xdg/autostart/ibus.desktop", "ibus-daemon --xim"),))
+        self.assertEqual(c.classify(Request(module, dependents=(ibus,))).kind, c.WORKSPACE)
+
+    def test_a_file_manager_plugin_with_a_privileged_helper_is_a_choice(self):
+        sharing = package("kdenetwork-filesharing",
+                          "/usr/lib/x86_64-linux-gnu/qt5/plugins/kf5/propertiesdialog/sambausershareplugin.so",
+                          "/usr/share/dbus-1/system-services/org.kde.filesharing.samba.service")
+        self.assertEqual(run(sharing).choices, (c.DEVICE_ADD_ON, c.SYSTEM_MODULE))
 
 
 class HardCases(unittest.TestCase):
