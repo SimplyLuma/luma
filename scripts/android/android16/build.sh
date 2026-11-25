@@ -10,12 +10,16 @@ ccache -M "${CCACHE_MAX:-80G}" >/dev/null
 # Play services and Google Messages are fetched on the device (ADR-056 section 7), never bundled.
 export ANDROID_USE_GAPPS=false
 # Release keys: Lineage's common.mk includes vendor/lineage-priv/keys/keys.mk. run-build.sh mounts the
-# Luma keys read-only at vendor/lineage-priv/luma-keys; platform, shared, media and the rest sit beside
-# releasekey, which is where the build looks for them. No keys mounted: test-keys, and the user
-# variant is refused below.
-rm -rf vendor/lineage-priv/keys
-if [ -f vendor/lineage-priv/luma-keys/releasekey.pk8 ]; then
-  mkdir -p vendor/lineage-priv/keys
+# Luma keys read-only at vendor/lineage-priv/luma-keys-ro; this links them into luma-keys, where the
+# build looks for platform, shared, media and the rest beside releasekey. sepolicy's keys.conf maps
+# @RELEASE to testkey in that directory, which for a release-signed build is releasekey. No keys
+# mounted: test-keys, and the user variant is refused below.
+rm -rf vendor/lineage-priv/keys vendor/lineage-priv/luma-keys
+if [ -f vendor/lineage-priv/luma-keys-ro/releasekey.pk8 ]; then
+  mkdir -p vendor/lineage-priv/keys vendor/lineage-priv/luma-keys
+  for f in vendor/lineage-priv/luma-keys-ro/*; do ln -s "../luma-keys-ro/${f##*/}" vendor/lineage-priv/luma-keys/; done
+  ln -sf releasekey.pk8 vendor/lineage-priv/luma-keys/testkey.pk8
+  ln -sf releasekey.x509.pem vendor/lineage-priv/luma-keys/testkey.x509.pem
   printf 'PRODUCT_DEFAULT_DEV_CERTIFICATE := vendor/lineage-priv/luma-keys/releasekey\nPRODUCT_EXTRA_RECOVERY_KEYS :=\n' > vendor/lineage-priv/keys/keys.mk
 fi
 set +u

@@ -25,8 +25,8 @@ cavail=$(df --output=avail -B1G "$CCACHE" | tail -1 | tr -d ' ')
 KEYS=${KEYS:-/srv/luma-build/android-release-keys}
 keymount=()
 if [ -f "$KEYS/releasekey.pk8" ]; then
-  mkdir -p "$P/src/vendor/lineage-priv/luma-keys"
-  keymount=(-v "$KEYS:/src/vendor/lineage-priv/luma-keys:ro")
+  mkdir -p "$P/src/vendor/lineage-priv/luma-keys-ro"
+  keymount=(-v "$KEYS:/src/vendor/lineage-priv/luma-keys-ro:ro")
 fi
 systemctl is-active -q luma-os-nightly.service luma-os-media.service && { echo "nightly running"; exit 1; }
 mkdir -p "$P/out" "$P/out-logs"
