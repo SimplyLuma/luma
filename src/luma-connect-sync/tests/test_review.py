@@ -555,13 +555,16 @@ class M4Callers(unittest.TestCase):
         self.assertNotIn("session-", (SOURCE / "luma_connect_sync/callers.py").read_text().split("SHELL_UNIT")[0],
                          "no scope pattern admits a caller")
 
-    def test_the_shell_must_own_its_name(self) -> None:
+    def test_trusted_programs_own_their_names(self) -> None:
         from luma_connect_sync import callers
         self.assertEqual(callers.TRUSTED_EXECUTABLES["/usr/bin/gnome-shell"], "org.gnome.Shell")
-        hidden = {"cgroup": "0::/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@wayland.service",
-                  "label": "", "flatpak": None, "same_root": None, "same_mnt": None, "exe": None}
-        self.assertEqual(callers.required_name(hidden), "org.gnome.Shell", "an unreadable Shell is trusted only through its bus name")
-        self.assertIsNone(callers.required_name({**hidden, "cgroup": "0::/user.slice/user-1000.slice/user@1000.service/app.slice/vte-spawn-1.scope"}))
+        self.assertEqual(callers.TRUSTED_EXECUTABLES["/usr/bin/gnome-control-center"], "org.gnome.Settings")
+        for unit in ("org.gnome.Shell@wayland.service", "session-2.scope"):
+            # A hidden process in a unit named like the Shell's is a hidden process (anyone can run there and take
+            # org.gnome.Shell, which gnome-shell holds with replacement allowed).
+            hidden = {"cgroup": f"0::/user.slice/user-1000.slice/{unit}", "label": "", "flatpak": None, "same_root": None,
+                      "same_mnt": None, "exe": None}
+            self.assertIsNone(callers.required_name(hidden), unit)
 
 
 class M5PieceSize(Members):

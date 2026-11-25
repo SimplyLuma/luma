@@ -50,8 +50,7 @@ class SandboxedCallers(unittest.TestCase):
         self.assertEqual(sandbox_reason({**host, "same_mnt": False}), "another filesystem namespace")
         terminal = {**host, "cgroup": "0::/user.slice/user-1000.slice/user@1000.service/app.slice/vte-spawn-1.scope\n"}
         self.assertEqual(sandbox_reason({**terminal, "flatpak": None}), "unreadable process", "a caller that can't be identified is refused")
-        # Only the Shell's unit may hide itself, and then it must own org.gnome.Shell to reach a key (test_review.M4Callers).
-        self.assertEqual(sandbox_reason({**host, "flatpak": None}), "")
+        self.assertEqual(sandbox_reason({**host, "flatpak": None}), "unreadable process", "a login session scope excuses nothing")
 
 
 class DconfFence(unittest.TestCase):

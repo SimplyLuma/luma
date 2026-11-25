@@ -85,6 +85,16 @@ class Programs(unittest.TestCase):
         self.assertEqual(callers.required_name(found, trusted={str(copy): ""}, root_uid=UID), "", "and still once the new file is in place")
         self.assertIsNone(callers.required_name(found, trusted={str(copy): ""}), "never a file the person owned")
 
+    def test_a_process_that_hides_itself_is_refused(self) -> None:
+        child = subprocess.Popen([PYTHON, "-c", "import ctypes, sys, time; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); "
+                                  "print('hidden', flush=True); time.sleep(60)"], stdout=subprocess.PIPE, text=True)
+        self.children.append(child)
+        self.assertEqual(child.stdout.readline().strip(), "hidden")
+        found = callers.facts(child.pid)
+        self.assertIsNone(found["exe"], "a non-dumpable process doesn't show its program")
+        self.assertEqual(callers.sandbox_reason(found), "unreadable process")
+        self.assertIsNone(callers.required_name(found, trusted={PYTHON: "org.gnome.Shell"}, extra=(PYTHON,)))
+
     def test_a_writable_program_is_not_trusted(self) -> None:
         child, copy = self.run_copy()
         os.chmod(copy, 0o777)
@@ -192,6 +202,9 @@ class TestMachines(unittest.TestCase):
                                                environment=environment), (), "the installed service never reads it")
         self.assertEqual(callers.extra_callers(self.root / "none", service_file=HERE.parent / "luma_connect_sync/callers.py",
                                                environment=environment), ("/opt/test/python",))
+        if os.getuid() != 0 and os.stat("/etc/passwd").st_uid == 0:
+            # A root-owned copy outside /usr (pip into /usr/local, which is /var/usrlocal on Luma) is installed, not a checkout.
+            self.assertEqual(callers.extra_callers(self.root / "none", service_file="/etc/passwd", environment=environment), ())
 
 
 if __name__ == "__main__":
