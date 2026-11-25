@@ -382,6 +382,10 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Prairie: Lucide cloud-off, cloud-alert, laptop, loader-circle, log-in and
+  shield-x (Connect Sync).
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.156
 - Phone sheets: save prompts, app questions and delete confirmations rise
   from the action bar's place on phones, tablets and the Fold; a swipe down
