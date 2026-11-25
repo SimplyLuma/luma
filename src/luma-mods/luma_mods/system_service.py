@@ -117,7 +117,11 @@ def read_user_file(runtime: Path, uid: int, relative: str, limit: int = 65536) -
         os.close(descriptor)
 
 
-def sandbox_child(info, text: str, proxy_pid: int, uid: int, *, runtime: Path = Path("/run/user"),
+# The host's /run/user, through init's root: ProtectHome hides this service's own.
+HOST_RUNTIME = Path("/proc/1/root/run/user")
+
+
+def sandbox_child(info, text: str, proxy_pid: int, uid: int, *, runtime: Path = HOST_RUNTIME,
                   trusted_proxy=None, pipe=None) -> int:
     """The Mods sandbox behind Flatpak's D-Bus proxy, which is what the bus
     reports and which has no /app. As the installer's authenticate maps it,
