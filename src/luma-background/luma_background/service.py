@@ -577,6 +577,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     service = BackgroundService(connection, system_bus=system_bus, portal_connection=portal_connection)
     owned = {"main": False, "requested": False}
+    exit_code = {"value": 0}
 
     def acquired(_connection, name) -> None:
         if name == BUS_NAME and not owned["main"]:
@@ -584,7 +585,10 @@ def main(argv: list[str] | None = None) -> int:
             service.start()
 
     def lost(_connection, name) -> None:
-        journal.send(f"Lost the bus name {name}; exiting", priority="error", event="stopped")
+        journal.send(f"Could not own or lost the bus name {name}; another process holds it; exiting",
+                     priority="error", event="stopped")
+        print(f"luma-background: the bus name {name} is taken by another process", file=sys.stderr)
+        exit_code["value"] = 1
         loop.quit()
 
     def ready() -> bool:
@@ -594,7 +598,10 @@ def main(argv: list[str] | None = None) -> int:
         if owned["requested"]:
             return GLib.SOURCE_REMOVE
         owned["requested"] = True
-        Gio.bus_own_name_on_connection(portal_connection, BACKEND_NAME, Gio.BusNameOwnerFlags.NONE, None, None)
+        # Both names are taken outright or not at all: whoever holds one
+        # already would answer in this service's place, so the service stops.
+        Gio.bus_own_name_on_connection(portal_connection, BACKEND_NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
+                                       None, lost)
         Gio.bus_own_name_on_connection(connection, BUS_NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
                                        acquired, lost)
         return GLib.SOURCE_REMOVE
@@ -614,7 +621,7 @@ def main(argv: list[str] | None = None) -> int:
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: loop.quit() or GLib.SOURCE_REMOVE)
     loop.run()
     service.state.flush()
-    return 0
+    return exit_code["value"]
 
 
 if __name__ == "__main__":

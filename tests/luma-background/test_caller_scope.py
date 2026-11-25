@@ -214,5 +214,32 @@ class ReadsAndSignalsAreScoped(unittest.TestCase):
         self.assertNotIn(None, [destination for destination, signal in sent if signal == 'AgentChanged'])
 
 
+class NamesAreNotShared(unittest.TestCase):
+    def test_both_names_are_taken_outright_and_a_squatter_stops_the_service(self):
+        from luma_background import service as module
+        owned = []
+
+        def own(connection, name, flags, acquired, lost):
+            owned.append((name, flags))
+            if name == module.BACKEND_NAME:
+                # Someone already holds the backend name.
+                GLib.idle_add(lambda: (lost(connection, name), False)[1])
+            return len(owned)
+
+        fake = mock.Mock()
+        fake.prepare.side_effect = lambda then: then()
+        with mock.patch.object(module, 'BackgroundService', return_value=fake), \
+                mock.patch.object(module.Gio, 'bus_get_sync', return_value=mock.Mock()), \
+                mock.patch.object(module.Gio.DBusConnection, 'new_for_address_sync', return_value=mock.Mock()), \
+                mock.patch.object(module.Gio, 'dbus_address_get_for_bus_sync', return_value='unix:path=/x'), \
+                mock.patch.object(module.Gio, 'bus_own_name_on_connection', side_effect=own), \
+                mock.patch.object(module.GLib, 'timeout_add_seconds', return_value=0):
+            code = module.main([])
+        self.assertEqual(code, 1)
+        flags = dict(owned)
+        self.assertEqual(flags[module.BACKEND_NAME], module.Gio.BusNameOwnerFlags.DO_NOT_QUEUE)
+        self.assertEqual(flags[module.BUS_NAME], module.Gio.BusNameOwnerFlags.DO_NOT_QUEUE)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -150,6 +150,8 @@ grep -qx 'SystemdService=luma-background-wake.service' \
 - An unreadable or malformed .flatpak-info is refused, not taken for a native
   process; a Flatpak must be its signed deployment; a process in another
   filesystem is never trusted by its executable.
+- Both bus names are owned with DO_NOT_QUEUE; if either is taken the service
+  exits with an error instead of running beside the holder.
 
 * Wed Oct 07 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.5
 - Keep the four native core services behind independently updated, signed UIs; retain trusted host declarations and capped managed units
