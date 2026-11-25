@@ -5,10 +5,12 @@ from __future__ import annotations
 
 from pathlib import Path
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
-from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,15 +27,9 @@ from luma_semantic_broker.prompt import PromptRunner, safe_label  # noqa: E402
 
 
 class Credentials:
-    def __init__(self, *, pid: int = 4242, owner: str = ":1.50", service: dict | None = None) -> None:
+    def __init__(self, *, pid: int = 4242, owner: str = ":1.50") -> None:
         self.pid = pid
         self.owner = owner
-        self.service = service
-
-    def systemd_service(self, unit: str) -> dict:
-        if self.service is None:
-            raise ValueError(f"no unit {unit}")
-        return self.service
 
     def credentials(self, _sender: str) -> tuple[int, int]:
         return os.getuid(), self.pid
@@ -49,10 +45,90 @@ def desktop(app_id: str) -> tuple[bool, str]:
     return app_id in known, known.get(app_id, app_id)
 
 
+UNIT = BROKER / "data/luma-semantic-broker.service"
+# Options that give a service a mount namespace; in a user manager that comes
+# with a user namespace, from which callers' /proc entries can't be read.
+NAMESPACE_OPTIONS = frozenset({
+    "PrivateTmp", "PrivateDevices", "PrivateNetwork", "PrivateUsers", "PrivateIPC",
+    "PrivateMounts", "PrivatePIDs", "ProtectSystem", "ProtectHome", "ProtectClock",
+    "ProtectControlGroups", "ProtectKernelLogs", "ProtectKernelModules",
+    "ProtectKernelTunables", "ProtectProc", "ProtectHostname", "ProcSubset",
+    "ReadOnlyPaths", "ReadWritePaths", "InaccessiblePaths", "ExecPaths", "NoExecPaths",
+    "TemporaryFileSystem", "BindPaths", "BindReadOnlyPaths", "RootDirectory",
+    "RootImage", "MountAPIVFS", "MountImages", "ExtensionImages", "ExtensionDirectories",
+    "NetworkNamespacePath", "IPCNamespacePath",
+})
+
+
+def unit_options() -> list[tuple[str, str]]:
+    options, section = [], ""
+    for line in UNIT.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            section = line
+        elif section == "[Service]" and "=" in line and not line.startswith("#"):
+            key, _, value = line.partition("=")
+            options.append((key.strip(), value.strip()))
+    return options
+
+
+class UnitTests(unittest.TestCase):
+    def test_the_broker_unit_has_no_mount_namespace(self) -> None:
+        self.assertEqual([key for key, _ in unit_options() if key in NAMESPACE_OPTIONS], [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("systemd-run"),
+                         "needs a systemd user manager")
+    def test_under_the_units_options_the_broker_reads_callers(self) -> None:
+        """The real unit's hardening, in the user manager: another process's
+        exe and a Flatpak sandbox's .flatpak-info stay readable."""
+        state = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True)
+        if state.stdout.strip() not in {"running", "degraded"}:
+            self.skipTest("no user manager")
+        skip = {"Type", "BusName", "ExecStart", "Restart", "RestartSec", "StateDirectory"}
+        properties = [f"--property={key}={value}" for key, value in unit_options() if key not in skip]
+        with tempfile.TemporaryDirectory() as folder:
+            info = Path(folder) / "flatpak-info"
+            info.write_text("[Application]\nname=org.example.Agent\n", encoding="utf-8")
+            plain = subprocess.Popen(["sleep", "60"])
+            sandbox = None
+            if shutil.which("bwrap"):
+                # Flatpak's layout: a tmpfs root holding /usr and .flatpak-info.
+                sandbox = subprocess.Popen(["bwrap", "--unshare-pid", "--ro-bind", "/usr", "/usr",
+                                            "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+                                            "--symlink", "usr/lib64", "/lib64",
+                                            "--ro-bind", str(info), "/.flatpak-info", "--proc", "/proc",
+                                            "--dev", "/dev", "sleep", "60"])
+            try:
+                time.sleep(0.5)
+                check = ("import os,sys,configparser\n"
+                         f"print(os.readlink('/proc/{plain.pid}/exe'))\n")
+                if sandbox is not None:
+                    child = subprocess.run(["pgrep", "-P", str(sandbox.pid)], capture_output=True,
+                                           text=True).stdout.split()
+                    target = child[0] if child else str(sandbox.pid)
+                    check += f"print(open('/proc/{target}/root/.flatpak-info').read().split('=')[1].strip())\n"
+                result = subprocess.run(["systemd-run", "--user", "--wait", "--pipe", "--quiet", *properties,
+                                         sys.executable, "-c", check],
+                                        capture_output=True, text=True, timeout=60)
+            finally:
+                for process in (plain, sandbox):
+                    if process is not None:
+                        process.kill()
+                        process.wait()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.split()
+        self.assertEqual(lines[0], os.path.realpath(shutil.which("sleep")))
+        if sandbox is not None:
+            self.assertEqual(lines[1], "org.example.Agent")
+
+
 class IdentityTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.proc = Path(self.temporary.name)
+        (self.proc / "self/ns").mkdir(parents=True)
+        (self.proc / "self/root").symlink_to("/")
+        (self.proc / "self/ns/mnt").symlink_to("mnt:[4026531841]")
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -119,62 +195,70 @@ class IdentityTests(unittest.TestCase):
         self.assertFalse(identity.persistent)
         self.assertEqual(identity.app_id, "")
 
-    def test_live_extension_host_requires_shell_bus_owner_and_executable(self) -> None:
+    def shell(self, exe: str = "/usr/bin/gnome-shell", mount: str = "mnt:[4026531841]") -> Path:
         process = self.process()
-        (process / "exe").symlink_to("/usr/bin/gnome-shell")
+        (process / "root").rmdir()
+        (process / "root").symlink_to("/")
+        (process / "ns").mkdir()
+        (process / "ns/mnt").symlink_to(mount)
+        (process / "exe").symlink_to(exe)
+        (process / "cgroup").write_text(
+            "0::/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@user.service\n",
+            encoding="utf-8")
+        return process
+
+    def test_live_extension_host_requires_shell_bus_owner_and_executable(self) -> None:
+        self.shell()
         identity = self.resolver(Credentials()).require_shell_host(":1.50")
         self.assertEqual(identity.sender, ":1.50")
         with self.assertRaises(IdentityError):
             self.resolver(Credentials(owner=":1.51")).require_shell_host(":1.50")
 
-    def hidden_shell_process(self, unit: str = "org.gnome.Shell@user.service") -> Path:
-        process = self.proc / "4242"
-        if not process.exists():
-            process = self.process()
-        (process / "comm").write_text("gnome-shell\n", encoding="utf-8")
-        (process / "cmdline").write_bytes(b"/usr/bin/gnome-shell\0--mode=user\0")
-        (process / "cgroup").write_text(
-            f"0::/user.slice/user-1000.slice/user@1000.service/session.slice/{unit}\n", encoding="utf-8")
-        return process
+    def test_an_unreadable_caller_is_never_the_shell(self) -> None:
+        # Any host program can run as org.gnome.Shell@user.service, go
+        # non-dumpable and take org.gnome.Shell (replacement allowed): its
+        # unit, command line and name prove nothing.
+        process = self.shell()
+        (process / "exe").unlink()
+        with self.assertRaises(IdentityError):
+            self.resolver(Credentials()).require_shell_host(":1.50")
 
-    def test_an_unreadable_caller_in_the_shells_unit_holding_its_name_is_refused(self) -> None:
-        # Any host program can start itself as org.gnome.Shell@user.service,
-        # go non-dumpable and take org.gnome.Shell (replacement allowed):
-        # its command line, name and unit prove nothing.
-        self.hidden_shell_process()
-        for service in (None,
-                        {"main_pid": 99, "programs": ["/usr/bin/gnome-shell"],
-                         "fragment": "/usr/lib/systemd/user/org.gnome.Shell@.service", "dropins": []}):
-            with self.subTest(service=service), mock.patch.object(Path, "readlink", side_effect=PermissionError), \
-                    mock.patch("luma_semantic_broker.identity.os.stat", return_value=mock.Mock(st_uid=0, st_mode=0o100644)):
+    def test_the_shell_host_is_gnome_shell_in_this_filesystem(self) -> None:
+        for exe, mount in (("/usr/bin/evil", "mnt:[4026531841]"), ("/usr/bin/gnome-shell", "mnt:[1]")):
+            with self.subTest(exe=exe, mount=mount):
+                shutil.rmtree(self.proc / "4242", ignore_errors=True)
+                self.shell(exe, mount)
                 with self.assertRaises(IdentityError):
-                    self.resolver(Credentials(service=service)).require_shell_host(":1.50")
+                    self.resolver(Credentials()).require_shell_host(":1.50")
 
-    def test_a_sandboxed_broker_admits_the_shell_its_user_manager_started(self) -> None:
-        # The broker runs in its own user namespace and cannot read the Shell's
-        # exe; the user manager names the Shell's main process instead.
-        self.hidden_shell_process()
-        good = {"main_pid": 4242, "programs": ["/usr/bin/gnome-shell"],
-                "fragment": "/usr/lib/systemd/user/org.gnome.Shell@.service",
-                "dropins": ["/usr/lib/systemd/user/org.gnome.Shell@.service.d/luma-vitals.conf"]}
-        root_owned = mock.Mock(st_uid=0, st_mode=0o100644)
-        with mock.patch.object(Path, "readlink", side_effect=PermissionError), \
-                mock.patch("luma_semantic_broker.identity.os.stat", return_value=root_owned):
-            self.assertEqual(self.resolver(Credentials(service=good)).require_shell_host(":1.50").sender, ":1.50")
-            for change in ({"programs": ["/home/a/evil"]},
-                           {"dropins": ["/home/a/.config/systemd/user/org.gnome.Shell@.service.d/x.conf"]},
-                           {"dropins": ["/run/user/1000/systemd/transient/org.gnome.Shell@user.service.d/50-x.conf"]},
-                           {"fragment": "/home/a/.config/systemd/user/org.gnome.Shell@.service"}):
-                with self.subTest(change=change), self.assertRaises(IdentityError):
-                    self.resolver(Credentials(service={**good, **change})).require_shell_host(":1.50")
-            with self.assertRaises(IdentityError):
-                self.resolver(Credentials(service=good, owner=":1.51")).require_shell_host(":1.50")
-        # Not the Shell's unit at all.
-        process = self.hidden_shell_process("app-org.example.Fake-a1.scope")
-        with mock.patch.object(Path, "readlink", side_effect=PermissionError), \
-                mock.patch("luma_semantic_broker.identity.os.stat", return_value=root_owned), \
-                self.assertRaises(IdentityError):
-            self.resolver(Credentials(service=good)).require_shell_host(":1.50")
+    def test_a_sandbox_is_never_the_shell(self) -> None:
+        process = self.shell()
+        (process / "root").unlink()
+        (process / "root").mkdir()
+        (process / "root/.flatpak-info").write_text("[Application]\nname=org.example.Agent\n", encoding="utf-8")
+        with self.assertRaises(IdentityError):
+            self.resolver(Credentials()).require_shell_host(":1.50")
+
+    def test_an_unreadable_sandbox_record_is_refused(self) -> None:
+        process = self.process()
+        (process / "root/.flatpak-info").mkdir()
+        with self.assertRaises(IdentityError):
+            self.resolver(Credentials()).resolve(":1.20")
+        (process / "root/.flatpak-info").rmdir()
+        (process / "root/.flatpak-info").write_text("[Application]\nname=\n", encoding="utf-8")
+        with self.assertRaises(IdentityError):
+            self.resolver(Credentials()).resolve(":1.20")
+
+    def test_a_flatpak_scope_resolves_only_with_its_sandbox_record(self) -> None:
+        process = self.process()
+        (process / "cgroup").write_text(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-org.example.Agent-81234.scope\n",
+            encoding="utf-8")
+        with self.assertRaises(IdentityError):
+            self.resolver(Credentials()).resolve(":1.20")
+        (process / "root/.flatpak-info").write_text("[Application]\nname=org.example.Agent\n", encoding="utf-8")
+        identity = self.resolver(Credentials()).resolve(":1.20")
+        self.assertEqual((identity.key, identity.strength), ("flatpak:org.example.Agent", IdentityStrength.SANDBOXED))
 
     def test_unmanaged_provider_cannot_claim_an_installed_application(self) -> None:
         self.process()

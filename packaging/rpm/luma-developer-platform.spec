@@ -383,11 +383,11 @@ done
 
 %changelog
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
-- Semantic Broker: when the Shell's exe can't be read (the broker runs in its
-  own user namespace), Live Extensions are read only by the process the user
-  manager started as the Shell's main process from Luma's own unit file and
-  drop-ins; a command line, process name, unit name or org.gnome.Shell alone
-  no longer passes.
+- Semantic Broker: no mount namespacing in its unit (in the user manager it
+  brought a user namespace where callers' /proc entries are unreadable);
+  every caller it can't read is refused; Live Extensions are read only by
+  /usr/bin/gnome-shell in the host filesystem holding org.gnome.Shell; Flatpak
+  scopes resolve only with their .flatpak-info.
 
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
 - Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'

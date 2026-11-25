@@ -21,7 +21,7 @@ from .validation import APP_ID, ValidationError, application_id
 
 UNIQUE_NAME = re.compile(r"^:[0-9]+\.[0-9]+$")
 SCOPE_APP = re.compile(
-    r"(?:^|/)app-(?:gnome-)?(?P<app>[A-Za-z0-9_.\\x]+?)-[0-9A-Fa-f]+\.scope(?:$|/)"
+    r"(?:^|/)app-(?:gnome-|(?P<flatpak>flatpak-))?(?P<app>[A-Za-z0-9_.\\x]+?)-[0-9A-Fa-f]+\.scope(?:$|/)"
 )
 # A background agent (ADR-033) runs as the app, in a unit luma-background
 # generates from the app's validated declaration: app-<app-id>-agent.service
@@ -113,27 +113,6 @@ class DBusCredentialResolver:
         )
         return result.unpack()[0]
 
-    def systemd_service(self, unit: str) -> dict[str, Any]:
-        """What the user manager says about a service it runs: its main pid,
-        unit file, drop-ins and the program its ExecStart starts."""
-        manager = ("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
-        path = self._connection.call_sync(
-            *manager, "org.freedesktop.systemd1.Manager", "GetUnit", GLib.Variant("(s)", (unit,)),
-            GLib.VariantType.new("(o)"), Gio.DBusCallFlags.NONE, 5_000, None).unpack()[0]
-
-        def get(interface: str, name: str) -> Any:
-            return self._connection.call_sync(
-                manager[0], path, "org.freedesktop.DBus.Properties", "Get",
-                GLib.Variant("(ss)", (interface, name)), GLib.VariantType.new("(v)"),
-                Gio.DBusCallFlags.NONE, 5_000, None).unpack()[0]
-
-        exec_start = get("org.freedesktop.systemd1.Service", "ExecStart")
-        return {
-            "main_pid": int(get("org.freedesktop.systemd1.Service", "MainPID")),
-            "fragment": str(get("org.freedesktop.systemd1.Unit", "FragmentPath")),
-            "dropins": [str(item) for item in get("org.freedesktop.systemd1.Unit", "DropInPaths")],
-            "programs": [str(entry[0]) for entry in exec_start],
-        }
 
 class IdentityResolver:
     def __init__(
@@ -151,16 +130,23 @@ class IdentityResolver:
     def _desktop_application(app_id: str) -> tuple[bool, str]:
         return desktop_application(app_id)
 
-    def _flatpak_id(self, pid: int) -> str | None:
+    def _flatpak_id(self, pid: int) -> str:
+        """The Flatpak app a caller belongs to, "" for none. A sandbox record
+        that exists but can't be read or parsed is refused, never "none"."""
         path = self._proc_root / str(pid) / "root/.flatpak-info"
         try:
             parser = configparser.ConfigParser(interpolation=None)
             with path.open("r", encoding="utf-8") as stream:
                 parser.read_file(stream)
-            value = parser.get("Application", "name", fallback="").strip()
-            return application_id(value) if value else None
-        except (OSError, configparser.Error, ValidationError):
-            return None
+        except FileNotFoundError:
+            return ""
+        except (OSError, UnicodeError, configparser.Error) as error:
+            raise IdentityError("semantic caller's sandbox could not be read") from error
+        value = parser.get("Application", "name", fallback="").strip()
+        try:
+            return application_id(value)
+        except ValidationError as error:
+            raise IdentityError("semantic caller's sandbox names no valid app") from error
 
     def _cgroup_id(self, pid: int) -> str | None:
         try:
@@ -173,6 +159,11 @@ class IdentityResolver:
             match = SCOPE_APP.search(line) or AGENT_APP.search(line)
             if match is None:
                 continue
+            if match.groupdict().get("flatpak"):
+                # Flatpak runs every sandbox in this scope with its
+                # .flatpak-info; a caller here without one is not a sandbox
+                # the broker can name.
+                raise IdentityError("semantic caller is in a Flatpak scope without its sandbox record")
             candidate = _unescape_systemd(match.group("app"))
             if APP_ID.fullmatch(candidate) and self._desktop_lookup(candidate)[0]:
                 return candidate
@@ -227,34 +218,6 @@ class IdentityResolver:
             raise IdentityError("provider application identity does not match caller")
         return identity
 
-    def _systemd_started_shell(self, process: Path, pid: int) -> bool:
-        try:
-            lines = (process / "cgroup").read_text(encoding="utf-8").strip().splitlines()
-        except (OSError, UnicodeError) as error:
-            raise IdentityError("system Live Extension host could not be verified") from error
-        unit = lines[-1].rstrip("/").rsplit("/", 1)[-1] if lines else ""
-        if not re.fullmatch(r"org\.gnome\.Shell@[A-Za-z0-9_-]+\.service", unit):
-            return False
-        try:
-            service = self._credentials.systemd_service(unit)
-        except (GLib.Error, AttributeError, TypeError, ValueError) as error:
-            raise IdentityError("system Live Extension host could not be verified") from error
-
-        def system_file(path: str) -> bool:
-            if not path.startswith(("/usr/", "/etc/")) or ".." in Path(path).parts:
-                return False
-            try:
-                info = os.stat(path)
-            except OSError:
-                return False
-            return info.st_uid == 0 and not info.st_mode & 0o022
-
-        return (service["main_pid"] == pid
-                and service["programs"][:1] == ["/usr/bin/gnome-shell"]
-                and service["fragment"].startswith("/usr/lib/systemd/user/")
-                and system_file(service["fragment"])
-                and all(system_file(path) for path in service["dropins"]))
-
     def require_shell_host(self, sender: str) -> Identity:
         """Authenticate the running system Shell, not merely a claimed app id."""
 
@@ -265,20 +228,20 @@ class IdentityResolver:
             raise IdentityError("system Live Extension host could not be verified") from error
         if owner != sender:
             raise IdentityError("Live Extensions may only be read by the system Shell")
+        if identity.strength is IdentityStrength.SANDBOXED:
+            raise IdentityError("Live Extensions may only be read by the system Shell")
         process = self._proc_root / str(identity.pid)
         try:
+            # Unreadable (another user namespace, a non-dumpable process) or
+            # in another filesystem is refused: nothing the process controls
+            # (command line, name, unit name, org.gnome.Shell, which is owned
+            # with replacement allowed) stands in for its executable.
             executable = (process / "exe").readlink()
-            executable_verified = executable == Path("/usr/bin/gnome-shell")
-        except PermissionError:
-            # The broker's sandbox (its own user namespace) cannot read another
-            # process's exe link. Nothing the process controls stands in for it
-            # (its command line, name and unit name can all be chosen, and
-            # org.gnome.Shell is owned with replacement allowed): the user
-            # manager must say this pid is the main process it started for the
-            # Shell's unit, from Luma's own unit file and drop-ins.
-            executable_verified = self._systemd_started_shell(process, identity.pid)
+            root, own_root = (process / "root").stat(), (self._proc_root / "self/root").stat()
+            same_host = ((root.st_dev, root.st_ino) == (own_root.st_dev, own_root.st_ino)
+                         and os.readlink(process / "ns/mnt") == os.readlink(self._proc_root / "self/ns/mnt"))
         except OSError as error:
             raise IdentityError("system Live Extension host could not be verified") from error
-        if not executable_verified:
+        if not same_host or executable != Path("/usr/bin/gnome-shell"):
             raise IdentityError("Live Extensions may only be read by the system Shell")
         return identity
