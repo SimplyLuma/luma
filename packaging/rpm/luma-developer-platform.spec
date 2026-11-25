@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.154%{?dist}
+Release:        1.luma.155%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -382,6 +382,13 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
+- Semantic Broker: when the Shell's exe can't be read (the broker runs in its
+  own user namespace), Live Extensions are read only by the process the user
+  manager started as the Shell's main process from Luma's own unit file and
+  drop-ins; a command line, process name, unit name or org.gnome.Shell alone
+  no longer passes.
+
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
 - Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'
   On screen permissions.

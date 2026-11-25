@@ -25,9 +25,15 @@ from luma_semantic_broker.prompt import PromptRunner, safe_label  # noqa: E402
 
 
 class Credentials:
-    def __init__(self, *, pid: int = 4242, owner: str = ":1.50") -> None:
+    def __init__(self, *, pid: int = 4242, owner: str = ":1.50", service: dict | None = None) -> None:
         self.pid = pid
         self.owner = owner
+        self.service = service
+
+    def systemd_service(self, unit: str) -> dict:
+        if self.service is None:
+            raise ValueError(f"no unit {unit}")
+        return self.service
 
     def credentials(self, _sender: str) -> tuple[int, int]:
         return os.getuid(), self.pid
@@ -121,24 +127,54 @@ class IdentityTests(unittest.TestCase):
         with self.assertRaises(IdentityError):
             self.resolver(Credentials(owner=":1.51")).require_shell_host(":1.50")
 
-    def test_live_extension_host_uses_bounded_kernel_metadata_in_mount_namespace(self) -> None:
-        process = self.process()
+    def hidden_shell_process(self, unit: str = "org.gnome.Shell@user.service") -> Path:
+        process = self.proc / "4242"
+        if not process.exists():
+            process = self.process()
         (process / "comm").write_text("gnome-shell\n", encoding="utf-8")
         (process / "cmdline").write_bytes(b"/usr/bin/gnome-shell\0--mode=user\0")
         (process / "cgroup").write_text(
-            "0::/user.slice/user-1000.slice/user@1000.service/"
-            "session.slice/org.gnome.Shell@user.service\n",
-            encoding="utf-8",
-        )
-        resolver = self.resolver(Credentials())
-        with mock.patch.object(Path, "readlink", side_effect=PermissionError):
-            self.assertEqual(resolver.require_shell_host(":1.50").sender, ":1.50")
-            (process / "cgroup").write_text(
-                "0::/user.slice/app-org.example.Fake-a1.scope\n",
-                encoding="utf-8",
-            )
+            f"0::/user.slice/user-1000.slice/user@1000.service/session.slice/{unit}\n", encoding="utf-8")
+        return process
+
+    def test_an_unreadable_caller_in_the_shells_unit_holding_its_name_is_refused(self) -> None:
+        # Any host program can start itself as org.gnome.Shell@user.service,
+        # go non-dumpable and take org.gnome.Shell (replacement allowed):
+        # its command line, name and unit prove nothing.
+        self.hidden_shell_process()
+        for service in (None,
+                        {"main_pid": 99, "programs": ["/usr/bin/gnome-shell"],
+                         "fragment": "/usr/lib/systemd/user/org.gnome.Shell@.service", "dropins": []}):
+            with self.subTest(service=service), mock.patch.object(Path, "readlink", side_effect=PermissionError), \
+                    mock.patch("luma_semantic_broker.identity.os.stat", return_value=mock.Mock(st_uid=0, st_mode=0o100644)):
+                with self.assertRaises(IdentityError):
+                    self.resolver(Credentials(service=service)).require_shell_host(":1.50")
+
+    def test_a_sandboxed_broker_admits_the_shell_its_user_manager_started(self) -> None:
+        # The broker runs in its own user namespace and cannot read the Shell's
+        # exe; the user manager names the Shell's main process instead.
+        self.hidden_shell_process()
+        good = {"main_pid": 4242, "programs": ["/usr/bin/gnome-shell"],
+                "fragment": "/usr/lib/systemd/user/org.gnome.Shell@.service",
+                "dropins": ["/usr/lib/systemd/user/org.gnome.Shell@.service.d/luma-vitals.conf"]}
+        root_owned = mock.Mock(st_uid=0, st_mode=0o100644)
+        with mock.patch.object(Path, "readlink", side_effect=PermissionError), \
+                mock.patch("luma_semantic_broker.identity.os.stat", return_value=root_owned):
+            self.assertEqual(self.resolver(Credentials(service=good)).require_shell_host(":1.50").sender, ":1.50")
+            for change in ({"programs": ["/home/a/evil"]},
+                           {"dropins": ["/home/a/.config/systemd/user/org.gnome.Shell@.service.d/x.conf"]},
+                           {"dropins": ["/run/user/1000/systemd/transient/org.gnome.Shell@user.service.d/50-x.conf"]},
+                           {"fragment": "/home/a/.config/systemd/user/org.gnome.Shell@.service"}):
+                with self.subTest(change=change), self.assertRaises(IdentityError):
+                    self.resolver(Credentials(service={**good, **change})).require_shell_host(":1.50")
             with self.assertRaises(IdentityError):
-                resolver.require_shell_host(":1.50")
+                self.resolver(Credentials(service=good, owner=":1.51")).require_shell_host(":1.50")
+        # Not the Shell's unit at all.
+        process = self.hidden_shell_process("app-org.example.Fake-a1.scope")
+        with mock.patch.object(Path, "readlink", side_effect=PermissionError), \
+                mock.patch("luma_semantic_broker.identity.os.stat", return_value=root_owned), \
+                self.assertRaises(IdentityError):
+            self.resolver(Credentials(service=good)).require_shell_host(":1.50")
 
     def test_unmanaged_provider_cannot_claim_an_installed_application(self) -> None:
         self.process()

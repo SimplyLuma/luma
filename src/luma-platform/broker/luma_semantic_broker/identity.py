@@ -113,6 +113,28 @@ class DBusCredentialResolver:
         )
         return result.unpack()[0]
 
+    def systemd_service(self, unit: str) -> dict[str, Any]:
+        """What the user manager says about a service it runs: its main pid,
+        unit file, drop-ins and the program its ExecStart starts."""
+        manager = ("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
+        path = self._connection.call_sync(
+            *manager, "org.freedesktop.systemd1.Manager", "GetUnit", GLib.Variant("(s)", (unit,)),
+            GLib.VariantType.new("(o)"), Gio.DBusCallFlags.NONE, 5_000, None).unpack()[0]
+
+        def get(interface: str, name: str) -> Any:
+            return self._connection.call_sync(
+                manager[0], path, "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", (interface, name)), GLib.VariantType.new("(v)"),
+                Gio.DBusCallFlags.NONE, 5_000, None).unpack()[0]
+
+        exec_start = get("org.freedesktop.systemd1.Service", "ExecStart")
+        return {
+            "main_pid": int(get("org.freedesktop.systemd1.Service", "MainPID")),
+            "fragment": str(get("org.freedesktop.systemd1.Unit", "FragmentPath")),
+            "dropins": [str(item) for item in get("org.freedesktop.systemd1.Unit", "DropInPaths")],
+            "programs": [str(entry[0]) for entry in exec_start],
+        }
+
 class IdentityResolver:
     def __init__(
         self,
@@ -205,6 +227,34 @@ class IdentityResolver:
             raise IdentityError("provider application identity does not match caller")
         return identity
 
+    def _systemd_started_shell(self, process: Path, pid: int) -> bool:
+        try:
+            lines = (process / "cgroup").read_text(encoding="utf-8").strip().splitlines()
+        except (OSError, UnicodeError) as error:
+            raise IdentityError("system Live Extension host could not be verified") from error
+        unit = lines[-1].rstrip("/").rsplit("/", 1)[-1] if lines else ""
+        if not re.fullmatch(r"org\.gnome\.Shell@[A-Za-z0-9_-]+\.service", unit):
+            return False
+        try:
+            service = self._credentials.systemd_service(unit)
+        except (GLib.Error, AttributeError, TypeError, ValueError) as error:
+            raise IdentityError("system Live Extension host could not be verified") from error
+
+        def system_file(path: str) -> bool:
+            if not path.startswith(("/usr/", "/etc/")) or ".." in Path(path).parts:
+                return False
+            try:
+                info = os.stat(path)
+            except OSError:
+                return False
+            return info.st_uid == 0 and not info.st_mode & 0o022
+
+        return (service["main_pid"] == pid
+                and service["programs"][:1] == ["/usr/bin/gnome-shell"]
+                and service["fragment"].startswith("/usr/lib/systemd/user/")
+                and system_file(service["fragment"])
+                and all(system_file(path) for path in service["dropins"]))
+
     def require_shell_host(self, sender: str) -> Identity:
         """Authenticate the running system Shell, not merely a claimed app id."""
 
@@ -220,26 +270,13 @@ class IdentityResolver:
             executable = (process / "exe").readlink()
             executable_verified = executable == Path("/usr/bin/gnome-shell")
         except PermissionError:
-            # Mount-namespace hardening deliberately makes the immutable exe
-            # link unreadable. In that constrained case require all remaining
-            # kernel-owned metadata together: exact command, process name, and
-            # GNOME Shell's dedicated systemd user-service cgroup.
-            try:
-                command = (process / "cmdline").read_bytes().split(b"\0")
-                process_name = (process / "comm").read_text(encoding="utf-8").strip()
-                cgroup = (process / "cgroup").read_text(encoding="utf-8")
-            except (OSError, UnicodeError) as error:
-                raise IdentityError("system Live Extension host could not be verified") from error
-            executable_verified = (
-                command[:2] == [b"/usr/bin/gnome-shell", b"--mode=user"]
-                and process_name == "gnome-shell"
-                and re.search(
-                    r"(?:^|/)org\.gnome\.Shell@user\.service(?:$|/)",
-                    cgroup,
-                    re.MULTILINE,
-                )
-                and "app-" not in cgroup
-            )
+            # The broker's sandbox (its own user namespace) cannot read another
+            # process's exe link. Nothing the process controls stands in for it
+            # (its command line, name and unit name can all be chosen, and
+            # org.gnome.Shell is owned with replacement allowed): the user
+            # manager must say this pid is the main process it started for the
+            # Shell's unit, from Luma's own unit file and drop-ins.
+            executable_verified = self._systemd_started_shell(process, identity.pid)
         except OSError as error:
             raise IdentityError("system Live Extension host could not be verified") from error
         if not executable_verified:
