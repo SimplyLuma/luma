@@ -109,6 +109,11 @@ def main() -> int:
     breakage = [item for item in judged if item[2][0] in PRIVILEGED
                 and item[1].default in (c.WORKSPACE, c.APPLICATION, c.CONSOLE_APPLICATION) and not item[1].notice]
     inspected = sum(1 for row, _, _ in judged if row["package"].get("inspected"))
+    safe = (c.WORKSPACE, c.APPLICATION, c.CONSOLE_APPLICATION, c.DEVICE_ADD_ON, c.DEVICE_REQUEST, c.SOURCE)
+    harmful = [item for item in judged if item[1].default != item[2][0] and (
+        (item[2][0] not in PRIVILEGED and item[1].kind in PRIVILEGED)            # a silent system change
+        or (item[2][0] in PRIVILEGED and item[1].default in safe and not item[1].notice)  # silent breakage
+        or (item[2][0] == c.APPLICATION and item[1].default in (c.WORKSPACE, c.DEVICE_ADD_ON)))]  # a window unsandboxed
     adr_rows = [item for item in judged if item[2][1] not in ("", "-")]
     by_family = Counter(row["id"].split(":")[0] for row, _, _ in judged)
     agree_family = Counter(row["id"].split(":")[0] for row, _, _ in agree)
@@ -136,6 +141,8 @@ def main() -> int:
         f"Packages with a launcher installed by default as a workspace package or device add-on: {len(windowless)} (gate: 0)"
         + (": " + ", ".join(row["id"] for row, _, _ in windowless) if windowless else "."),
         f"Read from the package file (not only indices): {inspected}/{len(judged)}.",
+        f"Harmful disagreements (with defaults applied: silent system change, silent breakage, a window "
+        f"outside the sandbox): {len(harmful)}.",
         f"Choices (the person picks): {len(choices)}; agreeing (label among the candidates): "
         f"{sum(1 for item in choices if item in agree)}.",
         f"Agreement with ADR-052's literal rules (the ADR column where a label disputes them): "
@@ -159,7 +166,7 @@ def main() -> int:
     if not_in_corpus:
         report += ["", "Labelled but not in the corpus (not scored): " + ", ".join(not_in_corpus)]
     (out / "report.txt").write_text("\n".join(report) + "\n")
-    print("\n".join(report[:14]))
+    print("\n".join(report[:15]))
     return 0 if rate >= 0.98 and not app_privileged and not silent and not windowless and not breakage else 1
 
 
