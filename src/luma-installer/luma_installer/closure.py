@@ -65,18 +65,28 @@ class Userland:
     keyring: str = ""
     snapshot: str = ""  # URL template with {stamp}, for building as of a date
     snapshot_security: str = ""
+    # Ubuntu publishes amd64 and i386 on archive/security.ubuntu.com and every other
+    # architecture (arm64, armhf) on ports.ubuntu.com, security updates included.
+    # snapshot.ubuntu.com/ubuntu carries all of them.
+    ports: str = ""
 
     @property
     def sources(self) -> list[str]:
         return self.sources_at("")
 
-    def sources_at(self, stamp: str) -> list[str]:
-        parts = " ".join(self.components)
+    def archive(self, stamp: str = "", architecture: str = "") -> tuple[str, str, str]:
+        """(apt option, main mirror, security mirror) for a build as of STAMP on ARCHITECTURE."""
+        ported = bool(self.ports) and (architecture or host_architecture()) not in {"x86_64", "i386"}
         if stamp and self.snapshot:
-            option, mirror = "[check-valid-until=no] ", self.snapshot.format(stamp=stamp)
             security = self.snapshot_security.format(stamp=stamp) if self.snapshot_security else ""
-        else:
-            option, mirror, security = "", self.mirror, self.security
+            return "[check-valid-until=no] ", self.snapshot.format(stamp=stamp), security
+        if ported:
+            return "", self.ports, self.ports
+        return "", self.mirror, self.security
+
+    def sources_at(self, stamp: str, architecture: str = "") -> list[str]:
+        parts = " ".join(self.components)
+        option, mirror, security = self.archive(stamp, architecture)
         lines = [f"deb {option}{mirror} {self.suite} {parts}", f"deb {option}{mirror} {self.suite}-updates {parts}"]
         if security:
             lines.append(f"deb {option}{security} {self.suite}-security {parts}")
@@ -95,14 +105,16 @@ USERLANDS: dict[str, Userland] = {u.name: u for u in (
              "http://snapshot.debian.org/archive/debian-security/{stamp}"),
     Userland("ubuntu-24.04", "deb", "24.04", (2, 39), "noble", "http://archive.ubuntu.com/ubuntu",
              "http://security.ubuntu.com/ubuntu", _UBUNTU, "ubuntu-archive-keyring.gpg",
-             "https://snapshot.ubuntu.com/ubuntu/{stamp}", "https://snapshot.ubuntu.com/ubuntu/{stamp}"),
+             "https://snapshot.ubuntu.com/ubuntu/{stamp}", "https://snapshot.ubuntu.com/ubuntu/{stamp}",
+             "http://ports.ubuntu.com/ubuntu-ports"),
     Userland("debian-12", "deb", "12", (2, 36), "bookworm", "http://deb.debian.org/debian",
              "http://security.debian.org/debian-security", _DEBIAN, "debian-archive-keyring.gpg",
              "http://snapshot.debian.org/archive/debian/{stamp}",
              "http://snapshot.debian.org/archive/debian-security/{stamp}"),
     Userland("ubuntu-22.04", "deb", "22.04", (2, 35), "jammy", "http://archive.ubuntu.com/ubuntu",
              "http://security.ubuntu.com/ubuntu", _UBUNTU, "ubuntu-archive-keyring.gpg",
-             "https://snapshot.ubuntu.com/ubuntu/{stamp}", "https://snapshot.ubuntu.com/ubuntu/{stamp}"),
+             "https://snapshot.ubuntu.com/ubuntu/{stamp}", "https://snapshot.ubuntu.com/ubuntu/{stamp}",
+             "http://ports.ubuntu.com/ubuntu-ports"),
     Userland("fedora-45", "rpm", "45", (2, 44)),
     Userland("fedora-44", "rpm", "44", (2, 43)),
 )}
@@ -369,7 +381,7 @@ def find_keyring(name: str) -> Path:
 
 
 def debootstrap_command(userland: Userland, root: Path, cache: Path, architecture: str, stamp: str = "") -> list[str]:
-    mirror = userland.snapshot.format(stamp=stamp) if stamp and userland.snapshot else userland.mirror
+    _option, mirror, _security = userland.archive(stamp, architecture)
     return ["debootstrap", "--foreign", "--variant=minbase", "--merged-usr", "--force-check-gpg",
             f"--arch={DEB_ARCHITECTURES[architecture]}", f"--keyring={find_keyring(userland.keyring)}",
             "--components=main", f"--cache-dir={cache}", userland.suite, str(root), mirror]
@@ -964,13 +976,15 @@ def spec_for_file(path: Path, app_id: str = "", userland: str = "", **options) -
     """A build spec for a package file and the userlands to try, best first."""
     facts = read_package(path)
     architecture = {"amd64": "x86_64", "arm64": "aarch64", "all": host_architecture(), "noarch": host_architecture(),
-                    "i386": "x86_64"}.get(facts.architecture, facts.architecture)
+                    "i386": "x86_64", "armhf": "aarch64"}.get(facts.architecture, facts.architecture)
     if architecture != host_architecture():
         raise InstallerError(f"This package is for {facts.architecture}; this device is {host_architecture()}.")
     candidates = [userland] if userland else candidate_userlands(facts)
     if not candidates or any(name not in USERLANDS for name in candidates):
         raise InstallerError("No supported userland can hold this package.")
-    foreign = tuple(options.pop("foreign_architectures", ())) or (("i386",) if facts.architecture == "i386" else ())
+    # A 32-bit package rides in a tree of its 64-bit userland with its architecture added (multiarch).
+    foreign = tuple(options.pop("foreign_architectures", ())) or (
+        (facts.architecture,) if facts.architecture in {"i386", "armhf"} else ())
     identity = app_id or re.sub(r"[^a-z0-9.+-]+", "-", facts.name.lower()).strip("-")
     if not _SAFE.fullmatch(identity):
         raise InstallerError("The application needs a plain identifier.")

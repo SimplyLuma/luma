@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.155%{?dist}
+Release:        1.luma.156%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -387,11 +387,65 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
-* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
 - LumaSyncStore (libluma-sync-1, LumaSync-1): an app's own records, assets
   and leases on every device of the person's account through the Sync
   portal (ADR-057), on GIO alone; without the portal everything works from
   the app's data folder (status unavailable).
+
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.156
+- Phone sheets: save prompts, app questions and delete confirmations rise
+  from the action bar's place on phones, tablets and the Fold; a swipe down
+  cancels. LumaSheetRole, luma_sheet_button_set_role/get_role,
+  luma_save_sheet_add_choice, LUMA_SAVE_CHOICE_OTHER.
+- MediaRow (C, luma_appkit): one playing app as its content: artwork badged
+  with the app's icon (the icon on a neutral tile without artwork), a title
+  and a line, the transport its player offers and its volume on
+  LumaVolumeSlider. Regular is a card's block with a trailing picker
+  (MediaRowChip) and a segmented level meter under the slider; compact is a
+  row in a panel's well; touch is that row in a 64 px box (44 px artwork,
+  10 px above and below) with a 44 px key. A
+  regular row narrower than media_row.regular.stack_below stacks. The
+  Shell's St row reads the same tokens (mediaRowTokens.js).
+- AudioMeter: set_segment_shape(thickness, gap, radius) for a segmented bar
+  and set_zones(FALSE) for an output's level (one green over the control
+  fill, no loud or hot zone, no peak hold). MediaRow's meter is one: 28
+  segments, 3 px, 2 px apart, 1.5 px round.
+- VolumeSlider: set_compact(), a 12 px knob in a 16 px slot.
+- TV: Up and Down step a list of MediaRows row by row
+  (luma_media_row_focus_sibling), a focused horizontal VolumeSlider takes
+  Left and Right as a GtkRange does, and OK on a row plays or pauses.
+- Prairie: lumaui-airplay, lumaui-play-filled, lumaui-pause-filled.
+
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
+- ActionCenter light dismiss (Python and C) no longer claims the press: it
+  folds a grown bar and the press goes on to what is under it, so a drag that
+  starts there works (Photos' crop frame, a canvas).
+- ActionEditor(target=) and luma_action_editor_set_target(): the content an
+  editor works on in place; a press or Esc there does not fold it.
+  LUMAUI_API_LEVEL 16, LUMA_UI_API_LEVEL 13.
+- Callers are held by their pidfd; a ProcessFD the bus names but doesn't
+  deliver is refused; only a bus that offers none falls back to the pid and
+  its start time.
+- luma_appkit.agent_readers: an agent's Values property and its changes
+  reach only the app, the person's own programs, and bound signed apps (the
+  agent's shared values); nothing else, and only by unicast.
+  A signed Luma app's own sandbox must also be its signed deployment, and
+  Luma's launcher sandboxes (app-luma-* scopes, host D-Bus proxies) are
+  never the host.
+- Semantic Broker: no mount namespacing in its unit (in the user manager it
+  brought a user namespace where callers' /proc entries are unreadable);
+  every caller it can't read is refused; Live Extensions are read only by
+  /usr/bin/gnome-shell in the host filesystem holding org.gnome.Shell; Flatpak
+  scopes resolve only with their .flatpak-info.
+- Semantic Broker: a caller is held by its pidfd through every check; a
+  ProcessFD the bus names but doesn't deliver is refused; only a bus that
+  offers none falls back to the pid and its start time.
+- Semantic Broker: a caller that is not a Flatpak must be readable and in
+  the broker's filesystem, and is refused in an app-luma-* scope or as a host
+  xdg-dbus-proxy (Luma's launcher sandboxes).
+- Application directory: a sandboxed launch waits up to ten minutes, while the
+  person chooses the app in Open With.
 
 * Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
 - Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'

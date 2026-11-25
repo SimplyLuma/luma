@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.107%{?dist}
+Release:        1.luma.112%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -119,6 +119,10 @@ install -D -m0644 data/depot.css %{buildroot}%{_datadir}/luma-depot/depot.css
 install -D -m0644 data/depot-redesign.css %{buildroot}%{_datadir}/luma-depot/depot-redesign.css
 install -D -m0644 data/luma-logo-white.svg %{buildroot}%{_datadir}/luma-depot/luma-logo-white.svg
 install -D -m0644 data/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg %{buildroot}%{_datadir}/luma-depot/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg
+# Valet's permission sheet draws three Lucide glyphs the platform's icon set has not taken yet.
+for glyph in lumaui-file-search-symbolic lumaui-cable-symbolic lumaui-lightbulb-symbolic; do
+  install -D -m0644 data/icons/hicolor/scalable/actions/$glyph.svg %{buildroot}%{_datadir}/luma-installer/icons/hicolor/scalable/actions/$glyph.svg
+done
 for pictures in screenshots photos rooms; do
   install -d %{buildroot}%{_datadir}/luma-depot/$pictures
   install -m 0644 data/$pictures/*.webp %{buildroot}%{_datadir}/luma-depot/$pictures/
@@ -161,6 +165,17 @@ install -D -m 0644 data/org.projectluma.SoftwareUpdate.desktop \
 install -D -m 0644 data/luma-retired-apps.service %{buildroot}%{_userunitdir}/luma-retired-apps.service
 install -d %{buildroot}%{_userunitdir}/default.target.wants
 ln -s ../luma-retired-apps.service %{buildroot}%{_userunitdir}/default.target.wants/luma-retired-apps.service
+# Every person's global Flatpak override keeps Luma's records, Flatpak's overrides,
+# autostart and user services from every Flatpak, at sign-in and whenever the
+# overrides change (luma_installer.flatpak_guard).
+install -D -m 0755 bin/luma-flatpak-guard %{buildroot}%{_libexecdir}/luma-flatpak-guard
+install -D -m 0644 data/luma-flatpak-guard.service %{buildroot}%{_userunitdir}/luma-flatpak-guard.service
+install -D -m 0644 data/luma-flatpak-guard.path %{buildroot}%{_userunitdir}/luma-flatpak-guard.path
+ln -s ../luma-flatpak-guard.service %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.service
+ln -s ../luma-flatpak-guard.path %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.path
+install -D -m 0644 data/luma-flatpak-guard.timer %{buildroot}%{_userunitdir}/luma-flatpak-guard.timer
+install -d %{buildroot}%{_userunitdir}/timers.target.wants
+ln -s ../luma-flatpak-guard.timer %{buildroot}%{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
 install -D -m 0644 data/luma-retired-system-apps.service %{buildroot}%{_unitdir}/luma-retired-system-apps.service
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../luma-retired-system-apps.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-retired-system-apps.service
@@ -208,8 +223,18 @@ install -D -m 0644 data/pipewire/60-luma-application-socket.conf \
   %{buildroot}%{_datadir}/pipewire/pipewire.conf.d/60-luma-application-socket.conf
 install -D -m 0644 data/pipewire/70-luma-application-access.conf \
   %{buildroot}%{_datadir}/wireplumber/wireplumber.conf.d/70-luma-application-access.conf
-install -D -m 0644 data/pipewire/application-capture.lua \
-  %{buildroot}%{_datadir}/wireplumber/scripts/luma/application-capture.lua
+install -D -m 0644 data/pipewire/application-sound.lua \
+  %{buildroot}%{_datadir}/wireplumber/scripts/luma/application-sound.lua
+# Each application's own PulseAudio server (app_sound.py), socket-activated.
+install -D -m 0644 data/pipewire/luma-application-sound.conf.in \
+  %{buildroot}%{_datadir}/luma-application-installer/luma-application-sound.conf.in
+install -D -m 0755 data/pipewire/luma-application-sound %{buildroot}%{_libexecdir}/luma-application-sound
+install -D -m 0644 data/pipewire/luma-application-sound@.socket %{buildroot}%{_userunitdir}/luma-application-sound@.socket
+install -D -m 0644 data/pipewire/luma-application-sound@.service %{buildroot}%{_userunitdir}/luma-application-sound@.service
+install -D -m 0644 data/pipewire/luma-application-sound-migrate.service \
+  %{buildroot}%{_userunitdir}/luma-application-sound-migrate.service
+ln -s ../luma-application-sound-migrate.service \
+  %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-application-sound-migrate.service
 install -D -m 0755 bin/luma-app-data-broker %{buildroot}%{_libexecdir}/luma-app-data-broker
 # One permission store for every format (ADR-052 step 3): the service, the
 # keeper of running applications' folder views, the refusal watch (root, AVCs
@@ -224,6 +249,8 @@ install -D -m 0644 data/org.projectluma.AppPermissions1.service %{buildroot}%{_d
 install -D -m 0644 data/luma-refusal-watch.service %{buildroot}%{_unitdir}/luma-refusal-watch.service
 ln -s ../luma-refusal-watch.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-refusal-watch.service
 install -d -m 0000 %{buildroot}%{_datadir}/luma-installer/refused
+# The one list of narrow Flatpak grants: anything else is shown as full control (flatpak_guard).
+install -D -m 0644 data/flatpak-narrow-grants.json %{buildroot}%{_datadir}/luma-installer/flatpak-narrow-grants.json
 install -D -m 0755 bin/luma-seed-app-baseline %{buildroot}%{_bindir}/luma-seed-app-baseline
 install -D -m 0644 data/luma-app-baseline.service %{buildroot}%{_unitdir}/luma-app-baseline.service
 install -D -m 0644 data/luma-app-baseline-display-manager.conf \
@@ -305,7 +332,14 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_datadir}/pipewire/pipewire.conf.d/60-luma-application-socket.conf
 %{_datadir}/wireplumber/wireplumber.conf.d/70-luma-application-access.conf
 %dir %{_datadir}/wireplumber/scripts/luma
-%{_datadir}/wireplumber/scripts/luma/application-capture.lua
+%{_datadir}/wireplumber/scripts/luma/application-sound.lua
+%dir %{_datadir}/luma-application-installer
+%{_datadir}/luma-application-installer/luma-application-sound.conf.in
+%{_libexecdir}/luma-application-sound
+%{_userunitdir}/luma-application-sound@.socket
+%{_userunitdir}/luma-application-sound@.service
+%{_userunitdir}/luma-application-sound-migrate.service
+%{_userunitdir}/graphical-session.target.wants/luma-application-sound-migrate.service
 %{_datadir}/applications/io.luma.Valet.desktop
 %{_datadir}/applications/io.luma.Install.desktop
 %license LICENSE.md
@@ -357,6 +391,13 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_libexecdir}/luma-app-data-broker
 %{_libexecdir}/luma-app-permissions
 %{_libexecdir}/luma-refusal-watch
+%{_libexecdir}/luma-flatpak-guard
+%{_userunitdir}/luma-flatpak-guard.service
+%{_userunitdir}/luma-flatpak-guard.path
+%{_userunitdir}/default.target.wants/luma-flatpak-guard.service
+%{_userunitdir}/default.target.wants/luma-flatpak-guard.path
+%{_userunitdir}/luma-flatpak-guard.timer
+%{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
 %{_bindir}/luma-native-messaging
 %{_userunitdir}/luma-app-permissions.service
 %{_userunitdir}/luma-app-views.service
@@ -364,6 +405,8 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/luma-refusal-watch.service
 %{_unitdir}/multi-user.target.wants/luma-refusal-watch.service
 %dir %attr(0000,root,root) %{_datadir}/luma-installer/refused
+%{_datadir}/luma-installer/icons/
+%{_datadir}/luma-installer/flatpak-narrow-grants.json
 %{_bindir}/luma-seed-app-baseline
 %{_unitdir}/luma-app-baseline.service
 %{_unitdir}/graphical.target.wants/luma-app-baseline.service
@@ -396,6 +439,47 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.112
+- Every person's global Flatpak override keeps Luma's records, Flatpak's
+  overrides, autostart, user services and the session's runtime sockets from
+  every Flatpak, at sign-in and whenever the overrides change
+  (luma-flatpak-guard.service/.path, flatpak_guard).
+- Sound: each application gets its own PulseAudio server; recording follows
+  the app's microphone permission.
+- aarch64 store path: Ubuntu ports archive, the device architecture's
+  graphics routes; a first store build that falls back drops the package it
+  kept.
+- ApplicationDirectory1: the Open With backend is held by its pidfd and an
+  undelivered ProcessFD is refused; the opening app is granted each document;
+  a store app's own launcher may be the person's default; an absent app is no
+  longer reported installed.
+
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.111
+- Running applications' records are no longer trusted for the home folder,
+  the keeper or anything outside the visible home folders; views, stubs and
+  grants are opened without following links and bound from their descriptors
+  (permission_views).
+- A Flatpak's saved override is restored only as far as its own metadata
+  goes (flatpak_permissions.narrow_override).
+
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.110
+- native_app_roles retries passing resolve failures and names real ones in
+  the journal; the current branch wins over a second installed one.
+
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.109
+- AppData1: launches close together share one Prepare.
+
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.108
+- The install sheet for every route (ADR-052 step 3): Files as three file
+  levels with the suggested one tagged, Uses for what the package asks for,
+  its device rules as one request, the fixed Never line; review mode for
+  command-line installs (valet_access, valet_review); phone and TV columns.
+- Depot asks with the same sheet (depot_access).
+- AppPermissions1 names each stray document's size, tracks a change a running
+  Flatpak takes at its next start (PendingRestart) and asks the shell to
+  restart it (RestartApp).
+- A .deb whose container has no /usr/share/pixmaps installs (icon lookup).
+
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.107
 - One permission store for every format (ADR-052 step 3): grants keyed by
   application ID in the desktop's permission store, the

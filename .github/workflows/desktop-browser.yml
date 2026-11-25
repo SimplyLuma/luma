@@ -91,13 +91,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
+      # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
+      - uses: ./.github/actions/release-candidate
+        with:
+          name: browser-${{ matrix.architecture }}
       - name: Admit the checked toolkit packages
         env:
           GH_TOKEN: ${{ github.token }}
           TOOLKIT_RUN: ${{ inputs.toolkit_run }}
         run: |
-          # Without an explicit run, admit the cohort pinned in admit-desktop-toolkit.py,
-          # which follows LUMA_DEVELOPER_PLATFORM_* in config/desktop/inputs.env.
+          # Without an explicit run, admit the cohort pinned in
+          # config/os/desktop-toolkit-cohort.json, which the release job moves
+          # with LUMA_DEVELOPER_PLATFORM_* in config/desktop/inputs.env.
           python3 scripts/os/admit-desktop-toolkit.py --architecture "$LUMA_TARGET_ARCHITECTURE" \
             ${TOOLKIT_RUN:+--run-id "$TOOLKIT_RUN"} --output build/browser-inputs/toolkit
       - name: Reuse checked apk-metadata packages

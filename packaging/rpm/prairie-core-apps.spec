@@ -2,7 +2,7 @@
 
 Name:           prairie-core-apps
 Version:        0.1.0
-Release:        1.luma.137%{?dist}
+Release:        1.luma.139%{?dist}
 Summary:        Project Luma responsive core applications
 License:        Apache-2.0 AND CC-BY-SA-4.0
 URL:            https://project-luma.local/apps
@@ -23,7 +23,7 @@ BuildRequires:  evolution-data-server
 BuildRequires:  python3-devel
 BuildRequires:  luma-application-installer >= 0.1.0-1.luma.60.creator20261007.1
 # Avatar kinds, ScrollView, the kit menu (1.luma.67) and the Lightbox (1.luma.68).
-BuildRequires:  luma-developer-platform >= 0.1.0-1.luma.102.creator20261007.1
+BuildRequires:  luma-developer-platform >= 0.1.0-1.luma.155
 # The list checks every glyph Messages shows against the installed Prairie theme.
 BuildRequires:  prairie-icon-theme >= 0.1.0-1.luma.28
 BuildRequires:  xorg-x11-server-Xvfb
@@ -59,7 +59,7 @@ Requires:       ibm-plex-mono-fonts
 Requires:       libadwaita >= 1.9
 # Native Tide owns the non-interactive credential API used by Connect.
 Requires:       (luma-tide >= 0.1.0-2.luma.38 if luma-tide)
-Requires:       luma-developer-platform >= 0.1.0-1.luma.123
+Requires:       luma-developer-platform >= 0.1.0-1.luma.155
 # Messages' glyphs are Prairie's Lucide set by standard name (1.luma.27).
 Requires:       prairie-icon-theme >= 0.1.0-1.luma.28
 Requires:       gstreamer1
@@ -707,6 +707,19 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %dir %{_sysconfdir}/skel/Photos
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.139
+- Photos: the photo is the edit bar's target (ActionEditor target=, this
+  platform release), so dragging the crop frame works and keeps the editor open.
+  tests/photos_free_crop_runtime.py is a plain check again and also asserts
+  the editor stays open.
+- Background agents' values go to their readers only (the app, the person's
+  programs, bound signed apps for the shared values), unicast; any other
+  app reads nothing.
+
+* Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.138
+- Notes: the note shown and open text files, with text not saved yet, come
+  back after a restart and on another device (luma_appkit.restore, ADR-055).
+
 * Wed Nov 18 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.137
 - Memos on a phone: New grows the list bar into the microphone and Start
   recording, which records at once; a memo's bar is Share, Favorite, Trim and

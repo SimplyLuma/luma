@@ -1,21 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the actual admission pathspec against real isolated Git histories."""
-import ast
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts/os/lib'))
+import package_releases  # noqa: E402
 
 
 class ActualToolkitSourceClosure(unittest.TestCase):
     def setUp(self):
-        tree = ast.parse((ROOT / 'scripts/os/admit-desktop-toolkit.py').read_text())
-        self.paths = next(ast.literal_eval(node.value) for node in tree.body
-                          if isinstance(node, ast.Assign) and
-                          any(isinstance(target, ast.Name) and target.id == 'paths'
-                              for target in node.targets))
+        self.paths = package_releases.TOOLKIT_PATHS
         self.assertIn('assets/icon-theme/Prairie/symbolic/actions/lumaui-*.svg', self.paths)
         self.assertNotIn('assets/icon-theme/Prairie', self.paths)
         self.temporary = tempfile.TemporaryDirectory()
@@ -67,9 +65,11 @@ class ActualToolkitSourceClosure(unittest.TestCase):
         (self.root / 'assets/icon-theme/Prairie/symbolic/actions/lumaui-first.svg').unlink()
         self.assertEqual(self.guarded_diff(), 1)
 
-    def test_recipe_notice_license_and_main_inputs_remain_guarded(self):
+    def test_recipe_notice_and_license_remain_guarded(self):
+        # config/desktop/inputs.env is compared by its provider pins
+        # (package_releases.toolkit_differences).
         for path in ('scripts/packages/build-luma-developer-platform.sh',
-                     'src/luma-platform/NOTICE', 'LICENSE.md', 'config/desktop/inputs.env'):
+                     'src/luma-platform/NOTICE', 'LICENSE.md'):
             with self.subTest(path=path):
                 self.git('reset', '--hard', '-q', self.base)
                 self.write(path, 'changed\n')

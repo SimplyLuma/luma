@@ -122,15 +122,12 @@ class Service:
 
     # ------------------------------------------------------------ background work
     def _closed(self, apps: set[str]) -> None:
-        from . import portal_secrets
+        # The watcher calls once these apps are quiet (closed QUIET_SECONDS ago, or holding newer state that
+        # waited on them); its own helpers' runs never count (quiet.Helpers).
         now = time.monotonic()
-        # A sign-in helper this service ran under the app's id is not the person closing the app.
-        apps = {app for app in apps if now - portal_secrets.HELPER_RUNS.get(app, -1e9) > 10}
-        if not apps:
-            return
         for app in apps:
             self.closed_at[app] = now
-        threading.Timer(appdata.QUIET_SECONDS + 1, self.wake.set).start()
+        self.wake.set()
 
     def worker(self) -> None:
         while not self.stop.is_set():

@@ -133,10 +133,65 @@ class Grants(unittest.TestCase):
             (data / "Exports").mkdir()
             (data / "Exports/photo.png").write_text("x")
             self.assertEqual(sorted(app_permissions.stray_documents(data)), ["Exports/photo.png", "Report.odt"])
+            self.assertEqual(app_permissions.stray_sizes(data, ["Report.odt", "gone.txt"]), [1, 0])
             with Home() as target:
                 moved = app_permissions.move_stray_documents(data, "Kiln", target / "Kiln")
                 self.assertEqual(sorted(Path(path).name for path in moved), ["Report.odt", "photo.png"])
                 self.assertEqual(app_permissions.stray_documents(data), [])
+
+
+class PendingRestart(unittest.TestCase):
+    """A running Flatpak takes a Files (or network, background, sign-in) change at its next start."""
+
+    def make(self, live=False):
+        self.state = {"level": "chooser"}
+        self.running = {"app": frozenset({"1"})}
+        return app_permissions.PendingRestart(lambda app: dict(self.state), lambda app: self.running.get(app, frozenset()),
+                                              lambda app: live)
+
+    def change(self, pending, level):
+        before = pending.before("app")
+        self.state["level"] = level
+        return pending.after("app", before)
+
+    def test_shows_for_a_running_app_that_cannot_change_live(self):
+        pending = self.make()
+        self.assertTrue(self.change(pending, "folders"))
+        self.assertTrue(pending.waits("app"))
+
+    def test_never_for_an_app_that_is_not_running(self):
+        pending = self.make()
+        self.running = {}
+        self.assertFalse(self.change(pending, "folders"))
+        self.assertFalse(pending.waits("app"))
+
+    def test_never_for_a_format_that_changes_live(self):
+        pending = self.make(live=True)
+        self.assertFalse(self.change(pending, "folders"))
+        self.assertFalse(pending.waits("app"))
+
+    def test_goes_when_the_app_closes_or_restarts(self):
+        pending = self.make()
+        self.change(pending, "folders")
+        self.assertEqual(pending.check(), [])
+        self.running = {"app": frozenset({"2"})}  # closed and opened again: a new instance
+        self.assertEqual(pending.check(), ["app"])
+        self.assertFalse(pending.waits("app"))
+        self.change(pending, "all")
+        self.running = {}
+        self.assertEqual(pending.check(), ["app"])
+
+    def test_goes_when_the_change_is_undone(self):
+        pending = self.make()
+        self.change(pending, "folders")
+        self.change(pending, "all")
+        self.assertTrue(pending.waits("app"))
+        self.change(pending, "chooser")  # back to what the running app has
+        self.assertFalse(pending.waits("app"))
+
+    def test_instances_from_flatpak_ps(self):
+        runner = lambda argv, **_k: mock.Mock(stdout="11\torg.example.Tide\n12\torg.example.Other\n")
+        self.assertEqual(app_permissions.flatpak_instances("org.example.Tide", runner=runner), frozenset({"11"}))
 
 
 class Identity(unittest.TestCase):
@@ -202,15 +257,20 @@ class Flatpak(unittest.TestCase):
         self.assertIn("--nofilesystem=host", host)
         self.assertIn("--filesystem=home", host)
         self.assertEqual(flatpak_permissions.exclusions("org.example.Player", ["xdg-music"]), [])
-        self.assertEqual(flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]), [])
+        # Luma's own application keeps its manifest's access only by origin, never by its name.
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=True):
+            self.assertEqual(flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]), [])
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=False):
+            self.assertIn("--nofilesystem=~/.ssh", flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]))
 
     def test_never_narrower_than_the_bundle(self):
         calls = []
         with Home() as data, mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
             run = lambda command, **_: (calls.append(command), mock.Mock(returncode=0, stdout="", stderr=""))[1]  # noqa: E731
             arguments = flatpak_permissions.apply("org.example.Editor", "chooser", [], runner=run, declared=["home"])
+            written = (data / "flatpak/overrides/org.example.Editor").read_text()
         self.assertIn("--filesystem=home", arguments)
-        self.assertTrue(any("--nofilesystem=~/.ssh" in command for command in calls))
+        self.assertIn("!~/.ssh", written)  # one composed override, written at once
 
 
 class Devices(unittest.TestCase):

@@ -31,29 +31,53 @@ not use a user stylesheet, application wrapper, or second shell surface.
 diagnostics. Mutating operations validate desktop IDs and local wallpaper URIs
 before changing the canonical settings.
 
-`reduce-transparency` is the accessibility preference: it makes Shell and
-application surfaces opaque. `backdrop-blur` (default true) is a device
-capability, not a user preference, and is not shown in Settings. Set it to
-false on hardware where live backdrop blur is costly (for example a linear
-scanout whose tiles the driver converts on the CPU): Shell surfaces then keep
-their translucent fill and only lose the blur behind it. A device sets it with
-a schema override, for example
-`/usr/share/glib-2.0/schemas/90_luma-device.gschema.override` containing
-`[org.project_luma.shell-state]` and `backdrop-blur=false`, so the login
-screen follows it too.
+## Who may change and read the state
 
-Dash spacing uses `shelf-padding` (integer, 4–24 logical pixels, default 14).
-It controls content insets, floating screen-edge gaps and island separation;
-inter-icon spacing remains independent. The additive snapshot field is `shelf.padding`.
+Every setter changes the whole session, so it answers only GNOME Shell,
+Phosh, Settings (`gnome-control-center`) and `luma-shell-statectl`; anything
+else gets `org.freedesktop.DBus.Error.AccessDenied` and nothing changes.
+`ReportInputCapabilities` answers only the compositor.
 
-Home Screen preferences apply to both Mobile and Tablet Home. `home-columns`
-and `home-rows` use zero for automatic density; manual counts are bounded by
-available space. `home-icon-size` changes artwork within usable touch targets,
-and `home-show-labels` controls visual app names without removing accessible
-names. Grid positions remain in `home-layouts`, keyed by presentation and grid
-size, so switching density can return to a saved arrangement. Resetting Home
-preferences never clears saved layouts. Desktop presentation does not consume
-these keys.
+The caller is identified the way luma-background identifies a trusted host:
+from its process, never from its arguments or a bus name it chose. The bus
+reports the connection's process (held by a pidfd where the broker gives one,
+so a pid cannot be reused during the check) and security label. A process in
+a Flatpak, a Luma application scope or domain, a snap or another filesystem
+namespace is refused whatever it runs, and so is any process that hides its
+/proc entries (non-dumpable): gnome-shell is dumpable, and neither a unit
+name nor `org.gnome.Shell` (owned with replacement allowed) proves anything.
+Otherwise its executable must be one of the programs
+above, from a root-owned location; GNOME Shell and Phosh must also own their
+bus names (`org.gnome.Shell`, `sm.puri.Phosh`), and `luma-shell-statectl` runs
+isolated (`python3 -I`). A second bus name for the setters would add nothing:
+a Flatpak allowed to talk to a name reaches every object of the connection
+that owns it.
+
+This is the boundary for sandboxed apps, which reach the bus through a
+filtering proxy. It does not keep out the person's own unsandboxed programs:
+they run as the same user, so they can run `luma-shell-statectl`, rewrite
+their command line, send a call and then exec one of the programs above, or
+write the same GSettings keys directly.
+
+`luma-shell-statectl` is admitted by design for every host process: any
+program the person runs outside a sandbox can run it and change any of these
+settings. That is same-user trust, the same as `gsettings set`; it is not
+available to sandboxed apps, which are refused before their program is
+looked at.
+
+Reading: the `Presentation`, `Posture`, `InputCapabilities` and `Weather`
+(reading and condition, not the place's name) properties are open, with
+`PropertiesChanged`. `GetSnapshot` gives the full snapshot to the callers
+above and to everyone else only `schema_version`, `renderer`, `appearance`,
+`presentation` and `posture`: no wallpaper path, favourite or Home apps,
+Home layouts, idle delay or input method. The `Changed` signal, which carries
+the full snapshot, is sent only to the owners of `org.gnome.Shell` and
+`sm.puri.Phosh`.
+
+Test harnesses that drive the state from a fixture name it in
+`LUMA_SHELL_STATE_TRUSTED` (colon-separated absolute paths of an executable or
+a Python script). Only a service run from a source tree reads it; the
+installed service never does, and it never admits a sandbox.
 
 ## Posture (TV Mode)
 

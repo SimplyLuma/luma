@@ -151,8 +151,13 @@ class BackgroundPortal:
 
     def __init__(self, connection: Gio.DBusConnection,
                  notify: Callable[[str, Callable[[int], None]], None],
-                 cancel: Callable[[str], None]) -> None:
+                 cancel: Callable[[str], None],
+                 is_frontend: Callable[[str], bool] | None = None) -> None:
         self.connection = connection
+        # Only xdg-desktop-portal may ask: NotifyBackground decides for, or
+        # spends the one prompt of, the app it names, and GetAppState passes
+        # on the Shell's window state that Introspect keeps to the backends.
+        self._is_frontend = is_frontend or (lambda _sender: False)
         self._notify = notify
         self._cancel = cancel
         self._requests: dict[str, tuple[int, str]] = {}
@@ -168,6 +173,12 @@ class BackgroundPortal:
                                     "RunningApplicationsChanged", None)
 
     def _call(self, _connection, sender, _path, _interface, method, parameters, invocation) -> None:
+        if not self._is_frontend(sender):
+            journal.send(f"Refused {method} from {sender}: not xdg-desktop-portal",
+                         priority="notice", event="portal-caller-refused")
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied",
+                                         "only xdg-desktop-portal uses the Background backend")
+            return
         if method == "GetAppState":
             self._get_app_state(invocation)
         elif method == "NotifyBackground":
@@ -211,7 +222,10 @@ class BackgroundPortal:
         try:
             registration = self.connection.register_object(
                 handle, self._request_info,
-                lambda *args: self._close_request(handle, args[-1]), None, None)
+                lambda *args: self._close_request(handle, args[-1]) if self._is_frontend(args[1])
+                else args[-1].return_dbus_error("org.freedesktop.DBus.Error.AccessDenied",
+                                                 "only xdg-desktop-portal closes its requests"),
+                None, None)
         except GLib.Error:
             registration = 0
         self._requests[handle] = (registration, app)

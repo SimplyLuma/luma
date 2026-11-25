@@ -19,7 +19,7 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-from . import app_identity, app_permissions, device_requests
+from . import app_identity, app_permissions, app_sound, device_requests
 
 LIMIT = 400 * 1024 * 1024
 
@@ -127,8 +127,13 @@ def flatpak_uses(details: dict[str, str]) -> list[str]:
     devices = {item.strip() for item in details.get("Context · devices", "").split(";")}
     talk = details.get("Session Bus Policy · org.freedesktop.Notifications", "")
     uses = ["network"] if "network" in shared else []
+    sockets = [item.strip() for item in details.get("Context · sockets", "").split(";")]
+    filesystems = [item.strip() for item in details.get("Context · filesystems", "").split(";")]
     if "all" in devices:
         uses.extend(("camera", "microphone"))
+    elif app_sound.flatpak_asks(sockets, filesystems):
+        # PulseAudio (or PipeWire's own socket) is how a Flatpak records.
+        uses.append("microphone")
     if talk:
         uses.append("notifications")
     return uses
@@ -142,6 +147,15 @@ def plan_for_report(report) -> dict[str, object]:
             filesystems = [item for item in report.details.get("Context · filesystems", "").split(";") if item]
             return app_permissions.plan(declared={"filesystems": filesystems}, name=report.title,
                                         uses=flatpak_uses(report.details))
+        if kind == "flatpakref":
+            # A reference names an app on a remote: its metadata says what it asks for, when the
+            # remote is one this computer already has (Flathub, Depot). Otherwise the sheet suggests
+            # from nothing, and Flatpak still never gives it less than it declares.
+            details = remote_metadata(path)
+            if details is not None:
+                filesystems = [item for item in details.get("Context · filesystems", "").split(";") if item]
+                return app_permissions.plan(declared={"filesystems": filesystems}, name=report.title,
+                                            uses=flatpak_uses(details))
         if path.stat().st_size > LIMIT:
             return app_permissions.plan(name=report.title)
         if kind == "deb":
@@ -151,6 +165,33 @@ def plan_for_report(report) -> dict[str, object]:
     except (OSError, tarfile.TarError, ValueError, EOFError):
         pass
     return app_permissions.plan(name=report.title)
+
+
+def remote_metadata(path: Path, runner=subprocess.run) -> dict[str, str] | None:
+    """A .flatpakref's app metadata from a remote this computer has, as facts.flatpak_metadata reads it."""
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read_string(Path(path).read_text(encoding="utf-8"))
+        section = parser["Flatpak Ref"]
+    except (OSError, UnicodeError, KeyError, configparser.Error):
+        return None
+    app, url, branch = section.get("Name", ""), section.get("Url", "").rstrip("/"), section.get("Branch", "stable")
+    if not app or not url:
+        return None
+    try:
+        listed = runner(["flatpak", "remotes", "--columns=name,url"], capture_output=True, text=True, timeout=20).stdout
+        remote = next((line.split("\t")[0] for line in listed.splitlines()
+                       if "\t" in line and line.split("\t")[1].strip().rstrip("/") == url), "")
+        if not remote:
+            return None
+        done = runner(["flatpak", "remote-info", "--show-metadata", remote, f"app/{app}//{branch}"],
+                      capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    from .facts import flatpak_metadata
+    return flatpak_metadata(done.stdout)
 
 
 def plan_for_tree(root: Path, *, name: str = "") -> dict[str, object]:
@@ -198,9 +239,10 @@ def forget(app: str) -> None:
         app_permissions.Permissions(app_permissions.PortalStore()).forget(app)
     except Exception:  # noqa: BLE001
         pass
-    from . import flatpak_permissions, native_messaging
+    from . import app_sound, flatpak_permissions, native_messaging
     flatpak_permissions.forget(app)
     native_messaging.forget_app(app)
+    app_sound.disable(app)
 
 
 def key_for_record(application_id: str, record: dict[str, object]) -> str:

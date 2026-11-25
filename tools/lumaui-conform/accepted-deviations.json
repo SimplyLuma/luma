@@ -724,6 +724,151 @@
       "states": "^(partial|continued)$",
       "max_fill_over10": 0.0075,
       "reason": "Chromium and Pango break and antialias the banner's body differently: at the 314 px line Chromium carries \"2 apps\" of the partial result to its second line, where the shell keeps it on the first, and the continued notice's dark-on-light text differs by its antialiasing. Only these two light states' fill heat may reach 0.75 %; their mean and every other state are judged as built."
+    },
+    {
+      "id": "valet-keeps-its-header",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Spec section 1: the install sheet's header (icon, name, kind, publisher) stays as Valet has it, and so does the main column's surface (its recessed card under the app's lit header wash, as the targets show); the reference page draws its own header on a flat window fill. The sheet is compared over its permission blocks: the headings, the three cards, the chips, the device request, the Never line and the review strip (on a phone and a TV: the facts, headings and lists).",
+      "mode": "pixel",
+      "apps": ["app-perms-install", "app-perms-install-tv"],
+      "states": ".*",
+      "scope": "body",
+      "pad": 2
+    },
+    {
+      "id": "translucent-shell-material-folder-offer",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "As translucent-shell-material (layer permissions, review 3 item 3): the folder offer is the Shell's standard banner, whose material shows what is behind it and is canonical; the reference draws an opaque card. The surface is masked: compared over its content only (the app's tile and badge, the source, time, title and body each as wide as its words, and the two buttons), on every posture.",
+      "mode": "pixel",
+      "apps": ["app-perms-offer", "app-perms-offer-tv"],
+      "states": ".*",
+      "scope": "content",
+      "pad": 0
+    },
+    {
+      "id": "lumaui-controls-canonical",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 3 (as the mixer slider): LumaUI's real controls are canonical for #537, the radio dot's accent, the switch and button rims. Their pixels are left out of the fill-heat check; the mean still counts them.",
+      "mode": "pixel",
+      "apps": ["app-perms-settings", "app-perms-remove", "app-perms-remove-tv", "app-perms-install", "app-perms-install-tv"],
+      "states": ".*",
+      "fill_exclude": ["controls"]
+    },
+    {
+      "id": "shell-banner-as-built",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 1: the shell's banner placement, type, badge and Not now width are accepted as built; the banner's buttons are left out of the fill-heat check, the mean still counts them.",
+      "mode": "pixel",
+      "apps": ["app-perms-offer", "app-perms-offer-tv"],
+      "states": ".*",
+      "fill_exclude": ["controls", "art"]
+    },
+    {
+      "id": "settings-page-wash",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 3: the page's top hue wash is Settings' own material and is masked, as shell material is: Settings is compared over its content (the header, hero, groups and notes), not the page surface around them, and the scenario leaves the wash's band (the island's top 300 px, where it also shows through the light cards) out of every score.",
+      "mode": "pixel",
+      "apps": ["app-perms-settings"],
+      "states": ".*",
+      "scope": "content",
+      "pad": 2
+    },
+    {
+      "id": "settings-card-rim-slip",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 3 ruling: light Settings' all-files card below the masked wash band leaves only its bottom rim in the fill check; the ~27 hot pixels are that 1 px rim after a 1 px alignment slip, which counts as an edge.",
+      "mode": "pixel",
+      "apps": ["app-perms-settings"],
+      "variants": ["light"],
+      "states": "^all$",
+      "max_fill_over10": 0.006
+    },
+    {
+      "id": "tv-tile-edge-and-not-now-box",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review rulings: TV is the desktop at x1.5, so 1-2 px rims become up to 3 px. The tile's sub-pixel edge ring at x1.5 is a rim (scenario material: art ring 1.5 px each side), and Not now's slightly wider box with its designed focus ring are edges (edge pixels over ΔE 10 up to 10%).",
+      "mode": "pixel",
+      "apps": ["app-perms-offer-tv"],
+      "states": ".*"
+    },
+    {
+      "id": "phone-lip-buttons-over-the-home",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "On a phone the lip's translucent material shows the home screen's widgets through the buttons' rims, so their edge pixels measure the backdrop, not the geometry. The buttons' boxes are checked by position instead (Allow at 60,76 and Not now at 123,76 within 1 px of the reference, anchored on the tile); their edge colour is not judged.",
+      "mode": "pixel",
+      "apps": ["app-perms-offer"],
+      "variants": ["dark-phone", "light-phone"],
+      "states": ".*",
+      "max_edge_over10": 1.0
+    },
+    {
+      "id": "sound-page-system-accent",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*); design review 1 (21 Nov), accepted as built",
+      "apps": ["sound-page"],
+      "reason": "Design review 1 accepted the system accent blue over the reference's: the current output's glyph, the sliders' fill and the Volume mixer link take -st-accent-color.",
+      "subject": ".",
+      "prop": "^(colour|color|surface colour|fill)$",
+      "max_delta": 12
+    },
+    {
+      "id": "sound-page-standard-slider",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*); design review 1 (21 Nov), accepted as built",
+      "apps": ["sound-page"],
+      "reason": "Design review 1 accepted each surface's standard slider: Quick Options draws the Shell's slider (its well, fill and 12 px knob with a 1 px edge), not the reference's.",
+      "subject": "slider",
+      "prop": "."
+    },
+    {
+      "id": "media-row-pause-glyph",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["media-row-compact", "media-row-touch"],
+      "reason": "The reference draws the Quick Options pause glyph as two CSS bars, which the spec capture does not list as an icon; the row draws the Lucide-derived lumaui-pause-filled icon in the same place.",
+      "subject": "^icon pause$",
+      "prop": "^extra$"
+    },
+    {
+      "id": "media-row-panel-chip",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["media-row-compact", "media-row-touch"],
+      "reason": "The raised play key is the toolkit's raised chip (@luma_chip); the reference's Quick Options sheet draws the Shell's own sheet chip, a slightly darker grey.",
+      "subject": "^button \"(Pause|Play)\"$",
+      "prop": "^surface colour$",
+      "max_delta": 6
+    },
+    {
+      "id": "mixer-group-wells",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["settings-volume-mixer"],
+      "reason": "Playing now and Other sounds sit in the standard Settings group, a filled well; the reference draws hairline cards on the page.",
+      "subject": "^card \"(God Only Knows|System sounds)\"$",
+      "prop": "^(background|surface colour)$"
+    },
+    {
+      "id": "mixer-group-wells-chip",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["settings-volume-mixer"],
+      "reason": "mixer-group-wells: a row's output picker is the plain fill over the well, not over the page.",
+      "subject": "^button \"Speakers\"$",
+      "prop": "^surface colour$",
+      "max_delta": 5
+    },
+    {
+      "id": "mixer-tiles-taller",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["settings-volume-mixer"],
+      "reason": "The output tiles are the Sound page's own, about 2 px taller than the reference's, so the hero is that much taller.",
+      "subject": "^card \"62%\"$",
+      "prop": "^size$",
+      "max_delta": 3
+    },
+    {
+      "id": "mixer-tiles-taller-below",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["settings-volume-mixer"],
+      "reason": "mixer-tiles-taller: everything under the tiles sits up to 4 px lower (2.7 px from the tiles, the rest within the position tolerance).",
+      "subject": ".",
+      "prop": "^position$",
+      "max_delta": 4.1
     }
   ]
 }

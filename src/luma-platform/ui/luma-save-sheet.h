@@ -13,6 +13,8 @@ G_BEGIN_DECLS
  * @LUMA_SAVE_CHOICE_CANCEL: keep editing; a quit in progress stops
  * @LUMA_SAVE_CHOICE_QUIT: every document of a quit is answered, or the person
  *   chose Discard all: quit now
+ * @LUMA_SAVE_CHOICE_OTHER: the other choice the application added with
+ *   luma_save_sheet_add_choice()
  *
  * What the person chose on the save sheet. The application acts on each one.
  */
@@ -21,10 +23,47 @@ typedef enum {
   LUMA_SAVE_CHOICE_DISCARD,
   LUMA_SAVE_CHOICE_CANCEL,
   LUMA_SAVE_CHOICE_QUIT,
+  LUMA_SAVE_CHOICE_OTHER,
 } LumaSaveChoice;
 
 GType luma_save_choice_get_type (void);
 #define LUMA_TYPE_SAVE_CHOICE (luma_save_choice_get_type ())
+
+/**
+ * LumaSheetRole:
+ * @LUMA_SHEET_ROLE_NONE: not one of the sheet's answers
+ * @LUMA_SHEET_ROLE_PRIMARY: the answer the sheet is for (Save, Continue); the default
+ * @LUMA_SHEET_ROLE_SECONDARY: the other equal choice (Start Over)
+ * @LUMA_SHEET_ROLE_CANCEL: changes nothing; Escape, the back gesture, a swipe
+ *   down and a tap outside the sheet are this answer
+ * @LUMA_SHEET_ROLE_DESTRUCTIVE: a destructive third choice (Don't Save),
+ *   never filled and never the default
+ * @LUMA_SHEET_ROLE_DESTRUCTIVE_ACTION: the destructive action the sheet asks
+ *   about (Delete), drawn in the danger fill beside Cancel
+ *
+ * What each button on a sheet means. The kit lays a sheet's buttons out from
+ * their roles, in the shape the window's size class calls for: on a phone two
+ * choices side by side with the primary on the right, and a third as a quiet
+ * row beneath. Buttons with the sheet classes have roles already:
+ * `luma-save-primary` is the primary, `luma-save-secondary` Cancel,
+ * `luma-save-discard` destructive, `lumaui-dialog-cancel` Cancel and
+ * `lumaui-dialog-action` the destructive action.
+ */
+typedef enum {
+  LUMA_SHEET_ROLE_NONE,
+  LUMA_SHEET_ROLE_PRIMARY,
+  LUMA_SHEET_ROLE_SECONDARY,
+  LUMA_SHEET_ROLE_CANCEL,
+  LUMA_SHEET_ROLE_DESTRUCTIVE,
+  LUMA_SHEET_ROLE_DESTRUCTIVE_ACTION,
+} LumaSheetRole;
+
+GType luma_sheet_role_get_type (void);
+#define LUMA_TYPE_SHEET_ROLE (luma_sheet_role_get_type ())
+
+void          luma_sheet_button_set_role (GtkWidget *button,
+                                          LumaSheetRole role);
+LumaSheetRole luma_sheet_button_get_role (GtkWidget *button);
 
 /* ── The facts about one unsaved document ─────────────────────────────── */
 
@@ -77,6 +116,8 @@ GtkLabel      *luma_save_sheet_get_error_label  (LumaSaveSheet *self);
 GtkButton     *luma_save_sheet_get_primary_button (LumaSaveSheet *self);
 GtkButton     *luma_save_sheet_get_cancel_button  (LumaSaveSheet *self);
 GtkButton     *luma_save_sheet_get_discard_button (LumaSaveSheet *self);
+GtkButton     *luma_save_sheet_add_choice       (LumaSaveSheet *self,
+                                                 const char    *label);
 GtkEntry      *luma_save_sheet_get_name_entry   (LumaSaveSheet *self);
 GtkDropDown   *luma_save_sheet_get_where        (LumaSaveSheet *self);
 GtkWidget     *luma_save_sheet_get_card         (LumaSaveSheet *self);

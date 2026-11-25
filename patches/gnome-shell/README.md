@@ -786,6 +786,25 @@ the microphone indicator, strip and status well, as pavucontrol is. Without
 the service or before version 2 the page is unchanged. Test:
 `app-mixer-policy.js` in %check. Shell .188.
 
+`0360-sound-page.patch`: Quick Options' sound sheet is the Sound page. The
+master volume is the main page's filled level; the outputs are a two-column
+grid of chips named and drawn by `org.projectluma.AudioDevices1` version 3
+(`label`, `kind`; more than four show the three used last and "More…", which
+opens the device list of 0119 with the AirPlay picker); "Playing" is one
+LumaUI media row per app with a stream (`mediaRow.js`, the St row drawn from
+the LumaMediaRow tokens in `mediaRowTokens.js`): artwork badged with the
+app, the player's title, where it plays or that it is paused, its volume
+and a play key, three rows before the list scrolls in its well; "Volume
+mixer" opens Settings. The page (`soundPage.js`, rules in
+`soundPageModel.js`) holds the mixer model only while its sheet is mapped,
+watches no levels and runs no timers. Arrows move between rows, Left and
+Right step a row's volume by 5 %, Space plays or pauses, M mutes, Esc
+returns to the main page. A phone's or tablet's drawer uses the touch row
+(56 px, a 44 px key); the TV quick panel lists the same rows and OK plays or
+pauses. 0350's `AppMixerRow` and `AppMixerSection` are removed. Without the
+service or before version 3 the sheet is the output list. Tests:
+`sound-page-policy.js`, `app-mixer-policy.js` in %check. Shell .192.
+
 `0356-blur-one-target-per-framebuffer.patch`: `ShellBlurEffect` keeps its
 textures, pipelines and cache state per framebuffer (each stage view, and
 off-stage captures), at most four, dropping one unpainted for 5 s. A
@@ -879,6 +898,17 @@ tile's accessible name; sharing that window still shows it. Screen tiles
 leave such windows out of their clones, so a screen preview shows what the
 screen share will. Tests: `tests/mutter/window-capture`. Shell .197.
 
+`0383-app-permissions-folder-offer-and-review.patch` (ADR-052 step 3): a
+`Refused(app, folder)` from `org.projectluma.AppPermissions1` becomes the
+standard notification banner from the app's source, the Settings icon as the
+Shell's badge (`lumaShellBadge`), "Music folder" / "Let Tide use your Music
+folder?", Allow and Not now (`AnswerOffer`; dismiss is Not now). On a TV the
+same banner at x1.5, top right, focus on Not now. `ReviewRequested` becomes
+Valet's "Kiln installed" notification whose Review runs `luma-install
+--review`. `lumaPermissionOffer.showOffer()` is the offer surface the layer
+permission offer (0381) can share. Tests: `tests/gnome-shell/app-permissions-policy.js`.
+Shell .208.
+
 `0385-notification-lip-ink-on-the-phone.patch`: the phone presentation
 paints the notification lip in the Dock's dark palette in every appearance
 mode (`src/luma-shell-presentation/presentation.css`) and turns the lip's
@@ -952,3 +982,5 @@ the plate helper follows group transforms (Prairie r42 draws the r40 art
 the tile's size in layout so a clip that sizes to its child stays the tile;
 banners, offers and the overlay indicator draw icons as before. Tests: `icon-mask-policy.js`, `app-icon-plate.js`
 (in `%check`); conform `shelf-dock` (pixel mode, against shelf-2). Shell .206.
+
+`0399-st-clamp-negative-margins-and-padding.patch`: StThemeNode stores margins and padding unsigned, so a negative value (`margin-left: -2px`) read back as 4294967294 px and the actor asked for a ~4.3e9 px width; its parent then laid out at 0 px (Connect Sync's phone page, #543). Clutter margins can't be negative, so St clamps a negative margin or padding to 0. `src/st/test-theme.c` covers both. Shell .207.

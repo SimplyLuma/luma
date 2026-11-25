@@ -40,7 +40,45 @@ def reserved(app_id: str, policy: dict, luma_ids: set[str]) -> str | None:
             return f"App ids starting with {prefix} belong to Luma. Use a reverse-DNS id for a domain you own."
     if app_id in luma_ids:
         return "This app id is already used by one of Luma's own apps. Use a reverse-DNS id for a domain you own."
+    if words.reserved_namespace(app_id):
+        return ("This app id is inside a namespace the desktop, its portals or its keyring answer to, and an app "
+                "owns every name below its id. Use a reverse-DNS id for a domain you own.")
     return None
+
+
+# Bus names Luma's own services answer to. A Luma app is trusted by origin (published from Luma's
+# own build, never through this pipeline), so every submission here is refused them.
+LUMA_BUS_NAMESPACES = ("org.projectluma", "org.project_luma", "io.luma")
+LUMA_SERVICES = "Your app uses a Luma system service reserved for Luma's own apps"
+
+
+def _covers_luma(rule: str) -> bool:
+    """Whether a bus policy key reaches one of Luma's names: the name itself or below it, or a
+    wildcard (``x.*``, ``*``) above it. Compared without regard to case."""
+    name = rule.strip().lower()
+    for namespace in LUMA_BUS_NAMESPACES:
+        if name == namespace or name.startswith(namespace + "."):
+            return True
+        if name == "*" or (name.endswith(".*") and (namespace + ".").startswith(name[:-1])):
+            return True
+    return False
+
+
+def luma_bus_names(metadata_text: str) -> list[str]:
+    """Luma's own bus names the bundle may talk to, own or see (session or system bus), as
+    its metadata spells them; an unreadable metadata is refused as a whole."""
+    try:
+        metadata = words.read_metadata(metadata_text or "")
+    except Exception:  # noqa: BLE001 - unreadable: refused
+        return ["(unreadable metadata)"]
+    found = []
+    for section in metadata.sections():
+        if section not in ("Session Bus Policy", "System Bus Policy"):
+            continue
+        for rule, value in metadata.items(section):
+            if value.strip().lower() in ("talk", "own", "see") and _covers_luma(rule):
+                found.append(rule)
+    return found
 
 
 def runtime_allowed(runtime: str, policy: dict) -> bool:
@@ -109,6 +147,12 @@ def package_checks(facts: dict, upload: dict, submission: dict, policy: dict, lu
         if not facts.get("desktop_files"):
             out.append(check(f"launcher{label}", False, "Your app has no launcher. Export a .desktop file "
                              f"named {app_id}.desktop."))
+    # Luma's own services (whatever the bundle was built with ends up in its metadata)
+    if fmt == "flatpak":
+        names = luma_bus_names(facts.get("metadata", ""))
+        out.append(check(f"luma-services{label}", not names,
+                         f"{LUMA_SERVICES} ({', '.join(names)}). Remove those names from its permissions."
+                         if names else "Uses none of Luma's own services."))
     # Kernel modules and the like
     for refusal in facts.get("reach", {}).get("refusals", []):
         out.append(check(f"contents{label}", False, "Your package " + refusal + "."))
@@ -140,11 +184,19 @@ def permission_checks(all_facts: list[dict], declared_raw) -> tuple[list[dict], 
             detected.setdefault(word, [])
             detected[word] += [w for w in why if w not in detected[word]]
         notes += [n for n in reach.get("notes", []) if n not in notes]
+    control = any((facts.get("reach") or {}).get("full_control") for facts in all_facts)
     listed = ", ".join(w for w in words.WORDS if w in detected) or "nothing beyond its own sandbox"
     out = [check("permissions", True, f"Your app reaches {listed}. Depot shows this to people, read from "
                                       "your app's sandbox settings.")]
+    if control:
+        # Not a failure: shown to the reviewer and, as "full control", to people before they install.
+        reasons = sorted({r for facts in all_facts for r in (facts.get("reach") or {}).get("full_control_reasons", [])})
+        out.append(check("full-control", True, "Your app is given more than a sandbox's narrow grants, so Depot "
+                                               "shows it as full control before install: " + "; ".join(reasons[:8]),
+                         full_control=True, reasons=reasons))
     summary = {"declared": declared, "detected": {w: detected[w] for w in words.WORDS if w in detected},
-               "declared_not_detected": [w for w in declared if w not in detected], "notes": notes}
+               "declared_not_detected": [w for w in declared if w not in detected], "notes": notes,
+               "full_control": control}
     return out, summary
 
 

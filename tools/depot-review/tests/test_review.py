@@ -51,6 +51,44 @@ class Words(unittest.TestCase):
                                     "filesystems=home;\ndevices=all;\n")
         self.assertEqual(set(reach["words"]), {"Screen", "Files", "Devices", "Camera"})
 
+    def test_full_control_is_flagged_from_the_installer_s_own_test(self):
+        for context in ("filesystems=home;\n", "filesystems=host;\n", "sockets=session-bus;\n",
+                        "\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n",
+                        "\n[Session Bus Policy]\norg.freedesktop.systemd1=talk\n"):
+            reach = words.flatpak_reach("[Application]\nname=com.example.Ide\n[Context]\n" + context)
+            self.assertTrue(reach["full_control"], context)
+            out, summary = checks.permission_checks([{"reach": reach}], [])
+            self.assertTrue(summary["full_control"])
+            self.assertIn("full-control", {c["key"] for c in out})
+            self.assertTrue(all(c["ok"] for c in out))  # shown, never failed
+        for context in ("filesystems=xdg-music;\nsockets=wayland;fallback-x11;\ndevices=dri;\n", ""):
+            reach = words.flatpak_reach("[Application]\nname=com.example.Calm\n[Context]\n" + context)
+            self.assertFalse(reach["full_control"], context)
+        home_ro = words.flatpak_reach("[Application]\nname=com.example.Read\n[Context]\nfilesystems=home:ro;\n")
+        self.assertEqual(home_ro["full_control_reasons"], ["filesystem home:ro"])
+        # The session's PulseAudio and the whole keyring, with a stock flatpak.
+        reasons = words.flatpak_reach(METADATA)["full_control_reasons"]
+        self.assertIn("socket pulseaudio", reasons)
+        self.assertIn("session bus talk org.freedesktop.secrets", reasons)
+
+    def test_a_runtime_s_context_counts(self):
+        app = "[Application]\nname=com.example.Plain\nruntime=org.example.Odd/x86_64/1\n[Context]\nsockets=wayland;\n"
+        runtime = "[Runtime]\nname=org.example.Odd\n[Context]\nfilesystems=host-root;\n"
+        self.assertTrue(words.flatpak_reach(app, runtime)["full_control"])
+        self.assertFalse(words.flatpak_reach(app, "[Runtime]\nname=org.example.Odd\n")["full_control"])
+        unread = words.flatpak_reach(app, None)
+        self.assertFalse(unread["runtime_read"])
+        self.assertTrue(any("runtime" in note for note in unread["notes"]))
+        # The app takes a runtime grant away with "!".
+        self.assertFalse(words.flatpak_reach(app.replace("sockets=wayland;", "filesystems=!host-root;"),
+                                             runtime)["full_control"])
+
+    def test_reserved_namespaces_are_refused(self):
+        policy = {"reserved_prefixes": ["io.luma."]}
+        for app in ("org.freedesktop.impl.portal", "org.gnome.Shell.X", "org.kde.KWin", "io.luma.Secrets"):
+            self.assertIsNotNone(checks.reserved(app, policy, set()), app)
+        self.assertIsNone(checks.reserved("org.gnome.Calculator", policy, set()))
+
     def test_compare_names_missing_words(self):
         missing = words.compare(["Internet"], {"Internet": ["network"], "Camera": ["devices.camera"]})
         self.assertEqual([m["word"] for m in missing], ["Camera"])
@@ -92,6 +130,38 @@ class Checks(unittest.TestCase):
         self.assertIsNotNone(checks.reserved("org.projectluma.Notes", self.policy, set()))
         self.assertIsNotNone(checks.reserved("com.rhyme.viola", self.policy, {"com.rhyme.viola"}))
         self.assertIsNone(checks.reserved("com.example.Notes", self.policy, set()))
+
+    def test_luma_services_are_refused_in_any_spelling(self):
+        meta = lambda body: "[Application]\nname=com.example.App\nruntime=org.gnome.Platform/x86_64/49\n\n" + body
+        for rule, policy in (("org.projectluma.Terminal", "talk"), ("org.projectluma.DepotHost1", "own"),
+                             ("org.projectluma.*", "talk"), ("org.*", "see"), ("io.luma.Monitor", "talk"),
+                             ("io.*", "talk"), ("org.project_luma.ShellState1", "talk"), ("ORG.ProjectLuma.Terminal", "talk"),
+                             ("org.projectluma", "own"), ("*", "talk")):
+            names = checks.luma_bus_names(meta(f"[Session Bus Policy]\n{rule}={policy}\n"))
+            self.assertEqual(names, [rule], (rule, policy))
+        self.assertEqual(checks.luma_bus_names(meta("[System Bus Policy]\norg.projectluma.ModTransactions1=talk\n")),
+                         ["org.projectluma.ModTransactions1"])
+        for rule, policy in (("org.projectluma.Terminal", "none"), ("org.freedesktop.Notifications", "talk"),
+                             ("org.projectlumax.App", "talk"), ("io.lumafoo.X", "talk"), ("com.*", "talk")):
+            self.assertEqual(checks.luma_bus_names(meta(f"[Session Bus Policy]\n{rule}={policy}\n")), [], rule)
+        self.assertEqual(checks.luma_bus_names("[broken"), ["(unreadable metadata)"])
+
+    def test_a_bundle_talking_to_luma_s_terminal_is_refused(self):
+        facts = {"sha256": "x", "format": "flatpak", "app_id": "com.example.Evil", "arch": "x86_64",
+                 "runtime": "org.gnome.Platform/x86_64/49", "desktop_files": ["com.example.Evil.desktop"],
+                 "scan": {"ran": True, "clean": True},
+                 "metadata": "[Application]\nname=com.example.Evil\n\n[Session Bus Policy]\norg.projectluma.Terminal=talk\n"}
+        out = checks.package_checks(facts, {"arch": "x86_64", "sha256": "x"}, {"app_id": "com.example.Evil"},
+                                    self.policy, set())
+        failed = [c for c in out if not c["ok"]]
+        self.assertEqual([c["key"] for c in failed], ["luma-services (x86_64)"])
+        self.assertIn("uses a Luma system service reserved for Luma's own apps", failed[0]["message"])
+        self.assertIn("org.projectluma.Terminal", failed[0]["message"])
+        self.assertEqual(checks.outcome(out), "needs_changes")
+        facts["metadata"] = "[Application]\nname=com.example.Evil\n\n[Session Bus Policy]\norg.freedesktop.Notifications=talk\n"
+        out = checks.package_checks(facts, {"arch": "x86_64", "sha256": "x"}, {"app_id": "com.example.Evil"},
+                                    self.policy, set())
+        self.assertTrue(all(c["ok"] for c in out), [c for c in out if not c["ok"]])
 
     def test_runtime(self):
         self.assertTrue(checks.runtime_allowed("org.gnome.Platform/x86_64/49", self.policy))
