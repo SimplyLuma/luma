@@ -54,6 +54,7 @@ class Caller:
     installation: Path
     commit: str
     app_path: Path
+    scope: str = ""            # the caller's cgroup, read while its pidfd showed it alive ("" when unknown)
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,7 @@ def resolve_caller(app_id: str, kind: str, pidfd: int, sender: str, *, proc: Pat
     if not pid:
         raise ApiError("refused", "The calling process has gone.")
     parser = read_flatpak_info(pid, proc)
+    scope = read_scope(pid, proc)
     if not alive(pidfd) or pid_of(pidfd) != pid:
         raise ApiError("refused", "The calling process has gone.")
     if parser.get("Application", "name", fallback="") != app_id:
@@ -156,7 +158,18 @@ def resolve_caller(app_id: str, kind: str, pidfd: int, sender: str, *, proc: Pat
     installation = Path(*parts[:-6])
     if not any(_same_path(installation, root) for root in (roots if roots is not None else installations())):
         raise ApiError("refused", "The caller doesn't run from a known Flatpak installation.")
-    return Caller(app_id, kind, pid, sender, installation, commit, app_path)
+    return Caller(app_id, kind, pid, sender, installation, commit, app_path, scope)
+
+
+def read_scope(pid: int, proc: Path = Path("/proc")) -> str:
+    """The cgroup v2 path of a process ("" when unreadable). Only trusted when read between two pidfd checks."""
+    try:
+        for line in (proc / str(pid) / "cgroup").read_text().splitlines():
+            if line.startswith("0::/"):
+                return line[3:]
+    except (OSError, ValueError):
+        pass
+    return ""
 
 
 def _same_path(a: Path, b: Path) -> bool:

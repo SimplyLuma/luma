@@ -227,10 +227,8 @@ class Assets(AppsBase):
             self.assertEqual(os.pread(fd, len(data) + 1, 0), data)
             with self.assertRaises(OSError):
                 os.write(fd, b"x")
-            need = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL
+            need = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
             self.assertEqual(fcntl.fcntl(fd, fcntl.F_GET_SEALS) & need, need)
-            # Not sealed against shrinking: the service truncates the copy once the app lets go of it (review N9).
-            self.assertFalse(fcntl.fcntl(fd, fcntl.F_GET_SEALS) & fcntl.F_SEAL_SHRINK)
         finally:
             os.close(fd)
         self.assertNotIn(data[:64], self.fake.everything())

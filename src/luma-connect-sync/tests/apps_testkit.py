@@ -156,3 +156,8 @@ def flatpak_info(proc_root: Path, pid: int, app: str, app_path: Path, checksum: 
     folder.mkdir(parents=True, exist_ok=True)
     (folder / ".flatpak-info").write_text(f"[Application]\nname={app}\n\n[Instance]\ninstance-id=1\napp-path={app_path}\n"
                                           f"app-commit={checksum}\nbranch=stable\narch=x86_64\n")
+    try:
+        cgroup = Path(f"/proc/{pid}/cgroup").read_text()
+    except OSError:
+        cgroup = "0::/\n"
+    (proc_root / str(pid) / "cgroup").write_text(cgroup)

@@ -468,12 +468,18 @@ class M9OpenCopies(AppsBase):
 
 
 class N9OpenCopiesAreCappedWhileHeld(unittest.TestCase):
-    """Copies count against the app's cap while any of its processes holds them, and are truncated after."""
+    """Copies count against the app's cap while any of its cgroups holds them; dropped, never truncated, after
+    two empty scans in a row (final review 4)."""
     def setUp(self):
         self.now = [1000.0]
-        self.held = (set(), set())
-        self.copies = asset_io.OpenCopies(10_000, 3, scope_of=lambda pid: "/app.scope" if pid else None,
-                                          held_in=lambda scope: self.held, clock=lambda: self.now[0])
+        self.holders: dict[str, tuple[set, set]] = {}
+        self.scanned: list[str] = []
+
+        def held(scope):
+            self.scanned.append(scope)
+            return self.holders.get(scope, (set(), set()))
+        self.copies = asset_io.OpenCopies(10_000, 3, scopes=lambda app, scope: [scope, "/app.slice/second.scope"],
+                                          held_in=held, clock=lambda: self.now[0])
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
@@ -481,45 +487,89 @@ class N9OpenCopiesAreCappedWhileHeld(unittest.TestCase):
         own = os.open(self.tmp.name, os.O_RDWR | os.O_TMPFILE, 0o400)
         os.write(own, b"x" * size)
         readable = os.open(f"/proc/self/fd/{own}", os.O_RDONLY)
-        self.copies.track("app", self.copies.admit("app", 1, size), own)
+        self.copies.admit("app", "/app.slice/first.scope", size)
+        self.copies.track("app", APP, "/app.slice/first.scope", own)
         return readable, own
+
+    def later(self, seconds: float) -> None:
+        self.now[0] += seconds
 
     def test_one_copy_always_fits_more_only_within_the_cap(self):
         first, _ = self.copy(50_000)                      # larger than the cap on its own: still allowed
         with self.assertRaises(ApiError) as caught:
-            self.copies.admit("app", 1, 10)
+            self.copies.admit("app", "/app.slice/first.scope", 10)
         self.assertEqual(caught.exception.limit, "open_bytes")
         os.close(first)
 
-    def test_a_held_copy_stays_counted_a_released_one_is_truncated(self):
+    def test_a_copy_held_by_another_instance_of_the_app_stays_counted(self):
         readable, _ = self.copy(6_000)
         st = os.fstat(readable)
-        self.now[0] += asset_io.OpenCopies.GRACE + 1
-        self.held = ({(st.st_dev, st.st_ino)}, set())
+        self.holders["/app.slice/second.scope"] = ({(st.st_dev, st.st_ino)}, set())
+        for _ in range(3):
+            self.later(asset_io.OpenCopies.GRACE + 1)
+            self.assertEqual(self.copies.reclaim(), 0)
+        self.assertIn("/app.slice/second.scope", self.scanned, "every scope of the app is scanned")
+        self.holders["/app.slice/second.scope"] = (set(), {st.st_ino})      # only mapped now: still held
+        self.later(60)
         self.assertEqual(self.copies.reclaim(), 0)
-        with self.assertRaises(ApiError):
-            self.copies.admit("app", 1, 5_000)
-        self.held = (set(), {st.st_ino})                  # only mapped now: still held
-        self.assertEqual(self.copies.reclaim(), 0)
-        self.held = (set(), set())
-        self.assertEqual(self.copies.admit("app", 1, 5_000), "/app.scope", "released: reclaimed to make room")
-        self.assertEqual(os.fstat(readable).st_size, 0, "truncated: its blocks are free even if something kept it")
+        os.close(readable)
+
+    def test_released_copies_go_after_two_scans_and_are_never_truncated(self):
+        readable, _ = self.copy(6_000)
+        self.later(asset_io.OpenCopies.GRACE + 1)
+        self.assertEqual(self.copies.reclaim(), 0, "one empty scan: the descriptor may be in transit")
+        self.later(1)
+        self.assertEqual(self.copies.reclaim(), 0, "a second scan right after doesn't count")
+        self.later(asset_io.OpenCopies.GAP)
+        self.assertEqual(self.copies.reclaim(), 6_000, "two empty scans apart: dropped")
+        self.assertFalse(self.copies.tracked())
+        self.assertEqual(os.pread(readable, 10, 0), b"x" * 10, "a holder the scan missed still reads every byte")
+        self.assertEqual(os.fstat(readable).st_size, 6_000)
+        os.close(readable)
+
+    def test_a_holder_seen_between_misses_resets_the_count(self):
+        readable, _ = self.copy(100)
+        st = os.fstat(readable)
+        self.later(asset_io.OpenCopies.GRACE + 1)
+        self.copies.reclaim()
+        self.holders["/app.slice/first.scope"] = ({(st.st_dev, st.st_ino)}, set())
+        self.later(asset_io.OpenCopies.GAP + 1)
+        self.copies.reclaim()
+        self.holders.clear()
+        self.later(asset_io.OpenCopies.GAP + 1)
+        self.assertEqual(self.copies.reclaim(), 0, "the earlier miss doesn't count once a holder was seen")
         os.close(readable)
 
     def test_a_fresh_copy_is_never_reclaimed(self):
         readable, _ = self.copy(100)
         self.assertEqual(self.copies.reclaim(), 0, "the reply carrying it may still be on its way")
-        self.assertEqual(os.fstat(readable).st_size, 100)
         os.close(readable)
 
     def test_count_cap_and_unknown_caller(self):
         for _ in range(3):
             os.close(self.copy(10)[0])
         with self.assertRaises(ApiError):
-            self.copies.admit("app", 1, 10)
+            self.copies.admit("app", "/app.slice/first.scope", 10)
         with self.assertRaises(ApiError) as caught:
-            self.copies.admit("other", 0, 10)
+            self.copies.admit("other", "", 10)
         self.assertEqual(caught.exception.kind, "failed")
+
+    def test_every_instance_and_sub_sandbox_scope_of_the_app_is_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = [f"app-flatpak-{APP}-11.scope", f"app-flatpak-{APP}-22.scope", "app-flatpak-org.example.Other-33.scope",
+                     f"app-flatpak-{APP}-x.scope", "app-gnome-foo-44.scope"]
+            for name in names:
+                (root / "app.slice" / name).mkdir(parents=True)
+            original = asset_io.os.listdir
+            asset_io.os.listdir = lambda path: original(str(root) + path[len("/sys/fs/cgroup"):])
+            try:
+                found = asset_io.app_scopes(APP, f"/app.slice/app-flatpak-{APP}-11.scope")
+            finally:
+                asset_io.os.listdir = original
+            self.assertEqual(found, [f"/app.slice/app-flatpak-{APP}-11.scope", f"/app.slice/app-flatpak-{APP}-22.scope"])
+        dashed = "io.github.some-app"
+        self.assertIn(f"/s/app-flatpak-{dashed}-1.scope", asset_io.app_scopes(dashed, f"/s/app-flatpak-{dashed}-1.scope"))
 
     def test_the_real_scan_sees_this_process_holding_a_copy(self):
         scope = asset_io.scope_of(os.getpid())
@@ -532,6 +582,83 @@ class N9OpenCopiesAreCappedWhileHeld(unittest.TestCase):
         self.assertIn((st.st_dev, st.st_ino), fds)
         os.close(readable)
         os.close(own)
+
+
+class FinalReview3LargeOpens(AppsBase):
+    def test_an_asset_larger_than_the_burst_opens_when_the_budget_is_full(self):
+        from luma_connect_sync.apps_api.limits import OPEN_BYTES, Bucket
+        size = 5 * 1000 ** 3                               # 5 GB, over the 4 GiB burst
+        bucket = Bucket(*OPEN_BYTES, at=0.0)
+        self.assertFalse(Bucket(*OPEN_BYTES, at=0.0).take(size, now=0.0), "take alone could never let it through")
+        self.assertTrue(bucket.take_large(size, now=0.0))
+        self.assertLess(bucket.available(now=0.0), 0, "charged as debt")
+        self.assertGreaterEqual(bucket.available(now=0.0), -OPEN_BYTES[1], "at most one burst below zero")
+        self.assertFalse(bucket.take_large(1000, now=60.0), "what follows waits")
+        self.assertFalse(bucket.take_large(size, now=3600.0), "not full again after an hour of debt")
+        self.assertTrue(bucket.take_large(size, now=3 * 3600.0), "full again: the next large open passes")
+
+    def test_a_5gb_on_demand_asset_opens(self):
+        """Through the API: an asset the store holds as 5 GB is opened, not refused by the hourly budget; a second
+        one right after waits."""
+        self.ready(self.a)
+        v = self.a.api.save(self.a.ctx(), "saves", [["slot", b"m", ""]], {})[0]["record"]["version"]
+        self.a.api.put_asset(self.a.ctx(), "saves", "slot", "film", self.memfd(b"f" * 1000), v, {})
+        store = self.a.ctx().store
+        with store.lock:
+            store.db.execute("UPDATE files SET size=?", (5 * 1000 ** 3,))    # the budget sees 5 GB
+        state, _info, fd = self.a.api.open_asset(self.a.ctx(), "saves", "slot", "film", "")
+        self.assertEqual(state, "here")
+        os.close(fd)
+        with self.assertRaises(ApiError) as caught:
+            self.a.api.open_asset(self.a.ctx(), "saves", "slot", "film", "")
+        self.assertEqual(caught.exception.limit, "open_bytes")
+
+
+class FinalReview5TmpfsFiles(AppsBase):
+    def shm_file(self, data: bytes) -> int:
+        folder = Path("/dev/shm") if Path("/dev/shm").is_dir() else Path(tempfile.gettempdir())
+        fd, path = tempfile.mkstemp(dir=folder)
+        os.unlink(path)
+        os.write(fd, data)
+        return fd
+
+    def test_a_plain_tmpfs_file_is_copied_like_a_regular_file(self):
+        fd = self.shm_file(b"from /dev/shm")
+        try:
+            current = asset_io.seals(fd)
+            if current is None:
+                self.skipTest("/dev/shm isn't tmpfs here")
+            self.assertTrue(current & fcntl.F_SEAL_SEAL, "a tmpfs file reports F_SEAL_SEAL")
+            self.assertEqual(asset_io.size_of(fd), 13)
+            self.ready(self.a)
+            v = self.a.api.save(self.a.ctx(), "saves", [["slot", b"m", ""]], {})[0]["record"]["version"]
+            self.a.api.put_asset(self.a.ctx(), "saves", "slot", "shm", fd, v, {})
+            state, _info, out = self.a.api.open_asset(self.a.ctx(), "saves", "slot", "shm", "")
+            self.assertEqual(os.pread(out, 100, 0), b"from /dev/shm")
+            os.close(out)
+        finally:
+            os.close(fd)
+
+    def test_an_unsealed_memfd_is_still_refused(self):
+        fd = os.memfd_create("x", os.MFD_ALLOW_SEALING)
+        try:
+            os.write(fd, b"x")
+            with self.assertRaises(ApiError) as caught:
+                asset_io.check_descriptor(fd)
+            self.assertEqual(caught.exception.kind, "bad_descriptor")
+            fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK)
+            self.assertEqual(asset_io.check_descriptor(fd).st_size, 1, "sealed: taken without a change check")
+        finally:
+            os.close(fd)
+
+    def test_a_memfd_made_without_sealing_is_a_file_with_the_change_check(self):
+        fd = os.memfd_create("x")                      # F_SEAL_SEAL from birth, like a tmpfs file
+        try:
+            os.write(fd, b"abc")
+            self.assertFalse(asset_io.sealed(fd))
+            self.assertEqual(asset_io.check_descriptor(fd).st_size, 3)
+        finally:
+            os.close(fd)
 
 
 class L1LocalQuotas(AppsBase):

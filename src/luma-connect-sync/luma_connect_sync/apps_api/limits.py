@@ -134,6 +134,18 @@ class Bucket:
         self.level -= amount
         return True
 
+    def take_large(self, amount: float, now: float | None = None) -> bool:
+        """Like take, but an amount larger than the burst, which take could never let through, passes when the
+        bucket is full. It is charged its size as debt, at most one burst below zero, so what follows waits."""
+        self._fill(now if now is not None else time.monotonic())
+        if amount <= self.level:
+            self.level -= amount
+            return True
+        if amount > self.burst and self.level >= self.burst:
+            self.level = max(-self.burst, self.level - amount)
+            return True
+        return False
+
     def state(self) -> list[float]:
         return [self.level, time.time() - (time.monotonic() - self.at)]
 

@@ -13,9 +13,9 @@
 - Out: ``OpenAsset`` answers a private copy reopened read-only (a sealed
   memfd up to 4 MiB, else an unnamed file on the store's disk), never a
   descriptor of the service's own files. Copies count against the app's
-  open-copy cap until no process of the app holds them; then the service
-  truncates them, which frees their space even from a path-only descriptor
-  or a mapping it can't see (review N9).
+  open-copy cap until no process of the app holds them in two scans in a
+  row; then the service drops its own reference, which frees the space when
+  nothing else holds the copy (review N9, final review).
 """
 from __future__ import annotations
 
@@ -64,8 +64,18 @@ def seals(fd: int) -> int | None:
         return None
 
 
+def sealed(fd: int) -> bool:
+    """Sealed against writes, growth and shrinking: its bytes can't change, so no change check is needed."""
+    current = seals(fd)
+    return current is not None and current & SEALS_NEEDED == SEALS_NEEDED
+
+
 def check_descriptor(fd: int) -> os.stat_result:
-    """A sealed memfd or a regular file outside FUSE, readable; anything else is refused before any work."""
+    """A sealed memfd or a regular file outside FUSE, readable; anything else is refused before any work.
+
+    Every shmem file answers F_GET_SEALS. A memfd that can still be sealed (F_SEAL_SEAL not set) must be sealed
+    first. A plain tmpfs file (/tmp, /dev/shm, XDG_RUNTIME_DIR) reports F_SEAL_SEAL and nothing else, as does a
+    memfd made without sealing: those are copied like any regular file, with the change check."""
     try:
         info = os.fstat(fd)
         flags = fcntl.fcntl(fd, fcntl.F_GETFL)
@@ -77,9 +87,10 @@ def check_descriptor(fd: int) -> os.stat_result:
         raise ApiError("bad_descriptor", "The asset's descriptor can't be read.")
     current = seals(fd)
     if current is not None:
-        if current & SEALS_NEEDED != SEALS_NEEDED:
+        if current & SEALS_NEEDED == SEALS_NEEDED:
+            return info
+        if not current & fcntl.F_SEAL_SEAL:
             raise ApiError("bad_descriptor", "A memfd must be sealed against writes, growth and shrinking.")
-        return info
     if fs_type(fd) == FUSE_SUPER_MAGIC:
         raise ApiError("bad_descriptor", "An asset can't be a file on FUSE.")
     return info
@@ -104,7 +115,7 @@ def copy_in(fd: int, store, asset: str, cap: int, deadline: float = COPY_DEADLIN
     room = os.statvfs(store.folder)
     if room.f_bavail * room.f_frsize < info.st_size + RESERVE:
         raise ApiError("quota", "There isn't room on this device for the asset.", "")
-    sealed = seals(fd) is not None
+    fixed = sealed(fd)
     started = time.monotonic()
     digest = hashlib.sha256()
     size = 0
@@ -127,7 +138,7 @@ def copy_in(fd: int, store, asset: str, cap: int, deadline: float = COPY_DEADLIN
                 _write_all(out, chunk)
             os.fsync(out)
             after = os.fstat(fd)
-            if not sealed and (after.st_size != size or after.st_mtime_ns != info.st_mtime_ns or after.st_size != info.st_size):
+            if not fixed and (after.st_size != size or after.st_mtime_ns != info.st_mtime_ns or after.st_size != info.st_size):
                 raise ApiError("bad_descriptor", "The asset changed while it was copied.")
         except BaseException:
             os.close(out)
@@ -144,11 +155,12 @@ SMALL_COPY = 4 * 1024 * 1024     # copies up to this size are sealed memfds; lar
 
 
 def private_copy(store, asset: str) -> tuple[int, int]:
-    """(read-only descriptor for the app, the service's own writable one) of a private copy of the asset (§3.4).
+    """(read-only descriptor for the app, the service's own reference) of a private copy of the asset (§3.4).
 
-    Up to 4 MiB: a memfd sealed against writes and growth. Larger: an unnamed file (O_TMPFILE) on the store's
-    disk, a reflink where the filesystem has them, so open copies don't sit in memory (review M9). Neither is
-    sealed against shrinking: the service truncates a copy once the app has let go of it (OpenCopies).
+    Up to 4 MiB: a memfd sealed against writes, growth and shrinking. Larger: an unnamed file (O_TMPFILE) on the
+    store's disk, a reflink where the filesystem has them, so open copies don't sit in memory (review M9). The
+    service keeps one reference per copy until the app has let go of it (OpenCopies); it never truncates a copy, so
+    a holder it can't see never reads short data or faults on a mapping.
     """
     source = store.open_file(asset, os.O_RDONLY)
     try:
@@ -157,7 +169,7 @@ def private_copy(store, asset: str) -> tuple[int, int]:
             fd = os.memfd_create("luma-sync-asset", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
             try:
                 os.sendfile(fd, source, 0, size) if size else None
-                fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL)
+                fcntl.fcntl(fd, fcntl.F_ADD_SEALS, SEALS_NEEDED | fcntl.F_SEAL_SEAL)
                 return os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC), fd
             except BaseException:
                 os.close(fd)
@@ -182,7 +194,7 @@ def private_copy(store, asset: str) -> tuple[int, int]:
 
 
 def scope_of(pid: int) -> str | None:
-    """The cgroup (an app's systemd scope) a process runs in, from /proc/<pid>/cgroup; None when unreadable."""
+    """The cgroup a process runs in, from /proc/<pid>/cgroup; None when unreadable."""
     try:
         for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
             if line.startswith("0::/"):
@@ -192,10 +204,28 @@ def scope_of(pid: int) -> str | None:
     return None
 
 
+def app_scopes(app: str, scope: str) -> list[str]:
+    """Every cgroup the app runs in next to ``scope``: Flatpak starts each instance and each sub-sandbox in its own
+    app-flatpak-<app id>-<pid>.scope in the same slice. ``scope`` itself is always included."""
+    out = {scope}
+    slice_path = scope.rsplit("/", 1)[0] if "/" in scope.strip("/") else ""
+    escaped = app.replace("-", "\\x2d")
+    try:
+        names = os.listdir(f"/sys/fs/cgroup{slice_path}")
+    except OSError:
+        return sorted(out)
+    for name in names:
+        for form in (app, escaped):
+            prefix = f"app-flatpak-{form}-"
+            if name.startswith(prefix) and name.endswith(".scope") and name[len(prefix):-6].isdigit():
+                out.add(f"{slice_path}/{name}")
+    return sorted(out)
+
+
 def held_in(scope: str) -> tuple[set[tuple[int, int]], set[int]]:
     """What the processes of a cgroup hold: (device, inode) of every open descriptor, and the inodes of every
     file mapping (/proc/<pid>/maps names a mapping's device differently from stat on some filesystems, so only
-    its inode is compared: a collision keeps a copy counted longer, never frees one in use)."""
+    its inode is compared: a collision keeps a copy counted longer, never drops one in use)."""
     fds: set[tuple[int, int]] = set()
     maps: set[int] = set()
     try:
@@ -225,19 +255,27 @@ def held_in(scope: str) -> tuple[set[tuple[int, int]], set[int]]:
 
 
 class OpenCopies:
-    """Private copies an app holds open, per app (review N9).
+    """Private copies an app holds open, per app (review N9, final review).
 
-    A copy counts against its app's cap from the moment it is made until no process of the app's cgroup holds a
-    descriptor or a mapping of it. Then the service truncates it and lets go: that frees the space at once, even
-    if the app kept a path-only descriptor (which /proc doesn't show as open data) or handed the descriptor to a
-    process outside its cgroup. A copy younger than GRACE is always counted: the reply carrying it may still be on
-    its way. One copy may always be open, whatever its size; more only within ``cap`` bytes and ``count``.
+    A copy counts against its app's cap from the moment it is made until two scans in a row, at least GAP seconds
+    apart, find no descriptor or mapping of it in any cgroup of the app: every instance's and sub-sandbox's
+    app-flatpak-<app id>-<pid>.scope, found next to the caller's scope, which is read through the caller's pidfd.
+    Two misses cover a descriptor in transit between two processes during one scan. Then the service drops its own
+    reference: the space is freed when nothing else holds the copy, and a holder it couldn't see keeps valid
+    bytes (never truncated data or a faulting mapping). A copy younger than GRACE is always counted: the reply
+    carrying it may still be on its way. One copy may always be open, whatever its size; more only within ``cap``
+    bytes and ``count``.
+
+    What remains: a descriptor the app hands to a process outside its own cgroups keeps its copy's space after the
+    service drops its reference, and that copy no longer counts against the cap; the hourly OPEN_BYTES budget still
+    bounds how much an app can open.
     """
     GRACE = 120.0
+    GAP = 20.0
 
-    def __init__(self, cap: int, count: int, *, scope_of=scope_of, held_in=held_in, clock=time.monotonic) -> None:
+    def __init__(self, cap: int, count: int, *, scopes=app_scopes, held_in=held_in, clock=time.monotonic) -> None:
         self.cap, self.count = cap, count
-        self.scope_of, self.held_in, self.clock = scope_of, held_in, clock
+        self.scopes, self.held_in, self.clock = scopes, held_in, clock
         self.copies: dict[str, list[dict]] = {}
         self.lock = threading.Lock()
 
@@ -250,56 +288,69 @@ class OpenCopies:
             return any(self.copies.values())
 
     def reclaim(self, key: str | None = None) -> int:
-        """Truncate and drop the copies no process of their app holds any more; the bytes freed."""
-        freed = 0
+        """Drop the copies no process of their app held in two scans in a row; the bytes no longer counted."""
+        dropped = 0
         with self.lock:
             keys = [key] if key is not None else list(self.copies)
             now = self.clock()
             for k in keys:
                 kept = []
-                seen: dict[str, tuple[set, set]] = {}
+                seen: dict[tuple[str, str], tuple[set, set]] = {}
                 for copy in self.copies.get(k, []):
                     if now - copy["made"] < self.GRACE:
                         kept.append(copy)
                         continue
-                    if copy["scope"] not in seen:
-                        seen[copy["scope"]] = self.held_in(copy["scope"])
-                    fds, maps = seen[copy["scope"]]
+                    where = (copy["app"], copy["scope"])
+                    if where not in seen:
+                        fds: set = set()
+                        maps: set = set()
+                        for scope in self.scopes(copy["app"], copy["scope"]):
+                            more_fds, more_maps = self.held_in(scope)
+                            fds |= more_fds
+                            maps |= more_maps
+                        seen[where] = (fds, maps)
+                    fds, maps = seen[where]
                     if (copy["dev"], copy["ino"]) in fds or copy["ino"] in maps:
+                        copy["missed"], copy["missed_at"] = 0, 0.0
                         kept.append(copy)
                         continue
-                    try:
-                        os.ftruncate(copy["fd"], 0)
-                    except OSError:
-                        pass
+                    if copy["missed"] and now - copy["missed_at"] < self.GAP:
+                        kept.append(copy)           # too soon after the last miss to count as a second scan
+                        continue
+                    copy["missed"] += 1
+                    copy["missed_at"] = now
+                    if copy["missed"] < 2:
+                        kept.append(copy)
+                        continue
                     os.close(copy["fd"])
-                    freed += copy["size"]
+                    dropped += copy["size"]
                 if kept:
                     self.copies[k] = kept
                 else:
                     self.copies.pop(k, None)
-        return freed
+        return dropped
 
-    def admit(self, key: str, pid: int, size: int) -> str:
-        """The caller's scope when one more copy of ``size`` bytes fits; raises the ``open_bytes`` refusal if not."""
-        scope = self.scope_of(pid)
-        if scope is None:
+    def admit(self, key: str, scope: str, size: int) -> None:
+        """Raises unless one more copy of ``size`` bytes fits: the ``open_bytes`` refusal, or ``failed`` when the
+        caller's cgroup couldn't be read through its pidfd."""
+        if not scope:
             raise ApiError("failed", "The app's processes couldn't be found to hand it a copy.")
         for attempt in (0, 1):
             with self.lock:
                 held = self.copies.get(key, [])
                 fits = not held or (len(held) < self.count and sum(c["size"] for c in held) + size <= self.cap)
             if fits:
-                return scope
+                return
             if attempt == 0:
                 self.reclaim(key)
         raise ApiError("rate_limited", "This app holds too many open asset copies; close some first.", "open_bytes")
 
-    def track(self, key: str, scope: str, fd: int) -> None:
+    def track(self, key: str, app: str, scope: str, fd: int) -> None:
         st = os.fstat(fd)
         with self.lock:
-            self.copies.setdefault(key, []).append({"fd": fd, "scope": scope, "dev": st.st_dev, "ino": st.st_ino,
-                                                    "size": st.st_size, "made": self.clock()})
+            self.copies.setdefault(key, []).append({"fd": fd, "app": app, "scope": scope, "dev": st.st_dev,
+                                                    "ino": st.st_ino, "size": st.st_size, "made": self.clock(),
+                                                    "missed": 0, "missed_at": 0.0})
 
     def forget(self, key: str) -> None:
         with self.lock:

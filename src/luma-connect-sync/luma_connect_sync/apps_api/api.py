@@ -697,16 +697,17 @@ class AppsApi:
         local = ctx.store.file(entry["id"])
         if local:
             try:
-                scope = self.copies.admit(ctx.store.key, ctx.caller.pid, int(local["size"]))
+                self.copies.admit(ctx.store.key, ctx.caller.scope, int(local["size"]))
             except ApiError as error:
                 if error.limit:
                     self.metrics.refusal(ctx.owner, ctx.app, error.limit)
                 raise
             bucket = self.open_budget.setdefault(ctx.store.key, Bucket(*OPEN_BYTES))
-            if not bucket.take(int(local["size"])):
+            # take_large: an on-demand asset may be larger than the hourly burst (up to MAX_ON_DEMAND_ASSET).
+            if not bucket.take_large(int(local["size"])):
                 raise self._refuse(ctx, "rate_limited", "This app opened too many asset bytes this hour.", "open_bytes")
             readable, own = asset_io.private_copy(ctx.store, entry["id"])
-            self.copies.track(ctx.store.key, scope, own)
+            self.copies.track(ctx.store.key, ctx.app, ctx.caller.scope, own)
             return "here", info, readable
         holder, where = self._where(ctx, entry)
         if holder:

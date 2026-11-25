@@ -97,7 +97,8 @@ class Device:
         # Like a real remote, the installation trusts its signer's key unless a test says otherwise.
         app_path, checksum = kit.install(root, app, commit, sigs, trusted_keys=signer["key"] if trusted is None else trusted)
         self.installed[app] = (root, checksum)
-        caller = identity.Caller(app, "flatpak", os.getpid(), f":1.{len(self.callers) + 100}", root, checksum, app_path)
+        caller = identity.Caller(app, "flatpak", os.getpid(), f":1.{len(self.callers) + 100}", root, checksum, app_path,
+                                 identity.read_scope(os.getpid()) or "/")
         self.callers[app] = caller
         return caller
 
