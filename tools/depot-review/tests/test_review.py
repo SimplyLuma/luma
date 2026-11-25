@@ -83,6 +83,12 @@ class Words(unittest.TestCase):
         self.assertFalse(words.flatpak_reach(app.replace("sockets=wayland;", "filesystems=!host-root;"),
                                              runtime)["full_control"])
 
+    def test_reserved_namespaces_are_refused(self):
+        policy = {"reserved_prefixes": ["io.luma."]}
+        for app in ("org.freedesktop.impl.portal", "org.gnome.Shell.X", "org.kde.KWin", "io.luma.Secrets"):
+            self.assertIsNotNone(checks.reserved(app, policy, set()), app)
+        self.assertIsNone(checks.reserved("org.gnome.Calculator", policy, set()))
+
     def test_compare_names_missing_words(self):
         missing = words.compare(["Internet"], {"Internet": ["network"], "Camera": ["devices.camera"]})
         self.assertEqual([m["word"] for m in missing], ["Camera"])

@@ -40,6 +40,9 @@ def reserved(app_id: str, policy: dict, luma_ids: set[str]) -> str | None:
             return f"App ids starting with {prefix} belong to Luma. Use a reverse-DNS id for a domain you own."
     if app_id in luma_ids:
         return "This app id is already used by one of Luma's own apps. Use a reverse-DNS id for a domain you own."
+    if words.reserved_namespace(app_id):
+        return ("This app id is inside a namespace the desktop, its portals or its keyring answer to, and an app "
+                "owns every name below its id. Use a reverse-DNS id for a domain you own.")
     return None
 
 

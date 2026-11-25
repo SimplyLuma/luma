@@ -40,11 +40,9 @@
       ],
       "subfolders": false,
       "modes": [
-        "ro",
-        "rw",
-        "create"
+        "ro"
       ],
-      "why": "PipeWire's socket. WirePlumber names a Flatpak client by its ID and applies the camera, microphone and screen permissions to it; the socket gives no files."
+      "why": "PipeWire's socket. WirePlumber names a Flatpak client by its ID and applies the camera, microphone and screen permissions to it; the socket gives no files. Read-only: a socket still connects on a read-only mount, but nothing can be replaced, removed or made in its place."
     },
     "read_only_look": {
       "keys": [
@@ -86,11 +84,9 @@
       ],
       "subfolders": false,
       "modes": [
-        "ro",
-        "rw",
-        "create"
+        "ro"
       ],
-      "why": "Speech output (the client sends text to be read aloud; it can choose only modules the system configured) and gamescope's display socket (a compositor, like Wayland; nothing listens on a Luma desktop). Neither gives files or runs anything."
+      "why": "Speech output (the client sends text to be read aloud; it can choose only modules the system configured) and gamescope's display socket (a compositor, like Wayland; nothing listens on a Luma desktop). Neither gives files or runs anything. Read-only: a socket still connects on a read-only mount, but nothing can be replaced, removed or made in its place."
     }
   },
   "sockets": {
@@ -116,7 +112,6 @@
         "com.canonical.indicator.application",
         "org.ayatana.indicator.application",
         "org.freedesktop.ScreenSaver",
-        "org.gnome.ScreenSaver",
         "org.kde.KGlobalSettings",
         "org.kde.kconfig.notify",
         "com.canonical.Unity.LauncherEntry"
@@ -159,5 +154,27 @@
   },
   "known_sections": {
     "X-DConf": "Flatpak copies the application's own dconf settings (its migrate-path, which must match its ID) into its own store once; it grants nothing."
+  },
+  "reserved_ids": {
+    "prefixes": [
+      "org.freedesktop.",
+      "org.gnome.Shell",
+      "org.gnome.SettingsDaemon",
+      "org.gnome.keyring",
+      "org.kde.KWin",
+      "org.kde.plasma",
+      "io.luma.",
+      "org.projectluma."
+    ],
+    "why": "Flatpak lets an application own its ID and every name below it, and no override takes that away. An ID inside these namespaces would own names the desktop, the portals, the keyring or Luma's brokers answer to. Luma's own applications are trusted only by origin: installed system-wide from the luma remote whose URL and key match the installer's own copy (luma.flatpakrepo)."
+  },
+  "context_keys": {
+    "filesystems": "Checked entry by entry.",
+    "sockets": "Checked entry by entry.",
+    "devices": "Checked entry by entry.",
+    "features": "Checked entry by entry.",
+    "shared": "Checked entry by entry.",
+    "persistent": "Folders inside its own data folder.",
+    "unset-environment": "Variables removed from its own environment."
   }
 }
