@@ -12,6 +12,9 @@ PathChanged=/var/lib/flatpak/app
 # flatpak touches these after every transaction, by any tool (installs and updates).
 PathChanged=%h/.local/share/flatpak/.changed
 PathChanged=/var/lib/flatpak/.changed
+# Where flatpak places xdg-download and the others, read at every start.
+PathChanged=%h/.config/user-dirs.dirs
+PathChanged=%h/.config/user-dirs.locale
 Unit=luma-flatpak-guard.service
 
 [Install]

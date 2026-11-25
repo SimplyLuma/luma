@@ -10,6 +10,12 @@ Before=graphical-session-pre.target
 [Service]
 Type=oneshot
 ExecStart=/usr/libexec/luma-flatpak-guard
+# An application it could not read is locked down and the run fails: tried again,
+# backing off from 30 s to 15 min, until every application is read and verified.
+Restart=on-failure
+RestartSec=30s
+RestartSteps=5
+RestartMaxDelaySec=15min
 
 [Install]
 WantedBy=default.target
