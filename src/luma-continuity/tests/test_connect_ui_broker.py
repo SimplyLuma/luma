@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
 import os
+from pathlib import Path
 import threading
 import unittest
 from types import SimpleNamespace
@@ -73,11 +74,89 @@ class ConnectUI(unittest.TestCase):
     def test_native_real_pid_absence_and_foreign_uid_inspection_failure_closed(self):
         require_connect_if_sandbox(NativeSender(),':native','GetState')
         class Foreign(NativeSender):
-            def call_sync(self,*args):return SimpleNamespace(unpack=lambda:(os.getuid()+1,))
+            uid=os.getuid()+1
         with self.assertRaises(PermissionError):require_connect_if_sandbox(Foreign(),':foreign','GetState')
         with patch('pathlib.Path.open',side_effect=PermissionError('inspection refused')):
             with self.assertRaises(PermissionError):require_connect_if_sandbox(NativeSender(),':native','GetState')
         with patch('pathlib.Path.open',side_effect=OSError('proc unavailable')):
             with self.assertRaises(OSError):require_connect_if_sandbox(NativeSender(),':native','GetState')
+
+
+class NativeMeansThisSession(unittest.TestCase):
+    """A caller without a sandbox file is native only in this session's filesystem."""
+
+    def test_a_process_in_another_mount_namespace_is_refused(self):
+        import shutil, subprocess, time
+        if not shutil.which('unshare') or subprocess.run(['unshare', '-Urm', 'true'], capture_output=True).returncode:
+            self.skipTest('no unprivileged mount namespaces here')
+        child = subprocess.Popen(['unshare', '-Urm', 'sleep', '30'])
+        self.addCleanup(child.kill)
+        time.sleep(0.3)
+        class Foreign(NativeSender):
+            def pid(self):
+                return child.pid
+        with self.assertRaises(PermissionError):
+            require_connect_if_sandbox(Foreign(), ':foreign', 'GetState')
+
+    def test_a_named_but_undelivered_process_descriptor_is_refused(self):
+        class Broken:
+            def get_length(self): return 1
+            def get(self, _index): raise RuntimeError('invalid descriptor')
+        for fds in (None, Broken()):
+            sender = NativeSender(); sender.extra = {'ProcessFD': 0}; sender.fds = fds
+            with self.subTest(fds=fds), self.assertRaises(PermissionError):
+                require_connect_if_sandbox(sender, ':native', 'GetState')
+
+    def test_without_a_process_descriptor_the_pid_is_held_by_its_start_time(self):
+        starts = iter(['100', '200'])
+        with patch('luma_installer.app_data_broker._start', side_effect=lambda pid: next(starts)), \
+                self.assertRaises(PermissionError):
+            require_connect_if_sandbox(NativeSender(), ':native', 'GetState')
+
+    def test_a_delivered_process_descriptor_holds_the_pid(self):
+        fd = os.pidfd_open(os.getpid())
+        class Fds:
+            def get_length(self): return 1
+            def get(self, _index): return os.dup(fd)
+        sender = NativeSender(); sender.extra = {'ProcessFD': 0}; sender.fds = Fds()
+        try:
+            self.assertFalse(require_connect_if_sandbox(sender, ':native', 'GetState')[1])
+        finally:
+            os.close(fd)
+
+    def test_this_session_is_native_and_named_by_its_scope(self):
+        app, sandboxed = require_connect_if_sandbox(NativeSender(), ':native', 'GetState')
+        self.assertFalse(sandboxed)
+
+
+class ReplyGoesToConnectOnly(unittest.TestCase):
+    def test_the_phone_notification_is_unicast_to_connect(self):
+        from unittest.mock import Mock
+        from gi.repository import GLib as RealGLib
+        from luma_continuity.daemon import Daemon
+        daemon = Daemon.__new__(Daemon)
+        daemon.GLib = RealGLib
+        daemon.connection = Mock()
+        daemon._connect_listeners = set()
+        daemon._remember_connect(':1.40')
+        daemon._emit_reply({'title': 'Mum', 'text': 'call me'})
+        destinations = [call.args[0] for call in daemon.connection.emit_signal.call_args_list]
+        self.assertEqual(destinations, [':1.40'])
+        self.assertNotIn(None, destinations)
+
+
+class LauncherSandboxesAreNotNative(unittest.TestCase):
+    def test_app_luma_scopes_and_host_dbus_proxies(self):
+        import tempfile
+        from luma_continuity import connect_ui_broker
+        for leaf, exe, expected in (('app-luma-tool-42.scope', '/usr/bin/tool', True),
+                                    ('app-gnome-x-1.scope', '/usr/bin/xdg-dbus-proxy', True),
+                                    ('app-gnome-x-1.scope', '/usr/bin/python3', False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp) / '9'
+                base.mkdir()
+                (base / 'cgroup').write_text(f'0::/user.slice/user@1000.service/app.slice/{leaf}\n')
+                os.symlink(exe, base / 'exe')
+                self.assertIs(connect_ui_broker._launcher_sandbox(9, Path(tmp)), expected, (leaf, exe))
 
 if __name__=='__main__':unittest.main()

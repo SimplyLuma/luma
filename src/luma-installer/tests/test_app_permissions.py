@@ -257,15 +257,20 @@ class Flatpak(unittest.TestCase):
         self.assertIn("--nofilesystem=host", host)
         self.assertIn("--filesystem=home", host)
         self.assertEqual(flatpak_permissions.exclusions("org.example.Player", ["xdg-music"]), [])
-        self.assertEqual(flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]), [])
+        # Luma's own application keeps its manifest's access only by origin, never by its name.
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=True):
+            self.assertEqual(flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]), [])
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=False):
+            self.assertIn("--nofilesystem=~/.ssh", flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]))
 
     def test_never_narrower_than_the_bundle(self):
         calls = []
         with Home() as data, mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
             run = lambda command, **_: (calls.append(command), mock.Mock(returncode=0, stdout="", stderr=""))[1]  # noqa: E731
             arguments = flatpak_permissions.apply("org.example.Editor", "chooser", [], runner=run, declared=["home"])
+            written = (data / "flatpak/overrides/org.example.Editor").read_text()
         self.assertIn("--filesystem=home", arguments)
-        self.assertTrue(any("--nofilesystem=~/.ssh" in command for command in calls))
+        self.assertIn("!~/.ssh", written)  # one composed override, written at once
 
 
 class Devices(unittest.TestCase):

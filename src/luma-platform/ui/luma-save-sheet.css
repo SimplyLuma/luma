@@ -11,7 +11,8 @@
 }
 .luma-save-scrim.open { opacity: 1; }
 
-.luma-save-sheet {
+/* The desktop's sheet; in the bar's frame (below) the card is drawn as the phone confirm. */
+.luma-save-sheet:not(.luma-sheet-frame) {
   padding: 22px 20px 14px;
   border-radius: 0 0 20px 20px;
   background-color: @luma_sheet;
@@ -23,7 +24,7 @@
   opacity: 0;
   transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 160ms ease;
 }
-.luma-save-scrim.open .luma-save-sheet { transform: none; opacity: 1; }
+.luma-save-scrim.open .luma-save-sheet:not(.luma-sheet-frame) { transform: none; opacity: 1; }
 
 /* The document, wearing the dot every edited document wears. */
 .luma-save-page,
@@ -153,9 +154,124 @@
   color: @luma_destructive_text_dim;
 }
 
+/* ── In the bar's frame: a phone, a landscape phone, a tablet, the Fold ──
+ * The sheet rises from the bar's place (v71, kept in v73): 16 a side, 34 up,
+ * 26 round, over the light scrim, no grabber; its head and body scroll over
+ * the pinned buttons (luma-sheet-private.h places and moves it). Every framed
+ * card is the phone confirm's object: the frame gives it lumaui-dialog, whose
+ * float surface, ring, shadows and highlight (luma-appkit-base.css) it wears;
+ * only the frame's shape is set here. */
+.luma-save-scrim.frame,
+.luma-save-scrim.frame.open {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  opacity: 1;
+  transition: none;
+}
+.luma-sheet-dim,
+.lumaui-scrim.luma-sheet-dim,
+.lumaui-scrim.luma-sheet-dim.shown { background-color: alpha(black, 0.28); opacity: 1; transition: none; }
+
+.luma-sheet-frame,
+.luma-save-scrim .luma-save-sheet.luma-sheet-frame,
+.luma-save-scrim.open .luma-save-sheet.luma-sheet-frame,
+box.lumaui-dialog.phone.drawer.luma-sheet-frame,
+.lumaui-modal.drawer.luma-sheet-frame,
+.lumaui-modal.drawer.shown.luma-sheet-frame {
+  min-width: 0;
+  margin: 0;
+  padding: 20px 0 12px;
+  border: none;
+  border-radius: 26px;
+  transform: none;
+  opacity: 1;
+  transition: none;
+}
+.luma-sheet-frame scrolledwindow.luma-sheet-frame-body,
+.luma-sheet-frame scrolledwindow.luma-sheet-frame-body > viewport { background: none; }
+.luma-sheet-frame box.luma-sheet-frame-content { padding: 0 12px; }
+
+.luma-sheet-frame label.luma-save-title,
+.luma-sheet-frame label.lumaui-dialog-title {
+  margin: 0;
+  padding: 0 6px;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.17px;
+  line-height: 22px; /* 17 × 1.3, whole px */
+  color: @luma_ink;
+}
+.luma-sheet-frame label.luma-save-body,
+.luma-sheet-frame label.lumaui-dialog-body {
+  margin: 6px 0 0;
+  padding: 0 6px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px; /* 14 × 1.45, whole px */
+  color: @luma_ink_secondary;
+}
+.luma-sheet-frame label.luma-save-error { margin: 8px 0 0; padding: 0 6px; font-size: 13px; }
+.luma-sheet-frame checkbutton.lumaui-dialog-option { margin: 12px 6px 0; }
+
+/* The bar's one button look: 48 tall, 20 round, 15/600. */
+.luma-sheet-frame box.luma-sheet-frame-foot { margin-top: 16px; padding: 0 12px; }
+.luma-sheet-frame box.luma-sheet-frame-foot box.luma-sheet-frame-row { margin: 0; padding: 0; border-spacing: 8px; }
+.luma-sheet-frame box.luma-sheet-frame-foot button {
+  min-height: 48px;
+  margin: 0;
+  padding: 0 12px;
+  border: none;
+  border-radius: 20px;
+  font-size: 15px;
+  font-weight: 600;
+  outline: 0 solid transparent;
+  box-shadow: none;
+  filter: none;
+}
+.luma-sheet-frame box.luma-sheet-frame-foot button label { font-size: 15px; font-weight: 600; }
+.luma-sheet-frame box.luma-sheet-frame-foot button.luma-sheet-key {
+  color: @luma_key_ink;
+  background-color: @luma_key;
+  background-image: linear-gradient(to bottom, @luma_key, @luma_key_end);
+  box-shadow: inset 0 1px 0 @luma_key_highlight, 0 0 0 1px @luma_key_ring, 0 1px 2px @luma_key_shadow;
+}
+.luma-sheet-frame box.luma-sheet-frame-foot button.luma-sheet-fill {
+  color: @luma_ink;
+  background-color: @luma_control_fill;
+  background-image: none;
+}
+.luma-sheet-frame box.luma-sheet-frame-foot button.luma-sheet-fill:hover { background-color: @luma_control_fill_hover; }
+.luma-sheet-frame box.luma-sheet-frame-foot button.luma-sheet-danger {
+  color: @luma_danger_fill_ink;
+  background-color: @luma_danger_fill;
+  background-image: linear-gradient(to bottom, @luma_danger_fill, @luma_danger_fill_end);
+  box-shadow: inset 0 1px 0 alpha(white, 0.2), 0 0 0 1px alpha(black, 0.18), 0 1px 2px alpha(black, 0.2);
+}
+/* A third choice: a quiet row, never filled and never the default. */
+.luma-sheet-frame box.luma-sheet-frame-foot button.luma-sheet-quiet,
+.luma-sheet-frame box.luma-sheet-frame-foot button.luma-sheet-quiet-destructive {
+  min-height: 44px;
+  margin-top: 8px;
+  background: none;
+  color: @luma_ink_secondary;
+}
+.luma-sheet-frame box.luma-sheet-frame-foot button.luma-sheet-quiet-destructive {
+  margin-top: 12px;
+  color: @luma_destructive_text;
+}
+.luma-sheet-frame box.luma-sheet-frame-foot button.luma-sheet-quiet:hover { background-color: alpha(@luma_ink, 0.06); }
+.luma-sheet-frame box.luma-sheet-frame-foot button.luma-sheet-quiet-destructive:hover { background-color: alpha(@luma_destructive_text, 0.1); }
+.luma-sheet-frame box.luma-sheet-frame-foot button:active { filter: brightness(0.95); }
+/* No ring for a touch; the keyboard's focus still shows. */
+.luma-sheet-frame box.luma-sheet-frame-foot button:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: 2px; }
+
 @media (prefers-contrast: more) {
-  .luma-save-sheet { box-shadow: inset 0 0 0 2px @luma_ink, 0 6px 16px rgba(0, 0, 0, 0.4); }
+  .luma-save-sheet:not(.luma-sheet-frame) { box-shadow: inset 0 0 0 2px @luma_ink, 0 6px 16px rgba(0, 0, 0, 0.4); }
   .luma-save-field, .luma-save-list { box-shadow: inset 0 0 0 1px @luma_ink; }
   .luma-save-sheet button.luma-save-secondary { box-shadow: inset 0 0 0 1px @luma_ink; }
   .luma-save-sheet button.luma-save-discard { text-decoration: underline; }
+  .luma-sheet-frame box.luma-sheet-frame-foot button.luma-sheet-fill { box-shadow: inset 0 0 0 1px @luma_ink; }
+  .luma-sheet-frame box.luma-sheet-frame-foot button.luma-sheet-quiet-destructive { text-decoration: underline; }
 }

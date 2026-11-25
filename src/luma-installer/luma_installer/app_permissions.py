@@ -205,6 +205,11 @@ def plan(*, categories: Iterable[str] = (), declared: dict[str, object] | None =
          devices: dict[str, object] | None = None, uses: Iterable[str] = ()) -> dict[str, object]:
     """The install transaction's permission part: what the sheet shows before Install."""
     files = {**suggest(categories, declared=declared, name=name), "chosen": False}
+    uses = list(uses)
+    from .app_sound import suggests_microphone
+    if "microphone" not in uses and suggests_microphone(categories):
+        # Calls, chat, recording, browsers: they record by what they are.
+        uses.append("microphone")
     return {"files": files, "uses": [use for use in uses if use in USES],
             "devices": devices or {"name": "", "icon": "", "kinds": [], "count": 0, "requests": [], "default": False},
             "never": True}
@@ -359,7 +364,10 @@ class Permissions:
                 "suggested_level": suggested[0] if suggested else "", "network": self.network(app),
                 "background": self.background(app), "autostart": self.autostart(app),
                 "review_pending": self.review_pending(app), "uses": self._get("uses", app),
-                "reason": self.reason(app), "recorded": bool(self._get("files", app))}
+                "reason": self.reason(app), "recorded": bool(self._get("files", app)),
+                # It can run anything on the host (flatpak-spawn --host, the session bus, units):
+                # the "full control" level Depot and Settings disclose (flatpak_guard.full_control).
+                "full_control": self._get("full-control", app) == ["yes"]}
 
     def detail(self, app: str) -> dict[str, object]:
         suggested = self._get("suggested", app)
@@ -385,7 +393,13 @@ class Permissions:
                 self._set("folders", app, folders)
                 for folder in folders:
                     self._history(app, "+", folder, by)
-            self._set("uses", app, [use for use in chosen.get("uses") or [] if use in USES])  # type: ignore[union-attr]
+            uses = [use for use in chosen.get("uses") or [] if use in USES]  # type: ignore[union-attr]
+            self._set("uses", app, uses)
+            # The microphone it asks for is allowed unless the person said no
+            # (application-sound.lua reads this row for every format).
+            table, entry = PORTAL_DEVICES["microphone"]
+            if "microphone" in uses and not self._get(entry, app, table=table):
+                self._set(entry, app, ["yes"], table=table)
             devices = dict(chosen.get("devices") or {})  # type: ignore[arg-type]
             requests = list(dict.fromkeys(str(token) for token in devices.get("requests") or []))  # type: ignore[union-attr]
             if requests:
@@ -499,7 +513,7 @@ class Permissions:
     def forget(self, app: str) -> None:
         """An application was removed: its rows go with it."""
         for entry in ("files", "folders", "folder-history", "network", "autostart", "devices", "device-requests",
-                      "uses", "used", "suggested", "review", "reason"):
+                      "uses", "used", "suggested", "review", "reason", "full-control"):
             self.store.delete(TABLE, entry, app)
         self.store.delete("background", "background", app)
         for table, entry in PORTAL_DEVICES.values():
@@ -1115,10 +1129,18 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:  # noqa: BLE001 - the broker is optional to the store
             print(f"luma-app-permissions: native messaging broker: {error}", file=sys.stderr)
 
-    Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE, acquired, None,
-                     lambda *_: loop.quit())
+    failed = {"code": 0}
+
+    def lost(*_args) -> None:
+        # Taken outright or not at all: a holder already there would answer
+        # in this service's place.
+        print(f"luma-app-permissions: the bus name {BUS_NAME} is held by another process", file=sys.stderr)
+        failed["code"] = 1
+        loop.quit()
+
+    Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE, acquired, None, lost)
     loop.run()
-    return 0
+    return failed["code"]
 
 
 if __name__ == "__main__":

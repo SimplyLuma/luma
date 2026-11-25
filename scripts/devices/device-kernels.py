@@ -116,6 +116,12 @@ def kernel_inputs(read: Reader, device: dict) -> dict[str, str]:
     return inputs
 
 
+def code_inputs(inputs: dict[str, str]) -> dict[str, str]:
+    """kernel_inputs without the names it is released under ([kernel] release, rpm_version_release)."""
+    table = {k: v for k, v in json.loads(inputs["[kernel]"]).items() if k not in ("release", "rpm_version_release")}
+    return {**inputs, "[kernel]": json.dumps(table, sort_keys=True)}
+
+
 def spec_evr(read: Reader, package: str) -> Optional[str]:
     data = read(f"packaging/rpm/{package}.spec")
     if data is None:
@@ -147,6 +153,15 @@ def check(root: Path, base: str, head: str) -> list[str]:
             errors.append(f"{path}: kernel inputs changed ({', '.join(changed)}) and [kernel] names no "
                           "package that ships this kernel")
             continue
+        # A board kernel built from a source lock (Surface, Pi) names its uname in [kernel] release and
+        # the config's LOCALVERSION. A Release bump that only repackages the same build may keep it; a
+        # code change may not, or two different kernels would share one uname and module vermagic.
+        if after["kernel"].get("source_lock"):
+            code_old, code_new = (code_inputs(i) for i in (old, new))
+            if code_old != code_new and before["kernel"].get("release") == after["kernel"].get("release"):
+                errors.append(f"{path}: kernel code changed but [kernel] release (the uname) is still "
+                              f"{after['kernel'].get('release')}: change it with CONFIG_LOCALVERSION and the "
+                              "source lock's release")
         old_evr, new_evr = spec_evr(before_read, before["kernel"].get("package", package)), spec_evr(after_read, package)
         if new_evr is None:
             errors.append(f"{path}: packaging/rpm/{package}.spec is missing or has no Version/Release")

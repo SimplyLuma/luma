@@ -42,8 +42,13 @@ class Sandbox(unittest.TestCase):
         environment = {"WAYLAND_DISPLAY": "wayland-0", "LANG": "en_US.UTF-8", "XDG_CURRENT_DESKTOP": "GNOME",
                        "SSH_AUTH_SOCK": "/run/user/1000/keyring/ssh", "HOME": "/elsewhere", "DISPLAY": ":0",
                        "XAUTHORITY": str(self.runtime / "xauth")}
-        session = session_boundary.view(self.runtime, Path(f"/run/user/{os.getuid()}"), environment,
-                                        accessibility=self.runtime / "accessibility.a11y", bus_socket=self.bus)
+        own = self.runtime / "luma-sound/app/native"
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.touch()
+        with patch("luma_installer.app_sound.start", return_value=own):
+            session = session_boundary.view(self.runtime, Path(f"/run/user/{os.getuid()}"), environment,
+                                            accessibility=self.runtime / "accessibility.a11y", bus_socket=self.bus,
+                                            app="org.projectluma.Installed.app")
         options = {"data": self.data, "instance": self.instance, "session": session,
                    "level": "s0:c10,c20", "folders": [self.home / "Documents"], "environment": environment}
         record = {**RECORD, **overrides.pop("record", {})}
@@ -88,7 +93,10 @@ class Sandbox(unittest.TestCase):
         self.assertNotIn("XAUTHORITY", env)
         self.assertNotIn("DISPLAY", env)
         self.assertNotIn("keyring-ssh", " ".join(arguments))
+        # PulseAudio is the application's own server, never the session's socket.
         self.assertEqual(env["PULSE_SERVER"], f"unix:/run/user/{uid}/pulse/native")
+        self.assertIn((str(self.runtime / "luma-sound/app/native"), f"/run/user/{uid}/pulse/native"), read_only)
+        self.assertNotIn(str(self.runtime / "pulse/native"), [source for source, _inside in read_only])
         self.assertNotIn((str(self.runtime), f"/run/user/{uid}"), read_only + pairs(arguments, "--bind"))
         self.assertNotIn("SSH_AUTH_SOCK", env)
         self.assertEqual(env["XDG_CURRENT_DESKTOP"], "GNOME")

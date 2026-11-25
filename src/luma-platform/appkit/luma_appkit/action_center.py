@@ -20,9 +20,12 @@ reference and is ported exactly):
 Esc folds the editor back to the bar and keeps the draft ("Draft: …" in the
 prompt, restored when it grows again). Every grown bar (a panel, ⋯, the
 editor) light-dismisses: a primary press or tap anywhere outside it in its
-window, or Esc, folds it to the bar at rest. That press is consumed, so it
-does not also select or drag what is under it, and a field in the bar with an
-edit commits first (it loses focus). Ctrl+Return runs the primary action.
+window, or Esc, folds it to the bar at rest. That press is not consumed: it
+goes on to what is under it (a canvas selects, a photo's crop frame drags),
+and a field in the bar with an edit commits first (it loses focus). An editor
+that works on content in place (ActionEditor `target=`: the photo being edited)
+is not dismissed by a press or Esc on that content: that is part of the edit.
+Ctrl+Return runs the primary action.
 Everything is reachable with Tab. On a phone the editor is a full-width sheet
 from the bottom edge and the bars span the width. The bar registers with the
 nearest ToastHost, so toasts clear it.
@@ -590,8 +593,13 @@ class ActionEditor(Gtk.Box):
                  body: Gtk.Widget | None = None, placeholder: str = "Write something",
                  primary: BarAction | None = None, on_discard: Callable[[], None] | None = None,
                  draft: Callable[[], str] | None = None, revert: BarAction | None = None,
-                 width: int | None = None, keep_hint: bool = False, submit_on_return: bool = False) -> None:
-        """`keep_hint`: a composer's footer keeps its computer metrics on a phone (v71 Charlie's .cr2ft:
+                 width: int | None = None, keep_hint: bool = False, submit_on_return: bool = False,
+                 target: Gtk.Widget | None = None) -> None:
+        """`target`: the widget the editor works on in place (Photos' viewport while editing a photo). A press
+        or Esc on it is part of the edit, so it never light-dismisses the editor; anywhere else still does.
+        Without a target (a reply, a form) the editor light-dismisses like any grown bar.
+
+        `keep_hint`: a composer's footer keeps its computer metrics on a phone (v71 Charlie's .cr2ft:
         36 keys); its key hint still goes (Nick, 1 Oct: no keyboard hints on phones).
 
         `submit_on_return` enables unmodified Return for the primary action and its hint;
@@ -608,6 +616,7 @@ class ActionEditor(Gtk.Box):
         if keep_hint:
             self.add_css_class("keeps-foot")
         self.revert, self.width = revert, width if width is not None else (640 if revert is not None else None)
+        self.target = target
         self.title, self.icon = title, icon
         self.modes, self.mode, self.on_mode = list(modes), mode, on_mode
         self.primary, self.on_discard, self._draft_fn = primary, on_discard, draft
@@ -1054,10 +1063,12 @@ class ActionCenter(Gtk.Box):
 
     # ── light dismiss ─────────────────────────────────────────────────────
     # A grown bar (a panel, ⋯, the editor, a panel-only bar) folds back to its row on a primary press or
-    # tap anywhere outside it in its window, or on Esc. The press is consumed (capture phase, claimed), so
-    # it does not also select or drag what is under it. A field in the bar with an edit commits first: it
-    # loses focus, which is where LumaUI's fields commit. A press on another layer over the island (a
-    # sheet, a toast) is not outside: that layer owns it.
+    # tap anywhere outside it in its window, or on Esc. The press is watched in the window's capture phase
+    # and never claimed: it folds the bar and goes on to what is under it, so a drag that starts there
+    # (a crop handle, a canvas) still works. A field in the bar with an edit commits first: it loses focus,
+    # which is where LumaUI's fields commit. A press on another layer over the island (a sheet, a toast) is
+    # not outside: that layer owns it. The editor's target (the content it edits in place) is not outside
+    # either: a press or Esc there is part of the edit.
 
     def _is_open(self) -> bool:
         return self._panel_key is not None or self._state == "editor" or self._panel_only is not None
@@ -1096,20 +1107,23 @@ class ActionCenter(Gtk.Box):
                 return False
         return True
 
+    def _on_target(self, widget: Gtk.Widget | None) -> bool:
+        target = self.editor.target if self.editor is not None and self._state == "editor" else None
+        return target is not None and widget is not None and (widget is target or widget.is_ancestor(target))
+
     def _outside_pressed(self, gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
-        if not self._is_open() or not self.get_mapped() or \
-                not self._outside(gesture.get_widget().pick(x, y, Gtk.PickFlags.DEFAULT)):
-            gesture.set_state(Gtk.EventSequenceState.DENIED)
-            return
-        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-        self._light_dismiss()
+        # Never claimed: the press belongs to what is under it, a fold is only a side effect.
+        gesture.set_state(Gtk.EventSequenceState.DENIED)
+        picked = gesture.get_widget().pick(x, y, Gtk.PickFlags.DEFAULT)
+        if self._is_open() and self.get_mapped() and self._outside(picked) and not self._on_target(picked):
+            self._light_dismiss()
 
     def _outside_key(self, _controller, keyval: int, _code: int, _state) -> bool:
         if keyval != Gdk.KEY_Escape or not self._is_open() or not self.get_mapped():
             return False
         focus = self.get_root().get_focus()
-        if focus is not None and not focus.is_ancestor(self) and not self._outside(focus):
-            return False  # Esc belongs to the layer that has focus
+        if focus is not None and not focus.is_ancestor(self) and (not self._outside(focus) or self._on_target(focus)):
+            return False  # Esc belongs to the layer that has focus, or to the content being edited
         self._light_dismiss()
         return True
 

@@ -47,7 +47,7 @@ class AppKeys(unittest.TestCase):
             with self.subTest(vector["case"]):
                 key, _ = apps.app_key(vector["props"], vector.get("client"))
                 self.assertEqual(key, vector["key"])
-                self.assertEqual(apps.is_system_sound(vector["props"]), vector["system"])
+                self.assertEqual(apps.is_system_sound(vector["props"], vector.get("client")), vector["system"])
                 self.assertEqual(apps.is_app_playback(vector["props"]), vector["playback"])
 
     @unittest.skipUnless(LUA, "lua is not installed")
@@ -57,7 +57,7 @@ class AppKeys(unittest.TestCase):
         for vector in VECTORS:
             props, client = lua_literal(vector["props"]), lua_literal(vector.get("client") or {})
             lines.append(f"print(tostring(app.app_key({props}, {client})))")
-            lines.append(f"print(tostring(app.is_system_sound({props})))")
+            lines.append(f"print(tostring(app.is_system_sound({props}, {client})))")
             lines.append(f"print(tostring(app.is_app_playback({props})))")
         with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False) as handle:
             handle.write("\n".join(lines) + "\n")
@@ -132,8 +132,11 @@ class Capture(unittest.TestCase):
 
 
 class _Info:
-    def __init__(self, desktop_id, name, icon=None, commandline=None, wm_class=None):
+    def __init__(self, desktop_id, name, icon=None, commandline=None, wm_class=None, keys=None):
         self._id, self._name, self._icon, self._cmd, self._wm = desktop_id, name, icon, commandline, wm_class
+        self._keys = keys or {}
+
+    def get_boolean(self, key): return self._keys.get(key) == "true"
 
     def get_id(self): return self._id
     def get_name(self): return self._name
@@ -160,6 +163,9 @@ class _Gio:
             _Info("mpv.desktop", "mpv Media Player", "mpv", "mpv --player-operation-mode=pseudo-gui -- %U"),
             _Info("org.gnome.Rhythmbox3.desktop", "Rhythmbox", "org.gnome.Rhythmbox3", "rhythmbox %U"),
             _Info("spotify.desktop", "Spotify", "spotify-client", "env LD_PRELOAD= spotify %U", "Spotify"),
+            _Info("org.projectluma.Messages.desktop", "Messages", "org.projectluma.Messages", "prairie-messages",
+                  keys={"X-Luma-Scoped-Alerts": "true"}),
+            _Info("org.projectluma.Phone.desktop", "Phone", "org.projectluma.Phone", "prairie-phone"),
         ]
 
         @staticmethod
@@ -194,6 +200,14 @@ class Identity(unittest.TestCase):
 
     def test_system(self):
         self.assertEqual(self.index.identify(apps.SYSTEM_KEY, {}).name, "System sounds")
+
+    def test_scoped_alerts_are_declared_by_the_installed_app(self):
+        # Installed and declared; installed without the key; not installed.
+        self.assertTrue(self.index.scopes_alerts("org.projectluma.Messages"))
+        self.assertFalse(self.index.scopes_alerts("org.projectluma.Phone"))
+        self.assertFalse(self.index.scopes_alerts("org.example.Missing"))
+        # Only the app's own entry declares it, never one found by another name.
+        self.assertFalse(self.index.scopes_alerts("prairie-messages"))
 
 
 class _Control:
@@ -240,7 +254,9 @@ class MixerModel(unittest.TestCase):
         mixer = Mixer(None, _Control())
         self.assertTrue(mixer.update(self.graph()))
         rows = {row["id"]: row for row in mixer.rows()}
-        self.assertEqual(list(rows), ["@system", "paplay", "ToneA"])
+        # The other sounds first, then apps in the order they started.
+        self.assertEqual(list(rows), ["@system", "ToneA", "paplay"])
+        self.assertEqual([r["id"] for r in rows.values() if r["listed"]], ["ToneA", "paplay"])
         self.assertEqual(rows["paplay"]["output"], "")
         self.assertEqual(rows["@system"]["name"], "System sounds")
         tone = rows["ToneA"]
@@ -259,7 +275,8 @@ class MixerModel(unittest.TestCase):
                                     "value": '{"volume": 0.125, "mute": true}'}]}])
         mixer = Mixer(None, _Control())
         mixer.update(graph)
-        (row,) = mixer.rows()
+        row = mixer.rows()[0]
+        self.assertEqual([r["id"] for r in mixer.rows() if r["listed"]], [])
         self.assertEqual((row["id"], row["kind"], row["muted"]), ("@system", "system", True))
         self.assertAlmostEqual(row["volume"], 0.5, places=3)
 
