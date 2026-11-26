@@ -89,6 +89,7 @@ assert.match(added, /global\.window_group\.connectObject\('notify::visible', \(\
 assert.match(lipPatch, /\n {5}receive\(notification, quiet = false\) \{\n .*\n\+ {8}if \(this\._asideFor\(notification\)\) quiet = true;/,
     'receive(): only a critical notification comes up while the lip is aside');
 const lip = Object.assign(new Lip(), {_current: null, visible: true, reactive: true, isOpen: false,
+    add_style_class_name() {}, remove_style_class_name() {},
     close() { this.isOpen = false; }, _rest() { this._current = null; },
     _render() { this.visible = !this.steppedAside; this.reactive = !this.steppedAside; },
     receive(notification) {
