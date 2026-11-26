@@ -129,9 +129,13 @@ async function gtkCase(p, gtk) {
     check(`GTK ${gtk}: an item calls the app's action and the drawer closes`, logged().includes('undo') && !am.isOpen);
     await sleep(300);
     // Escape closes; F10 opens with the menus focused.
+    // The key goes through the virtual seat; a loaded rig can take seconds
+    // to dispatch it, so wait for the close as the F10 step waits for the open.
     am.openFocused();
+    const escaped = GLib.get_monotonic_time();
     await key(Clutter.KEY_Escape);
-    check(`GTK ${gtk}: Escape closes`, !am.isOpen);
+    await until(() => !am.isOpen, 2000);
+    check(`GTK ${gtk}: Escape closes`, !am.isOpen, `${Math.round((GLib.get_monotonic_time() - escaped) / 1000)} ms`);
     await sleep(300);
     await key(Clutter.KEY_F10);
     d = await until(() => am.drawer, 2000);
