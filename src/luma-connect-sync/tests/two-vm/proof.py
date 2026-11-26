@@ -309,22 +309,20 @@ class Proof:
         self.close_settings("a")
 
     def monitor(self, name: str) -> None:
-        """Record every error reply on the session bus (the person's own bus; dbus-monitor as the person)."""
-        self.user(name, "pkill -u $(id -u) -f '^dbus-monitor --session' ; rm -f /tmp/lcs-bus-errors; "
-                        "setsid nohup dbus-monitor --session type=error > /tmp/lcs-bus-errors 2>&1 < /dev/null &", check=False)
+        """Record every error reply on the person's session bus (busctl; the image has no dbus-monitor)."""
+        self.user(name, "pkill -u $(id -u) -f '^busctl --user monitor' ; rm -f /tmp/lcs-bus-errors; "
+                        "setsid nohup busctl --user monitor --match=type=error > /tmp/lcs-bus-errors 2>&1 < /dev/null &", check=False)
 
     def monitored(self, name: str) -> list[str]:
-        text = self.user(name, "pkill -u $(id -u) -f '^dbus-monitor --session'; cat /tmp/lcs-bus-errors", check=False)
-        replies, current = [], []
-        for line in text.splitlines():
-            if line.startswith("error ") and current:
-                replies.append(" ".join(current))
-                current = []
-            if line.startswith("error ") or current:
-                current.append(line.strip())
-        if current:
-            replies.append(" ".join(current))
-        return [r[:300] for r in replies if "ConnectSync1" in r]
+        """The ConnectSync1 errors seen since monitor(); the monitor proves itself on a refusal it provokes (gdbus is
+        not the Shell or Settings), so an empty list means none, not a monitor that saw nothing."""
+        self.user(name, "gdbus call --session -d org.projectluma.ConnectSync1 -o /org/projectluma/ConnectSync1 "
+                        "-m org.projectluma.ConnectSync1.ListJoinRequests >/dev/null 2>&1; sleep 2", check=False)
+        text = self.user(name, "pkill -u $(id -u) -f '^busctl --user monitor'; cat /tmp/lcs-bus-errors", check=False)
+        errors = [line.strip() for line in text.splitlines() if "ErrorName=org.projectluma.ConnectSync1" in line]
+        if not errors:
+            raise RuntimeError("the bus monitor saw nothing, not even the refusal it provoked")
+        return errors[:-1]                                   # the last is the provoked one
 
     def s_image(self) -> None:
         for name in ("a", "b"):

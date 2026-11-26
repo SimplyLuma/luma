@@ -71,8 +71,12 @@ def find(predicate, timeout: float = 30, every: float = 0.5):
     return None
 
 
+BUTTON_ROLES = ("push button", "button")        # AT-SPI 2.52 names GTK's button role "button"
+
+
 def named(role: str, name: str):
-    return lambda n: n.get_role_name() == role and n.get_name() == name and showing(n)
+    roles = BUTTON_ROLES if role == "push button" else (role,)
+    return lambda n: n.get_role_name() in roles and n.get_name() == name and showing(n)
 
 
 def showing(node) -> bool:
@@ -180,7 +184,7 @@ def setup() -> None:
     end = time.monotonic() + 240
     while not closed and time.monotonic() < end:
         time.sleep(1)
-        closed = find(lambda n: n.get_name() == "Turn on Sync" and n.get_role_name() == "push button", 1, 1) is None
+        closed = find(lambda n: n.get_name() == "Turn on Sync" and n.get_role_name() in BUTTON_ROLES, 1, 1) is None
     out(closed and not errors(), step="setup", detail="sheet closed" if closed else "sheet still open", errors=errors())
 
 
@@ -212,5 +216,28 @@ def state() -> None:
     out(app is not None, step="state", labels=[t for t in texts(app) if len(t) < 80][:60] if app else [], errors=errors())
 
 
+def press_sync() -> None:
+    press(main_switch())
+    out(True, step="press-sync")
+
+
+def dump() -> None:
+    """Every widget a person acts on, with its role, name, states and actions (for finding the sheet's controls)."""
+    app = settings_app()
+    rows = []
+    for node in walk(app) if app is not None else ():
+        try:
+            role, name = node.get_role_name(), node.get_name() or ""
+            if role in ("push button", "button", "toggle button", "check box", "switch", "entry", "text", "password text") or "saved" in name:
+                states = node.get_state_set()
+                flags = "".join(c for c, t in (("S", Atspi.StateType.SHOWING), ("E", Atspi.StateType.SENSITIVE),
+                                               ("C", Atspi.StateType.CHECKED)) if states.contains(t))
+                rows.append(f"{role} '{name[:70]}' [{flags}] {[node.get_action_name(i) for i in range(node.get_n_actions())]}")
+        except GLib.Error:
+            pass
+    print("\n".join(rows))
+
+
 if __name__ == "__main__":
-    {"open": open_page, "setup": setup, "join": join, "confirm": confirm, "state": state}[sys.argv[1]]()
+    {"open": open_page, "setup": setup, "join": join, "confirm": confirm, "state": state, "press-sync": press_sync,
+     "dump": dump}[sys.argv[1]]()
