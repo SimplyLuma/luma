@@ -26,7 +26,7 @@ upower.AddDischargingBattery("mock_BAT", "Battery", 76.0, 13680)
 upower.SetupDisplayDevice(dbus.UInt32(2), dbus.UInt32(2), 76.0, 38.0, 50.0, 10.0,
                           dbus.Int64(13680), dbus.Int64(0), True, "battery-good-symbolic", dbus.UInt32(1))
 
-nm = mock("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager.Mock")
+nm = mock("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.DBus.Mock")
 device = nm.AddWiFiDevice("mock_WiFi", "wlan0", dbus.UInt32(100))
 ap = nm.AddAccessPoint(device, "Mock_AP", "Luma", "00:23:F8:7E:12:BB", dbus.UInt32(2), dbus.UInt32(2437),
                        dbus.UInt32(5400), dbus.Byte(82), dbus.UInt32(0x400))
