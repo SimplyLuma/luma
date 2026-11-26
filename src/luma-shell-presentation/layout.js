@@ -248,6 +248,13 @@ export function lipStepsAside(barsAside, {critical = false} = {}) {
     return Boolean(barsAside) && !critical;
 }
 
+// Desktop and TV hide the lip over a fullscreen window, as tracked chrome.
+// Tablet and Mobile place every window fullscreen, so the lip shows there and
+// steps aside only with the bars (lipStepsAside).
+export function lipHiddenByFullscreen(mode, {windowsVisible = true, inFullscreen = false} = {}) {
+    return mode !== 'tablet' && mode !== 'mobile' && Boolean(windowsVisible && inFullscreen);
+}
+
 // Logical height of the top-edge band a peek pull starts in. Thin, so the
 // application keeps its own controls below it.
 const PEEK_EDGE = 20;

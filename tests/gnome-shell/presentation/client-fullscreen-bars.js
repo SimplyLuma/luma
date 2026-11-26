@@ -5,7 +5,7 @@
 // fullscreen brings them back. The notification lip (gnome-shell 0405) steps
 // aside with them; a critical notification still comes up. Desktop is unchanged.
 // Run: gjs -m client-fullscreen-bars.js (node client-fullscreen-bars.js works too).
-import {barsStepAside, lipStepsAside, peekPull} from '../../../src/luma-shell-presentation/layout.js';
+import {barsStepAside, lipHiddenByFullscreen, lipStepsAside, peekPull} from '../../../src/luma-shell-presentation/layout.js';
 
 const gjs = typeof globalThis.ARGV !== 'undefined';
 const files = gjs ? (await import('gi://GLib')).default : await import('node:fs');
@@ -55,6 +55,14 @@ assert.equal(peekPull(1300, 4, 12, status), false, 'off the status bar\'s displa
 assert.equal(lipStepsAside(false), false, 'bars shown: the lip is shown');
 assert.equal(lipStepsAside(true), true, 'bars aside: the lip steps aside');
 assert.equal(lipStepsAside(true, {critical: true}), false, 'bars aside: a critical notification still shows');
+for (const mode of ['desktop', 'tv', 'tablet', 'mobile']) {
+    const handheld = mode === 'tablet' || mode === 'mobile';
+    assert.equal(lipHiddenByFullscreen(mode, {inFullscreen: true}), !handheld,
+        `${mode}: a fullscreen window ${handheld ? 'keeps' : 'hides'} the lip`);
+    assert.equal(lipHiddenByFullscreen(mode, {inFullscreen: false}), false, `${mode}: no fullscreen, lip shown`);
+    assert.equal(lipHiddenByFullscreen(mode, {inFullscreen: true, windowsVisible: false}), false,
+        `${mode}: windows hidden (Overview), lip shown`);
+}
 
 // The lip's own code from the gnome-shell patch, on stubs. _render() stands in
 // for _place(), whose lines are checked below.
@@ -67,8 +75,17 @@ ${between(added, '    get steppedAside()', '        this._render();\n    }')}
         this._render();
     }
 }`)(lipStepsAside, {Urgency});
-assert.match(added, /isMonitorCaptured\(monitor\.index\) && !this\.steppedAside;\n {8}this\.reactive = !this\.steppedAside;/,
-    '_place() hides the lip and takes its input while it steps aside');
+assert.match(added, /isMonitorCaptured\(monitor\.index\) && !this\.steppedAside &&\n {12}!lipHiddenByFullscreen\(Main\.presentation\?\.mode,\n {16}\{windowsVisible: global\.window_group\.visible, inFullscreen: monitor\.inFullscreen\}\);\n {8}this\.reactive = !this\.steppedAside;/,
+    '_place() hides the lip and takes its input while it steps aside, and applies the fullscreen rule itself');
+// One writer: the layout manager's fullscreen tracking left the lip hidden
+// after a handheld fullscreen change (VM, scales 1.5 and 2).
+assert.equal((lipPatch.match(/^\+.*addChrome\(this, \{affectsStruts: false, trackFullscreen: false\}\);$/gm) ?? []).length, 2,
+    'the lip is untracked chrome wherever it is added');
+assert.ok(!/^\+.*trackFullscreen: true/m.test(lipPatch), 'no tracked lip is added');
+assert.match(added, /global\.display\.connectObject\('in-fullscreen-changed', \(\) => this\._queuePlace\(\), this\);/,
+    'a fullscreen change re-places the lip');
+assert.match(added, /global\.window_group\.connectObject\('notify::visible', \(\) => this\._queuePlace\(\), this\);/,
+    'the Overview hiding windows re-places the lip');
 assert.match(lipPatch, /\n {5}receive\(notification, quiet = false\) \{\n .*\n\+ {8}if \(this\._asideFor\(notification\)\) quiet = true;/,
     'receive(): only a critical notification comes up while the lip is aside');
 const lip = Object.assign(new Lip(), {_current: null, visible: true, reactive: true, isOpen: false,

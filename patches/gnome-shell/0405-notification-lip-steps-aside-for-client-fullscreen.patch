@@ -12,24 +12,52 @@ arrivals wait in the tray. A critical notification (an incoming call, an
 alarm) still comes up as a card over the application and the lip hides
 again when it rests. The rule is lipStepsAside() in
 lumaPresentation/layout.js.
+
+The lip is added as chrome without trackFullscreen and applies the
+fullscreen rule itself (lipHiddenByFullscreen): Desktop and TV keep the
+layout manager's rule, Tablet and Mobile, where every window is placed
+fullscreen, don't. With two writers the layout manager hid the lip again
+after a handheld fullscreen change, so it stayed hidden once a window left
+its own fullscreen.
 ---
- js/ui/lumaNotificationBeacon.js | 22 ++++++++++++++++++++--
- 1 file changed, 20 insertions(+), 2 deletions(-)
+ js/ui/lumaNotificationBeacon.js | 34 ++++++++++++++++++++++++++++++----
+ 1 file changed, 30 insertions(+), 4 deletions(-)
 
 diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
 index aaebe86..6b4b5e4 100644
 --- a/js/ui/lumaNotificationBeacon.js
 +++ b/js/ui/lumaNotificationBeacon.js
-@@ -16,7 +16,7 @@ import * as MessageTray from './messageTray.js';
+@@ -16,7 +16,7 @@
  import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
  import {peekCast} from './lumaCast.js';
  import {LumaIconMask} from './iconMask.js';
 -import {notificationAccess} from './lumaPresentation/layout.js';
-+import {lipStepsAside, notificationAccess} from './lumaPresentation/layout.js';
++import {lipHiddenByFullscreen, lipStepsAside, notificationAccess} from './lumaPresentation/layout.js';
  import {displayExclusions, statusInsets, surfaceInsets} from './lumaPresentation/safeAreas.js';
  
  const MORPH_TIME = 460;
-@@ -175,6 +175,25 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+@@ -110,6 +110,11 @@
+         for (const s of Main.messageTray.getSources())
+             this._watch(s);
+         Main.layoutManager.connectObject('monitors-changed', () => this._place(), this);
++        // The lip owns its visibility, the fullscreen rule included
++        // (lipHiddenByFullscreen): a second writer in the layout manager
++        // left it hidden after a handheld fullscreen change.
++        global.display.connectObject('in-fullscreen-changed', () => this._queuePlace(), this);
++        global.window_group.connectObject('notify::visible', () => this._queuePlace(), this);
+         Main.sessionMode.connectObject('updated', () => this._syncLockState(), this);
+         lockSettings().connectObject('changed::show-in-lock-screen', () => this._syncLockState(), this);
+         St.ThemeContext.get_for_stage(global.stage).connectObject('notify::scale-factor', () => this._render(), this);
+@@ -167,7 +172,7 @@
+             },
+         });
+         this._material.setFloatingRecipe({radius: 24, saturation: 1.5});
+-        Main.layoutManager.addChrome(this, {affectsStruts: false, trackFullscreen: true});
++        Main.layoutManager.addChrome(this, {affectsStruts: false, trackFullscreen: false});
+         this._queueSync();
+         this._render();
+     }
+@@ -175,6 +180,25 @@
      get dnd() { return !this._settings.get_boolean('show-banners'); }
      get isOpen() { return this._state === 'tray'; }
      get state() { return this._state; }
@@ -55,7 +83,7 @@ index aaebe86..6b4b5e4 100644
  
      _watch(source) {
          if (this._sources.has(source)) return;
-@@ -231,6 +250,7 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+@@ -231,6 +255,7 @@
      // identity and notification policy have been resolved by the daemon.
      receive(notification, quiet = false) {
          if (mobileLock() && (!notificationsAvailable() || !notification.source.policy.showInLockScreen)) return;
@@ -63,12 +91,23 @@ index aaebe86..6b4b5e4 100644
          this._fresh = true;
          this._breaths = BREATHS;
          this._queueSync();
-@@ -461,7 +481,8 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+@@ -442,7 +467,7 @@
+             this._onLockScreen = true;
+         } else if (!mobileLock() && this._onLockScreen) {
+             this.get_parent()?.remove_child(this);
+-            Main.layoutManager.addChrome(this, {affectsStruts: false, trackFullscreen: true});
++            Main.layoutManager.addChrome(this, {affectsStruts: false, trackFullscreen: false});
+             this._onLockScreen = false;
+         }
+         this._material?.setEnabled(Main.presentation?.mode !== 'mobile');
+@@ -461,7 +486,10 @@
          const monitor = Main.layoutManager.primaryMonitor;
          if (!monitor) return;
          this.visible = notificationsAvailable() &&
 -            !peekCast()?.isMonitorCaptured(monitor.index);
-+            !peekCast()?.isMonitorCaptured(monitor.index) && !this.steppedAside;
++            !peekCast()?.isMonitorCaptured(monitor.index) && !this.steppedAside &&
++            !lipHiddenByFullscreen(Main.presentation?.mode,
++                {windowsVisible: global.window_group.visible, inFullscreen: monitor.inFullscreen});
 +        this.reactive = !this.steppedAside;
          const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
          const bottom = Main.shelf?.edgeOfIsland('dock') === 'top';
