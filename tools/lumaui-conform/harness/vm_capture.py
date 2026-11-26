@@ -185,7 +185,9 @@ def place(window, size, move=True):
     w, h = size if size else (0, 0)
     mv = ("try { w.unmaximize(); } catch (e) { try { w.unmaximize(3); } catch (e2) {} } "
           f"const r0 = w.get_frame_rect(); w.move_resize_frame(false, 40, 48, {w} || r0.width, {h} || r0.height); "
-          "w.activate(global.get_current_time()); ") if move else ""
+          "w.activate(global.get_current_time()); "
+          # Nothing else on screen: a narrow (phone) window leaves room for other windows beside it.
+          "global.display.list_all_windows().filter(m => m !== w && m.can_minimize()).forEach(m => m.minimize()); ") if move else ""
     js = ("(() => { const w = global.display.list_all_windows().find(m => [m.get_gtk_application_id(), m.get_wm_class()]"
           f".some(v => (v || '').includes({json.dumps(window)}))); if (!w) return 'none'; "
           f"{mv}const r = w.get_frame_rect(); return [r.x, r.y, r.width, r.height].join(','); }})()")
