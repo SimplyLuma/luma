@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.11%{?dist}
+Release:        1.luma.12%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -88,7 +88,7 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
-* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.12
 - Apps install in their own transient scope under the person's user
   manager, not inside the sync service: their memory and disk cache are the
   install's, and restarting the service doesn't cut an install short.
