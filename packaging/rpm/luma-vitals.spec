@@ -2,7 +2,7 @@
 
 Name:           luma-vitals
 Version:        0.1.0
-Release:        1.luma.17%{?dist}
+Release:        1.luma.18%{?dist}
 Summary:        What every application and service costs, and when one misbehaves
 License:        Apache-2.0 AND MPL-2.0
 URL:            https://projectluma.org/vitals
@@ -329,7 +329,7 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
-* Thu Nov 26 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Thu Nov 26 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.18
 - Memory growth, "using a lot of memory" warnings and agent restarts count
   what a unit holds itself (anonymous and shared memory, and swap), not the
   disk cache its reads and writes left (memory.stat). A service that ran an
