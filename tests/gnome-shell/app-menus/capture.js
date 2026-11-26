@@ -119,6 +119,11 @@ async function work() {
         let d = am.openFocused();
         await sleep(400);
         await shot(`${form}-menu-${mode}`);
+        {
+            const box = a => { const [x] = a.get_transformed_position(); const [w] = a.get_transformed_size(); return `${x}+${w}`; };
+            const e = d._search ?? am._drawer?._search;
+            if (e) console.log(`[app-menus-capture] search entry ${box(e)} icon ${box(e.primary_icon)} text ${box(e.clutter_text)} hint ${e.hint_actor ? box(e.hint_actor) : '-'} scale ${St.ThemeContext.get_for_stage(global.stage).scale_factor}`);
+        }
         d._activate(d.source.tree.find(n => n.label === 'Edit'));
         await until(() => d.describe().rows.length > 10, 3000);
         global.stage.set_key_focus(null);

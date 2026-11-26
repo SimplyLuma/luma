@@ -36,8 +36,10 @@
   font-size: 14px; color: #f2f3f5; caret-color: #f2f3f5; selection-background-color: rgba(255,255,255,.16);
   background-color: transparent; border: 0; box-shadow: none;
 }
-.luma-app-drawer-search StLabel.hint-text { color: #8d8f93; }
-/* StEntry adds 6 px after the icon: 3 + 6 = the mockup's 9 px gap. */
+/* GNOME's entries give the hint margin-left 2px; the mockup's text and
+ * placeholder both start 9 px after the icon. */
+.luma-app-drawer-search StLabel.hint-text { color: #8d8f93; margin-left: 0; }
+/* StEntry adds 6 px (logical) after the icon: 3 + 6 = the mockup's 9 px gap. */
 .luma-app-drawer-search StIcon { icon-size: 17px; color: #8d8f93; padding-right: 3px; }
 .luma-app-drawer-list { spacing: 0; }
 .luma-app-menu-row {
