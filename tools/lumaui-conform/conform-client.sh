@@ -78,6 +78,12 @@ if [ -z "$pixel" ] && [ -n "$scn" ] && python3 -c 'import json, sys; sys.exit(0 
   args+=(--pixel)
 fi
 
+# Neither a "gtk" nor a "shell" section: pixel mode only, the caller's PNGs are the app side.
+if [ -z "$pixel" ] && [ -n "$scn" ] && [[ " ${args[*]} " != *" --spec-only "* ]] &&
+  ! python3 -c 'import json, sys; sys.exit(0 if "gtk" in json.load(open(sys.argv[1])) else 1)' "$scn"; then
+  echo "lumaui-conform: $app has no gtk section (pixel mode): pass --pixel PNGDIR with the app's <state>.png" >&2; exit 2
+fi
+
 ssh_opts=(-p "$port" -o BatchMode=yes -o ServerAliveInterval=15)
 [ -r "$key" ] && ssh_opts+=(-i "$key" -o IdentitiesOnly=yes)
 

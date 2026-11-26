@@ -2,6 +2,7 @@
 
 import json
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -61,6 +62,18 @@ class PatchSeriesTest(unittest.TestCase):
                 result = self.select(series)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, b"")
+
+
+class ShippedSeriesTest(unittest.TestCase):
+    def test_settings_scenario_builds_the_shipped_series(self):
+        """The official settings scenario measures Settings as packaged: PatchN order of the spec."""
+        repo = SCRIPT.parents[2]
+        spec = (repo / "patches/gnome-control-center/0000-luma-fedora-spec.patch").read_text()
+        shipped = [name for _, name in sorted(
+            (int(m.group(1)), m.group(2))
+            for m in re.finditer(r"^\+Patch(\d+):\s*(\S+)\s*$", spec, re.M))]
+        scenario = json.loads((SCRIPT.with_name("scenarios") / "settings.json").read_text())
+        self.assertEqual(scenario["gtk"]["build"]["patch_series"], shipped)
 
 
 if __name__ == "__main__":

@@ -49,6 +49,10 @@ done
 case "$theme" in dark|light) ;; *) echo "lumaui-conform: --theme is dark or light" >&2; exit 2 ;; esac
 scenario=$here/scenarios/$app.json
 [ -f "$scenario" ] || { echo "lumaui-conform: no scenario $scenario" >&2; exit 2; }
+# A scenario without a "gtk" section has no capture route here: its app PNGs come from --pixel.
+if [ -z "$pixel$spec_only$compare_only" ] && ! node -e 'process.exit("gtk" in JSON.parse(require("fs").readFileSync(process.argv[1])) ? 0 : 1)' "$scenario"; then
+  echo "lumaui-conform: $app has no gtk section (pixel mode): pass --pixel PNGDIR with the app's <state>.png" >&2; exit 2
+fi
 
 if [ -n "$compare_only" ]; then
   out=$compare_only
