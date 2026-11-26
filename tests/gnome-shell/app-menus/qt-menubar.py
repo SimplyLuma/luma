@@ -58,11 +58,32 @@ def mockup():
                     action.setChecked(True)
 
 
+# The window's frame margins (Qt's own title bar on Wayland, the window
+# manager's frame on X11), logged when they change: whether a title bar
+# shows, from the client's side.
+def watch_frame():
+    last = [None]
+
+    def poll():
+        handle = window.windowHandle()
+        if handle is None:
+            return
+        m = handle.frameMargins()
+        now = (m.top(), m.left(), m.right(), m.bottom())
+        if now != last[0]:
+            last[0] = now
+            log("frame-margins %d %d %d %d" % now)
+    timer = QTimer(window)
+    timer.timeout.connect(poll)
+    timer.start(200)
+
+
 if args.mockup:
     mockup()
     window.setCentralWidget(QLabel(""))
     window.resize(640, 480)
     window.show()
+    watch_frame()
     sys.exit(app.exec())
 file_menu = bar.addMenu("&File")
 file_menu.addAction("&Open…", QKeySequence("Ctrl+O"), lambda: log("open"))
@@ -76,5 +97,6 @@ snap.toggled.connect(lambda on: log(f"snap {on}"))
 edit.addAction(snap)
 window.resize(640, 480)
 window.show()
+watch_frame()
 QTimer.singleShot(1500, lambda: log(f"menubar-native {bar.isNativeMenuBar()} visible {bar.isVisible()}"))
 sys.exit(app.exec())
