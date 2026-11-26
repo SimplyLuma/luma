@@ -240,6 +240,8 @@ def crop(stage, variant, scenario):
         img = Image.open(os.path.join(shots, name)).convert("RGB")
         shot = np.asarray(img, dtype=np.float32)
         H, W = spec.shape[:2]
+        if shot.shape[0] < H or shot.shape[1] < W:
+            raise SystemExit(f"vm: {variant} {st}: the shot {shot.shape[1]}x{shot.shape[0]} is smaller than the reference {W}x{H}")
         boxes = [b for g in json.load(open(os.path.join(stage, "spec", variant, f"spec-{st}.json"))).get("groups", [])
                  if g["name"] == group for b in g["boxes"]]
         if boxes:
