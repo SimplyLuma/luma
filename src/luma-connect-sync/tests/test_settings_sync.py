@@ -6,7 +6,9 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from test_sync import Base
@@ -122,6 +124,39 @@ class SettingsSyncTests(Base):
         self.sa.run(EVERYTHING)
         self.assertEqual(self.get(self.sa, "org.gnome.desktop.interface", "accent-color"), "'green'")
         self.assertEqual(self.get(self.sb, "org.gnome.desktop.interface", "accent-color"), "'green'")
+
+    def test_an_old_value_put_back_right_after_an_apply_doesnt_win(self) -> None:
+        """Seen on two devices: a's wallpaper arrived on b, something on b wrote b's old one back 36 s later, and b's
+        clock then beat a's. The old value coming back once, soon after, is applied over; a second time it is b's."""
+        key = ("org.gnome.desktop.interface", "accent-color")
+        self.put(self.sb, *key, "s", "'blue'")
+        self.sb.run(EVERYTHING)
+        self.sa.run(EVERYTHING)
+        self.put(self.sa, *key, "s", "'purple'")
+        self.sa.run(EVERYTHING)
+        self.assertEqual(self.sb.run(EVERYTHING)["applied"], 1)
+        self.assertEqual(self.get(self.sb, *key), "'purple'")
+        self.put(self.sb, *key, "s", "'blue'")                     # a program puts b's old value back
+        self.assertEqual(self.sb.run(EVERYTHING), {"sent": 0, "applied": 1, "skipped": 0})
+        self.assertEqual(self.get(self.sb, *key), "'purple'", "the applied value stays")
+        self.sa.run(EVERYTHING)
+        self.assertEqual(self.get(self.sa, *key), "'purple'", "and the account keeps a's")
+        self.put(self.sb, *key, "s", "'blue'")                     # again: now it is the person's choice
+        self.assertEqual(self.sb.run(EVERYTHING)["sent"], 1)
+        self.sa.run(EVERYTHING)
+        self.assertEqual(self.get(self.sa, *key), "'blue'")
+
+    def test_an_old_value_chosen_later_is_a_change(self) -> None:
+        key = ("org.gnome.desktop.interface", "accent-color")
+        self.put(self.sb, *key, "s", "'blue'")
+        self.sb.run(EVERYTHING)
+        self.sa.run(EVERYTHING)
+        self.put(self.sa, *key, "s", "'purple'")
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.put(self.sb, *key, "s", "'blue'")
+        with unittest.mock.patch.object(settings_sync.time, "time", return_value=time.time() + self.sb.REASSERT_SECONDS + 1):
+            self.assertEqual(self.sb.run(EVERYTHING)["sent"], 1, "minutes later it is the person's change")
 
     def test_category_switches_and_classes(self) -> None:
         self.put(self.sa, "org.gnome.desktop.interface", "enable-hot-corners", "b", "false")

@@ -101,6 +101,10 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
   an app was used on two devices.
 - Exclusions may name a path from the top of the app's folder.
 - Flatpak apps are named as their desktop file names them, not by their ID.
+- A setting put back to its old value within two minutes of another
+  device's change being applied gets that change again instead of sending
+  the old value with a newer clock (a wallpaper reverted this way and won).
+  The second time it is the person's change.
 
 * Wed Nov 25 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.9
 - GetState says whether the account has Sync, whether this device is a member,
