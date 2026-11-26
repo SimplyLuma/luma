@@ -251,7 +251,8 @@ folder. Scripts and dropping files onto a program have no host route and do
 nothing in the sandbox. The native build is unchanged.
 
 `0162-filer-standard-sidebar.patch` replaces the 88 px icon-over-label rail
-with the shared `narrow` navigation width (236 px, as Settings). Places,
-drives and bookmarks keep Nautilus' live rows, actions and DnD as one-line
-icon and label rows; long names ellipsize in the middle as upstream. The
-phone drawer behind the title island's menu is unchanged.
+with Tasks' sidebar, the kit's `destinations` NavigationSidebar (224 px on
+the frame): the sidebar, its lists and Nautilus' live rows carry the kit's
+classes, so LumaUI draws row metrics, hover and selection; headings are
+Tasks' title-case heading under a full-width hairline. Actions and DnD are
+Nautilus' own. The phone drawer behind the title island's menu is unchanged.
