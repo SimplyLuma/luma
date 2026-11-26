@@ -711,6 +711,11 @@ def _exports(root: Path, spec: Spec, files: str) -> dict[str, object]:
             # A folder with no launcher of its own: the program its archive was recognised by.
             found.update({"name": spec.display_name or spec.app_id, "comment": "", "icon": "", "command": spec.command,
                           "startup_wm_class": Path(spec.command).name, "terminal": False, "mime_types": [], "desktop_path": ""})
+        elif spec.command and not spec.windowed:
+            # A package without a launcher placed as a console application (placement.py).
+            found.update({"name": spec.display_name or spec.package or spec.app_id, "comment": "", "icon": "",
+                          "command": spec.command, "startup_wm_class": "", "terminal": True, "mime_types": [],
+                          "desktop_path": ""})
         return found
     contents = (root / best.lstrip("/")).read_text(errors="replace")
     name, comment, icon, command = parse_desktop(contents)

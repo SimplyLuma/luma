@@ -22,6 +22,8 @@ from pathlib import Path
 
 PIN_FILES = ('config/desktop/inputs.env', 'config/desktop/packages.txt', 'config/depot/packages.txt')
 EXTRA = {'luma-developer-platform': (['src/luma-platform/'], 'packaging/rpm/luma-developer-platform.spec')}
+# Sources a patch series' build copies in from outside patches/<dir>/ (no build group owns them).
+SERIES_EXTRA = {'gnome-shell': ['src/luma-shell-presentation/', 'scripts/packages/build-gnome-shell.sh']}
 # A release commit carries these trailers; Release-through names the last
 # main commit whose source changes it released.
 THROUGH = 'Release-through'
@@ -168,7 +170,8 @@ def packages(tree: Tree) -> dict[str, Package]:
     """Every package whose release this tree assigns, by RPM name.
 
     - each patch series (patches/<dir>/0000-luma-fedora-spec.patch), plus the
-      other paths of the build group that builds it;
+      other paths of the build group that builds it and SERIES_EXTRA (the
+      Shell's presentation sources);
     - each build group (config/os/desktop-build-groups.json) with a spec;
     - luma-developer-platform (src/luma-platform/);
     - every other packaging/rpm spec: the spec, the scripts/packages/build-*.sh
@@ -181,7 +184,7 @@ def packages(tree: Tree) -> dict[str, Package]:
         parts = path.split('/')
         if len(parts) == 3 and parts[2] == '0000-luma-fedora-spec.patch':
             text = tree.read(path) or ''
-            found[parts[1]] = Package(parts[1], path, True, [f'patches/{parts[1]}/'],
+            found[parts[1]] = Package(parts[1], path, True, [f'patches/{parts[1]}/', *SERIES_EXTRA.get(parts[1], [])],
                                       version=version_of(text, True))
     for name, group in groups.items():
         paths = group.get('paths', [])

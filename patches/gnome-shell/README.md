@@ -909,6 +909,26 @@ Valet's "Kiln installed" notification whose Review runs `luma-install
 permission offer (0381) can share. Tests: `tests/gnome-shell/app-permissions-policy.js`.
 Shell .208.
 
+`0404-connect-sync-approval-card-status-and-restoring-tiles.patch` (ADR-054,
+design-center 38858a5 `mockups/connect-sync`) reads
+`org.projectluma.ConnectSync1`. Another device asking to join raises a
+Shell-owned card at the top centre on every member ("Approve ThinkPad?", the
+six digits, Not me and Approve at equal width; ApproveJoin / DenyJoin) that
+stays until the request is answered anywhere. A status cell joins the
+island's slots (`QuickSettings.setStatusCell`) only while syncing, paused or
+needing attention; its pop gives the state, one sentence, one action and
+Sync settings. Storage full and Removed from Sync post one banner each. An
+app still restoring has a dimmed tile with an accent ring and opens its row in
+Valet (`luma-installer --restore APP`). Phone: status bar cell, drawers; TV:
+x1.5, focus on Not me; its notices are the shared TV toast (tv.js) with their
+actions in the quick panel's list. A TV notice that informs is the toast;
+one that asks for a decision is an offer card (0383). Re-review B3/S1/B2 (design-center f10cf9b): the card comes as soon as a
+join is answered, before its code exists ("Waiting for its code", Approve
+off until it arrives); held requests get no card; a `new_recovery_key`
+attention shows New recovery key with Show new key… (`('users', ['sync',
+'newkey'])`). `%check`: `tests/gnome-shell/connect-sync-policy.js`;
+in a session: `tests/gnome-shell/connect-sync-session-probe.py`.
+
 `0385-notification-lip-ink-on-the-phone.patch`: the phone presentation
 paints the notification lip in the Dock's dark palette in every appearance
 mode (`src/luma-shell-presentation/presentation.css`) and turns the lip's
@@ -1029,3 +1049,5 @@ locked, and that a click asks for the password or, without one, enters.
 The number is assigned at merge.
 
 `0403-tv-services-answer-the-focused-app.patch` with `src/luma-shell-presentation/callerWindow.js`: the TV services apps talk to act for the focused application only. `callerWindow.js` takes the caller's process from `GetConnectionCredentials`, held by its pidfd and checked again after the lookups, and names it: a Flatpak by the `.flatpak-info` of its xdg-dbus-proxy, a Luma sandbox by AppPermissions1 `Identify` (asked by the unique name of the verified `luma-app-permissions.service` owner), a host program by its process or app scope. A sandboxed caller is matched only against the window's `get_sandboxed_app_id()`, exactly (case and all, only `.desktop` stripped); the window tracker's app and the window's process count for host callers only. Host callers are same-user trust, not a boundary: a host process can spawn into or move itself into another app's `app-gnome-*.scope`. `org.projectluma.Shell.Remote1.ShowQuickPanel` and `org.projectluma.Shell.Keyboard1.SetActionLabel` answer AccessDenied unless the caller owns the focused window and no Shell modal or Shell actor has the keys; `ClaimGamepads` keeps the claimant's identity, not its bus PID (a Flatpak's is the proxy's, so its claim never matched its window). Tests: `tv-input-policy.js` in %check; `tests/gnome-shell/tv-remote-callers/` (headless Shell). Shell .209.
+
+`src/luma-shell-presentation/presentation.js`, `tabletTasks.js`, `handheldOptions.js`: in Tablet and Mobile a window whose application asked for fullscreen itself (Mutter 0049, `MetaWindow:client-fullscreen`; the Shell already places every window fullscreen, so the request changed nothing it could see) hides the status bar and the home gesture bar while it has the focus and Home is closed, and the status bar's compositing hold goes with it, so the game or video can scan out. A pull down from a 20 px band at the top edge (`peekPull()` in `layout.js`, through `StatusPulls`) shows both bars while it lasts and 3 s after, longer while a pull from them, Quick Options, the calendar or the notification lip is open. A request from a window in a side-by-side pair fills the screen with it. Leaving Tablet or Mobile keeps such a window fullscreen. On a Mutter without the property nothing changes. Test: `tests/gnome-shell/presentation/client-fullscreen-bars.js` (node).

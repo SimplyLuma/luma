@@ -73,6 +73,7 @@ mkdir -p "$work_dir/luma-application-installer/tests/fixtures"
 cp -R "$repo_root/tests/fixtures/valet-v70.json" "$work_dir/luma-application-installer/tests/fixtures/"
 cp -R "$repo_root/tests/fixtures/valet-v70" "$work_dir/luma-application-installer/tests/fixtures/"
 cp -R "$repo_root/tests/fixtures/depot-v70.json" "$work_dir/luma-application-installer/tests/fixtures/"
+cp "$repo_root/tests/fixtures/valet-restore.json" "$work_dir/luma-application-installer/tests/fixtures/"
 # Tests retain only the public identity projection, not private listing data.
 python3 "$repo_root/src/luma-installer/tests/public_first_party_policy.py" \
   --data "$repo_root/src/luma-installer/data" \

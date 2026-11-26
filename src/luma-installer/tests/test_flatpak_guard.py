@@ -49,12 +49,17 @@ class GlobalOverride(unittest.TestCase):
             for place in ("xdg-data/luma", "~/.local/share/luma", f"{session.home}/.local/share/luma",
                           "xdg-data/flatpak", "~/.local/share/flatpak", "xdg-config/autostart", "~/.config/systemd",
                           "xdg-config/environment.d", "xdg-run/luma-permissions", f"{session.runtime}/luma-permissions",
-                          "xdg-run/luma-sound", "xdg-run/.flatpak", "xdg-run/.dbus-proxy", "xdg-run/bus",
+                          "xdg-run/luma-sound", "xdg-run/.dbus-proxy", "xdg-run/bus",
                           "xdg-run/keyring", "xdg-run/systemd"):
                 self.assertIn(place, places)
             # What WirePlumber gates by Flatpak ID, and what Viola is given, stay as declared.
             for place in ("xdg-run/pipewire-0", "xdg-run/luma-viola", "xdg-run/luma-native-messaging"):
                 self.assertNotIn(place, places)
+            # Flatpak's instance records: covering them stops every start; still found when declared.
+            self.assertNotIn("xdg-run/.flatpak", places)
+            self.assertNotIn(f"{session.runtime}/.flatpak", places)
+            self.assertIn("xdg-run/.flatpak", flatpak_guard.guarded(uid=1000, records=True))
+            self.assertEqual(flatpak_guard.declared_exclusions(["xdg-run/.flatpak"], uid=1000), ["xdg-run/.flatpak"])
 
     def test_writes_only_what_is_missing_and_brings_back_a_removed_entry(self):
         with Session() as session:
@@ -87,9 +92,33 @@ class GlobalOverride(unittest.TestCase):
                 flatpak_guard.assert_global()
                 shown = subprocess.run(["flatpak", "override", "--user", "--show"], capture_output=True, text=True,
                                        env=env).stdout
-            for place in ("xdg-data/luma", "xdg-run/luma-permissions", "xdg-run/.flatpak", "~/.local/share/luma"):
+            for place in ("xdg-data/luma", "xdg-run/luma-permissions", "~/.local/share/luma"):
                 self.assertIn(f"!{place};", shown)
+            self.assertNotIn("!xdg-run/.flatpak", shown)
             self.assertEqual(flatpak_guard.missing(session.home / ".local/share/flatpak/overrides/global"), [])
+
+    def test_an_application_override_loses_an_earlier_guards_record_cover(self):
+        from luma_installer.flatpak_permissions import compose
+        with Session():
+            stale = flatpak_guard.record_covers()
+            text = compose("[Context]\nfilesystems=!xdg-run/.flatpak;!xdg-data/luma;\n", [], ["xdg-data/luma"], [],
+                           [], dropped=stale)
+            self.assertNotIn(".flatpak", text)
+            self.assertIn("!xdg-data/luma", text)
+
+    def test_takes_out_an_earlier_guards_instance_record_covers(self):
+        with Session() as session:
+            env = {**os.environ, "XDG_DATA_HOME": str(session.home / ".local/share")}
+            path = session.home / ".local/share/flatpak/overrides/global"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("[Context]\nfilesystems=!xdg-run/.flatpak;" f"!/run/user/{os.getuid()}/.flatpak;"
+                            f"!{session.runtime}/.flatpak;!xdg-download;xdg-music:ro;\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, env):
+                flatpak_guard.assert_global()
+            entries = flatpak_guard.current(path)
+            self.assertFalse([item for item in entries if item.endswith("/.flatpak")], entries)
+            for kept in ("!xdg-download", "xdg-music:ro", "!xdg-data/luma"):
+                self.assertIn(kept, entries)
 
     def test_units_run_at_sign_in_and_on_every_change(self):
         data = Path(__file__).resolve().parent.parent / "data"
@@ -97,6 +126,8 @@ class GlobalOverride(unittest.TestCase):
         path = (data / "luma-flatpak-guard.path").read_text()
         self.assertIn("ExecStart=/usr/libexec/luma-flatpak-guard", service)
         self.assertIn("WantedBy=default.target", service)
+        # Every Flatpak transaction triggers it: no start rate limit can fail it (or the path unit).
+        self.assertIn("StartLimitIntervalSec=0", service.split("[Service]")[0])
         self.assertIn("PathChanged=%h/.local/share/flatpak/overrides/global", path)
         for watched in ("%h/.local/share/flatpak/.changed", "/var/lib/flatpak/.changed", "%h/.local/share/flatpak/app",
                         "/var/lib/flatpak/app", "/var/lib/flatpak/overrides"):
@@ -396,8 +427,9 @@ class FailClosed(FakeFlatpak, unittest.TestCase):
                 flatpak_guard.assert_applications(runner=self.timing_out(runner, "info"), data_home=data)
             self.assertIn("org.example.Notes", warn.call_args[0][0])
             override = flatpak_guard.current(data / "flatpak/overrides/org.example.Notes")
-            for place in ("xdg-data/luma", "xdg-run/luma-permissions", "xdg-run/.flatpak", "xdg-config/autostart"):
+            for place in ("xdg-data/luma", "xdg-run/luma-permissions", "xdg-config/autostart"):
                 self.assertIn(f"!{place}", override)
+            self.assertNotIn("!xdg-run/.flatpak", override)
             self.assertIn("xdg-config/user-dirs.dirs:ro", override)
             self.assertIn("org.freedesktop.impl.portal.PermissionStore=none",
                           (data / "flatpak/overrides/org.example.Notes").read_text())
