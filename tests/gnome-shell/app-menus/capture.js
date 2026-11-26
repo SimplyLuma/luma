@@ -8,11 +8,33 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
+import Pango from 'gi://Pango';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const results = [];
 const out = GLib.getenv('PRESENTATION_OUT');
 const source = GLib.getenv('PRESENTATION_SOURCE');
+// The face Pango resolves for a label, its requested font and line height:
+// a conform measurement means nothing if the rig lacks the design's font.
+function fontReport(styleClass) {
+    const walk = actor => actor.has_style_class_name?.(styleClass) ? actor
+        : actor.get_children().reduce((found, child) => found ?? walk(child), null);
+    const label = walk(global.stage);
+    if (!label) return `${styleClass}: not found`;
+    const layout = label.clutter_text.get_layout();
+    const desc = label.get_theme_node().get_font();
+    const face = layout.get_context().load_font(desc)?.describe();
+    const [, logical] = layout.get_pixel_extents();
+    return `${styleClass}: css "${desc.to_string()}" face "${face?.get_family()}" ${face ? face.get_size() / Pango.SCALE : '?'}pt line ${logical.height}px`;
+}
+// What the status area draws (fake devices in the rig), left to right.
+function statusIcons() {
+    const icons = actor => [...(actor instanceof St.Icon && actor.mapped ? [actor] : []),
+        ...actor.get_children().flatMap(icons)];
+    return icons(Main.panel.statusArea.quickSettings)
+        .sort((a, b) => a.get_transformed_position()[0] - b.get_transformed_position()[0])
+        .map(icon => icon.gicon?.to_string() ?? icon.icon_name);
+}
 const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { resolve(); return GLib.SOURCE_REMOVE; }));
 function check(name, ok, detail = '') {
     results.push({name, ok: Boolean(ok), detail: String(detail)});
@@ -71,7 +93,11 @@ async function work() {
     launch(['python3', `${source}/tests/gnome-shell/app-menus/qt-menubar.py`, '--mockup',
         '--app-id', 'org.example.Tessera', '--title', 'Tessera'], {QT_QPA_PLATFORM: 'wayland', XDG_CURRENT_DESKTOP: 'GNOME'});
     launch(['python3', `${source}/tests/gnome-shell/app-menus/gtk-menubar.py`, '--gtk', '4', '--no-menubar', '--headerbar',
-        '--app-id', 'org.example.Bookshelf', '--title', 'Bookshelf']);
+        '--app-id', 'org.example.Bookshelf', '--title', 'Bookshelf'],
+    // The rig has no GPU: GTK 4's GL renderer runs on zink/lavapipe and blocks
+    // the fixture's main loop 10-20 s a frame at scale 2, past Mutter's ping
+    // ("Not Responding" over the drawer). The fixture's rendering is not under test.
+    {GSK_RENDERER: 'cairo'});
     const tessera = await until(() => windowFor('Tessera'), 15000);
     const bookshelf = await until(() => windowFor('Bookshelf'), 15000);
     check('both apps map', tessera && bookshelf);
@@ -104,6 +130,8 @@ async function work() {
         global.stage.set_key_focus(null);
         await sleep(400);
         await shot(`${form}-sys-${mode}`);
+        console.log(`[app-menus-capture] font ${fontReport('luma-app-drawer-name')}`);
+        console.log(`[app-menus-capture] status icons ${statusIcons().join(', ')}`);
         am.close();
         step('drawer closed');
         await sleep(200);
