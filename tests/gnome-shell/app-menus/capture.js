@@ -35,6 +35,20 @@ function statusIcons() {
         .sort((a, b) => a.get_transformed_position()[0] - b.get_transformed_position()[0])
         .map(icon => icon.gicon?.to_string() ?? icon.icon_name);
 }
+// Logical boxes of the status bar's parts (clock label, chip and its
+// children, status icons) and the window under it: what a conform compares.
+function statusGeometry(p, am) {
+    const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+    const box = a => {
+        const [x, y] = a.get_transformed_position(), [w, h] = a.get_transformed_size();
+        return `${a.visible ? '' : 'hidden '}${(x / scale).toFixed(1)},${(y / scale).toFixed(1)} ${(w / scale).toFixed(1)}x${(h / scale).toFixed(1)}`;
+    };
+    const chip = am.chip;
+    const window = p._statusWindow, f = window?.get_frame_rect();
+    return `clock ${box(p._time)} chip ${box(chip)} [${chip.get_style_class_name()}] children ${chip.get_children().map(box).join(' | ')} ` +
+        `icons ${p._statusRight.get_children().map(box).join(' | ')} handle ${box(p._gestureBar.get_child())} ` +
+        `window ${f ? `${f.x / scale},${f.y / scale} ${f.width / scale}x${f.height / scale} maximized ${window.is_maximized()} fullscreen ${window.is_fullscreen()}` : '-'}`;
+}
 const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { resolve(); return GLib.SOURCE_REMOVE; }));
 function check(name, ok, detail = '') {
     results.push({name, ok: Boolean(ok), detail: String(detail)});
@@ -112,6 +126,7 @@ async function work() {
         };
         await focus(bookshelf);
         await shot(`${form}-own-${mode}`);
+        console.log(`[app-menus-capture] status ${statusGeometry(p, am)}`);
         await focus(tessera);
         await until(() => am.source?.tree?.length >= 7);
         check(`${mode}: Tessera's menus exported`, am.source?.tree?.length >= 7, am.source?.kind);

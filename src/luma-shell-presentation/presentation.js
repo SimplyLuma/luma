@@ -39,6 +39,9 @@ const PATH = '/org/project_luma/ShellState1';
 const GESTURE_HEIGHT = 28;
 // Logical height of the handheld status bar drawn over applications.
 const STATUS_HEIGHT = 44;
+// The status bar's content sits 4 px down: centred at 24 of its 44
+// (mockups/app-menus .mn-sb padding-top).
+const STATUS_TOP = 4;
 // Quiet time after the last repaint before status ink is sampled.
 const INK_SAMPLE_MS = 400;
 // Longest a sample waits while the screen keeps repainting (video, a game).
@@ -47,7 +50,7 @@ const INK_SETTLE_MAX_MS = 2000;
 const PEEK_MS = 3000;
 // Status bar side padding (logical px), mockups/app-menus: the time sits in
 // from the rounded corner, the indicators nearer the edge.
-const STATUS_EDGES = {tablet: {left: 34.5, right: 26}, mobile: {left: 30.5, right: 22}};
+const STATUS_EDGES = {tablet: {left: 30, right: 26}, mobile: {left: 26, right: 22}};
 
 // The user's clock format without a leading zero: 3:29, 13:05.
 function clockText(clock) {
@@ -1065,6 +1068,16 @@ export class Presentation {
         this._appMenus?.sync();
     }
 
+    // ADR-058: the app drawer and its scrim cover the whole screen below the
+    // status band (mockups/app-menus .mn-drawer inset 0 auto 0 0): directly
+    // under the status bar, with the gesture strip and handle under them.
+    stackDrawer(actor) {
+        const parent = this._status.get_parent();
+        if (!parent || actor.get_parent() !== parent) return;
+        parent.set_child_below_sibling(actor, this._status);
+        if (this._gestureBar.get_parent() === parent) parent.set_child_below_sibling(this._gestureBar, actor);
+    }
+
     _syncGestureVisibility() {
         this._gestureBar.reactive = this.mode !== 'mobile';
         this._gestureBar.visible = !this._destroyed && this.mode !== 'desktop' &&
@@ -1074,6 +1087,7 @@ export class Presentation {
         // which keeps keyboardInset() clear for it.
         if (this._gestureBar.visible && this._gestureBar.get_parent() === Main.layoutManager.keyboardBox.get_parent())
             this._gestureBar.get_parent().set_child_above_sibling(this._gestureBar, Main.layoutManager.keyboardBox);
+        if (this._appMenus?.drawer?.actor) this.stackDrawer(this._appMenus.drawer.actor);
         // Handheld: the notification lip's resting nub paints nothing; the
         // top edge still pulls the notifications down.
         const lip = peekNotificationLip();
@@ -1156,7 +1170,7 @@ export class Presentation {
         this._statusInk = this._statusGround ? (darkSurface ? 'light' : 'dark') :
             drawer ? (drawer.light ? 'dark' : 'light') : this._home.visible ? 'light' :
             ['light', 'dark'].includes(hint) ? hint : this._sampledInk?.all ?? (darkSurface ? 'light' : 'dark');
-        this._status.set_style(`padding: 0 ${this._safeStatus?.right ?? this._statusInset ?? 24}px 0 ${this._safeStatus?.left ?? this._statusInset ?? 24}px;` +
+        this._status.set_style(`padding: ${STATUS_TOP}px ${this._safeStatus?.right ?? this._statusInset ?? 24}px 0 ${this._safeStatus?.left ?? this._statusInset ?? 24}px;` +
             this._statusStyleTail());
         this._tasks?.updateInk();
         this._appMenus?.updateInk();
@@ -1402,7 +1416,7 @@ export class Presentation {
         const safe = statusInsets(this._displayGeometry, display, STATUS_HEIGHT * scale,
             {left: edges.left * scale, right: edges.right * scale}, 8 * scale);
         this._safeStatus = {left: safe.left / scale, right: safe.right / scale};
-        this._status.set_style(`padding: 0 ${safe.right / scale}px 0 ${safe.left / scale}px;` +
+        this._status.set_style(`padding: ${STATUS_TOP}px ${safe.right / scale}px 0 ${safe.left / scale}px;` +
             this._statusStyleTail());
         const definitions = [...this._widgetHosts.values()].map((widget, index) => ({id: widget.id,
             kind: 'widget', w: layout.compact ? (index % 2 ? layout.columns - layout.widgetColumns : layout.widgetColumns) : widget.columns ?? 2, h: widget.rows ?? 2,

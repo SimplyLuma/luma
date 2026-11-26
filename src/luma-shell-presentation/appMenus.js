@@ -130,8 +130,7 @@ class AppDrawer {
             orientation: Clutter.Orientation.VERTICAL, reactive: true, width, height: monitor.height});
         this.actor.add_child(this.panel);
         Main.layoutManager.addChrome(this.actor, {affectsStruts: false, trackFullscreen: false});
-        if (this.home._status?.get_parent() === this.actor.get_parent())
-            this.actor.get_parent().set_child_below_sibling(this.actor, this.home._status);
+        this.home.stackDrawer?.(this.actor);
 
         const header = new St.BoxLayout({style_class: 'luma-app-drawer-header'});
         header.add_child(this.app?.create_icon_texture(40) ?? new St.Icon({icon_name: 'application-x-executable', icon_size: 40}));
@@ -416,6 +415,8 @@ class AppDrawer {
         const done = () => {
             Main.layoutManager.removeChrome(this.actor);
             this.actor.destroy();
+            // The gesture strip goes back above the on-screen keyboard.
+            this.home._syncGestureVisibility?.();
         };
         if (!St.Settings.get().enable_animations) {
             done();
@@ -522,8 +523,9 @@ export class HandheldAppMenus {
         }
         this.chipTarget.accessible_name = _('%s: menus and window').format(app.get_name());
         // The target's 8 px sides are hit area only: the chip itself sits
-        // the status bar's 12 px after the time.
-        this.chipTarget.translation_x = -8 * (this.home._scale ?? 1);
+        // the status bar's 10 px gap and its own 2 px margin after the time
+        // (mockups/app-menus .mn-sb gap, .mn-chip margin-left).
+        this.chipTarget.translation_x = -6 * (this.home._scale ?? 1);
         this._chipName.visible = !phone;
         this.chip[phone ? 'add_style_class_name' : 'remove_style_class_name']('phone');
         this.updateInk();
