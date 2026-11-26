@@ -66,6 +66,7 @@ install -D -m 0644 data/org.projectluma.connect-sync.policy %{buildroot}%{_datad
 install -D -m 0644 data/sync/exclude.d/00-luma.conf %{buildroot}%{_datadir}/luma/sync/exclude.d/00-luma.conf
 install -D -m 0644 data/sync/deny.d/00-self-syncing.txt %{buildroot}%{_datadir}/luma/sync/deny.d/00-self-syncing.txt
 install -D -m 0644 data/sync/deny.d/10-luma-connect-services.txt %{buildroot}%{_datadir}/luma/sync/deny.d/10-luma-connect-services.txt
+install -D -m 0644 data/sync/deny.d/20-device-state.txt %{buildroot}%{_datadir}/luma/sync/deny.d/20-device-state.txt
 install -D -m 0644 data/sync/settings.d/00-luma.toml %{buildroot}%{_datadir}/luma/sync/settings.d/00-luma.toml
 
 %check
@@ -87,6 +88,24 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- Callers are named by their process, not their scope: the bus broker's pidfd,
+  checked before and after reading /proc, and the executable compared by inode
+  with a root-owned file. Key, join and Continue calls answer only GNOME Shell
+  or Phosh (owning their bus name) and Settings; a login session no longer
+  passes. Test machines may add root-owned programs in
+  /etc/luma/connect-sync/callers.d.
+- A device's own state no longer syncs as app data: where its windows were
+  (.local/state/luma/windows), Flatpak's linker cache (.ld.so) and Depot's
+  install history and update holds. Synced, they made a conflict every time
+  an app was used on two devices.
+- Exclusions may name a path from the top of the app's folder.
+- Flatpak apps are named as their desktop file names them, not by their ID.
+- A setting put back to its old value within two minutes of another
+  device's change being applied gets that change again instead of sending
+  the old value with a newer clock (a wallpaper reverted this way and won).
+  The second time it is the person's change.
+
 * Wed Nov 25 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.9
 - GetState says whether the account has Sync, whether this device is a member,
   its name and when the recovery key was saved; GetRestore rows name the device

@@ -5,6 +5,9 @@ After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
+# No mount or user-namespace options (ProtectSystem, ProtectHome, PrivateTmp, PrivateUsers, ...): in the user
+# manager they put the service in its own user namespace, where /proc/PID/exe of the Shell and Settings can't be
+# read, and callers.py would refuse them (tests/test_callers.py: UnitFile).
 Type=dbus
 BusName=org.projectluma.ConnectSync1
 ExecStart=/usr/bin/luma-connect-syncd

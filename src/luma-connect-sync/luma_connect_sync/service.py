@@ -21,7 +21,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-from . import appdata, crypto  # noqa: E402
+from . import appdata, callers, crypto  # noqa: E402
 from .account import SyncStateError  # noqa: E402
 from .hub import HubError, Offline  # noqa: E402
 from .quiet import Watcher  # noqa: E402
@@ -34,56 +34,14 @@ INTERFACE = "org.projectluma.ConnectSync1"
 ERROR = "org.projectluma.ConnectSync1.Error"
 REVEAL_ACTION = "org.projectluma.connect-sync.reveal-recovery-key"
 MANAGE_ACTION = "org.projectluma.connect-sync.manage"      # approve a device, remove one, delete synced data, turn Sync off
-PROC = Path("/proc")
 IDLE_WAIT = 240           # long-poll: about 15 requests an hour while nothing happens
 log = logging.getLogger("luma-connect-sync")
 
 
-def sandboxed(pid: int, proc: Path = PROC) -> str:
-    """Why a caller is an app in a sandbox (Flatpak, ADR-052 store app or capsule, snap), or "" for the person's own session.
-
-    Sandboxed apps never reach this service: one with session-bus access could
-    otherwise read a join code and approve a device.
-    """
-    base = proc / str(pid)
-    try:
-        if (base / "root/.flatpak-info").exists():
-            return "flatpak"
-    except OSError:
-        return "unreadable"
-    try:
-        cgroup = (base / "cgroup").read_text()
-    except OSError:
-        return "unreadable"
-    for marker, kind in (("/app-flatpak-", "flatpak"), ("/app-luma-", "luma-app"), ("/snap.", "snap")):
-        if marker in cgroup:
-            return kind
-    try:
-        context = (base / "attr/current").read_text().strip("\0\n ")
-    except OSError:
-        context = ""
-    if "luma_application.process" in context or ":container_t:" in context:
-        return "luma-app"
-    return ""
-
-
-# Methods that hand out keys or take a recovery key answer only the shell, Settings and a person's terminal (review M4).
+# Methods that hand out keys or take a recovery key answer only the Shell and Settings, by verified process (review M4;
+# callers.py). The luma-sync command works in-process and never asks the service.
 TRUSTED_ONLY = {"ProbeAccount", "ConfirmJoin", "AcknowledgeRecoveryKey", "UseVersion", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
-TRUSTED_UNITS = ("org.gnome.Shell@", "gnome-shell", "org.gnome.Settings", "gnome-control-center", "org.projectluma.Settings",
-                 "app-gnome-org.gnome.Settings", "luma-settings")
-
-
-def trusted_caller(pid: int, proc: Path = PROC) -> bool:
-    """The caller's cgroup is the shell's or Settings' unit, or a login session (a terminal)."""
-    try:
-        cgroup = (proc / str(pid) / "cgroup").read_text().strip().splitlines()[-1].split("::", 1)[-1]
-    except (OSError, IndexError):
-        return False
-    leaf = cgroup.rstrip("/").rsplit("/", 1)[-1]
-    if leaf.startswith(("session-",)) and leaf.endswith(".scope"):
-        return True
-    return any(leaf.startswith(prefix) for prefix in TRUSTED_UNITS)
 
 
 def introspection() -> str:
@@ -119,6 +77,8 @@ class Service:
         if self.sync is not None:
             self.sync.watcher = self.watcher
         self.offers: dict[int, str] = {}
+        self.extra_callers = callers.extra_callers()
+        self.refusals_logged: set[tuple[str, str]] = set()
 
     # ------------------------------------------------------------ background work
     def _closed(self, apps: set[str]) -> None:
@@ -216,13 +176,14 @@ class Service:
         if handler is None:
             invocation.return_dbus_error(f"{ERROR}.UnknownMethod", method)
             return
-        pid = self._pid(sender)
-        why = sandboxed(pid) if pid else "unknown"
-        if why:
-            invocation.return_dbus_error(f"{ERROR}.NotAuthorized", "Apps in a sandbox can't use Luma Connect Sync.")
-            return
-        if method in TRUSTED_ONLY and not trusted_caller(pid):
-            invocation.return_dbus_error(f"{ERROR}.NotAuthorized", "Only the shell, Settings or a terminal may do this.")
+        kind, why, pid = callers.refusal(lambda: callers.broker_credentials(connection, sender), trusted_only=method in TRUSTED_ONLY,
+                                         name_owner=lambda name: callers.name_owner(connection, name), sender=sender, extra=self.extra_callers)
+        if kind:
+            if (sender, method) not in self.refusals_logged and len(self.refusals_logged) < 256:
+                self.refusals_logged.add((sender, method))
+                log.warning("refused %s from %s (pid %s): %s", method, sender, pid, why)
+            invocation.return_dbus_error(f"{ERROR}.NotAuthorized", "Apps in a sandbox can't use Luma Connect Sync." if kind == "sandbox"
+                                         else "Only the Shell or Settings may do this.")
             return
         if self.sync is None:
             invocation.return_dbus_error(f"{ERROR}.SignedOut", "Sign in to Luma Connect first.")

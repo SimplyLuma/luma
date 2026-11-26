@@ -8,7 +8,10 @@ user=luma-sync
 home=/home/$user
 id "$user" >/dev/null 2>&1 || useradd -m -c "Sync Test" "$user"
 passwd -d "$user" >/dev/null
-install -d -o "$user" -g "$user" "$home/.config"
+# The greeter signs a passwordless sole account straight in, so a session (and its user manager) can start
+# while this script runs: every folder in the home is made by the person, never root, so systemd-tmpfiles
+# never sees a root-owned step in the path ("unsafe path transition" fails the session bus).
+runuser -u "$user" -- install -d "$home/.config/systemd/user" "$home/.local/lib" "$home/.local/share/dbus-1/services" "$home/.local/bin"
 printf yes > "$home/.config/gnome-initial-setup-done"
 python3 - <<'PY'
 import configparser
@@ -24,8 +27,7 @@ with open(path, "w") as f:
     c.write(f)
 PY
 lib=$home/.local/lib/luma-connect-sync
-rm -rf "$lib" && install -d "$lib" && tar -xzf /root/lcs.tgz -C "$lib"
-install -d "$home/.config/systemd/user" "$home/.local/share/dbus-1/services" "$home/.local/bin"
+rm -rf "$lib" && runuser -u "$user" -- install -d "$lib" && tar -xzf /root/lcs.tgz -C "$lib"
 cat > "$home/.config/systemd/user/luma-connect-syncd.service" <<UNIT
 [Unit]
 Description=Luma Connect Sync (user-level preview)
@@ -48,6 +50,9 @@ printf '[D-BUS Service]\nName=org.projectluma.ConnectSync1\nExec=/usr/bin/false\
 printf '#!/bin/sh\nPYTHONPATH=%s exec /usr/bin/python3 %s/bin/luma-sync "$@"\n' "$lib" "$lib" > "$home/.local/bin/luma-sync"
 chmod 0755 "$home/.local/bin/luma-sync"
 chown -R "$user:$user" "$home/.config" "$home/.local"
+# A session the greeter started early saw a half-made home: end it so GDM's sign-in starts a fresh user manager.
+loginctl terminate-user "$user" 2>/dev/null || true
+systemctl stop "user@$(id -u "$user").service" 2>/dev/null || true
 loginctl enable-linger "$user"
 systemctl restart gdm
 for _ in $(seq 1 80); do

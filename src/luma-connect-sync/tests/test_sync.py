@@ -285,6 +285,18 @@ class DataTests(Base):
             self.assertTrue(appdata.is_excluded(rel, patterns), rel)
         self.assertFalse(appdata.is_excluded("data/documents/recipe.txt", patterns))
 
+    def test_this_devices_own_state_stays(self) -> None:
+        """Window places, Flatpak's linker cache and Depot's history describe one device; they never sync."""
+        patterns = appdata.excludes()
+        for rel in (".local/state/luma/windows/org.projectluma.Ari.json", ".local/state/luma/windows",
+                    ".ld.so/989395ab4536945261a7c13d14c788d8108f9e6e50b0ab27481ee0b4b36bd664"):
+            self.assertTrue(appdata.is_excluded(rel, patterns), rel)
+        for rel in (".local/state/luma/depot-notes.json", "data/windows/plan.txt", ".local/state/luma/windowsill.txt",
+                    "data/.local/state/luma/windows/kept.json"):
+            self.assertFalse(appdata.is_excluded(rel, patterns), f"{rel}: only the folder's own state, by its path from the top")
+        self.assertTrue(appdata.denied("org.projectluma.Depot"))
+        self.assertEqual(appdata.flatpak_name("org.example.NoSuchApp"), "org.example.NoSuchApp")
+
     def test_restore_rows_name_the_source_and_the_size(self) -> None:
         ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
         self.fill(ta.folder)

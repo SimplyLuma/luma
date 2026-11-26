@@ -535,30 +535,36 @@ class M3Paths(Members):
 
 
 class M4Callers(unittest.TestCase):
-    """M4: management calls answer only the person's session, the shell and Settings; the name is never queued for."""
+    """M4: management calls answer only the Shell and Settings, named by their verified program, never by a scope
+    name; the bus name is never queued for. The process checks themselves are in test_callers."""
 
-    def proc(self, cgroup: str) -> Path:
-        root = Path(tempfile.mkdtemp())
-        (root / "7").mkdir()
-        (root / "7/cgroup").write_text(f"0::{cgroup}\n")
-        return root
+    HOST = {"label": "unconfined_u:unconfined_r:unconfined_t:s0", "flatpak": False, "same_root": True, "same_mnt": True}
 
-    def test_allow_list(self) -> None:
-        from luma_connect_sync import service
-        allowed = ["/user.slice/user-1000.slice/session-2.scope",
-                   "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@wayland.service",
-                   "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.gnome.Settings-4242.scope"]
-        refused = ["/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-org.example.Evil-1.scope",
-                   "/user.slice/user-1000.slice/user@1000.service/app.slice/app-luma-deb_x-9.scope",
-                   "/user.slice/user-1000.slice/user@1000.service/app.slice/evil-session-1.scope.d"]
-        for cgroup in allowed:
-            self.assertTrue(service.trusted_caller(7, self.proc(cgroup)), cgroup)
-        for cgroup in refused:
-            self.assertFalse(service.trusted_caller(7, self.proc(cgroup)), cgroup)
-        self.assertFalse(service.trusted_caller(8, self.proc(allowed[0])), "an unreadable caller is refused")
+    def test_a_login_session_is_not_enough(self) -> None:
+        from luma_connect_sync import callers
+        for cgroup in ("0::/user.slice/user-1000.slice/session-2.scope",
+                       "0::/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@wayland.service",
+                       "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.gnome.Settings-4242.scope"):
+            # Any program can sit in these units (a terminal, a script); the unit alone names nobody.
+            found = {**self.HOST, "cgroup": cgroup, "exe": "/usr/bin/python3", "exe_stat": (1, 2, 0, 0o100755, 1)}
+            self.assertIsNone(callers.required_name(found, trusted={"/usr/bin/gnome-shell": "org.gnome.Shell"}), cgroup)
         self.assertIn("DO_NOT_QUEUE", (SOURCE / "luma_connect_sync/service.py").read_text())
+        from luma_connect_sync import service
         for method in ("ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "DeleteAllSyncedData"):
             self.assertIn(method, service.TRUSTED_ONLY)
+        self.assertNotIn("session-", (SOURCE / "luma_connect_sync/callers.py").read_text().split("SHELL_UNIT")[0],
+                         "no scope pattern admits a caller")
+
+    def test_trusted_programs_own_their_names(self) -> None:
+        from luma_connect_sync import callers
+        self.assertEqual(callers.TRUSTED_EXECUTABLES["/usr/bin/gnome-shell"], "org.gnome.Shell")
+        self.assertEqual(callers.TRUSTED_EXECUTABLES["/usr/bin/gnome-control-center"], "org.gnome.Settings")
+        for unit in ("org.gnome.Shell@wayland.service", "session-2.scope"):
+            # A hidden process in a unit named like the Shell's is a hidden process (anyone can run there and take
+            # org.gnome.Shell, which gnome-shell holds with replacement allowed).
+            hidden = {"cgroup": f"0::/user.slice/user-1000.slice/{unit}", "label": "", "flatpak": None, "same_root": None,
+                      "same_mnt": None, "exe": None}
+            self.assertIsNone(callers.required_name(hidden), unit)
 
 
 class M5PieceSize(Members):

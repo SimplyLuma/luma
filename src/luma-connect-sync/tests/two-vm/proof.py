@@ -106,7 +106,8 @@ class Proof:
         subprocess.run(["systemctl", "stop", "connect-sync-devhub-proof"], capture_output=True)
         subprocess.run(["rm", "-rf", state_dir], check=True)
         subprocess.run(["systemd-run", "--unit=connect-sync-devhub-proof", "--collect", f"-p", f"WorkingDirectory={self.tree}",
-                        "-E", f"LUMA_HUB_STATE={state_dir}", "nice", "node", "tests/dev-hub.mjs", "--port", str(HUB_PORT)], check=True, capture_output=True)
+                        "-E", f"LUMA_HUB_STATE={state_dir}", "-E", "LUMA_SYNC_ACCOUNTS=owner",  # the deploy configuration: owner-only
+                        "nice", "node", "tests/dev-hub.mjs", "--port", str(HUB_PORT)], check=True, capture_output=True)
         def answers() -> bool:
             try:
                 urllib.request.urlopen(f"http://127.0.0.1:{HUB_PORT}/api/sync/v1/account", timeout=3)
@@ -121,6 +122,15 @@ class Proof:
         self.state["password_canary"] = "lcs-signin-" + secrets.token_hex(12)
         self.save()
         self.emit("local Hub with the sync module answers /api/sync/v1/ (401 without a device)", ok, state_dir)
+        # Owner-only: an enrolled device of any other account is refused before anything is read or written.
+        stranger = self.hub_post("/__test/devices", {"account": "stranger", "name": "Stranger"})
+        request = urllib.request.Request(f"http://127.0.0.1:{HUB_PORT}/api/sync/v1/account", headers={"Authorization": f"Bearer {stranger['token']}"})
+        try:
+            urllib.request.urlopen(request, timeout=5)
+            code, body = 200, ""
+        except urllib.error.HTTPError as error:
+            code, body = error.code, error.read().decode(errors="replace")
+        self.emit("owner-only Hub: another account's device gets 403 not_enabled", code == 403 and "not_enabled" in body, f"{code} {body[:120]}")
 
     def start(self, name: str) -> None:
         running = (self.work / f"{name}.port").exists() and self.vm("ssh", name, "true", check=False, timeout=20).returncode == 0
@@ -154,6 +164,10 @@ class Proof:
         seconds = time.monotonic() - started
         if not self.emit(f"{name}: boots and answers SSH", ok, f"{seconds:.0f} s"):
             raise SystemExit(1)
+        image = self.ssh(name, "rpm -q luma-connect-sync; . /etc/os-release; echo \"$IMAGE_VERSION $OSTREE_VERSION\"; "
+                               "rpm-ostree status --booted --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"deployments\"][0][\"checksum\"])'",
+                         check=False)
+        self.emit(f"{name}: image (packaged luma-connect-sync, version, OS commit)", "luma-connect-sync" in image, " ".join(image.split()))
         subprocess.run(["tar", "-czf", str(self.work / "lcs.tgz"), "--exclude=__pycache__", "--exclude=tests", "-C", str(SOURCE), "."], check=True)
         for local, remote in ((self.work / "lcs.tgz", "/root/lcs.tgz"), (HERE / "as-user.sh", "/root/as-user.sh")):
             subprocess.run(f"{HERE}/vm.sh {self.work} ssh {name} 'cat > {remote}' < {shlex.quote(str(local))}", shell=True, check=True)
@@ -247,6 +261,114 @@ class Proof:
         status = self.status("a")
         self.emit("a: Sync turned on; 24-word recovery key written to a private file in the VM (not shown)",
                   count == "24" and status["account"]["standing"] == "member" and status["account"]["epoch"] == 1, out.strip())
+
+    # -- Settings through its own UI (D-Bus-activated, as the Shell's links start it), against the packaged service
+    def send(self, name: str, local: Path, remote: str) -> None:
+        subprocess.run(f"{HERE}/vm.sh {self.work} ssh {name} 'cat > {remote}' < {shlex.quote(str(local))}", shell=True, check=True)
+
+    def overlay(self, name: str, mode: str) -> dict:
+        subprocess.run(["tar", "-czf", str(self.work / "lcs.tgz"), "--exclude=__pycache__", "--exclude=tests", "-C", str(SOURCE), "."], check=True)
+        self.send(name, self.work / "lcs.tgz", "/root/lcs.tgz")
+        out = subprocess.run(f"{HERE}/vm.sh {self.work} ssh {name} bash -s {mode} < {HERE}/image-overlay.sh", shell=True, text=True,
+                             capture_output=True, timeout=600)
+        lines = [line for line in out.stdout.splitlines() if line.startswith("{")]
+        return json.loads(lines[-1]) if lines else {"error": (out.stdout + out.stderr)[-400:]}
+
+    def ui(self, name: str, step: str, timeout: int = 900) -> dict:
+        self.send(name, HERE / "settings-ui.py", "/root/settings-ui.py")
+        self.ssh(name, "install -m 0755 /root/settings-ui.py /usr/local/bin/lcs-settings-ui")
+        out = self.user(name, f"lcs-settings-ui {step}", check=False, timeout=timeout)
+        lines = [line for line in out.splitlines() if line.startswith("{")]
+        return json.loads(lines[-1]) if lines else {"ok": False, "detail": out[-400:]}
+
+    def close_settings(self, name: str) -> None:
+        self.user(name, "gdbus call --session -d org.gnome.Settings -o /org/gnome/Settings -m org.gtk.Actions.Activate quit [] {} "
+                        ">/dev/null 2>&1; sleep 2", check=False)
+
+    def settings_owner(self, name: str, step: str) -> dict:
+        opened = self.ui(name, "open")
+        owner = opened.get("owner") or {}
+        self.emit(f"{name}: Settings started by D-Bus activation shows the Sync page ({step})",
+                  bool(opened.get("ok")) and owner.get("unit", "").startswith(("dbus-", "app-dbus-")) and owner.get("exe") == "/usr/bin/gnome-control-center",
+                  json.dumps(owner))
+        return opened
+
+    def s_ui_baseline(self) -> None:
+        """The image's own package (before this change) refuses the D-Bus-activated Settings: the shipped bug."""
+        info = self.overlay("a", "preview-off")
+        self.emit("a: the image's packaged luma-connect-sync answers (user-level preview removed)",
+                  info.get("unit") == "/usr/lib/systemd/user/luma-connect-syncd.service", json.dumps(info))
+        self.close_settings("a")
+        self.settings_owner("a", "image package")
+        self.monitor("a")
+        pressed = self.ui("a", "setup", timeout=600)
+        replies = self.monitored("a")
+        refused = any("NotAuthorized" in r and "Only the shell, Settings or a terminal" in r for r in replies)
+        self.emit("a: the image's package refuses it when the Sync switch is pressed (NotAuthorized, as on the Dell)",
+                  refused and not pressed.get("ok"), json.dumps({"bus_errors": replies[-3:], "sheet": pressed.get("detail")})[:600])
+        self.close_settings("a")
+
+    def monitor(self, name: str) -> None:
+        """Record every error reply on the person's session bus (busctl; the image has no dbus-monitor)."""
+        self.user(name, "pkill -u $(id -u) -f '^busctl --user monitor' ; rm -f /tmp/lcs-bus-errors; "
+                        "setsid nohup busctl --user monitor --match=type=error > /tmp/lcs-bus-errors 2>&1 < /dev/null &", check=False)
+
+    def monitored(self, name: str) -> list[str]:
+        """The ConnectSync1 errors seen since monitor(); the monitor proves itself on a refusal it provokes (gdbus is
+        not the Shell or Settings), so an empty list means none, not a monitor that saw nothing."""
+        self.user(name, "gdbus call --session -d org.projectluma.ConnectSync1 -o /org/projectluma/ConnectSync1 "
+                        "-m org.projectluma.ConnectSync1.ListJoinRequests >/dev/null 2>&1; sleep 2", check=False)
+        text = self.user(name, "pkill -u $(id -u) -f '^busctl --user monitor'; cat /tmp/lcs-bus-errors", check=False)
+        errors = [line.strip() for line in text.splitlines() if "ErrorName=org.projectluma.ConnectSync1" in line]
+        if not errors:
+            raise RuntimeError("the bus monitor saw nothing, not even the refusal it provoked")
+        return errors[:-1]                                   # the last is the provoked one
+
+    def s_image(self) -> None:
+        for name in ("a", "b"):
+            info = self.overlay(name, "install")
+            self.keyring(name)       # the new session's login keyring (test-only, as after a reboot)
+            want = subprocess.run(["sha256sum", str(SOURCE / "luma_connect_sync/callers.py")], capture_output=True, text=True).stdout[:12]
+            self.emit(f"{name}: this change installed where the package puts it (/usr overlay); the packaged unit runs it",
+                      info.get("unit") == "/usr/lib/systemd/user/luma-connect-syncd.service" and info.get("callers_py") == want
+                      and info.get("shell_runs_usr_bin_gnome_shell") == "yes"
+                      and str(info.get("module", "")).startswith("/usr/lib"), json.dumps(info))
+
+    def s_ui_setup(self) -> None:
+        """a turns Sync on in Settings: ProbeAccount, BeginSetup, the recovery key sheet, FinishSetup, SetEnabled."""
+        self.close_settings("a")
+        self.settings_owner("a", "this change")
+        self.monitor("a")
+        done = self.ui("a", "setup")
+        refused = [r for r in self.monitored("a") if "NotAuthorized" in r]
+        self.emit("a: no NotAuthorized reply to Settings while turning Sync on", not refused, json.dumps(refused)[:400])
+        status = self.status("a")
+        self.emit("a: Sync turned on from Settings (key saved on the sheet, three words typed back, Turn on Sync)",
+                  bool(done.get("ok")) and status["account"]["standing"] == "member" and status["account"]["epoch"] == 1,
+                  f"{json.dumps(done)[:300]} standing {status['account'].get('standing')} epoch {status['account'].get('epoch')}")
+        self.close_settings("a")
+
+    def s_ui_join(self) -> None:
+        """b turns Sync on in Settings: the account has Sync, so ProbeAccount, RequestJoin, the code, ConfirmJoin."""
+        self.close_settings("b")
+        self.settings_owner("b", "this change")
+        self.monitor("b")
+        asked = self.ui("b", "join")
+        code_b = asked.get("code", "")
+        if not self.emit("b: pressing Sync in Settings asks to join; the sheet shows a code", bool(asked.get("ok")) and len(code_b) == 6, json.dumps(asked)[:300]):
+            return
+        cards = json.loads(self.cli("a", "requests"))
+        card = next((c for c in cards if c.get("code") == code_b), {})
+        self.emit("a lists b's request with the same six digits", bool(card), f"a {[c.get('code') for c in cards]} b {code_b}")
+        if not card:
+            return
+        self.cli("a", f"approve {card['id']} --code {code_b}")
+        confirmed = self.ui("b", "confirm")
+        ok, seconds = self.wait("member", lambda: self.status("b")["account"]["standing"] == "member", 180, 3)
+        self.emit("b: Same code pressed in Settings; b is a member", bool(confirmed.get("ok")) and ok, f"{seconds:.0f} s {json.dumps(confirmed)[:200]}")
+        refused = [r for r in self.monitored("b") if "NotAuthorized" in r]
+        self.emit("b: no NotAuthorized reply to Settings while joining", not refused, json.dumps(refused)[:400])
+        self.close_settings("b")
 
     def s_keys(self) -> None:
         """The device keys are systemd-creds sealed files, not keyring items, and an app's sandbox can't reach them."""

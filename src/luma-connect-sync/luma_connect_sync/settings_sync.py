@@ -273,6 +273,16 @@ class SystemSettings:
                 counts["sent" if saved else "skipped"] += 1     # not saved: tried again at the next cycle
         return counts
 
+    # A value written back within this long of applying another device's, exactly the value that was replaced, is a
+    # program putting its old value back (seen: the wallpaper reverted 36 s after an apply), not the person.
+    REASSERT_SECONDS = 120
+
+    def _reassert(self, state: dict | None, record, text: str) -> bool:
+        """The local value is the one an apply just replaced, while the account still holds what was applied."""
+        return bool(state and record is not None and "was" in state and not state.get("reasserted")
+                    and state["was"] == text and record["c"] == state.get("c")
+                    and 0 <= time.time() - float(state.get("at", 0)) < self.REASSERT_SECONDS)
+
     def _one(self, entry: Entry, zone: str, record) -> str | tuple | None:
         """One key: "applied", "skipped" or None, or what to send as (entry, value, text, state key)."""
         current = self.backend.read(entry.schema, entry.key)
@@ -290,6 +300,13 @@ class SystemSettings:
             return self._apply(entry, zone, record, kind, text, state_key)
         if not local_changed and record is not None:
             return None
+        if self._reassert(state, record, text):
+            # Once: should the old value come back again, it is the person's and goes out like any change.
+            log.info("%s: the value from before %s's change came back %.0f s after it was applied; applied again",
+                     entry.name, record["c"][2], time.time() - float(state["at"]))
+            result = self._apply(entry, zone, record, kind, text, state_key)
+            self.local.put(state_key, {**(self.local.get(state_key) or {}), "reasserted": True})
+            return result
         # Changed here (or never sent): send it with a clock newer than anything seen for the key.
         clock = self._tick(record["c"] if record else None)
         body = self._wallpaper_out(zone, text) if (entry.schema, entry.key) in WALLPAPER_KEYS else {"v": text}
@@ -310,5 +327,5 @@ class SystemSettings:
             self.local.put(state_key, {"v": text, "c": record["c"]})
             return "skipped"
         now = self.backend.read(entry.schema, entry.key)
-        self.local.put(state_key, {"v": now[1] if now else value, "c": record["c"]})
+        self.local.put(state_key, {"v": now[1] if now else value, "c": record["c"], "was": text, "at": time.time()})
         return "applied"
