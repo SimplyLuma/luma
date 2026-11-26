@@ -15,7 +15,7 @@ class WriteRelease(unittest.TestCase):
         git = [s for m in doc['modules'] for s in m['sources'] if s['type'] == 'git']
         self.assertEqual(len(git), 2)
         for source in git:
-            self.assertEqual(source['url'], 'https://github.com/SimplyLuma/Write.git')
+            self.assertEqual(source['url'], 'https://gitlab.com/simplyluma/apps/write.git')
             self.assertEqual(source['commit'], '0cc01c320916d294e28d32c04a5157232eaea376')
         for source in [s for m in doc['modules'] for s in m['sources'] if 'url' in s and s['type'] != 'git']:
             self.assertRegex(source['sha256'], r'^[0-9a-f]{64}$')
@@ -47,7 +47,7 @@ class WriteRelease(unittest.TestCase):
         self.assertTrue(write['screenshots'])
         registry = json.loads((ROOT / 'packaging/flatpak/first-party-updates.json').read_text())
         entry = next(a for a in registry['applications'] if a['id'] == write['app_id'])
-        self.assertEqual(entry['source_repository'], 'https://github.com/SimplyLuma/Write.git')
+        self.assertEqual(entry['source_repository'], 'https://gitlab.com/simplyluma/apps/write.git')
         self.assertEqual(entry['producer'], 'creative-external')
         self.assertFalse(entry['required_host_services'])
 

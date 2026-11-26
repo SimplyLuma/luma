@@ -1,7 +1,7 @@
 # Standalone Leaf for Linux
 
 Leaf's x86_64 Flatpak packages the application from `src/luma-leaf` in
-[SimplyLuma/luma](https://github.com/SimplyLuma/luma). It includes the selected
+[SimplyLuma/luma](https://gitlab.com/simplyluma/luma). It includes the selected
 LumaUI, AppKit, GTK and Python dependencies and uses GNOME Platform 50 for its
 WebKit EPUB renderer. It does not require the Luma desktop or Luma Platform.
 

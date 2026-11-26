@@ -2,7 +2,7 @@
 
 Tide uses selected libraries from the Luma Platform rather than distributing the
 complete platform. Its application source remains `src/luma-tide` in
-[SimplyLuma/luma](https://github.com/SimplyLuma/luma).
+[SimplyLuma/luma](https://gitlab.com/simplyluma/luma).
 
 Included components retain their notices in `usr/share/licenses`: Python,
 PyGObject, cairo, GTK, libadwaita, LumaUI, LumaSemantics, AppKit, GLib,

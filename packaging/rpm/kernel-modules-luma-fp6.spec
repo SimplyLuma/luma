@@ -28,7 +28,7 @@ Version:        7.1.2
 Release:        1.luma.ims1.gmu2.selinux1.10%{?dist}
 Summary:        Kernel modules for the Fairphone 6 kernel
 License:        GPL-2.0-only
-URL:            https://github.com/SimplyLuma/linux/tree/luma-fp6-alpha1-7.1.2-luma-fp-ims1.gmu2.selinux1
+URL:            https://gitlab.com/simplyluma/linux/-/tree/luma-fp6-alpha1-7.1.2-luma-fp-ims1.gmu2.selinux1
 Source0:        fp6-kernel-modules.tar
 ExclusiveArch:  aarch64
 AutoReqProv:    no

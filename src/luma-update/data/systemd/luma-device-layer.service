@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [Unit]
 Description=Layer the phone's device kit onto the Luma OS
-Documentation=https://github.com/SimplyLuma/luma/blob/main/devices/README.md
+Documentation=https://gitlab.com/simplyluma/luma/-/blob/main/devices/README.md
 # Only images that carry a device kit name one (the phone userdata image), and
 # once a booted deployment has the layer the unit no longer starts.
 ConditionPathExists=/run/ostree-booted

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/SimplyLuma/luma/devices/device.schema.json",
+  "$id": "https://gitlab.com/simplyluma/luma/-/raw/main/devices/device.schema.json",
   "title": "Luma device manifest (devices/<vendor>/<codename>/device.toml)",
   "type": "object",
   "additionalProperties": false,

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [Unit]
 Description=Project Luma upcoming calendar event producer
-Documentation=https://github.com/SimplyLuma/luma
+Documentation=https://gitlab.com/simplyluma/luma
 After=luma-semantic-broker.service evolution-source-registry.service
 PartOf=graphical-session.target
 # The login screen is a graphical session too, run by a transient greeter

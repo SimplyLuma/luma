@@ -22,7 +22,7 @@
     <name>Project Luma</name>
   </developer>
   <url type="homepage">https://simplyluma.com</url>
-  <url type="vcs-browser">https://github.com/SimplyLuma/luma</url>
+  <url type="vcs-browser">https://gitlab.com/simplyluma/luma</url>
   <content_rating type="oars-1.1"/>
   <supports>
     <control>pointing</control>

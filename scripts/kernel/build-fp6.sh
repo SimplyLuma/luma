@@ -58,7 +58,7 @@ if [ -z "$source_dir" ]; then
   source_dir="$out/src"
   if [ ! -f "$source_dir/Makefile" ]; then
     rm -rf "$out/linux.git" "$source_dir"
-    git clone -q --depth 1 -b "$tag" https://github.com/SimplyLuma/linux.git "$out/linux.git"
+    git clone -q --depth 1 -b "$tag" https://gitlab.com/simplyluma/linux.git "$out/linux.git"
     mkdir "$source_dir"
     git -C "$out/linux.git" archive HEAD | tar -x -C "$source_dir"
     rm -rf "$out/linux.git"

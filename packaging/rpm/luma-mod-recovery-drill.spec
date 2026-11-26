@@ -7,7 +7,7 @@ Version:        0.1.0
 Release:        1.luma.1%{?dist}
 Summary:        Test-only fault payload for Project Luma rollback verification
 License:        Apache-2.0
-URL:            https://github.com/SimplyLuma/luma
+URL:            https://gitlab.com/simplyluma/luma
 BuildArch:      noarch
 
 Source0:        90-luma-recovery-drill.conf

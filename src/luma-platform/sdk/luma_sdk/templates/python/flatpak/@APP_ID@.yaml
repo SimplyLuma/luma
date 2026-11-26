@@ -12,7 +12,7 @@ modules:
     buildsystem: meson
     sources:
       - type: git
-        url: https://github.com/SimplyLuma/luma.git
+        url: https://gitlab.com/simplyluma/luma.git
         branch: main
   - name: application
     buildsystem: simple

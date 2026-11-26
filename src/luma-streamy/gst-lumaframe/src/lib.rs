@@ -21,5 +21,5 @@ gst::plugin_define!(
     "MPL",
     "gst-lumaframe",
     "Luma",
-    "https://github.com/SimplyLuma/luma"
+    "https://gitlab.com/simplyluma/luma"
 );

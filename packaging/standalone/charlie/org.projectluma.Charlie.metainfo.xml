@@ -9,7 +9,7 @@
   <description><p>An email client with conversations, multiple accounts, search and drafts. Connect an IMAP and SMTP account or a supported OAuth provider.</p></description>
   <launchable type="desktop-id">org.projectluma.Charlie.desktop</launchable>
   <developer id="io.github.nmcmil"><name>nmcmil</name></developer>
-  <url type="homepage">https://github.com/SimplyLuma/luma</url>
+  <url type="homepage">https://gitlab.com/simplyluma/luma</url>
   <content_rating type="oars-1.1"/>
   <releases><release version="0.2.14" date="2026-10-13"/></releases>
   <provides><mediatype>message/rfc822</mediatype></provides>

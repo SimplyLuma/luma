@@ -34,7 +34,7 @@
       "sources": [
         {
           "type": "git",
-          "url": "https://github.com/SimplyLuma/Write.git",
+          "url": "https://gitlab.com/simplyluma/apps/write.git",
           "commit": "0cc01c320916d294e28d32c04a5157232eaea376"
         }
       ]
@@ -56,7 +56,7 @@
       "sources": [
         {
           "type": "git",
-          "url": "https://github.com/SimplyLuma/Write.git",
+          "url": "https://gitlab.com/simplyluma/apps/write.git",
           "commit": "0cc01c320916d294e28d32c04a5157232eaea376"
         }
       ]

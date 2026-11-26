@@ -6,8 +6,8 @@
   <developer id="simplyluma.com">
     <name>Luma</name>
   </developer>
-  <url type="homepage">https://github.com/SimplyLuma/Write</url>
-  <url type="bugtracker">https://github.com/SimplyLuma/Write/issues</url>
+  <url type="homepage">https://gitlab.com/simplyluma/apps/write</url>
+  <url type="bugtracker">https://gitlab.com/simplyluma/apps/write/-/issues</url>
   <name>Write</name>
   <summary>A clear, native desktop word processor</summary>
   <description>
