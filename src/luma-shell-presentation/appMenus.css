@@ -11,11 +11,11 @@
   color: #f2f3f5; background-color: rgba(255,255,255,.06);
   border: 0; box-shadow: none;
 }
-.luma-app-chip > StBoxLayout { spacing: 6px; }
+.luma-app-chip { spacing: 6px; }
 .luma-app-chip .luma-app-chip-chevron { icon-size: 14px; color: #8d8f93; }
 .luma-app-chip:checked, .luma-app-chip:active { background-color: rgba(255,255,255,.16); }
 .luma-app-chip.phone { height: 32px; min-height: 32px; min-width: 44px; padding: 0 6px; }
-.luma-app-chip.phone > StBoxLayout { spacing: 4px; }
+.luma-app-chip.phone { spacing: 4px; }
 .luma-app-chip.light { color: #14161a; background-color: rgba(20,22,27,.05); }
 .luma-app-chip.light .luma-app-chip-chevron { color: #6c6f73; }
 .luma-app-chip.light:checked, .luma-app-chip.light:active { background-color: rgba(20,22,27,.13); }

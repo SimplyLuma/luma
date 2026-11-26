@@ -157,6 +157,8 @@ class AppDrawer {
         this._scroll.set_child(this._list);
         this.panel.add_child(this._scroll);
         this._actions = new St.BoxLayout({style_class: 'luma-app-drawer-actions'});
+        // Equal-width system actions (SPEC: flex 1 each).
+        this._actions.layout_manager.homogeneous = true;
         this.panel.add_child(this._actions);
         this._buildActions();
 

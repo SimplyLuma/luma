@@ -81,6 +81,10 @@ async function gtkCase(p, gtk) {
         '--app-id', 'org.example.Tessera', '--title', title]);
     const window = await drawerFor(p, title, 'gtk', ['File', 'Edit']);
     if (!window) return;
+    // Over a window the Shell insets, the status bar is the Shell's own band.
+    const inset = !(window.get_insets_itself?.());
+    check(`GTK ${gtk}: status bar band over an inset window`, !inset || ['#000000', '#f5f6f9'].includes(p._statusGround),
+        String(p._statusGround));
     // Open from the chip: the drawer, the header line, search, the system actions.
     am.chipTarget.emit('clicked', 1);
     let d = await until(() => am.drawer);
@@ -146,6 +150,7 @@ async function gtkCase(p, gtk) {
     check(`GTK ${gtk}: the app's own minimize goes Home, the app keeps running`, window.minimized && p._home.visible &&
         Boolean(window.get_compositor_private()));
     check(`GTK ${gtk}: no chip on Home`, !am.chipTarget.visible);
+    check(`GTK ${gtk}: no status band on Home`, !p._statusGround, String(p._statusGround));
     // Close from the drawer closes the window.
     Main.activateWindow(window);
     await until(() => !p._home.visible && am.chipTarget.visible);

@@ -890,7 +890,10 @@ export class Presentation {
                 }));
             }
             if (typeof window.get_insets_itself === 'function')
-                this._windows.get(window).keepIds.push(window.connect('notify::insets-itself', () => this._syncInsets(window)));
+                this._windows.get(window).keepIds.push(window.connect('notify::insets-itself', () => {
+                    this._syncInsets(window);
+                    if (window === this._statusWindow) this._updateStatusStyle();
+                }));
         }
         // Insets first, so the window's first fullscreen size has them.
         this._syncInsets(window);
@@ -1091,6 +1094,11 @@ export class Presentation {
         this._syncBars();
     }
 
+    _statusStyleTail() {
+        return `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};` +
+            (this._statusGround ? ` background-color: ${this._statusGround};` : '');
+    }
+
     _updateStatusStyle() {
         if (!this._status) return;
         const hint = this._statusActions?.get_action_state('luma-status-ink')?.deep_unpack();
@@ -1098,10 +1106,16 @@ export class Presentation {
         const darkSurface = treatment ? treatment === 'dark' : this._state?.appearance === 'prefer-dark';
         // The app drawer runs under the status bar: its surface sets the ink.
         const drawer = this._appMenus?.drawer;
-        this._statusInk = drawer ? (drawer.light ? 'dark' : 'light') : this._home.visible ? 'light' :
+        // ADR-058: over a window the Shell insets, and while the app drawer is
+        // open, the status bar is the Shell's own band (--sbbg), not the app.
+        this._statusGround = this.mode !== 'desktop' && !this._home.visible &&
+            (drawer || (this._statusWindow && !insetsItself(this._statusWindow)))
+            ? (darkSurface ? '#000000' : '#f5f6f9') : null;
+        this._statusInk = this._statusGround ? (darkSurface ? 'light' : 'dark') :
+            drawer ? (drawer.light ? 'dark' : 'light') : this._home.visible ? 'light' :
             ['light', 'dark'].includes(hint) ? hint : this._sampledInk?.all ?? (darkSurface ? 'light' : 'dark');
         this._status.set_style(`padding: 0 ${this._safeStatus?.right ?? this._statusInset ?? 24}px 0 ${this._safeStatus?.left ?? this._statusInset ?? 24}px;` +
-            `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};`);
+            this._statusStyleTail());
         this._tasks?.updateInk();
         this._appMenus?.updateInk();
     }
@@ -1346,7 +1360,7 @@ export class Presentation {
             (layout.compact ? 12 : this._statusInset) * scale, 8 * scale);
         this._safeStatus = {left: safe.left / scale, right: safe.right / scale};
         this._status.set_style(`padding: 0 ${safe.right / scale}px 0 ${safe.left / scale}px;` +
-            `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};`);
+            this._statusStyleTail());
         const definitions = [...this._widgetHosts.values()].map((widget, index) => ({id: widget.id,
             kind: 'widget', w: layout.compact ? (index % 2 ? layout.columns - layout.widgetColumns : layout.widgetColumns) : widget.columns ?? 2, h: widget.rows ?? 2,
             minW: widget.minColumns ?? widget.columns ?? 2, minH: widget.minRows ?? widget.rows ?? 2,
