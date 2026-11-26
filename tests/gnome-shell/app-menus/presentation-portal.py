@@ -1,21 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Settings portal's org.projectluma.presentation namespace for the rig:
-Luma's backend (luma_portal.presentation, fed by the Shell's ShellState1)
-answers on a private path, and this file serves it as the frontend's
+"""The Settings portal frontend for the rig, as a Luma device has it: Luma's
+backend (luma_portal.presentation, fed by the Shell's ShellState1) for
+org.projectluma.presentation, then the GNOME and GTK backends for every other
+namespace (org.gnome.desktop.wm.preferences button-layout among them), in
+the order luma-appchooser.conf gives org.freedesktop.impl.portal.Settings.
+The first backend that answers a namespace or key wins. Served as
 org.freedesktop.portal.Settings at /org/freedesktop/portal/desktop on
 org.freedesktop.portal.Desktop. The rig's xdg-desktop-portal has no Luma
 backend; when the Shell has already activated it, this file queues for the
 name and stops it. PYTHONPATH must hold src/luma-platform/portal."""
 import os
 import signal
+from pathlib import Path
 
 from gi.repository import Gio, GLib
 
 from luma_portal import presentation
 
 FRONTEND = "org.freedesktop.portal.Settings"
+IMPL = "org.freedesktop.impl.portal.Settings"
 PATH = "/org/freedesktop/portal/desktop"
 NOT_FOUND = "org.freedesktop.portal.Error.NotFound"
+CONF = Path(__file__).resolve().parents[3] / "src/luma-platform/portal/data/luma-appchooser.conf"
+ORDER = next(line.split("=", 1)[1].strip().strip(";").split(";")
+             for line in CONF.read_text().splitlines() if line.startswith(f"{IMPL}="))
 XML = f"""
 <node>
   <interface name='{FRONTEND}'>
@@ -28,6 +36,12 @@ XML = f"""
 </node>"""
 
 connection = Gio.bus_get_sync(Gio.BusType.SESSION)
+print(f"presentation-portal Settings backends {ORDER}", flush=True)
+
+
+def emit(namespace, key, value):
+    connection.emit_signal(None, PATH, FRONTEND, "SettingChanged", GLib.Variant("(ssv)", (namespace, key, value)))
+    print(f"presentation-portal {namespace} {key} {value}", flush=True)
 
 
 class Frontend(presentation.PresentationSettings):
@@ -38,31 +52,94 @@ class Frontend(presentation.PresentationSettings):
         super().update(**kwargs)
         for key, value in self.settings.items():
             if before.get(key) is None or not before[key].equal(value):
-                connection.emit_signal(None, PATH, FRONTEND, "SettingChanged",
-                                       GLib.Variant("(ssv)", (presentation.NAMESPACE, key, value)))
-                print(f"presentation-portal {key} {value}", flush=True)
+                emit(presentation.NAMESPACE, key, value)
 
 
 backend = Frontend(connection, "/org/projectluma/rig/presentation")
 
 
-def call(_connection, _sender, _path, _interface, method, parameters, invocation):
-    settings = backend.settings
-    if method == "ReadAll":
-        (patterns,) = parameters.unpack()
-        result = {}
-        if settings and presentation.namespace_requested(patterns):
-            result[presentation.NAMESPACE] = settings
+def impl_call(name, method, parameters, reply_type, callback):
+    connection.call(f"org.freedesktop.impl.portal.desktop.{name}", PATH, IMPL, method, parameters,
+                    GLib.VariantType(reply_type), Gio.DBusCallFlags.NONE, 10000, None, callback)
+
+
+def relay(_connection, _sender, _path, _interface, _signal, parameters):
+    namespace, key, value = parameters.unpack()[0], parameters.unpack()[1], parameters.get_child_value(2).get_variant()
+    if namespace != presentation.NAMESPACE:
+        emit(namespace, key, value)
+
+
+for name in ORDER:
+    if name != "luma":
+        connection.signal_subscribe(f"org.freedesktop.impl.portal.desktop.{name}", IMPL, "SettingChanged",
+                                    PATH, None, Gio.DBusSignalFlags.NONE, relay)
+
+
+def read_all(invocation, patterns):
+    result, order = {}, list(ORDER)
+
+    def step():
+        while order:
+            name = order.pop(0)
+            if name == "luma":
+                if backend.settings and presentation.namespace_requested(patterns):
+                    result.setdefault(presentation.NAMESPACE, dict(backend.settings))
+                continue
+            impl_call(name, "ReadAll", GLib.Variant("(as)", (patterns,)), "(a{sa{sv}})",
+                      lambda conn, res, name=name: answered(conn, res, name))
+            return
         invocation.return_value(GLib.Variant("(a{sa{sv}})", (result,)))
-        return
-    namespace, key = parameters.unpack()
-    value = settings.get(key) if namespace == presentation.NAMESPACE else None
-    if value is None:
+
+    def answered(conn, res, name):
+        try:
+            namespaces = conn.call_finish(res).get_child_value(0)
+        except GLib.Error as error:
+            print(f"presentation-portal {name} ReadAll {patterns}: {error.message}", flush=True)
+        else:
+            for i in range(namespaces.n_children()):
+                entry = namespaces.get_child_value(i)
+                namespace, values = entry.get_child_value(0).get_string(), entry.get_child_value(1)
+                if namespace not in result:
+                    result[namespace] = {values.get_child_value(j).get_child_value(0).get_string():
+                                         values.get_child_value(j).get_child_value(1).get_variant()
+                                         for j in range(values.n_children())}
+        step()
+
+    step()
+
+
+def read_one(invocation, method, namespace, key):
+    order = list(ORDER)
+
+    def answer(value):  # the deprecated Read wraps the value twice
+        invocation.return_value(GLib.Variant("(v)", (GLib.Variant("v", value) if method == "Read" else value,)))
+
+    def step():
+        while order:
+            name = order.pop(0)
+            if name == "luma":
+                value = backend.settings.get(key) if namespace == presentation.NAMESPACE else None
+                if value is not None:
+                    return answer(value)
+                continue
+            impl_call(name, "Read", GLib.Variant("(ss)", (namespace, key)), "(v)", answered)
+            return
         invocation.return_dbus_error(NOT_FOUND, "Requested setting not found")
-    elif method == "Read":  # the deprecated call wraps the value twice
-        invocation.return_value(GLib.Variant("(v)", (GLib.Variant("v", value),)))
+
+    def answered(conn, res):
+        try:
+            answer(conn.call_finish(res).get_child_value(0).get_variant())
+        except GLib.Error:
+            step()
+
+    step()
+
+
+def call(_connection, _sender, _path, _interface, method, parameters, invocation):
+    if method == "ReadAll":
+        read_all(invocation, parameters.unpack()[0])
     else:
-        invocation.return_value(GLib.Variant("(v)", (value,)))
+        read_one(invocation, method, *parameters.unpack())
 
 
 def get(_connection, _sender, _path, _interface, prop):

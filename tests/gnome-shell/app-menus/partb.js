@@ -6,7 +6,8 @@
 //   desktop; its frame margins come from the fixture's own log.
 // - libadwaita (PRESENTATION_ADW: a build with Luma's patches, 0044) is square
 //   when maximized while handheld (the presentation portal's mode), round on
-//   the desktop (0034).
+//   the desktop (0034), and shows no window buttons while handheld
+//   (button-layout ':' through the Settings portal, ADR-058 rule 1).
 // - Qt over X11 (Mutter's frame) shows no title bar while handheld.
 // Writes partb-*.png and results.json to PRESENTATION_OUT.
 import Gio from 'gi://Gio';
@@ -106,16 +107,33 @@ const windowFor = title => global.get_window_actors().map(a => a.meta_window).fi
 const rect = w => { const s = St.ThemeContext.get_for_stage(global.stage).scale_factor, f = w.get_frame_rect(), b = w.get_buffer_rect();
     return `frame ${f.x / s},${f.y / s} ${f.width / s}x${f.height / s} buffer ${b.x / s},${b.y / s} ${b.width / s}x${b.height / s} (stage ${global.stage.width}, St scale ${s})`; };
 
-// The mode the Settings portal on the session bus reports, or null.
-function portalMode() {
-    try {
-        const [all] = Gio.DBus.session.call_sync('org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop',
-            'org.freedesktop.portal.Settings', 'ReadAll', new GLib.Variant('(as)', [['org.projectluma.presentation']]),
-            null, Gio.DBusCallFlags.NONE, 1000, null).deepUnpack();
-        return all['org.projectluma.presentation']?.mode?.deepUnpack() ?? null;
-    } catch {
-        return null;
-    }
+// The Settings portal's ReadAll on the session bus, unpacked, or null.
+// Asynchronous: the portal's backends may need this compositor to answer.
+function portalReadAll(namespaces) {
+    return new Promise(resolve => Gio.DBus.session.call('org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop',
+        'org.freedesktop.portal.Settings', 'ReadAll', new GLib.Variant('(as)', [namespaces]),
+        null, Gio.DBusCallFlags.NONE, 5000, null, (bus, res) => {
+            try { resolve(bus.call_finish(res).deepUnpack()[0]); } catch { resolve(null); }
+        }));
+}
+// The mode the Settings portal reports, or null.
+const portalMode = async () => (await portalReadAll(['org.projectluma.presentation']))?.['org.projectluma.presentation']?.mode?.deepUnpack() ?? null;
+// The button-layout the Settings portal reports, or null.
+const portalButtons = async () => (await portalReadAll(['org.gnome.desktop.wm.preferences']))?.['org.gnome.desktop.wm.preferences']?.['button-layout']?.deepUnpack() ?? null;
+// The fixture's last window-controls line for an application: [layout, non-empty GtkWindowControls].
+function windowControls(appId) {
+    let text = '';
+    try { text = new TextDecoder().decode(GLib.file_get_contents(log)[1]); } catch {}
+    const lines = text.split('\n').filter(l => l.startsWith(`${appId} window-controls `));
+    if (!lines.length) return null;
+    const [layout, shown] = lines.at(-1).split(' ').slice(2);
+    return [layout, Number(shown)];
+}
+async function untilAsync(fn, ms = 10000) {
+    const end = GLib.get_monotonic_time() + ms * 1000;
+    let value;
+    while (!(value = await fn()) && GLib.get_monotonic_time() < end) await sleep(100);
+    return value;
 }
 
 async function work() {
@@ -123,6 +141,7 @@ async function work() {
     await until(() => p.mode === 'tablet');
     St.Settings.get().inhibit_animations();
     const state = new Gio.Settings({schema_id: 'org.project_luma.shell-state'});
+    const wm = new Gio.Settings({schema_id: 'org.gnome.desktop.wm.preferences'});
     state.set_string('surface-treatment', 'light');
     desktopFile('org.example.Tessera', 'Tessera');
     desktopFile('org.example.TesseraX', 'Tessera X11');
@@ -132,7 +151,7 @@ async function work() {
     launch(['python3', `${source}/tests/gnome-shell/app-menus/presentation-portal.py`],
         {PYTHONPATH: `${source}/src/luma-platform/portal`});
     check('the presentation portal serves org.projectluma.presentation on the bus',
-        await until(() => portalMode() === 'tablet', 10000), portalMode());
+        await untilAsync(async () => await portalMode() === 'tablet', 10000), await portalMode());
     const adwEnv = {LD_LIBRARY_PATH: `${adw}/src`, GI_TYPELIB_PATH: `${adw}/src`, GSK_RENDERER: 'cairo'};
     // Asynchronous: importing Gtk connects to this compositor, so a
     // synchronous spawn here would deadlock until the rig's timeout.
@@ -170,6 +189,10 @@ async function work() {
     await focus(adwWindow);
     let c = corners(await shot('partb-tablet-adw'), adwWindow);
     check('Tablet: libadwaita maximized window is square (4/4 corners)', squareCount(c) === 4, `${rect(adwWindow)} ${JSON.stringify(c)}`);
+    // ADR-058 rule 1: button-layout ':' leaves only the header's own contents.
+    check('Tablet: libadwaita shows no window buttons (decoration layout ":")',
+        await until(() => windowControls('org.example.Adw')?.join(' ') === ': 0', 6000),
+        `fixture ${JSON.stringify(windowControls('org.example.Adw'))} portal button-layout ${JSON.stringify(await portalButtons())} dconf ${JSON.stringify(wm.get_string('button-layout'))}`);
 
     // Qt over X11: what Mutter's frame does.
     await focus(x11);
@@ -199,6 +222,9 @@ async function work() {
     await focus(adwWindow);
     c = corners(await shot('partb-desktop-adw'), adwWindow);
     check('Desktop: libadwaita maximized window keeps round corners (0034)', squareCount(c) === 0, `${rect(adwWindow)} ${JSON.stringify(c)}`);
+    check('Desktop: libadwaita has its window buttons back, live',
+        await until(() => windowControls('org.example.Adw')?.[0] === wm.get_string('button-layout') && windowControls('org.example.Adw')[1] > 0, 6000),
+        `fixture ${JSON.stringify(windowControls('org.example.Adw'))} portal button-layout ${JSON.stringify(await portalButtons())} dconf ${JSON.stringify(wm.get_string('button-layout'))}`);
     adwWindow.unmaximize();
     await focus(qt);
     await shot('partb-desktop-qt');

@@ -5,6 +5,7 @@ edge shows in a screenshot. --mark sets LumaUI's insets-itself marker on a
 plain GTK 4 window; --fullscreen asks for fullscreen; --min-height sets a
 minimum content height."""
 import argparse
+import os
 import sys
 
 parser = argparse.ArgumentParser()
@@ -72,7 +73,7 @@ if args.toolkit == "gtk3":
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 
 def content():
@@ -113,7 +114,34 @@ def activate(app):
     window.set_default_size(640, 480)
     if args.fullscreen:
         window.fullscreen()
+    if os.environ.get("APPMENU_LOG"):
+        log_window_controls(window)
     window.present()
+
+
+def log_window_controls(window):
+    """Logs '<app-id> window-controls <gtk-decoration-layout> <n>' to
+    APPMENU_LOG, n being the window's non-empty GtkWindowControls, once the
+    window shows and whenever the layout changes."""
+    settings = Gtk.Settings.get_default()
+
+    def controls(widget):
+        found = [widget] if isinstance(widget, Gtk.WindowControls) else []
+        child = widget.get_first_child()
+        while child:
+            found += controls(child)
+            child = child.get_next_sibling()
+        return found
+
+    def write():
+        shown = sum(1 for c in controls(window) if not c.get_empty())
+        layout = settings.get_property("gtk-decoration-layout")
+        with open(os.environ["APPMENU_LOG"], "a") as log:
+            log.write(f"{args.app_id} window-controls {layout} {shown}\n")
+        return GLib.SOURCE_REMOVE
+
+    settings.connect("notify::gtk-decoration-layout", lambda *_a: GLib.idle_add(write))
+    GLib.idle_add(write)
 
 
 app = (Adw.Application if args.toolkit in ("adw", "lumaui") else Gtk.Application)(application_id=args.app_id)
