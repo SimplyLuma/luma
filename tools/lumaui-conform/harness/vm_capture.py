@@ -256,11 +256,17 @@ def crop(stage, variant, scenario):
             mx1 = min(W, int(k * max(b["x"] + b["w"] for b in boxes))); my1 = min(H, int(k * max(b["y"] + b["h"] for b in boxes)))
         else:
             mx0, my0, mx1, my1 = 0, 0, W, H
-        # Coarse to fine: every offset at 1/8, then +-2 steps at 1/2, then +-2 px at full size.
+        # Coarse to fine: every offset at 1/8, then +-10 steps at 1/2, then +-3 px at full size. The
+        # coarse levels average f x f blocks (striding aliases on text and can settle a column off).
+        def reduce(arr, f):
+            if f == 1:
+                return arr
+            h, w = arr.shape[0] // f * f, arr.shape[1] // f * f
+            return arr[:h, :w].reshape(h // f, f, w // f, f, 3).mean(axis=(1, 3))
         best = None
         for f, r in ((8, None), (2, 10), (1, 3)):
-            a = shot[::f, ::f] if f > 1 else shot
-            s = spec[my0:my1:f, mx0:mx1:f] if f > 1 else spec[my0:my1, mx0:mx1]
+            a = reduce(shot, f)
+            s = reduce(spec, f)[my0 // f:my1 // f, mx0 // f:mx1 // f]
             sh, sw = s.shape[:2]
             if best is None:
                 cands = [(x, y) for y in range(0, (shot.shape[0] - H) // f + 1) for x in range(0, (shot.shape[1] - W) // f + 1)]
@@ -272,8 +278,11 @@ def crop(stage, variant, scenario):
                 X, Y = x * f, y * f
                 if X < 0 or Y < 0 or X + W > shot.shape[1] or Y + H > shot.shape[0]:
                     continue
-                ax, ay = (X + mx0) // f, (Y + my0) // f
-                d = float(np.abs(a[ay:ay + sh, ax:ax + sw] - s).mean())
+                ax, ay = X // f + mx0 // f, Y // f + my0 // f
+                win = a[ay:ay + sh, ax:ax + sw]
+                if win.shape != s.shape:
+                    continue
+                d = float(np.abs(win - s).mean())
                 if cur is None or d < cur[0]:
                     cur = (d, X, Y)
             best = cur
