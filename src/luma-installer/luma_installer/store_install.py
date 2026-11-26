@@ -121,7 +121,7 @@ def build_tree(store: Store, application_id: str, kind: str, *, package_file: Pa
                payload: Path | None = None, sha256: str = "", package: str = "", command: str = "",
                display_name: str = "", record: dict[str, object] | None = None, ref: str = "", parent: str = "",
                spec: closure.Spec | None = None,
-               start: Callable[..., tuple[bool, str]] | None = None) -> dict[str, object]:
+               start: Callable[..., tuple[bool, str]] | None = None, console_command: str = "") -> dict[str, object]:
     """Build, check, commit, compose and try one application. Returns {"commit", "tree", "why", "graphics"}.
 
     Raises Fallback with the stage that failed; the store is left as it was.
@@ -146,6 +146,9 @@ def build_tree(store: Store, application_id: str, kind: str, *, package_file: Pa
                     raise InstallerError("The package file is no longer kept on this device.")
                 spec, candidates = closure.spec_for_file(package_file, application_id)
                 spec.package_file = str(store.keep_package(package_file, spec.sha256))
+                if console_command:
+                    # No launcher of its own (placement.py): a console program, started by this command.
+                    spec.command, spec.windowed, spec.display_name = console_command, False, display_name
             else:
                 if payload is None:
                     raise InstallerError("The application's unpacked folder is missing.")
@@ -322,7 +325,8 @@ def publish(application_id: str, record: dict[str, object], checkout: Path, icon
     exported_icon = export_icon(checkout, icon, application_id, unpacked)
     console = bool(record.get("terminal"))
     write_launcher(application_id, str(record["name"]), str(record.get("comment") or ""), exported_icon,
-                   str(record.get("startup_wm_class") or ""), console, list(record.get("mime_types") or []))  # type: ignore[arg-type]
+                   str(record.get("startup_wm_class") or ""), console, list(record.get("mime_types") or []),  # type: ignore[arg-type]
+                   hidden=bool(record.get("command_only")))
     exported_command, refusal = export_command(application_id, command_name(str(record["command"]))) if console else ("", "")
     record = {**record, "icon": exported_icon, "exported_command": exported_command, "command_not_exported": refusal}
     record.pop("comment", None)
@@ -336,7 +340,8 @@ def application_identity(kind: str, title: str, sha256: str) -> str:
     return safe_id(f"{kind}-{title}-{sha256[:12]}")
 
 
-def install(report, staged: Path, *, start: Callable[..., tuple[bool, str]] | None = None) -> str:
+def install(report, staged: Path, *, start: Callable[..., tuple[bool, str]] | None = None,
+            console_command: str = "") -> str:
     """Install a reviewed package file from its staged copy. Returns the application's name."""
     from .backends import _kept_identity
     kind = report.kind
@@ -364,7 +369,8 @@ def install(report, staged: Path, *, start: Callable[..., tuple[bool, str]] | No
         identity = capsule_identity.ensure_level(identity)
         built = build_tree(store, application_id, kind, package_file=staged if kind in {"deb", "rpm"} else None,
                            payload=payload_root, sha256=report.sha256, package=str(report.details.get("Package name", "")),
-                           command=command, display_name=display_name or report.title, record=identity, start=start)
+                           command=command, display_name=display_name or report.title, record=identity, start=start,
+                           console_command=console_command if kind in {"deb", "rpm"} else "")
     finally:
         if payload_root is not None:
             shutil.rmtree(payload_root.parent, ignore_errors=True)
@@ -373,6 +379,8 @@ def install(report, staged: Path, *, start: Callable[..., tuple[bool, str]] | No
     record = described(application_id, kind, built, report.sha256, fallback_name=report.title,
                        kept={key: identity[key] for key in ("mcs_level", "keyring") if key in identity})
     record["comment"] = str(exports.get("comment") or report.summary or "")
+    if console_command and kind in {"deb", "rpm"}:
+        record["command_only"] = True  # its command is how it is used: no tile in Applications
     if existing.get("data_home"):
         record["data_home"] = existing["data_home"]
     checkout, _tree = closure_launcher.deployment(store, application_id)

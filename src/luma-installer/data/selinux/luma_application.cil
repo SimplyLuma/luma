@@ -113,6 +113,18 @@
     ; turn a path into the folder into "no such file" instead of a refusal.
     (deny process refused (dir (search)))
     ;
+    ; -- AppImages and archives on the device's /usr (ADR-052, Permissions 8) --
+    ; One that was not moved to the store runs under bubblewrap on the device's
+    ; own /usr and /etc, in this domain with its own categories, like a store
+    ; application (launcher._confine_host_payload). Container domains may already
+    ; run and read the device's programs, libraries and settings; the account
+    ; database is the one file a toolkit reads there that they may not (GLib and
+    ; Qt look up the person's name and home with getpwuid).
+    (allow process passwd_file_t (file (getattr open read map)))
+    ; The device's image loaders (glycin) start their own bubblewrap sandbox,
+    ; which binds the font cache over its own /usr/lib/fontconfig/cache.
+    (allow process fonts_cache_t (dir (mounton)))
+    ;
     ; -- Devices a granted device request names (ADR-052, Permissions 5) ----
     ; The sandbox's /dev holds only the graphics nodes and the nodes of a
     ; granted request (device_requests: HID and lighting controllers, USB
@@ -129,3 +141,7 @@
 ; files (hard links), so both carry the one type. Private data folders are
 ; not listed: the launcher labels each with its application's categories.
 (filecon "HOME_DIR/\.local/share/luma/apps(/.*)?" any (system_u object_r container_ro_file_t ((s0) (s0))))
+; An AppImage's or archive's unpacked payload, run from the device's /usr: the
+; same read-only type (the launcher also labels it before a start).
+(filecon "HOME_DIR/\.local/share/luma/appimages(/.*)?" any (system_u object_r container_ro_file_t ((s0) (s0))))
+(filecon "HOME_DIR/\.local/share/luma/portable(/.*)?" any (system_u object_r container_ro_file_t ((s0) (s0))))

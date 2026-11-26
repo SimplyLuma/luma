@@ -213,6 +213,8 @@ install -D -m 0755 bin/luma-app-closure %{buildroot}%{_bindir}/luma-app-closure
 install -D -m 0755 bin/luma-app-migrate %{buildroot}%{_bindir}/luma-app-migrate
 install -D -m 0644 data/userland-baseline.json %{buildroot}%{_datadir}/luma/installer/userland-baseline.json
 install -D -m 0644 data/graphics-layers.json %{buildroot}%{_datadir}/luma/installer/graphics-layers.json
+install -d %{buildroot}%{_datadir}/luma/installer/classify
+install -m 0644 data/classify/*.txt data/classify/*.json %{buildroot}%{_datadir}/luma/installer/classify/
 install -D -m 0644 data/luma-app-migrate.service %{buildroot}%{_userunitdir}/luma-app-migrate.service
 install -D -m 0644 data/luma-app-migrate.timer %{buildroot}%{_userunitdir}/luma-app-migrate.timer
 ln -s ../luma-app-migrate.timer \
@@ -276,6 +278,7 @@ install -D -m 0644 data/org.projectluma.ApplicationInstaller.desktop \
   %{buildroot}%{_datadir}/applications/org.projectluma.ApplicationInstaller.desktop
 install -D -m 0644 data/io.luma.Valet.desktop %{buildroot}%{_datadir}/applications/io.luma.Valet.desktop
 install -D -m 0644 data/io.luma.Install.desktop %{buildroot}%{_datadir}/applications/io.luma.Install.desktop
+install -D -m 0644 data/io.luma.Valet.service %{buildroot}%{_datadir}/dbus-1/services/io.luma.Valet.service
 install -D -m 0644 data/org.projectluma.ApplicationInstaller2.service \
   %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ApplicationInstaller2.service
 install -D -m 0644 data/luma-application-packages.xml \
@@ -341,6 +344,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_userunitdir}/luma-application-sound-migrate.service
 %{_userunitdir}/graphical-session.target.wants/luma-application-sound-migrate.service
 %{_datadir}/applications/io.luma.Valet.desktop
+%{_datadir}/dbus-1/services/io.luma.Valet.service
 %{_datadir}/applications/io.luma.Install.desktop
 %license LICENSE.md
 %{_bindir}/luma-installer
@@ -385,6 +389,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_bindir}/luma-app-migrate
 %{_datadir}/luma/installer/userland-baseline.json
 %{_datadir}/luma/installer/graphics-layers.json
+%{_datadir}/luma/installer/classify/
 %{_userunitdir}/luma-app-migrate.service
 %{_userunitdir}/luma-app-migrate.timer
 %{_userunitdir}/graphical-session.target.wants/luma-app-migrate.timer
@@ -439,6 +444,15 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- A finished restore closes to a notification, "Your apps are ready", with
+  Show to open the list again; Valet can be started for it over D-Bus
+  (io.luma.Valet.service).
+- Restoring from your other devices (ADR-054): `luma-installer --restore
+  [APP_ID]` lists the apps Luma Connect Sync brings to a new device, from
+  GetRestore, with their progress; it closes to a notification when done.
+- On a TV the finish notification's body is the count, the TV toast's value.
+
 * Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.112
 - Every person's global Flatpak override keeps Luma's records, Flatpak's
   overrides, autostart, user services and the session's runtime sockets from
