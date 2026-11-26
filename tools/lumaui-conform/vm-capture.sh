@@ -85,7 +85,7 @@ else
   ssh "$host" "mkdir -p $remote/rpms && cp $rpms/*.rpm $remote/rpms/"
 fi
 # shellcheck disable=SC2086
-ssh "$host" "cd $remote && LUMAUI_CONFORM_VM_RIG=$rig LUMAUI_CONFORM_VM_RPMS=$remote/rpms nice -n 10 python3 -I vm_capture.py $remote $variants $keep" >> "$log" 2>&1 ||
+ssh "$host" "cd $remote && LUMAUI_CONFORM_VM_RIG=$rig LUMAUI_CONFORM_VM_RPMS=$remote/rpms nice -n 10 python3 -E -P vm_capture.py $remote $variants $keep" >> "$log" 2>&1 ||
   { echo "vm-capture: the VM capture failed (see $log)" >&2; rsync -a "$host:$remote/shots" "$out/" 2>/dev/null || :; exit 3; }
 rsync -a "$host:$remote/shots" "$host:$remote/pngs" "$out/"
 ssh "$host" "rm -rf $remote"
