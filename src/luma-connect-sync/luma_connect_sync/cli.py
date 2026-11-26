@@ -102,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
     shown_key.add_argument("--words-file")
     shown_key.add_argument("--replace", action="store_true",
                            help="make a new recovery key (every device keeps syncing; the old words stop working)")
+    shown_key.add_argument("--dry-run", action="store_true", help="with --replace: list the devices kept and left out; change nothing")
+    shown_key.add_argument("--in-settings", action="store_true",
+                           help="with --replace: never print or write the words; Settings shows them (Show new key…)")
     approve = commands.add_parser("approve")
     approve.add_argument("join")
     approve.add_argument("--code", required=True)
@@ -195,6 +198,19 @@ def main(argv: list[str] | None = None) -> int:
             print("Confirmed; this device joins once it is approved." if view.state in {"confirmed", "approved"}
                   else "Stopped. Ask again from the start.")
             return 0 if arguments.answer == "yes" else 1
+        elif arguments.command == "recovery-key" and arguments.replace and arguments.dry_run:
+            kept, left_out = sync.account.replace_recovery_preview()
+            names = {d["device"]: d.get("name") or d["device"] for d in sync.account.state().get("devices", [])}
+            print("Kept: " + ", ".join(names.get(d, d) for d in kept))
+            print("Left out: " + (", ".join(names.get(d, d) for d in left_out) or "none"))
+        elif arguments.command == "recovery-key" and arguments.replace and arguments.in_settings:
+            with sync.exclusive():
+                epoch, _words, left_out = sync.account.replace_recovery()
+            # The words stay in this device's keystore; the "new recovery key" notice stays until Settings shows them.
+            print(f"The recovery key was replaced (epoch {epoch}); the old words open nothing now. "
+                  "Open Settings › Luma account › Sync › Show new key… to see the new words.")
+            if left_out:
+                print(f"Left out: {len(left_out)} device(s) that joined while the old key was valid and this device never saw.")
         elif arguments.command == "recovery-key" and arguments.replace:
             with _WordsFile(arguments.words_file) as words_file:
                 with sync.exclusive():

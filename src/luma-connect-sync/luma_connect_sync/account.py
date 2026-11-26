@@ -384,6 +384,21 @@ class Account:
             self.local.put("recovery_replaced", {"epoch": new.epoch, "at": int(time.time())})
         return new.epoch, words
 
+    def _left_out(self, bundle, members: dict) -> set[str]:
+        """Devices a new recovery key leaves out (review S2): joined during this epoch, never counted by this one."""
+        seen = self.local.get("known_members", {})
+        known = set(seen.get("members", [])) if seen.get("epoch") == bundle.epoch else set()
+        return {d for d in members if d not in bundle.members and d not in known and d != self.device}
+
+    def replace_recovery_preview(self) -> tuple[list[str], list[str]]:
+        """(kept, left out) if the recovery key were replaced now; nothing changes."""
+        bundle = self.bundle()
+        if bundle is None:
+            raise SyncStateError("join_again", "This device has no account key.")
+        current = self.members(bundle)          # first, as replace_recovery: this records who this device counts
+        late = self._left_out(bundle, self.members(bundle, keep_removed=True))
+        return sorted(d for d in current if d not in late), sorted(late)
+
     def replace_recovery(self) -> tuple[int, list[str], list[str]]:
         """A new recovery key, every device kept: a new account key epoch made with new recovery entropy, so the old
         words open nothing from then on (a key that was seen, photographed or written somewhere unsafe).
@@ -398,9 +413,7 @@ class Account:
         # The Hub takes a replacement only when every member gets the new key: those to leave out (S2) are removed
         # first, through the same route as any removal.
         members = self.members(bundle, keep_removed=True)
-        seen = self.local.get("known_members", {})
-        known = set(seen.get("members", [])) if seen.get("epoch") == bundle.epoch else set()
-        late = {d for d in members if d not in bundle.members and d not in known and d != self.device}
+        late = self._left_out(bundle, members)
         for device in sorted(late):
             self.local.put("removed", sorted(set(self.local.get("removed", [])) | {crypto.removal(device, members[device]["sign"])}))
             self.hub.revoke(device)

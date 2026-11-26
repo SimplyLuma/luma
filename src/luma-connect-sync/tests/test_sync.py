@@ -139,6 +139,8 @@ class KeyTests(Base):
         a.account.finish_setup(pending, {i: pending.words[i - 1] for i in pending.check})
         self.joined(a, b)
         a.engine.save("apps", "flatpak:org.example.One", {"kind": "flatpak", "id": "org.example.One"})
+        self.assertEqual(a.account.replace_recovery_preview(), (sorted([a.hub.device, b.hub.device]), []), "a preview changes nothing")
+        self.assertEqual(a.account.bundle().epoch, 1)
         epoch, words, left_out = a.account.replace_recovery()
         self.assertEqual((epoch, left_out), (2, []))
         self.assertNotEqual(words, pending.words)
