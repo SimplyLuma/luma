@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.112%{?dist}
+Release:        1.luma.113%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -444,7 +444,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
-* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.113
 - A finished restore closes to a notification, "Your apps are ready", with
   Show to open the list again; Valet can be started for it over D-Bus
   (io.luma.Valet.service).
