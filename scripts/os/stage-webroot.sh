@@ -50,7 +50,10 @@ copy() {
   local source=$1 name=$2
   [ -d "$source" ] || return 0
   cp -al "$source" "$staging/os/$name"
-  rm -rf "$staging/os/$name/tmp" "$staging/os/$name/.lock" "$staging/os/$name"/.luma-* 2>/dev/null || true
+  # uncompressed-objects-cache is a local checkout cache (about 1 GB), never
+  # fetched by clients: it is not served and does not count against the origin.
+  rm -rf "$staging/os/$name/tmp" "$staging/os/$name/.lock" "$staging/os/$name"/.luma-* \
+    "$staging/os/$name/uncompressed-objects-cache" 2>/dev/null || true
 }
 copy "$LUMA_OS_ROOT/publish/public-repo" repo
 copy "$LUMA_OS_ROOT/publish/preview-repo" preview-repo
@@ -77,7 +80,13 @@ ln -sfn "generations/$(basename "$generation")" "$webroot/.current.new"
 mv -Tf "$webroot/.current.new" "$webroot/current"
 luma_os_log "webroot now serves $(basename "$generation")"
 
+# --keep N is a minimum: a generation the origin may still serve objects from
+# (luma_os_served_generations) is kept whatever N is, because sync-to-cdn.sh
+# prunes the origin to the union of those generations.
+mapfile -t served < <(luma_os_served_generations "$generations" "${DL_PRUNE_AFTER_HOURS:-20}")
 mapfile -t old < <(find "$generations" -mindepth 1 -maxdepth 1 -type d ! -name '*.partial' | LC_ALL=C sort | head -n -"$keep")
 for dir in "${old[@]}"; do
-  [ "$(readlink -f "$webroot/current")" = "$dir" ] || rm -rf -- "$dir"
+  [ "$(readlink -f "$webroot/current")" = "$dir" ] && continue
+  printf '%s\n' "${served[@]}" | grep -Fxq -- "$dir" && continue
+  rm -rf -- "$dir"
 done
