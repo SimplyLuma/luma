@@ -39,6 +39,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -147,7 +148,6 @@ def set_scale():
     xres, yres = RES.split("x")
     state = user("gdbus call --session --dest org.gnome.Mutter.DisplayConfig --object-path /org/gnome/Mutter/DisplayConfig "
                  "--method org.gnome.Mutter.DisplayConfig.GetCurrentState", timeout=60).stdout
-    import re
     serial = re.match(r"\(uint32 (\d+)", state).group(1)
     connector = re.search(r"\(\('([^']+)', '[^']*', '[^']*', '[^']*'\)", state).group(1)
     mode = next(m for m in re.findall(r"\('(" + xres + "x" + yres + r"@[0-9.]+)'", state))
@@ -205,6 +205,9 @@ def capture(stage, variant, scenario):
     states = scenario.get("phone_states") if phone and scenario.get("phone_states") else [s["name"] for s in scenario["states"]]
     size = vmc.get("phone_size") if phone else vmc.get("size")
     variant_theme(variant)
+    got = shell_eval("global.display.get_monitor_scale(0)")
+    if not re.search(r"'2(\.0)?'", got):
+        raise SystemExit(f"vm: the monitor scale is {got}, not 2")
     os.makedirs(os.path.join(stage, "shots", variant), exist_ok=True)
     xres, yres = (int(v) for v in RES.split("x"))
     for st in states:
