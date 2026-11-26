@@ -131,6 +131,30 @@ class CryptoTests(unittest.TestCase):
 
 
 class KeyTests(Base):
+    def test_replace_the_recovery_key_keeps_every_device(self) -> None:
+        """A key that was seen (a screenshot): new words, a new epoch, every device it knows keeps syncing, and the
+        old words join nothing any more."""
+        a, b, c = (self.device(n) for n in ("Desktop", "Laptop", "Spare"))
+        pending = a.account.begin_setup()
+        a.account.finish_setup(pending, {i: pending.words[i - 1] for i in pending.check})
+        self.joined(a, b)
+        a.engine.save("apps", "flatpak:org.example.One", {"kind": "flatpak", "id": "org.example.One"})
+        self.assertEqual(a.account.replace_recovery_preview(), (sorted([a.hub.device, b.hub.device]), []), "a preview changes nothing")
+        self.assertEqual(a.account.bundle().epoch, 1)
+        epoch, words, left_out = a.account.replace_recovery()
+        self.assertEqual((epoch, left_out), (2, []))
+        self.assertNotEqual(words, pending.words)
+        self.assertEqual(a.account.recovery_words(), words)
+        self.assertEqual(b.account.refresh(), "member")
+        self.assertEqual(b.account.bundle().epoch, 2, "the other device took the new key")
+        b.engine.fetch("apps")
+        self.assertEqual(b.engine.get("apps", "flatpak:org.example.One")[1]["id"], "org.example.One", "data stays readable")
+        self.assertTrue(a.local.get("recovery_replaced"), "the person is asked to write the new words down")
+        with self.assertRaises(SyncStateError):
+            c.account.join_with_recovery(pending.words)
+        c.account.join_with_recovery(words)
+        self.assertEqual(c.account.refresh(), "member")
+
     def test_setup_join_deny_recover_revoke(self) -> None:
         a, b, c, d = (self.device(n) for n in ("Desktop", "Laptop", "Phone", "ThinkPad"))
         self.assertEqual(a.account.refresh(), "new")
