@@ -6,6 +6,10 @@ Before=graphical-session-pre.target
 # overrides, autostart and user services away from every Flatpak, whatever its
 # bundle declares (luma_installer.flatpak_guard). Runs at sign-in and when
 # Flatpak's overrides change (luma-flatpak-guard.path); writes only what is missing.
+# A burst of Flatpak transactions (the first-boot app baseline, an update of every
+# application) triggers it once per transaction; a start rate limit would fail it and
+# the path unit with it, and changes would go unguarded until the next sign-in.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
