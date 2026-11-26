@@ -206,7 +206,7 @@ luma_assert_patch_series nautilus "$rpmbuild_dir/SPECS/nautilus.spec" \
     grep -Fq "The distro-wide palette and generic controls" style.css
     grep -Fq "nautilus-column-view" style.css
     grep -Fq "luma-column-header-icon" style.css
-    grep -Fq "luma-sidebar-section-heading" style.css
+    grep -Fq "filer-sidebar-section" style.css
     grep -Fq ".luma-files-window .luma-window-title" style.css
     strings ./usr/bin/nautilus >nautilus.strings
     grep -Fq "Column view of the current location" nautilus.strings
@@ -233,7 +233,7 @@ luma_assert_patch_series nautilus "$rpmbuild_dir/SPECS/nautilus.spec" \
     grep -Fq "luma-island-split" window.ui
     grep -Fq "<property name=\"overflow\">1</property>" window.ui
     grep -Fq "<property name=\"margin-top\">0</property>" window.ui
-    grep -Fq ".luma-sidebar-surface.luma-island" style.css
+    grep -Fq ".luma-navigation-sidebar.lumaui-sidebar-destinations" style.css
     grep -Fq "Name=Filer" ./usr/share/applications/org.gnome.Nautilus.desktop
     grep -aFq "luma-path-menu" ./usr/bin/nautilus
     grep -aFq "gtk_scrolled_window_set_propagate_natural_width" ./usr/bin/nautilus
