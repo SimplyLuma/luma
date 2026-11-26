@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.9%{?dist}
+Release:        1.luma.10%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -88,7 +88,7 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
-* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.10
 - Callers are named by their process, not their scope: the bus broker's pidfd,
   checked before and after reading /proc, and the executable compared by inode
   with a root-owned file. Key, join and Continue calls answer only GNOME Shell
