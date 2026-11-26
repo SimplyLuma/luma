@@ -246,7 +246,7 @@
       "about": "Places hidden with the shared F9 toggle",
       "spec": [
         {
-          "click": "#w-filer [data-lside]"
+          "key": "F9"
         }
       ],
       "gtk": [

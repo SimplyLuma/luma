@@ -20,8 +20,8 @@ platform_release=${LUMA_FILER_PLATFORM_RELEASE_OVERRIDE:-$LUMA_DEVELOPER_PLATFOR
 # The Filer release carries patches 0001 through filer_series_last in filename
 # order; later files stay in the tree for the next release and are held with
 # the reason below. filer_series_holds names any other held file, with why.
-filer_series_last=0160
-filer_series_hold_reason='beyond the complete series through 0160'
+filer_series_last=0162
+filer_series_hold_reason='beyond the complete series through 0162'
 filer_series_holds=()
 for tool in cpio git mktemp podman rpm2cpio sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || {
@@ -206,7 +206,7 @@ luma_assert_patch_series nautilus "$rpmbuild_dir/SPECS/nautilus.spec" \
     grep -Fq "The distro-wide palette and generic controls" style.css
     grep -Fq "nautilus-column-view" style.css
     grep -Fq "luma-column-header-icon" style.css
-    grep -Fq "luma-sidebar-section-heading" style.css
+    grep -Fq "filer-sidebar-section" style.css
     grep -Fq ".luma-files-window .luma-window-title" style.css
     strings ./usr/bin/nautilus >nautilus.strings
     grep -Fq "Column view of the current location" nautilus.strings
@@ -233,7 +233,7 @@ luma_assert_patch_series nautilus "$rpmbuild_dir/SPECS/nautilus.spec" \
     grep -Fq "luma-island-split" window.ui
     grep -Fq "<property name=\"overflow\">1</property>" window.ui
     grep -Fq "<property name=\"margin-top\">0</property>" window.ui
-    grep -Fq ".luma-sidebar-surface.luma-island" style.css
+    grep -Fq ".luma-navigation-sidebar.lumaui-sidebar-destinations" style.css
     grep -Fq "Name=Filer" ./usr/share/applications/org.gnome.Nautilus.desktop
     grep -aFq "luma-path-menu" ./usr/bin/nautilus
     grep -aFq "gtk_scrolled_window_set_propagate_natural_width" ./usr/bin/nautilus
