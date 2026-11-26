@@ -67,7 +67,7 @@
       "sources": [
         {
           "type": "archive",
-          "url": "https://github.com/SimplyLuma/Write/releases/download/v0.1.0/Write-0.1.0-lumaui-icons.tar.gz",
+          "url": "https://media.simplyluma.com/releases/Write/v0.1.0/Write-0.1.0-lumaui-icons.tar.gz",
           "sha256": "1d4ade487381ee7e3db15f1f3e387c203f49ec50409d05466298fc2b8c1d7dd8"
         }
       ],
@@ -83,7 +83,7 @@
       "sources": [
         {
           "type": "file",
-          "url": "https://github.com/SimplyLuma/Write/releases/download/v0.1.0/Write-0.1.0-screenshot.png",
+          "url": "https://media.simplyluma.com/releases/Write/v0.1.0/Write-0.1.0-screenshot.png",
           "sha256": "62c368d3820c3bbb3ec3c344cf635329fde419cf78748122ed2f8ef16b1bbe05",
           "dest-filename": "62c368d3820c3bbb3ec3c344cf635329fde419cf78748122ed2f8ef16b1bbe05.png"
         },
