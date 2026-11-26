@@ -218,7 +218,7 @@ class RunawayAgents:
         present = set()
         for unit in sample.units:
             present.add(unit.unit)
-            footprint = unit.memory + unit.swap
+            footprint = unit.owned + unit.swap      # never restart an agent for the disk cache it left
             history = self.history[unit.unit]
             history.append((now, footprint))
             while history and now - history[0][0] > GROWTH_WINDOW_SECONDS:
