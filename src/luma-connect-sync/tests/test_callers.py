@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -164,6 +165,48 @@ class PidReuse(unittest.TestCase):
         def broken():
             raise RuntimeError("no broker")
         self.assertEqual(callers.refusal(broken, trusted_only=False, name_owner=lambda _n: "", sender=":1.5")[0], "sandbox")
+
+
+@unittest.skipUnless(LINUX, "needs Linux /proc and pidfds")
+class DbusActivatedSettings(unittest.TestCase):
+    """Settings started by D-Bus activation runs in dbus-:1.2-org.gnome.Settings@0.service, a unit no name prefix
+    matched. The program and owning org.gnome.Settings decide, not the unit."""
+    CGROUP = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/dbus-:1.2-org.gnome.Settings@0.service\n"
+    LABEL = "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023"     # as measured on a Luma desktop
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="lcs-callers-"))
+        self.program = self.root / "gnome-control-center"
+        shutil.copy2(PYTHON, self.program)
+        self.child = sleeper(str(self.program))
+        real = callers.facts
+        self.facts = lambda pid, proc=callers.PROC: {**real(pid, proc), "cgroup": self.CGROUP, "label": self.LABEL}
+
+    def tearDown(self) -> None:
+        self.child.kill()
+        self.child.wait()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def ask(self, owner: str) -> tuple[str, str, int]:
+        pid = self.child.pid
+        with mock.patch.object(callers, "facts", self.facts):
+            return callers.refusal(lambda: (UID, pid, os.pidfd_open(pid), self.LABEL),
+                                   trusted_only=True, name_owner=lambda name: owner if name == "org.gnome.Settings" else "",
+                                   sender=":1.317", trusted={str(self.program): callers.TRUSTED_EXECUTABLES["/usr/bin/gnome-control-center"]},
+                                   root_uid=UID)
+
+    def test_settings_is_bound_to_its_bus_name(self) -> None:
+        self.assertEqual(callers.TRUSTED_EXECUTABLES["/usr/bin/gnome-control-center"], "org.gnome.Settings")
+
+    def test_activated_settings_owning_its_name_is_admitted(self) -> None:
+        found = self.facts(self.child.pid)
+        self.assertEqual(callers.unit(found), "dbus-:1.2-org.gnome.Settings@0.service")
+        self.assertEqual(callers.sandbox_reason(found), "")
+        self.assertEqual(self.ask(":1.317"), ("", "", self.child.pid))
+
+    def test_the_same_program_without_the_name_is_refused(self) -> None:
+        self.assertEqual(self.ask(":1.99")[:2], ("not_trusted", "does not own org.gnome.Settings"))
+        self.assertEqual(self.ask("")[:2], ("not_trusted", "does not own org.gnome.Settings"))
 
 
 class TestMachines(unittest.TestCase):
