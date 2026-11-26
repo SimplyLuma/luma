@@ -108,10 +108,10 @@
 @define-color luma_on_media_ink #f4f6f8;
 @define-color luma_on_media_contrast #191c21;
 @define-color luma_media_shadow #000000;
-@define-color luma_well rgba(20, 22, 26, 0.075);
-@define-color luma_well_ring rgba(20, 22, 26, 0.06);
-@define-color luma_well_shade rgba(20, 22, 26, 0.16);
-@define-color luma_well_lip rgba(255, 255, 255, 0.8);
+@define-color luma_well #eff0f3;
+@define-color luma_well_ring rgba(0, 0, 0, 0.075);
+@define-color luma_well_shade rgba(0, 0, 0, 0.06);
+@define-color luma_well_lip rgba(255, 255, 255, 0.9);
 @define-color luma_key #33353a;
 @define-color luma_key_end #191b1e;
 @define-color luma_key_ink #ffffff;

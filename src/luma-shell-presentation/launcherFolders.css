@@ -1,7 +1,9 @@
 /* LumaUI Desktop launcher and folder surfaces. One fill per painted surface. */
 .lumaui-drawer-backdrop { background-color: rgba(14,15,18,.38); }
 .lumaui-drawer-backdrop.luma-surface-light { background-color: rgba(18,20,24,.30); }
-.lumaui-drawer-search { border-radius: 14px; background-color: rgba(32,33,36,.60); border: 1px solid rgba(255,255,255,.14); padding: 0 14px; color: white; font-size: 14px; }
+/* The drawer search is the kit's Dark well (v73 --well, --well-edge; @luma_well, @luma_well_ring,
+ * @luma_well_shade in luma-appkit-dark-tokens.css). St draws one shadow: the ring is the border. */
+.lumaui-drawer-search { border-radius: 14px; background-color: #17191c; border: 1px solid rgba(0,0,0,.42); box-shadow: inset 0 1px 2px rgba(0,0,0,.35); padding: 0 14px; color: white; font-size: 14px; }
 .lumaui-drawer-search:focus { border-color: rgba(255,255,255,.30); }
 .lumaui-drawer-search StIcon { color: rgba(255,255,255,.65); }
 .lumaui-app-tile { padding: 0; border: 0; border-radius: 16px; background-color: transparent; }
