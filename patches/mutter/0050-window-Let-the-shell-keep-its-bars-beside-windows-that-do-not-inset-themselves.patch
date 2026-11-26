@@ -1,0 +1,475 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Wed, 25 Nov 2026 12:00:00 -0600
+Subject: [PATCH] window: Let the shell keep its bars beside windows that do
+ not inset themselves
+
+Luma's Tablet and Mobile presentations place every window fullscreen and
+draw a status bar and a home gesture bar over the screen's edges. A
+LumaUI window lays its content out clear of them; any other application
+drew its header under the clock.
+
+A client now says that it insets itself: luma_window_shape_v1 version 2
+set_insets_itself (double buffered, applied before the initial
+configure), or the _LUMA_WINDOW_INSETS_ITSELF CARDINAL property for X11
+clients. MetaWindow:insets-itself exposes it.
+
+meta_window_set_fullscreen_insets() keeps the top and bottom of the
+monitor clear of a window while it stays fullscreen, unless its client
+asked for fullscreen itself (MetaWindow:client-fullscreen, 0049), so a game
+or a video still covers the monitor. The insets come off the monitor area
+the fullscreen constraint fills, before the on-screen keyboard inset
+(0025), and yield to the window's minimum height, top last. 0 and 0, the
+default, keep upstream behaviour.
+
+A fullscreen client's commit took the size the constraints gave at that
+moment rather than the size of the configure it acked. When the insets
+changed between a configure and the commit acking it (the marker arriving
+with that commit, a mode change), the frame took a size the client had not
+drawn: its buffer was centred in the frame and, where the buffer was
+taller, hung past the frame's bottom under the gesture bar and off the
+monitor. The commit now takes the acked size; when the constraints have
+moved on since, a move-resize is queued, so the frame follows the client.
+---
+ src/core/constraints.c                  |  10 +++
+ src/core/window-private.h               |  16 ++++
+ src/core/window.c                       | 113 ++++++++++++++++++++++++
+ src/meta/window.h                       |   8 ++
+ src/wayland/meta-wayland-versions.h     |   2 +-
+ src/wayland/meta-wayland-window-shape.c |  49 +++++++++-
+ src/wayland/meta-wayland-window-shape.h |   3 +
+ src/wayland/meta-wayland-xdg-shell.c    |   2 +
+ src/wayland/meta-window-wayland.c       |  19 +++-
+ src/x11/atomnames.h                     |   1 +
+ src/x11/window-props.c                  |  17 ++++
+ 11 files changed, 237 insertions(+), 3 deletions(-)
+
+diff --git a/src/core/constraints.c b/src/core/constraints.c
+index 1f25d4c..06cae24 100644
+--- a/src/core/constraints.c
++++ b/src/core/constraints.c
+@@ -163,6 +163,10 @@ typedef struct
+   MetaMoveResizeFlags  flags;
+ } ConstraintInfo;
+ 
++static inline void get_size_limits (MetaWindow   *window,
++                                    MtkRectangle *min_size,
++                                    MtkRectangle *max_size);
++
+ static gboolean do_screen_and_monitor_relative_constraints (MetaWindow     *window,
+                                                             GList          *region_spanning_rectangles,
+                                                             ConstraintInfo *info,
+@@ -384,6 +388,7 @@ setup_constraint_info (MetaBackend         *backend,
+                        const MtkRectangle  *orig,
+                        MtkRectangle        *new)
+ {
++  MtkRectangle min_size, max_size;
+   MetaMonitorManager *monitor_manager =
+     meta_backend_get_monitor_manager (backend);
+   MetaLogicalMonitor *logical_monitor = NULL;
+@@ -527,6 +532,11 @@ setup_constraint_info (MetaBackend         *backend,
+       if (meta_window_is_fullscreen (window))
+         {
+           meta_window_adjust_fullscreen_monitor_rect (window, &info->entire_monitor);
++          /* The shell's own bars stay beside a window it made full screen,
++           * as far as the window can shrink. */
++          get_size_limits (window, &min_size, &max_size);
++          meta_window_apply_fullscreen_insets (window, &info->entire_monitor,
++                                               min_size.height);
+           /* A full-screen window ends above an on-screen keyboard. */
+           meta_display_apply_input_panel_inset (window->display,
+                                                 logical_monitor->number,
+diff --git a/src/core/window-private.h b/src/core/window-private.h
+index 505b340..a968aff 100644
+--- a/src/core/window-private.h
++++ b/src/core/window-private.h
+@@ -320,6 +320,17 @@ struct _MetaWindow
+    * alone. */
+   gboolean client_fullscreen;
+ 
++  /* Luma: whether the client lays the window out clear of bars the shell
++   * draws over the screen's edges (luma_window_shape_v1.set_insets_itself,
++   * _LUMA_WINDOW_INSETS_ITSELF). */
++  gboolean insets_itself;
++
++  /* Luma: what a fullscreen window keeps clear at the top and bottom of its
++   * monitor while its client has not asked for fullscreen itself
++   * (meta_window_set_fullscreen_insets()). */
++  int fullscreen_inset_top;
++  int fullscreen_inset_bottom;
++
+   MetaLogicalMonitorId *preferred_logical_monitor;
+ 
+   /* Area to cover when in fullscreen mode.  If _NET_WM_FULLSCREEN_MONITORS has
+@@ -712,6 +723,11 @@ void        meta_window_update_fullscreen_monitors (MetaWindow         *window,
+                                                     MetaLogicalMonitor *bottom,
+                                                     MetaLogicalMonitor *left,
+                                                     MetaLogicalMonitor *right);
++void        meta_window_set_insets_itself (MetaWindow *window,
++                                           gboolean    insets_itself);
++void        meta_window_apply_fullscreen_insets (MetaWindow   *window,
++                                                 MtkRectangle *rect,
++                                                 int           min_height);
+ 
+ gboolean    meta_window_has_fullscreen_monitors (MetaWindow *window);
+ 
+diff --git a/src/core/window.c b/src/core/window.c
+index 02cfcb8..6dda0a7 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -228,6 +228,7 @@ enum
+   PROP_DISPLAY,
+   PROP_EFFECT,
+   PROP_SUSPEND_STATE,
++  PROP_INSETS_ITSELF,
+   PROP_MAPPED,
+   PROP_MAIN_MONITOR,
+   PROP_TAG,
+@@ -522,6 +523,9 @@ meta_window_get_property (GObject         *object,
+     case PROP_EFFECT:
+       g_value_set_int (value, window->pending_compositor_effect);
+       break;
++    case PROP_INSETS_ITSELF:
++      g_value_set_boolean (value, window->insets_itself);
++      break;
+     case PROP_SUSPEND_STATE:
+       g_value_set_enum (value, priv->suspend_state);
+       break;
+@@ -715,6 +719,23 @@ meta_window_class_init (MetaWindowClass *klass)
+                           G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY |
+                           G_PARAM_STATIC_STRINGS);
+ 
++  /**
++   * MetaWindow:insets-itself:
++   *
++   * Whether the client lays the window out clear of bars a shell draws
++   * over the edges of the screen, such as a tablet's status bar and home
++   * gesture bar (luma_window_shape_v1.set_insets_itself for Wayland
++   * clients, the _LUMA_WINDOW_INSETS_ITSELF property for X11 clients). A
++   * shell that keeps its bars beside other windows
++   * (meta_window_set_fullscreen_insets()) leaves such a window the whole
++   * area.
++   */
++  obj_props[PROP_INSETS_ITSELF] =
++    g_param_spec_boolean ("insets-itself", NULL, NULL,
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY |
++                          G_PARAM_STATIC_STRINGS);
++
+   obj_props[PROP_DISPLAY] =
+     g_param_spec_object ("display", NULL, NULL,
+                          META_TYPE_DISPLAY,
+@@ -7801,6 +7822,98 @@ meta_window_set_client_fullscreen (MetaWindow *window,
+   window->client_fullscreen = fullscreen;
+   g_object_notify_by_pspec (G_OBJECT (window),
+                             obj_props[PROP_CLIENT_FULLSCREEN]);
++
++  /* The fullscreen insets apply only while the client has not asked. */
++  if (!window->constructing && !window->override_redirect &&
++      meta_window_is_fullscreen (window) &&
++      (window->fullscreen_inset_top > 0 || window->fullscreen_inset_bottom > 0))
++    meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
++}
++
++/* What the client says: from luma_window_shape_v1 or an X11 property. */
++void
++meta_window_set_insets_itself (MetaWindow *window,
++                               gboolean    insets_itself)
++{
++  insets_itself = !!insets_itself;
++  if (window->insets_itself == insets_itself)
++    return;
++
++  window->insets_itself = insets_itself;
++  g_object_notify_by_pspec (G_OBJECT (window),
++                            obj_props[PROP_INSETS_ITSELF]);
++}
++
++/**
++ * meta_window_get_insets_itself:
++ * @window: a #MetaWindow
++ *
++ * Returns: %TRUE if the client says it lays @window out clear of bars a
++ *   shell draws over the edges of the screen (#MetaWindow:insets-itself)
++ */
++gboolean
++meta_window_get_insets_itself (MetaWindow *window)
++{
++  g_return_val_if_fail (META_IS_WINDOW (window), FALSE);
++
++  return window->insets_itself;
++}
++
++/**
++ * meta_window_set_fullscreen_insets:
++ * @window: a #MetaWindow
++ * @top: what to keep clear at the top of the monitor, in layout coordinates
++ * @bottom: what to keep clear at the bottom of the monitor
++ *
++ * Keeps the top and bottom of its monitor clear of @window while it is
++ * fullscreen and its client has not asked for fullscreen itself
++ * (#MetaWindow:client-fullscreen). A shell that places every window
++ * fullscreen keeps its own bars beside those windows this way, while an
++ * application that asked for fullscreen (a game, a video) still covers the
++ * monitor. The window stays fullscreen; 0 and 0, the default, cover the
++ * monitor.
++ */
++void
++meta_window_set_fullscreen_insets (MetaWindow *window,
++                                   int         top,
++                                   int         bottom)
++{
++  g_return_if_fail (META_IS_WINDOW (window));
++
++  top = MAX (top, 0);
++  bottom = MAX (bottom, 0);
++  if (window->fullscreen_inset_top == top &&
++      window->fullscreen_inset_bottom == bottom)
++    return;
++
++  window->fullscreen_inset_top = top;
++  window->fullscreen_inset_bottom = bottom;
++  if (!window->constructing && !window->override_redirect &&
++      meta_window_is_fullscreen (window) && !window->client_fullscreen)
++    meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
++}
++
++/* Takes the fullscreen insets off @rect, the monitor area fullscreen @window
++ * fills. Half the monitor always stays, and so does @min_height, the
++ * smallest frame height the window takes: a client cannot draw smaller, and
++ * a buffer taller than its frame would hang off the monitor's edges. The
++ * top inset (a status bar's clock) yields last. */
++void
++meta_window_apply_fullscreen_insets (MetaWindow   *window,
++                                     MtkRectangle *rect,
++                                     int           min_height)
++{
++  int top, bottom, spare;
++
++  if (window->client_fullscreen)
++    return;
++
++  spare = MAX (rect->height - MAX (min_height, 0), 0);
++  top = MIN (MIN (window->fullscreen_inset_top, rect->height / 4), spare);
++  bottom = MIN (MIN (window->fullscreen_inset_bottom, rect->height / 4),
++                spare - top);
++  rect->y += top;
++  rect->height -= top + bottom;
+ }
+ 
+ /**
+diff --git a/src/meta/window.h b/src/meta/window.h
+index 386943c..a9cbb84 100644
+--- a/src/meta/window.h
++++ b/src/meta/window.h
+@@ -343,6 +343,14 @@ META_EXPORT
+ void        meta_window_delete             (MetaWindow  *window,
+                                             guint32      timestamp);
+ 
++META_EXPORT
++gboolean    meta_window_get_insets_itself       (MetaWindow *window);
++
++META_EXPORT
++void        meta_window_set_fullscreen_insets   (MetaWindow *window,
++                                                 int         top,
++                                                 int         bottom);
++
+ META_EXPORT
+ guint       meta_window_get_stable_sequence (MetaWindow *window);
+ 
+diff --git a/src/wayland/meta-wayland-versions.h b/src/wayland/meta-wayland-versions.h
+index f13bab8..bfe4209 100644
+--- a/src/wayland/meta-wayland-versions.h
++++ b/src/wayland/meta-wayland-versions.h
+@@ -71,6 +71,6 @@
+ #define META_WL_FIXES_VERSION 1
+ #define META_WP_POINTER_WARP_VERSION 1
+ #define META_EXT_BACKGROUND_EFFECT_V1_VERSION 1
+-#define META_LUMA_WINDOW_SHAPE_V1_VERSION 1
++#define META_LUMA_WINDOW_SHAPE_V1_VERSION 2
+ #define META_LUMA_WINDOW_CAPTURE_V1_VERSION 1
+ #define META_ZWLR_LAYER_SHELL_V1_VERSION 5
+diff --git a/src/wayland/meta-wayland-window-shape.c b/src/wayland/meta-wayland-window-shape.c
+index 5e759cc..528b1de 100644
+--- a/src/wayland/meta-wayland-window-shape.c
++++ b/src/wayland/meta-wayland-window-shape.c
+@@ -52,6 +52,10 @@ typedef struct _MetaWaylandWindowShape
+   gboolean has_pending;
+   AspectRatio pending;
+   AspectRatio current;
++
++  /* set_insets_itself (version 2), double buffered like the ratio. */
++  gboolean has_pending_insets;
++  gboolean pending_insets_itself;
+ } MetaWaylandWindowShape;
+ 
+ static void
+@@ -72,7 +76,10 @@ window_shape_destructor (struct wl_resource *resource)
+       MetaWindow *window = meta_wayland_surface_get_window (shape->surface);
+ 
+       if (window && META_IS_WINDOW_WAYLAND (window) && !window->unmanaging)
+-        meta_window_wayland_set_aspect_ratio (window, 0, 0, 0, 0);
++        {
++          meta_window_wayland_set_aspect_ratio (window, 0, 0, 0, 0);
++          meta_window_set_insets_itself (window, FALSE);
++        }
+ 
+       g_object_steal_qdata (G_OBJECT (shape->surface), quark_window_shape);
+     }
+@@ -127,12 +134,52 @@ window_shape_unset_aspect_ratio (struct wl_client   *client,
+   shape->pending = (AspectRatio) { 0 };
+ }
+ 
++static void
++window_shape_set_insets_itself (struct wl_client   *client,
++                                struct wl_resource *resource,
++                                uint32_t            insets)
++{
++  MetaWaylandWindowShape *shape = wl_resource_get_user_data (resource);
++
++  if (insets != LUMA_WINDOW_SHAPE_V1_INSETS_NONE &&
++      insets != LUMA_WINDOW_SHAPE_V1_INSETS_SELF)
++    {
++      wl_resource_post_error (resource,
++                              LUMA_WINDOW_SHAPE_V1_ERROR_INVALID_INSETS,
++                              "invalid insets %u", insets);
++      return;
++    }
++
++  shape->has_pending_insets = TRUE;
++  shape->pending_insets_itself = insets == LUMA_WINDOW_SHAPE_V1_INSETS_SELF;
++}
++
+ static const struct luma_window_shape_v1_interface window_shape_interface = {
+   window_shape_destroy,
+   window_shape_set_aspect_ratio,
+   window_shape_unset_aspect_ratio,
++  window_shape_set_insets_itself,
+ };
+ 
++/* Called from the toplevel's apply_state, before the initial configure, so
++ * a window that insets itself is known as one from its first size on. */
++void
++meta_wayland_window_shape_apply_insets (MetaWaylandSurface *surface,
++                                        MetaWindow         *window)
++{
++  MetaWaylandWindowShape *shape;
++
++  if (!quark_window_shape)
++    return;
++
++  shape = g_object_get_qdata (G_OBJECT (surface), quark_window_shape);
++  if (!shape || !shape->has_pending_insets)
++    return;
++
++  shape->has_pending_insets = FALSE;
++  meta_window_set_insets_itself (window, shape->pending_insets_itself);
++}
++
+ /**
+  * meta_wayland_window_shape_apply:
+  * @surface: the surface of an xdg_toplevel
+diff --git a/src/wayland/meta-wayland-window-shape.h b/src/wayland/meta-wayland-window-shape.h
+index 0d1dde2..8267c4a 100644
+--- a/src/wayland/meta-wayland-window-shape.h
++++ b/src/wayland/meta-wayland-window-shape.h
+@@ -22,6 +22,9 @@
+ 
+ void meta_wayland_init_window_shape (MetaWaylandCompositor *compositor);
+ 
++void meta_wayland_window_shape_apply_insets (MetaWaylandSurface *surface,
++                                             MetaWindow         *window);
++
+ void meta_wayland_window_shape_apply (MetaWaylandSurface *surface,
+                                       MetaWindow         *window,
+                                       gboolean            has_new_geometry);
+diff --git a/src/wayland/meta-wayland-xdg-shell.c b/src/wayland/meta-wayland-xdg-shell.c
+index 1301861..e2637e2 100644
+--- a/src/wayland/meta-wayland-xdg-shell.c
++++ b/src/wayland/meta-wayland-xdg-shell.c
+@@ -990,6 +990,8 @@ meta_wayland_xdg_toplevel_apply_state (MetaWaylandSurfaceRole  *surface_role,
+     META_WAYLAND_SURFACE_ROLE_CLASS (meta_wayland_xdg_toplevel_parent_class);
+   surface_role_class->apply_state (surface_role, pending);
+ 
++  meta_wayland_window_shape_apply_insets (surface, window);
++
+   if (!xdg_surface_priv->configure_sent)
+     {
+       g_autoptr (MetaWindowConfig) window_config = NULL;
+diff --git a/src/wayland/meta-window-wayland.c b/src/wayland/meta-window-wayland.c
+index 54bf493..911928a 100644
+--- a/src/wayland/meta-window-wayland.c
++++ b/src/wayland/meta-window-wayland.c
+@@ -468,7 +468,24 @@ meta_window_wayland_move_resize_internal (MetaWindow                *window,
+       configuration = wl_window->last_acked_configuration;
+       if (configuration &&
+           configuration->config &&
+-          meta_window_config_get_is_fullscreen (configuration->config))
++          meta_window_config_get_is_fullscreen (configuration->config) &&
++          configuration->has_size)
++        {
++          /* The size the client acked, which it drew for, rather than what
++           * the constraints give now: they may have changed since that
++           * configure (the shell's fullscreen insets, an on-screen
++           * keyboard). Taking the new size here would leave the frame at a
++           * size the client never drew, with its old buffer centred in it
++           * and cut at the edges, and nothing would configure it again. */
++          new_width = configuration->width;
++          new_height = configuration->height;
++          if (new_width != constrained_rect.width ||
++              new_height != constrained_rect.height)
++            meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
++        }
++      else if (configuration &&
++               configuration->config &&
++               meta_window_config_get_is_fullscreen (configuration->config))
+         {
+           new_width = constrained_rect.width;
+           new_height = constrained_rect.height;
+diff --git a/src/x11/atomnames.h b/src/x11/atomnames.h
+index 615de67..f659b67 100644
+--- a/src/x11/atomnames.h
++++ b/src/x11/atomnames.h
+@@ -180,6 +180,7 @@ item(_LUMA_WINDOW_HIDDEN_FROM_CAPTURE)
+ item(_NET_WM_OPAQUE_REGION)
+ item(_NET_WM_FRAME_DRAWN)
+ item(_NET_WM_FRAME_TIMINGS)
++item(_LUMA_WINDOW_INSETS_ITSELF)
+ item(_NET_WM_WINDOW_OPACITY)
+ item(_NET_WM_WINDOW_TAG)
+ item(_NET_RESTACK_WINDOW)
+diff --git a/src/x11/window-props.c b/src/x11/window-props.c
+index 3af50cd..c944f93 100644
+--- a/src/x11/window-props.c
++++ b/src/x11/window-props.c
+@@ -1626,6 +1626,22 @@ reload_hidden_from_capture (MetaWindow    *window,
+   meta_window_set_hidden_from_capture (window, hidden);
+ }
+ 
++/* _LUMA_WINDOW_INSETS_ITSELF (CARDINAL): 1 says the client lays the window
++ * out clear of the shell's bars, like luma_window_shape_v1.set_insets_itself
++ * for Wayland clients; 0 or no property says it does not. */
++static void
++reload_insets_itself (MetaWindow    *window,
++                      MetaPropValue *value,
++                      gboolean       initial)
++{
++  gboolean insets_itself = FALSE;
++
++  if (value->type != META_PROP_VALUE_INVALID)
++    insets_itself = value->v.cardinal != 0;
++
++  meta_window_set_insets_itself (window, insets_itself);
++}
++
+ static void
+ reload_window_opacity (MetaWindow    *window,
+                        MetaPropValue *value,
+@@ -1779,6 +1795,7 @@ meta_x11_display_init_window_prop_hooks (MetaX11Display *x11_display)
+     { x11_display->atom__NET_WM_WINDOW_OPACITY, META_PROP_VALUE_CARDINAL, reload_window_opacity, LOAD_INIT | INCLUDE_OR },
+     { x11_display->atom__NET_WM_WINDOW_TAG,    META_PROP_VALUE_STRING, reload_toplevel_tag, LOAD_INIT },
+     { x11_display->atom__NET_WM_FULLSCREEN_MONITORS, META_PROP_VALUE_CARDINAL_LIST, reload_fullscreen_monitors, LOAD_INIT | INIT_ONLY },
++    { x11_display->atom__LUMA_WINDOW_INSETS_ITSELF, META_PROP_VALUE_CARDINAL, reload_insets_itself, LOAD_INIT },
+     { 0 },
+   };
+   MetaWindowPropHooks *table;

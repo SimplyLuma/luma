@@ -32,9 +32,14 @@
     every size it chooses for the window, including the sizes it sends while
     the user resizes the window interactively, so the content keeps its shape
     during the resize rather than after it.
+
+    Since version 2, a client can also say that it lays a toplevel out clear
+    of the bars a compositor draws over the edges of the screen (a status
+    bar, a home gesture bar), so that the compositor need not keep those
+    bars beside the window itself.
   </description>
 
-  <interface name="luma_window_shape_manager_v1" version="1">
+  <interface name="luma_window_shape_manager_v1" version="2">
     <description summary="create shape objects for toplevels">
       A global that gives toplevels a luma_window_shape_v1 object.
     </description>
@@ -67,10 +72,11 @@
     </request>
   </interface>
 
-  <interface name="luma_window_shape_v1" version="1">
+  <interface name="luma_window_shape_v1" version="2">
     <description summary="shape constraints of one toplevel">
       The shape constraints of the xdg_toplevel of one wl_surface. The
-      set_aspect_ratio and unset_aspect_ratio requests are double buffered:
+      set_aspect_ratio, unset_aspect_ratio and set_insets_itself requests
+      are double buffered:
       they take effect on the next wl_surface.commit, like
       xdg_toplevel.set_min_size. Once the surface is destroyed, requests are
       ignored; the object should then be destroyed.
@@ -79,6 +85,8 @@
     <enum name="error">
       <entry name="invalid_aspect_ratio" value="0"
              summary="width or height is zero, or a value is out of range"/>
+      <entry name="invalid_insets" value="1" since="2"
+             summary="set_insets_itself with an unknown value"/>
     </enum>
 
     <request name="destroy" type="destructor">
@@ -120,6 +128,36 @@
       <description summary="let the window take any shape again">
         Removes the aspect ratio set with set_aspect_ratio.
       </description>
+    </request>
+
+    <!-- Version 2 additions -->
+
+    <enum name="insets" since="2">
+      <entry name="none" value="0"
+             summary="the compositor keeps its bars beside the window"/>
+      <entry name="self" value="1"
+             summary="the window lays itself out clear of the bars"/>
+    </enum>
+
+    <request name="set_insets_itself" since="2">
+      <description summary="say whether the window keeps clear of system bars">
+        Some compositors draw bars over the edges of the screen while a
+        window fills it, such as a status bar along the top and a home
+        gesture bar along the bottom of a tablet or a phone. Such a
+        compositor keeps the bars beside a window it made fill the screen,
+        by giving it a smaller size, unless the window says with self that
+        it lays its own content out clear of them; that window gets the
+        whole area, bars included.
+
+        This says what the client does now: a client that keeps clear of
+        the bars only in some layouts sends self while it uses one of them
+        and none otherwise. A window the client itself made fullscreen gets
+        the whole screen either way. The default is none; destroying the
+        object restores it.
+
+        A value other than none or self is the invalid_insets error.
+      </description>
+      <arg name="insets" type="uint" enum="insets"/>
     </request>
   </interface>
 </protocol>

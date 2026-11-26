@@ -10,6 +10,17 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## November 25, 2026: windows that keep clear of the tablet and phone bars
+
+**Added**
+
+- [LumaUI in C](kit/lumaui-c.md#windows-that-keep-clear-of-the-tablet-and-phone-bars):
+  `luma_window_set_insets_itself()` and `luma_window_get_insets_itself()`
+  tell the Shell that a window keeps its content clear of the status bar and
+  the home gesture bar. LumaUI windows say so on their own while their
+  handheld frame is in use; every other window sits between the bars in
+  Tablet and Mobile (C `LUMA_UI_API_LEVEL` 14).
+
 ## November 25, 2026: editors that work on content in place
 
 **Added**

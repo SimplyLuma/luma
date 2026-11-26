@@ -451,7 +451,7 @@ index f13bab8..046bbc0 100644
 --- a/src/wayland/meta-wayland-versions.h
 +++ b/src/wayland/meta-wayland-versions.h
 @@ -74,3 +74,4 @@
- #define META_LUMA_WINDOW_SHAPE_V1_VERSION 1
+ #define META_LUMA_WINDOW_SHAPE_V1_VERSION 2
  #define META_LUMA_WINDOW_CAPTURE_V1_VERSION 1
  #define META_ZWLR_LAYER_SHELL_V1_VERSION 5
 +#define META_ORG_KDE_KWIN_APPMENU_VERSION 2

@@ -56,4 +56,35 @@ void luma_window_set_aspect_content(GtkWindow *window, GtkWidget *content);
  */
 gboolean luma_window_get_aspect_ratio_enforced(GtkWindow *window);
 
+/**
+ * luma_window_set_insets_itself:
+ * @window: a toplevel window
+ * @insets_itself: whether @window lays its content out clear of the status
+ *   bar and the home gesture bar
+ *
+ * Tells the compositor whether @window keeps its own content clear of the
+ * bars Luma's Tablet and Mobile modes draw over the screen's top and bottom
+ * edges. The Shell gives a window that does the whole screen, and keeps the
+ * bars beside every other window it places full screen.
+ *
+ * LumaUI calls this for its own windows (#LumaApplicationWindow and frames
+ * adopted with luma_application_window_frame_adopt()): %TRUE while their
+ * handheld frame, which keeps clear of the bars, is in use. An app calls it
+ * only for a window that insets itself in another way. The call may come
+ * before or after the window is shown; on Wayland it reaches the compositor
+ * with the window's next frame, and before its first one.
+ *
+ * Returns: %TRUE when the compositor was told (Luma's window-shape protocol
+ *   version 2 on Wayland, or the _LUMA_WINDOW_INSETS_ITSELF property on X11)
+ */
+gboolean luma_window_set_insets_itself(GtkWindow *window, gboolean insets_itself);
+
+/**
+ * luma_window_get_insets_itself:
+ * @window: a toplevel window
+ *
+ * Returns: what luma_window_set_insets_itself() last set for @window
+ */
+gboolean luma_window_get_insets_itself(GtkWindow *window);
+
 G_END_DECLS

@@ -17,7 +17,7 @@ import {peekNotificationLip} from 'resource:///org/gnome/shell/ui/lumaNotificati
 import {QuickMenuToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {SwipeTracker} from 'resource:///org/gnome/shell/ui/swipeTracker.js';
 import {barsStepAside, displayDensity, hiddenFromHome, homeLayout, inkFor, pageProgress, statusGlyph,
-    visiblePageRange} from './layout.js';
+    visiblePageRange, windowInsets} from './layout.js';
 import {bottomInset} from './keycap.js';
 import {bottomCornerClearance, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
 import {HandheldPowerButton} from './powerButton.js';
@@ -55,6 +55,17 @@ function move(actor, parent) {
 // for fullscreen. An older Mutter has no such property.
 function clientFullscreen(window) {
     return Boolean(window?.get_client_fullscreen?.());
+}
+
+// Mutter 0050: a window says it lays itself out clear of the status and
+// gesture bars (LumaUI), and a fullscreen window keeps the Shell's bars
+// clear. An older Mutter has neither; windows then cover the screen.
+function insetsItself(window) {
+    return Boolean(window?.get_insets_itself?.());
+}
+
+function setInsets(window, {top, bottom}) {
+    if (typeof window?.set_fullscreen_insets === 'function') window.set_fullscreen_insets(top, bottom);
 }
 
 function button(name, onClick, styleClass = '') {
@@ -289,11 +300,16 @@ export class Presentation {
             this._editor.cancel();
             this._refreshDisplayGeometry();
             this._refreshDensity();
+            this._syncAllInsets();
             this._tasks.layout();
             this._queueRebuild();
         });
         const themeContext = St.ThemeContext.get_for_stage(global.stage);
-        this._connect(themeContext, 'notify::scale-factor', () => this._queueRebuild());
+        this._connect(themeContext, 'notify::scale-factor', () => {
+            this._syncAllInsets();
+            this._tasks.layout();
+            this._queueRebuild();
+        });
         this._connect(themeContext, 'notify::font', () => this._queueRebuild());
         this._connect(global.display, 'window-created', (_display, window) => {
             this._watchInitialConfigure(window);
@@ -714,6 +730,7 @@ export class Presentation {
         this._releaseStatus();
         this._restoreMobileLockPanel();
         for (const [window, saved] of this._windows) {
+            setInsets(window, {top: 0, bottom: 0});
             if (!window.get_compositor_private()) continue;
             window.disconnect(saved.unmanagedId);
             window.disconnect(saved.identityId);
@@ -821,9 +838,12 @@ export class Presentation {
         // The client must draw its first buffer at its real fullscreen size.
         // Changing fullscreen at map is already too late: GTK has painted its
         // remembered windowed size and will expose it before the resize reply.
+        // A window that does not inset itself gets the area between the
+        // status bar and the home gesture bar (windowInsets()).
+        const {top, bottom} = this.windowInsets(window);
         config.set_is_fullscreen(true);
-        config.set_position(monitor.x, monitor.y);
-        config.set_size(monitor.width, monitor.height);
+        config.set_position(monitor.x, monitor.y + top);
+        config.set_size(monitor.width, monitor.height - top - bottom);
     }
 
     _manage(window) {
@@ -837,6 +857,7 @@ export class Presentation {
                 window.disconnect(this._windows.get(window).identityId);
                 const kept = this._windows.get(window);
                 kept.keepIds?.forEach(id => window.disconnect(id));
+                setInsets(window, {top: 0, bottom: 0});
                 if (kept.keepSource) GLib.source_remove(kept.keepSource);
                 this._tasks.unmanaged(window);
                 this._windows.delete(window);
@@ -864,12 +885,48 @@ export class Presentation {
             // takes the whole screen.
             if (typeof window.get_client_fullscreen === 'function') {
                 this._windows.get(window).keepIds.push(window.connect('notify::client-fullscreen', () => {
+                    this._syncInsets(window);
                     if (clientFullscreen(window) && this._tasks.groupFor(window)) this._tasks.fill(window);
                 }));
             }
+            if (typeof window.get_insets_itself === 'function')
+                this._windows.get(window).keepIds.push(window.connect('notify::insets-itself', () => this._syncInsets(window)));
         }
+        // Insets first, so the window's first fullscreen size has them.
+        this._syncInsets(window);
         if (!this._tasks.manage(window)) window.make_fullscreen();
         return true;
+    }
+
+    // Stage pixels a Shell-placed window keeps clear of the screen's edges:
+    // in Tablet and Mobile, a window that does not inset itself and did not
+    // ask for fullscreen sits between the status bar and the home gesture
+    // bar. Both bars span the primary display.
+    windowInsets(window) {
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        // A window not yet placed (its first configure) has no monitor yet.
+        const monitor = window.get_monitor();
+        const handheld = this._windows.has(window) && !this._destroyed &&
+            (monitor < 0 || monitor === Main.layoutManager.primaryIndex);
+        return windowInsets(handheld ? this.mode : 'desktop', {insetsItself: insetsItself(window),
+            clientFullscreen: clientFullscreen(window), status: STATUS_HEIGHT * scale, gesture: GESTURE_HEIGHT * scale});
+    }
+
+    _syncInsets(window) {
+        const saved = this._windows.get(window);
+        const before = saved?.insets;
+        const insets = this.windowInsets(window);
+        setInsets(window, insets);
+        if (saved) saved.insets = insets;
+        // A side-by-side pair is placed by the Shell, not Mutter.
+        const active = this._tasks?.active;
+        if (before && (before.top !== insets.top || before.bottom !== insets.bottom) &&
+            active && (active.left === window || active.right === window))
+            this._tasks.layout(this._tasks._layoutSplit);
+    }
+
+    _syncAllInsets() {
+        for (const window of this._windows.keys()) this._syncInsets(window);
     }
 
     // Tablet and Mobile give the screen to an application that asked for

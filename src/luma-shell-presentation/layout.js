@@ -249,6 +249,19 @@ export function barsStepAside(mode, {clientFullscreen = false, home = false, pee
 // application keeps its own controls below it.
 const PEEK_EDGE = 20;
 
+// What a window placed fullscreen in Tablet and Mobile keeps clear of the
+// screen's top and bottom edges (Mutter 0050 fullscreen insets), in stage
+// pixels: a window that does not say it insets itself (MetaWindow
+// insets-itself, which LumaUI sets) sits below the status bar (status: its
+// height) and above the home gesture bar (gesture: its height). An
+// application that asked for fullscreen has the whole screen while the bars
+// step aside.
+export function windowInsets(mode, {insetsItself = false, clientFullscreen = false, status = 0, gesture = 0} = {}) {
+    if ((mode !== 'tablet' && mode !== 'mobile') || insetsItself || clientFullscreen)
+        return {top: 0, bottom: 0};
+    return {top: Math.max(0, Math.round(status)), bottom: Math.max(0, Math.round(gesture))};
+}
+
 // Whether a pull starting at (x, y) and moving dy (positive: down) peeks
 // bars that stepped aside. status is where the hidden status bar sits.
 export function peekPull(x, y, dy, status, scale = 1) {

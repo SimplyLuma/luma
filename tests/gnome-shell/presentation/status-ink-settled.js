@@ -18,7 +18,7 @@ const Main={sessionMode:{isLocked:false,isGreeter:false}};
 const context=vm.createContext({GLib,Main,INK_SAMPLE_MS:400,INK_SETTLE_MAX_MS:2000});
 vm.runInContext(`this.Presentation=class{${source.slice(start,end)}}`,context);
 const home=new context.Presentation();
-Object.assign(home,{_inkSampleSource:0,_inkSampling:false,_home:{visible:false},_statusWindow:{},mode:'mobile',samples:0});
+Object.assign(home,{_inkSampleSource:0,_inkSampling:false,_home:{visible:false},_status:{visible:true},_statusWindow:{},mode:'mobile',samples:0});
 home._sampleInk=function(){this.samples++;};
 for(let i=0;i<120;i++){home._queueInkSample();advance(8);}
 assert.equal(home.samples,0,'no sample while the stage paints every frame');

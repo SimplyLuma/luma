@@ -1,6 +1,6 @@
 --- a/mutter.spec
 +++ b/mutter.spec
-@@ -29,13 +29,66 @@
+@@ -29,13 +29,67 @@
  
  Name:          mutter
  Version:       50.4
@@ -63,12 +63,13 @@
 +Patch1046:     0047-constraints-A-window-that-keeps-its-shape-keeps-it-in-tiles.patch
 +Patch1047:     0048-Let-a-configure-handler-restore-a-window-in-any-state.patch
 +Patch1048:     0049-window-Expose-the-client-s-own-fullscreen-request.patch
++Patch1049:     0050-window-Let-the-shell-keep-its-bars-beside-windows-that-do-not-inset-themselves.patch
 +Patch1050:     0051-Handheld-windows-no-client-maximize-and-the-shell-shows-menus.patch
 +Patch1051:     0052-wayland-Implement-org_kde_kwin_appmenu.patch
  
  
  BuildRequires: cvt
-@@ -169,6 +222,16 @@
+@@ -169,6 +223,16 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -85,7 +86,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -179,6 +242,29 @@
+@@ -179,6 +243,29 @@
  
  %find_lang %{name}
  
@@ -115,7 +116,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -200,6 +286,7 @@
+@@ -200,6 +287,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
