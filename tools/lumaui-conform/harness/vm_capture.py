@@ -23,7 +23,7 @@ the holder, unless --keep (then the next run reuses the running VM).
 Scenario, "vm" section:
   "launch": "gnome-control-center"        the command, started in the session with the env below
   "kill": "pkill -x gnome-control-c"      stops it between states
-  "window": "org.gnome.Settings"          app id or WM class of its window
+  "window": "org.luma.Settings.Fixture"   app id or WM class of its window (as launched with the env)
   "size": [1062, 1720]                    window frame size in logical px (omit: the app's own)
   "phone_size": [400, 1720]               the same for --phone variants
   "wait": 12                              seconds from launch to shot
@@ -169,13 +169,14 @@ def move_pointer(x, y):
                                           {"type": "abs", "data": {"axis": "y", "value": y * 32767 // yres}}])
 
 
-def place(window, size):
+def place(window, size, move=True):
     w, h = size if size else (0, 0)
+    mv = ("try { w.unmaximize(); } catch (e) { try { w.unmaximize(3); } catch (e2) {} } "
+          f"const r0 = w.get_frame_rect(); w.move_resize_frame(false, 40, 48, {w} || r0.width, {h} || r0.height); "
+          "w.activate(global.get_current_time()); ") if move else ""
     js = ("(() => { const w = global.display.list_all_windows().find(m => [m.get_gtk_application_id(), m.get_wm_class()]"
           f".some(v => (v || '').includes({json.dumps(window)}))); if (!w) return 'none'; "
-          "try { w.unmaximize(); } catch (e) { try { w.unmaximize(3); } catch (e2) {} } "
-          f"const r0 = w.get_frame_rect(); w.move_resize_frame(false, 40, 48, {w} || r0.width, {h} || r0.height); "
-          "w.activate(global.get_current_time()); const r = w.get_frame_rect(); return [r.x, r.y, r.width, r.height].join(','); })()")
+          f"{mv}const r = w.get_frame_rect(); return [r.x, r.y, r.width, r.height].join(','); }})()")
     return shell_eval(js)
 
 
@@ -201,6 +202,8 @@ def capture(stage, variant, scenario):
              f"sleep {vmc.get('wait', 12)}", timeout=120, check=False)
         rect = place(vmc["window"], size)
         time.sleep(3)
+        if "none" not in rect:  # the move/resize is asynchronous: report where the window ended up
+            rect = place(vmc["window"], None, move=False)
         move_pointer(xres - 4, yres - 4)
         time.sleep(1)
         png = os.path.join(stage, "shots", variant, f"{st}.png")

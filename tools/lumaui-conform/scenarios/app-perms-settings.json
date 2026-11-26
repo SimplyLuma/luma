@@ -33,7 +33,7 @@
   "about": "VM route (vm-capture.sh): Settings from the nightly pool on the test VM at scale 2, the window 1062 logical px wide so the page column is the reference's 820 (phone: 400, the list-first page), cropped to #stage aligned on the content group.",
   "launch": "gnome-control-center",
   "kill": "pkill -x gnome-control-c",
-  "window": "org.gnome.Settings",
+  "window": "org.luma.Settings.Fixture",
   "size": [
    1062,
    1720
