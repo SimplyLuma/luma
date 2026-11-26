@@ -395,7 +395,16 @@ class Account:
         if bundle is None:
             raise SyncStateError("join_again", "This device has no account key.")
         before = set(self.members(bundle))
-        epoch, words = self.rekey(set(), crypto.new_recovery_entropy())
+        # The Hub takes a replacement only when every member gets the new key: those to leave out (S2) are removed
+        # first, through the same route as any removal.
+        members = self.members(bundle, keep_removed=True)
+        seen = self.local.get("known_members", {})
+        known = set(seen.get("members", [])) if seen.get("epoch") == bundle.epoch else set()
+        late = {d for d in members if d not in bundle.members and d not in known and d != self.device}
+        for device in sorted(late):
+            self.local.put("removed", sorted(set(self.local.get("removed", [])) | {crypto.removal(device, members[device]["sign"])}))
+            self.hub.revoke(device)
+        epoch, words = self.rekey(late, crypto.new_recovery_entropy())
         if not words:
             raise SyncStateError("busy", "Another device changed the keys at the same moment. Try again.")
         return epoch, words, sorted(before - set(self.members(self.bundle())))

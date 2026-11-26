@@ -226,7 +226,12 @@ class FakeHub:
                     raise Refused(400, "fields")
                 if self.verify:
                     if a["epoch"] and not a["rekey"]:
-                        raise Refused(403, "proof_required")
+                        # As the Hub: a recovery key replacement, wrapped to every member, needs no removal.
+                        if not (data.get("recovery") and data.get("recovery_auth_pub")):
+                            raise Refused(403, "proof_required")
+                        wrapped = {e["device"] for e in data["envelopes"]}
+                        if any(row["state"] == "member" and d not in wrapped for d, row in a["devices"].items()):
+                            raise Refused(409, "members_missing")
                     if a["epoch"] and me.get("cert_epoch") != a["epoch"]:
                         raise Refused(403, "not_member")
                     if not all(signed(me["sign_pub"], e["signature"], envelope_message(who["account"], e["device"], data["epoch"], e["ciphertext"]))
