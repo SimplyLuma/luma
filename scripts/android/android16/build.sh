@@ -56,7 +56,7 @@ if [ "$variant" = user ]; then
 fi
 mkdir -p /out
 for i in system vendor; do
-  if file "$out/$i.img" | grep -q 'Android sparse'; then simg2img "$out/$i.img" "/out/$i.img"; else cp "$out/$i.img" /out/; fi
+  if [ "$(head -c4 "$out/$i.img" | od -An -tx4 | tr -d ' ')" = ed26ff3a ]; then simg2img "$out/$i.img" "/out/$i.img"; else cp "$out/$i.img" /out/; fi
 done
 (cd /out && sha256sum system.img vendor.img > SHA256SUMS)
 printf 'BASE=LineageOS 23.2 9776e518 + Waydroid-ATV dd850b3d (pinned, proprietary projects excluded)\nLUNCH=%s\nKEYMINT=android.hardware.security.keymint-service.luma\nSIGNED=%s\n' "${LUMA_LUNCH:-lineage_waydroid_arm64_only-bp4a-user}" "$cert" > /out/BUILD-INFO
