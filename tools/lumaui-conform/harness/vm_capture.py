@@ -36,6 +36,7 @@ does it while staging).
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shlex
@@ -47,7 +48,6 @@ RIG = os.environ.get("LUMAUI_CONFORM_VM_RIG", "/srv/ssd-build/app-model-appdir")
 HOLDER = os.environ.get("LUMAUI_CONFORM_VM_HOLDER", "/srv/ssd-build/app-model-VM-HOLDER")
 RPMS = os.environ.get("LUMAUI_CONFORM_VM_RPMS", "")
 RES = os.environ.get("LUMAUI_CONFORM_VM_RES", "2560x3600")
-VNC = os.environ.get("LUMAUI_CONFORM_VM_VNC", "127.0.0.1::5980")
 GUEST_RIG = "/mnt/step3"
 USER = "luma-review"
 EXT = "lumaui-conform@projectluma.org"
@@ -169,6 +169,16 @@ def move_pointer(x, y):
                                           {"type": "abs", "data": {"axis": "y", "value": y * 32767 // yres}}])
 
 
+def shoot(png):
+    """The whole screen at full size through the Shell (allowed in unsafe mode). QEMU's VNC server
+    caps the framebuffer at 2160 rows, so a vncdo shot of a 3600-row screen is cut off."""
+    g = "/tmp/lc-shot.png"
+    r = user(f"rm -f {g}; gdbus call --session --dest org.gnome.Shell.Screenshot --object-path /org/gnome/Shell/Screenshot "
+             f"--method org.gnome.Shell.Screenshot.Screenshot false false {g} >/dev/null && base64 -w0 {g}", timeout=120)
+    with open(png, "wb") as f:
+        f.write(base64.b64decode(r.stdout.strip()))
+
+
 def place(window, size, move=True):
     w, h = size if size else (0, 0)
     mv = ("try { w.unmaximize(); } catch (e) { try { w.unmaximize(3); } catch (e2) {} } "
@@ -207,7 +217,7 @@ def capture(stage, variant, scenario):
         move_pointer(xres - 4, yres - 4)
         time.sleep(1)
         png = os.path.join(stage, "shots", variant, f"{st}.png")
-        subprocess.run(["vncdo", "-s", VNC, "capture", png], check=True, timeout=120)
+        shoot(png)
         tail = user(f"tail -2 /tmp/lc-{variant}-{st}.log", timeout=30, check=False).stdout.strip().replace("\n", " | ")
         log(f"{variant} {st}: window {rect} -> {png} {tail[-160:]}")
     user(f"{vmc['kill']} >/dev/null 2>&1; true", timeout=30, check=False)
