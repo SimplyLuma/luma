@@ -18,7 +18,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, appdata, portal_secrets
+from . import apps, appdata, portal_secrets, sessions, settings_sync
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -27,7 +27,7 @@ from .keystore import KeystoreError, open_keystore
 
 log = logging.getLogger("luma-connect-sync")
 CATEGORIES = ("apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "wifi", "passwords", "browser")
-PHASE_ONE = {"apps", "app_data"}       # the others are kept as switches and sync from Phase 2
+PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES}   # the categories that sync today; Wi-Fi, passwords and the browser follow
 DEFAULT_OFF = {"wallpaper"}
 
 
@@ -54,7 +54,7 @@ def device_class() -> str:
 
 
 class Sync:
-    def __init__(self) -> None:
+    def __init__(self, apps=None) -> None:
         registration = load_registration()
         if registration is None:
             raise SyncStateError("signed_out", "Sign in to Luma Connect first.")
@@ -68,9 +68,36 @@ class Sync:
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
-        self.watcher = None
+        self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device, self.devices)
+        self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
+        self._watcher = None
         self.events: list[tuple[str, tuple]] = []
         self.last: dict[str, object] = self.local.get("last", {})
+        self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
+        if self.apps_api is not None:
+            self.apps_api.attach(self)
+
+    def device_map(self) -> dict:
+        """Devices of the account as the apps API shows them, from the last cycle (no Hub request)."""
+        return self.local.get("apps_devices", {})
+
+    @property
+    def watcher(self):
+        return self._watcher
+
+    @watcher.setter
+    def watcher(self, watcher) -> None:
+        # The service's watcher also wakes a cycle when a synced setting changes here.
+        self._watcher = watcher
+        if watcher is not None and hasattr(watcher, "watch_settings"):
+            try:
+                watcher.watch_settings(self.system_settings.schemas())
+            except Exception as error:  # noqa: BLE001 - no GSettings here: the 5-minute look still finds changes
+                log.warning("Settings changes aren't watched: %s", error)
+
+    def _setting_categories(self) -> set[str]:
+        categories = self.settings()["categories"]
+        return {name for name in settings_sync.CATEGORIES if categories.get(name)}
 
     # ------------------------------------------------------------ settings on this device
     def settings(self) -> dict:
@@ -111,19 +138,37 @@ class Sync:
             if self.watcher is None or self.watcher.quiet(app):
                 parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns), sort_keys=True))
                 parts.append(json.dumps(portal_secrets._stamp(target.app)))   # sign-ins change without the synced folder changing
+        try:
+            parts.append(self.system_settings.fingerprint(self._setting_categories()))
+        except Exception:  # noqa: BLE001 - no GSettings (a test or a broken session): nothing to compare
+            pass
         return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
     def idle(self, remote_seq: int | None) -> bool:
         """Nothing new on the Hub since the last full cycle, and nothing new here: skip the cycle entirely."""
         if remote_seq is None or remote_seq != self.local.get("cycle_seq"):
             return False
+        if self.apps_cycle is not None and self.apps_cycle.has_work():
+            return False
+        if self.waiting_and_quiet():
+            return False
         return self.local_fingerprint() == self.local.get("cycle_local")
+
+    def waiting_and_quiet(self) -> bool:
+        """Newer state waited on an app that is quiet now (it may have closed while the last cycle ran)."""
+        for app in appdata.targets(self.hub.device):
+            if self.appdata.info(app).get("state") == "waiting" and (self.watcher.quiet(app) if self.watcher else app not in quiet_points.running()):
+                return True
+        return False
 
     def cycle(self, *, only_app: str | None = None, remote_seq: int | None = None) -> dict:
         settings = self.settings()
         started = time.time()
         if only_app is None and self.idle(remote_seq):
             return self.last
+        if not self.account.activated():
+            # Off until the person turns it on here: no Hub request, no network at all.
+            return self._record("new", "Sync is off on this device.")
         with self.exclusive():
             try:
                 standing = self.account.refresh()
@@ -133,6 +178,9 @@ class Sync:
             except HubError as error:
                 if error.status == 401:
                     return self._record("revoked", "This device was removed from Luma Connect.")
+                if error.code == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
+                    return self._record("attention", "Sync isn't open to this account yet. Everything on this device stays.",
+                                        code="not_enabled")
                 raise
             except SyncStateError as error:
                 return self._record("attention", str(error), code=error.code)
@@ -140,17 +188,28 @@ class Sync:
                 return self._record("attention", str(error), code="keys_unreadable")
             if standing == "revoked":
                 self.account.forget()
+                if self.apps_api is not None:
+                    self.apps_api.forget_all()       # §9.5: a removed device drops every app mirror
                 return self._record("revoked", "This device no longer syncs. Everything on it stays.")
             if standing != "member":
                 return self._record(standing, "")
             if not settings["enabled"]:
                 return self._record("paused", "Sync is off on this device.")
+            if self.last.get("state") == "new":
+                self._record("syncing", "")         # the first cycle after turning Sync on can take a while
             try:
                 self._joins()
                 if settings["categories"]["apps"] and not only_app:
                     self.sync_apps()
                 if settings["categories"]["app_data"]:
                     self.sync_appdata(only_app)
+                if not only_app and self._setting_categories():
+                    self.sync_settings()
+                if only_app is None:
+                    self.sessions.publish()
+                if self.apps_cycle is not None and not only_app:
+                    self._remember_devices()
+                    self.apps_cycle.run()
             except Offline as error:
                 return self._record("offline", str(error))
             except HubError as error:
@@ -171,7 +230,9 @@ class Sync:
             return self._record("up_to_date", "", seconds=round(time.time() - started, 2))
 
     def _record(self, state: str, detail: str, **extra) -> dict:
-        self.last = {"state": state, "detail": detail, "at": int(time.time()), **extra}
+        prev = self.local.get("last", {})
+        since = prev.get("since", prev.get("at")) if prev.get("state") == state else int(time.time())
+        self.last = {"state": state, "detail": detail, "at": int(time.time()), "since": since, **extra}
         if state == "up_to_date":
             self.last["last_sync"] = int(time.time())
         else:
@@ -235,6 +296,7 @@ class Sync:
     # ------------------------------------------------------------ app data
     def sync_appdata(self, only_app: str | None = None) -> None:
         targets = appdata.targets(self.hub.device)
+        waiting: set[str] = set()
         for app, target in sorted(targets.items()):
             if only_app and app != only_app:
                 continue
@@ -251,8 +313,28 @@ class Sync:
                     raise
                 log.info("%s: waiting for its zone key to be replaced", app)
                 continue
+            if state == "waiting" and not quiet:
+                waiting.add(app)
             if state != before:
                 self.emit("RestoreChanged", app)
+        if waiting and self.watcher is not None:
+            self.watcher.wait_for(waiting)      # applied when each is quiet, whether or not its close is seen
+
+    # ------------------------------------------------------------ settings, appearance, wallpaper, keyboard
+    def sync_settings(self) -> None:
+        try:
+            counts = self.system_settings.run(self._setting_categories())
+        except ImportError as error:            # pragma: no cover - an image without PyGObject
+            log.warning("Settings don't sync on this device: %s", error)
+            return
+        if counts["applied"] or counts["sent"]:
+            log.info("Settings: %d from other devices, %d sent", counts["applied"], counts["sent"])
+        self.local.put("settings_last", {**counts, "at": int(time.time())})
+
+    def _remember_devices(self) -> None:
+        devices = {d["device"]: {"name": d.get("name", ""), "class": d.get("class", "computer"), "last_seen": d.get("last_seen_at") or 0}
+                   for d in self.account.state(fresh=False).get("devices", []) if d.get("state") != "revoked"}
+        self.local.put("apps_devices", devices)
 
     # ------------------------------------------------------------ joins (existing devices)
     def _joins(self) -> None:
@@ -284,11 +366,19 @@ class Sync:
         self.local.put("suspicious", sorted(d for d, row in names.items() if row["state"] == "member" and d not in members))
 
     # ------------------------------------------------------------ what the UI reads
+    def probe_account(self) -> dict:
+        """One look at the account, asked for by the person turning Sync on here (Settings): does it have Sync, and is
+        this device in it. Doesn't turn Sync on, and keeps nothing; until then the service makes no Hub request."""
+        hub = self.account.state()
+        mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
+        return {"set_up": bool(hub.get("epoch")), "member": bool(mine and mine.get("state") == "member")}
+
     def state(self) -> dict:
         last = dict(self.local.get("last", {}))
         settings = self.settings()
         try:
-            hub = self.account.state(fresh=False) if self.account._state else self.account.state()
+            hub = {} if not self.account.activated() else \
+                self.account.state(fresh=False) if self.account._state else self.account.state()
         except (Offline, HubError):
             hub = {}
         usage = hub.get("usage") or {}
@@ -296,14 +386,14 @@ class Sync:
         attention = None
         replaced = self.local.get("recovery_replaced")
         if state == "revoked":
-            attention = {"reason": "revoked", "detail": last.get("detail", "")}
+            attention = {"reason": "revoked", "detail": last.get("detail", ""), "at": last.get("since", last.get("at"))}
         elif replaced:
             # Review S1: never silent. Shown until the person reads the new words (RevealRecoveryKey) and acknowledges.
             attention = {"reason": "new_recovery_key", "at": replaced.get("at"),
                          "detail": "Your recovery key was replaced when the device that kept it was removed. "
                                    "Write down the new one; the old words no longer work."}
-        elif last.get("code") == "keys_unreadable":
-            attention = {"reason": "keys_unreadable", "detail": last.get("detail", "")}
+        elif last.get("code") in {"keys_unreadable", "not_enabled"}:
+            attention = {"reason": last["code"], "detail": last.get("detail", "")}
         elif last.get("code") == "quota":
             attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}
         conflicts = [c for c in self.local.get("conflicts", []) if time.time() - c["at"] < 86400]
@@ -314,13 +404,20 @@ class Sync:
                  "pending": "joining", "revoked": "attention", "attention": "attention"}.get(state, "syncing")
         if attention and shown == "up_to_date":
             shown = "attention"
+        mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
         return {"state": shown, "detail": last.get("detail", ""), "attention": attention, "last_sync": last.get("last_sync"),
+                # For Settings: turning Sync on sets the account up (no epoch yet) or asks to join it.
+                "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked",
+                "device_name": self.hub.registration.name,
+                "recovery": {"saved_at": self.local.get("recovery_saved_at")},
                 "enabled": settings["enabled"], "categories": settings["categories"], "phase_one": sorted(PHASE_ONE),
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
                 "join_requests_held": self.local.get("join_requests_held", 0)}
 
     def devices(self) -> list[dict]:
+        if not self.account.activated():
+            return []
         hub = self.account.state()
         return [{"device": d["device"], "name": d["name"], "class": d.get("class", "computer"), "state": d["state"],
                  "this_device": d["device"] == self.hub.device, "last_sync": (d.get("last_seen_at") or 0) // 1000 or None}
@@ -350,8 +447,11 @@ class Sync:
                 state, progress = "waiting", None
             else:
                 progress = None
+            record = entry.get("record") or {}
             rows.append({"app": app, "name": entry.get("name") or app, "kind": entry.get("kind"), "state": state,
-                         "progress": progress, "reason": entry.get("reason", "")})
+                         "progress": progress, "reason": entry.get("reason", ""),
+                         # The device the app came from (ListDevices names it) and, while its data comes over, its size.
+                         "from": record.get("from"), "bytes": data.get("total") if state == "restoring" else None})
         return rows
 
     def _kv_prefix(self, prefix: str) -> dict:
@@ -361,3 +461,33 @@ class Sync:
 
 
 __all__ = ["Sync", "SyncStateError", "KeystoreError", "CATEGORIES"]
+
+
+
+def apps_state_directory() -> Path:
+    """The apps API's own folder: not per registration, so an app's data here outlives signing out and in."""
+    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    return base / "luma" / "connect-sync" / "apps"
+
+
+def make_apps():
+    """The apps API (ADR-057) on this device, signed in or not: (AppsApi, AppsCycle), or (None, None) if it can't load."""
+    try:
+        from .apps_api.api import AppsApi
+        from .apps_api.cycle import AppsCycle
+        from .apps_api.metrics import Metrics
+        from .apps_api.registry import Registry
+    except ImportError as error:          # pragma: no cover - a broken install
+        log.error("The apps API is unavailable: %s", error)
+        return None, None
+    base = apps_state_directory()
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    klass = device_class()
+    from .apps_api.metrics import REPORT_URL
+    from .apps_api.registry import REGISTRY_URL
+    # The URLs may point at a test Hub (two-VM proof); what is accepted is still decided by the registry key on the image.
+    api = AppsApi(engine=None, account=None, local=LocalState(base / "state.sqlite"), device="", device_name=socket.gethostname(),
+                  device_class=klass, folder=base / "stores",
+                  registry=Registry(base / "registry", url=os.environ.get("LUMA_SYNC_REGISTRY_URL") or REGISTRY_URL),
+                  metrics=Metrics(base / "metrics.sqlite", klass, report_url=os.environ.get("LUMA_SYNC_METRICS_URL") or REPORT_URL))
+    return api, AppsCycle(api)

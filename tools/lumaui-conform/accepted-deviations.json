@@ -637,6 +637,400 @@
       "prop": "^radius$",
       "spec_value": "^0$",
       "gtk_value": "^18$"
+    },
+    {
+      "id": "overlay-perms-lone-row",
+      "doc": "lumaui-deviations.md: Settings Display over other apps (overlay-perms-*)",
+      "apps": ["settings-overlay-perms"],
+      "states": ["list"],
+      "reason": "Not allowed holds one row. GTK clips it with its group's 16 px corners and the comparator gives that clip, and the standard Settings group's filled well behind it, to the row; the reference row is transparent over a hairline card. The two-row Allowed group draws the same and is not reported.",
+      "subject": "^switch \"Playground\"$",
+      "prop": "^(radius|surface colour)$"
+    },
+    {
+      "id": "overlay-perms-hero-wash",
+      "doc": "lumaui-deviations.md: Settings Display over other apps (overlay-perms-*)",
+      "apps": ["settings-overlay-perms"],
+      "states": ["app"],
+      "reason": "The reference is the page alone, on a plain stage. Settings draws Apps' page wash (hue 300) behind the page, and in light the app hero's translucent well and its Open key take a little of it.",
+      "subject": "^(card \"Diskord\"|button \"Open\")$",
+      "prop": "^surface colour$",
+      "max_delta": 5
+    },
+    {
+      "id": "island-fill-shell-material",
+      "doc": "lumaui-deviations.md: Layer permissions status cell",
+      "reason": "Island fill = shell island material: the status island's fill is the Shell's own island material, and the reference's placeholder fill was never part of the design (layer permissions, review 1). The cell compare covers the cell's own pixels: the icons with their 1.5-2 px violet rings, the stack and the +N square. The 3 px separation ring outside them is rgba(0,0,0,.35) over the island, so it shows the island material and is masked with it.",
+      "mode": "pixel",
+      "apps": ["overlay-indicator", "overlay-indicator-tv"],
+      "states": "^cell-",
+      "scope": "cell",
+      "pad": 2
+    },
+    {
+      "id": "cell-text-aa",
+      "doc": "lumaui-deviations.md: Layer permissions status cell",
+      "reason": "Antialiasing of the 16 px icons, their whole-pixel rings and the 9 px +N on the cell; accepted only while the mean ΔE over the cell's own pixels stays at or under 3 (layer permissions, review 1).",
+      "mode": "pixel",
+      "apps": ["overlay-indicator", "overlay-indicator-tv"],
+      "states": "^cell-",
+      "max_mean": 3,
+      "waive_over10": true
+    },
+    {
+      "id": "translucent-shell-material",
+      "doc": "lumaui-deviations.md: Translucent shell material (layer permissions)",
+      "reason": "The Shell's translucent material is canonical (layer permissions, review 3 and the standard-banner ruling of 22 Nov): the banner's surface (over the home screen on a phone), its button fills (white at 10% over the banner) and the badge ring are translucent material, which the reference does not draw. The offer is compared over its content only, in every posture: the icon and badge art, the text and the button labels.",
+      "mode": "pixel",
+      "apps": ["overlay-offer-tv"],
+      "states": "^(overlay|panel|background|keyboard)$",
+      "scope": "content",
+      "pad": 1
+    },
+    {
+      "id": "shell-banner-art-and-controls",
+      "doc": "lumaui-deviations.md: Translucent shell material (layer permissions)",
+      "reason": "The offer is the Shell's standard banner (review 2): its tile and Settings badge are art (review 5) and its buttons are the banner's own controls, whose fills are material (22 Nov ruling); both are left out of the fill-heat check, the mean still counts them. Same rule as the app-permissions folder offer.",
+      "mode": "pixel",
+      "apps": ["overlay-offer-tv"],
+      "states": "^(overlay|panel|background|keyboard)$",
+      "fill_exclude": ["controls", "art"]
+    },
+    {
+      "id": "banner-button-width-follows-label-tv",
+      "doc": "lumaui-deviations.md: Translucent shell material (layer permissions)",
+      "reason": "The banner's actions are content-width: each button's width follows its label's advance, which differs between Pango and Chromium (the desktop ruling of 22 Nov, Not now about 1 px wider, an edge). At TV scale (x1.5) that difference puts the button edges a little over the 5% edge check.",
+      "mode": "pixel",
+      "apps": ["overlay-offer-tv"],
+      "states": "^(overlay|panel|background|keyboard)$",
+      "max_edge_over10": 0.07
+    },
+    {
+      "id": "translucent-shell-material-tv-popover",
+      "doc": "lumaui-deviations.md: Translucent shell material (layer permissions)",
+      "reason": "As translucent-shell-material: the TV popover is the Shell's translucent material over the wallpaper; compared over its content only.",
+      "mode": "pixel",
+      "apps": ["overlay-indicator-tv"],
+      "states": "^pop-[0-9]$",
+      "scope": "content",
+      "pad": 2
+    },
+    {
+      "id": "continue-banner-text-wrap",
+      "mode": "pixel",
+      "doc": "lumaui-deviations.md: Shell banner text",
+      "apps": ["continue-banner"],
+      "variants": ["light"],
+      "states": "^(partial|continued)$",
+      "max_fill_over10": 0.0075,
+      "reason": "Chromium and Pango break and antialias the banner's body differently: at the 314 px line Chromium carries \"2 apps\" of the partial result to its second line, where the shell keeps it on the first, and the continued notice's dark-on-light text differs by its antialiasing. Only these two light states' fill heat may reach 0.75 %; their mean and every other state are judged as built."
+    },
+    {
+      "id": "valet-keeps-its-header",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Spec section 1: the install sheet's header (icon, name, kind, publisher) stays as Valet has it, and so does the main column's surface (its recessed card under the app's lit header wash, as the targets show); the reference page draws its own header on a flat window fill. The sheet is compared over its permission blocks: the headings, the three cards, the chips, the device request, the Never line and the review strip (on a phone and a TV: the facts, headings and lists).",
+      "mode": "pixel",
+      "apps": ["app-perms-install", "app-perms-install-tv"],
+      "states": ".*",
+      "scope": "body",
+      "pad": 2
+    },
+    {
+      "id": "translucent-shell-material-folder-offer",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "As translucent-shell-material (layer permissions, review 3 item 3): the folder offer is the Shell's standard banner, whose material shows what is behind it and is canonical; the reference draws an opaque card. The surface is masked: compared over its content only (the app's tile and badge, the source, time, title and body each as wide as its words, and the two buttons), on every posture.",
+      "mode": "pixel",
+      "apps": ["app-perms-offer", "app-perms-offer-tv"],
+      "states": ".*",
+      "scope": "content",
+      "pad": 0
+    },
+    {
+      "id": "lumaui-controls-canonical",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 3 (as the mixer slider): LumaUI's real controls are canonical for #537, the radio dot's accent, the switch and button rims. Their pixels are left out of the fill-heat check; the mean still counts them.",
+      "mode": "pixel",
+      "apps": ["app-perms-settings", "app-perms-remove", "app-perms-remove-tv", "app-perms-install", "app-perms-install-tv"],
+      "states": ".*",
+      "fill_exclude": ["controls"]
+    },
+    {
+      "id": "shell-banner-as-built",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 1: the shell's banner placement, type, badge and Not now width are accepted as built; the banner's buttons are left out of the fill-heat check, the mean still counts them.",
+      "mode": "pixel",
+      "apps": ["app-perms-offer", "app-perms-offer-tv"],
+      "states": ".*",
+      "fill_exclude": ["controls", "art"]
+    },
+    {
+      "id": "settings-page-wash",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 3: the page's top hue wash is Settings' own material and is masked, as shell material is: Settings is compared over its content (the header, hero, groups and notes), not the page surface around them, and the scenario leaves the wash's band (the island's top 300 px, where it also shows through the light cards) out of every score.",
+      "mode": "pixel",
+      "apps": ["app-perms-settings"],
+      "states": ".*",
+      "scope": "content",
+      "pad": 2
+    },
+    {
+      "id": "settings-card-rim-slip",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review 3 ruling: light Settings' all-files card below the masked wash band leaves only its bottom rim in the fill check; the ~27 hot pixels are that 1 px rim after a 1 px alignment slip, which counts as an edge.",
+      "mode": "pixel",
+      "apps": ["app-perms-settings"],
+      "variants": ["light"],
+      "states": "^all$",
+      "max_fill_over10": 0.006
+    },
+    {
+      "id": "tv-tile-edge-and-not-now-box",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "Review rulings: TV is the desktop at x1.5, so 1-2 px rims become up to 3 px. The tile's sub-pixel edge ring at x1.5 is a rim (scenario material: art ring 1.5 px each side), and Not now's slightly wider box with its designed focus ring are edges (edge pixels over ΔE 10 up to 10%).",
+      "mode": "pixel",
+      "apps": ["app-perms-offer-tv"],
+      "states": ".*"
+    },
+    {
+      "id": "phone-lip-buttons-over-the-home",
+      "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
+      "reason": "On a phone the lip's translucent material shows the home screen's widgets through the buttons' rims, so their edge pixels measure the backdrop, not the geometry. The buttons' boxes are checked by position instead (Allow at 60,76 and Not now at 123,76 within 1 px of the reference, anchored on the tile); their edge colour is not judged.",
+      "mode": "pixel",
+      "apps": ["app-perms-offer"],
+      "variants": ["dark-phone", "light-phone"],
+      "states": ".*",
+      "max_edge_over10": 1.0
+    },
+    {
+      "id": "sound-page-system-accent",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*); design review 1 (21 Nov), accepted as built",
+      "apps": ["sound-page"],
+      "reason": "Design review 1 accepted the system accent blue over the reference's: the current output's glyph, the sliders' fill and the Volume mixer link take -st-accent-color.",
+      "subject": ".",
+      "prop": "^(colour|color|surface colour|fill)$",
+      "max_delta": 12
+    },
+    {
+      "id": "sound-page-standard-slider",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*); design review 1 (21 Nov), accepted as built",
+      "apps": ["sound-page"],
+      "reason": "Design review 1 accepted each surface's standard slider: Quick Options draws the Shell's slider (its well, fill and 12 px knob with a 1 px edge), not the reference's.",
+      "subject": "slider",
+      "prop": "."
+    },
+    {
+      "id": "media-row-pause-glyph",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["media-row-compact", "media-row-touch"],
+      "reason": "The reference draws the Quick Options pause glyph as two CSS bars, which the spec capture does not list as an icon; the row draws the Lucide-derived lumaui-pause-filled icon in the same place.",
+      "subject": "^icon pause$",
+      "prop": "^extra$"
+    },
+    {
+      "id": "media-row-panel-chip",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["media-row-compact", "media-row-touch"],
+      "reason": "The raised play key is the toolkit's raised chip (@luma_chip); the reference's Quick Options sheet draws the Shell's own sheet chip, a slightly darker grey.",
+      "subject": "^button \"(Pause|Play)\"$",
+      "prop": "^surface colour$",
+      "max_delta": 6
+    },
+    {
+      "id": "mixer-group-wells",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["settings-volume-mixer"],
+      "reason": "Playing now and Other sounds sit in the standard Settings group, a filled well; the reference draws hairline cards on the page.",
+      "subject": "^card \"(God Only Knows|System sounds)\"$",
+      "prop": "^(background|surface colour)$"
+    },
+    {
+      "id": "mixer-group-wells-chip",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["settings-volume-mixer"],
+      "reason": "mixer-group-wells: a row's output picker is the plain fill over the well, not over the page.",
+      "subject": "^button \"Speakers\"$",
+      "prop": "^surface colour$",
+      "max_delta": 5
+    },
+    {
+      "id": "mixer-tiles-taller",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["settings-volume-mixer"],
+      "reason": "The output tiles are the Sound page's own, about 2 px taller than the reference's, so the hero is that much taller.",
+      "subject": "^card \"62%\"$",
+      "prop": "^size$",
+      "max_delta": 3
+    },
+    {
+      "id": "mixer-tiles-taller-below",
+      "doc": "lumaui-deviations.md: Settings Volume mixer (mixer-*)",
+      "apps": ["settings-volume-mixer"],
+      "reason": "mixer-tiles-taller: everything under the tiles sits up to 4 px lower (2.7 px from the tiles, the rest within the position tolerance).",
+      "subject": ".",
+      "prop": "^position$",
+      "max_delta": 4.1
+    },
+    {
+      "id": "connect-sync-caret",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet"],
+      "states": ["enter"],
+      "reason": "sheet.html draws the recovery key field's caret as a literal '|' at half opacity; GTK's text view draws a real caret, which the comparator does not read as text.",
+      "subject": "^text \"\\|\"$",
+      "prop": "^missing$",
+      "max_count": 1
+    },
+    {
+      "id": "connect-sync-card-names",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "settings.html draws switch rows as plain divs, so a card takes its first row's words as its name; in Settings that row is a switch named the same, and the comparator pairs the card with it. The card itself is drawn at the reference's size.",
+      "subject": "^card \"(Apps installed|Kiln|Off: each device keeps its own)\"$",
+      "prop": "^(size|position)$",
+      "max_count": 4
+    },
+    {
+      "id": "connect-sync-card-names-cut",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "states": ["sync-lower", "newkey-lower"],
+      "reason": "Ruling 2026-11-24 (Website), connect-sync-card-names on the six-row page: in the scrolled states the top edge cuts What syncs, whose first words showing are Apps installed's line; the reference names the card after them and the comparator pairs it with that row in Settings.",
+      "subject": "^card \"Installs them on your other computers · offered on other devices\"$",
+      "prop": "^(size|position)$",
+      "max_count": 2
+    },
+    {
+      "id": "connect-sync-restore-artwork",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["valet-restore"],
+      "reason": "restore.html draws Kiln as the kit's placeholder tile and Recipe Box with an app-window glyph; Valet draws Kiln's own artwork and a placeholder for an app it has no artwork for. One app icon each way, in the list's first column.",
+      "subject": "^icon app-icon$",
+      "prop": "^(missing|extra)$",
+      "max_count": 2
+    },
+    {
+      "id": "connect-sync-insensitive-key",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "states": ["show", "confirm", "enter", "newkey"],
+      "reason": "Review 1: a key button that can't be pressed yet (Continue, Turn on Sync, Join, the new key's Done) wears LumaUI's insensitive style, which is canonical; sheet.html dims the key's own fill and label instead. Fill and label colour only, those four buttons.",
+      "subject": "^(button|text) \"(Continue|Turn on Sync|Join|Done)\"$",
+      "prop": "^(surface colour|colour)$",
+      "max_count": 2
+    },
+    {
+      "id": "connect-sync-lumaui-buttons",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "reason": "Review 1: LumaUI's controls are canonical. sheet.html draws the kit's .bt (10 px corners, its own padding, fill-2); the sheet's buttons are LumaUI's key and fill buttons (12 px corners, LumaUI padding and fill), up to 4 px wider. Corners, width and fill, and the place of a right-aligned button by that width, only.",
+      "subject": "^button \"[^\"]+\"$",
+      "prop": "^(radius|size|surface colour|position)$",
+      "max_delta": 4
+    },
+    {
+      "id": "connect-sync-sheet-material",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "reason": "Review 1: Settings' material is canonical. The sheet is LumaUI's dialog surface, lighter than sheet.html's in dark, so the step tiles and device chips (fill-1 over it) are lighter by the same amount. Their fill colour only.",
+      "subject": "^box \"(icon:[a-z-]+|[^\"]+)\"$",
+      "prop": "^surface colour$"
+    },
+    {
+      "id": "connect-sync-page-material",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "Review 1: Settings' material is canonical. settings.html (daccee5) draws the Sync pages on a flat page with its own card fill; Settings has its page wash and LumaUI's group cards. The cards' fill, and the fill of the tiles and tags on them (fill-1 over that material), only.",
+      "subject": "^(card|box) \"[^\"]+\"$",
+      "prop": "^(background|surface colour)$"
+    },
+    {
+      "id": "connect-sync-page-material-dimmed-glyph",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "states": ["removed"],
+      "reason": "Ruling 2026-11-24 (Website, extends connect-sync-page-material): under the removed state's dimming, Settings' page material shows through a translucent app tile, so the tile's glyph blends a little lighter than over settings.html's flat page. Glyphs on app tiles in the dimmed page only, ΔE 4 at most, one finding.",
+      "subject": "^icon app-window$",
+      "prop": "^colour$",
+      "max_delta": 4,
+      "max_count": 1
+    },
+    {
+      "id": "connect-sync-switch-rows",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "settings.html draws switch rows and navigation rows as plain divs; in Settings a row with a switch is a switch and a row that opens a page or a confirm is a button, named for the row. Those controls only.",
+      "subject": "^(switch \"[^\"]+\"|button \"(All [0-9]+ apps|App data|Delete synced data)\")$",
+      "prop": "^extra$"
+    },
+    {
+      "id": "connect-sync-clipped-card",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "states": ["sync-lower", "newkey-lower"],
+      "reason": "Ruling 2026-11-24 (Website), on the six-row page: in the scrolled states the scroller's top edge cuts What syncs through Apps installed's line. The reference measures what crosses that edge whole, Settings only where it shows, so the line and its package tile differ in place or in whether they count as shown. Only the elements crossing the top edge; anything below it is a real difference.",
+      "group": "row groups",
+      "subject": "^(text \"Installs them on your other computers|icon package$)",
+      "prop": "^(position|missing|extra)$",
+      "max_delta": 8,
+      "max_count": 3
+    },
+    {
+      "id": "connect-sync-newkey-rewrap",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet"],
+      "states": ["newkey", "newkey-ticked"],
+      "reason": "On a phone the new key's paragraph fills its second line in Chromium (356.5 of 360 px); with hinted Figtree advances (about 3% wider) its last word, can’t, moves to the third line, so the second line is about 11 px shorter. That paragraph's width only.",
+      "subject": "^text \"A device was removed from Sync",
+      "prop": "^width$",
+      "max_delta": 16
+    },
+    {
+      "id": "connect-sync-whole-pixel-rows",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync"],
+      "reason": "settings.html's two-line rows are 53.7 px (fractional line boxes); Settings allocates whole pixels (54), so a card's rows drift by 0.3 px each, at most 4.5 px at the foot of What syncs.",
+      "group": "row groups",
+      "prop": "^(position|size)$",
+      "max_delta": 4.5
+    },
+    {
+      "id": "connect-sync-mono-code",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "states": ["join", "wait"],
+      "reason": "The join code's digits are IBM Plex Mono, a little narrower at 40 px than the reference's ui-monospace (system-mono-face): each half of the code and its well are about 2 px narrower and the second half starts 2 px further along.",
+      "subject": "^(card|text) \"[0-9]{3}\"$",
+      "prop": "^(size|width|position)$",
+      "max_delta": 4
+    },
+    {
+      "id": "banner-button-width-follows-label",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "reason": "The banner's actions are content-width: each button's width follows its label's advance, which differs between Pango and Chromium (the desktop ruling of 22 Nov, Not now about 1 px wider, an edge; layer permissions' banner-button-width-follows-label-tv). On the phone's 338 px card, Sign in again's 0.7 px narrower label and its anti-aliased corners put its edges a little over the 5% check.",
+      "mode": "pixel",
+      "apps": ["connect-sync-banner"],
+      "variants": ["dark-phone", "light-phone"],
+      "max_edge_over10": 0.07
+    },
+    {
+      "id": "connect-sync-tick-role",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet", "settings-connect-sync-sheet-tv"],
+      "states": ["show", "ticked", "newkey", "newkey-ticked"],
+      "reason": "sheet.html draws the tick as a span (.cs-box) with no role; in Settings it is a check box a keyboard and a screen reader reach.",
+      "subject": "^checkbox \"I",
+      "prop": "^extra$",
+      "max_count": 1
+    },
+    {
+      "id": "connect-sync-mono-wrap",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["settings-connect-sync-sheet"],
+      "states": ["enter"],
+      "reason": "The recovery key field's words are IBM Plex Mono, wider than the reference's ui-monospace (system-mono-face), so the 18 pasted words wrap differently: a phone's 332 px field takes one more line, and the field is up to 3 px taller with its text 3 px higher.",
+      "subject": "^(text|card) \"orbit lantern",
+      "prop": "^(lines|size|position)$",
+      "max_count": 3
     }
   ]
 }

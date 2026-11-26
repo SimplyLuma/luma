@@ -25,7 +25,7 @@ socs/
 
 A device directory holds exactly those five entries. Anything else fails CI.
 
-**Kernels** are in [SimplyLuma/linux](https://github.com/SimplyLuma/linux): one
+**Kernels** are in [SimplyLuma/linux](https://gitlab.com/simplyluma/linux): one
 base branch on the current upstream stable series (`luma-7.2`) and one branch
 per SoC family carrying only patches on top of it. Each release merges every
 family onto the base and builds one arm64 kernel for all ARM devices, tagged
@@ -170,7 +170,7 @@ It then runs every device's own tests.
 The Fairphone 6 boot image (`luma-mobile-alpha1-fp6-boot.bin`, SHA-256
 `6b93fa90…`) is built from:
 
-- Kernel, DTB and modules: [SimplyLuma/linux `luma-fp6-alpha1-7.1.2-luma-fp-ims1.gmu2.selinux1`](https://github.com/SimplyLuma/linux/tree/luma-fp6-alpha1-7.1.2-luma-fp-ims1.gmu2.selinux1)
+- Kernel, DTB and modules: [SimplyLuma/linux `luma-fp6-alpha1-7.1.2-luma-fp-ims1.gmu2.selinux1`](https://gitlab.com/simplyluma/linux/-/tree/luma-fp6-alpha1-7.1.2-luma-fp-ims1.gmu2.selinux1)
   (GPL-2.0-only), based on milos-mainline/linux `dfe0125e`.
 - Initramfs: three concatenated cpio archives. The kernel unpacks them in
   order, and a later file replaces an earlier one.

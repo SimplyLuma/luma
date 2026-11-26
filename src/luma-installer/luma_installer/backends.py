@@ -295,6 +295,10 @@ def _install_portable(report: PackageReport) -> str:
     return name
 
 
+RESERVED_REFUSAL = ("This app's ID is inside a namespace the desktop, its portals, its keyring or Luma answer to, "
+                    "so it isn't installed.")
+
+
 def _install_flatpak(report: PackageReport) -> str:
     if report.kind == "flatpakrepo":
         remote = safe_id(report.title)
@@ -305,8 +309,16 @@ def _install_flatpak(report: PackageReport) -> str:
         })
     else:
         flatpak_id = report.details.get("Application ID", report.title)
+        from .flatpak_guard import reserved_id
+        # A bundle and a .flatpakref alike (a reference's remote is added for this person, never the
+        # pinned luma one); the transaction checks every ref again (flatpak_backend.install).
+        if reserved_id(str(flatpak_id)):
+            # The same refusal as Depot's review: an app owns every name below its ID.
+            raise InstallerError(RESERVED_REFUSAL)
         from .flatpak_backend import install as install_flatpak_transaction
         install_flatpak_transaction(report)
+        from .flatpak_guard import refresh as guard_flatpaks
+        guard_flatpaks()
         verification = _run(["flatpak", "info", "--user", flatpak_id])
         if not verification.stdout.strip():
             raise InstallerError("Flatpak completed without publishing the reviewed application.")
@@ -636,7 +648,9 @@ def _export_container_icon(container: str, icon: str, application_id: str) -> st
         "podman", "exec", container, "sh", "-c",
         "find /usr/share/icons /usr/share/pixmaps -type f "
         f"\\( -name '{icon}.svg' -o -name '{icon}.png' -o -name '{icon}.xpm' \\) "
-        "2>/dev/null",
+        # A package that ships no artwork may leave either folder missing: find then
+        # exits 1, which is no reason to fail the install (the theme's icon is used).
+        "2>/dev/null; exit 0",
     ])
     source = _best_icon_path(result.stdout.splitlines())
     if not source:
@@ -874,6 +888,8 @@ def _install(report: PackageReport) -> str:
         if fingerprint(report.path)[1] != report.sha256:
             raise InstallerError("The package changed after review. Reopen it and review the new fingerprint.")
         phase("Install application", 1/3)
+        if getattr(report, "placement", None):
+            return _install_placed(report)
         fallback = None
         if (report.kind in store_install.KINDS and not (report.kind == "rpm" and report.requires_system_change)
                 and store_install.enabled()):
@@ -892,6 +908,30 @@ def _install(report: PackageReport) -> str:
         if fallback is not None:
             store_install.note_fallback(report.sha256, fallback)
         return name
+
+
+def _install_placed(report: PackageReport) -> str:
+    """A .deb or .rpm without a launcher, where the classifier placed it (placement.py).
+    It takes exactly that route: never the capsule, never the image unless the route says so."""
+    from . import placement
+    placed = placement.Placement.from_json(report.placement)
+    if placed.unavailable:
+        raise InstallerError(f"{report.title} can't be installed yet. {placed.unavailable}")
+    option = placed.option(placed.chosen)
+    if option is None:
+        raise InstallerError(f"{report.title} can't be installed as {placed.chosen}.")
+    if option.full_control != report.requires_system_change:
+        raise InstallerError("The review and the install disagree about changing the system. Reopen the package.")
+    if option.route == placement.SYSTEM:
+        if report.kind != "rpm":
+            raise InstallerError(f"{report.title} can't be installed yet: only Fedora packages change the system.")
+        return _install_system(report)
+    if not store_install.enabled():
+        raise InstallerError("Console apps install through Luma's application store, which is off on this device.")
+    try:
+        return store_install.install(report, stage_user_copy(report.path, report.sha256), console_command=placed.command)
+    except store_install.Fallback as failure:
+        raise InstallerError(f"{report.title} could not be installed as a console app: {failure.reason}") from failure
 
 
 def _install_earlier(report: PackageReport) -> str:

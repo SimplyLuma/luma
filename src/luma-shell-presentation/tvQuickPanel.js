@@ -26,6 +26,7 @@ import {remoteAction, repeatAllowed} from './tvModel.js';
 import {chipState, firstChip, firstStop, keepRow, levelOpens, levelPercent, mixRgba, noteAge, noteRecords, okGate,
     okPress, okRelease, originHeldOk, panelRows, scrollTo, sleepAction, stepChip, stepLevel, stepRow, toggleMethod} from './tvQuickPanelModel.js';
 import {gettext as _} from 'gettext';
+import {outputGlyph, outputLabel, playingRows, rowTitle} from './soundPageModel.js';
 
 const SETTINGS_APP = 'org.gnome.Settings.desktop';
 // Presses closer than this to the last one belong to the same held OK.
@@ -208,18 +209,26 @@ export class TvQuickPanel {
     _level() {
         const item = this._volume();
         if (!item?.visible || !item.slider || !item.stream) return {visible: false};
-        const outputs = [...(item._deviceItems?.keys() ?? [])].map(id => {
-            const device = item._lookupDevice?.(id);
-            return device ? {id, name: device.description, gicon: item._deviceIcon?.(device) ?? null} : null;
-        }).filter(Boolean);
-        const current = item._activeDeviceId ?? null;
-        const active = outputs.find(output => output.id === current);
-        const maximum = item.slider.maximum_value || 1;
         // The per-app mixer's model (status/volume.js), held while the panel is open.
         const mixer = item.appMixer;
-        const apps = mixer?.available ? mixer.applications.map(app => ({id: app.id, name: app.name,
-            gicon: app.gicon, muted: !!app.muted, value: app.muted ? 0 : Math.min(app.volume ?? 1, maximum),
-            maximum})) : [];
+        // With the sound service the outputs are its own, named as the Sound
+        // page names them; without it, the devices GNOME lists.
+        const named = mixer?.available && mixer.outputs.length > 0;
+        const outputs = named
+            ? mixer.outputs.map(output => ({id: `node:${output.name}`, node: output.name, name: outputLabel(output),
+                gicon: new Gio.ThemedIcon({name: outputGlyph(output)}), current: !!output.default}))
+            : [...(item._deviceItems?.keys() ?? [])].map(id => {
+                const device = item._lookupDevice?.(id);
+                return device ? {id, name: device.description, gicon: item._deviceIcon?.(device) ?? null} : null;
+            }).filter(Boolean);
+        const current = named ? outputs.find(output => output.current)?.id ?? null : item._activeDeviceId ?? null;
+        const active = outputs.find(output => output.id === current);
+        const maximum = item.slider.maximum_value || 1;
+        // The Sound page's rows: an app while it has a stream, named by what it plays.
+        const apps = mixer?.available ? playingRows(mixer.applications).map(app => ({id: app.id,
+            name: rowTitle(app, app.windowTitle), gicon: app.gicon, muted: !!app.muted,
+            canPlayPause: !!(app.can_play || app.can_pause),
+            value: app.muted ? 0 : Math.min(app.volume ?? 1, maximum), maximum})) : [];
         return {visible: true, item, outputs, current, apps, name: active?.name ?? item.levelDetail ?? _('Volume'),
             gicon: active?.gicon ?? null, value: item.stream.is_muted ? 0 : item.slider.value,
             maximum, muted: item.stream.is_muted};
@@ -235,6 +244,7 @@ export class TvQuickPanel {
                 if (note.useBodyMarkup) body = body.replace(/<[^>]*>/g, '');
                 return {id: note.sortSequence, native: note, title: note.title || note.source?.title || '',
                     body, gicon: note.gicon ?? note.source?.icon ?? null, age: noteAge(now - time(note)),
+                    actions: (note.actions ?? []).map(action => action.label),
                     clearable: note.urgency !== MessageTray.Urgency.CRITICAL};
             });
     }
@@ -527,6 +537,8 @@ export class TvQuickPanel {
             return this._line({title: row.output.name, height: q.sub_height, inset: q.sub_inset, size: q.sub_size,
                 endIcon: row.current ? 'lumaui-check-symbolic' : null});
         case 'note': return this._makeNote(row.note);
+        case 'note-action':
+            return this._line({title: row.label, height: q.sub_height, inset: q.sub_inset, size: q.sub_size});
         case 'clear': return this._line({icon: 'lumaui-x-symbolic', title: _('Clear all')});
         case 'leave': return this._line({icon: 'lumaui-log-out-symbolic', title: _('Leave TV Mode')});
         case 'settings':
@@ -824,8 +836,12 @@ export class TvQuickPanel {
             return true;
         case 'output': {
             const item = this._volume();
-            const device = item?._lookupDevice?.(row.output.id);
-            if (device) item._activateDevice(device);
+            if (row.output.node) {
+                item?.appMixer?.setDefaultOutput(row.output.node);
+            } else {
+                const device = item?._lookupDevice?.(row.output.id);
+                if (device) item._activateDevice(device);
+            }
             this._open = {...this._open, outputs: false};
             this._rebuild();
             this._row = Math.max(0, this._rows.findIndex(r => r.kind === 'level'));
@@ -833,6 +849,11 @@ export class TvQuickPanel {
         }
         case 'app': {
             const mixer = this._volume()?.appMixer;
+            // OK plays or pauses; an app without a player is muted instead.
+            if (row.app.canPlayPause) {
+                mixer?.playPause(row.app.id);
+                return true;
+            }
             mixer?.setMuted(row.app.id, !row.app.muted);
             const entry = mixer?.applications.find(a => a.id === row.app.id);
             if (entry) entry.muted = !row.app.muted;
@@ -841,9 +862,21 @@ export class TvQuickPanel {
         }
         case 'note': {
             const native = row.note.native;
-            // OK opens it: the notification's own default action, as a click
-            // on its card in the tray does.
+            // A notification with actions drops them under it, where a TV keeps
+            // them (its toast has none); OK on one without opens it: its own
+            // default action, as a click on its card in the tray does.
+            if (row.note.actions?.length) {
+                this._open = {...this._open, note: this._open.note === row.note.id ? null : row.note.id};
+                this._rebuild();
+                return true;
+            }
             this.close(() => native.activate());
+            return false;
+        }
+        case 'note-action': {
+            const action = row.note.native.actions?.[row.action];
+            this._open = {...this._open, note: null};
+            this.close(() => action?.activate());
             return false;
         }
         case 'clear':

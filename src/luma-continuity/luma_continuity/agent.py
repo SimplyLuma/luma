@@ -31,6 +31,9 @@ APP_ID = 'org.projectluma.Connect'
 ON_DEMAND_UNIT = 'luma-connect.service'
 SYNC_UNIT = 'luma-connect-sync.service'
 WATCH_UNIT = 'luma-connect-sync-watch.service'
+#: Signed Luma apps that may read the link's state, and what they read.
+BOUND_APPS = ('org.projectluma.Phone', 'org.projectluma.Notes', 'org.projectluma.Tasks', 'org.projectluma.Contacts')
+SHARED_VALUES = ('enabled', 'phones-reachable', 'account')
 
 
 def _contract():
@@ -92,8 +95,16 @@ class ConnectAgent:
                                        wake=('login', 'network', 'resume'),
                                        publishes=('enabled', 'phones', 'phones-reachable', 'account', 'hub-sync',
                                                   f'live-extension:{APP_ID}.Devices'),
-                                       purpose='Stay linked to your phone when Luma Connect is closed')
+                                       purpose='Stay linked to your phone when Luma Connect is closed',
+                                       # The apps that work through Connect see whether the link is
+                                       # on and reachable; the rest is Connect's, the dock's and Settings'.
+                                       **self._readers())
         self.publisher = self.contract.AgentPublisher(info, wake=self.wake, lost=lambda _started: None)
+
+    def _readers(self):
+        if 'bound_readers' not in getattr(self.contract.AgentInfo, '__dataclass_fields__', {}):
+            return {}  # an older prairie-core-apps: values as before
+        return {'bound_readers': BOUND_APPS, 'shared_values': SHARED_VALUES}
 
     def start(self):
         if self.publisher is None:

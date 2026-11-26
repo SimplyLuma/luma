@@ -16,6 +16,12 @@
   <url type="homepage">https://simplyluma.com/apps/depot</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.13" date="2026-11-25" />
+    <release version="0.1.12" date="2026-11-25" />
+    <release version="0.1.11" date="2026-11-25" />
+    <release version="0.1.10" date="2026-11-25" />
+    <release version="0.1.9" date="2026-11-25" />
+    <release version="0.1.8" date="2026-11-24" />
     <release version="0.1.7" date="2026-11-22" />
     <release version="0.1.6" date="2026-11-22" />
     <release version="0.1.5" date="2026-11-17" />

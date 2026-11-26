@@ -9,7 +9,7 @@ from urllib.request import Request, build_opener
 from .core import HTTPSRedirects, TesterError, validate_manifest
 from .vm import atomic_json
 
-URL = 'https://raw.githubusercontent.com/SimplyLuma/try/main/channels/images.json'
+URL = 'https://gitlab.com/simplyluma/tools/try/-/raw/main/channels/images.json'
 
 
 def validate(document):

@@ -21,6 +21,23 @@ def credential_for_bus(connection):
         raise Refused("The host session identity is unavailable.")
     return pid
 
+def launcher_sandbox(pid, proc=Path("/proc")):
+    """Luma's launchers sandbox store apps, capsules and AppImages in an
+    app-luma-* scope and run their D-Bus proxy on the host: either is a
+    sandbox, never native, whatever the proxy's filter allows."""
+    try:
+        line = (proc / str(pid) / "cgroup").read_text().strip().splitlines()[-1]
+    except (OSError, IndexError):
+        return True
+    leaf = line.rstrip("/").rsplit("/", 1)[-1]
+    if leaf.startswith("app-luma-") and leaf.endswith(".scope"):
+        return True
+    try:
+        executable = os.readlink(proc / str(pid) / "exe").removesuffix(" (deleted)")
+    except OSError:
+        return False
+    return os.path.basename(executable) in {"xdg-dbus-proxy", "flatpak-dbus-proxy"}
+
 def authenticate(connection, sender):
     if not sender or not sender.startswith(":"):
         raise Refused("A current application connection is required.")
@@ -44,7 +61,8 @@ def authenticate(connection, sender):
         # Compare the actual session bus broker namespace, rather than an
         # inaccessible root PID1, to identify native session clients.
         bus_pid = credential_for_bus(connection)
-        if os.readlink(f"/proc/{pid}/ns/mnt") != os.readlink(f"/proc/{bus_pid}/ns/mnt"):
+        if os.readlink(f"/proc/{pid}/ns/mnt") != os.readlink(f"/proc/{bus_pid}/ns/mnt") \
+                or launcher_sandbox(pid):
             raise Refused("A sandbox must use the signed application interface.")
         identity = "native"
     else:

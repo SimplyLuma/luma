@@ -1,7 +1,7 @@
 {
   "schema": "org.projectluma.kernel-source/v1",
   "version": "7.3",
-  "release": "7.3.0-1.luma.surface12.fc44.aarch64",
+  "release": "7.3.0-3.luma.surface12.fc44.aarch64",
   "architecture": "aarch64",
   "device_tree": "qcom/x1p42100-microsoft-sp12in.dtb",
   "sources": {
@@ -465,6 +465,13 @@
       "path": "patches/linux-surface-pro12/7.3/qrtr-unlock-before-failed-endpoint-cleanup.patch",
       "sha256": "ab4d7d6f20307bba5e8c28e077c125167801e3ccabe76304aee8bdd593516b45",
       "origin": "Local correction to failed-channel cleanup after remoteproc/0001 opening/closing race fix; real-device blocked-task trace."
+    },
+    {
+      "source": "repository",
+      "path": "patches/linux-surface-pro12/7.3/audio/0003-soundwire-qcom-wait-for-the-interrupt-thread-before-gating-the-clock.patch",
+      "sha256": "b9096e5b7cb9883d1f76fd271dd24729117b42d1020c65977c880dee9e881347",
+      "origin": "audio/0003-soundwire-qcom-wait-for-the-interrupt-thread-before-gating-the-clock.patch (overlay 883d8a9b)",
+      "origin_sha256": "b9096e5b7cb9883d1f76fd271dd24729117b42d1020c65977c880dee9e881347"
     }
   ],
   "excluded": [

@@ -61,10 +61,25 @@ from the SRPM pinned in `config/desktop/inputs.env` (desktop-components group
   sandboxed: permissions are stored under `org.projectluma.Installed.ID`,
   chosen files go through the document portal (the launchers bind
   `doc/by-app/ID`), prompts name the application. A peer in the domain that
-  cannot be named is refused, never treated as the host. Luma-specific.
-  **Not yet in the spec:** wiring it is `Patch1005` and Release `luma.5` in
-  `0000-luma-fedora-spec.patch` together with `XDG_DESKTOP_PORTAL_LUMA_RELEASE=1.luma.5`
-  in `config/desktop/inputs.env`, which open PRs also change. Until then the
-  installer keeps the folders applications always had
-  (`sandbox_permissions.portal_names_applications`).
+  cannot be named is refused, never treated as the host. Identify is asked
+  by unique name, only of the name's verified owner: the root-owned
+  `/usr/libexec/luma-app-permissions` in `luma-app-permissions.service`, in
+  the portal's mount namespace, its pidfd checked or, without one, its start
+  time compared before and after (from `luma.6`); a host program that took
+  the name first is never asked. The verified owner is kept until
+  NameOwnerChanged or a different start time, so a lookup costs one call. Luma-specific.
+  In the spec from release `luma.5`. The installer keeps the folders
+  applications always had until `sandbox_permissions.portal_names_applications`
+  is turned on.
 
+- `0006-luma-sync-portal-forwarder.patch`: `org.projectluma.portal.Sync`
+  (ADR-057 §3.1), Connect Sync for apps. A forwarder without generated code
+  (`src/luma-sync-portal.c`, `data/org.projectluma.portal.Sync.xml`): GDBus
+  checks each call against the introspection data, the host is refused, and
+  the call goes with its descriptors to `org.projectluma.impl.portal.Sync`
+  on `org.projectluma.ConnectSync1` (luma-connect-syncd, which ships that
+  interface file), prefixed with `{app_id, kind, pidfd, sender}`. Only
+  `org.projectluma.portal.Sync.Error.*` errors pass through, other errors
+  and answers of the wrong type become `Failed`; the implementation's
+  signals go to the app connection they name only. Tests:
+  `tests/test_luma_sync.py`. Luma-specific.

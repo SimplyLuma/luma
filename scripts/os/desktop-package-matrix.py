@@ -74,6 +74,7 @@ def matrix(root, changed=None, previous_registry=None, previous_workflow=None,
             'LUMA_DESKTOP_LAUNCHER_POLICY_': {'desktop-launcher-policy'},
             'NETWORKMANAGER_': {'networkmanager'},
             'TILING_SHELL_': {'tiling'},
+            'WPA_SUPPLICANT_': {'wpa-supplicant'},
             'LUMA_APPLICATION_INSTALLER_': {'application-installer', 'ari'},
             'LUMA_DEVELOPER_PLATFORM_': {group for group, row in registry['groups'].items()
                                         if row.get('toolkit', False)},

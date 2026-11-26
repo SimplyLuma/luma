@@ -786,6 +786,25 @@ the microphone indicator, strip and status well, as pavucontrol is. Without
 the service or before version 2 the page is unchanged. Test:
 `app-mixer-policy.js` in %check. Shell .188.
 
+`0360-sound-page.patch`: Quick Options' sound sheet is the Sound page. The
+master volume is the main page's filled level; the outputs are a two-column
+grid of chips named and drawn by `org.projectluma.AudioDevices1` version 3
+(`label`, `kind`; more than four show the three used last and "More…", which
+opens the device list of 0119 with the AirPlay picker); "Playing" is one
+LumaUI media row per app with a stream (`mediaRow.js`, the St row drawn from
+the LumaMediaRow tokens in `mediaRowTokens.js`): artwork badged with the
+app, the player's title, where it plays or that it is paused, its volume
+and a play key, three rows before the list scrolls in its well; "Volume
+mixer" opens Settings. The page (`soundPage.js`, rules in
+`soundPageModel.js`) holds the mixer model only while its sheet is mapped,
+watches no levels and runs no timers. Arrows move between rows, Left and
+Right step a row's volume by 5 %, Space plays or pauses, M mutes, Esc
+returns to the main page. A phone's or tablet's drawer uses the touch row
+(56 px, a 44 px key); the TV quick panel lists the same rows and OK plays or
+pauses. 0350's `AppMixerRow` and `AppMixerSection` are removed. Without the
+service or before version 3 the sheet is the output list. Tests:
+`sound-page-policy.js`, `app-mixer-policy.js` in %check. Shell .192.
+
 `0356-blur-one-target-per-framebuffer.patch`: `ShellBlurEffect` keeps its
 textures, pipelines and cache state per framebuffer (each stage view, and
 off-stage captures), at most four, dropping one unpainted for 5 s. A
@@ -869,6 +888,8 @@ interrupted series finishes the breaths left. Tests:
 
 `0393-layer-shell-surfaces.patch`: layer-shell surfaces (Mutter 0043-0045) in the Shell, `js/ui/lumaLayerShell.js` and its pure model `js/ui/lumaLayerShellModel.js`. The compositor's layer overlay group goes right above `global.window_group` in `uiGroup`: overlay surfaces cover every window, full-screen ones included, and stay under everything the Shell draws (panel and shelf, notifications, Quick Options, on-screen displays, the screen-share picker, portal and polkit dialogs, the end-session dialog, the lock screen); it is hidden with the windows in the overview. While the screen shield is up `set_layer_surfaces_hidden(true)`: no layer surface is shown, gets input or holds the keyboard. Grants are read from the permission store (table `luma`, entry `display-over-apps`; row tokens `overlay` granted, `-overlay` refused, `used-overlay@T` last used, `asked-overlay@T` offered, likewise `background`, `panel`, `keyboard`) before any app connects, pushed with `set_layer_shell_grants()` and followed through the store's `Changed` signal. A surface Mutter fades gets a name tag the Shell draws (design-center 858103d, `mockups/overlay-perms/faded.html`): a 26 px pill 6 px above the surface's top-left corner, or inside it inset 6 px with no room above, with the app's 16 px icon and name (Figtree 12/650), on rgba(18, 19, 22, 0.86) with a 12 px background blur and a 1.5 px ring in the LumaUI `overlay` colour (`config/shared/design-tokens.json`, written into `lumaLayerShellTokens.js` in `%prep`), stacked right above the overlays. `org.projectluma.LayerShell1` at `/org/projectluma/LayerShell` on the Shell's bus name: properties `Surfaces` `a(ssuubbt)`, `OverlayApps` `as`, `FadedApps` `as`, `Apps` `a{sa{sv}}` (granted, refused, used, last_used, asked); methods `SetCapability(s app, u capability, b allowed)` and `Stop(s app)` (unmaps the app's overlays for the session, grants unchanged); signals `Clamped(s app, u capability, b offer)` and `Used(s app, u capability)`. The status indicator and the offer here are unstyled placeholders on that interface (Allow, Not now, dismissing counts as Not now, offered once per app and capability); their design is built on top. Test: `tests/gnome-shell/layer-shell-policy.js` (in `%check`). Shell .203.
 
+`0394-layer-permissions-indicator-and-offer.patch`: the design of 0393's status indicator and offer (design-center 858103d, `mockups/overlay-perms/`), `js/ui/lumaLayerShellIndicator.js` and its pure model `js/ui/lumaLayerShellIndicatorModel.js`. The status cell is the first column of the shelf's status slots (`panel.js` `setOverlayCell`), spanning both rows: one or two overlaying apps' 16 px icons ringed in the LumaUI `overlay` violet (1.5 px, and a 3 px dark separation ring), or the most recent icon and a violet "+N"; it shows while an overlay surface is mapped and leaves 2 s after the last one goes, and shows an app holding the keyboard through a layer surface with a keyboard badge. Hover: the shelf tooltip ("Diskord is displaying over other apps", "3 apps are displaying over other apps", "Diskord has the keyboard"). A click opens a 312 px shell pop (placed by `lumaShelfSurface.js`): "Over other apps", a well list with each app's 32 px icon, name, a violet dot and "what · how long" (the surface namespace as Voice overlay, Call bubble, Game stats or Overlay), Stop (`Stop`: unmapped for the session, the grant kept) and Overlay settings (`launch-panel` `applications` `overlay-apps`); a click never stops anything. Phone: the cell first in the status bar's right group, the list a bottom drawer (28 px top radius, 60 px rows, 40 px Stop). TV: the cell in the top bar's status group, the list a quick-panel page at TV scale with the focus on the first Stop. The offer is the shell's standard notification banner from the app's own source, with the Settings icon as a badge only the Shell sets (`messageList.js` `lumaShellBadge`), the capability's name as the title (as Settings names it) and the question as the body, and Allow and Not now as ordinary actions with neither a default; dismissing it counts as Not now. On TV, where the lip is hidden, it is a toast at the top right at TV scale with the focus on Not now. The name tag on a faded overlay draws its ring outside the 26 px pill. Every app icon here (the cell, the rows, the name tag, the TV toast's tile and badge, the offer's Settings badge) is drawn through 0389's `syncAppIconPlate`, its plate filling a masked clip; numbered after 0393 so it builds on 0389 and 0393. Tests: `tests/gnome-shell/layer-shell-indicator-policy.js` (in `%check`); conform scenarios `overlay-indicator`, `overlay-indicator-tv`, `overlay-offer`, `overlay-offer-tv`, `overlay-faded` (pixel mode). Shell .204.
+
 `0382-share-picker-marks-windows-hidden-from-capture.patch`: a window that
 keeps itself out of screen captures (`Meta.Window:hidden-from-capture`,
 Mutter 0042, ADR-053) is marked on its window tile with an eye-off chip,
@@ -876,6 +897,37 @@ Mutter 0042, ADR-053) is marked on its window tile with an eye-off chip,
 tile's accessible name; sharing that window still shows it. Screen tiles
 leave such windows out of their clones, so a screen preview shows what the
 screen share will. Tests: `tests/mutter/window-capture`. Shell .197.
+
+`0383-app-permissions-folder-offer-and-review.patch` (ADR-052 step 3): a
+`Refused(app, folder)` from `org.projectluma.AppPermissions1` becomes the
+standard notification banner from the app's source, the Settings icon as the
+Shell's badge (`lumaShellBadge`), "Music folder" / "Let Tide use your Music
+folder?", Allow and Not now (`AnswerOffer`; dismiss is Not now). On a TV the
+same banner at x1.5, top right, focus on Not now. `ReviewRequested` becomes
+Valet's "Kiln installed" notification whose Review runs `luma-install
+--review`. `lumaPermissionOffer.showOffer()` is the offer surface the layer
+permission offer (0381) can share. Tests: `tests/gnome-shell/app-permissions-policy.js`.
+Shell .208.
+
+`0404-connect-sync-approval-card-status-and-restoring-tiles.patch` (ADR-054,
+design-center 38858a5 `mockups/connect-sync`) reads
+`org.projectluma.ConnectSync1`. Another device asking to join raises a
+Shell-owned card at the top centre on every member ("Approve ThinkPad?", the
+six digits, Not me and Approve at equal width; ApproveJoin / DenyJoin) that
+stays until the request is answered anywhere. A status cell joins the
+island's slots (`QuickSettings.setStatusCell`) only while syncing, paused or
+needing attention; its pop gives the state, one sentence, one action and
+Sync settings. Storage full and Removed from Sync post one banner each. An
+app still restoring has a dimmed tile with an accent ring and opens its row in
+Valet (`luma-installer --restore APP`). Phone: status bar cell, drawers; TV:
+x1.5, focus on Not me; its notices are the shared TV toast (tv.js) with their
+actions in the quick panel's list. A TV notice that informs is the toast;
+one that asks for a decision is an offer card (0383). Re-review B3/S1/B2 (design-center f10cf9b): the card comes as soon as a
+join is answered, before its code exists ("Waiting for its code", Approve
+off until it arrives); held requests get no card; a `new_recovery_key`
+attention shows New recovery key with Show new key… (`('users', ['sync',
+'newkey'])`). `%check`: `tests/gnome-shell/connect-sync-policy.js`;
+in a session: `tests/gnome-shell/connect-sync-session-probe.py`.
 
 `0385-notification-lip-ink-on-the-phone.patch`: the phone presentation
 paints the notification lip in the Dock's dark palette in every appearance
@@ -927,3 +979,75 @@ clipped, masked actor) and the app badge (a ring around a 16 px clip).
 Test: `tests/gnome-shell/app-icon-plate.js` (in `%check`). Shell .201.
 
 `0392-session-snapshots-and-restore.patch`: the session survives log-out, restarts and crashes (ADR-055). `lumaSession.js` snapshots every application window in stacking order (app, key, monitor with vendor/product/serial, workspace, frame and floating rectangles absolute and as a share of the work area, state, minimized, above, focus, LumaUI app state) on lock, suspend (sleep delay inhibitor, 2 s), lid close, log-out (the end-session dialog, after which nothing more is written), shutdown (logind `PrepareForShutdown`) and at most once a minute while windows change, into `$XDG_STATE_HOME/luma/session/current.json` (0600). At login the last snapshot is restored once (`org.projectluma.session` `reopen-windows`, `excluded-apps`): apps start, each window is placed in its first configure (Mutter 0048) by its LumaUI key, toplevel tag, title or order, apps that don't reopen their own windows get `open_new_window` until their count is reached, and once every window has drawn the stack is ordered bottom-up, the workspace switched and the saved window focused. Another monitor layout maps windows by monitor identity, then built-in, then position relative to the primary, keeping each window's share of the work area. `org.projectluma.Session1` (`org.projectluma.Session`): `TakeRestore`, `SetWindowKey`, `SaveState`/`SaveRequested` for apps (a caller's Flatpak or app scope must match the app it names), `Snapshot`, `GetSnapshot`, `Restore` for unsandboxed callers (Connect Sync's Continue). Tested by `tests/gnome-shell/session-restore/run.sh` (three headless Shell runs over one home: save, restore at login, remap to another monitor). Shell .202.
+
+`0395-continue-banner.patch`: Continue's banner (ADR-055; design-center `mockups/continue`). `lumaContinue.js` `ContinueBanner` is one standard notification that changes in place: the offer (app strip of 24 px icons, +N chip, Continue / Not now at equal width, the new-desktop line when windows are open here), restoring (apps not open yet at 32 %, a 4 px progress bar over the 20 s budget, Stop), the result (one summary line; Show grows the list in place: installing with a 3 px bar, not available, didn't open in time with Open, opened without a document, windows moved off a missing display; Done), the local result from Desktop (Open <app>, Show), and "Your windows continued on …". `messageList.js`: `notification.lumaContent` draws content under the body, built per message and rebuilt in place, and can ask for equal-width actions. `lumaSession.js` asks Connect Sync for an offer after unlock, resume and login (`GetContinueOffer`), takes it on Continue (`TakeContinue`), declines on Not now, records `continuedFrom`, and drives the banner from the restore (placed windows, Stop). Styles in `luma-continue.css`; Lucide `layers` as `luma-continue-layers-symbolic`. Captured by `tests/gnome-shell/continue-banner/run.sh`. Shell .205.
+
+`0396-banner-lead-icon-draws-the-file.patch`: a banner's lead icon is the app icon's file drawn 1:1 in its 34 px slot (whole canvas: plate, margin and ambient shadow), as the banner designs draw it. `Message.setDrawsIconCanvas(true)` on every lip card skips the 0389 plate scale and tile mask for an icon with a plate. Shell .205.
+
+`0397-banner-cards-cast-their-drop-shadow.patch`: a banner card (the notification lip's surface grown into a card) casts the banner designs' drop shadow, `0 18px 40px -18px rgba(0,0,0,.35)`. The surface clips its own painting, shadow included, so the shadow is a sibling widget (`luma-lip-drop-shadow`) behind it with the same box and corners; the island and pill states have none. Shell .205.
+
+`0398-dock-icon-tiles-as-shelf-2.patch`: the dock's icon tiles as the
+approved shelf-2: a 40 px tile (`DASH_TILE_SIZE`) with an 8 px gap
+(`DASH_TILE_GAP`), an app icon drawn through `syncAppIconPlate` with its
+icon bin as the masked clip, so its plate is the tile, cut as shelf-2's
+squircle (30%, CSS corner-shape: squircle) and lit as its
+`data-icon="lit"` (top sheen, bottom shade, 1 px white top rim, 0.5 px
+white ring, 1 px dark bottom rim, each following the corner). An icon
+without a plate sits on the dock's own gradient plate; the show-apps
+glyph keeps its mask. `LumaIconMask` gains `squircle` and `lit` uniforms,
+set on every paint from the effect's `squircle`/`lit` fields (off unless the
+dock sets them; the GL program is shared, so an unset uniform would leak). For the dock's tiles only (`syncAppIconPlate(..., dock)`)
+the plate helper follows group transforms (Prairie r42 draws the r40 art
+1.12 times about the centre: plate 963.2 of 1024), and a plated icon keeps
+the tile's size in layout so a clip that sizes to its child stays the tile;
+banners, offers and the overlay indicator draw icons as before. Tests: `icon-mask-policy.js`, `app-icon-plate.js`
+(in `%check`); conform `shelf-dock` (pixel mode, against shelf-2). Shell .206.
+
+`0399-st-clamp-negative-margins-and-padding.patch`: StThemeNode stores margins and padding unsigned, so a negative value (`margin-left: -2px`) read back as 4294967294 px and the actor asked for a ~4.3e9 px width; its parent then laid out at 0 px (Connect Sync's phone page, #543). Clutter margins can't be negative, so St clamps a negative margin or padding to 0. `src/st/test-theme.c` covers both. Shell .207.
+
+`0400-continue-phone-tv-and-pending-cards.patch`: Continue's phone, tablet and
+TV forms (ADR-055 Phase C). Phone/tablet: the offer is the lip card and
+becomes "Opening …" in place (the badge drops; the card isn't replaced), the
+result list is a bottom drawer, and the source device's other apps wait in
+the app switcher as pending cards until chosen. TV: no prompt; the home's
+hero carries the item (app and device chips, minutes left, Continue and Start
+over) over its artwork, which lumaSession sends as a JPEG of at most 96 KB
+from the player's local cover art. Apps not installed here take their name
+and icon from Depot's catalogue and media cache (host Depot or the Depot
+Flatpak). Tablet: the phone's lip card (340) and drawer (400, centred, 16
+above the foot, round corners); this sets every tablet lip card to the
+phone's width. Captures: tests/gnome-shell/continue-banner
+(POSTURE=phone|tablet|tv, TABLET=portrait, ART=file.jpg); the Depot lookup:
+DRIVER=depot. Shell .209.
+
+`0401-session-callers-held-by-pidfd.patch`: lumaSession's D-Bus callers
+(TakeRestore, Snapshot, GetSnapshot, Restore) are identified through
+GetConnectionCredentials' ProcessFD: another user is refused, and the pidfd
+must still refer to the caller's pid (not a zombie) before and after its
+namespace, Flatpak info and app scope are read, so a pid reused mid-check is
+refused instead of read as the caller (as luma-shell-state does). A caller
+whose details can't be read (a non-dumpable process) is refused by every
+method; a broker naming a ProcessFD it didn't send is refused; .flatpak-info
+must be a regular file. Refusals are ACCESS_DENIED and logged once.
+`tests/gnome-shell/session-restore/caller-pidfd.sh` covers a live caller,
+one that exits (or is left unreaped) mid-check, a pid taken mid-check
+(ns_last_pid; SKIP where /proc/sys is read-only), each unreadable detail, a
+broker without ProcessFD, and no fd left open. The number is assigned at merge.
+
+`0402-passwordless-accounts-lock.patch`: every lock locks, also for an
+account without a password. ScreenShield.lock() used to set the session
+locked only when the account had a password, so for one without, the shield
+went down at the first user activity, LockedHint stayed false, and `loginctl
+lock-sessions`, `loginctl lock-session` and ScreenSaver.Lock (Super+L, via
+gnome-settings-daemon) didn't lock. Now the unlock dialog of an account
+without a password stays on the curtain on every form, and lifting it
+(click, key, scroll or swipe) deactivates the shield with no authentication
+prompt. `tests/gnome-shell/session-restore/passwordless-lock.sh` (as root in
+the dev container: a user with a password and one without, under
+fake-logind) checks each route locks with LockedHint, that activity keeps it
+locked, and that a click asks for the password or, without one, enters.
+The number is assigned at merge.
+
+`0403-tv-services-answer-the-focused-app.patch` with `src/luma-shell-presentation/callerWindow.js`: the TV services apps talk to act for the focused application only. `callerWindow.js` takes the caller's process from `GetConnectionCredentials`, held by its pidfd and checked again after the lookups, and names it: a Flatpak by the `.flatpak-info` of its xdg-dbus-proxy, a Luma sandbox by AppPermissions1 `Identify` (asked by the unique name of the verified `luma-app-permissions.service` owner), a host program by its process or app scope. A sandboxed caller is matched only against the window's `get_sandboxed_app_id()`, exactly (case and all, only `.desktop` stripped); the window tracker's app and the window's process count for host callers only. Host callers are same-user trust, not a boundary: a host process can spawn into or move itself into another app's `app-gnome-*.scope`. `org.projectluma.Shell.Remote1.ShowQuickPanel` and `org.projectluma.Shell.Keyboard1.SetActionLabel` answer AccessDenied unless the caller owns the focused window and no Shell modal or Shell actor has the keys; `ClaimGamepads` keeps the claimant's identity, not its bus PID (a Flatpak's is the proxy's, so its claim never matched its window). Tests: `tv-input-policy.js` in %check; `tests/gnome-shell/tv-remote-callers/` (headless Shell). Shell .209.
+
+`src/luma-shell-presentation/presentation.js`, `tabletTasks.js`, `handheldOptions.js`: in Tablet and Mobile a window whose application asked for fullscreen itself (Mutter 0049, `MetaWindow:client-fullscreen`; the Shell already places every window fullscreen, so the request changed nothing it could see) hides the status bar and the home gesture bar while it has the focus and Home is closed, and the status bar's compositing hold goes with it, so the game or video can scan out. A pull down from a 20 px band at the top edge (`peekPull()` in `layout.js`, through `StatusPulls`) shows both bars while it lasts and 3 s after, longer while a pull from them, Quick Options, the calendar or the notification lip is open. A request from a window in a side-by-side pair fills the screen with it. Leaving Tablet or Mobile keeps such a window fullscreen. On a Mutter without the property nothing changes. Test: `tests/gnome-shell/presentation/client-fullscreen-bars.js` (node).

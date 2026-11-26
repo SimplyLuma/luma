@@ -1,7 +1,7 @@
 # Kernel
 
 Luma builds one kernel for every ARM device, from one tree:
-[SimplyLuma/linux](https://github.com/SimplyLuma/linux). There is no
+[SimplyLuma/linux](https://gitlab.com/simplyluma/linux). There is no
 per-device kernel and no device on another project's tree once it is on the
 Luma base.
 
@@ -99,7 +99,7 @@ A device is adopted ("brought upstream") when Luma takes over its build:
 - Luma builds the kernel and the device kit in its own pipeline and signs
   them with the Luma OS Release key.
 - Luma publishes the device repository for hardware updates and ships boot
-  images through `luma-device-boot` ([#392](https://github.com/SimplyLuma/luma/pull/392)).
+  images through `luma-device-boot` ([#392](https://gitlab.com/simplyluma/luma/-/merge_requests/392)).
 - Luma owns both A/B boot slots on an adopted phone.
 - Firmware that may not be redistributed is extracted from the phone at
   install and never shipped.

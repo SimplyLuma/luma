@@ -25,13 +25,14 @@ import logging
 import os
 import subprocess
 import tempfile
-import time
+import threading
 from pathlib import Path
+
+from .quiet import HELPERS
 
 log = logging.getLogger("luma-connect-sync")
 ZONE = "keychain"
 MAX_ITEMS = 64
-HELPER_RUNS: dict[str, float] = {}     # app -> when a helper last ran under its id (the watcher ignores those closes)
 
 EXPORT = r"""
 import base64, json, sys, gi
@@ -86,15 +87,41 @@ MAX_OUTPUT = 1024 * 1024        # the helper's answer; more is refused (review L
 
 
 def _helper(app: str, code: str, stdin: str = "") -> str:
-    HELPER_RUNS[app] = time.monotonic()
-    with tempfile.TemporaryFile() as out:
-        result = subprocess.run(["flatpak", "run", "--command=python3", "--die-with-parent", app, "-c", code], input=stdin.encode(),
-                                stdout=out, stderr=subprocess.DEVNULL, timeout=120, env={**os.environ, "LC_ALL": "C.UTF-8"})
-        HELPER_RUNS[app] = time.monotonic()
-        if result.returncode:
-            raise RuntimeError(f"the sign-in helper for {app} failed")
-        out.seek(0)
-        text = out.read(MAX_OUTPUT + 1)
+    # Flatpak names the helper's instance, so the watcher knows exactly which run is ours (quiet.Helpers).
+    read_end, write_end = os.pipe()
+    HELPERS.begin(app)
+    named: list[str] = []
+
+    def instance_id() -> None:
+        try:
+            with os.fdopen(read_end, "rb") as pipe:
+                named.append(pipe.read(256).decode("ascii", "replace").strip())
+        except OSError:
+            pass
+        HELPERS.identify(app, named[0] if named and named[0] else None)
+
+    reader = threading.Thread(target=instance_id, daemon=True, name="helper-id")
+    try:
+        with tempfile.TemporaryFile() as out:
+            try:
+                process = subprocess.Popen(["flatpak", "run", f"--instance-id-fd={write_end}", "--command=python3", "--die-with-parent",
+                                            app, "-c", code], stdin=subprocess.PIPE, stdout=out, stderr=subprocess.DEVNULL,
+                                           pass_fds=(write_end,), env={**os.environ, "LC_ALL": "C.UTF-8"})
+            finally:
+                os.close(write_end)
+                reader.start()
+            try:
+                process.communicate(stdin.encode(), timeout=120)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+            if process.returncode:
+                raise RuntimeError(f"the sign-in helper for {app} failed")
+            out.seek(0)
+            text = out.read(MAX_OUTPUT + 1)
+    finally:
+        reader.join(timeout=5)                  # the id arrives at the start; EOF at the latest when the helper ends
     if len(text) > MAX_OUTPUT:
         raise RuntimeError(f"the sign-in helper for {app} said too much")
     lines = text.decode("utf-8", "replace").strip().splitlines()

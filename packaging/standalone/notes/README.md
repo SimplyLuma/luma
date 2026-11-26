@@ -1,7 +1,7 @@
 # Standalone Notes for Linux
 
 The x86_64 Flatpak and AppImage package Notes from `src/prairie-core/prairie_apps`
-in [SimplyLuma/luma](https://github.com/SimplyLuma/luma). Both include selected
+in [SimplyLuma/luma](https://gitlab.com/simplyluma/luma). Both include selected
 GTK, LumaUI, AppKit, Python and Secret Service dependencies. They do not require
 the complete Luma Platform or the Luma desktop's account service.
 

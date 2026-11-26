@@ -44,6 +44,8 @@ jobs:
         run: |
           gjs -m tests/gnome-shell/presentation/status-glyphs.js
           gjs -m tests/gnome-shell/presentation/cellular-status.js
+      - name: Handheld bars give way to an application's own fullscreen
+        run: gjs -m tests/gnome-shell/presentation/client-fullscreen-bars.js
   public-source-contracts:
     strategy:
       fail-fast: false
@@ -76,10 +78,13 @@ jobs:
       # that package's release.
       - name: Check device kernel packages
         run: python3 -B scripts/devices/device-kernels.py check --base HEAD^1 --head HEAD
-      # A source change that leaves its package's Release alone never ships:
-      # the pinned RPM stays in the image (829ce7b7, luma-developer-platform).
-      - name: Check package releases move with their sources
-        run: python3 -B scripts/os/source-release-bump.py check --base HEAD^1 --head HEAD
+      # Releases are assigned at merge (docs/decisions/056-release-at-merge.md):
+      # a changed package needs a release the release job can count, and a
+      # change leaves assignable releases alone.
+      - name: Check the releases this change gets at merge
+        run: |
+          python3 -B -m unittest discover -s tests/os -p test_release_at_merge.py
+          python3 -B scripts/os/release-at-merge.py check --base HEAD^1 --head HEAD
       # Images ship the offline app baseline pinned in config/os/app-baseline-lock.json;
       # an app whose source changed needs a rebuilt bundle in a resealed baseline.
       - name: Check first-party apps against their baseline bundles

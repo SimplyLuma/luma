@@ -10,7 +10,9 @@ engine's options:
 
 * Wayland: the compositor's socket.
 * Sound: the session's socket for applications, on which a client can only
-  play, and the PulseAudio socket. Never PipeWire's own socket.
+  play, and the application's own PulseAudio server (app_sound), which
+  records only with the person's microphone permission. Never PipeWire's
+  own socket, and never the session's PulseAudio socket.
 * The session bus: a filtered proxy, with the keyring answered by a broker
   that knows only this application's entries (capsule_secrets).
 * The accessibility bus: a filtered proxy.
@@ -27,12 +29,13 @@ from __future__ import annotations
 import hashlib
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
 
-from . import capsule_display
+from . import app_sound, capsule_display
 
 # Sound, as (the session's socket, where the application finds it).
 #
@@ -41,9 +44,15 @@ from . import capsule_display
 # the socket the session keeps for applications instead, on which it can only
 # play (data/pipewire/60-luma-application-socket.conf); cameras and screens
 # reach it through the portal. In a session that has no such socket yet it
-# gets none, and sound still works through the PulseAudio socket, which every
+# gets none, and sound still works through PulseAudio, which every
 # application made before PipeWire uses anyway.
-SOUND_SOCKETS = (("pipewire-0-application", "pipewire-0"), ("pulse/native", "pulse/native"))
+#
+# PulseAudio is the application's own server (app_sound), never the
+# session's socket: that one names no one, so the microphone permission
+# cannot be applied on it, and it lets a client load modules, which run
+# outside the sandbox (module-pipe-sink writes any file).
+SOUND_SOCKETS = (("pipewire-0-application", "pipewire-0"),)
+PULSE = Path("pulse/native")
 
 # Never passed into an application, whatever the session has set.
 WITHHELD = ("XAUTHORITY", "DISPLAY", "AT_SPI_BUS_ADDRESS", "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY", "PULSE_SERVER",
@@ -81,8 +90,12 @@ class View:
 
 def view(runtime: Path, inside: Path, environment: dict[str, str], *, accessibility: Path | None = None,
          bus_socket: Path | None = None, display: capsule_display.DisplayRelay | None = None,
-         sound: bool = True) -> View:
-    """`runtime` is the session's runtime folder, `inside` the application's own."""
+         sound: bool = True, app: str = "") -> View:
+    """`runtime` is the session's runtime folder, `inside` the application's own.
+
+    `app` is the application's permission ID (``org.projectluma.Installed.ID``);
+    with it, PulseAudio is the application's own server.
+    """
     found = View(environment={"XDG_RUNTIME_DIR": str(inside)})
     wayland = environment.get("WAYLAND_DISPLAY", "")
     if wayland and "/" not in wayland and (runtime / wayland).exists():
@@ -93,9 +106,13 @@ def view(runtime: Path, inside: Path, environment: dict[str, str], *, accessibil
         for source, relative in SOUND_SOCKETS:
             if (runtime / source).exists():
                 found.mounts.append(Mount(runtime / source, inside / relative))
-        # A PulseAudio client refuses a runtime folder it does not own; name the socket, as Flatpak does.
-        if (runtime / "pulse/native").exists():
-            found.environment["PULSE_SERVER"] = f"unix:{inside / 'pulse/native'}"
+        pulse = app_sound.start(app, runtime) if app else None
+        if pulse is None and app:
+            print(f"luma-installer: no sound server for {app}; it plays through PipeWire only", file=sys.stderr)
+        if pulse is not None:
+            found.mounts.append(Mount(pulse, inside / PULSE))
+            # A PulseAudio client refuses a runtime folder it does not own; name the socket, as Flatpak does.
+            found.environment["PULSE_SERVER"] = f"unix:{inside / PULSE}"
     # The accessibility bus, filtered: a toolkit reads its address from the
     # session bus and finds it at this path. Without it every application
     # starts by reporting that the desktop has no accessibility.

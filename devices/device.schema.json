@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/SimplyLuma/luma/devices/device.schema.json",
+  "$id": "https://gitlab.com/simplyluma/luma/-/raw/main/devices/device.schema.json",
   "title": "Luma device manifest (devices/<vendor>/<codename>/device.toml)",
   "type": "object",
   "additionalProperties": false,
@@ -96,7 +96,7 @@
         "manifest": {"const": "firmware.manifest"},
         "manifest_sha256": {"$ref": "#/$defs/sha256"},
         "files": {"type": "integer", "minimum": 0},
-        "store": {"type": "string", "pattern": "^/(var/[A-Za-z0-9_./-]+|usr/lib/firmware)$"}
+        "store": {"type": "string", "pattern": "^/(var/[A-Za-z0-9_./-]+|usr/lib/firmware|etc/luma/device-firmware)$"}
       }
     },
     "install": {
@@ -118,6 +118,7 @@
         "id": {"type": "string", "pattern": "^luma-[a-z0-9][a-z0-9_-]*$", "maxLength": 64},
         "url": {"type": "string", "pattern": "^https://[A-Za-z0-9.-]+/[A-Za-z0-9._~/%-]*/$"},
         "replace": {"description": "Base packages replaced by the repository's builds (rpm-ostree override replace --from repo=id).", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/package"}},
+        "remove": {"description": "Base packages removed (rpm-ostree override remove), such as the distribution kernel a device kernel package replaces.", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/package"}},
         "install": {"description": "Packages layered on top (rpm-ostree install).", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/package"}}
       }
     },
