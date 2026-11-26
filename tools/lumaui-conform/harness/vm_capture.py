@@ -141,7 +141,9 @@ def prepare(stage_guest):
 
 
 def set_scale():
-    """Scale 2 on the one monitor, through DisplayConfig (persistent)."""
+    """Scale 2 on the one monitor, through DisplayConfig. Temporary (method 1): a persistent change
+    opens the Shell's "Keep these display settings?" prompt, which reverts it after 20 s. It lasts
+    until the session restarts, so every run applies it again."""
     xres, yres = RES.split("x")
     state = user("gdbus call --session --dest org.gnome.Mutter.DisplayConfig --object-path /org/gnome/Mutter/DisplayConfig "
                  "--method org.gnome.Mutter.DisplayConfig.GetCurrentState", timeout=60).stdout
@@ -151,7 +153,7 @@ def set_scale():
     mode = next(m for m in re.findall(r"\('(" + xres + "x" + yres + r"@[0-9.]+)'", state))
     cfg = f"[(0, 0, 2.0, uint32 0, true, [('{connector}', '{mode}', @a{{sv}} {{}})])]"
     r = user("gdbus call --session --dest org.gnome.Mutter.DisplayConfig --object-path /org/gnome/Mutter/DisplayConfig "
-             f"--method org.gnome.Mutter.DisplayConfig.ApplyMonitorsConfig {serial} 2 {shlex.quote(cfg)} '@a{{sv}} {{}}'",
+             f"--method org.gnome.Mutter.DisplayConfig.ApplyMonitorsConfig {serial} 1 {shlex.quote(cfg)} '@a{{sv}} {{}}'",
              timeout=60, check=False)
     time.sleep(4)
     got = shell_eval("(() => { const [w, h] = global.display.get_size(); return `${w}x${h}@${global.display.get_monitor_scale(0)}`; })()")
@@ -294,10 +296,11 @@ def main():
             vmctl("up", "--gl")
             log(vmctl("wait", timeout=900).stdout.strip())
             prepare(stage_guest)
-        elif not session_up():
-            restart_session()
         else:
+            if not session_up():
+                restart_session()
             root(f"rm -rf /var/tmp/lcfx && cp -r {stage_guest}/fixtures /var/tmp/lcfx && chmod -R a+rX /var/tmp/lcfx")
+            set_scale()
         for v in variants:
             capture(stage, v, scenario)
             crop(stage, v, scenario)
