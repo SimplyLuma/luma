@@ -23,6 +23,26 @@ limits and reports. The [declaration parser](luma_background/declaration.py),
 | `service.py`, `cli.py` | `org.projectluma.Background1`, and `luma-background` |
 | `wake.py` | `org.projectluma.BackgroundWake1`, the polkit-guarded system helper that wakes a suspended computer for alarms |
 
+## Who may ask
+
+- `org.projectluma.Background1`: sandboxed callers must be signed Luma apps
+  (the installer's `authenticate`); third-party Flatpaks use the Background
+  portal instead. Apps read and hear only their own agent and login item;
+  Settings, the Shell and Phosh (`identity.is_trusted_host`) read everything.
+- The portal backend (`org.freedesktop.impl.portal.desktop.luma.background`)
+  is on a connection of its own and answers only xdg-desktop-portal: the
+  owner of `org.freedesktop.portal.Desktop`, running the root-owned
+  `/usr/libexec/xdg-desktop-portal` in `xdg-desktop-portal.service`, on the
+  host's filesystem. Keep xdg-desktop-portal started by that unit (D-Bus
+  activation with `SystemdService=`); started any other way it is not
+  recognised and the backend refuses it.
+- Both names are owned with `DO_NOT_QUEUE`; if either is already taken the
+  service logs it and exits rather than run beside an impostor.
+- Host programs are same-user trust, not a boundary. A program the person
+  runs outside a sandbox can be an allowed executable, move itself into
+  another app's scope, or own a name first; it can also edit this service's
+  files directly. These checks stop sandboxed apps.
+
 Tests: `tests/luma-background` (unit), `tests/integration/luma-background`
 (a real systemd user session in a disposable Fedora 44 container; never on a
 machine someone uses). `system_checks.py` there exercises systemd-oomd and the

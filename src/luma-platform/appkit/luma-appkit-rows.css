@@ -34,6 +34,10 @@ row.lumaui-row button.lumaui-row-action {
 row.lumaui-row button.lumaui-row-action:hover { background: @luma_control_fill; color: @luma_ink; }
 row.lumaui-row button.lumaui-row-action:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
 row.lumaui-row button.lumaui-row-action image { -gtk-icon-size: var(--lumaui-section-action-icon); }
+/* A quiet action waits for the row: hover, selection or keyboard focus shows it (a layer's eye). */
+row.lumaui-row button.lumaui-row-action.quiet { opacity: 0; }
+row.lumaui-row:hover button.lumaui-row-action.quiet, row.lumaui-row:selected button.lumaui-row-action.quiet,
+row.lumaui-row:focus-within button.lumaui-row-action.quiet { opacity: 1; }
 
 /* Attention: unread is bold with its count in the accent; missed is red. */
 row.lumaui-row.attention label.lumaui-row-title { font-weight: var(--lumaui-nav-people-attention-weight); }
@@ -66,6 +70,12 @@ row.lumaui-row:selected .lumaui-row-lead.lead-well {
 }
 .lumaui-row-lead.lead-thumbnail image { -gtk-icon-size: var(--lumaui-nav-files-thumb-icon); }
 .lumaui-row-lead.lead-thumbnail.document { background: none; box-shadow: none; }
+/* The media tile (fit="contain"): one 16:9 tile in every state, picture or glyph; a picture of
+ * another shape sits whole on the tile's own surface; the hairline is drawn over the picture. */
+.lumaui-row-lead.lead-thumbnail.contain {
+  min-width: var(--lumaui-nav-files-media-thumb-width); min-height: var(--lumaui-nav-files-media-thumb-height);
+  outline: 1px solid @luma_line; outline-offset: -1px;
+}
 .lumaui-row-lead.lead-thumbnail box.lumaui-row-page {
   min-width: calc(var(--lumaui-nav-files-page-width) - 2 * var(--lumaui-nav-files-page-padding-x));
   min-height: var(--lumaui-nav-files-thumb-height); padding: 0 var(--lumaui-nav-files-page-padding-x);
@@ -181,6 +191,10 @@ list.lumaui-content-list > row.luma-navigation-row + row.luma-navigation-row {
 .luma-navigation-sidebar.lumaui-sidebar-people row.lumaui-row label.lumaui-row-title { font-size: var(--lumaui-nav-people-title-size); font-weight: var(--lumaui-nav-people-title-weight); }
 .luma-navigation-sidebar.lumaui-sidebar-people row.lumaui-row.attention label.lumaui-row-title { font-weight: var(--lumaui-nav-people-attention-weight); }
 .luma-navigation-sidebar.lumaui-sidebar-people row.lumaui-row label.lumaui-row-subtitle { font-size: var(--lumaui-nav-people-subtitle-size); }
+
+/* Every variant's heading: its words start on the rows' lead (glyph, face, thumbnail). The kit's sheets reach GTK
+ * as separate providers, so a heading row states its own padding rather than inherit a toolkit row's. */
+.luma-navigation-sidebar.lumaui-sidebar-variant .luma-navigation-list > row.luma-navigation-section { padding: 0; min-height: 0; }
 
 /* destinations: v70 .tki, #p-rail .si (36 tall, a 16 glyph, 13/500). The sidebar pads only top and
  * bottom so a heading with an action can rule the full width (v70 .tkshl: margin 12 -10 4). */
@@ -350,7 +364,7 @@ box.lumaui-title-island.grown .luma-navigation-sidebar.lumaui-sidebar-places .lu
 
 /* tree: v70 Notes .trow (32 tall, 16 per level); headings .nside .sh (14 above, 4 for the first) */
 .luma-navigation-sidebar.lumaui-sidebar-tree .luma-navigation-list > row.luma-navigation-section {
-  margin: var(--lumaui-nav-tree-heading-top) var(--lumaui-sidebar-edge) var(--lumaui-nav-tree-heading-bottom);
+  margin: var(--lumaui-nav-tree-heading-top) var(--lumaui-nav-tree-row-padding-end) var(--lumaui-nav-tree-heading-bottom) var(--lumaui-nav-tree-row-padding-start);
 }
 .luma-navigation-sidebar.lumaui-sidebar-tree .luma-navigation-list > row.luma-navigation-section:first-child { margin-top: var(--lumaui-nav-tree-heading-first-top); }
 .luma-navigation-sidebar.lumaui-sidebar-tree row.lumaui-row-section button.lumaui-section-action {
@@ -475,6 +489,7 @@ label.lumaui-mark-none { color: @luma_muted; padding: 12px 0; }
 .lumaui-progress.good > .lumaui-progress-fill { background: @luma_progress_good; }
 .lumaui-progress.neutral > .lumaui-progress-fill { background: @luma_ink_secondary; }
 .lumaui-progress.danger > .lumaui-progress-fill { background: @luma_danger_ink; }
+.lumaui-progress.warning > .lumaui-progress-fill { background: @luma_warning_ink; }
 
 /* LumaUI: Favourites strip
  * v70 Phone .pnfavs (64 wide tiles, 48 faces) and Maps .mpfavs (80 wide, 44 glyph wells). */

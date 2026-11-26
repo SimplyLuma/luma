@@ -134,6 +134,10 @@ class Agent:
 
     app_id: str = ""
     agent_id: str = ""
+    #: Other signed Luma apps that may read this agent's `readers_shared`
+    #: values (luma_appkit.agent_readers); the app itself reads them all.
+    readers_bound: tuple[str, ...] = ()
+    readers_shared: tuple[str, ...] = ()
 
     def __init__(self, *, connection: Gio.DBusConnection | None = None) -> None:
         if not _APP_ID.fullmatch(self.app_id or ""):
@@ -150,6 +154,7 @@ class Agent:
         self._waking = False
         self._started = False
         self._registration = 0
+        self._readers = None
         self._name_id = 0
         self._exit_status = 0
         self._bindings: list[LiveExtensionBinding] = []
@@ -216,11 +221,9 @@ class Agent:
         self._flush_source = 0
         self._changed.clear()
         self._invalidated.clear()
-        if self._connection is not None and self._registration:
-            self._connection.emit_signal(
-                None, AGENT_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
-                GLib.Variant("(sa{sv}as)", (AGENT_INTERFACE,
-                                            {"Values": GLib.Variant("a{sv}", dict(self._values))}, [])))
+        if self._connection is not None and self._registration and self._readers is not None:
+            # Unicast, each reader seeing what it may (agent_readers).
+            self._readers.emit(AGENT_PATH, AGENT_INTERFACE, dict(self._values))
         for binding in list(self._bindings):
             binding.refresh()
         return GLib.SOURCE_REMOVE
@@ -346,11 +349,13 @@ class Agent:
             return False
         return owner == sender
 
-    def _get_property(self, _connection, _sender, _path, _interface, name):
+    def _get_property(self, _connection, sender, _path, _interface, name):
         if name == "AppId":
             return GLib.Variant("s", self.app_id)
         if name == "Values":
-            return GLib.Variant("a{sv}", dict(self._values))
+            visible = self._readers.values_for(self._readers.admit(sender), self._values) \
+                if self._readers is not None else None
+            return GLib.Variant("a{sv}", visible or {})
         return None
 
     def _enqueue(self, wake: Wake) -> None:
@@ -392,6 +397,12 @@ class Agent:
         # its values directly for as long as it runs.
         _LOCAL_AGENTS[self.agent_id] = self
         info = Gio.DBusNodeInfo.new_for_xml(AGENT_XML).interfaces[0]
+        try:
+            from .agent_readers import Readers
+        except ImportError:  # loaded as a lone module (tests, older kits)
+            from luma_appkit.agent_readers import Readers
+        self._readers = Readers(self._connection, self.app_id, bound=self.readers_bound,
+                                shared=self.readers_shared)
         self._registration = self._connection.register_object(
             AGENT_PATH, info, self._handle_call, self._get_property, None)
         self._connection.signal_subscribe(
@@ -445,6 +456,9 @@ class Agent:
             self._connection.unregister_object(self._registration)
             self._registration = 0
             self._connection.flush_sync(None)
+        if self._readers is not None:
+            self._readers.close()
+            self._readers = None
 
     def run(self, argv: list[str] | None = None) -> int:
         import signal

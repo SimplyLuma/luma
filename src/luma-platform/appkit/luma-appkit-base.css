@@ -93,8 +93,8 @@ window.luma-app-window label, box.lumaui-menu label { line-height: var(--lumaui-
  * The toolkit's window controls are image buttons too; they are excluded by
  * class, because the kit does not style the frame's controls. */
 .luma-icon-button,
-.luma-app-window button.image-button:not(.minimize):not(.maximize):not(.close):not(.luma-media-play):not(.lumaui-bar-button):not(.lumaui-corner-button):not(.lumaui-media-key):not(.lumaui-sidebar-toggle):not(.lumaui-mark-button):not(.lumaui-menu-trail):not(.lumaui-row-trail):not(.lumaui-mini-button):not(.lumaui-share-key):not(.lumaui-bar-chip-close):not(.lumaui-bar-entry-close):not(.lumaui-foot-square):not(.lumaui-fact-copy):not(.lumaui-details-close):not(.lumaui-mode):not(.lumaui-trail-back):not(.lumaui-icon-only):not(.lumaui-text-button):not(.lumaui-title-island-lead):not(.lumaui-title-island-title):not(.lumaui-title-island-button):not(.lumaui-list-first-back),
-.luma-application-window button.image-button:not(.minimize):not(.maximize):not(.close):not(.luma-media-play):not(.lumaui-bar-button):not(.lumaui-corner-button):not(.lumaui-media-key):not(.lumaui-sidebar-toggle):not(.lumaui-mark-button):not(.lumaui-menu-trail):not(.lumaui-row-trail):not(.lumaui-mini-button):not(.lumaui-share-key):not(.lumaui-bar-chip-close):not(.lumaui-bar-entry-close):not(.lumaui-foot-square):not(.lumaui-fact-copy):not(.lumaui-details-close):not(.lumaui-mode):not(.lumaui-trail-back):not(.lumaui-icon-only):not(.lumaui-text-button):not(.lumaui-title-island-lead):not(.lumaui-title-island-title):not(.lumaui-title-island-button):not(.lumaui-list-first-back),
+.luma-app-window button.image-button:not(.minimize):not(.maximize):not(.close):not(.luma-media-play):not(.lumaui-bar-button):not(.lumaui-corner-button):not(.lumaui-media-key):not(.lumaui-media-row-key):not(.lumaui-sidebar-toggle):not(.lumaui-mark-button):not(.lumaui-menu-trail):not(.lumaui-row-trail):not(.lumaui-mini-button):not(.lumaui-share-key):not(.lumaui-bar-chip-close):not(.lumaui-bar-entry-close):not(.lumaui-foot-square):not(.lumaui-fact-copy):not(.lumaui-details-close):not(.lumaui-mode):not(.lumaui-trail-back):not(.lumaui-icon-only):not(.lumaui-text-button):not(.lumaui-title-island-lead):not(.lumaui-title-island-title):not(.lumaui-title-island-button):not(.lumaui-list-first-back),
+.luma-application-window button.image-button:not(.minimize):not(.maximize):not(.close):not(.luma-media-play):not(.lumaui-bar-button):not(.lumaui-corner-button):not(.lumaui-media-key):not(.lumaui-media-row-key):not(.lumaui-sidebar-toggle):not(.lumaui-mark-button):not(.lumaui-menu-trail):not(.lumaui-row-trail):not(.lumaui-mini-button):not(.lumaui-share-key):not(.lumaui-bar-chip-close):not(.lumaui-bar-entry-close):not(.lumaui-foot-square):not(.lumaui-fact-copy):not(.lumaui-details-close):not(.lumaui-mode):not(.lumaui-trail-back):not(.lumaui-icon-only):not(.lumaui-text-button):not(.lumaui-title-island-lead):not(.lumaui-title-island-title):not(.lumaui-title-island-button):not(.lumaui-list-first-back),
 .luma-toolbar button, .luma-action-bar button {
   min-width: 28px;
   min-height: 28px;
@@ -847,6 +847,41 @@ label.lumaui-ac-placeholder {
   color: @luma_muted; font-size: var(--lumaui-ac-text-size);
 }
 box.lumaui-ac-footer { padding: 8px; border-spacing: 10px; border-top: 1px solid @luma_line; }
+/* An editor with no body: the rule over the last field (or the header's) is the only one, no band. */
+box.lumaui-ac-editor-content.bodyless box.lumaui-ac-footer { border-top: none; }
+/* SyncKey: a section's link to another's look, at its foot; OverrideDot: a field that differs. */
+box.lumaui-sync-key { border-spacing: 8px; padding: 2px 0; }
+/* ToggleChip: a checkable chip in a header's actions; a red dot while an output uses what it stands for. */
+button.lumaui-toggle-chip {
+  min-height: 24px; padding: 0 9px; margin: 0; border: none; border-radius: 12px; box-shadow: inset 0 0 0 1px @luma_line;
+  background: none; color: @luma_muted; font-size: 12px; font-weight: 500;
+}
+button.lumaui-toggle-chip:hover { background: @luma_hover; }
+button.lumaui-toggle-chip:checked { background: @luma_control_fill; color: @luma_ink; box-shadow: inset 0 0 0 1px @luma_border; }
+button.lumaui-toggle-chip:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: 1px; }
+button.lumaui-toggle-chip image { -gtk-icon-size: 14px; }
+box.lumaui-toggle-chip-live { min-width: 6px; min-height: 6px; border-radius: 3px; background: @luma_destructive; }
+/* Sparkline: the tone is the line's colour; the area under it is that colour, faint. */
+widget.lumaui-sparkline { color: @luma_accent; }
+/* ChatLine / ChatFeed: a stream's chat, compact lines; badges quiet; notices centred and quiet. */
+list.lumaui-chat-list { background: none; }
+list.lumaui-chat-list > row { padding: 0; background: none; }
+box.lumaui-chat-line { padding: 3px 10px; }
+label.lumaui-chat-text { font-size: 13px; color: @luma_ink; }
+box.lumaui-chat-line.notice label.lumaui-chat-text { font-size: 12px; color: @luma_muted; }
+box.lumaui-chat-line.dimmed { opacity: 0.45; }
+box.lumaui-chat-lead { margin-top: 1px; }
+image.lumaui-chat-badge { -gtk-icon-size: 14px; color: @luma_muted; margin-top: 2px; }
+button.lumaui-chat-jump { margin-bottom: 10px; }
+widget.lumaui-sparkline.warning { color: @luma_warning_ink; }
+widget.lumaui-sparkline.danger { color: @luma_danger_ink; }
+button.lumaui-sync-key-row { min-height: 32px; padding: 0 8px; margin: 0; border: none; border-radius: 9px; background: none; box-shadow: none; color: @luma_muted; }
+button.lumaui-sync-key-row:hover:not(.static) { background: @luma_hover; color: @luma_ink; }
+button.lumaui-sync-key-row:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
+image.lumaui-sync-key-lock { -gtk-icon-size: 15px; }
+box.lumaui-sync-key:not(.synced) image.lumaui-sync-key-lock { color: @luma_accent; }
+label.lumaui-sync-key-words { font-size: 12.5px; }
+box.lumaui-override-dot { min-width: 6px; min-height: 6px; border-radius: 3px; background: @luma_accent; }
 /* A form (v70 Settings' cfSheet, .cflac): a 128 label column, and Cancel (fill-2) then the key,
  * both 36 and 12 round, at the footer's end. */
 box.lumaui-ac-editor-content.form label.lumaui-ac-field-label { min-width: var(--lumaui-ac-form-label-width); }
@@ -917,6 +952,14 @@ button.lumaui-menu-item:focus-visible { outline: 2px solid @luma_focus_ring; out
 button.lumaui-menu-item image { -gtk-icon-size: 16px; color: @luma_bar_ink_secondary; }   /* on float material */
 button.lumaui-menu-item image.lumaui-app-icon { -gtk-icon-size: var(--lumaui-open-in-menu-icon); }
 label.lumaui-menu-note { font-size: 11px; letter-spacing: 0.11px; color: @luma_muted; }
+/* A leaf row's shortcut as keycaps, and the chevron of a row that opens a submenu (open while it shows). */
+box.lumaui-menu-shortcut { border-spacing: 2px; }
+label.lumaui-menu-keycap {
+  min-width: 18px; padding: 0 4px; border-radius: 5px; font-size: 11px; font-weight: 500; color: @luma_muted;
+  background: @luma_control_fill;
+}
+button.lumaui-menu-item image.lumaui-menu-chevron { -gtk-icon-size: 14px; color: @luma_muted; }
+button.lumaui-menu-item.submenu.open { background: @luma_hover; }
 box.lumaui-menu-separator { min-height: 1px; margin: 5px 8px; background: @luma_line; }
 
 /* LumaUI: Open in */
@@ -1249,6 +1292,12 @@ box.lumaui-details {
   transition: opacity var(--lumaui-duration-morph) var(--lumaui-ease), transform var(--lumaui-duration-morph) var(--lumaui-ease);
 }
 box.lumaui-details.entering { opacity: 0; transform: translateX(var(--lumaui-details-enter)); }
+/* A raised pane: an island of its own beside the main one, its fields contrasting with it (an Inspector). */
+box.lumaui-details.raised:not(.drawer):not(.embedded) {
+  min-width: 320px; background-color: @luma_content; border-radius: var(--lumaui-window-island-radius);
+  box-shadow: 0 0 0 1px @luma_island_out, 0 1px 0 @luma_island_lip, 0 2px 10px @luma_island_shadow;
+  margin-left: var(--lumaui-dock-gap);
+}
 box.lumaui-details-header {
   min-height: calc(var(--lumaui-details-header-height) - 1px);
   padding: 0 var(--lumaui-details-header-padding-end) 0 var(--lumaui-details-header-padding-start);
@@ -1568,6 +1617,8 @@ label.lumaui-mode-status { font-size: 11.5px; font-weight: 400; font-feature-set
 box.lumaui-mode-dot { min-width: 6px; min-height: 6px; border-radius: 999px; background: @luma_good; animation: lumaui-island-pulse 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { box.lumaui-mode-dot { animation: none; } }
 box.lumaui-modes.narrow button.lumaui-mode:not(.on) { padding: 0 var(--lumaui-modes-button-padding-narrow); }
+/* icon_only: every mode is its glyph alone (the words are the tooltip and the accessible name). */
+box.lumaui-modes.icon-only button.lumaui-mode { padding: 0 var(--lumaui-modes-button-padding-narrow); }
 box.lumaui-corner > box.lumaui-modes { margin-right: 2px; }
 /* compact: a choice inside a settings row (v70 .cfrow .seg: a 32 well, 26 buttons at 0 11, 12.5). */
 box.lumaui-modes.compact { min-height: var(--lumaui-modes-compact-button-height); }
@@ -2269,10 +2320,11 @@ window.luma-application-window:not(.fullscreen):not(.lumaui-phone-device):not(.l
 }
 
 /* Shared dark menu material; component spacing and inner surfaces stay native. */
+/* A popover is a surface of its own over other windows: opaque, never a see-through veil. */
 window.luma-treatment-dark popover.menu > contents,
 window.luma-treatment-dark popover.luma-menu-popover > contents,
 window.luma-treatment-dark .lumaui-menu {
-  background-color: alpha(@luma_window, .78);
+  background-color: @luma_bar_surface;
   background-image: none;
   box-shadow: inset 0 0 0 1px alpha(@luma_ink, .16),
               0 2px 6px alpha(@luma_menu_shadow, .18),
@@ -2280,7 +2332,7 @@ window.luma-treatment-dark .lumaui-menu {
 }
 window.luma-treatment-dark popover.menu > arrow,
 window.luma-treatment-dark popover.luma-menu-popover > arrow {
-  background-color: alpha(@luma_window, .78);
+  background-color: @luma_bar_surface;
   background-image: none;
   border-color: alpha(@luma_ink, .16);
 }
@@ -2406,3 +2458,221 @@ box.lumaui-dialog.key button.lumaui-dialog-action {
   box-shadow: inset 0 1px 0 @luma_key_highlight, 0 0 0 1px @luma_key_ring, 0 1px 3px @luma_key_shadow;
 }
 box.lumaui-dialog.key button.lumaui-dialog-action:hover { filter: brightness(1.05); }
+
+/* ── LumaUI: AudioMeter (drawn; the nodes carry its colours) ── */
+/* The empty track reads at rest, on a well or an island, in light and dark: a silent input still shows it. */
+box.lumaui-audio-meter > .lumaui-meter-track { color: alpha(@luma_ink, .14); }
+box.lumaui-audio-meter > .lumaui-meter-low { color: @luma_good; }
+box.lumaui-audio-meter > .lumaui-meter-mid { color: @luma_mark_yellow; }
+box.lumaui-audio-meter > .lumaui-meter-high { color: @luma_destructive; }
+box.lumaui-audio-meter > .lumaui-meter-peak { color: @luma_ink_secondary; }
+/* An output's meter (set_zones(FALSE)): one green over the control fill, no zones. */
+box.lumaui-audio-meter.plain > .lumaui-meter-track { color: @luma_control_fill; }
+box.lumaui-audio-meter.plain > .lumaui-meter-low { color: @luma_good; }
+
+/* LumaVolumeSlider (luma-volume-slider.c): the kit's slider (a recessed 4 px
+ * track in the state fill, a raised 14 px knob with a state ring) drawn
+ * upright or flat, with a meter along it. Muted, the fill and meter go quiet. */
+lumaui-volume-slider { outline: none; }
+lumaui-volume-slider > .lumaui-volume-track { color: alpha(@luma_ink, .16); }
+/* The meter's track matches the slider's, so the pair reads on a well (a Settings card) too. */
+lumaui-volume-slider > box.lumaui-audio-meter > .lumaui-meter-track { color: alpha(@luma_ink, .14); }
+lumaui-volume-slider > .lumaui-volume-fill { color: @luma_state; }
+lumaui-volume-slider > .lumaui-volume-knob { color: @luma_knob; }
+lumaui-volume-slider > .lumaui-volume-ring { color: @luma_knob_ring; }
+lumaui-volume-slider > .lumaui-volume-shadow { color: @luma_island_shadow; }
+lumaui-volume-slider > .lumaui-volume-mark { color: alpha(@luma_ink_secondary, .55); }
+lumaui-volume-slider > .lumaui-volume-focus { color: alpha(@luma_focus_ring, .45); }
+lumaui-volume-slider.muted > .lumaui-volume-fill { color: alpha(@luma_muted, .45); }
+lumaui-volume-slider.muted > .lumaui-volume-ring { color: alpha(@luma_muted, .7); }
+lumaui-volume-slider.muted > box.lumaui-audio-meter { opacity: .35; }
+lumaui-volume-slider:disabled { opacity: .5; }
+
+/* LumaMixerStrip (luma-mixer-strip.c): a channel strip, --lumaui-mixer-strip-width wide (the C part holds the
+ * width, inside this padding): name and device, a dB scale beside the fader and its meter, the readout, and the
+ * Mute and Monitor keys. LumaMixerRow lays strips out in a row that scrolls sideways. */
+lumaui-mixer-strip {
+  padding: var(--lumaui-mixer-strip-padding); border-radius: var(--lumaui-mixer-strip-radius);
+  background: alpha(@luma_ink, .035); box-shadow: inset 0 0 0 1px @luma_line_faint; color: @luma_ink;
+}
+lumaui-mixer-strip .lumaui-mixer-device { color: @luma_muted; }
+lumaui-mixer-strip image.lumaui-mixer-icon { color: @luma_ink_secondary; margin-bottom: var(--lumaui-mixer-strip-key-gap); }
+lumaui-mixer-strip .lumaui-mixer-scale {
+  font-size: var(--lumaui-mixer-strip-scale-font); font-weight: 550; font-feature-settings: "tnum"; color: @luma_muted;
+}
+lumaui-mixer-strip .lumaui-mixer-readout { font-feature-settings: "tnum"; color: @luma_ink_secondary; }
+lumaui-mixer-strip.muted .lumaui-mixer-readout { color: @luma_muted; }
+lumaui-mixer-strip button.lumaui-mixer-key {
+  min-width: var(--lumaui-mixer-strip-key); min-height: var(--lumaui-mixer-strip-key);
+  border-radius: var(--lumaui-icon-button-small-radius);
+}
+lumaui-mixer-strip button.lumaui-mixer-key image { -gtk-icon-size: var(--lumaui-mixer-strip-key-icon); }
+lumaui-mixer-strip button.lumaui-mixer-key.mute:checked { background: alpha(@luma_destructive, .16); color: @luma_destructive; }
+lumaui-mixer-strip button.lumaui-mixer-key.monitor:checked { background: alpha(@luma_state, .22); color: @luma_ink; }
+lumaui-mixer-row { padding: var(--lumaui-mixer-strip-row-padding); }
+lumaui-mixer-row > scrolledwindow { background: none; }
+@media (prefers-reduced-motion: reduce) {
+  lumaui-mixer-strip button.lumaui-mixer-key { transition: none; }
+}
+
+/* ── LumaUI: MediaRow (luma-media-row.c): a playing app as its content ──
+ * The artwork badged with the app, a title and a line, the transport and the
+ * volume. Regular is a card's block, compact a row in a panel's well, touch
+ * that row under a finger. The Shell's St row reads the same tokens. */
+lumaui-media-row { outline: none; }
+lumaui-media-row > box.lumaui-media-row-art {
+  border-radius: var(--lumaui-media-row-regular-art-radius);
+  box-shadow: 0 0 0 0.5px alpha(white, .08), 0 2px 6px alpha(black, .35);
+}
+lumaui-media-row.compact > box.lumaui-media-row-art { border-radius: var(--lumaui-media-row-compact-art-radius); }
+/* Without artwork: the app's icon on a neutral tile, the same in light and dark. */
+lumaui-media-row > box.lumaui-media-row-art.tile { background: @luma_media_row_tile; }
+lumaui-media-row > box.lumaui-media-row-badge {
+  border-radius: var(--lumaui-media-row-regular-badge-radius);
+  /* A ring in the surface's colour lifts the badge off the artwork. */
+  box-shadow: 0 0 0 var(--lumaui-media-row-regular-badge-ring) var(--lumaui-media-row-surface, @luma_window);
+}
+lumaui-media-row.compact > box.lumaui-media-row-badge { border-radius: var(--lumaui-media-row-compact-badge-radius); }
+lumaui-media-row label.lumaui-media-row-title { color: @luma_ink; }
+lumaui-media-row box.lumaui-media-row-line { margin-top: 2px; }
+lumaui-media-row.compact box.lumaui-media-row-line { margin-top: 1px; }
+/* In a panel the line is the panel's second ink. */
+lumaui-media-row.compact box.lumaui-media-row-line,
+lumaui-media-row.compact box.lumaui-media-row-line > label { color: @luma_media_row_panel_line; }
+lumaui-media-row lumaui-media-row-level { margin-right: var(--lumaui-media-row-level-end); color: @luma_state; }
+lumaui-media-row lumaui-media-row-level:dir(rtl) { margin-right: 0; margin-left: var(--lumaui-media-row-level-end); }
+lumaui-media-row lumaui-media-row-level.off { color: @luma_faint; }
+lumaui-media-row > image.lumaui-media-row-volume { color: @luma_muted; }
+lumaui-media-row > box.lumaui-media-row-keys { border-spacing: var(--lumaui-media-row-regular-key-gap); }
+lumaui-media-row button.lumaui-media-row-key {
+  min-width: var(--lumaui-media-row-regular-key); min-height: var(--lumaui-media-row-regular-key);
+  padding: 0; border: none; border-radius: var(--lumaui-media-row-regular-key-radius);
+  background: none; box-shadow: none; color: @luma_ink_secondary;
+  -gtk-icon-size: var(--lumaui-media-row-regular-key-icon);
+}
+lumaui-media-row button.lumaui-media-row-key:hover { background: @luma_fill; color: @luma_ink; }
+lumaui-media-row button.lumaui-media-row-key:active { background: @luma_control_fill; }
+lumaui-media-row button.lumaui-media-row-key:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: 1px; }
+/* Play/pause is the filled one. In a card's block it is a round chip fill that sits in
+ * the card; in a panel's well it is the kit's raised chip and floats. */
+lumaui-media-row button.lumaui-media-row-key.play {
+  min-width: var(--lumaui-media-row-regular-play); min-height: var(--lumaui-media-row-regular-play);
+  border-radius: 9999px; background: @luma_chip; color: @luma_ink; box-shadow: none;
+  -gtk-icon-size: var(--lumaui-media-row-regular-play-icon);
+}
+lumaui-media-row.compact button.lumaui-media-row-key.play {
+  box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow;
+}
+lumaui-media-row button.lumaui-media-row-key.play:hover { filter: brightness(var(--lumaui-hover-brightness)); }
+lumaui-media-row button.lumaui-media-row-key.play:active { filter: brightness(0.95); }
+lumaui-media-row.compact button.lumaui-media-row-key.play {
+  min-width: var(--lumaui-media-row-compact-play); min-height: var(--lumaui-media-row-compact-play);
+  -gtk-icon-size: var(--lumaui-media-row-compact-play-icon);
+}
+lumaui-media-row.touch button.lumaui-media-row-key.play {
+  min-width: var(--lumaui-media-row-touch-play); min-height: var(--lumaui-media-row-touch-play);
+  -gtk-icon-size: var(--lumaui-media-row-touch-play-icon);
+}
+lumaui-media-row.compact { border-radius: var(--lumaui-media-row-compact-radius); }
+/* A paused row in a panel steps back; a card's block keeps its ink. */
+lumaui-media-row.compact.paused label.lumaui-media-row-title,
+lumaui-media-row.compact.paused box.lumaui-media-row-line,
+lumaui-media-row.compact.paused > box.lumaui-media-row-art { opacity: var(--lumaui-media-row-compact-paused-opacity); }
+lumaui-media-row.muted > image.lumaui-media-row-volume { color: @luma_faint; }
+
+/* The row's trailing picker (luma_media_row_chip_new): a plain fill while
+ * the choice is the default, raised when it is not. */
+menubutton.lumaui-media-row-chip > button {
+  min-height: var(--lumaui-media-row-chip-height); padding: 0 var(--lumaui-media-row-chip-padding-end) 0 var(--lumaui-media-row-chip-padding-start);
+  border: none; border-radius: var(--lumaui-media-row-chip-radius);
+  background: @luma_fill; box-shadow: none; color: @luma_ink_secondary;
+}
+menubutton.lumaui-media-row-chip > button:dir(rtl) { padding: 0 var(--lumaui-media-row-chip-padding-start) 0 var(--lumaui-media-row-chip-padding-end); }
+menubutton.lumaui-media-row-chip > button:hover { background: @luma_control_fill; }
+menubutton.lumaui-media-row-chip > button:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: 1px; }
+menubutton.lumaui-media-row-chip image.lumaui-media-row-chip-icon { color: @luma_muted; }
+menubutton.lumaui-media-row-chip.raised > button {
+  background: @luma_chip; color: @luma_ink;
+  box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow;
+}
+
+/* ── LumaUI: Dock (an island tiled with insets) ── */
+overlay.lumaui-dock > box.lumaui-dock-frame { padding: var(--lumaui-dock-gap); }
+/* Under the island's floating action bar: the tiles end above it. */
+overlay.lumaui-dock.under-bar > box.lumaui-dock-frame { padding-bottom: var(--lumaui-dock-bar-clearance); }
+overlay.lumaui-dock.under-bar.phone > box.lumaui-dock-frame { padding-bottom: var(--lumaui-dock-phone-bar-clearance); }
+/* Every tile is the kit's card radius, never sharpened by the island's: the island holding a dock grows to
+ * that radius plus the gap instead (lumaui-toolkit.css, .luma-island.lumaui-docked), so the two stay concentric. */
+box.lumaui-dock-tile {
+  min-width: var(--lumaui-dock-min-size); min-height: var(--lumaui-dock-min-size);
+  border-radius: var(--lumaui-dock-tile-radius); color: @luma_ink;
+  background: @luma_well; box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 1px 0 @luma_well_lip;
+}
+box.lumaui-dock-tile.moving { opacity: 0.45; }
+/* A tab group: its tabs in the header's place, the current one raised; the current tile's tools at the end. */
+box.lumaui-dock-tab-row { border-spacing: 2px; }
+button.lumaui-dock-tab {
+  min-height: calc(var(--lumaui-dock-header-button) - 4px); padding: 0 10px; margin: 0; border: none; box-shadow: none;
+  border-radius: calc(var(--lumaui-dock-header-button) / 4); background: none; color: @luma_muted;
+}
+button.lumaui-dock-tab:hover { background: @luma_hover; }
+button.lumaui-dock-tab.current { background: @luma_control_fill; color: @luma_ink; }
+button.lumaui-dock-tab image.lumaui-dock-tile-icon { -gtk-icon-size: var(--lumaui-dock-icon); }
+button.lumaui-dock-tab:not(.current) label.lumaui-dock-tile-title { font-weight: 500; color: @luma_muted; }
+/* A bare tile (a stage, a preview) is the content alone: no well, no header. */
+box.lumaui-dock-tile.bare { background: none; box-shadow: none; }
+/* The header is a band one step toward the island from the well: inside the well's ring (1px in), its top
+ * corners the tile's less that ring, a hairline under it, the title row centred with equal room above and
+ * below. Ring, padding and hairline included it is still header_height tall. */
+box.lumaui-dock-tile-header {
+  min-height: calc(var(--lumaui-dock-header-height) - 2px - 2 * var(--lumaui-dock-header-padding-y));
+  border-spacing: var(--lumaui-dock-header-gap); margin: 1px 1px 0 1px;
+  padding: var(--lumaui-dock-header-padding-y) calc(var(--lumaui-dock-header-padding-end) - 1px)
+           var(--lumaui-dock-header-padding-y) calc(var(--lumaui-dock-header-padding-start) - 1px);
+  border-radius: calc(var(--lumaui-dock-tile-radius) - 1px) calc(var(--lumaui-dock-tile-radius) - 1px) 0 0;
+  background: @luma_dock_header; border-bottom: 1px solid @luma_dock_header_line;
+}
+/* set_status: a short state after the title ("Live"), a dot before it. */
+box.lumaui-dock-tile-status { border-spacing: var(--lumaui-dock-status-gap); }
+box.lumaui-dock-tile-status > .lumaui-dock-tile-status-dot {
+  min-width: var(--lumaui-dock-status-dot); min-height: var(--lumaui-dock-status-dot); border-radius: 999px; background: @luma_muted;
+}
+box.lumaui-dock-tile-status > label { font-size: var(--lumaui-dock-title-size); font-weight: 600; color: @luma_muted; }
+box.lumaui-dock-tile-status.live > .lumaui-dock-tile-status-dot { background: @luma_record; }
+box.lumaui-dock-tile-status.live > label { color: @luma_danger_ink; }
+image.lumaui-dock-tile-icon { -gtk-icon-size: var(--lumaui-dock-icon); color: @luma_muted; }
+label.lumaui-dock-tile-title { font-size: var(--lumaui-dock-title-size); font-weight: 600; color: @luma_ink; }
+/* Header keys fit the header and centre their glyph as far from the end as the title's glyph is from the start. */
+box.lumaui-dock-tile-header button.lumaui-dock-tile-more, box.lumaui-dock-tile-actions > button {
+  min-width: var(--lumaui-dock-header-button); min-height: var(--lumaui-dock-header-button); padding: 0;
+  border-radius: calc(var(--lumaui-dock-header-button) / 4);
+}
+box.lumaui-dock-tile-header button.lumaui-dock-tile-more image, box.lumaui-dock-tile-actions > button image { -gtk-icon-size: var(--lumaui-dock-icon); }
+/* The seams are the gaps between tiles: clear at rest, a short mark while pointed at, held or focused. */
+paned.lumaui-dock-paned > separator, paned.luma-navigation-split > separator {
+  min-width: var(--lumaui-dock-gap); min-height: var(--lumaui-dock-gap);
+  background: none; background-image: none; box-shadow: none; border: none;
+}
+paned.lumaui-dock-paned.horizontal:not(.fixed) > separator:hover, paned.lumaui-dock-paned.horizontal:not(.fixed) > separator:focus-visible {
+  background-image: linear-gradient(@luma_muted, @luma_muted);
+  background-size: var(--lumaui-dock-seam-mark) var(--lumaui-dock-seam-mark-length);
+  background-position: center; background-repeat: no-repeat;
+}
+paned.lumaui-dock-paned.vertical:not(.fixed) > separator:hover, paned.lumaui-dock-paned.vertical:not(.fixed) > separator:focus-visible {
+  border-radius: 2px;
+  background-image: linear-gradient(@luma_muted, @luma_muted);
+  background-size: var(--lumaui-dock-seam-mark-length) var(--lumaui-dock-seam-mark);
+  background-position: center; background-repeat: no-repeat;
+}
+box.lumaui-dock-target {
+  border-radius: var(--lumaui-dock-tile-radius);
+  background: alpha(@luma_accent, 0.12); box-shadow: inset 0 0 0 2px alpha(@luma_accent, 0.7);
+}
+flowbox.lumaui-dock-keys { padding-bottom: var(--lumaui-dock-gap); }
+flowbox.lumaui-dock-keys > flowboxchild { padding: 0; }
+box.lumaui-dock-drawer box.lumaui-dock-tile { background: none; box-shadow: none; min-height: 320px; }
+/* In a drawer the sheet is the surface: the header keeps its hairline, not the band. */
+box.lumaui-dock-drawer box.lumaui-dock-tile-header { background: none; margin: 0; border-radius: 0; }
+box.lumaui-dock-tile.inline { margin-top: var(--lumaui-dock-gap); min-height: 0; }
+box.lumaui-dock-tile scrolledwindow.lumaui-dock-tile-scroll, box.lumaui-dock-tile scrolledwindow.lumaui-dock-tile-scroll > viewport { background: none; }
+box.luma-navigation-pane { min-height: var(--lumaui-dock-min-size); }

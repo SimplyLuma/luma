@@ -9,17 +9,17 @@
 
 %global viola_version 0.2.10
 %global viola_build 8210
-%global native_release 46
+%global native_release 54
 # The native host is shared. Both CPUs use source-built engines from the same
-# tree (engine patches 0001-0007); each has its own release number.
+# tree (engine patches 0001-0011); each has its own release number.
 %ifarch aarch64
-%global engine_release 40
-%global approved_release 20261117-native40-arm-desktop
-%global engine_sha256 404ed0a4906979decbd762f854b8a17f6b76e4d25263060c81cad48aefeae2c5
+%global engine_release 53
+%global approved_release 20261125-native53-arm-desktop
+%global engine_sha256 95c0b7d82870ecc077edfced66e0b5f05c13a483b02b2d912116a893bc92c9ab
 %else
-%global engine_release 39
-%global approved_release 20261117-native39-x86-desktop
-%global engine_sha256 aab6eae3b4a9e04bffa7c501a7e64b9150011f6c9628778a01275147e97a0d80
+%global engine_release 52
+%global approved_release 20261125-native52-x86-desktop
+%global engine_sha256 f43ed8266605c640177c1a8d57f1ed3e5bee99f07bec46ef0d0ee2a52c43b92f
 %endif
 
 # Prebuilt Chromium engine: no debuginfo split and no automatic stripping (the
@@ -35,7 +35,7 @@
 
 Name:           viola-browser-stable
 Version:        151.0.7922.72
-Release:        15.viola%{viola_build}.native%{native_release}.creator20261117.1%{?dist}
+Release:        15.viola%{viola_build}.native%{native_release}.creator20261125.1%{?dist}
 Summary:        Viola web browser
 License:        GPL-3.0-only AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND IJG AND MIT AND GPL-2.0-or-later AND ISC AND OpenSSL AND (MPL-1.1 OR GPL-2.0-only OR LGPL-2.0-only)
 URL:            https://github.com/nmcmil/Viola
@@ -284,6 +284,29 @@ python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["engine_pa
 %{_mandir}/man1/viola-browser-stable.1*
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native54.creator20261125.1
+- Find on page in the page bar (Ctrl+F): the bar's row becomes the find field with its count, Previous, Next and Close.
+- Engine patch 0010 implements the overlay's find channels in the bridge's contract.
+- A channel the engine's bridge refuses no longer stops the host; that feature reports itself unavailable.
+- The launcher opens the installer's repair window for a signed-installation problem.
+- The active match stays clear of the page bar (engine patch 0011: the match's rect in find:result).
+- Engines native52 (x86) and native53 (ARM): native43 and native44 with 0010 and 0011.
+
+* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native48.creator20261121.1
+- Two open windows no longer rewrite each other's active tab in the shared workspace at frame rate (engine patch 0009); every pass pushed a new state to each sidebar and the host redrew it.
+- The engine sends a sidebar state only when it differs from the last one sent.
+- The host drops unchanged states, renders the newest state at most once per frame, and leaves unchanged address, pin and connection widgets alone.
+- Engines native43 (x86) and native44 (ARM): native41 and native42 with 0009; only chrome differs.
+
+* Thu Nov 19 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native47.creator20261119.1
+- Removing an extension asks in the bar (engine patch 0008); the dialog on the undisplayed window never answered.
+- The Web Store's package download is not listed in Downloads or notices.
+- An Extensions key in the bar runs an extension and draws its popup in the bar; pinned extensions keep their icon in the bar; an extension's menu is drawn natively.
+- The host's DevTools session on a popup no longer opens an inspector beside it.
+- The Web Store's banner asking to switch to Chrome to install is hidden; Viola installs from it.
+- Files dropped on a page reach it as a drag of those files.
+- Engines native41 (x86) and native42 (ARM): native39 and native40 with 0008; only chrome differs.
+
 * Tue Nov 17 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native46.creator20261117.1
 - Audio streams are named Viola (application.id com.rhyme.viola) from the out-of-process audio service: engine patch 0007.
 - Engines native39 (x86) and native40 (ARM): native37 and native38 with 0007; only chrome differs.

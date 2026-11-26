@@ -18,7 +18,14 @@ reference and is ported exactly):
 - **split**: two bars side by side (a stack on a phone).
 
 Esc folds the editor back to the bar and keeps the draft ("Draft: …" in the
-prompt, restored when it grows again). Ctrl+Return runs the primary action.
+prompt, restored when it grows again). Every grown bar (a panel, ⋯, the
+editor) light-dismisses: a primary press or tap anywhere outside it in its
+window, or Esc, folds it to the bar at rest. That press is not consumed: it
+goes on to what is under it (a canvas selects, a photo's crop frame drags),
+and a field in the bar with an edit commits first (it loses focus). An editor
+that works on content in place (ActionEditor `target=`: the photo being edited)
+is not dismissed by a press or Esc on that content: that is part of the edit.
+Ctrl+Return runs the primary action.
 Everything is reachable with Tab. On a phone the editor is a full-width sheet
 from the bottom edge and the bars span the width. The bar registers with the
 nearest ToastHost, so toasts clear it.
@@ -176,8 +183,34 @@ class BarChip:
     #: A flat identity with stacked title/detail (v71 Depot); subject preserves the context chip.
     presentation: str = "subject"
     live: bool = False  # recording: red, a pulsing dot for its glyph, `meta` is the running time (v70 .ctxc.merec)
+    #: A live chip's quiet words after its time: a stream's "6,000 kbps · no dropped frames".
+    detail: str | None = None
     #: v71: the live chip as an inset well taking the row's spare width (Memos recording; automatic on a phone).
     well: bool = False
+
+    def update(self, label: str | None = None, *, meta: str | None = None, detail: str | None = None) -> None:
+        """A live chip, as it runs: its running time (`meta`) and `detail` change in place every second
+        without being read out; a new `label` ("Reconnecting") is."""
+        chip = getattr(self, "_live_widget", None)
+        if label is not None:
+            self.label = label
+        if meta is not None:
+            self.meta = meta
+        if detail is not None:
+            self.detail = detail
+        if chip is None:
+            return
+        words = chip.get_first_child().get_next_sibling() if chip.get_first_child() is not None else None
+        if label is not None and isinstance(words, Gtk.Label) and words.get_label() != label:
+            words.set_label(label)
+            chip.update_property([Gtk.AccessibleProperty.LABEL], [label])
+        time_label = getattr(chip, "time_label", None)
+        if meta is not None and time_label is not None and time_label.get_label() != meta:
+            time_label.set_label(meta)
+        detail_label = getattr(chip, "detail_label", None)
+        if detail is not None and detail_label is not None:
+            detail_label.set_label(detail)
+            detail_label.set_visible(bool(detail))
 
 
 @dataclass
@@ -308,6 +341,12 @@ def make_control(item: object, *, size: str = "bar") -> Gtk.Widget:
             time.add_css_class("lumaui-live-time")
             chip.append(time)
             chip.time_label = time
+        if item.detail is not None or item.meta:
+            detail = Gtk.Label(label=item.detail or "", visible=bool(item.detail))
+            detail.add_css_class("lumaui-live-detail")
+            chip.append(detail)
+            chip.detail_label = detail
+        item._live_widget = chip
         chip.update_property([Gtk.AccessibleProperty.LABEL], [f"{item.label} {item.meta or ''}".strip()])
         chip.bar_item = item
         return chip
@@ -554,8 +593,13 @@ class ActionEditor(Gtk.Box):
                  body: Gtk.Widget | None = None, placeholder: str = "Write something",
                  primary: BarAction | None = None, on_discard: Callable[[], None] | None = None,
                  draft: Callable[[], str] | None = None, revert: BarAction | None = None,
-                 width: int | None = None, keep_hint: bool = False, submit_on_return: bool = False) -> None:
-        """`keep_hint`: a composer's footer keeps its computer metrics on a phone (v71 Charlie's .cr2ft:
+                 width: int | None = None, keep_hint: bool = False, submit_on_return: bool = False,
+                 target: Gtk.Widget | None = None) -> None:
+        """`target`: the widget the editor works on in place (Photos' viewport while editing a photo). A press
+        or Esc on it is part of the edit, so it never light-dismisses the editor; anywhere else still does.
+        Without a target (a reply, a form) the editor light-dismisses like any grown bar.
+
+        `keep_hint`: a composer's footer keeps its computer metrics on a phone (v71 Charlie's .cr2ft:
         36 keys); its key hint still goes (Nick, 1 Oct: no keyboard hints on phones).
 
         `submit_on_return` enables unmodified Return for the primary action and its hint;
@@ -572,6 +616,7 @@ class ActionEditor(Gtk.Box):
         if keep_hint:
             self.add_css_class("keeps-foot")
         self.revert, self.width = revert, width if width is not None else (640 if revert is not None else None)
+        self.target = target
         self.title, self.icon = title, icon
         self.modes, self.mode, self.on_mode = list(modes), mode, on_mode
         self.primary, self.on_discard, self._draft_fn = primary, on_discard, draft
@@ -644,6 +689,10 @@ class ActionEditor(Gtk.Box):
         self.scroller.set_min_content_height(tokens.ACTION_CENTER["text_min_height"] if self.text_view else 0)
         self.scroller.set_child(body)
         self.append(self.scroller)
+        # An empty section (a hidden body) takes no room: no blank band, no extra rule.
+        if self.text_view is None:
+            body.connect("notify::visible", lambda *_a: self._collapse_empty())
+            self._collapse_empty()
 
         if revert is not None:
             self._build_edit(title, icon, header, tools, primary, revert)
@@ -653,7 +702,7 @@ class ActionEditor(Gtk.Box):
         self.discard_button = make_control(BarAction("trash-2", tooltip="Discard", on_activate=self._discard))
         footer.append(self.discard_button)
         footer.append(Gtk.Box(hexpand=True))
-        hint = Gtk.Label(label="Esc to fold" + ((" · Return to " + (primary.label or "submit").lower())
+        hint = Gtk.Label(label="Esc to cancel" + ((" · Return to " + (primary.label or "submit").lower())
                               if primary and submit_on_return else " · Ctrl Return" if primary else ""))
         hint.add_css_class("lumaui-ac-hint")
         if keep_hint:
@@ -833,9 +882,21 @@ class ActionEditor(Gtk.Box):
             self.text_view.get_buffer().set_text("")
 
     def focus_content(self) -> None:
-        target = self.text_view or _first_focusable(self.body) or self.primary_button
-        if target is not None:
-            target.grab_focus()
+        """Focus what the editor is for: its first field (its text selected, to type over), else the
+        composer, else the body's first control, else the primary."""
+        first_field = next((w for w in self._fields.values() if w.get_visible() and w.get_sensitive()), None)
+        target = first_field or self.text_view or _first_focusable(self.body) or self.primary_button
+        if target is None:
+            return
+        target.grab_focus()
+        if isinstance(target, Gtk.Editable) and target is not self.text_view:
+            target.select_region(0, -1)
+
+    def _collapse_empty(self) -> None:
+        body = self.body
+        empty = not body.get_visible()
+        self.scroller.set_visible(not empty)
+        lumaui.set_css_class(self, "bodyless", empty)
 
     def run_primary(self) -> bool:
         if self.primary is None or self.primary_button is None or not self.primary_button.is_sensitive():
@@ -926,6 +987,9 @@ class ActionCenter(Gtk.Box):
         self.editor: ActionEditor | None = None
         # v71: the grown panel, the held row, the field that replaces the row, More, the safe area.
         self._panel_key: str | None = None
+        #: The bar's width when it grew from rest: a grown bar is never narrower, so its row (the
+        #: subject chip's name above all) keeps the room it had.
+        self._resting_width = 0
         self._panel_anchor: Gtk.Widget | None = None
         self._panel_on_fold: Callable[[], None] | None = None
         self._entry: Gtk.Widget | None = None
@@ -944,6 +1008,8 @@ class ActionCenter(Gtk.Box):
         self._panel_only: Callable[[], None] | None = None
         self._tab_switch = None
         self._tab_bar = None
+        #: Light dismiss: (window, press, keys) watched while the bar is rooted.
+        self._dismiss: tuple[Gtk.Widget, Gtk.EventController, Gtk.EventController] | None = None
 
         # The bar (and its double-height context line).
         self.bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, accessible_role=Gtk.AccessibleRole.TOOLBAR)
@@ -994,6 +1060,84 @@ class ActionCenter(Gtk.Box):
             self.append(part)
         if editor is not None:
             self.set_editor(editor)
+
+    # ── light dismiss ─────────────────────────────────────────────────────
+    # A grown bar (a panel, ⋯, the editor, a panel-only bar) folds back to its row on a primary press or
+    # tap anywhere outside it in its window, or on Esc. The press is watched in the window's capture phase
+    # and never claimed: it folds the bar and goes on to what is under it, so a drag that starts there
+    # (a crop handle, a canvas) still works. A field in the bar with an edit commits first: it loses focus,
+    # which is where LumaUI's fields commit. A press on another layer over the island (a sheet, a toast) is
+    # not outside: that layer owns it. The editor's target (the content it edits in place) is not outside
+    # either: a press or Esc there is part of the edit.
+
+    def _is_open(self) -> bool:
+        return self._panel_key is not None or self._state == "editor" or self._panel_only is not None
+
+    def do_root(self) -> None:
+        Gtk.Box.do_root(self)
+        root = self.get_root()
+        if not isinstance(root, Gtk.Widget):
+            return
+        press = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY, propagation_phase=Gtk.PropagationPhase.CAPTURE,
+                                 name="lumaui-light-dismiss")
+        press.connect("pressed", self._outside_pressed)
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE, name="lumaui-light-dismiss")
+        keys.connect("key-pressed", self._outside_key)
+        root.add_controller(press)
+        root.add_controller(keys)
+        self._dismiss = (root, press, keys)
+
+    def do_unroot(self) -> None:
+        if self._dismiss is not None:
+            root, press, keys = self._dismiss
+            root.remove_controller(press)
+            root.remove_controller(keys)
+            self._dismiss = None
+        Gtk.Box.do_unroot(self)
+
+    def _outside(self, widget: Gtk.Widget | None) -> bool:
+        if widget is None or widget is self or widget.is_ancestor(self):
+            return False
+        host = self._host
+        if isinstance(host, Gtk.Overlay) and widget.is_ancestor(host):
+            layer = widget
+            while layer.get_parent() is not host:
+                layer = layer.get_parent()
+            if layer is not host.get_child():
+                return False
+        return True
+
+    def _on_target(self, widget: Gtk.Widget | None) -> bool:
+        target = self.editor.target if self.editor is not None and self._state == "editor" else None
+        return target is not None and widget is not None and (widget is target or widget.is_ancestor(target))
+
+    def _outside_pressed(self, gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        # Never claimed: the press belongs to what is under it, a fold is only a side effect.
+        gesture.set_state(Gtk.EventSequenceState.DENIED)
+        picked = gesture.get_widget().pick(x, y, Gtk.PickFlags.DEFAULT)
+        if self._is_open() and self.get_mapped() and self._outside(picked) and not self._on_target(picked):
+            self._light_dismiss()
+
+    def _outside_key(self, _controller, keyval: int, _code: int, _state) -> bool:
+        if keyval != Gdk.KEY_Escape or not self._is_open() or not self.get_mapped():
+            return False
+        focus = self.get_root().get_focus()
+        if focus is not None and not focus.is_ancestor(self) and (not self._outside(focus) or self._on_target(focus)):
+            return False  # Esc belongs to the layer that has focus, or to the content being edited
+        self._light_dismiss()
+        return True
+
+    def _light_dismiss(self) -> None:
+        root = self.get_root()
+        focus = root.get_focus() if root is not None else None
+        if focus is not None and focus.is_ancestor(self):
+            root.set_focus(None)  # a field with an edit commits as it loses focus
+        if self._panel_key is not None:
+            self._fold_panel(quiet=True)
+        elif self._state == "editor":
+            self.fold()
+        elif self._panel_only is not None:
+            self._panel_only()
 
     # ── placing it ────────────────────────────────────────────────────────
 
@@ -1555,6 +1699,10 @@ class ActionCenter(Gtk.Box):
         if self._panel_key == key:
             self._fold_panel()
             return
+        if self._panel_key is None and self._held is None:
+            # What the row needs now (it may have just been shown), and never less than it had.
+            self._resting_width = max(self.get_width() if self.get_mapped() else 0,
+                                      self.measure(Gtk.Orientation.HORIZONTAL, -1)[1])
         self._fold_panel(quiet=True)
         if entry is not None and self._search is not None:
             self.close_search()
@@ -2054,6 +2202,8 @@ class ActionCenter(Gtk.Box):
                 grow_side = self._phone_grown_inset
             wide_width = metrics["grow_width_wide"] if getattr(self, "_grow_wide", False) else metrics["grow_width"]
             grow = width - 2 * grow_side if phone else min(wide_width, width - 2 * metrics["grow_side"])
+            if not phone and self._resting_width:
+                grow = max(grow, min(self._resting_width, width - 2 * metrics["grow_side"]))
             return phone, max(base, grow), (metrics["frame_sheet_room"] if phone else top), bottom
         if width <= 0:
             wanted = -1

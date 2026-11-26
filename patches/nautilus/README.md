@@ -249,3 +249,11 @@ programs go to the host Terminal service with the same `Open` call as Open in
 Terminal, and Terminal 1.luma.10 or later runs them in a session in their
 folder. Scripts and dropping files onto a program have no host route and do
 nothing in the sandbox. The native build is unchanged.
+
+`0162-filer-standard-sidebar.patch` replaces the 88 px icon-over-label rail
+with Tasks' sidebar, the kit's `destinations` NavigationSidebar (224 px on
+the frame): the sidebar, its lists and Nautilus' live rows carry the kit's
+classes, so LumaUI draws row metrics, hover and selection; headings are
+Tasks' title-case heading under a full-width hairline; inside a place, that
+place stays selected. The title row is the kit's 46 px. Actions and DnD are
+Nautilus' own. On a phone the title island grows into every place.

@@ -21,7 +21,7 @@ from .validation import APP_ID, ValidationError, application_id
 
 UNIQUE_NAME = re.compile(r"^:[0-9]+\.[0-9]+$")
 SCOPE_APP = re.compile(
-    r"(?:^|/)app-(?:gnome-)?(?P<app>[A-Za-z0-9_.\\x]+?)-[0-9A-Fa-f]+\.scope(?:$|/)"
+    r"(?:^|/)app-(?:gnome-|(?P<flatpak>flatpak-))?(?P<app>[A-Za-z0-9_.\\x]+?)-[0-9A-Fa-f]+\.scope(?:$|/)"
 )
 # A background agent (ADR-033) runs as the app, in a unit luma-background
 # generates from the app's validated declaration: app-<app-id>-agent.service
@@ -51,11 +51,32 @@ def _unescape_systemd(value: str) -> str:
     return re.sub(r"\\x([0-9A-Fa-f]{2})", replace, value)
 
 
+def pidfd_pid(descriptor: int) -> int:
+    """The pid a pidfd refers to; 0 once the process has exited."""
+    try:
+        for line in Path(f"/proc/self/fdinfo/{descriptor}").read_text(encoding="utf-8").splitlines():
+            key, separator, value = line.partition(":")
+            if separator and key == "Pid":
+                return max(int(value.strip()), 0)
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
 class DBusCredentialResolver:
     def __init__(self, connection: Gio.DBusConnection) -> None:
         self._connection = connection
 
     def credentials(self, sender: str) -> tuple[int, int]:
+        uid, pid, descriptor = self.pinned(sender)
+        if descriptor >= 0:
+            os.close(descriptor)
+        return uid, pid
+
+    def pinned(self, sender: str) -> tuple[int, int, int]:
+        """(uid, pid, pidfd). The pidfd, open for the caller to close, is -1
+        only when the bus offers no ProcessFD; one it names but doesn't
+        deliver is refused."""
         if not isinstance(sender, str) or not UNIQUE_NAME.fullmatch(sender):
             raise IdentityError("semantic caller does not have a unique bus name")
         result, descriptor_list = self._connection.call_with_unix_fd_list_sync(
@@ -73,31 +94,21 @@ class DBusCredentialResolver:
         values = result.unpack()[0]
         uid = _variant_integer(values.get("UnixUserID"), "UnixUserID")
         pid = _variant_integer(values.get("ProcessID"), "ProcessID")
-        process_handle = values.get("ProcessFD")
-        if process_handle is not None:
-            if descriptor_list is None:
-                raise IdentityError("D-Bus omitted the process descriptor list")
-            handle = _variant_integer(process_handle, "ProcessFD")
-            try:
-                descriptor = descriptor_list.get(handle)
-            except GLib.Error as error:
-                raise IdentityError("D-Bus returned an invalid process descriptor") from error
-            try:
-                fields = {}
-                for line in Path(f"/proc/self/fdinfo/{descriptor}").read_text(
-                    encoding="utf-8"
-                ).splitlines():
-                    key, separator, value = line.partition(":")
-                    if separator:
-                        fields[key] = value.strip()
-                pinned_pid = int(fields.get("Pid", "0"))
-            except (OSError, ValueError) as error:
-                raise IdentityError("D-Bus process descriptor could not be verified") from error
-            finally:
-                os.close(descriptor)
-            if pinned_pid != pid:
-                raise IdentityError("D-Bus process identity changed during resolution")
-        return uid, pid
+        if "ProcessFD" not in values:
+            return uid, pid, -1
+        if descriptor_list is None:
+            raise IdentityError("D-Bus omitted the process descriptor list")
+        handle = _variant_integer(values.get("ProcessFD"), "ProcessFD")
+        try:
+            descriptor = descriptor_list.get(handle)
+        except GLib.Error as error:
+            raise IdentityError("D-Bus returned an invalid process descriptor") from error
+        if descriptor < 0:
+            raise IdentityError("D-Bus returned an invalid process descriptor")
+        if pidfd_pid(descriptor) != pid:
+            os.close(descriptor)
+            raise IdentityError("D-Bus process identity changed during resolution")
+        return uid, pid, descriptor
 
     def name_owner(self, name: str) -> str:
         result = self._connection.call_sync(
@@ -112,6 +123,7 @@ class DBusCredentialResolver:
             None,
         )
         return result.unpack()[0]
+
 
 class IdentityResolver:
     def __init__(
@@ -129,16 +141,40 @@ class IdentityResolver:
     def _desktop_application(app_id: str) -> tuple[bool, str]:
         return desktop_application(app_id)
 
-    def _flatpak_id(self, pid: int) -> str | None:
+    def _flatpak_id(self, pid: int) -> str:
+        """The Flatpak app a caller belongs to, "" for none. A sandbox record
+        that exists but can't be read or parsed is refused, never "none"."""
         path = self._proc_root / str(pid) / "root/.flatpak-info"
         try:
             parser = configparser.ConfigParser(interpolation=None)
             with path.open("r", encoding="utf-8") as stream:
                 parser.read_file(stream)
-            value = parser.get("Application", "name", fallback="").strip()
-            return application_id(value) if value else None
-        except (OSError, configparser.Error, ValidationError):
-            return None
+        except FileNotFoundError:
+            return ""
+        except (OSError, UnicodeError, configparser.Error) as error:
+            raise IdentityError("semantic caller's sandbox could not be read") from error
+        value = parser.get("Application", "name", fallback="").strip()
+        try:
+            return application_id(value)
+        except ValidationError as error:
+            raise IdentityError("semantic caller's sandbox names no valid app") from error
+
+    def _require_native(self, pid: int) -> None:
+        process = self._proc_root / str(pid)
+        try:
+            root, own_root = (process / "root").stat(), (self._proc_root / "self/root").stat()
+            same_host = ((root.st_dev, root.st_ino) == (own_root.st_dev, own_root.st_ino)
+                         and os.readlink(process / "ns/mnt") == os.readlink(self._proc_root / "self/ns/mnt"))
+            executable = os.readlink(process / "exe").removesuffix(" (deleted)")
+            lines = (process / "cgroup").read_text(encoding="utf-8").strip().splitlines()
+        except (OSError, UnicodeError) as error:
+            raise IdentityError("semantic caller could not be read") from error
+        if not same_host:
+            raise IdentityError("semantic caller is in another filesystem")
+        leaf = lines[-1].rstrip("/").rsplit("/", 1)[-1] if lines else ""
+        if (leaf.startswith("app-luma-") and leaf.endswith(".scope")) or \
+                os.path.basename(executable) in {"xdg-dbus-proxy", "flatpak-dbus-proxy"}:
+            raise IdentityError("semantic caller is a Luma launcher sandbox")
 
     def _cgroup_id(self, pid: int) -> str | None:
         try:
@@ -151,13 +187,42 @@ class IdentityResolver:
             match = SCOPE_APP.search(line) or AGENT_APP.search(line)
             if match is None:
                 continue
+            if match.groupdict().get("flatpak"):
+                # Flatpak runs every sandbox in this scope with its
+                # .flatpak-info; a caller here without one is not a sandbox
+                # the broker can name.
+                raise IdentityError("semantic caller is in a Flatpak scope without its sandbox record")
             candidate = _unescape_systemd(match.group("app"))
             if APP_ID.fullmatch(candidate) and self._desktop_lookup(candidate)[0]:
                 return candidate
         return None
 
+    def _start(self, pid: int) -> str | None:
+        try:
+            return (self._proc_root / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[19]
+        except (OSError, IndexError):
+            return None
+
+    def _held(self, sender: str, inspect):
+        """inspect(uid, pid) while the pid is held: by the caller's pidfd, or
+        on a bus that offers none, by its start time before and after."""
+        uid, pid, descriptor = self._credentials.pinned(sender)
+        try:
+            start = self._start(pid) if descriptor < 0 else None
+            if descriptor < 0 and start is None:
+                raise IdentityError("semantic caller has gone")
+            result = inspect(uid, pid)
+            if (pidfd_pid(descriptor) != pid) if descriptor >= 0 else self._start(pid) != start:
+                raise IdentityError("semantic caller changed during resolution")
+            return result
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+
     def resolve(self, sender: str) -> Identity:
-        uid, pid = self._credentials.credentials(sender)
+        return self._held(sender, lambda uid, pid: self._identity(sender, uid, pid))
+
+    def _identity(self, sender: str, uid: int, pid: int) -> Identity:
         if uid != os.getuid():
             raise IdentityError("semantic caller belongs to another user")
         flatpak_id = self._flatpak_id(pid)
@@ -172,6 +237,11 @@ class IdentityResolver:
                 pid=pid,
                 strength=IdentityStrength.SANDBOXED,
             )
+        # Not a Flatpak: a native caller must be this session's own program,
+        # seen in the broker's filesystem, readable, and not one of Luma's
+        # launcher sandboxes (store apps, capsules, AppImages run in an
+        # app-luma-* scope behind a host xdg-dbus-proxy with no .flatpak-info).
+        self._require_native(pid)
         cgroup_id = self._cgroup_id(pid)
         if cgroup_id:
             _, label = self._desktop_lookup(cgroup_id)
@@ -208,40 +278,30 @@ class IdentityResolver:
     def require_shell_host(self, sender: str) -> Identity:
         """Authenticate the running system Shell, not merely a claimed app id."""
 
-        identity = self.resolve(sender)
+        return self._held(sender, lambda uid, pid: self._shell_host(sender, uid, pid))
+
+    def _shell_host(self, sender: str, uid: int, pid: int) -> Identity:
+        identity = self._identity(sender, uid, pid)
         try:
             owner = self._credentials.name_owner("org.gnome.Shell")
         except GLib.Error as error:
             raise IdentityError("system Live Extension host could not be verified") from error
         if owner != sender:
             raise IdentityError("Live Extensions may only be read by the system Shell")
+        if identity.strength is IdentityStrength.SANDBOXED:
+            raise IdentityError("Live Extensions may only be read by the system Shell")
         process = self._proc_root / str(identity.pid)
         try:
+            # Unreadable (another user namespace, a non-dumpable process) or
+            # in another filesystem is refused: nothing the process controls
+            # (command line, name, unit name, org.gnome.Shell, which is owned
+            # with replacement allowed) stands in for its executable.
             executable = (process / "exe").readlink()
-            executable_verified = executable == Path("/usr/bin/gnome-shell")
-        except PermissionError:
-            # Mount-namespace hardening deliberately makes the immutable exe
-            # link unreadable. In that constrained case require all remaining
-            # kernel-owned metadata together: exact command, process name, and
-            # GNOME Shell's dedicated systemd user-service cgroup.
-            try:
-                command = (process / "cmdline").read_bytes().split(b"\0")
-                process_name = (process / "comm").read_text(encoding="utf-8").strip()
-                cgroup = (process / "cgroup").read_text(encoding="utf-8")
-            except (OSError, UnicodeError) as error:
-                raise IdentityError("system Live Extension host could not be verified") from error
-            executable_verified = (
-                command[:2] == [b"/usr/bin/gnome-shell", b"--mode=user"]
-                and process_name == "gnome-shell"
-                and re.search(
-                    r"(?:^|/)org\.gnome\.Shell@user\.service(?:$|/)",
-                    cgroup,
-                    re.MULTILINE,
-                )
-                and "app-" not in cgroup
-            )
+            root, own_root = (process / "root").stat(), (self._proc_root / "self/root").stat()
+            same_host = ((root.st_dev, root.st_ino) == (own_root.st_dev, own_root.st_ino)
+                         and os.readlink(process / "ns/mnt") == os.readlink(self._proc_root / "self/ns/mnt"))
         except OSError as error:
             raise IdentityError("system Live Extension host could not be verified") from error
-        if not executable_verified:
+        if not same_host or executable != Path("/usr/bin/gnome-shell"):
             raise IdentityError("Live Extensions may only be read by the system Shell")
         return identity

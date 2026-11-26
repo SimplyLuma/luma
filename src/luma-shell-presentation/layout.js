@@ -234,6 +234,25 @@ export function statusPullZone(x, y, {status, clock = null, island = null, right
     return x >= Math.min(right.x, status.x + status.width / 2) ? 'options' : null;
 }
 
+// Tablet and Mobile give the whole screen to an application that asked for
+// fullscreen itself (a game, a video): the status bar and the home gesture
+// bar step aside while it has the focus, unless Home is open or a pull from
+// the top edge peeks them. Desktop and TV keep their own rules.
+export function barsStepAside(mode, {clientFullscreen = false, home = false, peek = false} = {}) {
+    return (mode === 'tablet' || mode === 'mobile') && clientFullscreen && !home && !peek;
+}
+
+// Logical height of the top-edge band a peek pull starts in. Thin, so the
+// application keeps its own controls below it.
+const PEEK_EDGE = 20;
+
+// Whether a pull starting at (x, y) and moving dy (positive: down) peeks
+// bars that stepped aside. status is where the hidden status bar sits.
+export function peekPull(x, y, dy, status, scale = 1) {
+    return dy > 0 && x >= status.x && x <= status.x + status.width &&
+        y >= status.y && y <= status.y + PEEK_EDGE * scale;
+}
+
 // The LumaUI (Lucide) glyph that draws a GNOME status icon's state, or null
 // to leave an icon the family has no glyph for. GNOME's indicators keep their
 // own state logic; the handheld status bar only redraws their states.

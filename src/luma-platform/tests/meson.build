@@ -5,6 +5,18 @@ semantics_test = executable(
 )
 test('semantics', semantics_test)
 
+if gio_unix_dep.found()
+  sync_test = executable('test-luma-sync', 'test-luma-sync.c', dependencies: sync_dep)
+  test('luma-sync', sync_test, env: ['G_DEBUG=fatal-criticals'], timeout: 60)
+  if build_introspection
+    test('luma-sync-gi', find_program('python3'),
+      args: [meson.current_source_dir() / 'test-luma-sync-gi.py'],
+      depends: [sync_lib, sync_gir[1]],
+      env: ['G_DEBUG=fatal-criticals', 'GI_TYPELIB_PATH=' + meson.project_build_root() / 'sync',
+            'LD_LIBRARY_PATH=' + meson.project_build_root() / 'sync'])
+  endif
+endif
+
 background_agent_test = executable(
   'test-luma-background-agent',
   'test-background-agent.c',
@@ -31,6 +43,17 @@ media_fader_test = executable(
   dependencies: ui_dep,
 )
 test('media-fader', media_fader_test, env: ['G_DEBUG=fatal-criticals'])
+
+audio_meter_test = executable('test-luma-audio-meter', 'test-audio-meter.c', dependencies: ui_dep)
+test('lumaui-audio-meter', audio_meter_test, env: ['G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory'])
+volume_slider_test = executable('test-luma-volume-slider', 'test-volume-slider.c', dependencies: ui_dep)
+test('lumaui-volume-slider', volume_slider_test, env: ['G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory'])
+mixer_strip_test = executable('test-luma-mixer-strip', 'test-mixer-strip.c', dependencies: ui_dep)
+# Keys move focus between strips: alone on the display, or another test's window takes it.
+test('lumaui-mixer-strip', mixer_strip_test, is_parallel: false, env: ['G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory'])
+media_row_test = executable('test-luma-media-row', 'test-media-row.c', dependencies: ui_dep)
+# Focus and key presses: alone on the display, as the mixer strip's.
+test('lumaui-media-row', media_row_test, is_parallel: false, env: ['G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory'])
 
 media_transport_lcd_test = executable(
   'test-luma-media-transport-lcd',
@@ -93,6 +116,39 @@ test(
   env: ['G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory'],
 )
 
+window_shape_test = executable(
+  'test-luma-window-shape',
+  'test-window-shape.c',
+  dependencies: ui_dep,
+)
+test(
+  'window-shape',
+  window_shape_test,
+  env: ['G_DEBUG=fatal-criticals'],
+)
+
+window_capture_test = executable(
+  'test-luma-window-capture',
+  'test-window-capture.c',
+  dependencies: ui_dep,
+)
+test(
+  'window-capture',
+  window_capture_test,
+  env: ['G_DEBUG=fatal-criticals'],
+)
+
+restore_test = executable(
+  'test-luma-restore',
+  'test-restore.c',
+  dependencies: ui_dep,
+)
+test(
+  'restore',
+  restore_test,
+  env: ['G_DEBUG=fatal-criticals'],
+)
+
 # LumaUI parts (ADR-052): a part's C test joins once it exists, and the parity
 # test compares every C part's widget tree with its Python twin's.
 fs = import('fs')
@@ -101,7 +157,8 @@ lumaui_part_tests = [
   'badges', 'toast', 'destructive-dialog', 'stacked-button', 'details-pane', 'table-header',
   'action-center', 'cards', 'file-card', 'selection-bubble', 'navigation-trail-bar',
   'menu-drawer', 'contact', 'text-field', 'place-search', 'message-bubble', 'type-label',
-  'creative-workspace', 'creative-tools', 'creative-layers', 'creative-properties', 'controls', 'progress-line', 'title-island', 'list-first', 'tab-bar',
+  'creative-workspace', 'creative-tools', 'creative-layers', 'creative-properties', 'arrange-view', 'color-picker', 'controls', 'progress-line', 'title-island', 'list-first', 'tab-bar',
+  'phone-sheet',
 ]
 foreach stem : lumaui_part_tests
   if fs.exists('test-lumaui-' + stem + '.c')
@@ -128,6 +185,74 @@ if python3.found()
     args: [meson.current_source_dir() / 'test-first-frame-width.py'],
     env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit',
           'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'GTK_A11Y=none'])
+  test('lumaui-creative-python', python3,
+    args: [meson.current_source_dir() / 'test-creative-python.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
+  test('lumaui-bar-dismiss-python', python3,
+    args: [meson.current_source_dir() / 'test-lumaui-bar-dismiss.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
+  test('lumaui-menus-python', python3,
+    args: [meson.current_source_dir() / 'test-lumaui-menus.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
+  # Real pointer events through X: alone on the display, or another test's window takes them.
+  test('lumaui-bar-dismiss-pointer-python', python3, is_parallel: false,
+    args: [meson.current_source_dir() / 'test-lumaui-bar-dismiss-pointer.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
+  test('lumaui-dock-pointer-python', python3, is_parallel: false,
+    args: [meson.current_source_dir() / 'test-lumaui-dock-pointer.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
+  test('lumaui-editor-parts-python', python3,
+    args: [meson.current_source_dir() / 'test-lumaui-editor-parts.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
+  test('lumaui-mixer-python', python3,
+    args: [meson.current_source_dir() / 'test-lumaui-mixer.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
+  test('lumaui-level-tap-python', python3, is_parallel: false,
+    args: [meson.current_source_dir() / 'test-lumaui-level-tap.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'],
+    timeout: 60)
+  test('lumaui-media-row-python', python3,
+    args: [meson.current_source_dir() / 'test-lumaui-media-row.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
+  test('lumaui-dock-header-python', python3,
+    args: [meson.current_source_dir() / 'test-lumaui-dock-header.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
+  test('lumaui-icon-names-python', python3,
+    args: [meson.current_source_dir() / 'test-lumaui-icon-names.py'],
+    depends: [ui_lib, ui_gir[1]],
+    env: ['PYTHONPATH=' + meson.project_source_root() / 'appkit', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory',
+          'GI_TYPELIB_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance',
+          'LD_LIBRARY_PATH=' + meson.project_build_root() / 'ui' + ':' + meson.project_build_root() / 'semantics' + ':' + meson.project_build_root() / 'appearance'])
   test('lumaui-tokens', python3, args: [meson.project_source_root() / 'ui/gen-lumaui-tokens.py', '--check'])
   test('lumaui-c-parity', python3,
     args: [meson.current_source_dir() / 'lumaui-c-parity.py'],

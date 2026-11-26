@@ -2,7 +2,7 @@
 
 The owner selected this version for the next scheduled Nightly alongside the
 other accepted changes. No separate emergency OS release is requested. Feature
-source is merged through [PR #92](https://github.com/SimplyLuma/luma/pull/92),
+source is merged through [PR #92](https://gitlab.com/simplyluma/luma/-/merge_requests/92),
 main merge `91e4a6d4eedf421d071280d6536cb674ff44449b`. Build from the converged
 main revision selected by the Nightly owner, retaining these changes and the
 matching packaging pins. Source readiness does not establish release acceptance.

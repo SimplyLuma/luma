@@ -33,9 +33,12 @@
 # fetch it with its own storage credential after checking the device's preview
 # credential, so pre-release content is never readable from the bucket origin.
 #
-# --prune deletes objects the local repositories no longer have (after
-# retention pruned old nightlies). Run it separately and only after the
-# summaries that stopped naming them have been live for a day.
+# --prune only deletes, from the origin, objects and static deltas that no
+# generation served in the last DL_PRUNE_AFTER_HOURS names (see
+# luma_os_served_generations). Every --apply upload to the dl origin runs the
+# same prune first, then refuses unless the origin's real free space (its
+# .luma-origin/space report, config/os/origin/) holds the upload plus
+# DL_ORIGIN_RESERVE_GIB (default 2).
 #
 # Exit status 3 means hosting is not configured yet (nothing was attempted).
 
@@ -72,17 +75,13 @@ if [ -f "$origin_env" ]; then
   [ -f "$DL_SSH_KEY" ] || luma_os_die "origin SSH key is missing: $DL_SSH_KEY"
   known_hosts="$LUMA_OS_SECRETS/dl-origin.known_hosts"
   touch "$known_hosts" && chmod 0600 "$known_hosts"
-  if [ "$apply" -eq 1 ] && [ "$prune" -eq 1 ]; then
-    # Objects leave the origin only after the summary that stopped naming them
-    # has been served for a day, so no client still holds a summary that needs
-    # them. (release-runbook.md, "Origin retention")
-    summary="$generation/os/preview-repo/summary"
-    [ -f "$summary" ] || summary="$generation/os/repo/summary"
-    if [ -f "$summary" ] && [ -z "$(find "$summary" -mmin +$((${DL_PRUNE_AFTER_HOURS:-20} * 60)))" ]; then
-      luma_os_log "origin prune skipped: the served summary is younger than ${DL_PRUNE_AFTER_HOURS:-20} hours"
-      exit 0
-    fi
-  elif [ "$apply" -eq 1 ]; then
+  # Origin retention: objects leave the origin only once no generation served
+  # in the last DL_PRUNE_AFTER_HOURS (default 20) names them, so no client
+  # still holds a summary that needs them. Every upload prunes to that union
+  # first (sync-origin.sh), so the origin holds what the budget below counts.
+  served_generations=$(luma_os_served_generations "$LUMA_OS_ROOT/webroot/generations" "${DL_PRUNE_AFTER_HOURS:-20}" | tr '\n' ' ')
+  luma_os_log "origin retention keeps generations: $(for g in $served_generations; do printf '%s ' "$(basename "$g")"; done)"
+  if [ "$apply" -eq 1 ] && [ "$prune" -eq 0 ]; then
     # Budget: what the origin can hold at most after this upload is every kept
     # generation together (hard links counted once), which is never less than
     # the served generation plus whatever the next prune removes.
@@ -109,8 +108,9 @@ if [ -f "$origin_env" ]; then
   media_mounts=""
   for file in "${media[@]}"; do media_mounts+=" $(dirname "$file")"; done
   LUMA_OS_TOOLS_NETWORK=1 \
-  LUMA_OS_TOOLS_MOUNTS="$generation $(dirname "$DL_SSH_KEY") $LUMA_OS_SECRETS${DL_PREVIEW_CREDENTIAL_FILE:+ $(dirname "$DL_PREVIEW_CREDENTIAL_FILE")}$media_mounts $LUMA_OS_ROOT/publish/media" \
+  LUMA_OS_TOOLS_MOUNTS="$LUMA_OS_ROOT/webroot/generations $(dirname "$DL_SSH_KEY") $LUMA_OS_SECRETS${DL_PREVIEW_CREDENTIAL_FILE:+ $(dirname "$DL_PREVIEW_CREDENTIAL_FILE")}$media_mounts $LUMA_OS_ROOT/publish/media" \
     luma_os_tools env DL_RSYNC_DEST="$DL_RSYNC_DEST" DL_SSH_KEY="$DL_SSH_KEY" \
+      DL_KEEP_GENERATIONS="$served_generations" DL_ORIGIN_RESERVE_GIB="${DL_ORIGIN_RESERVE_GIB:-2}" \
       DL_PUBLIC_REPO_DEST="${DL_PUBLIC_REPO_DEST:-os/repo}" DL_PUBLIC_REPO_LINK_DEST="${DL_PUBLIC_REPO_LINK_DEST:-}" \
       DL_HTTP_ORIGIN="$DL_HTTP_ORIGIN" DL_HOST_HEADER="$DL_HOST_HEADER" KNOWN_HOSTS="$known_hosts" \
       DL_PREVIEW_CREDENTIAL_FILE="${DL_PREVIEW_CREDENTIAL_FILE:-}" \

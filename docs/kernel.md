@@ -1,7 +1,7 @@
 # Kernel
 
 Luma builds one kernel for every ARM device, from one tree:
-[SimplyLuma/linux](https://github.com/SimplyLuma/linux). There is no
+[SimplyLuma/linux](https://gitlab.com/simplyluma/linux). There is no
 per-device kernel and no device on another project's tree once it is on the
 Luma base.
 
@@ -16,6 +16,7 @@ Luma base.
 | `zuma` | Google Tensor G3 (zuma) family patches. Empty. | `497791a0a96b` |
 | `msm8953` | Qualcomm MSM8953 (Snapdragon 625/450/632) family patches. Empty. | `497791a0a96b` |
 | `milos` | Qualcomm SM7635, on milos-mainline 7.1.2. Moves to `luma-7.2` first (see Transition). | `c098393e36c0` |
+| `intel-ipu` | Intel IPU6/IPU7 laptop cameras (sensor, ISYS and ipu-bridge fixes) for x86. Not built until x86 leaves the Fedora kernel (see below); every patch is written for upstream. | `9cd56a3b5e8f` |
 
 `497791a0a96b866d90add64041c47acdff49cae6` is the upstream `v7.2.15` commit.
 `main` is the repository's fork point and is not used for builds.
@@ -102,7 +103,7 @@ A device is adopted ("brought upstream") when Luma takes over its build:
 - Luma builds the kernel and the device kit in its own pipeline and signs
   them with the Luma OS Release key.
 - Luma publishes the device repository for hardware updates and ships boot
-  images through `luma-device-boot` ([#392](https://github.com/SimplyLuma/luma/pull/392)).
+  images through `luma-device-boot` ([#392](https://gitlab.com/simplyluma/luma/-/merge_requests/392)).
 - Luma owns both A/B boot slots on an adopted phone.
 - Firmware that may not be redistributed is extracted from the phone at
   install and never shipped.
@@ -117,6 +118,42 @@ A device is adopted ("brought upstream") when Luma takes over its build:
 | Hardware | the per-device repository: kernel, modules, boot image, firmware, platform | adopted devices only |
 
 Experimental devices get the OS and apps only.
+
+### Device kernel updates
+
+A device kernel reaches devices only through the package named in its
+device.toml `[kernel] package`: a phone's kernel-modules package, which carries
+the boot image `luma-device-boot` writes to the inactive slot, or a board
+kernel the OS image pins.
+
+- **Pull requests.** When a device's kernel inputs change (the `[kernel]`
+  table, its patches, config fragments, config or source lock), that
+  package's Version-Release in `packaging/rpm/<package>.spec` must change in
+  the same pull request. Source checks run
+  `scripts/devices/device-kernels.py check` and fail otherwise.
+- **Nightly.** The ARM nightly runs `scripts/os/nightly-device-kernels.sh`
+  after the OS publish. A package newer in the tree than in its device
+  repository is built once per release with the device's `[kernel] build`
+  script into `device-kernels/<vendor>-<codename>/<package>-<evr>/`. An
+  image-pinned kernel ships with the image as usual.
+- **Gate.** The build waits there until the phone gate passed for that exact
+  build. The gate has two parts:
+  - `fastboot boot` the image (RAM only, `luma.device_boot=0`) and run
+    `scripts/devices/device-kernels.py gate`. Its automated checks
+    (`scripts/devices/kernel-gate-checks.py`) are: the kernel notes match the
+    package's declaration; the battery's `power_now` is nonzero and within 2×
+    of voltage × current while at least 100 mA flows; UPower shows a rate.
+    Then a person checks one suspend and resume, with touch working.
+  - Install the package through an OS update, and see luma-device-boot write
+    the spare slot, restart once and confirm it, with the old slot kept as
+    the fallback.
+
+  The pass is recorded as `device-gates/<vendor>-<codename>/<package>-<evr>.pass`.
+  The next ARM nightly then writes the signed candidate repository
+  (`scripts/devices/publish-device-repo.sh`), which is uploaded to dl with
+  the nightly. A device kernel that waits never holds up the OS nightly; the
+  nightly log's `GATE  device kernel` lines and `status/device-kernels.json`
+  say what waits.
 
 ## Alpha listing gate
 

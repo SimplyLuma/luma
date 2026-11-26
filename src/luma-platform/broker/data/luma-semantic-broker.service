@@ -11,16 +11,11 @@ Restart=on-failure
 RestartSec=2s
 UMask=0077
 StateDirectory=luma/semantic-broker
+# No mount namespacing (Private*, Protect*, *Paths): in a user manager it
+# brings a user namespace, from which callers' /proc entries (a Flatpak's
+# .flatpak-info, the Shell's exe) can't be read, and the broker refuses any
+# caller it can't read. Revisit with SELinux caller identity.
 NoNewPrivileges=yes
-PrivateDevices=yes
-PrivateTmp=yes
-ProtectClock=yes
-ProtectControlGroups=yes
-ProtectHome=read-only
-ProtectKernelLogs=yes
-ProtectKernelModules=yes
-ProtectKernelTunables=yes
-ProtectSystem=strict
 RestrictAddressFamilies=AF_UNIX
 RestrictNamespaces=yes
 RestrictRealtime=yes

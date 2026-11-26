@@ -61,6 +61,7 @@ __all__ = [
     "motion_duration",
     "NavigationRow",
     "NavigationSidebar",
+    "NavigationList",
     "NavigationTrail",
     "Place",
     "bind_navigation_input",
@@ -349,9 +350,24 @@ __all__ = [
     "WAVEFORM_KINDS",
     # ── end LumaUI media
     "ToolBar", "Tool", "Flyout", "TOOL_SEPARATOR", "Layer", "LayerTree",
-    "PropertySection", "PropertyNumber", "PropertyColor", "PropertyChoice", "AlignmentActions",
+    "PropertySection", "PropertyNumber", "PropertyColor", "ColorPicker", "recent_colors", "PropertyChoice", "AlignmentActions",
     "CreativeWorkspace",
     "FloatingPanel",
+    "ArrangeView", "ArrangeItem", "align_rects", "distribute_rects",
+    "Dock", "DockTile",
+    "AudioMeter",
+    "LevelMeter",
+    "LevelTap",
+    "VolumeSlider",
+    "MixerStrip",
+    "MixerRow",
+    "MediaRow", "MediaRowChip", "MEDIA_ROW_DENSITIES",
+    "SyncKey",
+    "OverrideDot",
+    "ToggleChip",
+    "Sparkline",
+    "ChatLine",
+    "ChatFeed",
 ]
 
 
@@ -383,7 +399,7 @@ def __getattr__(name: str):
         "AppWindow", "add_style_sheet", "add_style_builder", "command_menu_model", "evaluate_number", "NumericField", "AlignCluster", "AVATAR_TONES", "AVATAR_GLYPHS", "Avatar", "avatar_initials", "avatar_kind", "avatar_tone", "ConnectedButtonGroup",
         "ColorSwatch", "EmptyState", "ListEmptyState", "FieldRow", "IconButton",
         "InlineRenameField", "Island", "MobileHeader", "IslandSplitView", "IslandOverlaySplitView", "motion_duration",
-        "NavigationRow", "NavigationSidebar", "SaveStatus", "ScrollView", "SectionLabel",
+        "NavigationRow", "NavigationSidebar", "NavigationList", "SaveStatus", "ScrollView", "SectionLabel",
         "StatusBar", "Toolbar", "centre_controls", "install_appkit",
     }:
         from . import widgets
@@ -673,7 +689,28 @@ def __getattr__(name: str):
         from . import waveform
         return getattr(waveform, name)
     # ── end LumaUI media
-    if name in {"ToolBar", "Tool", "Flyout", "TOOL_SEPARATOR", "Layer", "LayerTree", "PropertySection", "PropertyNumber", "PropertyColor", "PropertyChoice", "AlignmentActions"}:
+    if name in {"Dock", "DockTile"}:
+        from . import structure_dock
+        return getattr(structure_dock, name)
+    if name in {"ChatLine", "ChatFeed"}:
+        from . import content_chat
+        return getattr(content_chat, name)
+    if name == "Sparkline":
+        from .rows_sparkline import Sparkline
+        return Sparkline
+    if name in {"SyncKey", "OverrideDot", "ToggleChip"}:
+        from . import editor_sync
+        return getattr(editor_sync, name)
+    if name in {"MediaRow", "MediaRowChip", "MEDIA_ROW_DENSITIES"}:
+        from . import media_row
+        return getattr(media_row, name)
+    if name in {"AudioMeter", "LevelMeter", "VolumeSlider", "MixerStrip", "MixerRow"}:
+        from . import media_meter
+        return getattr(media_meter, name)
+    if name == "LevelTap":
+        from .level_tap import LevelTap
+        return LevelTap
+    if name in {"ToolBar", "Tool", "Flyout", "TOOL_SEPARATOR", "Layer", "LayerTree", "PropertySection", "PropertyNumber", "PropertyColor", "ColorPicker", "recent_colors", "PropertyChoice", "AlignmentActions", "ArrangeView", "ArrangeItem", "align_rects", "distribute_rects"}:
         from . import creative_parts
         return getattr(creative_parts, name)
     if name in {"CreativeWorkspace", "FloatingPanel"}:

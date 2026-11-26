@@ -5,7 +5,7 @@ Nightly. Production publication and installed-update qualification are pending;
 this is a source handoff, not a released app update.
 
 Owner: Codex, Ari ChatGPT task. Feature source merged through
-[PR #92](https://github.com/SimplyLuma/luma/pull/92), merge commit
+[PR #92](https://gitlab.com/simplyluma/luma/-/merge_requests/92), merge commit
 `91e4a6d4eedf421d071280d6536cb674ff44449b`. The r11 feature runtime is
 `506354c6e`; production packaging is `01bfb62c8`.
 

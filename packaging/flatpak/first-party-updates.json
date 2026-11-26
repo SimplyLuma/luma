@@ -711,7 +711,7 @@
       "qualification": "pending-installed-update-rollback-and-migration",
       "minimum_host_packages": {},
       "data_schema": "write-preferences-v1",
-      "source_repository": "https://github.com/SimplyLuma/Write.git",
+      "source_repository": "https://gitlab.com/simplyluma/apps/write.git",
       "source_commit": "0cc01c320916d294e28d32c04a5157232eaea376"
     },
     {

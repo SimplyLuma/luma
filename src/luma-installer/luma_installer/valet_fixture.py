@@ -16,6 +16,8 @@ class ValetFixture:
         self.apps = {app["id"]: app for app in sample["apps"]}
         self.installed = {app["id"]: app for app in sample["installed"]}
         self.initial = deepcopy(sample["initial"])
+        #: The home folders the permission sheet's chooser lists (valet-app-perms.json).
+        self.folders = list(sample.get("folders") or [])
         self.reset()
 
     def reset(self) -> None:

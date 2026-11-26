@@ -57,7 +57,11 @@ from . import lumaui_tokens as tokens  # noqa: E402
 # 12: ActionCenter.show_bar(fill="edge"), BarSearch(span="medium"), FramedPicture(frost=), the places
 #     sidebar (lumaui-sidebar-places), Inset(padding="list") rows 4 apart.
 # 13: TvActionBar (tv.action_bar), TvFocus.add(console=), TvRoom.set_wallpaper(), desktop_wallpaper.
-LUMAUI_API_LEVEL = 13
+# 14: AppWindow.set_hidden_from_capture() and .hidden_from_capture (C luma_window_set_hidden_from_capture).
+# 15: luma_appkit.restore (enable, restore, reason); AppWindow.restore_key, save_state(), restore_state(),
+#     documents() (C LumaRestore, luma_window_set_restore_key).
+# 16: ActionEditor(target=) (C luma_action_editor_set_target): an editor bound to the content it edits.
+LUMAUI_API_LEVEL = 16
 
 _PACKAGE = Path(__file__).resolve().parent
 _portable_installed: set[int] = set()
@@ -481,6 +485,10 @@ class YieldingLayout(Gtk.BoxLayout):
     FLOOR = 160
 
     def do_measure(self, widget, orientation, for_size):
+        if orientation == Gtk.Orientation.VERTICAL and for_size >= 0:
+            # Its height at a width narrower than the content needs is the height at that need: the
+            # content is laid out there (do_allocate) and clipped, never measured narrower than it can be.
+            for_size = max(for_size, Gtk.BoxLayout.do_measure(self, widget, Gtk.Orientation.HORIZONTAL, -1)[0])
         minimum, natural, min_base, nat_base = Gtk.BoxLayout.do_measure(self, widget, orientation, for_size)
         if orientation == Gtk.Orientation.HORIZONTAL:
             return min(minimum, self.FLOOR), natural, min_base, nat_base

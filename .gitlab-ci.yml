@@ -1,0 +1,42 @@
+# CI and merge queue for gitlab.com/simplyluma/luma.
+#
+# Every merge request runs `checks` on luma-build: the branch is merged onto main,
+# releases are assigned (docs/decisions/056-release-at-merge.md), the release rules
+# and source checks run (tools/interim/merge-branch.sh --checks-only).
+# `merge` (manual) is the merge button: package builds on the release commit, then
+# main moves on luma-build and is pushed here, which marks the merge request merged.
+# aarch64 package jobs are owed to tools/interim/ci-arm.sh on the Mac.
+# GitLab's own merge button is disabled (main: merge = no one) so every merge
+# carries its release commit.
+#
+# Both jobs call one fixed root script on luma-build
+# (/srv/dev-storage/projects/luma-interim/gitlab-ci-job.sh); the runner user can run
+# nothing else as root. Merge requests from forks run no pipeline here until a
+# maintainer has read the diff and pushed the branch to this project.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
+
+default:
+  tags: [luma-build]
+
+variables:
+  GIT_STRATEGY: none
+
+stages: [checks, merge]
+
+checks:
+  stage: checks
+  timeout: 4h
+  script:
+    - sudo -n /srv/dev-storage/projects/luma-interim/gitlab-ci-job.sh checks "$CI_MERGE_REQUEST_IID" "$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME" "$CI_COMMIT_SHA"
+
+merge:
+  stage: merge
+  timeout: 12h
+  rules:
+    - if: $CI_MERGE_REQUEST_SOURCE_PROJECT_PATH == $CI_PROJECT_PATH
+      when: manual
+      allow_failure: true
+  script:
+    - sudo -n /srv/dev-storage/projects/luma-interim/gitlab-ci-job.sh merge "$CI_MERGE_REQUEST_IID" "$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME" "$CI_COMMIT_SHA"

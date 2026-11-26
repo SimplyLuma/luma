@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.99%{?dist}
+Release:        1.luma.114%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -33,6 +33,9 @@ BuildRequires:  xorg-x11-server-Xvfb
 BuildRequires:  dbus-daemon
 BuildRequires:  dconf
 BuildRequires:  glib2
+# test_application_socket starts a PipeWire server with the socket file.
+BuildRequires:  pipewire
+BuildRequires:  pipewire-utils
 Requires:       cpio
 Requires:       bubblewrap
 Requires:       dpkg
@@ -45,8 +48,25 @@ Requires:       policycoreutils
 Requires:       podman
 # PID 1 in every package capsule: reaps orphaned processes (podman --init).
 Requires:       catatonit
+# The capsule runtime is crun with the application scoped (capsule_scope).
+Requires:       crun
+# The application socket and what a client on it may do.
+Requires:       pipewire >= 1.2
+Requires:       wireplumber >= 0.5.9
 # Debian capsules reach the network through slirp4netns (backends._install_deb).
 Requires:       slirp4netns
+# The application store (ADR-052): trees are commits in an OSTree repository,
+# built on the device by each distribution's own tools, without root.
+Requires:       ostree
+Requires:       util-linux-core
+Requires:       shadow-utils-subid
+# Debian and Ubuntu userlands: the bootstrap and the archive keys it is checked against.
+Requires:       debootstrap
+Requires:       debian-keyring
+Requires:       ubu-keyring
+# Fedora userlands: dnf5 --installroot, checked against the release keys.
+Requires:       dnf5
+Requires:       fedora-gpg-keys
 # Publisher repository keys and APT index signatures are checked with gpg.
 Requires:       gnupg2
 Requires:       polkit
@@ -99,6 +119,10 @@ install -D -m0644 data/depot.css %{buildroot}%{_datadir}/luma-depot/depot.css
 install -D -m0644 data/depot-redesign.css %{buildroot}%{_datadir}/luma-depot/depot-redesign.css
 install -D -m0644 data/luma-logo-white.svg %{buildroot}%{_datadir}/luma-depot/luma-logo-white.svg
 install -D -m0644 data/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg %{buildroot}%{_datadir}/luma-depot/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg
+# Valet's permission sheet draws three Lucide glyphs the platform's icon set has not taken yet.
+for glyph in lumaui-file-search-symbolic lumaui-cable-symbolic lumaui-lightbulb-symbolic; do
+  install -D -m0644 data/icons/hicolor/scalable/actions/$glyph.svg %{buildroot}%{_datadir}/luma-installer/icons/hicolor/scalable/actions/$glyph.svg
+done
 for pictures in screenshots photos rooms; do
   install -d %{buildroot}%{_datadir}/luma-depot/$pictures
   install -m 0644 data/$pictures/*.webp %{buildroot}%{_datadir}/luma-depot/$pictures/
@@ -141,6 +165,17 @@ install -D -m 0644 data/org.projectluma.SoftwareUpdate.desktop \
 install -D -m 0644 data/luma-retired-apps.service %{buildroot}%{_userunitdir}/luma-retired-apps.service
 install -d %{buildroot}%{_userunitdir}/default.target.wants
 ln -s ../luma-retired-apps.service %{buildroot}%{_userunitdir}/default.target.wants/luma-retired-apps.service
+# Every person's global Flatpak override keeps Luma's records, Flatpak's overrides,
+# autostart and user services from every Flatpak, at sign-in and whenever the
+# overrides change (luma_installer.flatpak_guard).
+install -D -m 0755 bin/luma-flatpak-guard %{buildroot}%{_libexecdir}/luma-flatpak-guard
+install -D -m 0644 data/luma-flatpak-guard.service %{buildroot}%{_userunitdir}/luma-flatpak-guard.service
+install -D -m 0644 data/luma-flatpak-guard.path %{buildroot}%{_userunitdir}/luma-flatpak-guard.path
+ln -s ../luma-flatpak-guard.service %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.service
+ln -s ../luma-flatpak-guard.path %{buildroot}%{_userunitdir}/default.target.wants/luma-flatpak-guard.path
+install -D -m 0644 data/luma-flatpak-guard.timer %{buildroot}%{_userunitdir}/luma-flatpak-guard.timer
+install -d %{buildroot}%{_userunitdir}/timers.target.wants
+ln -s ../luma-flatpak-guard.timer %{buildroot}%{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
 install -D -m 0644 data/luma-retired-system-apps.service %{buildroot}%{_unitdir}/luma-retired-system-apps.service
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../luma-retired-system-apps.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-retired-system-apps.service
@@ -167,7 +202,57 @@ printf 'enable luma-icon-plates.service\nenable luma-icon-plates.path\n' > %{bui
 install -D -m 0755 bin/luma-installer-service %{buildroot}%{_bindir}/luma-installer-service
 install -D -m 0755 bin/luma-capsule-open %{buildroot}%{_libexecdir}/luma-capsule-open
 install -D -m 0755 bin/luma-capsule-launch %{buildroot}%{_bindir}/luma-capsule-launch
+install -D -m 0755 bin/luma-capsule-refresh %{buildroot}%{_bindir}/luma-capsule-refresh
+install -D -m 0644 data/luma-capsule-refresh.service %{buildroot}%{_userunitdir}/luma-capsule-refresh.service
+install -D -m 0644 data/luma-capsule-refresh.timer %{buildroot}%{_userunitdir}/luma-capsule-refresh.timer
+ln -s ../luma-capsule-refresh.timer \
+  %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-capsule-refresh.timer
+# The application store: its tool, the per-release data it builds from, and
+# the background move of existing capsules into it.
+install -D -m 0755 bin/luma-app-closure %{buildroot}%{_bindir}/luma-app-closure
+install -D -m 0755 bin/luma-app-migrate %{buildroot}%{_bindir}/luma-app-migrate
+install -D -m 0644 data/userland-baseline.json %{buildroot}%{_datadir}/luma/installer/userland-baseline.json
+install -D -m 0644 data/graphics-layers.json %{buildroot}%{_datadir}/luma/installer/graphics-layers.json
+install -d %{buildroot}%{_datadir}/luma/installer/classify
+install -m 0644 data/classify/*.txt data/classify/*.json %{buildroot}%{_datadir}/luma/installer/classify/
+install -D -m 0644 data/luma-app-migrate.service %{buildroot}%{_userunitdir}/luma-app-migrate.service
+install -D -m 0644 data/luma-app-migrate.timer %{buildroot}%{_userunitdir}/luma-app-migrate.timer
+ln -s ../luma-app-migrate.timer \
+  %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-app-migrate.timer
+# crun with the application scoped; Podman knows a runtime by its file name.
+install -D -m 0755 bin/luma-capsule-runtime %{buildroot}%{_libexecdir}/luma-capsule-runtime/crun
+install -D -m 0644 data/pipewire/60-luma-application-socket.conf \
+  %{buildroot}%{_datadir}/pipewire/pipewire.conf.d/60-luma-application-socket.conf
+install -D -m 0644 data/pipewire/70-luma-application-access.conf \
+  %{buildroot}%{_datadir}/wireplumber/wireplumber.conf.d/70-luma-application-access.conf
+install -D -m 0644 data/pipewire/application-sound.lua \
+  %{buildroot}%{_datadir}/wireplumber/scripts/luma/application-sound.lua
+# Each application's own PulseAudio server (app_sound.py), socket-activated.
+install -D -m 0644 data/pipewire/luma-application-sound.conf.in \
+  %{buildroot}%{_datadir}/luma-application-installer/luma-application-sound.conf.in
+install -D -m 0755 data/pipewire/luma-application-sound %{buildroot}%{_libexecdir}/luma-application-sound
+install -D -m 0644 data/pipewire/luma-application-sound@.socket %{buildroot}%{_userunitdir}/luma-application-sound@.socket
+install -D -m 0644 data/pipewire/luma-application-sound@.service %{buildroot}%{_userunitdir}/luma-application-sound@.service
+install -D -m 0644 data/pipewire/luma-application-sound-migrate.service \
+  %{buildroot}%{_userunitdir}/luma-application-sound-migrate.service
+ln -s ../luma-application-sound-migrate.service \
+  %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-application-sound-migrate.service
 install -D -m 0755 bin/luma-app-data-broker %{buildroot}%{_libexecdir}/luma-app-data-broker
+# One permission store for every format (ADR-052 step 3): the service, the
+# keeper of running applications' folder views, the refusal watch (root, AVCs
+# on the refusal stub only), the native-messaging broker, and the stub used
+# where SELinux cannot report a refusal.
+install -D -m 0755 bin/luma-app-permissions %{buildroot}%{_libexecdir}/luma-app-permissions
+install -D -m 0755 bin/luma-refusal-watch %{buildroot}%{_libexecdir}/luma-refusal-watch
+install -D -m 0755 bin/luma-native-messaging %{buildroot}%{_bindir}/luma-native-messaging
+install -D -m 0644 data/luma-app-permissions.service %{buildroot}%{_userunitdir}/luma-app-permissions.service
+install -D -m 0644 data/luma-app-views.service %{buildroot}%{_userunitdir}/luma-app-views.service
+install -D -m 0644 data/org.projectluma.AppPermissions1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.AppPermissions1.service
+install -D -m 0644 data/luma-refusal-watch.service %{buildroot}%{_unitdir}/luma-refusal-watch.service
+ln -s ../luma-refusal-watch.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-refusal-watch.service
+install -d -m 0000 %{buildroot}%{_datadir}/luma-installer/refused
+# The one list of narrow Flatpak grants: anything else is shown as full control (flatpak_guard).
+install -D -m 0644 data/flatpak-narrow-grants.json %{buildroot}%{_datadir}/luma-installer/flatpak-narrow-grants.json
 install -D -m 0755 bin/luma-seed-app-baseline %{buildroot}%{_bindir}/luma-seed-app-baseline
 install -D -m 0644 data/luma-app-baseline.service %{buildroot}%{_unitdir}/luma-app-baseline.service
 install -D -m 0644 data/luma-app-baseline-display-manager.conf \
@@ -193,6 +278,7 @@ install -D -m 0644 data/org.projectluma.ApplicationInstaller.desktop \
   %{buildroot}%{_datadir}/applications/org.projectluma.ApplicationInstaller.desktop
 install -D -m 0644 data/io.luma.Valet.desktop %{buildroot}%{_datadir}/applications/io.luma.Valet.desktop
 install -D -m 0644 data/io.luma.Install.desktop %{buildroot}%{_datadir}/applications/io.luma.Install.desktop
+install -D -m 0644 data/io.luma.Valet.service %{buildroot}%{_datadir}/dbus-1/services/io.luma.Valet.service
 install -D -m 0644 data/org.projectluma.ApplicationInstaller2.service \
   %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ApplicationInstaller2.service
 install -D -m 0644 data/luma-application-packages.xml \
@@ -244,7 +330,21 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %files -f depot-trust.files
 %{_libexecdir}/luma-capsule-open
 %{_datadir}/selinux/packages/luma_application.cil
+%dir %{_libexecdir}/luma-capsule-runtime
+%{_libexecdir}/luma-capsule-runtime/crun
+%{_datadir}/pipewire/pipewire.conf.d/60-luma-application-socket.conf
+%{_datadir}/wireplumber/wireplumber.conf.d/70-luma-application-access.conf
+%dir %{_datadir}/wireplumber/scripts/luma
+%{_datadir}/wireplumber/scripts/luma/application-sound.lua
+%dir %{_datadir}/luma-application-installer
+%{_datadir}/luma-application-installer/luma-application-sound.conf.in
+%{_libexecdir}/luma-application-sound
+%{_userunitdir}/luma-application-sound@.socket
+%{_userunitdir}/luma-application-sound@.service
+%{_userunitdir}/luma-application-sound-migrate.service
+%{_userunitdir}/graphical-session.target.wants/luma-application-sound-migrate.service
 %{_datadir}/applications/io.luma.Valet.desktop
+%{_datadir}/dbus-1/services/io.luma.Valet.service
 %{_datadir}/applications/io.luma.Install.desktop
 %license LICENSE.md
 %{_bindir}/luma-installer
@@ -281,7 +381,37 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_userpresetdir}/60-luma-icon-plates.preset
 %{_bindir}/luma-installer-service
 %{_bindir}/luma-capsule-launch
+%{_bindir}/luma-capsule-refresh
+%{_userunitdir}/luma-capsule-refresh.service
+%{_userunitdir}/luma-capsule-refresh.timer
+%{_userunitdir}/graphical-session.target.wants/luma-capsule-refresh.timer
+%{_bindir}/luma-app-closure
+%{_bindir}/luma-app-migrate
+%{_datadir}/luma/installer/userland-baseline.json
+%{_datadir}/luma/installer/graphics-layers.json
+%{_datadir}/luma/installer/classify/
+%{_userunitdir}/luma-app-migrate.service
+%{_userunitdir}/luma-app-migrate.timer
+%{_userunitdir}/graphical-session.target.wants/luma-app-migrate.timer
 %{_libexecdir}/luma-app-data-broker
+%{_libexecdir}/luma-app-permissions
+%{_libexecdir}/luma-refusal-watch
+%{_libexecdir}/luma-flatpak-guard
+%{_userunitdir}/luma-flatpak-guard.service
+%{_userunitdir}/luma-flatpak-guard.path
+%{_userunitdir}/default.target.wants/luma-flatpak-guard.service
+%{_userunitdir}/default.target.wants/luma-flatpak-guard.path
+%{_userunitdir}/luma-flatpak-guard.timer
+%{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
+%{_bindir}/luma-native-messaging
+%{_userunitdir}/luma-app-permissions.service
+%{_userunitdir}/luma-app-views.service
+%{_datadir}/dbus-1/services/org.projectluma.AppPermissions1.service
+%{_unitdir}/luma-refusal-watch.service
+%{_unitdir}/multi-user.target.wants/luma-refusal-watch.service
+%dir %attr(0000,root,root) %{_datadir}/luma-installer/refused
+%{_datadir}/luma-installer/icons/
+%{_datadir}/luma-installer/flatpak-narrow-grants.json
 %{_bindir}/luma-seed-app-baseline
 %{_unitdir}/luma-app-baseline.service
 %{_unitdir}/graphical.target.wants/luma-app-baseline.service
@@ -314,6 +444,210 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/timers.target.wants/luma-depot-appstream.timer
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.113
+- A finished restore closes to a notification, "Your apps are ready", with
+  Show to open the list again; Valet can be started for it over D-Bus
+  (io.luma.Valet.service).
+- Restoring from your other devices (ADR-054): `luma-installer --restore
+  [APP_ID]` lists the apps Luma Connect Sync brings to a new device, from
+  GetRestore, with their progress; it closes to a notification when done.
+- On a TV the finish notification's body is the count, the TV toast's value.
+
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.112
+- Every person's global Flatpak override keeps Luma's records, Flatpak's
+  overrides, autostart, user services and the session's runtime sockets from
+  every Flatpak, at sign-in and whenever the overrides change
+  (luma-flatpak-guard.service/.path, flatpak_guard).
+- Sound: each application gets its own PulseAudio server; recording follows
+  the app's microphone permission.
+- aarch64 store path: Ubuntu ports archive, the device architecture's
+  graphics routes; a first store build that falls back drops the package it
+  kept.
+- ApplicationDirectory1: the Open With backend is held by its pidfd and an
+  undelivered ProcessFD is refused; the opening app is granted each document;
+  a store app's own launcher may be the person's default; an absent app is no
+  longer reported installed.
+
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.111
+- Running applications' records are no longer trusted for the home folder,
+  the keeper or anything outside the visible home folders; views, stubs and
+  grants are opened without following links and bound from their descriptors
+  (permission_views).
+- A Flatpak's saved override is restored only as far as its own metadata
+  goes (flatpak_permissions.narrow_override).
+
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.110
+- native_app_roles retries passing resolve failures and names real ones in
+  the journal; the current branch wins over a second installed one.
+
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.109
+- AppData1: launches close together share one Prepare.
+
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.108
+- The install sheet for every route (ADR-052 step 3): Files as three file
+  levels with the suggested one tagged, Uses for what the package asks for,
+  its device rules as one request, the fixed Never line; review mode for
+  command-line installs (valet_access, valet_review); phone and TV columns.
+- Depot asks with the same sheet (depot_access).
+- AppPermissions1 names each stray document's size, tracks a change a running
+  Flatpak takes at its next start (PendingRestart) and asks the shell to
+  restart it (RestartApp).
+- A .deb whose container has no /usr/share/pixmaps installs (icon lookup).
+
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.107
+- One permission store for every format (ADR-052 step 3): grants keyed by
+  application ID in the desktop's permission store, the
+  org.projectluma.AppPermissions1 service for the install sheet, Settings
+  and the folder offer (app_permissions).
+- File levels from what an application is, read from the package before it
+  is installed and shown in the install transaction (package_access).
+- Store trees, capsules and AppImages see every home folder at its real
+  path; a folder they may not use is a refusal stub (EACCES), hidden folders
+  never appear, and grants apply while the application runs
+  (permission_views, luma-app-views.service).
+- Refusals are read from SELinux AVCs without blocking the application and
+  offered once per application and folder (luma-refusal-watch.service).
+- Flatpak home and host requests become a file level; protected paths are
+  excluded, nothing is redirected (flatpak_permissions).
+- A package's udev rules become a device request; granted, its device nodes
+  are present in the sandbox (device_requests).
+- A native-messaging broker between browsers and applications in different
+  sandboxes (native_messaging).
+
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.106
+- SELinux: capsules and store applications may use ~/Music (audio_home_t)
+  with the same rights as the other standard folders (user_home_t). A music
+  player saw the folder and could not list, read or save into it.
+
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.105
+- The keyring broker never lets an application search, read, adopt or
+  write entries of Luma's own schemas (org.projectluma.*).
+
+* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.104
+- Package files (.deb, .rpm, AppImage, archives) are installed into the
+  application store (ADR-052): a tree of the package and its dependencies,
+  built on the device by its own distribution's tools without root, kept as
+  a commit in one OSTree repository and started with bubblewrap. No
+  container engine runs at launch. If the build, the library check or a
+  hidden first start fails, the package is installed as a podman capsule as
+  before and its record says why (store_install, store_fallback).
+- One session boundary for capsules and store applications
+  (session_boundary): keyring broker, filtered accessibility bus, play-only
+  sound socket, an X socket without the session's cookie, Landlock scope,
+  allocated category pairs, systemd scope.
+- A system-call filter for everything started with bubblewrap
+  (sandbox_seccomp), modelled on Flatpak's; nested user namespaces stay.
+- SELinux: executable JIT memory for an application's own anonymous files,
+  watches on its read-only tree, file contexts for the store.
+- Session-bus names an application may own are derived from its package's
+  launchers, D-Bus service files and program (bus_names).
+- The undeclared-library check follows the launcher's program and skips
+  libraries the package ships (tree_check); the desktop baseline is recorded
+  per release (userland-baseline.json).
+- Updates for store applications: hidden start, swap between runs,
+  rollback, hold, vendor repositories recorded at install (store_refresh),
+  on the capsule refresh schedule.
+- Existing capsules move to the store in the background, one at a time
+  (luma-app-migrate.timer); a capsule is kept until its application has
+  started from the store once.
+- Requires ostree, debootstrap, debian-keyring, ubu-keyring, dnf5.
+- A refresh takes a newer build of the package itself from its repository
+  instead of rebuilding from the kept file; console programs get no desktop
+  baseline; 32-bit x86 Debian packages go through Valet into a tree with
+  both architectures; the hidden start has an X server of its own.
+- The device's settings-daemon schemas (without xsettings) are shown to
+  trees and capsules; GSettings of store applications are kept in a file.
+
+* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.103
+- PipeWire: the access module is back in its default mode. 1.luma.101 named
+  the sockets in module.access.args, which made every client on pipewire-0
+  wait for the session manager: with WirePlumber stopped or not yet up, new
+  PipeWire and PulseAudio clients hung, and xdg-desktop-portal started in
+  that state stalled for ten seconds and reported no camera until restarted.
+  The application socket now marks its clients itself (socket props,
+  pipewire.client.access "luma-application"), and the WirePlumber rule and
+  the capture hook go by pipewire.sec.socket, so a client on that socket is
+  held to the same list whatever access PipeWire derives for it. Clients on
+  pipewire-0 and pipewire-0-manager are treated as before 1.luma.101.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.102
+- Security updates for package capsules (capsule_refresh). Once a day, on
+  mains power and an unmetered connection, luma-capsule-refresh.timer runs
+  the distribution's own upgrade in a build container started from each
+  capsule's image (apt-get dist-upgrade, dnf upgrade), including any
+  repository the application's package added for itself, and commits the
+  result under a new tag. Those repositories are recorded as part of the
+  application's origin.
+- The new image is started once out of sight (no network, a throwaway home, a
+  headless compositor behind a bus filter that grants nothing) and its
+  libraries are checked with the loader; an image that fails is deleted and
+  that package set is not tried again. An apt source that cannot be read
+  (a vendor repository whose key was never installed) is noted and does not
+  keep the distribution's updates out.
+- The record moves to the new image only while the application is closed;
+  otherwise the launcher makes the swap before the next start. One previous
+  image is kept. If the first real start on a new image fails while opening,
+  the launcher returns to the previous image, starts the application from it
+  and does not report a failure.
+- luma-appctl hold, release, rollback and updates; luma-appctl update
+  refreshes a capsule now. manager.update_states() and
+  depot_inventory.InstalledApp.update_state carry "Updated", "Held",
+  "Rolled back", "Update waiting" and "Update failed" for the application
+  list. Removing an application removes its previous and waiting images.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.101
+- Package capsules and sandboxed AppImages no longer reach the whole session.
+  ADR-052, step 1.
+- Keyring (capsule_secrets): the Secret Service is not let through the
+  filtered bus. A broker in the launcher owns a per-application name of the
+  same length on the session bus, and a relay in front of the application's
+  bus socket exchanges the two names message by message, so every client
+  (libsecret or direct D-Bus) finds org.freedesktop.secrets. The broker
+  forwards to the real service and adds the attribute luma:application to
+  every stored entry and every search; entries without it cannot be read,
+  changed or deleted, and the keyring cannot be locked, deleted or re-aliased.
+  Sessions are opened end to end, so secrets pass through encrypted. A record
+  written before this may, for 90 days, take over an older entry whose
+  attributes a search names in full; the entry stays visible to the session.
+  Removing an application with its data deletes its entries.
+- Accessibility: the capsule gets a filtered accessibility bus with the calls
+  Flatpak allows (Socket.Embed/Unembed, GetRegisteredEvents, key listener
+  queries and notifications), and org.a11y.Bus is limited to GetAddress and
+  its properties.
+- PipeWire: pipewire.conf.d/60-luma-application-socket.conf adds the socket
+  pipewire-0-application with access "luma-application" and moves the access
+  module to socket-based mode (pipewire-0 "default", pipewire-0-manager
+  "unrestricted"). wireplumber.conf.d/70-luma-application-access.conf gives
+  that access the client-node factory, the settings and default metadata and
+  Audio/Sink nodes only, and scripts/luma/application-capture.lua refuses
+  capture streams from it (a sink's monitor would record every application).
+  The launcher mounts that socket as the capsule's pipewire-0 and never the
+  session's own. The PulseAudio socket is unchanged.
+- X11 (capsule_display): the Xauthority file and /tmp/.X11-unix are no longer
+  mounted. The capsule gets one socket, display :724, answered by the
+  launcher, which forwards to the session's X server and inserts the cookie
+  into the connection setup. X clients still share one server.
+- Landlock (capsule_scope, ABI 6): abstract Unix sockets and signals are
+  scoped to the application. bubblewrap sandboxes are started through the
+  scope; Podman capsules use /usr/libexec/luma-capsule-runtime/crun, which
+  scopes the container's first process. no_new_privs is set as a result.
+  Not applied on kernels without ABI 6, to a record with "scope": false, or
+  to a process that joins a running capsule.
+- Sound: capsules get the PulseAudio client library (libpulse0,
+  pulseaudio-libs), which Chromium, Electron, Firefox, SDL and Qt open at run
+  time and do not declare; without it a browser in a capsule played nothing.
+  Capsule runtime version 5; existing capsules are brought up to date on
+  their next start.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.100
+- Package capsules run under an allocated SELinux category pair instead of
+  one derived from a hash of the package, which let two applications land on
+  the same pair (capsule_identity). The pair is checked against every
+  installed application and kept in the record as mcs_level. An existing
+  record keeps the pair its private files already carry when no other record
+  holds it; otherwise it is given a free pair and Podman relabels its private
+  home on the next start. Installing a package over itself keeps the pair.
+
 * Wed Nov 18 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.99
 - An AppImage opened from Filer or a browser runs at once, with no Valet
   window: luma-install FILE starts it before any interface is loaded

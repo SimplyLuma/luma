@@ -11,7 +11,8 @@ const PASSIVE = new Set(['sep', 'label']);
 //   me        {name, focusable}: the account (its picture and name)
 //   toggles   [{key, visible, ...}]: Quick Options toggles; hidden ones drop out
 //   leave     true when TV was chosen (Quick Options' TV): the way back, right under the toggles
-//   level     {visible, outputs: [{id, name}], current}: the output volume
+//   level     {visible, outputs: [{id, name}], current, apps: [{id, name}]}: the output
+//             volume; apps are the Sound page's playing rows (soundPageModel.js)
 //   notes     [notification records], newest first
 //   settings  true when Settings can be opened
 //   sleep     true when the TV can sleep (suspend or screen off)
@@ -41,12 +42,24 @@ export function panelRows(state) {
             for (const output of state.level.outputs)
                 rows.push({kind: 'output', key: `output:${output.id}`, output, current: output.id === state.level.current});
         }
+        // Each app's own volume, under the outputs (Left/Right steps it, OK mutes it).
+        if (state.open?.outputs) {
+            for (const app of state.level.apps ?? [])
+                rows.push({kind: 'app', key: `app:${app.id}`, app});
+        }
     }
     const notes = state.notes ?? [];
     if (notes.length) {
         section();
         rows.push({kind: 'label', key: 'label', count: notes.length});
-        notes.forEach((note, index) => rows.push({kind: 'note', key: `note:${note.id ?? index}`, note}));
+        notes.forEach((note, index) => {
+            rows.push({kind: 'note', key: `note:${note.id ?? index}`, note});
+            // OK on a notification with actions drops them under it; OK on one runs it.
+            if (state.open?.note != null && state.open.note === note.id) {
+                (note.actions ?? []).forEach((label, action) =>
+                    rows.push({kind: 'note-action', key: `note:${note.id}:${action}`, note, action, label}));
+            }
+        });
         if (notes.some(note => note.clearable)) rows.push({kind: 'clear', key: 'clear'});
     }
     const restart = Boolean(state.power?.restart), powerOff = Boolean(state.power?.powerOff);
@@ -124,6 +137,12 @@ export function chipState(toggle, words = {on: 'On', off: 'Off'}) {
     return subtitle;
 }
 
+// OK on the volume row drops its list: the outputs when there are several,
+// and the apps when the per-app mixer has any.
+export function levelOpens(level) {
+    return (level?.outputs?.length ?? 0) > 1 || (level?.apps?.length ?? 0) > 0;
+}
+
 // Left/Right on the volume row: one step, inside the slider's range.
 export function stepLevel(value, direction, step, maximum = 1) {
     const next = value + (direction === 'left' ? -step : step);
@@ -143,6 +162,19 @@ export function noteRecords(sources, closed, max = Infinity, timeOf = note => no
         .filter(note => !closed.has(note.lifecycleState))
         .sort((a, b) => timeOf(b) - timeOf(a) || (b.sortSequence ?? 0) - (a.sortSequence ?? 0));
     return notes.slice(0, max);
+}
+
+// A notification as the shared TV toast (tokens.toast; banners stay hidden on a TV): the
+// title says what happened, a short figure in the body ("6 apps", "1.2 GB") is the value,
+// any other body the quiet line under it. A notice may give its own TV words
+// (notification.tvToast: {title, value, sub}); its actions wait in the quick panel's list.
+export function toastParts(notification) {
+    const own = notification.tvToast ?? {};
+    const body = String(notification.body ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    const figure = /^\d[\d.,]*\s?[^\s\d]{0,8}$/u.test(body);
+    const value = own.value !== undefined ? own.value : figure ? body : null;
+    const sub = own.sub !== undefined ? own.sub : !figure && body ? body : null;
+    return {title: own.title ?? (notification.title || notification.source?.title || ''), value: value || null, sub: sub || null};
 }
 
 // How long ago, in the words the TV shows: now, 4 min, 2 h, 3 d.

@@ -149,6 +149,12 @@ set_status --set "source_branch=\"$branch\"" --set "source_revision=\"$revision\
 
 # Pipeline scripts come from the same revision as the recipe.
 os="$checkout/scripts/os"
+# A commit between a merge and its release commit pins the releases from
+# before the merge (docs/decisions/056-release-at-merge.md).
+if [ -f "$os/release-at-merge.py" ]; then
+  python3 "$os/release-at-merge.py" pending --at "$revision" >>"$run_log" 2>&1 ||
+    fail_run "$revision has merged changes without their release commit yet: $(grep '^UNRELEASED' "$run_log" | head -n 3 | tr '\n' ' ')"
+fi
 # System apps (config/desktop/system-apps.txt) must be pinned at their newest
 # released build; an older pin fails the nightly before anything is built.
 python3 "$os/lib/system_apps_current.py" pins --source "$checkout" --pool "$LUMA_OS_ROOT/rpms/pool" \
@@ -282,6 +288,15 @@ if [ "$publish" -eq 1 ]; then
     "$(luma_os_releases_path "$(luma_os_channel_repo nightly)")/$LUMA_OS_VERSION/manifest.json")
   set_status --set 'published=true' --set "upload=\"$sync_state\"" --set "deltas=$deltas" \
     --set "repo_bytes=$(du -sb "$(luma_os_channel_repo nightly)" | awk '{ print $1 }')"
+fi
+
+# 4. Device kernels (aarch64): a device kernel package newer in this tree than
+#    in its device repository is built and, after its phone gate, staged for
+#    that repository (scripts/os/nightly-device-kernels.sh). It never fails the
+#    OS nightly; status/device-kernels.json and the GATE lines say what waits.
+if [ "$LUMA_OS_ARCH" = aarch64 ]; then
+  /usr/bin/bash "$os/nightly-device-kernels.sh" --source "${checkout:-$luma_os_repo_root}" >>"$run_log" 2>&1
+  grep '^GATE  device kernel' "$run_log" | tail -n 5 >&2 || true
 fi
 
 set_status --set 'state="succeeded"' --set "run_completed_utc=\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\""
