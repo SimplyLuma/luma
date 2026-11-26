@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.10%{?dist}
+Release:        1.luma.11%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -88,7 +88,7 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
-* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.11
 - Continue: the session goes out as it changes (unlock, windows opening,
   closing or changing, every shell snapshot), not on the next sync cycle.
   Suspend publishes under a logind delay lock; what didn't go out is sent as
