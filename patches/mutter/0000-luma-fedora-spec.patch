@@ -1,6 +1,6 @@
 --- a/mutter.spec
 +++ b/mutter.spec
-@@ -29,13 +29,70 @@
+@@ -29,13 +29,71 @@
  
  Name:          mutter
  Version:       50.4
@@ -69,10 +69,11 @@
 +Patch1052:     0053-Handheld-windows-are-maximized-between-the-shell-s-bars.patch
 +Patch1053:     0054-wayland-Size-hints-follow-the-window-geometry-offsets.patch
 +Patch1054:     0055-wayland-Implement-xdg-decoration-server-side-while-handheld.patch
++Patch1055:     0056-x11-No-frame-on-maximized-windows-while-handheld.patch
  
  
  BuildRequires: cvt
-@@ -169,6 +226,16 @@
+@@ -169,6 +227,16 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -89,7 +90,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -179,6 +246,29 @@
+@@ -179,6 +247,29 @@
  
  %find_lang %{name}
  
@@ -119,7 +120,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -200,6 +290,7 @@
+@@ -200,6 +291,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
