@@ -257,12 +257,18 @@ def crop(stage, variant, scenario):
         else:
             mx0, my0, mx1, my1 = 0, 0, W, H
         # Coarse to fine: every offset at 1/8, then +-10 steps at 1/2, then +-3 px at full size. The
-        # coarse levels average f x f blocks (striding aliases on text and can settle a column off).
+        # coarse levels average f x f blocks (striding aliases on text and can settle a column off),
+        # and the score is the normalised cross-correlation of edge maps (gradient magnitude), not a
+        # colour difference: on a light page a blank stretch of window is as close in colour as the
+        # real position, and a difference of edges favours blank wallpaper when the layouts differ.
         def reduce(arr, f):
-            if f == 1:
-                return arr
-            h, w = arr.shape[0] // f * f, arr.shape[1] // f * f
-            return arr[:h, :w].reshape(h // f, f, w // f, f, 3).mean(axis=(1, 3))
+            if f > 1:
+                h, w = arr.shape[0] // f * f, arr.shape[1] // f * f
+                arr = arr[:h, :w].reshape(h // f, f, w // f, f, 3).mean(axis=(1, 3))
+            g = arr.mean(axis=2)
+            e = np.zeros_like(g)
+            e[:, :-1] += np.abs(np.diff(g, axis=1)); e[:-1, :] += np.abs(np.diff(g, axis=0))
+            return e
         best = None
         for f, r in ((8, None), (2, 10), (1, 3)):
             a = reduce(shot, f)
@@ -282,13 +288,14 @@ def crop(stage, variant, scenario):
                 win = a[ay:ay + sh, ax:ax + sw]
                 if win.shape != s.shape:
                     continue
-                d = float(np.abs(win - s).mean())
+                d = -float((win * s).sum() / (np.sqrt((win * win).sum() * (s * s).sum()) + 1e-9))
                 if cur is None or d < cur[0]:
                     cur = (d, X, Y)
             best = cur
-        d, X, Y = best
+        e, X, Y = best
+        d = float(np.abs(shot[Y + my0:Y + my1, X + mx0:X + mx1] - spec[my0:my1, mx0:mx1]).mean())
         img.crop((X, Y, X + W, Y + H)).save(os.path.join(out, f"{st}.png"))
-        log(f"{variant} {st}: crop at {X},{Y} {W}x{H}, mean abs diff over '{group}' {d:.1f}")
+        log(f"{variant} {st}: crop at {X},{Y} {W}x{H}, over '{group}': edge correlation {-e:.3f}, mean abs diff {d:.1f}")
 
 
 def main():
