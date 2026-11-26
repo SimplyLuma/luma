@@ -56,7 +56,7 @@ LEGACY_KERNEL_PATCH_DIRS = {
     "linux-qseecom", "linux-qseecom-dedicated-heaps", "linux-qseecom-qseelog",
     "linux-qseecom-shmbridge", "linux-qseecom-stock-heaps", "linux-surface-pro12", "linux-zumapro",
 }
-LUMA_KERNEL_REPOSITORY = "https://github.com/SimplyLuma/linux"
+LUMA_KERNEL_REPOSITORY = "https://gitlab.com/simplyluma/linux"
 KCONFIG_LINE = re.compile(r"CONFIG_[A-Z0-9_]+=.+|# CONFIG_[A-Z0-9_]+ is not set|#( .*)?")
 
 

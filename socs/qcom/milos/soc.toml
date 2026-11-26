@@ -9,7 +9,7 @@ arch = "aarch64"
 part_numbers = ["SM7635"]
 
 [kernel]
-repository = "https://github.com/SimplyLuma/linux"
+repository = "https://gitlab.com/simplyluma/linux"
 branch = "milos"
 upstream = "https://github.com/milos-mainline/linux"
 dts_directory = "arch/arm64/boot/dts/qcom"
