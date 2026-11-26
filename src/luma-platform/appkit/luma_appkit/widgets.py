@@ -18,9 +18,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("LumaAppearance", "1")
 gi.require_version("LumaUI", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango, LumaAppearance, LumaUI  # noqa: E402
+gi.require_version("Gsk", "4.0")
+gi.require_version("Graphene", "1.0")
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango, LumaAppearance, LumaUI  # noqa: E402
 
-from . import window_frame, window_policy
+from . import lumaui_tokens, window_frame, window_policy
 from .commands import CommandRegistry
 # The menu is one component, defined once, in menus.py.
 from .menus import Menu, command_popover
@@ -364,32 +366,57 @@ class Island(Gtk.Box):
         from . import tv_frame
         self.connect("map", tv_frame.schedule)
         self.connect("unmap", tv_frame.schedule)
+        self._tv_stage: bool | None = None
+        self._outline: Gsk.RoundedRect | None = None
+        self._outline_key: tuple | None = None
+        self.connect("map", self._placed)
+        self.connect("notify::parent", self._placed)
+
+    def _placed(self, *_args: object) -> None:
+        """Where it sits changed (mapped, moved): ask again whether it is on a TV stage."""
+        self._tv_stage = None
 
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        # Runs on every frame of anything live inside (a preview, a meter), so it only draws: the
+        # outline is kept per size and radius, the TV-stage answer per placement.
         Gtk.Box.do_snapshot(self, snapshot)
         root = self.get_root()
         if isinstance(root, Gtk.Widget) and root.has_css_class("lumaui-phone-device"):
             return  # the phone screen has no desktop island rim, including below its status padding
-        if isinstance(root, Gtk.Widget) and root.has_css_class("lumaui-tv") and self.has_css_class("luma-island") and \
+        if isinstance(root, Gtk.Widget) and root.has_css_class("lumaui-tv") and \
                 self.get_parent() is not None and self.get_parent().has_css_class("lumaui-tv-frame"):
             return  # on a TV the page has no island rim
+        if self._tv_stage is None:
+            self._tv_stage = _on_tv_stage(self)
+        if self._tv_stage:
+            return  # nor on a TV stage, where it sits on the room (Terminal's panes)
         width, height = self.get_width(), self.get_height()
         if width <= 0 or height <= 0 or self.has_css_class("compact") or self.has_css_class("drawer"):
             return
-        from . import lumaui_tokens
-        gi.require_version("Gsk", "4.0")
-        gi.require_version("Graphene", "1.0")
-        from gi.repository import Graphene, Gsk
-
-        radius = float(lumaui_tokens.WINDOW["island_radius"])
-        corner = Graphene.Size().init(radius, radius)
-        outline = Gsk.RoundedRect()
-        outline.init(Graphene.Rect().init(0, 0, width, height), corner, corner, corner, corner)
+        docked = self.has_css_class("lumaui-docked")
+        key = (width, height, docked)
+        if self._outline_key != key:
+            radius = float(lumaui_tokens.WINDOW["island_radius"])
+            if docked:  # holding a Dock: concentric with its tiles
+                radius = float(lumaui_tokens.DOCK["tile_radius"] + lumaui_tokens.DOCK["gap"])
+            corner = Graphene.Size().init(radius, radius)
+            outline = Gsk.RoundedRect()
+            outline.init(Graphene.Rect().init(0, 0, width, height), corner, corner, corner, corner)
+            self._outline, self._outline_key = outline, key
         context = self.get_style_context()
         for token, dx, dy, spread, blur in self._INNER_EDGE:
             found, colour = context.lookup_color(token)
             if found and colour.alpha > 0:
-                snapshot.append_inset_shadow(outline, colour, dx, dy, spread, blur)
+                snapshot.append_inset_shadow(self._outline, colour, dx, dy, spread, blur)
+
+
+def _on_tv_stage(widget: Gtk.Widget) -> bool:
+    parent = widget.get_parent()
+    while parent is not None:
+        if parent.has_css_class("lumaui-tv-stage"):
+            return True
+        parent = parent.get_parent()
+    return False
 
 
 def _islands_breathe(split_view: Gtk.Widget, pages: tuple[Gtk.Widget | None, ...], collapsed: bool) -> None:
@@ -1103,7 +1130,10 @@ class NavigationSidebar(Gtk.Box):
 
         def tiered(tier: str) -> None:
             self._phone_tier = tier == "phone"
-            self.phone_title_label.set_visible(self._phone_title and self._phone_tier)
+            listed = self._phone_title and self._phone_tier
+            self.phone_title_label.set_visible(listed)
+            # The list is the phone's screen, in the window's own flat ground (v71 .phstack.navopen list).
+            (self.add_css_class if listed else self.remove_css_class)("lumaui-list-first-sidebar")
 
         self._phone_watch = watch = window_tier(anchor or root)
         watch.connect("tier-changed", lambda _w, tier: tiered(tier))
@@ -1115,7 +1145,9 @@ class NavigationSidebar(Gtk.Box):
         """Add pinned content above the scrolling destinations, in call order."""
         if not hasattr(self, "_header"):
             self._header = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            self.prepend(self._header)
+            title = getattr(self, "phone_title_label", None)
+            # Under the phone's large title, as v71 lists its view heading under it (Memos' "Favorites").
+            self.insert_child_after(self._header, title) if title is not None else self.prepend(self._header)
         self._header.append(widget)
 
     def append_footer(self, widget: Gtk.Widget) -> None:
@@ -1160,11 +1192,108 @@ class NavigationSidebar(Gtk.Box):
         row.update_property([Gtk.AccessibleProperty.LABEL], [label])
         self.list.append(row)
 
+    def append_pane(self, label: str, *, action: tuple | None = None, share: float = 0.5,
+                    on_share: Callable[[float], None] | None = None) -> Gtk.ListBox:
+        """A second list under the first (a scene's widgets under the scenes), resizable against it.
+
+        Returns its ListBox: the same list as `self.list`, with the same rows, insets and selection,
+        headed by `label` (SidebarSection, with `action=(icon, label, callback)` as its +). Append
+        SidebarRows to it. The two lists trade height at the seam between them, which has no grabber
+        (a pointer finds it; F8 focuses it and the arrow keys move it). `share` is the first list's
+        share of the height; `on_share(share)` follows a person's moves. The foot stays below both."""
+        from .rows_navigation import SidebarSection
+
+        if getattr(self, "pane", None) is not None:
+            raise ValueError("a sidebar has one pane")
+        self.remove(self._scroll)
+        paned = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, wide_handle=True, vexpand=True,
+                          resize_start_child=True, resize_end_child=True,
+                          shrink_start_child=False, shrink_end_child=False)
+        paned.add_css_class("luma-navigation-split")
+        paned.update_property([Gtk.AccessibleProperty.LABEL], [f"Resize {label.lower()}"])
+        paned.set_start_child(self._scroll)
+        pane = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        for name in self.list.get_css_classes():
+            pane.add_css_class(name)
+        pane.append(SidebarSection(label, action=action))
+        scroll = ScrollView(pane)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.EXTERNAL)
+        viewport = scroll.get_child()
+        if isinstance(viewport, Gtk.Viewport):
+            viewport.set_scroll_to_focus(False)
+        pane.connect("realize", lambda lb: lb.set_adjustment(None))
+        paned.set_end_child(scroll)
+        # Where the list was: after the pinned header (or the phone title), before the foot.
+        self.insert_child_after(paned, getattr(self, "_header", None) or getattr(self, "phone_title_label", None))
+        state = {"share": min(0.85, max(0.15, share)), "applying": False}
+
+        def fit(*_args) -> None:
+            total = paned.get_property("max-position")
+            if total > 0:
+                state["applying"] = True
+                paned.set_position(round(state["share"] * total))
+                state["applying"] = False
+
+        def moved(*_args) -> None:
+            total = paned.get_property("max-position")
+            if state["applying"] or total <= 0:
+                return
+            state["share"] = min(0.85, max(0.15, paned.get_position() / total))
+            if on_share is not None:
+                on_share(state["share"])
+
+        paned.connect("notify::max-position", fit)
+        paned.connect("notify::position", moved)
+        self.pane = pane
+        self.pane_split = paned
+        return pane
+
+    def clear_pane(self) -> None:
+        """Remove the pane's rows, keeping its heading."""
+        pane = getattr(self, "pane", None)
+        if pane is None:
+            return
+        child = pane.get_first_child()
+        while child is not None:
+            following = child.get_next_sibling()
+            if child is not pane.get_first_child() or not child.has_css_class("luma-navigation-section"):
+                pane.remove(child)
+            child = following
+
     def append_row(self, row: NavigationRow) -> None:
         self.list.append(row)
         tv, rail = getattr(self, "_tv_state", (False, False))
         if tv and hasattr(row, "set_tv_island"):
             row.set_tv_island(True, rail)
+
+
+class NavigationList(Gtk.Box):
+    """A sidebar variant's list where there is no sidebar: an inset's rows (a scene's widgets beside
+    its mixer) that read as the sidebar's own.
+
+    `list` is the ListBox; append SidebarRows (and SidebarSections) to it. Rows take the variant's
+    metrics, selection chip and row keys, exactly as in a NavigationSidebar of that variant, with
+    none of the sidebar's frame (no surface, width or window gutter)."""
+
+    __gtype_name__ = "LumaUINavigationList"
+
+    def __init__(self, variant: str = "files") -> None:
+        from .rows_navigation import SIDEBAR_VARIANTS
+
+        if variant not in SIDEBAR_VARIANTS:
+            raise ValueError(f"a navigation list's variant is one of {SIDEBAR_VARIANTS}, not {variant!r}")
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        for name in ("luma-navigation-sidebar", "lumaui-navigation-inset", "lumaui-sidebar-variant",
+                     f"lumaui-sidebar-{variant}"):
+            self.add_css_class(name)
+        self.variant = variant
+        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        self.list.add_css_class("luma-navigation-list")
+        self.append(self.list)
+
+    def clear(self) -> None:
+        while child := self.list.get_first_child():
+            self.list.remove(child)
 
 
 class StatusBar(Gtk.Box):
@@ -1914,6 +2043,15 @@ class AppWindow(Adw.ApplicationWindow):
         if self._native_sheet_layer:
             LumaUI.window_set_sheet_layer(self, self.sheet_layer, self.body, self.title_bar)
         self._toolbar_view = view
+        # F10 opens the app menu (the identity's), as in every GNOME app; win.show-app-menu is also how
+        # tools and tests open it without a click.
+        show_menu = Gio.SimpleAction.new("show-app-menu", None)
+        show_menu.connect("activate", lambda *_a: self.identity.popup())
+        self.add_action(show_menu)
+        menu_keys = Gtk.ShortcutController(scope=Gtk.ShortcutScope.MANAGED)
+        menu_keys.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string("F10"),
+                                                Gtk.NamedAction.new("win.show-app-menu")))
+        self.add_controller(menu_keys)
         self._status_ink = Gio.SimpleAction.new_stateful("luma-status-ink", None, GLib.Variant("s", "auto"))
         self._status_ink.set_enabled(False)
         self.add_action(self._status_ink)
@@ -1974,6 +2112,53 @@ class AppWindow(Adw.ApplicationWindow):
         Phone bleed alone retains the shared Tablet frame and safe area.
         """
         (self.add_css_class if enabled else self.remove_css_class)("lumaui-edge-to-edge")
+
+    def set_hidden_from_capture(self, hidden: bool = True) -> bool:
+        """Keep this window out of captures of the screen (API level 14).
+
+        Screen shares of a display or an area and screenshots of the screen show what
+        is behind the window; the window stays on the screen, with its dialogs, menus
+        and popovers left out too. Sharing the window itself still shows it, and the
+        share picker marks it "Hidden from screen sharing". For windows that would
+        capture themselves, such as a recorder's controls or a streaming preview. No
+        permission is involved: hiding only removes content from captures.
+
+        May be called before or after the window is shown. Returns True when the
+        compositor hides the window, False elsewhere (another compositor, X11) or when
+        showing it again (C: luma_window_set_hidden_from_capture)."""
+        return bool(LumaUI.window_set_hidden_from_capture(self, bool(hidden)))
+
+    @property
+    def restore_key(self) -> str | None:
+        """The key the app finds this window by again after a restart or on
+        another device (API level 15; `luma_appkit.restore`). Set it before
+        the window is first shown (C: luma_window_set_restore_key)."""
+        getter = getattr(LumaUI, "window_get_restore_key", None)
+        return getter(self) if getter else None
+
+    @restore_key.setter
+    def restore_key(self, key: str | None) -> None:
+        setter = getattr(LumaUI, "window_set_restore_key", None)
+        if setter:
+            setter(self, key)
+
+    def save_state(self) -> dict:
+        """What this window needs to be the same again, as JSON values. The
+        default keeps nothing beyond the place the shell restores."""
+        return {}
+
+    def restore_state(self, state: dict) -> None:
+        """Takes back what `save_state` returned. The default does nothing."""
+
+    def documents(self) -> list[dict]:
+        """The documents this window has open: dicts with uri, title, dirty
+        and unsaved (text not saved yet). The default lists none."""
+        return []
+
+    @property
+    def hidden_from_capture(self) -> bool:
+        """What `set_hidden_from_capture` last asked for this window."""
+        return bool(LumaUI.window_get_hidden_from_capture(self))
 
     @property
     def tier(self) -> str:

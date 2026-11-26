@@ -10,6 +10,29 @@ import threading
 import time
 
 
+# What the generated bridge (host-bootstrap.js) throws for a channel this
+# engine does not carry: not in its contract, or not implemented by it.
+BRIDGE_REFUSALS = ('Native Viola host transport is not connected',
+                   'Blocked unauthorized Viola host channel')
+
+
+class HostChannelUnavailable(RuntimeError):
+    """The engine's bridge refused a channel. One feature is unavailable; the host carries on."""
+
+    def __init__(self, surface, channel):
+        super().__init__(f'{surface}: {channel} is not available in this engine')
+        self.surface, self.channel = surface, channel
+
+
+def bridge_refused(error):
+    return any(text in str(error) for text in BRIDGE_REFUSALS)
+
+
+def recoverable(exception):
+    """A failed command the host survives: one channel missing from the engine's bridge."""
+    return isinstance(exception, HostChannelUnavailable)
+
+
 class BrowserServices:
     def __init__(self, engine, on_state, native_media=False):
         self.native_media = native_media
@@ -18,11 +41,15 @@ class BrowserServices:
         self.on_state = on_state
         self.sessions = {}
         self.state = None
+        self.state_payload = None
+        self.state_metrics = {'published': 0, 'unchanged': 0}
         self.menu = None
         self.updated = threading.Condition()
         self.previous_event = engine.on_event
         self.on_native_event = lambda _name, _payload: None
         self.on_native_menu = lambda _description: None
+        self.on_native_find = lambda _result: None
+        self.find_available = False
         engine.on_event = self._event
 
     def connect(self, timeout=60, targets=None):
@@ -55,8 +82,15 @@ class BrowserServices:
         self.evaluate('sidebar', '''(() => {
           if (location.href !== 'chrome://viola/') throw Error('Wrong surface');
           globalThis.__violaNativeProbeUnsubscribe?.();
-          const publish = state => violaNativeStateProbe(JSON.stringify({...state,
-            nativePrettyUrl: typeof prettyUrl === 'function' ? prettyUrl(state.activeUrl) : state.activeUrl}));
+          // A render with nothing new reaches the host as nothing at all.
+          let published = null;
+          const publish = state => {
+            const payload = JSON.stringify({...state,
+              nativePrettyUrl: typeof prettyUrl === 'function' ? prettyUrl(state.activeUrl) : state.activeUrl});
+            if (payload === published) return;
+            published = payload;
+            violaNativeStateProbe(payload);
+          };
           globalThis.__violaNativeProbeUnsubscribe = vela.on('render', publish);
           globalThis.__violaNativeEventUnsubscribe?.forEach(stop => stop());
           globalThis.__violaNativeEventUnsubscribe = ['media:preview', 'download:update', 'permission:prompt']
@@ -68,12 +102,39 @@ class BrowserServices:
         })()''')
         if self.native_media:
             self.enable_native_media()
+        self.enable_native_find()
         self.wait_state(lambda state: bool(state), timeout)
+
+    def enable_native_find(self):
+        """Subscribe the overlay surface's find:result; False when this engine's bridge lacks find.
+
+        An engine whose generated contract does not implement the overlay's find
+        channels rejects find:close here; find then reports itself unavailable
+        instead of failing later."""
+        self.find_available = False
+        try:
+            session = self.sessions['overlay']
+            self.engine.call('Runtime.enable', session=session)
+            self.engine.call('Runtime.addBinding', {'name': 'violaNativeFindProbeJSON'}, session)
+            self.find_available = bool(self.evaluate('overlay', '''(() => {
+              if (location.href !== 'chrome://viola/overlay.html') throw Error('Wrong surface');
+              try { vela.send('find:close'); } catch { return false; }
+              globalThis.__violaNativeFindUnsubscribe?.();
+              globalThis.__violaNativeFindUnsubscribe = vela.on('find:result',
+                result => violaNativeFindProbeJSON(JSON.stringify(result)));
+              return true;
+            })()'''))
+        except Exception as error:
+            print(f'Viola: find on page is unavailable: {error}', flush=True)
+        return self.find_available
 
     def enable_native_media(self):
         self.engine.call('Runtime.addBinding', {'name': 'violaNativeMediaProbeJSON'}, self.sessions['sidebar'])
         self.evaluate('sidebar', """(() => {
             const pending = new Map();
+            // The sidebar calls stop on every render without media; only the
+            // first stop after an offer has a receiver to tear down.
+            let offered = false;
             const answer = window.__velaPreviewAnswer, stop = window.__velaPreviewStop;
             window.__violaNativeMediaRestore = () => {
                 for (const resolve of pending.values()) resolve(null); pending.clear();
@@ -91,12 +152,16 @@ class BrowserServices:
             };
             window.__velaPreviewAnswer = (offer, generation) => new Promise(resolve => {
                 pending.set(generation, resolve);
+                offered = true;
                 violaNativeMediaProbeJSON(JSON.stringify({kind:'offer', offer, generation, tabId:S?.media?.tabId}));
             });
             window.__velaPreviewStop = () => {
                 for (const resolve of pending.values()) resolve(null); pending.clear();
                 window.__violaNativeMediaHealth = null;
-                violaNativeMediaProbeJSON(JSON.stringify({kind:'stop'}));
+                if (offered) {
+                    offered = false;
+                    violaNativeMediaProbeJSON(JSON.stringify({kind:'stop'}));
+                }
                 stop?.();
             };
             return true;
@@ -110,6 +175,18 @@ class BrowserServices:
         return self.evaluate('sidebar', 'window.__violaNativeMediaHealth=' + json.dumps(health) + '; true')
 
     def _event(self, event):
+        if (event.get('method') == 'Runtime.bindingCalled'
+                and event.get('sessionId') == self.sessions.get('overlay')
+                and event.get('params', {}).get('name') == 'violaNativeFindProbeJSON'):
+            payload = event['params']['payload']
+            if len(payload) <= 16384:
+                self.on_native_find(json.loads(payload))
+            return
+        if (event.get('method') in ('Runtime.executionContextCreated', 'Runtime.executionContextDestroyed',
+                                    'Runtime.executionContextsCleared', 'Runtime.consoleAPICalled',
+                                    'Runtime.exceptionThrown')
+                and event.get('sessionId') == self.sessions.get('overlay')):
+            return
         if (self.native_media and event.get('method') == 'Runtime.bindingCalled'
                 and event.get('sessionId') == self.sessions.get('sidebar')
                 and event.get('params', {}).get('name') == 'violaNativeMediaProbeJSON'):
@@ -144,11 +221,16 @@ class BrowserServices:
             payload = event['params']['payload']
             if len(payload) > 8 * 1024 * 1024:
                 raise RuntimeError('Unexpectedly large browser state')
+            if payload == self.state_payload:
+                self.state_metrics['unchanged'] += 1
+                return
             state = json.loads(payload)
             if not isinstance(state, dict):
                 raise RuntimeError('Invalid browser state')
             with self.updated:
                 self.state = state
+                self.state_payload = payload
+                self.state_metrics['published'] += 1
                 self.updated.notify_all()
             self.on_state(state)
         else:
@@ -165,8 +247,13 @@ class BrowserServices:
     def send(self, surface, channel, payload=None):
         # JSON is transported directly in the anonymous protocol, never a
         # shell command. vela.send checks the existing surface capability list.
-        return self.evaluate(surface, 'vela.send(' + json.dumps(channel) + ','
-                             + json.dumps(payload) + '); true')
+        try:
+            return self.evaluate(surface, 'vela.send(' + json.dumps(channel) + ','
+                                 + json.dumps(payload) + '); true')
+        except RuntimeError as error:
+            if bridge_refused(error):
+                raise HostChannelUnavailable(surface, channel) from error
+            raise
 
     def create_new_tab(self):
         if not getattr(self.engine, 'native_new_tabs', False):
@@ -251,12 +338,39 @@ class BrowserServices:
             + '&nativeProbeRevision=' + ''' + json.dumps(revision_key) + ''';
         })''')
 
+    def extension_icon(self, icon_url, revision=None):
+        # The engine's own extension icon source, drawn the same bounded way
+        # as a favicon; only chrome://extension-icon/ URLs are accepted.
+        if (not isinstance(icon_url, str) or len(icon_url) > 512
+                or not icon_url.startswith('chrome://extension-icon/')):
+            raise ValueError('Invalid extension icon URL')
+        return self.evaluate('sidebar', '''new Promise(resolve => {
+          const image = new Image();
+          const timer = setTimeout(() => resolve(null), 3000);
+          image.onload = () => {
+            clearTimeout(timer);
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = canvas.height = 48;
+              canvas.getContext('2d').drawImage(image, 0, 0, 48, 48);
+              const data = canvas.toDataURL('image/png');
+              resolve(data.length <= 131072 ? data : null);
+            } catch (_) { resolve(null); }
+          };
+          image.onerror = () => { clearTimeout(timer); resolve(null); };
+          image.src = ''' + json.dumps(icon_url) + ''';
+        })''')
+
     def close(self, *, local_only=False):
         if not local_only and self.engine.process.poll() is None and 'sidebar' in self.sessions:
             try:
                 if self.native_media:
                     self.evaluate('sidebar', 'window.__violaNativeMediaRestore?.(); true')
                     self.engine.call('Runtime.removeBinding', {'name': 'violaNativeMediaProbeJSON'}, self.sessions['sidebar'])
+                if 'overlay' in self.sessions:
+                    self.evaluate('overlay', 'globalThis.__violaNativeFindUnsubscribe?.(); true')
+                    self.engine.call('Runtime.removeBinding', {'name': 'violaNativeFindProbeJSON'},
+                                     self.sessions['overlay'])
                 self.evaluate('sidebar', 'globalThis.__violaNativeProbeUnsubscribe?.(); true')
                 self.evaluate('sidebar', 'globalThis.__violaNativeEventUnsubscribe?.forEach(stop => stop()); true')
                 self.engine.call('Runtime.removeBinding', {'name': 'violaNativeStateProbe'},

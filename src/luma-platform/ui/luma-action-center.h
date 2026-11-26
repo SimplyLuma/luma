@@ -332,6 +332,22 @@ void luma_action_editor_set_placeholder(LumaActionEditor *self, const char *plac
  * @primary: the footer's key action ("Send")
  */
 void luma_action_editor_set_primary(LumaActionEditor *self, LumaBarItem *primary);
+/**
+ * luma_action_editor_set_target:
+ * @self: an editor
+ * @target: (nullable): the widget the editor works on in place (Photos' viewport while editing a photo)
+ *
+ * A press or Esc on @target is part of the edit, so it never light-dismisses the editor; anywhere else
+ * still does. Without a target (a reply, a form) the editor light-dismisses like any grown bar. Held weakly.
+ */
+void luma_action_editor_set_target(LumaActionEditor *self, GtkWidget *target);
+/**
+ * luma_action_editor_get_target:
+ * @self: an editor
+ *
+ * Returns: (nullable) (transfer none): the widget set with luma_action_editor_set_target()
+ */
+GtkWidget *luma_action_editor_get_target(LumaActionEditor *self);
 /** Enable unmodified Return for the primary action; Shift+Return keeps a newline. Default false. */
 void luma_action_editor_set_submit_on_return(LumaActionEditor *self, gboolean enabled);
 /**
@@ -459,7 +475,11 @@ const char *luma_action_center_get_state(LumaActionCenter *self);
  * labelled primary keeps its size). Grown width: a phone, the width less 16 a
  * side; a window, min(380, width − 24). Tapping the same action again, Esc, or
  * any action in the row folds it; panel rows fold it after they act.
- * luma_action_center_fold() folds a grown panel as it folds the editor. */
+ * luma_action_center_fold() folds a grown panel as it folds the editor.
+ * Light dismiss: a primary press or tap outside a grown bar (panel, ⋯ or the
+ * editor) anywhere in its window, or Esc, folds it; that press is consumed and
+ * reaches nothing under it, and a field in the bar commits its edit first (it
+ * loses focus). A press on another layer over the island is that layer's. */
 
 /**
  * luma_action_center_grow_panel:

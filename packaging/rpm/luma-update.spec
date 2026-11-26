@@ -2,7 +2,7 @@
 
 Name:           luma-update
 Version:        1.0.0
-Release:        1.luma.30%{?dist}
+Release:        1.luma.38%{?dist}
 Summary:        Luma system update agent: signed channels, staged rollouts, rollback
 License:        Apache-2.0
 URL:            https://github.com/ProjectLuma/Luma
@@ -83,8 +83,12 @@ install -D -m 0755 bin/luma-update %{buildroot}%{_bindir}/luma-update
 install -D -m 0755 bin/luma-updated %{buildroot}%{_libexecdir}/luma-updated
 install -D -m 0755 bin/luma-update-notifier %{buildroot}%{_libexecdir}/luma-update-notifier
 install -D -m 0755 bin/luma-update-boot %{buildroot}%{_libexecdir}/luma-update-boot
+install -D -m 0755 bin/luma-device-layer %{buildroot}%{_libexecdir}/luma-device-layer
+install -D -m 0755 bin/luma-device-boot %{buildroot}%{_libexecdir}/luma-device-boot
+# Device packages that boot their own kernel declare its boot image here.
+install -d -m 0755 %{buildroot}%{_prefix}/lib/luma/device-boot
 
-for unit in luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service; do
+for unit in luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-device-layer.service luma-device-boot.service luma-device-boot-confirm.service; do
   install -D -m 0644 data/systemd/$unit %{buildroot}%{_unitdir}/$unit
 done
 for unit in luma-update-notifier.service luma-update-notifier.path luma-update-notifier.timer; do
@@ -130,6 +134,8 @@ install -m 0644 %{SOURCE5} %{buildroot}%{_prefix}/lib/luma-update/graph-keys.d/l
 install -D -m 0644 %{SOURCE2} %{buildroot}%{_sysconfdir}/ostree/remotes.d/luma.conf
 install -D -m 0600 %{SOURCE3} %{buildroot}%{_sysconfdir}/luma/update-mirrorlist
 install -D -m 0644 luma-release.gpg %{buildroot}%{_sysconfdir}/pki/ostree/luma-release.gpg
+# The same key, armored, for rpm-md repositories it signs (device repositories).
+install -D -m 0644 %{SOURCE4} %{buildroot}%{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-luma-os-release
 install -d -m 0755 %{buildroot}%{_sysconfdir}/luma/update-graph-keys.d
 
 install -d %{buildroot}%{_tmpfilesdir}
@@ -150,11 +156,11 @@ python3 -c "import gi, shutil; gi.require_version('OSTree', '1.0'); from gi.repo
 python3 -m unittest discover -v -s tests -p 'test_*.py'
 
 %post
-%systemd_post luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service
+%systemd_post luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service luma-device-layer.service luma-device-boot.service luma-device-boot-confirm.service
 %systemd_user_post luma-update-notifier.path luma-update-notifier.timer
 
 %preun
-%systemd_preun luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service
+%systemd_preun luma-updated.service luma-update-check.service luma-updated.timer luma-update-boot.service luma-greenboot-arm.service luma-greenboot-fallback.service luma-device-layer.service luma-device-boot.service luma-device-boot-confirm.service
 %systemd_user_preun luma-update-notifier.path luma-update-notifier.timer
 
 %postun
@@ -170,10 +176,15 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_libexecdir}/luma-updated
 %{_libexecdir}/luma-update-notifier
 %{_libexecdir}/luma-update-boot
+%{_libexecdir}/luma-device-layer
+%{_libexecdir}/luma-device-boot
 %{_unitdir}/luma-updated.service
 %{_unitdir}/luma-update-check.service
 %{_unitdir}/luma-updated.timer
 %{_unitdir}/luma-update-boot.service
+%{_unitdir}/luma-device-layer.service
+%{_unitdir}/luma-device-boot.service
+%{_unitdir}/luma-device-boot-confirm.service
 %{_userunitdir}/luma-update-notifier.service
 %{_userunitdir}/luma-update-notifier.path
 %{_userunitdir}/luma-update-notifier.timer
@@ -207,6 +218,7 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_prefix}/lib/NetworkManager/dispatcher.d/90-luma-update
 %dir %attr(0755,root,root) %{_prefix}/lib/luma
 %{_prefix}/lib/luma/update.conf
+%dir %attr(0755,root,root) %{_prefix}/lib/luma/device-boot
 %dir %attr(0755,root,root) %{_sysconfdir}/luma
 %config(noreplace) %{_sysconfdir}/luma/statistics.conf
 %dir %attr(0755,root,root) %{_sysconfdir}/luma/update-graph-keys.d
@@ -222,9 +234,62 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %config(noreplace) %attr(0600,root,root) %{_sysconfdir}/luma/update-mirrorlist
 %dir %attr(0755,root,root) %{_sysconfdir}/pki/ostree
 %{_sysconfdir}/pki/ostree/luma-release.gpg
+%{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-luma-os-release
 %{_prefix}/lib/luma-update/graph-keys.d/luma-update-graph.pub
 
 %changelog
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.38
+- A Surface Pro 12-inch (microsoft,sp12in) may follow the generic ARM stream:
+  its kernel comes from its device repository as an rpm-ostree override. Its
+  device tree still selects its per-device update holds.
+* Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.37
+- Honor per-device update holds in the signed graph (release device_holds):
+  a device whose device tree names a held target stays on its last good
+  release; other devices are unaffected.
+* Sat Nov 14 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.36
+- luma-device-boot-confirm.service runs on every boot of a device that
+  declares a boot image: with no attempt pending it marks the running slot
+  successful; a trial slot is still marked only once its declared kernel runs.
+* Sat Nov 14 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.35
+- luma-device-boot: a device package that boots its own kernel from an A/B
+  boot partition declares the boot image it pairs with in
+  /usr/lib/luma/device-boot/<name>/device-boot.json. On a boot whose running
+  slot does not hold it, luma-device-boot.service checks the image digest,
+  writes it to the inactive slot (only boot/dtbo/init_boot/vendor_boot
+  partitions the manifest names, never modemst1/modemst2/fsg/fsc/persist),
+  reads it back, refuses when any other A/B pair differs between slots, sets
+  that slot active and restarts once. luma-device-boot-confirm.service marks
+  the slot successful once the declared kernel runs; a slot that does not boot
+  falls back to the previous one and its image is not tried again.
+* Fri Nov 13 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.34
+- A graph answered with HTTP 404 or 410 is error class channel-unavailable
+  ("No updates are published for this device's channel yet."), not network:
+  the server was reached, so a connectivity change does not bypass the
+  hourly check spacing.
+- Hardware target microsoft,sp12in (Surface Pro 12-inch, board compatible
+  microsoft,surface-pro-12in) follows only its own stream, microsoft-sp12in.
+* Thu Nov 12 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.33
+- luma-device-layer: step the clock forward to the newest creation time of
+  the kit's verified signatures before the transaction (a first boot without
+  RTC or network starts at the image build time, and rpm rejects a kit signed
+  later as not yet live); keep that floor in systemd-timesyncd's clock file.
+- luma-device-layer: count only staged deployments as attempts, so a
+  transaction that fails before staging is retried on the next boot.
+* Mon Nov 09 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.32
+- luma-device-layer: load fuse.ko for the running kernel from the kit's
+  signed packages when /dev/fuse is missing (rofiles-fuse runs the package
+  scripts); relabel the staged deployment's /usr with its own file_contexts
+  when /usr/lib/systemd/systemd is not init_exec_t, and drop a staged
+  deployment that cannot be repaired instead of restarting into it.
+- luma-device-layer: read the kit where its filesystem is already mounted.
+* Sun Nov 08 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.31
+- luma-device-layer.service: on an image that names a device kit
+  (/etc/luma/device-kit.conf), layer the kit's signed device repository
+  with rpm-ostree on the first boot, offline, then restart once; updates
+  then follow the online device repository.
+- luma-os-remote: the Luma OS Release key, armored, at
+  /etc/pki/rpm-gpg/RPM-GPG-KEY-luma-os-release.
+
 * Sun Nov 08 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.30
 - Once a release is staged, start luma-system-app-updates-prefetch.service so
   the app updates waiting on the luma remote come with it. A system without

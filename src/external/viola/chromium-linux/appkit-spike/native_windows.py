@@ -5,6 +5,7 @@ import time
 import uuid
 from gi.repository import GLib
 from browser_services import BrowserServices
+from state_renders import StateRenders
 from browser_favicons import BrowserFavicons
 from native_media import NativeMedia
 from native_identity_menu import NativeIdentityMenu
@@ -75,8 +76,8 @@ class NativeWindows:
         def render(state):
             if not context['closed']:
                 window.render_state(state)
-            return False
-        services = BrowserServices(client, lambda state: GLib.idle_add(render, state), native_media=True)
+        renders = window.state_renders = StateRenders(render, GLib.idle_add, GLib.timeout_add)
+        services = BrowserServices(client, renders.push, native_media=True)
         context['services'] = window.services = services
         window.manual_identity = self.manual
         def preview(paintable, tab_id):
@@ -93,6 +94,8 @@ class NativeWindows:
             lambda: window.native_event(name, payload) if not context['closed'] else False)
         services.on_native_menu = lambda model: GLib.idle_add(
             lambda: window.native_menu(model) if not context['closed'] else False)
+        services.on_native_find = lambda result: GLib.idle_add(
+            lambda: window.find.receive(result) if not context['closed'] else False)
         window.favicons = BrowserFavicons(services)
         window.page_input = PageInput(window.page, client, services, scoped_submit,
                                       self.error, input_submit=self.input_submit)
@@ -106,6 +109,11 @@ class NativeWindows:
     def event(self, event):
         for client in tuple(self.clients):
             client.on_event(event)
+        if event.get('method') in ('Page.screencastFrame', 'Target.detachedFromTarget'):
+            for context in tuple(self.contexts.values()):
+                extensions = getattr(context['window'], 'extensions', None)
+                if not context['closed'] and extensions is not None:
+                    extensions.event(event)
         if event.get('method') in ('Page.frameResized', 'Page.frameNavigated'):
             for context in tuple(self.contexts.values()):
                 if not context['closed']:

@@ -89,6 +89,11 @@ class AgentInfo:
     wake: tuple[str, ...] = ("login",)
     publishes: tuple[str, ...] = ("notifications",)
     purpose: str = ""
+    #: Other signed Luma apps that may read `shared_values` of this agent; the
+    #: app itself and the person's own programs read every value, nothing else
+    #: reads any (luma_appkit.agent_readers).
+    bound_readers: tuple[str, ...] = ()
+    shared_values: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not _APP_ID.fullmatch(self.app_id):
@@ -631,6 +636,7 @@ class AgentPublisher:
         self.last_wake: tuple[str, int] = ("", 0)
         self._values: dict[str, GLib.Variant] = {}
         self._bridge = None
+        self._readers = None
         self._owner = 0
         self._registration = 0
         self._flush_source = 0
@@ -663,6 +669,9 @@ class AgentPublisher:
             self._bridge.start()
             return
         node = Gio.DBusNodeInfo.new_for_xml(AGENT_XML)
+        from luma_appkit.agent_readers import Readers
+        self._readers = Readers(connection, self.info.app_id, bound=self.info.bound_readers,
+                                shared=self.info.shared_values)
         self._registration = connection.register_object(AGENT_PATH, node.interfaces[0], self._method,
                                                         self._get_property, None)
         self._owner = Gio.bus_own_name_on_connection(
@@ -720,6 +729,9 @@ class AgentPublisher:
         if self.connection is not None and self._registration:
             self.connection.unregister_object(self._registration)
             self._registration = 0
+            if self._readers is not None:
+                self._readers.close()
+                self._readers = None
         if self._owner:
             Gio.bus_unown_name(self._owner)
             self._owner = 0
@@ -747,18 +759,18 @@ class AgentPublisher:
 
     def _flush(self) -> bool:
         self._flush_source = 0
-        if self.connection is not None and self._registration:
-            self.connection.emit_signal(None, AGENT_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
-                                        GLib.Variant("(sa{sv}as)", (AGENT_INTERFACE,
-                                                                    {"Values": GLib.Variant("a{sv}", self._values)},
-                                                                    [])))
+        if self.connection is not None and self._registration and self._readers is not None:
+            # Unicast, each reader seeing what it may (luma_appkit.agent_readers).
+            self._readers.emit(AGENT_PATH, AGENT_INTERFACE, dict(self._values))
         return GLib.SOURCE_REMOVE
 
-    def _get_property(self, _connection, _sender, _path, _interface, name):
+    def _get_property(self, _connection, sender, _path, _interface, name):
         if name == "AppId":
             return GLib.Variant("s", self.info.app_id)
         if name == "Values":
-            return GLib.Variant("a{sv}", self._values)
+            visible = self._readers.values_for(self._readers.admit(sender), self._values) \
+                if self._readers is not None else None
+            return GLib.Variant("a{sv}", visible or {})
         return None
 
     def _method(self, connection, sender, _path, _interface, method, parameters, invocation) -> None:
@@ -833,6 +845,8 @@ def _bridge_class(kit):
         def __init__(self, publisher: AgentPublisher, *, connection: Gio.DBusConnection) -> None:
             type(self).app_id = publisher.info.app_id
             type(self).agent_id = publisher.info.agent_id
+            type(self).readers_bound = tuple(publisher.info.bound_readers)
+            type(self).readers_shared = tuple(publisher.info.shared_values)
             self.publisher = publisher
             super().__init__(connection=connection)
 

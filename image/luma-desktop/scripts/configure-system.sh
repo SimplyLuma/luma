@@ -31,6 +31,7 @@ install -D -m 0644 "$src/config/desktop/useradd" /etc/default/useradd
 install -D -m 0755 "$src/config/desktop/luma-selinux-homedirs" /usr/libexec/luma-selinux-homedirs
 install -D -m 0644 "$src/config/desktop/luma-selinux-homedirs.service" \
   /usr/lib/systemd/system/luma-selinux-homedirs.service
+install -D -m 0644 "$src/config/desktop/luma-selinux-run.conf" /usr/lib/tmpfiles.d/luma-selinux-run.conf
 install -D -m 0644 "$src/config/desktop/gtk-3.0/settings.ini" /etc/gtk-3.0/settings.ini
 install -D -m 0644 "$src/config/desktop/gtk-4.0/settings.ini" /etc/gtk-4.0/settings.ini
 install -D -m 0644 "$src/config/boot/plymouthd.conf" /etc/plymouth/plymouthd.conf
@@ -41,6 +42,26 @@ if capability_enabled android_apps; then
     /etc/systemd/system/waydroid-container.service.d/10-luma-ordering.conf
 fi
 dconf update
+# A system locale from the start. A disk image (ARM phones and boards) never
+# passes through an installer, so until first-boot setup applies the person's
+# choice (localed rewrites this file) it ran on C.UTF-8: no region, money as
+# "20.00$". English (US) until then; an installer or setup replaces it.
+[ -s /etc/locale.conf ] || printf 'LANG=en_US.UTF-8\n' >/etc/locale.conf
+
+# Device-neutral modem policy: dbus-broker may receive ModemManager's eSIM
+# profile transport (luma-esim-broker). It is compiled into the image policy
+# here so that no package script changes the policy when a phone layers its
+# device packages.
+# luma_journal lets the services Fedora allows only a kernel_t journal socket
+# log when PID 1 labels the socket itself (a phone's busybox initramfs).
+# The rebuild regenerates the home-directory contexts from useradd's HOME; give
+# it /var/home so the image ships /var/home rules (luma-selinux-homedirs repairs
+# the same thing at boot for later local rebuilds).
+sed -i 's|^HOME=.*|HOME=/var/home|' /etc/default/useradd
+semodule -i "$src/config/desktop/selinux/luma_esim.cil" "$src/config/desktop/selinux/luma_journal.cil"
+install -D -m 0644 "$src/config/desktop/useradd" /etc/default/useradd
+grep -q '^/var/home' /etc/selinux/targeted/contexts/files/file_contexts.homedirs ||
+  fail 'the policy rebuild lost the /var/home home-directory contexts'
 
 # Update and trust policy (ADR-030 sections 3 and 5). The image files are the
 # reviewed copies under image/luma-desktop/rootfs.

@@ -599,6 +599,16 @@ mount_boot_partition() {
 	local partition
 	local mount_opts
 
+	# Luma OSTree: /boot is the root filesystem's /boot, which the OSTree
+	# system generator bind-mounts after switch_root. ostree writes its boot
+	# entries and greenboot its grubenv there, and the OSTree boot resolver
+	# (/usr/lib/luma/ostree-boot.sh) reads them there. The boot partition
+	# (LumaBoot) holds only the device kit; luma-device-layer mounts it itself.
+	if [ "$1" = /sysroot/boot ] && [ -e /etc/luma-fp6-ostree ]; then
+		echo "Luma OSTree: /boot stays on the root filesystem; not mounting the boot partition"
+		return 0
+	fi
+
 	find_boot_partition partition
 	mount_opts="-o nodev,nosuid,noexec"
 
@@ -713,6 +723,11 @@ has_unallocated_space() {
 # Preparation is upstream-owned; a bad deployment must not boot mutable ext4.
 # Manifest hash is supplied by the recipient-built immutable initramfs.
 # The store is shared OSTree /var, never part of the public deployment /usr.
+# The expected set is the device's firmware.manifest (devices/<vendor>/<codename>):
+# its SHA-256 is the anchor, and its header row declares the file count.
+# /etc/luma-firmware-manifest.sha256 is written from device.toml by
+# scripts/mobile/common/firmware-store-anchor.py; Alpha 1 FP6 ramdisks carry
+# /etc/luma-fp6-firmware-manifest.sha256 instead.
 luma_firmware_directory_safe() {
 	local facts owner mode
 	[ -d "$1" ] && [ ! -L "$1" ] || return 1
@@ -726,8 +741,14 @@ luma_firmware_directory_safe() {
 }
 
 luma_verify_firmware_store() {
-	local dir store manifest expected actual tab kind mode digest relative target rows files header root anchor
-	root="${1:-/sysroot}"; anchor="${2:-/etc/luma-fp6-firmware-manifest.sha256}"
+	local dir store manifest expected actual tab kind mode digest relative target rows files header declared root anchor
+	root="${1:-/sysroot}"; anchor="$2"
+	if [ -z "$anchor" ]; then
+		anchor=/etc/luma-fp6-firmware-manifest.sha256
+		if [ -e /etc/luma-firmware-manifest.sha256 ] || [ -L /etc/luma-firmware-manifest.sha256 ]; then
+			anchor=/etc/luma-firmware-manifest.sha256
+		fi
+	fi
 	case "$root" in /|/sysroot) ;; *) return 1 ;; esac
 	[ "$root" != / ] || root=""
 	for dir in "${root:-/}" "$root/var" "$root/var/lib" "$root/var/lib/luma" "$root/var/lib/luma/device-firmware"; do
@@ -751,10 +772,13 @@ luma_verify_firmware_store() {
 	actual="$(sha256sum "$manifest")" || return 1
 	[ "${actual%% *}" = "$expected" ] || return 1
 	tab="$(printf '\t')"
-	rows=0; files=0; header=0
+	rows=0; files=0; header=0; declared=""
 	while IFS="$tab" read -r kind mode digest relative target; do
 		if [ "$header" -eq 0 ]; then
-			[ "$kind:$mode:$digest:$relative:$target" = 'H:267:-:-:-' ] || return 1
+			[ "$kind:$digest:$relative:$target" = 'H:-:-:-' ] || return 1
+			case "$mode" in ''|0*|*[!0-9]*) return 1 ;; esac
+			[ "${#mode}" -le 6 ] || return 1
+			declared="$mode"
 			header=1
 			continue
 		fi
@@ -777,7 +801,7 @@ luma_verify_firmware_store() {
 		esac
 		rows=$((rows + 1))
 	done < "$manifest"
-	[ "$header:$files" = '1:267' ] || return 1
+	[ "$header:$files" = "1:$declared" ] || return 1
 	actual="$(find "$store" -mindepth 1 -print | wc -l)" || return 1
 	[ "$actual" -eq "$((rows + 1))" ] || return 1
 }
@@ -804,13 +828,20 @@ luma_prepare_ostree_root() {
 	[ ! -L /run/ostree/initramfs-mount-var ] || return 1
 	: > /run/ostree/initramfs-mount-var || return 1
 	/usr/lib/ostree/ostree-prepare-root /sysroot "$cmdline" || return 1
-	# Recipient-local firmware lives outside the public deployment tree.
-	# Both namespaces expose the same /var path before and after switch_root.
-	luma_verify_firmware_store || return 1
-	mkdir -p /var/lib/luma/device-firmware || return 1
-	mount --bind /sysroot/var/lib/luma/device-firmware /var/lib/luma/device-firmware || return 1
 	[ -w /sys/module/firmware_class/parameters/path ] || return 1
-	printf '%s' /var/lib/luma/device-firmware > /sys/module/firmware_class/parameters/path || return 1
+	if [ -e /sysroot/var/lib/luma/device-firmware ] || [ -L /sysroot/var/lib/luma/device-firmware ]; then
+		# Alpha images: recipient-local firmware outside the deployment tree.
+		# Both namespaces expose the same /var path before and after switch_root.
+		luma_verify_firmware_store || return 1
+		mkdir -p /var/lib/luma/device-firmware || return 1
+		mount --bind /sysroot/var/lib/luma/device-firmware /var/lib/luma/device-firmware || return 1
+		printf '%s' /var/lib/luma/device-firmware > /sys/module/firmware_class/parameters/path || return 1
+	else
+		# Shared ARM image: luma-fp6-firmware in the deployment's
+		# /usr/lib/firmware. This path serves loads until switch_root; it does
+		# not exist on the real root, so later loads use /usr/lib/firmware.
+		printf '%s' /sysroot/usr/lib/firmware > /sys/module/firmware_class/parameters/path || return 1
+	fi
 	[ -f /sysroot/etc/os-release ] || return 1
 	# prepare-root consumed the early /var request. Let the real-root generator
 	# create the boot bind mount and required OSTree units after switch_root.

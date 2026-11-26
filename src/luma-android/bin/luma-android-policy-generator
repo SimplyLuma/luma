@@ -113,6 +113,12 @@ def main(argv: list[str]) -> int:
                 else ""
             )
             + "[Service]\n"
+            # A closed gate skips the container; it is never a failed start.
+            + (
+                "ExecCondition=/usr/libexec/luma-waydroid-fp6-gpu-watchdog --check\n"
+                if fp6_graphics
+                else ""
+            )
             + (
                 "ExecStartPre=\n"
                 "ExecStartPre=/usr/libexec/luma-waydroid-binder-compat\n"
@@ -120,7 +126,6 @@ def main(argv: list[str]) -> int:
                 else ""
             )
             + (
-                "ExecStartPre=/usr/libexec/luma-waydroid-fp6-gpu-watchdog --check\n"
                 "ExecStartPre=/usr/libexec/luma-waydroid-fp6-graphics-compat\n"
                 if fp6_graphics
                 else ""
@@ -136,6 +141,11 @@ def main(argv: list[str]) -> int:
             + f"MemoryMax={profile['MEMORY_MAX_PERCENT']}%\n"
             + "TasksAccounting=yes\n"
             + f"TasksMax={profile['TASKS_MAX']}\n"
+            # LXC puts Android's payload cgroup outside this unit; the
+            # container entrypoint applies the same ceilings to it.
+            + f"Environment=LUMA_ANDROID_MEMORY_HIGH_PERCENT={profile['MEMORY_HIGH_PERCENT']}"
+            + f" LUMA_ANDROID_MEMORY_MAX_PERCENT={profile['MEMORY_MAX_PERCENT']}"
+            + f" LUMA_ANDROID_TASKS_MAX={profile['TASKS_MAX']}\n"
         ),
         encoding="utf-8",
     )

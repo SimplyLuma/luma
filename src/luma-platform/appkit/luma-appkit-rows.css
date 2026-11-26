@@ -34,6 +34,10 @@ row.lumaui-row button.lumaui-row-action {
 row.lumaui-row button.lumaui-row-action:hover { background: @luma_control_fill; color: @luma_ink; }
 row.lumaui-row button.lumaui-row-action:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
 row.lumaui-row button.lumaui-row-action image { -gtk-icon-size: var(--lumaui-section-action-icon); }
+/* A quiet action waits for the row: hover, selection or keyboard focus shows it (a layer's eye). */
+row.lumaui-row button.lumaui-row-action.quiet { opacity: 0; }
+row.lumaui-row:hover button.lumaui-row-action.quiet, row.lumaui-row:selected button.lumaui-row-action.quiet,
+row.lumaui-row:focus-within button.lumaui-row-action.quiet { opacity: 1; }
 
 /* Attention: unread is bold with its count in the accent; missed is red. */
 row.lumaui-row.attention label.lumaui-row-title { font-weight: var(--lumaui-nav-people-attention-weight); }
@@ -66,6 +70,12 @@ row.lumaui-row:selected .lumaui-row-lead.lead-well {
 }
 .lumaui-row-lead.lead-thumbnail image { -gtk-icon-size: var(--lumaui-nav-files-thumb-icon); }
 .lumaui-row-lead.lead-thumbnail.document { background: none; box-shadow: none; }
+/* The media tile (fit="contain"): one 16:9 tile in every state, picture or glyph; a picture of
+ * another shape sits whole on the tile's own surface; the hairline is drawn over the picture. */
+.lumaui-row-lead.lead-thumbnail.contain {
+  min-width: var(--lumaui-nav-files-media-thumb-width); min-height: var(--lumaui-nav-files-media-thumb-height);
+  outline: 1px solid @luma_line; outline-offset: -1px;
+}
 .lumaui-row-lead.lead-thumbnail box.lumaui-row-page {
   min-width: calc(var(--lumaui-nav-files-page-width) - 2 * var(--lumaui-nav-files-page-padding-x));
   min-height: var(--lumaui-nav-files-thumb-height); padding: 0 var(--lumaui-nav-files-page-padding-x);
@@ -140,6 +150,10 @@ row.lumaui-row-section button.lumaui-section-action image { -gtk-icon-size: var(
   margin-right: calc(-1 * var(--lumaui-sidebar-selection-bleed));
 }
 
+/* A list-first sidebar on a phone is the screen: the window's flat ground under its title and rows (v71
+ * html[data-phone] .win.phone.phstack.navopen list: background var(--win)). Here, not in
+ * the base sheet: luma-appkit.css clears the sidebar surface after it. */
+window.lumaui-phone-device .luma-navigation-sidebar.lumaui-list-first-sidebar { background-color: @luma_window; }
 /* The chosen row is the raised chip with its drop (v70 --chip-edge: 0 3px 8px -3px). */
 .luma-navigation-sidebar.lumaui-sidebar-variant .luma-navigation-list > row.lumaui-row:selected {
   box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow, 0 3px 8px -3px @luma_chip_drop;
@@ -177,6 +191,10 @@ list.lumaui-content-list > row.luma-navigation-row + row.luma-navigation-row {
 .luma-navigation-sidebar.lumaui-sidebar-people row.lumaui-row label.lumaui-row-title { font-size: var(--lumaui-nav-people-title-size); font-weight: var(--lumaui-nav-people-title-weight); }
 .luma-navigation-sidebar.lumaui-sidebar-people row.lumaui-row.attention label.lumaui-row-title { font-weight: var(--lumaui-nav-people-attention-weight); }
 .luma-navigation-sidebar.lumaui-sidebar-people row.lumaui-row label.lumaui-row-subtitle { font-size: var(--lumaui-nav-people-subtitle-size); }
+
+/* Every variant's heading: its words start on the rows' lead (glyph, face, thumbnail). The kit's sheets reach GTK
+ * as separate providers, so a heading row states its own padding rather than inherit a toolkit row's. */
+.luma-navigation-sidebar.lumaui-sidebar-variant .luma-navigation-list > row.luma-navigation-section { padding: 0; min-height: 0; }
 
 /* destinations: v70 .tki, #p-rail .si (36 tall, a 16 glyph, 13/500). The sidebar pads only top and
  * bottom so a heading with an action can rule the full width (v70 .tkshl: margin 12 -10 4). */
@@ -255,6 +273,24 @@ box.lumaui-sidebar-drawer.full .luma-navigation-sidebar.lumaui-sidebar-people .l
 /* Any other variant in the places drawer (v70 .nside at phone width: 264, 12/10/10): the card pads, not the sidebar. */
 box.lumaui-sidebar-drawer:not(.full) .luma-navigation-sidebar.lumaui-sidebar-variant { padding: 0; }
 
+/* A sidebar grown into the island (☰) is the panel's content, and the panel's menu padding its only inset (v71 .fisl and
+ * .crnav grown: padding 54 6 6): the sidebar drops its frame padding, and its rows, footer and headings their inset from
+ * the window edge. A heading's words sit on the rows' glyphs, its action on the rows' counts (v71 .crnav .crnh).
+ * Here, not in the base sheet: this sheet loads after it, so its rules win whatever their specificity. */
+box.lumaui-title-island.grown .luma-navigation-sidebar { padding: 0; }
+box.lumaui-title-island.grown .luma-navigation-sidebar.lumaui-sidebar-destinations .luma-navigation-list > row.lumaui-row,
+box.lumaui-title-island.grown .luma-navigation-sidebar.lumaui-sidebar-destinations > box.luma-navigation-footer,
+box.lumaui-title-island.grown .luma-navigation-sidebar.lumaui-sidebar-places .luma-navigation-list > row.lumaui-row,
+box.lumaui-title-island.grown .luma-navigation-sidebar.lumaui-sidebar-places > box.luma-navigation-footer { margin-left: 0; margin-right: 0; }
+box.lumaui-title-island.grown .luma-navigation-sidebar.lumaui-sidebar-destinations .luma-navigation-list > row.luma-navigation-section {
+  margin-left: 0; margin-right: 0;
+  padding-left: var(--lumaui-nav-destinations-row-padding-x); padding-right: var(--lumaui-nav-destinations-action-heading-padding-end);
+}
+box.lumaui-title-island.grown .luma-navigation-sidebar.lumaui-sidebar-places .luma-navigation-list > row.luma-navigation-section {
+  margin-left: 0; margin-right: 0;
+  padding-left: var(--lumaui-nav-places-row-padding-x); padding-right: var(--lumaui-nav-places-row-padding-x);
+}
+
 /* settings: v70 .cfside (236 wide, padding 0 10 10) with .si rows at 32: a 17 glyph in ink-3, 13/500 in ink-2, an
  * 11.5 ink-4 value at the end; the chosen row in ink with its glyph in the accent ink. The frame's
  * own gap is 0 beside it (NavigationSidebar sets it), since .cfside's right padding is the gap. */
@@ -328,7 +364,7 @@ box.lumaui-sidebar-drawer:not(.full) .luma-navigation-sidebar.lumaui-sidebar-var
 
 /* tree: v70 Notes .trow (32 tall, 16 per level); headings .nside .sh (14 above, 4 for the first) */
 .luma-navigation-sidebar.lumaui-sidebar-tree .luma-navigation-list > row.luma-navigation-section {
-  margin: var(--lumaui-nav-tree-heading-top) var(--lumaui-sidebar-edge) var(--lumaui-nav-tree-heading-bottom);
+  margin: var(--lumaui-nav-tree-heading-top) var(--lumaui-nav-tree-row-padding-end) var(--lumaui-nav-tree-heading-bottom) var(--lumaui-nav-tree-row-padding-start);
 }
 .luma-navigation-sidebar.lumaui-sidebar-tree .luma-navigation-list > row.luma-navigation-section:first-child { margin-top: var(--lumaui-nav-tree-heading-first-top); }
 .luma-navigation-sidebar.lumaui-sidebar-tree row.lumaui-row-section button.lumaui-section-action {
@@ -453,6 +489,7 @@ label.lumaui-mark-none { color: @luma_muted; padding: 12px 0; }
 .lumaui-progress.good > .lumaui-progress-fill { background: @luma_progress_good; }
 .lumaui-progress.neutral > .lumaui-progress-fill { background: @luma_ink_secondary; }
 .lumaui-progress.danger > .lumaui-progress-fill { background: @luma_danger_ink; }
+.lumaui-progress.warning > .lumaui-progress-fill { background: @luma_warning_ink; }
 
 /* LumaUI: Favourites strip
  * v70 Phone .pnfavs (64 wide tiles, 48 faces) and Maps .mpfavs (80 wide, 44 glyph wells). */

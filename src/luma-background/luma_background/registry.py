@@ -280,6 +280,14 @@ class Registry:
             try:
                 host_service = native_service_role(app)
                 entry = self._native_service_entry(app) if host_service else self._entry(app)
+                if (entry is not None and entry.is_flatpak and not host_service
+                        and system.get(app) is not None and self._is_system_path(system[app])):
+                    # A system package declared this agent for its own host
+                    # entry. A same-ID Flatpak exported earlier in the data
+                    # dirs (any remote, user or system) owns the window it
+                    # opens, never the system package's agent: without this
+                    # it would silently stop that agent being generated.
+                    entry = self._native_service_entry(app) or entry
                 if host_service and (system.get(app) is None or not self._is_system_path(system[app])):
                     raise ValueError('native service needs its trusted host declaration')
             except (OSError, UnicodeError, ValueError) as error:

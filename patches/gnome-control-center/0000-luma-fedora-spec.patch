@@ -1,11 +1,11 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,126 @@
+@@ -28,14 +28,143 @@
  
  Name:           gnome-control-center
  Version:        50.4
 -Release:        %autorelease
-+Release:        1.luma.62%{?dist}
++Release:        1.luma.82%{?dist}
  Summary:        Utilities to configure the GNOME desktop
  
  License:        GPL-2.0-or-later AND CC0-1.0
@@ -115,9 +115,26 @@
 +Patch1096:      0097-lumaui-one-image-decode-per-file.patch
 +Patch1097:      0098-lumaui-page-wash-300px-and-hidden-on-tv.patch
 +Patch1098:      0099-lumaui-tv-turn-off-tv-mode.patch
++Patch1099:      0100-lumaui-phone-search-keeps-bar.patch
++Patch1100:      0101-lumaui-mobile-network-with-a-modem.patch
++Patch1101:      0102-lumaui-phone-panel-status-inset.patch
++Patch1102:      0103-wwan-mobile-data-on-by-default.patch
++Patch1103:      0104-lumaui-phone-requested-page-leaves-list.patch
++Patch1104:      0105-global-shortcuts-without-a-dialog.patch
++Patch1105:      0106-lumaui-sound-volume-mixer.patch
++Patch1106:      0107-lumaui-apps-openh264-switch.patch
++Patch1108:      0109-lumaui-apps-display-over-other-apps.patch
++Patch1109:      0110-lumaui-apps-permissions-every-format.patch
++Patch1107:      0108-lumaui-sound-volume-mixer-rows.patch
++Patch1110:      0111-lumaui-luma-connect-sync.patch
++Patch1111:      0112-lumaui-settings-list-first-at-phone-width.patch
++Patch1112:      0113-lumaui-windows-reopen-after-restart.patch
++Patch1113:      0114-lumaui-settings-reopens-its-page.patch
++Patch1114:      0115-lumaui-sync-continue-group.patch
++Patch1115:      0116-lumaui-app-page-windows-group.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
-+BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.123
++BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.150
 +BuildRequires:  pkgconfig(xkbcommon)
 +# GTestDBus in the adapter tests spawns a private bus.
 +BuildRequires:  dbus-daemon
@@ -128,20 +145,22 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +197,12 @@
+@@ -85,6 +214,14 @@
  %endif
  
  # Versioned library deps
 +Requires:       luma-shell-state >= 0.2.0-1.luma.34
 +Requires:       gnome-shell >= 50.3-1.luma.119.creator20261021.1
-+Requires:       luma-developer-platform >= 0.1.0-1.luma.123
++# 0109 draws Prairie's lumaui-layers-2 and lumaui-panel-top; 0111 its Connect Sync glyphs (cloud-off, loader-circle, …).
++Requires:       luma-developer-platform >= 0.1.0-1.luma.158
++Requires:       luma-developer-platform >= 0.1.0-1.luma.150
 +# Settings › Apps › Background Activity shows and changes what the Luma
 +# background service runs; without it the page says so and changes nothing.
 +Recommends:     luma-background
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -170,16 +288,10 @@
+@@ -170,16 +307,10 @@
  
  %build
  %meson \
@@ -160,7 +179,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +312,51 @@
+@@ -200,6 +331,56 @@
  
  %find_lang %{name} --all-name --with-gnome
  
@@ -181,19 +200,24 @@
 +glib-compile-schemas --strict "$task_runtime/schema"
 +export GSETTINGS_SCHEMA_DIR="$task_runtime/schema"
 +# LumaUI Settings model and adapter tests; display-bound tests run below.
-+%meson_test luma-settings-fixture luma-settings-applications luma-settings-audio luma-settings-permissions luma-settings-power-reads luma-settings-preferences luma-settings-properties luma-settings-scroll-speed luma-settings-search-locations luma-settings-live-conn luma-settings-live-gsettings luma-settings-live-desk luma-settings-live-you luma-settings-live-keyboard luma-settings-display-preview luma-settings-display-save-view-1180 luma-settings-display-save-view-320
++%meson_test luma-settings-fixture luma-settings-applications luma-settings-audio luma-settings-permissions luma-settings-power-reads luma-settings-preferences luma-settings-properties luma-settings-scroll-speed luma-settings-search-locations luma-settings-live-conn luma-settings-live-modem luma-settings-live-gsettings luma-settings-live-desk luma-settings-live-you luma-settings-live-keyboard luma-settings-display-preview luma-settings-display-save-view-1180 luma-settings-display-save-view-320
 +# Test the actual native network editor frame and Cancel with accessibility enabled.
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GIO_USE_VFS=local GDK_DEBUG=no-portals meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-network-editor
 +# Native page actions must reach the owned BlueZ/Rfkill service on a private bus.
 +xvfb-run -a --server-args="-screen 0 1920x1080x24" env GSK_RENDERER=cairo meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-live-bluetooth
 +# Native pointer clicks must stay in Luma and read back from their actual owner.
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GIO_USE_VFS=local GDK_DEBUG=no-portals meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-live-pointer
++# Layer-shell switches reach a stand-in Shell's SetCapability and read back its Apps.
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GIO_USE_VFS=local GDK_DEBUG=no-portals meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-layer-shell
++# Connect Sync (0111): the key sheet's gates and Cancel against a stand-in luma-connect-syncd.
++xvfb-run -a --server-args="-screen 0 1600x1200x24" env GSK_RENDERER=cairo GIO_USE_VFS=local GDK_DEBUG=no-portals meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-connect-sync
 +# Native Wi-Fi confirmation, failure/readback and scan-refresh input preservation.
 +xvfb-run -a --server-args="-screen 0 1920x1080x24" env GSK_RENDERER=cairo GIO_USE_VFS=local meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-live-network
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-failure-keeps-pane
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/scroll-speed
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/nearby-in-place
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/tv-leave
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-window --tap
 +# Luma: the pointing stick page is called TrackPoint and says what it is (0021).
 +grep -Fq '>TrackPoint<' %{_vpath_builddir}/panels/mouse/cc-mouse-panel.ui
 +grep -Fq 'translatable="yes">The small pointer control in the middle of your keyboard.<' \

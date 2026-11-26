@@ -47,6 +47,72 @@ media preview reads back every frame of a background tab's video
 (`captureStream()` into WebRTC), and on ANGLE GL that readback fails for
 hardware-decoded and other GPU video frames, so without this patch a playing
 video freezes its tab once the tab is in the background.
+`0006-native-extension-prompts.patch` applies after `0005`: on Linux, when a
+Viola window draws the tab (or, for an extension's own page or a re-enable,
+the profile's most recent Viola window), Chromium's extension install,
+re-enable and permission prompts go to the host on the permission notice
+channel as `{type: 'extension'}` (title, permission heading and lines, accept
+and cancel labels) instead of a browser-modal dialog on the undisplayed
+window. The host answers `permission:respond` with `allow` to accept, or
+`dismiss`. The installed notice goes the same way as
+`{type: 'extension-installed'}`, and an update that adds permissions (which
+disables the extension) asks to accept them and re-enable it. Prompts queue
+one at a time after sign-ins.
+
+`0007-pulse-stream-app-name.patch` applies after `0006` (it touches only
+`media/audio/pulse/pulse_util.cc`). The audio service runs in its own process,
+which never receives the browser's application name, so its PulseAudio
+contexts fell back to "Chromium". Unbranded builds now fall back to "Viola",
+and playback and recording streams carry `application.id` and
+`application.icon_name` `com.rhyme.viola`. Mixers show Viola, and the
+session's saved per-application stream volume is Viola's own instead of one
+shared with every other Chromium build.
+
+`0008-native-extension-lifecycle.patch` applies after `0007`. Removing an
+extension (its Remove button, the Web Store's Remove, an extension's own
+`management.uninstall`, a menu's Remove) asks on the same channel as `0006`
+(`{type: 'extension', danger: true}`) instead of in a dialog on the
+undisplayed window, where it waited unanswered. The Web Store's package
+download is not listed in Viola's downloads or notices, as Chromium's own UI
+never lists it. The sidebar state's extension rows carry `pinned` and list
+pinned extensions first, and follow installs, removals and pins. An
+extension's context menu (pin, site access, options, remove) is described on
+the native menu channel so the host draws it. The host's own DevTools session
+on a popup no longer turns the popup into an inspected one, which opened a
+DevTools window beside it and kept it from closing. On the Web Store, the
+banner asking to switch to Chrome to install is hidden, as Viola installs from
+it; the browser still identifies as Chromium.
+
+`0009-render-state-churn.patch` applies after `0008`. With two windows
+open, each window's reconcile wrote its own active tab (and a fresh
+`lastAccessed`) into the shared organization's workspace, which notified every
+window, whose reconcile wrote its tab back: the windows overwrote each other
+at frame rate for as long as both were open, and each pass pushed a full
+render state to every sidebar page, which re-rendered and republished it to
+the host. A window now writes its active tab and workspace only when they
+change for that window (and once more after a synced organization replaces
+them). Separately, the handler serializes each render state and sends it only
+when it differs from the last one sent; a reload of the page, a
+`download:update`, or the shell's `sidebar:collapsed` and `permission:prompt`
+edits of the page's copy make the next state go out.
+`--vmodule=viola_message_handler=1` logs tab changes and sent or unchanged
+states.
+
+`0010-native-find-contract.patch` applies after `0009`. The overlay surface's
+find channels (`find:query` and `find:close` sent, `find:result` received)
+were in the generated contract's policy but not in its implemented set, so the
+bridge threw on `vela.send('find:query')` and `__violaHostReceive` threw on
+every `find:result` before any listener ran. The native host's find on page
+uses them, so they are now implemented. `ViolaUIBrowserTest.
+OverlayBridgeCarriesNativeFind` covers the send, a delivered result and the
+channel policy.
+
+`0011-native-find-rect.patch` applies after `0010`. `find:result` also
+carries `final` and, while there is an active match, its `rect` in the page
+view (DIPs), so the native host can keep the match clear of what covers the
+page (its bar, a TV keyboard). `ViolaUIBrowserTest.
+NativeFindResultCarriesActiveRect` covers the payload.
+
 Do not replace a released engine merely because these inputs build successfully;
 its native rendering, input, resize and window lifecycle checks must also pass.
 
@@ -141,6 +207,14 @@ git apply --check /path/to/chromium-engine/patches/0003-native-incognito-single-
 git apply /path/to/chromium-engine/patches/0003-native-incognito-single-tab.patch
 git apply --check /path/to/chromium-engine/patches/0004-native-http-auth.patch
 git apply /path/to/chromium-engine/patches/0004-native-http-auth.patch
+git apply --check /path/to/chromium-engine/patches/0005-webrtc-readback-fallback-outside-context-lock.patch
+git apply /path/to/chromium-engine/patches/0005-webrtc-readback-fallback-outside-context-lock.patch
+git apply --check /path/to/chromium-engine/patches/0006-native-extension-prompts.patch
+git apply /path/to/chromium-engine/patches/0006-native-extension-prompts.patch
+git apply --check /path/to/chromium-engine/patches/0007-pulse-stream-app-name.patch
+git apply /path/to/chromium-engine/patches/0007-pulse-stream-app-name.patch
+git apply --check /path/to/chromium-engine/patches/0008-native-extension-lifecycle.patch
+git apply /path/to/chromium-engine/patches/0008-native-extension-lifecycle.patch
 # Set the version environment above; choose an admitted output tree and job count.
 cat /path/to/chromium-engine/profiles/common.gn /path/to/chromium-engine/profiles/arm64.gn > "$ENGINE_OUT/args.gn"
 gn gen "$ENGINE_OUT" --root-target=//chrome:chrome --root-pattern=//chrome:chrome

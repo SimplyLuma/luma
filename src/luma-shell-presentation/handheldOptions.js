@@ -8,7 +8,7 @@ import GObject from 'gi://GObject';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {panelProgress, panelSnap, statusPullZone} from './layout.js';
+import {panelProgress, panelSnap, peekPull, statusPullZone} from './layout.js';
 import {peekNotificationLip} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
 import {statusInsets} from './safeAreas.js';
 import {smoothOffscreenSampling} from 'resource:///org/gnome/shell/ui/iconMask.js';
@@ -490,7 +490,8 @@ export class StatusPulls {
         });
         this.pan.connect('recognize', () => {
             this.owner = this.pending;
-            if (this.owner === 'notifications') peekNotificationLip()?._beginPull(false);
+            if (this.owner === 'peek') this.home.peekBars(true);
+            else if (this.owner === 'notifications') peekNotificationLip()?._beginPull(false);
             else if (this.home.mode === 'mobile') this.home._handheldOptions.beginPull();
         });
         this.pan.connect('pan-update', gesture => {
@@ -508,13 +509,19 @@ export class StatusPulls {
     _pick(gesture) {
         const p = this.home;
         if (p.mode === 'desktop' || Main.sessionMode.isLocked || Main.sessionMode.isGreeter ||
-            Main.actionMode !== Shell.ActionMode.NORMAL || !p._status.visible || p._handheldOptions.isOpen) return null;
+            Main.actionMode !== Shell.ActionMode.NORMAL || p._handheldOptions.isOpen) return null;
         const lip = peekNotificationLip();
         if (lip?.isOpen) return null;
         const event = gesture.get_point_event(0);
         if (!event) return null;
         const [x, y] = event.get_coords(), delta = gesture.get_accumulated_delta_abs();
         const start = [x - delta.get_x(), y - delta.get_y()];
+        // Bars stepped aside for a fullscreen application: a pull down from
+        // the top edge peeks them; the next pull reaches Quick Options.
+        if (!p._status.visible) {
+            return p._barsStepAside() && peekPull(...start, delta.get_y(),
+                {x: p._status.x, y: p._status.y, width: p._status.width}, p._scale) ? 'peek' : null;
+        }
         const rect = actor => {
             const [left, top] = actor.get_transformed_position();
             const [width, height] = actor.get_transformed_size();
@@ -532,7 +539,8 @@ export class StatusPulls {
     _end(cancel) {
         const owner = this.owner;
         this.owner = this.pending = null;
-        if (owner === 'notifications') peekNotificationLip()?._endPull(cancel);
+        if (owner === 'peek') this.home.peekBars(false);
+        else if (owner === 'notifications') peekNotificationLip()?._endPull(cancel);
         else if (owner === 'options' && this.home.mode === 'mobile') this.home._handheldOptions.endPull(cancel);
     }
     destroy() {

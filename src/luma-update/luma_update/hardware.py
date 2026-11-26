@@ -4,15 +4,18 @@
 FP6 = "fairphone,fp6"
 TITAN2E = "unihertz,titan2e"
 RPI5 = "raspberrypi,rpi5"
+SP12IN = "microsoft,sp12in"
 
 # Hardware targets with their own update stream: the board compatible strings
 # the kernel's device tree must list (any one), the only architecture it runs,
 # the stream's slug, and whether that board may only follow its own stream.
-# A Raspberry Pi 5 and a Titan 2 Elite run the generic ARM image (the device's
-# kernel and platform come from its device repository), so their streams are
-# not exclusive.
+# Every listed board runs the generic ARM image (the device's kernel, device
+# tree and platform come from its device repository as a client-side layer),
+# so no stream is exclusive. A Surface Pro 12-inch's kernel-surface-pro12
+# replaces Fedora's kernel as an rpm-ostree override, like the Raspberry Pi 5's.
 DEVICES = {
-    FP6: (("fairphone,fp6",), "aarch64", "fairphone-fp6", True),
+    SP12IN: (("microsoft,surface-pro-12in",), "aarch64", "microsoft-sp12in", False),
+    FP6: (("fairphone,fp6",), "aarch64", "fairphone-fp6", False),
     TITAN2E: (("unihertz,titan2-elite",), "aarch64", "unihertz-titan2e", False),
     RPI5: (("raspberrypi,5-model-b", "raspberrypi,5-model-b-d0", "raspberrypi,500",
             "raspberrypi,5-compute-module"), "aarch64", "raspberrypi-rpi5", False),
@@ -60,6 +63,27 @@ def require_device_target(paths, configured: str, arch: str) -> None:
     elif any(exclusive and set(boards) & set(compatible)
              for boards, _arch, _slug, exclusive in DEVICES.values()):
         raise ValueError("this device requires a hardware-targeted update stream")
+
+
+def device_targets(paths, configured: str = "") -> frozenset[str]:
+    """The hardware targets this device verifiably is, for graph device holds.
+
+    Read from the kernel's device tree, whatever stream the device follows: a
+    Fairphone 6 on the shared ARM stream is still held as a Fairphone 6. A
+    machine without a device tree (UEFI x86 or ARM) matches no target. The
+    caller has already run require_device_target, so an unreadable or malformed
+    tree never reaches here as an empty set.
+    """
+    try:
+        raw = paths.device_tree_compatible.read_bytes()[:65536]
+    except FileNotFoundError:
+        raw = b""
+    compatible = set(raw.decode("ascii", "replace").split("\0")) - {""}
+    found = {target for target, (boards, _arch, _slug, _exclusive) in DEVICES.items()
+             if set(boards) & compatible}
+    if configured:
+        found.add(configured)
+    return frozenset(found)
 
 
 def require_commit_target(metadata: dict, configured: str, arch: str) -> None:

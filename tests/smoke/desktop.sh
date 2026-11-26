@@ -106,6 +106,12 @@ check 'update agent answers on the system bus' \
   busctl --system get-property org.projectluma.Update1 /org/projectluma/Update1 org.projectluma.Update1 State
 check 'update agent never asks rpm-ostree to reboot or apply live' \
   bash -c "! grep -REq '\"(reboot|apply-live)\", GLib.Variant\\(\"b\", True' /usr/lib/python3*/site-packages/luma_update"
+# Phones label the journal socket syslogd_t (no systemd initramfs): every
+# service may still log, hostnamed may replace default-hostname, and homed
+# never sees /var/home as var_t (config/desktop/selinux/luma_journal.cil,
+# luma-selinux-run.conf, luma-selinux-homedirs.service).
+check 'SELinux refused no service the journal, default-hostname or /var/home this boot' bash -c \
+  "! journalctl -b -q --no-pager _TRANSPORT=audit | grep -F 'avc:  denied' | grep -Eq 'path=\"/run/systemd/journal/socket\"|:systemd_hostnamed_t:.* tcontext=[^ ]*:init_var_run_t:|:systemd_homed_t:.* tcontext=[^ ]*:var_t:'"
 # Luma Cast (ADR-034): one session service and its backends, started only by
 # D-Bus activation when something asks for them, never at login.
 if capability_enabled casting && [ -n "${LUMA_CAST_NEVRA:-}" ]; then
@@ -174,8 +180,8 @@ fi
 # The unified Luma application installer receives Windows, Android and Linux
 # packages and hands Windows programs to Relay.
 check 'the Luma application installer owns Windows executable files' \
-  grep -Fq 'application/x-ms-dos-executable=org.projectluma.ApplicationInstaller.desktop' \
-    /etc/xdg/mimeapps.list
+  grep -Fq 'application/x-ms-dos-executable=io.luma.Valet.desktop;' \
+    /etc/xdg/gnome-mimeapps.list
 check 'Relay has no always-on service' \
   bash -c '! systemctl list-unit-files --no-legend | grep -q luma-relay'
 check 'legacy Dash to Dock is absent from desktop composition' \
@@ -507,7 +513,7 @@ done
 check 'Prairie Messages owns SMS links on desktop' \
   bash -c "test \"$(xdg-mime query default x-scheme-handler/sms)\" = org.projectluma.Messages.desktop"
 check 'the Luma application installer owns Windows application packages on desktop' \
-  bash -c "test \"$(xdg-mime query default application/vnd.microsoft.portable-executable)\" = org.projectluma.ApplicationInstaller.desktop"
+  bash -c "test \"$(XDG_CURRENT_DESKTOP=GNOME xdg-mime query default application/vnd.microsoft.portable-executable)\" = io.luma.Valet.desktop"
 check 'Prairie Phone owns telephone links on desktop' \
   bash -c "test \"$(xdg-mime query default x-scheme-handler/tel)\" = org.projectluma.Phone.desktop"
 
@@ -699,6 +705,17 @@ else
     "false" "${gdm_audible_bell:-<empty>}"
   failures=$((failures + 1))
 fi
+gdm_frame_utilization=$(DCONF_PROFILE=gdm XDG_CONFIG_HOME="$empty_config" \
+  dconf read /org/gnome/mutter/frame-utilization-min)
+if [ "$gdm_frame_utilization" = "uint32 512" ]; then
+  printf 'PASS  GDM compositor frame threads keep their utilization clamp\n'
+else
+  printf 'FAIL  GDM compositor frame threads keep their utilization clamp (expected %s, got %s)\n' \
+    "uint32 512" "${gdm_frame_utilization:-<empty>}"
+  failures=$((failures + 1))
+fi
+check_value 'compositor frame threads keep their utilization clamp' \
+  /org/gnome/mutter/frame-utilization-min 'uint32 512'
 check_value 'weekday is shown by default' \
   /org/gnome/desktop/interface/clock-show-weekday true
 check_value 'date is shown by default' \

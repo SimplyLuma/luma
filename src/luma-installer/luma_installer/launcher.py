@@ -1,13 +1,19 @@
 from __future__ import annotations
 
-import hashlib
+import ctypes
 import os
+import re
 import shlex
+import struct
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
+from . import capsule_display, capsule_identity, capsule_refresh, capsule_scope, capsule_secrets, sandbox_permissions
+from . import app_identity, sandbox_seccomp, session_boundary
 from . import capsule_runtime as runtime_policy
 from . import launch_guard
 from .desktop import read_record, safe_id
@@ -19,58 +25,244 @@ def _socket_mount(arguments: list[str], source: Path, destination: Path) -> None
         arguments.extend(("--volume", f"{source}:{destination}:rw"))
 
 
-def _runtime_authority(runtime: Path) -> Path | None:
-    value = os.environ.get("XAUTHORITY")
-    if not value:
-        return None
+class _BusBoundary:
+    """What stands between an application and the session bus while it runs."""
+
+    def __init__(self, proxy: subprocess.Popen[bytes], sockets: list[Path],
+                 relay: capsule_secrets.Relay | None = None, broker: capsule_secrets.Broker | None = None,
+                 accessibility: Path | None = None):
+        self.proxy, self.sockets, self.relay, self.broker = proxy, sockets, relay, broker
+        # The application's filtered view of the accessibility bus, if there is one.
+        self.accessibility = accessibility
+
+    def stop(self) -> None:
+        if self.relay is not None:
+            self.relay.stop()
+        if self.broker is not None:
+            self.broker.stop()
+        self.proxy.terminate()
+        try:
+            self.proxy.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self.proxy.kill()
+        for path in self.sockets:
+            path.unlink(missing_ok=True)
+
+
+# What an application gets of the session is decided in session_boundary.py,
+# for capsules and for applications from the store alike.
+SOUND_SOCKETS = session_boundary.SOUND_SOCKETS
+
+# What an application may ask of the accessibility bus: to put its own window
+# tree under the desktop's and to learn which events and keys assistive tools
+# listen for. These are the calls Flatpak lets through (flatpak-run-dbus.c).
+# Every other call it starts is refused, so it cannot read or drive another
+# application's interface; a screen reader's calls into it still arrive and
+# are answered.
+ACCESSIBILITY_CALLS = (
+    "org.a11y.atspi.Socket.Embed@/org/a11y/atspi/accessible/root",
+    "org.a11y.atspi.Socket.Unembed@/org/a11y/atspi/accessible/root",
+    "org.a11y.atspi.Registry.GetRegisteredEvents@/org/a11y/atspi/registry",
+    "org.a11y.atspi.DeviceEventController.GetKeystrokeListeners@/org/a11y/atspi/registry/deviceeventcontroller",
+    "org.a11y.atspi.DeviceEventController.GetDeviceEventListeners@/org/a11y/atspi/registry/deviceeventcontroller",
+    "org.a11y.atspi.DeviceEventController.NotifyListenersSync@/org/a11y/atspi/registry/deviceeventcontroller",
+    "org.a11y.atspi.DeviceEventController.NotifyListenersAsync@/org/a11y/atspi/registry/deviceeventcontroller",
+)
+
+
+def _accessibility_arguments(runtime: Path, socket: Path) -> list[str]:
+    """A second filtered bus in the same proxy, for the accessibility bus."""
+    bus = runtime / "at-spi/bus"
+    if not bus.exists():
+        return []
+    return [f"unix:path={bus}", str(socket), "--filter", "--sloppy-names",
+            *(f"--call=org.a11y.atspi.Registry={call}" for call in ACCESSIBILITY_CALLS)]
+
+
+_BUS_SOCKET = re.compile(r"-(\d+)\.(?:bus|app|a11y|x11)$")
+
+
+def _sweep_bus_sockets(root: Path) -> None:
+    """Remove the sockets of launchers that were stopped before they could."""
     try:
-        authority = Path(value).resolve(strict=True)
-        runtime_root = runtime.resolve(strict=True)
+        entries = list(root.iterdir())
     except OSError:
-        return None
-    if authority.is_file() and authority.is_relative_to(runtime_root):
-        return authority
-    return None
+        return
+    for entry in entries:
+        match = _BUS_SOCKET.search(entry.name)
+        if match and not Path(f"/proc/{match.group(1)}").exists():
+            entry.unlink(missing_ok=True)
 
 
-def _start_bus_proxy(runtime: Path, identity: str) -> tuple[subprocess.Popen[bytes] | None, Path | None]:
+def _start_bus_proxy(runtime: Path, identity: str, own: list[str] | None = None,
+                     record: dict[str, object] | None = None) -> tuple[_BusBoundary | None, Path | None]:
+    """The application's session bus: filtered, with its own keyring entries behind the keyring's name."""
     address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
     if not address:
         return None, None
     root = runtime / "luma-installer-bus"
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _sweep_bus_sockets(root)
     socket = root / f"{identity[:24]}-{os.getpid()}.bus"
     socket.unlink(missing_ok=True)
+    accessibility_socket = root / f"{identity[:24]}-{os.getpid()}.a11y"
+    accessibility_socket.unlink(missing_ok=True)
+    accessibility = _accessibility_arguments(runtime, accessibility_socket)
+    # The Secret Service itself is never let through: it would hand over every
+    # saved password. The application reaches a broker for its own entries,
+    # which answers to a name of its own on the session bus (capsule_secrets).
+    secrets_name, adopt = "", False
+    if record is not None:
+        record, adopt = capsule_identity.keyring_adoption(record)
+        pair = capsule_identity.parse_level(capsule_identity.level(record))
+        secrets_name = capsule_secrets.bus_name(pair) if pair else ""
     try:
         process = subprocess.Popen([
             "xdg-dbus-proxy", address, str(socket), "--filter",
             "--talk=org.freedesktop.portal.Desktop",
             "--talk=org.freedesktop.Notifications",
-            "--talk=org.a11y.Bus",
-            runtime_policy.SECRET_SERVICE,
+            # Where the accessibility bus is and whether it is in use; the
+            # launcher of that bus offers nothing else an application needs.
+            "--call=org.a11y.Bus=org.a11y.Bus.GetAddress@/org/a11y/bus",
+            "--call=org.a11y.Bus=org.freedesktop.DBus.Properties.Get@/org/a11y/bus",
+            *([f"--talk={secrets_name}"] if secrets_name else []),
             "--own=org.mpris.MediaPlayer2.*",
+            *(own or []),
+            *accessibility,
         ], close_fds=True)
     except OSError as error:
         raise InstallerError(f"The application portal boundary could not start: {error}") from error
     for _attempt in range(100):
-        if socket.exists():
-            return process, socket
+        if socket.exists() and (not accessibility or accessibility_socket.exists()):
+            break
         if process.poll() is not None:
             raise InstallerError("The application portal boundary exited before launch.")
         time.sleep(0.01)
-    process.terminate()
-    raise InstallerError("The application portal boundary did not become ready.")
-
-
-def _stop_bus_proxy(process: subprocess.Popen[bytes] | None, socket: Path | None) -> None:
-    if process is not None:
+    else:
         process.terminate()
-        try:
-            process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            process.kill()
+        raise InstallerError("The application portal boundary did not become ready.")
+    boundary = _BusBoundary(process, [socket])
+    if accessibility:
+        boundary.accessibility = accessibility_socket
+        boundary.sockets.append(accessibility_socket)
+    if not secrets_name or record is None:
+        return boundary, socket
+    try:
+        boundary.broker = capsule_secrets.Broker(secrets_name, capsule_identity.keyring_tag(record), adopt, address)
+        if not boundary.broker.start():
+            # No keyring to stand in front of; the application finds none.
+            boundary.broker = None
+        relay = capsule_secrets.Relay(root / f"{identity[:24]}-{os.getpid()}.app", socket,
+                                      capsule_secrets.SERVICE, secrets_name)
+        relay.start()
+    except (OSError, ValueError) as error:
+        boundary.stop()
+        raise InstallerError(f"The application portal boundary could not start: {error}") from error
+    boundary.relay = relay
+    boundary.sockets.append(relay.path)
+    return boundary, relay.path
+
+
+def _stop_bus_proxy(boundary: _BusBoundary | None, socket: Path | None) -> None:
+    if boundary is not None:
+        boundary.stop()
     if socket is not None:
         socket.unlink(missing_ok=True)
+
+
+HOST_ETC = Path("/etc")
+ZONEINFO = Path("/usr/share/zoneinfo")
+_ZONE_NAME = re.compile(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*")
+# inotify(7): a link replaced by rename, or written, created, removed.
+_ZONE_EVENTS = 0x00000008 | 0x00000080 | 0x00000100 | 0x00000200
+
+
+def host_time_zone(etc: Path | None = None, zoneinfo: Path | None = None) -> str:
+    """The host's zone name ("America/Chicago"), or "" when it has none.
+
+    timedatectl keeps /etc/localtime as a link into the zone database; the
+    link's target is the only place the name is written down.
+    """
+    try:
+        target = os.readlink((etc or HOST_ETC) / "localtime")
+    except OSError:
+        return ""
+    _head, marker, name = target.rpartition("zoneinfo/")
+    if not marker or not _ZONE_NAME.fullmatch(name) or not ((zoneinfo or ZONEINFO) / name).is_file():
+        return ""
+    return name
+
+
+def _time_zone_arguments(zone: str) -> list[str]:
+    """The capsule's /etc/localtime: a link to the host's zone, by name.
+
+    The image's own link names Etc/UTC, so every capsule ran on UTC. glibc
+    reads the zone from the file; ICU (Chromium, Electron, V8's Intl) reads
+    the name from the link's target, so a copied zone file would give the
+    right offset under the wrong name. Podman writes the link when the image
+    carries the zone; the host's database is mounted over the image's so the
+    rules are the host's, not those of the day the capsule was built. Without
+    a name Podman copies the host's file, which still gives the right offset.
+    """
+    arguments = [f"--tz={zone or 'local'}"]
+    if ZONEINFO.is_dir():
+        arguments.extend(("--volume", f"{ZONEINFO}:{ZONEINFO}:ro"))
+    return arguments
+
+
+def _host_zone_changes(etc: Path = HOST_ETC) -> Iterator[None]:
+    """Yield each time the host's /etc/localtime changes; blocks in between."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        descriptor = libc.inotify_init1(os.O_CLOEXEC)
+    except (OSError, AttributeError):
+        return
+    if descriptor < 0:
+        return
+    try:
+        if libc.inotify_add_watch(descriptor, os.fsencode(etc), _ZONE_EVENTS) < 0:
+            return
+        while True:
+            data = os.read(descriptor, 4096)
+            offset, changed = 0, False
+            while offset + 16 <= len(data):
+                length = struct.unpack_from("iIII", data, offset)[3]
+                changed |= data[offset + 16:offset + 16 + length].rstrip(b"\0") == b"localtime"
+                offset += 16 + length
+            if changed:
+                yield
+    finally:
+        os.close(descriptor)
+
+
+def _set_capsule_zone(instance: str, zone: str) -> bool:
+    result = subprocess.run(["podman", "exec", "--user", "0", instance,
+                             "ln", "-sfn", f"../usr/share/zoneinfo/{zone}", "/etc/localtime"],
+                            capture_output=True, check=False, timeout=30)
+    return result.returncode == 0
+
+
+def _keep_zone(instance: str, zone: str, etc: Path | None = None,
+               changes: Callable[[Path], Iterator[None]] = _host_zone_changes,
+               apply: Callable[[str, str], bool] = _set_capsule_zone) -> None:
+    etc = etc or HOST_ETC
+    for _change in changes(etc):
+        now = host_time_zone(etc)
+        if now and now != zone and apply(instance, now):
+            zone = now
+
+
+def _follow_time_zone(instance: str, zone: str) -> None:
+    """Move the running capsule to the host's zone whenever the host moves.
+
+    A laptop that changes zone replaces the host's /etc/localtime link; the
+    capsule's link is replaced to match, and the application follows as host
+    applications do: glibc rereads /etc/localtime, Chromium watches it and
+    tells its renderers. TZ stays unset in the capsule for the same reason:
+    with TZ set, neither looks at the file again.
+    """
+    threading.Thread(target=_keep_zone, args=(instance, zone), daemon=True,
+                     name="luma-capsule-zone").start()
 
 
 def _desktop_id(record: dict[str, object]) -> str:
@@ -93,21 +285,6 @@ def _running_capsule(name: str) -> bool:
     return False
 
 
-def _capsule_level(identity: str) -> str:
-    """The same private SELinux categories for an application on every launch.
-
-    Podman otherwise picks new categories each run, and relabelling the
-    application's whole private home to match (tens of thousands of files for
-    an Electron app) cost a quarter to half a second of every launch. Two
-    applications still never share a pair.
-    """
-    digest = int.from_bytes(hashlib.sha256(identity.encode()).digest()[:8], "big")
-    first, second = digest % 1024, (digest >> 10) % 1023
-    second += second >= first
-    low, high = sorted((first, second))
-    return f"s0:c{low},c{high}"
-
-
 def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> int:
     # One running capsule per application. A second launch — a link the
     # browser hands back after sign-in, a file opened from Filer, a click on
@@ -126,10 +303,17 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{uid}"))
     capsule_runtime = Path(f"/run/user/{uid}")
     data = _private_home(record)
-    proxy, bus_socket = _start_bus_proxy(runtime, str(record["sha256"]))
-    arguments = ["podman", "run", "--rm", "--name", instance, "--network=host", "--userns=keep-id", *runtime_policy.launch_arguments(record),
+    proxy, bus_socket = _start_bus_proxy(runtime, str(record["sha256"]), runtime_policy.own_bus_arguments(record),
+                                         record)
+    zone = host_time_zone()
+    arguments = ["podman", "run", "--rm", "--name", instance, "--network=host", "--userns=keep-id",
+                 *_runtime_arguments(record), *runtime_policy.launch_arguments(record),
+                 *_time_zone_arguments(zone),
                  "--security-opt", "label=type:luma_application.process",
-                 "--security-opt", f"label=level:{_capsule_level(str(record['sha256']))}",
+                 # Its own category pair, allocated once and kept in its record:
+                 # Podman otherwise picks new categories each run and relabels
+                 # the whole private home to match on every launch.
+                 "--security-opt", f"label=level:{capsule_identity.level(record)}",
                  # A fresh proc can only be mounted where proc isn't partly hidden;
                  # without this, nested sandboxes (bubblewrap) cannot start.
                  "--security-opt", "unmask=/proc/*",
@@ -139,37 +323,26 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
                  "--env", "BROWSER=/usr/bin/xdg-open",
                  "--env", "GTK_USE_PORTAL=1",
                  "--env", f"LUMA_CAPSULE_DESKTOP_ID={_desktop_id(record)}"]
+    schemas = session_boundary.desktop_schemas()
+    if schemas is not None:
+        # The desktop's settings schemas, for an application that asks for them (session_boundary.py).
+        arguments.extend(("--volume", f"{schemas}:{session_boundary.SCHEMAS_INSIDE}:ro",
+                          "--env", f"XDG_DATA_DIRS={session_boundary.SCHEMA_DATA_DIRS}"))
     # A console payload needs a terminal on both sides of the capsule boundary:
     # without one it reads EOF immediately and exits before drawing anything.
     if record.get("terminal") and sys.stdin.isatty() and sys.stdout.isatty():
         arguments.extend(("--interactive", "--tty"))
         if os.environ.get("TERM"):
             arguments.extend(("--env", f"TERM={os.environ['TERM']}"))
+    # Wayland, sound, the filtered buses and the application's own X socket:
+    # the same for every way an application runs (session_boundary.py).
     wayland = os.environ.get("WAYLAND_DISPLAY")
-    if wayland:
-        _socket_mount(arguments, runtime / wayland, capsule_runtime / wayland)
-        arguments.extend(("--env", f"WAYLAND_DISPLAY={wayland}", "--env", f"XDG_RUNTIME_DIR={capsule_runtime}"))
-    # The accessibility bus alongside sound and video: a11y clients read its
-    # address from the session bus and find it at this exact path, so a capsule
-    # without it tells every toolkit the desktop has no accessibility.
-    for relative in ("pipewire-0", "pulse/native", "at-spi/bus"):
-        _socket_mount(arguments, runtime / relative, capsule_runtime / relative)
-    # The mount point for the sound socket is created by the container runtime
-    # and owned by root. PulseAudio clients refuse a runtime directory they do
-    # not own and never connect: no microphone, and no sound, in any capsule.
-    # Name the socket directly, as Flatpak does.
-    if (runtime / "pulse/native").exists():
-        arguments.extend(("--env", f"PULSE_SERVER=unix:{capsule_runtime / 'pulse/native'}"))
-    if bus_socket is not None:
-        capsule_bus = capsule_runtime / bus_socket.name
-        _socket_mount(arguments, bus_socket, capsule_bus)
-        arguments.extend(("--env", f"DBUS_SESSION_BUS_ADDRESS=unix:path={capsule_bus}"))
-    if Path("/tmp/.X11-unix").exists() and os.environ.get("DISPLAY"):
-        arguments.extend(("--volume", "/tmp/.X11-unix:/tmp/.X11-unix:ro"))
-    authority = _runtime_authority(runtime)
-    if authority is not None:
-        capsule_authority = capsule_runtime / authority.name
-        arguments.extend(("--volume", f"{authority}:{capsule_authority}:ro", "--env", f"XAUTHORITY={capsule_authority}"))
+    display = _start_display(runtime, str(record["sha256"]))
+    session = session_boundary.view(runtime, capsule_runtime, dict(os.environ),
+                                    accessibility=proxy.accessibility if proxy is not None else None,
+                                    bus_socket=bus_socket, display=display,
+                                    app=app_identity.desktop_app_id(str(record.get("application_id") or record["sha256"])))
+    arguments.extend(session.podman())
     if Path("/dev/dri").exists():
         arguments.extend(("--device", "/dev/dri"))
     # The private home appears at the person's real home path, so paths mean the
@@ -178,12 +351,27 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
     home = Path.home().resolve()
     arguments.extend(("--volume", f"{data}:{home}:rw,Z", "--volume", f"{data}:/home/luma:rw",
                       "--env", f"HOME={home}", "--workdir", str(home)))
-    for folder in _person_folders():
-        arguments.extend(("--volume", f"{folder}:{folder}:rw"))
+    # The person's folders (sandbox_permissions): granted ones real, the rest refusal stubs, at
+    # their real paths; podman's own namespace keeps them, so a grant reaches a running capsule.
+    access = sandbox_permissions.for_start(str(record.get("application_id") or record["sha256"]), record,
+                                           backend="podman", instance=instance)
+    propagation = "rslave" if access.view is not None else "rw"
+    for source, destination in access.binds if access.binds is not None else [(str(f), str(f)) for f in _person_folders()]:
+        arguments.extend(("--volume", f"{source}:{destination}:{propagation}"))
+    if not access.network:
+        arguments[arguments.index("--network=host")] = "--network=none"
+    for node in access.devices:
+        arguments.extend(("--device", node))
+    # No document portal view for a capsule: the portal's FUSE mount refuses podman's user
+    # namespace, and crun then fails the whole start ("cannot stat /proc/self/fd/N").
+    # A capsule's bus proxy is outside the application's scope, so the portal treats it as
+    # the host and answers with real paths, which its folder view already covers.
+    arguments.extend(session_boundary.native_messaging(access.app, capsule_runtime, podman=True))
     # The desktop's identity tells toolkits which keyring, theme and portal
     # conventions apply; Chromium without it stores sign-ins in plain text and
     # forgets them, and GTK and Qt pick fallback themes.
-    for name in ("DISPLAY", "LANG", "DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", *runtime_policy.DESKTOP_IDENTITY):
+    # TZ only when the person set one; the host's applications use it too.
+    for name in ("LANG", "TZ", "DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", *runtime_policy.DESKTOP_IDENTITY):
         if os.environ.get(name):
             arguments.extend(("--env", f"{name}={os.environ[name]}"))
     import pwd
@@ -199,10 +387,106 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
     arguments.extend(shlex.split(str(record["command"])))
     arguments.extend(runtime_policy.payload_arguments(record, bool(wayland)))
     arguments.extend(extra or [])
+    if zone and not os.environ.get("TZ"):
+        _follow_time_zone(instance, zone)
+    watched = capsule_refresh.unconfirmed(record)
     try:
-        return _guarded(record, arguments)
+        status = _guarded(record, arguments, watched=True) if watched else _guarded(record, arguments)
     finally:
+        access.close()
         _stop_bus_proxy(proxy, bus_socket)
+        if display is not None:
+            display.stop()
+    if watched:
+        return _after_watched_start(record, status, extra)
+    return status
+
+
+def _after_watched_start(record: dict[str, object], status: int, extra: list[str] | None) -> int:
+    """The first start on a refreshed capsule has ended: keep it, or go back.
+
+    If the application failed while opening, the record returns to the capsule
+    that worked and the application is started again from it, so the person
+    sees their application a moment later rather than a failure they did not
+    cause. That update is not taken again.
+    """
+    global _watched_failure
+    failure, _watched_failure = _watched_failure, None
+    if failure is None:
+        try:
+            capsule_refresh.confirm(record)
+        except InstallerError:
+            pass
+        return status
+    name = _display_name(record)
+    try:
+        previous = capsule_refresh.rollback(
+            str(record["application_id"]), f"The updated capsule failed on its first start: {launch_guard.summary(name, failure)}")
+    except (InstallerError, OSError, KeyError):
+        launch_guard.report(name, str(record.get("application_id") or ""), str(record.get("icon") or ""), failure)
+        return status
+    return _launch_deb(previous, extra)
+
+
+# crun, with the application scoped as its container is created; the name the
+# engine knows the runtime by is the file's (capsule_scope.runtime_main).
+CAPSULE_RUNTIME = Path("/usr/libexec/luma-capsule-runtime/crun")
+
+
+def _scoped(record: dict[str, object]) -> bool:
+    """Whether this application's abstract sockets and signals are scoped.
+
+    The host's network namespace is shared, and with it every abstract Unix
+    socket of the session; Landlock keeps the application to the ones it made
+    itself, and to signalling its own processes (capsule_scope.py). A record
+    can opt out with "scope": false, for an application that turns out to
+    depend on a set-user-ID helper inside its capsule.
+    """
+    return record.get("scope") is not False and capsule_scope.supported()
+
+
+def _scope(record: dict[str, object]) -> list[str]:
+    """In front of bubblewrap: the scope, inherited by everything it starts."""
+    return capsule_scope.prefix() if _scoped(record) else []
+
+
+def _confinement(record: dict[str, object]) -> tuple[list[str], list[str]]:
+    """For an application under bubblewrap: what goes in front of it, and its own options.
+
+    The Landlock scope and the system-call filter (sandbox_seccomp.py). A
+    record can opt out of the filter with "seccomp": false, for an application
+    that turns out to need a call or a socket family it refuses.
+    """
+    scoped = _scoped(record)
+    filtered = record.get("seccomp") is not False and bool(sandbox_seccomp.program())
+    front = capsule_scope.prefix(abstract=scoped, signal=scoped, seccomp=filtered)
+    return front, (capsule_scope.seccomp_arguments() if filtered and front else [])
+
+
+def _runtime_arguments(record: dict[str, object]) -> list[str]:
+    """For Podman: the runtime that scopes the application's container.
+
+    Podman has to set up its user namespace before anything is scoped, so the
+    scope is applied where the container's first process is made. A second
+    start that joins a running capsule is made by the engine from outside and
+    is not inside that scope.
+    """
+    if _scoped(record) and CAPSULE_RUNTIME.is_file():
+        return ["--runtime", str(CAPSULE_RUNTIME)]
+    return []
+
+
+def _start_display(runtime: Path, identity: str) -> capsule_display.DisplayRelay | None:
+    """The application's X socket (capsule_display.py), or None without X."""
+    root = runtime / "luma-installer-bus"
+    try:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        relay = capsule_display.relay_for_session(root / f"{identity[:24]}-{os.getpid()}.x11", runtime)
+        if relay is not None:
+            relay.start()
+        return relay
+    except OSError:
+        return None
 
 
 def _private_home(record: dict[str, object]) -> Path:
@@ -223,12 +507,27 @@ def _display_name(record: dict[str, object], fallback: str = "") -> str:
     return str(record.get("name") or record.get("application_id") or fallback or "An application")
 
 
-def _guarded(record: dict[str, object], arguments: list[str], env: dict[str, str] | None = None) -> int:
-    """Run the application; if it fails while opening, stop the spinner and say so."""
+# Set by a watched start that failed while opening; read by whoever asked for
+# the watch. A launcher process starts one application, once.
+_watched_failure: launch_guard.Failure | None = None
+
+
+def _guarded(record: dict[str, object], arguments: list[str], env: dict[str, str] | None = None,
+             watched: bool = False) -> int:
+    """Run the application; if it fails while opening, stop the spinner and say so.
+
+    A watched start is the first on a refreshed capsule. Its failure is not
+    reported and Luma's own switches are not blamed for it: the caller goes
+    back to the capsule that worked and starts the application again.
+    """
+    global _watched_failure
     capture = launch_guard.should_capture() and not record.get("terminal")
     status, seconds, stderr = launch_guard.run(arguments, env=env, capture=capture)
     failure = launch_guard.classify(status, seconds, stderr)
     if failure is None:
+        return status
+    if watched:
+        _watched_failure = failure
         return status
 
     application_id = str(record.get("application_id") or "")
@@ -288,14 +587,45 @@ def _person_folders() -> list[Path]:
     return found
 
 
+PAYLOAD_LABEL = "system_u:object_r:container_ro_file_t:s0"
+
+
+def _confine_host_payload(arguments: list[str], record: dict[str, object], root: Path, data: Path) -> None:
+    """An AppImage or archive on the device's /usr runs as a store application does (ADR-052, Permissions 8).
+
+    Its own SELinux category pair in the application domain: a folder it may not use
+    then refuses it (the stub's type), and the refusal is an AVC the refusal watch
+    turns into one offer. Unconfined, the stubs read as empty folders. Its payload
+    carries the store's read-only type and its private home its own categories.
+    """
+    from . import closure_launcher
+    level = closure_launcher.application_level(record)
+    if not level or "bwrap" not in arguments:
+        return
+    closure_launcher.label_data(data, level)
+    try:
+        current = os.getxattr(root, "security.selinux").rstrip(b"\0").decode()
+    except (OSError, AttributeError):
+        current = ""
+    if current != PAYLOAD_LABEL:
+        subprocess.run(["chcon", "-R", PAYLOAD_LABEL, str(root)], capture_output=True, check=False)
+    # bubblewrap labels the mounts made after --file-label, so it leads.
+    start = arguments.index("bwrap") + 1
+    arguments[start:start] = ["--file-label", closure_launcher.file_label(level)]
+    arguments.extend(("--exec-label", closure_launcher.exec_label(level)))
+
+
 def _launch_appimage(record: dict[str, object], extra: list[str] | None = None) -> int:
     root = Path(str(record["root"])).absolute()
     uid = os.getuid()
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{uid}"))
     capsule_runtime = Path(f"/run/user/{uid}")
     data = _private_home(record)
-    proxy, bus_socket = _start_bus_proxy(runtime, str(record["sha256"]))
+    proxy, bus_socket = _start_bus_proxy(runtime, str(record["sha256"]), runtime_policy.own_bus_arguments(record),
+                                         record)
+    front, filter_options = _confinement(record)
     arguments = [
+        *front,
         "bwrap", "--die-with-parent", "--new-session", "--unshare-all", "--share-net",
         "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc", "--ro-bind", "/sys", "/sys",
         "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
@@ -305,32 +635,38 @@ def _launch_appimage(record: dict[str, object], extra: list[str] | None = None) 
         "--dir", "/run", "--dir", "/run/user", "--dir", str(capsule_runtime),
         "--dir", str(capsule_runtime / "pulse"), "--dir", str(capsule_runtime / "at-spi"),
     ]
-    for folder in _person_folders():
-        arguments.extend(("--bind", str(folder), str(folder)))
+    access = sandbox_permissions.for_start(str(record.get("application_id") or record["sha256"]), record)
+    for source, destination in access.binds if access.binds is not None else [(str(f), str(f)) for f in _person_folders()]:
+        arguments.extend(("--bind", source, destination))
+    if not access.network:
+        arguments[arguments.index("--share-net")] = "--unshare-net"
+    for node in access.devices:
+        arguments.extend(("--dev-bind", node, node))
+    arguments.extend(session_boundary.document_portal(access.app, capsule_runtime))
+    arguments.extend(session_boundary.native_messaging(access.app, capsule_runtime))
+    # The keeper's namespaces are joined before the Landlock scope, which forbids
+    # reaching a process outside it.
+    arguments[0:0] = [*access.gate, *access.nsenter]
     if Path("/dev/dri").exists():
         arguments.extend(("--dir", "/dev/dri", "--dev-bind", "/dev/dri", "/dev/dri"))
+    # Wayland, sound, the filtered buses and the application's own X socket:
+    # the same for every way an application runs (session_boundary.py).
     wayland = os.environ.get("WAYLAND_DISPLAY")
-    if wayland and (runtime / wayland).exists():
-        arguments.extend(("--ro-bind", str(runtime / wayland), str(capsule_runtime / wayland)))
-    # The accessibility bus belongs in the capsule with sound and video: the
-    # address a toolkit reads from the session bus names this exact path, and
-    # without it every application starts by reporting that this desktop has
-    # no accessibility (screen reader, magnifier, and every assistive tool).
-    for relative in ("pipewire-0", "pulse/native", "at-spi/bus"):
-        path = runtime / relative
-        if path.exists():
-            arguments.extend(("--ro-bind", str(path), str(capsule_runtime / relative)))
-    if bus_socket is not None:
-        arguments.extend(("--bind", str(bus_socket), str(capsule_runtime / bus_socket.name)))
-    if Path("/tmp/.X11-unix").exists() and os.environ.get("DISPLAY"):
-        arguments.extend(("--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix"))
-    authority = _runtime_authority(runtime)
-    if authority is not None:
-        arguments.extend(("--ro-bind", str(authority), str(capsule_runtime / authority.name)))
-    payload = runtime_policy.payload_arguments(record, bool(wayland))
+    display = _start_display(runtime, str(record["sha256"]))
+    session = session_boundary.view(runtime, capsule_runtime, dict(os.environ),
+                                    accessibility=proxy.accessibility if proxy is not None else None,
+                                    bus_socket=bus_socket, display=display,
+                                    app=app_identity.desktop_app_id(str(record.get("application_id") or record["sha256"])))
+    if display is not None:
+        arguments.extend(("--dir", str(capsule_display.SOCKETS)))
+    arguments.extend(session.bubblewrap())
+    arguments.extend(filter_options)
+    payload = runtime_policy.payload_arguments(record, session.wayland)
+    _confine_host_payload(arguments, record, root, data)
     arguments.extend(("--chdir", "/app", "--", str(record["command"]), *payload, *(extra or [])))
     environment = {
-        **os.environ, "HOME": str(Path.home().resolve()), "XDG_RUNTIME_DIR": str(capsule_runtime), "PATH": "/usr/bin:/bin",
+        **session_boundary.cleaned(dict(os.environ)), **session.environment,
+        "HOME": str(Path.home().resolve()), "PATH": "/usr/bin:/bin",
         "LUMA_CAPSULE_DESKTOP_ID": _desktop_id(record),
         # The desktop's font, text scale, theme and colour scheme reach the
         # sandbox through the settings portal, as they do for an application in
@@ -345,16 +681,13 @@ def _launch_appimage(record: dict[str, object], extra: list[str] | None = None) 
         # "$APPDIR/usr/bin/" and failed (PrusaSlicer: Is a directory).
         environment.update({"APPIMAGE": "/app/AppRun", "APPDIR": "/app", "ARGV0": "/app/AppRun",
                             "OWD": str(Path.home().resolve())})
-    if (runtime / "pulse/native").exists():
-        environment["PULSE_SERVER"] = f"unix:{capsule_runtime / 'pulse/native'}"
-    if bus_socket is not None:
-        environment["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={capsule_runtime / bus_socket.name}"
-    if authority is not None:
-        environment["XAUTHORITY"] = str(capsule_runtime / authority.name)
     try:
         return _guarded(record, arguments, environment)
     finally:
+        access.close()
         _stop_bus_proxy(proxy, bus_socket)
+        if display is not None:
+            display.stop()
 
 
 def _upgrade_unless_running(record: dict[str, object]) -> dict[str, object]:
@@ -382,6 +715,30 @@ def main(argv: list[str] | None = None) -> int:
     record: dict[str, object] = {}
     try:
         record = read_record(identity)
+        if record.get("format") in {"deb", "rpm", "appimage", "portable"}:
+            # Its category pair and what it may still find in the keyring are
+            # settled once, before anything else rewrites the record.
+            record = capsule_identity.keyring_adoption(capsule_identity.ensure_level(record))[0]
+        waiting = record.get("migration")
+        if record.get("store") or (isinstance(waiting, dict) and waiting.get("state") == "ready"):
+            # An application in the application store, or one whose tree there
+            # has been tried and waits for it to be closed.
+            from . import closure_launcher, store_refresh
+            record = store_refresh.before_start(record)
+            if record.get("store"):
+                try:
+                    from .backends import adopt_own_schemes
+                    record = adopt_own_schemes(record)
+                except (InstallerError, OSError):
+                    pass
+                return closure_launcher.launch_record(record, extra)
+        if capsule_refresh.state(record).get("pending_image"):
+            # A refreshed capsule waits until the application is closed. If
+            # it is closed now, this start is the first on the new one.
+            try:
+                record = capsule_refresh.apply_pending(record)
+            except (InstallerError, OSError, KeyError):
+                pass
         if record.get("format") == "portable" and record.get("image"):
             record = _upgrade_unless_running(record)
         if record.get("format") in {"deb", "rpm"}:

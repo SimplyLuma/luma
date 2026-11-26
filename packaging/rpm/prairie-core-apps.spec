@@ -2,7 +2,7 @@
 
 Name:           prairie-core-apps
 Version:        0.1.0
-Release:        1.luma.131%{?dist}
+Release:        1.luma.139%{?dist}
 Summary:        Project Luma responsive core applications
 License:        Apache-2.0 AND CC-BY-SA-4.0
 URL:            https://project-luma.local/apps
@@ -23,7 +23,7 @@ BuildRequires:  evolution-data-server
 BuildRequires:  python3-devel
 BuildRequires:  luma-application-installer >= 0.1.0-1.luma.60.creator20261007.1
 # Avatar kinds, ScrollView, the kit menu (1.luma.67) and the Lightbox (1.luma.68).
-BuildRequires:  luma-developer-platform >= 0.1.0-1.luma.102.creator20261007.1
+BuildRequires:  luma-developer-platform >= 0.1.0-1.luma.155
 # The list checks every glyph Messages shows against the installed Prairie theme.
 BuildRequires:  prairie-icon-theme >= 0.1.0-1.luma.28
 BuildRequires:  xorg-x11-server-Xvfb
@@ -59,7 +59,7 @@ Requires:       ibm-plex-mono-fonts
 Requires:       libadwaita >= 1.9
 # Native Tide owns the non-interactive credential API used by Connect.
 Requires:       (luma-tide >= 0.1.0-2.luma.38 if luma-tide)
-Requires:       luma-developer-platform >= 0.1.0-1.luma.123
+Requires:       luma-developer-platform >= 0.1.0-1.luma.155
 # Messages' glyphs are Prairie's Lucide set by standard name (1.luma.27).
 Requires:       prairie-icon-theme >= 0.1.0-1.luma.28
 Requires:       gstreamer1
@@ -176,6 +176,8 @@ install -D -m 0644 data/org.projectluma.Notes.svg \
 # Weather's wide TV tile, named by X-Luma-TV-Tile in its desktop entry.
 install -D -m 0644 data/org.projectluma.Weather-tv.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Weather-tv.svg
+install -D -m 0644 data/org.projectluma.Photos-tv.svg \
+  %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Photos-tv.svg
 # Notes' folder glyph. It goes into the system icon theme the way the kit's
 # own symbolics do, so a packaged Notes finds it without a search path.
 for glyph in folder pin; do
@@ -289,7 +291,7 @@ dbus-run-session -- xvfb-run -a --server-args="-screen 0 1440x900x24" \
   python3 tests/notes_creator_followup_runtime.py
 # Current creator workflows execute against the staged installed payload.
 # Replies/contacts and synthetic audio remain explicit private fixtures.
-for regression in messages_recipient_runtime messages_details_runtime messages_host_lifecycle_runtime phone_navigation_runtime voice_memos_audio; do
+for regression in messages_recipient_runtime messages_details_runtime messages_host_lifecycle_runtime messages_host_startup_runtime phone_navigation_runtime voice_memos_audio; do
   timeout 120s xvfb-run -a --server-args="-screen 0 1920x1080x24" dbus-run-session -- \
     env GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory \
       LUMA_CREATOR_SCHEMA_FILE=%{SOURCE3} \
@@ -330,6 +332,14 @@ timeout 120s xvfb-run -a --server-args="-screen 0 1440x1080x24" dbus-run-session
     LUMA_CREATOR_SCHEMA_FILE=%{SOURCE3} \
     PYTHONPATH=%{buildroot}%{python3_sitelib} \
   python3 tests/collaboration_role_runtime.py
+# A sandboxed Notes window presents before it asks Connect for the account its
+# shared pages are kept under, and fills them in from a reply off the main thread.
+timeout 120s xvfb-run -a --server-args="-screen 0 1440x1080x24" dbus-run-session -- \
+  env GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory \
+    LUMA_CREATOR_SCHEMA_FILE=%{SOURCE3} \
+    LUMA_NOTES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/notes.css \
+    PYTHONPATH=%{buildroot}%{python3_sitelib} \
+  python3 tests/notes_host_startup_runtime.py
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/test_phone_backend_regression.py
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/phone_luma_contacts_unit.py
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/tasks_comment_time_unit.py
@@ -667,6 +677,7 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Messages.svg
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Notes.svg
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Weather-tv.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Photos-tv.svg
 %{_datadir}/icons/hicolor/scalable/actions/luma-folder-symbolic.svg
 %{_datadir}/icons/hicolor/scalable/actions/luma-pin-symbolic.svg
 %{_datadir}/icons/hicolor/scalable/actions/luma-clock-world-symbolic.svg
@@ -696,6 +707,47 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %dir %{_sysconfdir}/skel/Photos
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.139
+- Photos: the photo is the edit bar's target (ActionEditor target=, this
+  platform release), so dragging the crop frame works and keeps the editor open.
+  tests/photos_free_crop_runtime.py is a plain check again and also asserts
+  the editor stays open.
+- Background agents' values go to their readers only (the app, the person's
+  programs, bound signed apps for the shared values), unicast; any other
+  app reads nothing.
+
+* Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.138
+- Notes: the note shown and open text files, with text not saved yet, come
+  back after a restart and on another device (luma_appkit.restore, ADR-055).
+
+* Wed Nov 18 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.137
+- Memos on a phone: New grows the list bar into the microphone and Start
+  recording, which records at once; a memo's bar is Share, Favorite, Trim and
+  More; the transcript keeps v71's 1.55 line pitch with every word on its
+  fractional advance; the list's rows, headings and empty note, the recording
+  bar's well, Pause and Done, and the grown panels follow v71.
+- Messages on a phone: message columns are 82% of the thread; a short thread
+  starts under the title island where v71 starts it, with the intro's name
+  and lock line in v71's type; receipts are 11 px in the faint ink; the list,
+  its search and the title island's title and glyphs follow v71.
+
+* Fri Nov 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.136
+- Messages agent: a mailbox request verifies its sandboxed caller once before
+  it is queued, not twice.
+
+* Fri Nov 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.135
+- Notes: a sandboxed window opens before Connect answers for its shared pages.
+
+* Fri Nov 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.134
+- Messages: the window opens before its phones and accounts answer.
+
+* Thu Nov 12 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.133
+- Clock, alarms, Calendar and Weather follow the system 12/24-hour setting.
+- Weather's automatic units follow the system locale when the session has none.
+
+* Wed Nov 11 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.132
+- Camera: the Fairphone 6 front camera is no longer upside down.
+
 * Wed Nov 04 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.131
 - Weather in TV posture.
 

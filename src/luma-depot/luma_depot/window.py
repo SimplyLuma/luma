@@ -293,26 +293,9 @@ class DepotWindow(UpdatesPage, AppWindow):
         self.connect('unmap', lambda *_args: self._cancel_pending_open())
         self._watch_for_app_metadata()
         self._ask_for_app_metadata()
-        # TV posture shows Depot's TV presentation (tv_views) in this same
-        # window, over the same catalogue, installation and update agent.
-        self.tv = None
-        self.connect("notify::tv-posture", lambda *_args: self._apply_posture())
-        self._apply_posture()
         self.reload()
         if self.fixture and self.view == "search":
             self.catalogue_provider.search(self.view_argument, self._search_done)
-
-    def _apply_posture(self) -> None:
-        if self.tv_posture and self.tv is None:
-            from .tv_views import DepotTV
-            self.tv = DepotTV(self)
-            self._desktop_body = self.body.get_first_child()
-            self.set_body(self.tv.stage)
-        elif not self.tv_posture and self.tv is not None:
-            self.tv.close()
-            self.tv = None
-            self.set_body(self._desktop_body)
-            self.render()
 
     def _close_requested(self, *_args):
         updates = getattr(self.get_application(), "app_updates", None)
@@ -769,10 +752,6 @@ class DepotWindow(UpdatesPage, AppWindow):
     # ── Rendering ────────────────────────────────────────────────────────
 
     def render(self, *, restore=None) -> None:
-        if getattr(self, "tv", None) is not None:
-            # In TV posture the TV presentation draws the same state.
-            self.tv.changed()
-            return
         position = self.content_scroll.get_vadjustment().get_value() if restore is None else restore
         self._render_serial += 1
         serial = self._render_serial
@@ -2009,6 +1988,10 @@ class DepotWindow(UpdatesPage, AppWindow):
             return
         details = [f"From {app.source_title}" if app.source_title else "",
                    megabytes(app.download_bytes) if app.download_bytes else ""]
+        from luma_installer import depot_access
+        if depot_access.shows_sheet(app):
+            self._ask_with_sheet(app, " \u00b7 ".join(part for part in details if part))
+            return
         dialog = Adw.AlertDialog(
             heading=f"Install {app.name}?",
             body=" \u00b7 ".join(part for part in details if part) or None)
@@ -2042,6 +2025,54 @@ class DepotWindow(UpdatesPage, AppWindow):
         dialog.set_close_response("cancel")
         dialog.connect("response", lambda _d, name: self._install(app) if name == "install" else None)
         dialog.present(self)
+
+    def _ask_with_sheet(self, app: App, details: str) -> None:
+        """ADR-052 step 3: every route asks with Valet's sheet (Files, Uses, the Never line)."""
+        from luma_appkit import TextButton
+        from luma_appkit.structure_layers import LayerHost
+        from luma_installer import depot_access
+        from luma_installer.valet_access import Access, AccessSheet
+        access = Access(depot_access.plan_for_app(app), native=app.package_kind == "deb")
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        card.set_name("dp-install-sheet")
+        card.add_css_class("lumaui-dialog")
+        card.add_css_class("dp-install-sheet")
+        title = Gtk.Label(label=f"Install {app.name}?", xalign=0, wrap=True)
+        title.add_css_class("dp-install-sheet-title")
+        card.append(title)
+        if details:
+            line = Gtk.Label(label=details, xalign=0, wrap=True)
+            line.add_css_class("dp-acc-note")
+            card.append(line)
+        sheet = AccessSheet()
+        sheet.set_access(access)
+        room = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                  max_content_height=560, vexpand=True)
+        room.set_child(sheet)
+        card.append(room)
+        notes = [SIGN_IN[app.sign_in][0] if app.sign_in in SIGN_IN and app.sign_in != "none" else "",
+                 app.runtime_note or ""]
+        for note in filter(None, notes):
+            line = Gtk.Label(label=note, xalign=0, wrap=True)
+            line.add_css_class("dp-acc-note")
+            card.append(line)
+        actions = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        actions.add_css_class("dp-install-sheet-actions")
+        handle = None
+
+        def answer(install: bool) -> None:
+            if handle is not None:
+                handle.close(quiet=True)
+            if install:
+                depot_access.choose(app.app_id, access.chosen())
+                self._install(app)
+
+        cancel = TextButton("Cancel", style="quiet", on_click=lambda *_a: answer(False))
+        go = TextButton("Install", style="key", on_click=lambda *_a: answer(True))
+        actions.append(cancel)
+        actions.append(go)
+        card.append(actions)
+        handle = LayerHost.window_host(self).present_modal(card, on_cancel=lambda: None, initial_focus=go)
 
     # ── Installing (continued) ───────────────────────────────────────────
 
@@ -2126,8 +2157,6 @@ class DepotWindow(UpdatesPage, AppWindow):
         job.progress = progress
         for update in tuple(self._progress_views.get(progress.app_id, ())):
             update(progress)
-        if getattr(self, "tv", None) is not None:
-            self.tv.progress(progress)
         # Progress changes the existing controls, never the page's widget tree,
         # image loaders, measured height, or current scroll position.
         self._refresh_sidebar_counts()
@@ -2152,7 +2181,14 @@ class DepotWindow(UpdatesPage, AppWindow):
             handler = getattr(listener, "install_finished", None)
             if handler is not None:
                 handler(app.app_id, result, job is not None and job.cancellable.is_cancelled())
+        from luma_installer import depot_access
+        chosen = depot_access.take(app.app_id)  # a Debian capsule's was taken by its install
         if result.ok:
+            if chosen and app.flatpak_id:
+                try:
+                    depot_access.record_flatpak(app.flatpak_id, chosen)
+                except Exception as error:  # noqa: BLE001 - installed; Settings can still change it
+                    print(f"depot: permissions not recorded for {app.flatpak_id}: {error}")
             self.jobs.pop(app.app_id, None)
             self.installer.installed(self._installed_loaded)
         elif job is not None:
@@ -2342,12 +2378,6 @@ class DepotWindow(UpdatesPage, AppWindow):
                               cancellable=job.cancellable)
 
     def _removed(self, result: Result, name: str = "App", removed_data: bool = False) -> None:
-        if getattr(self, "tv", None) is not None and result.ok and not (
-                isinstance(result.value, dict) and result.value.get("data_removal_error")):
-            self.tv.toast(f"{name} uninstalled" + (" with its data" if removed_data else ". Its data is kept"),
-                          lead="trash-2")
-            self.installer.installed(self._installed_loaded)
-            return
         if not result.ok:
             self._report("That app was not removed", result.error.hint or str(result.error))
         elif isinstance(result.value, dict) and result.value.get("data_removal_error"):
@@ -3757,10 +3787,6 @@ class DepotWindow(UpdatesPage, AppWindow):
             if self.installed else "Nothing installed")
 
     def _report(self, heading: str, body: str) -> None:
-        if getattr(self, "tv", None) is not None:
-            # On a TV the shared toast says it; the desktop alert has no remote path.
-            self.tv.toast(heading, lead="circle-alert")
-            return
         dialog = Adw.AlertDialog(heading=heading, body=body)
         dialog.add_response("close", "Close")
         dialog.present(self)
@@ -3777,7 +3803,7 @@ class DepotWindow(UpdatesPage, AppWindow):
 def use_redesign() -> bool:
     """The redesigned Depot (7 Nov 2026) is the window, except where it can't be yet:
 
-    - TV posture keeps Depot's TV presentation (tv_views, the 10-foot design), which this window hosts;
+    - TV posture: the redesign hosts Depot's TV presentation (tv_views) and follows the posture live;
     - a runtime whose LumaUI predates the parts the redesign is built from (API level 11);
     - the v70 design fixture and the old preview, which measure and exercise this window;
     - LUMA_DEPOT_LEGACY=1, the way back for one release.
@@ -3792,7 +3818,7 @@ def use_redesign() -> bool:
         return False
     try:
         from luma_appkit import lumaui
-        if lumaui.tv_posture() or lumaui.LUMAUI_API_LEVEL < 12:
+        if lumaui.LUMAUI_API_LEVEL < 12:
             return False
         from luma_appkit import Button, Disclosure, EdgeFadeScroller, FramedPicture, Inset  # noqa: F401
     except (ImportError, AttributeError):

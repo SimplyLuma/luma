@@ -6,7 +6,7 @@ Parts and applications name a glyph by its Lucide name (`"share-2"`,
 the Prairie icon theme (assets/icon-theme/Prairie/symbolic/actions, imported
 by tools/import-lumaui-icons.py) and, so the kit can travel without that
 theme, in an `icons/` folder beside the package, which `ensure_icons()` adds
-to the display's icon theme. tests/unit/test_lumaui_icons.py fails when the
+to the display's icon theme. tests/test-lumaui-icon-names.py fails when the
 kit, the gallery or an application names a glyph that was never imported.
 
 Share is `share-2`, Export is `share`, Upload is `upload`.
@@ -43,7 +43,18 @@ def resolve(name: str) -> str:
     if not name or name.endswith("-symbolic") or "." in name:
         return name
     glyph = icon_name(name)
-    return glyph if any((path / f"{glyph}.svg").is_file() for path in search_paths()) else name
+    if any((path / f"{glyph}.svg").is_file() for path in search_paths()):
+        return glyph
+    # An installed system: the glyphs live in the icon theme (Prairie), not beside the package.
+    try:
+        from gi.repository import Gdk, Gtk
+
+        display = Gdk.Display.get_default()
+        if display is not None and Gtk.IconTheme.get_for_display(display).has_icon(glyph):
+            return glyph
+    except (ImportError, ValueError):
+        pass
+    return name
 
 
 #: The name the package exports: `luma_appkit.lumaui_icon("share-2")`.

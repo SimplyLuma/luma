@@ -610,8 +610,9 @@ export class TabletTasks {
             this.home._gestureBar.set_position(m.x, m.y + m.height - 28 * this.home._scale);
             this.home._gestureBar.set_size(m.width, 28 * this.home._scale);
         }
-        if (this.home._gestureBar) this.home._gestureBar.visible = this.enabled
-            ? !Main.sessionMode.isLocked && !this._switcherPopup : this.home.mode === 'mobile' && !Main.sessionMode.isLocked;
+        // The bar steps aside for an application that asked for fullscreen.
+        if (this.home._gestureBar) this.home._gestureBar.visible = !this.home._barsStepAside?.() && (this.enabled
+            ? !Main.sessionMode.isLocked && !this._switcherPopup : this.home.mode === 'mobile' && !Main.sessionMode.isLocked);
         if (!this.enabled) this.closeOverlay();
         this.updateInk();
     }
@@ -874,6 +875,12 @@ export class HandheldBackNavigation {
             startY >= m.y + 44 * scale && startY < m.y + m.height - 28 * scale;
     }
     goBack() {
+        // Back first puts an open on-screen keyboard away, as on Android;
+        // the application gets Back once the keyboard is down.
+        if (Main.keyboard?.visible) {
+            Main.keyboard.close();
+            return;
+        }
         const app = Shell.WindowTracker.get_default().get_window_app(this.window);
         const appId = app?.get_id() ?? '';
         const wmClass = this.window.get_wm_class()?.toLowerCase() ?? '';

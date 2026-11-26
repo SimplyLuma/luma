@@ -16,9 +16,10 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {peekNotificationLip} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
 import {QuickMenuToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {SwipeTracker} from 'resource:///org/gnome/shell/ui/swipeTracker.js';
-import {displayDensity, hiddenFromHome, homeLayout, inkFor, pageProgress, statusGlyph, visiblePageRange} from './layout.js';
+import {barsStepAside, displayDensity, hiddenFromHome, homeLayout, inkFor, pageProgress, statusGlyph,
+    visiblePageRange} from './layout.js';
 import {bottomInset} from './keycap.js';
-import {readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
+import {bottomCornerClearance, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
 import {HandheldPowerButton} from './powerButton.js';
 import {CallTakeover} from './incomingCall.js';
 import {reconcileGrid} from './grid.js';
@@ -37,22 +38,22 @@ const PATH = '/org/project_luma/ShellState1';
 const GESTURE_HEIGHT = 28;
 // Logical height of the handheld status bar drawn over applications.
 const STATUS_HEIGHT = 44;
-// Interval between status-ink samples while the screen repaints.
+// Quiet time after the last repaint before status ink is sampled.
 const INK_SAMPLE_MS = 400;
-
-// Pick one stage pixel; GJS returns the colour alone or after the boolean.
-function pickColor(screenshot, x, y) {
-    return new Promise((resolve, reject) => screenshot.pick_color(x, y, (source, result) => {
-        try {
-            const value = source.pick_color_finish(result);
-            resolve(Array.isArray(value) ? value[value.length - 1] : value);
-        } catch (error) { reject(error); }
-    }));
-}
+// Longest a sample waits while the screen keeps repainting (video, a game).
+const INK_SETTLE_MAX_MS = 2000;
+// How long bars peeked over a fullscreen application stay after the pull.
+const PEEK_MS = 3000;
 
 function move(actor, parent) {
     actor.get_parent()?.remove_child(actor);
     parent.add_child(actor);
+}
+
+// MetaWindow:client-fullscreen (Mutter 0049): the application itself asked
+// for fullscreen. An older Mutter has no such property.
+function clientFullscreen(window) {
+    return Boolean(window?.get_client_fullscreen?.());
 }
 
 function button(name, onClick, styleClass = '') {
@@ -269,6 +270,7 @@ export class Presentation {
             this._updateStatusStyle();
             this._editor.syncVisibility();
             this._tasks?.sync();
+            this._syncBars();
             if (!this._home.visible) this._editor.setEditing(false);
         });
         // Ink follows what the screen paints under the bar; sampling stops
@@ -690,6 +692,7 @@ export class Presentation {
     }
 
     _leaveHandheld() {
+        this._endPeek();
         this._setHandheldQuickOptions(false);
         this._setStatusWindow(null);
         this._home.hide();
@@ -704,11 +707,13 @@ export class Presentation {
             window.disconnect(saved.identityId);
             saved.keepIds?.forEach(id => window.disconnect(id));
             if (saved.keepSource) GLib.source_remove(saved.keepSource);
-            if (!saved.fullscreen) window.unmake_fullscreen();
+            // A window whose application asked for fullscreen stays fullscreen.
+            const fullscreen = saved.fullscreen || clientFullscreen(window);
+            if (!fullscreen) window.unmake_fullscreen();
             if (!saved.maximized) window.unmaximize();
             // A window first configured in Mobile has no earlier windowed
             // rectangle. Let Mutter/client defaults restore it on Desktop.
-            if (!saved.fullscreen && !saved.maximized && saved.rect.width > 0 && saved.rect.height > 0)
+            if (!fullscreen && !saved.maximized && saved.rect.width > 0 && saved.rect.height > 0)
                 window.move_resize_frame(false, saved.rect.x, saved.rect.y,
                     saved.rect.width, saved.rect.height);
         }
@@ -746,10 +751,19 @@ export class Presentation {
     // the thumb gap; Desktop keeps nothing.
     keyboardInset() {
         const monitor = Main.layoutManager.keyboardMonitor;
-        if (this.mode === 'desktop' || !monitor)
+        if (!monitor)
             return 0;
+        // The display profile describes the primary (built-in) panel only.
+        // Insets are logical pixels; the layout monitor is in stage pixels.
+        const profile = monitor === Main.layoutManager.primaryMonitor ? this._displayGeometry : null;
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const corner = bottomCornerClearance(profile,
+            {width: monitor.width / scale, height: monitor.height / scale});
+        if (this.mode === 'desktop')
+            return corner;
         const locked = Main.sessionMode.isLocked || Main.sessionMode.isGreeter;
-        return bottomInset(monitor, this.mode === 'mobile', locked ? 0 : GESTURE_HEIGHT);
+        return bottomInset(monitor, this.mode === 'mobile', locked ? 0 : GESTURE_HEIGHT,
+            corner);
     }
 
     _watchInitialConfigure(window) {
@@ -816,9 +830,60 @@ export class Presentation {
             // unmaximizes it) is put back.
             this._windows.get(window).keepIds = ['notify::fullscreen', 'notify::maximized-horizontally',
                 'notify::maximized-vertically'].map(signal => window.connect(signal, () => this._queueKeep(window)));
+            // An application that asks for fullscreen in a side-by-side pair
+            // takes the whole screen.
+            if (typeof window.get_client_fullscreen === 'function') {
+                this._windows.get(window).keepIds.push(window.connect('notify::client-fullscreen', () => {
+                    if (clientFullscreen(window) && this._tasks.groupFor(window)) this._tasks.fill(window);
+                }));
+            }
         }
         if (!this._tasks.manage(window)) window.make_fullscreen();
         return true;
+    }
+
+    // Tablet and Mobile give the screen to an application that asked for
+    // fullscreen itself (a game, a video): the status bar and the home gesture
+    // bar step aside until it leaves fullscreen or Home opens. A pull from the
+    // top edge peeks them (StatusPulls).
+    _barsStepAside(peek = this._barsPeek) {
+        return barsStepAside(this.mode, {clientFullscreen: clientFullscreen(this._statusWindow),
+            home: this._home.visible, peek: Boolean(peek)});
+    }
+
+    _syncBars() {
+        if (this._destroyed) return;
+        const unlocked = !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter;
+        this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
+        this._syncGestureVisibility();
+        this._tasks?.sync();
+    }
+
+    // Peeked bars stay while the pull lasts (holding) and PEEK_MS after it,
+    // longer while something opened from them is open.
+    peekBars(holding) {
+        if (this._peekSource) GLib.source_remove(this._peekSource);
+        this._peekSource = 0;
+        this._barsPeek = true;
+        if (!holding) {
+            this._peekSource = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PEEK_MS, () => {
+                const menus = Main.panel.statusArea;
+                if (menus.quickSettings.menu.isOpen || menus.dateMenu.menu.isOpen || this._statusPulls?.owner ||
+                    this._handheldOptions?.isOpen || peekNotificationLip()?.isOpen)
+                    return GLib.SOURCE_CONTINUE;
+                this._peekSource = 0;
+                this._barsPeek = false;
+                this._syncBars();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        this._syncBars();
+    }
+
+    _endPeek() {
+        if (this._peekSource) GLib.source_remove(this._peekSource);
+        this._peekSource = 0;
+        this._barsPeek = false;
     }
 
     _syncStatusCompositing() {
@@ -884,7 +949,7 @@ export class Presentation {
             if (unlocked) this._loanStatus();
             else this._releaseStatus();
         }
-        this._status.visible = this.mode !== 'desktop' && unlocked;
+        this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
         this._syncGestureVisibility();
         if (!unlocked) { this._home.hide(); this._handheldOptions.close(); }
         if (!unlocked) this._editor.setEditing(false);
@@ -895,7 +960,7 @@ export class Presentation {
     _syncGestureVisibility() {
         this._gestureBar.reactive = this.mode !== 'mobile';
         this._gestureBar.visible = !this._destroyed && this.mode !== 'desktop' &&
-            !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter &&
+            !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter && !this._barsStepAside() &&
             !Main.panel.statusArea.quickSettings.menu.isOpen && !peekNotificationLip()?.isOpen;
         // The home gesture stays reachable above the on-screen keyboard,
         // which keeps keyboardInset() clear for it.
@@ -930,8 +995,11 @@ export class Presentation {
             for (const signal of ['notify::gtk-unique-bus-name', 'notify::gtk-window-object-path'])
                 this._statusWindowSignals.push([window, window.connect(signal, bind)]);
             this._statusWindowSignals.push([window, window.connect('unmanaged', () => this._setStatusWindow(null))]);
+            if (typeof window.get_client_fullscreen === 'function')
+                this._statusWindowSignals.push([window, window.connect('notify::client-fullscreen', () => this._syncBars())]);
         }
         bind();
+        this._syncBars();
     }
 
     _updateStatusStyle() {
@@ -947,33 +1015,53 @@ export class Presentation {
     }
 
     _queueInkSample() {
-        if (this._inkSampleSource || this._inkSampling || this._home.visible || !this._statusWindow ||
+        if (this._inkSampling || this._home.visible || !this._statusWindow || !this._status.visible ||
             this.mode === 'desktop' || Main.sessionMode.isLocked || Main.sessionMode.isGreeter)
             return;
-        this._inkSampleSource = GLib.timeout_add(GLib.PRIORITY_LOW, INK_SAMPLE_MS, () => {
+        // Sample once the stage has settled. Every pick repaints the stage off
+        // screen and reads it back on the compositor thread, about a frame
+        // each, so sampling while content moves (a scroll, an animation)
+        // dropped a run of frames every INK_SAMPLE_MS. Content that never
+        // stops painting is still sampled every INK_SETTLE_MAX_MS.
+        const now = GLib.get_monotonic_time() / 1000;
+        this._inkSampleLastPaintAt = now;
+        if (this._inkSampleSource) return;
+        this._inkSampleQueuedAt = now;
+        const sampleWhenDue = () => {
+            const current = GLib.get_monotonic_time() / 1000;
+            const due = Math.min(this._inkSampleLastPaintAt + INK_SAMPLE_MS,
+                this._inkSampleQueuedAt + INK_SETTLE_MAX_MS);
+            if (current < due) {
+                this._inkSampleSource = GLib.timeout_add(GLib.PRIORITY_LOW,
+                    Math.ceil(due - current), sampleWhenDue);
+                return GLib.SOURCE_REMOVE;
+            }
             this._inkSampleSource = 0;
             this._sampleInk();
             return GLib.SOURCE_REMOVE;
-        });
+        };
+        this._inkSampleSource = GLib.timeout_add(GLib.PRIORITY_LOW, INK_SAMPLE_MS, sampleWhenDue);
     }
 
     // Applications without an explicit hint (Android, X11, other toolkits)
     // get ink for the colour under the bar: its top pixel row, clear of the
     // clock, indicators and the centred island. The gesture handle follows
     // the bottom row beside it.
-    async _sampleInk() {
+    _sampleInk() {
         const display = Main.layoutManager.primaryMonitor;
         if (!display || this._home.visible || !this._statusWindow || this.mode === 'desktop') return;
         this._inkSampling = true;
         try {
             this._screenshot ??= new Shell.Screenshot();
             const edge = Math.round(this._scale ?? 1);
-            const pick = (fraction, y) => pickColor(this._screenshot, display.x + Math.round(display.width * fraction), y);
-            const colors = [], bottom = [];
-            for (const fraction of [0.06, 0.3, 0.7, 0.94])
-                colors.push(await pick(fraction, display.y + edge));
-            for (const fraction of [0.06, 0.94])
-                bottom.push(await pick(fraction, display.y + display.height - 1 - edge));
+            const point = (fraction, y) => [display.x + Math.round(display.width * fraction), y];
+            const points = [0.06, 0.3, 0.7, 0.94].map(fraction => point(fraction, display.y + edge));
+            points.push(...[0.06, 0.94].map(fraction => point(fraction,
+                display.y + display.height - 1 - edge)));
+            const pixels = this._screenshot.pick_colors(new GLib.Variant('a(ii)', points))?.deep_unpack();
+            if (pixels?.length !== points.length) throw Error('Status ink capture failed');
+            const colors = pixels.slice(0, 4).map(([red, green, blue]) => ({red, green, blue}));
+            const bottom = pixels.slice(4).map(([red, green, blue]) => ({red, green, blue}));
             const sampled = {all: inkFor(colors), left: inkFor(colors.slice(0, 2)),
                 right: inkFor(colors.slice(2)), bottom: inkFor(bottom)};
             if (!this._destroyed && JSON.stringify(sampled) !== JSON.stringify(this._sampledInk)) {
@@ -1140,6 +1228,13 @@ export class Presentation {
         this._homeIconSize = this._layout.iconSize ?? 60;
         if (this._layout.compact) this._home.add_style_class_name('compact-home');
         else this._home.remove_style_class_name('compact-home');
+        // A dense compact grid keeps fixed widget text; a roomy one sizes its
+        // values from the layout (widgetFontSize) on each widget below and
+        // keeps its text roles on the type scale (roomy-home).
+        if (this._layout.compact && !this._layout.widgetFontSize) this._home.add_style_class_name('dense-home');
+        else this._home.remove_style_class_name('dense-home');
+        if (this._layout.compact && this._layout.widgetFontSize) this._home.add_style_class_name('roomy-home');
+        else this._home.remove_style_class_name('roomy-home');
         let metrics = {};
         if (this._apps.length) {
             const probe = this._appButton(this._apps[0]);
@@ -1199,6 +1294,9 @@ export class Presentation {
                 const host = this._widgetHosts.get(record.id);
                 const item = record.kind === 'app' ? this._appButton(info) : host.createActor();
                 item.clip_to_allocation = true;
+                // The widget sheet's em sizes follow this base.
+                if (record.kind === 'widget' && layout.widgetFontSize)
+                    item.set_style(`font-size: ${layout.widgetFontSize}px;`);
                 pageView.add_child(item);
                 const inset = record.kind === 'widget' ? (layout.compact ? 3 : (host.gap ?? 12) / 2) : 0;
                 item.set_position((layout.inset + (rtl ? layout.columns - record.x - record.w : record.x) * cellWidth + inset) * scale,
@@ -1379,6 +1477,7 @@ export class Presentation {
         if (this._rebuildSource) GLib.source_remove(this._rebuildSource);
         if (this._inkSampleSource) GLib.source_remove(this._inkSampleSource);
         if (this._visibilitySource) GLib.source_remove(this._visibilitySource);
+        this._endPeek();
         for (const [object, id] of this._signals) object.disconnect(id);
         this._editor.destroy();
         this._pageSwipe.destroy();

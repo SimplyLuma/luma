@@ -80,7 +80,7 @@ export class SwitcherDrag {
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         };
         pan.connect('may-recognize', () => !popup.travelling && !popup.leaving &&
-            !this.home._tasks._activeDrag && card.window.can_close());
+            !this.home._tasks._activeDrag && (card.window?.can_close() ?? card.canClose?.() ?? false));
         pan.connect('recognize', () => {
             card.remove_all_transitions();
             origin = card.translation_y; opacity = card.opacity; distance = 0;

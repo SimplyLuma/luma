@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/SimplyLuma/luma/devices/boot.schema.json",
+  "$id": "https://gitlab.com/simplyluma/luma/-/raw/main/devices/boot.schema.json",
   "title": "Luma device boot policy (devices/<vendor>/<codename>/boot.toml)",
   "type": "object",
   "additionalProperties": false,

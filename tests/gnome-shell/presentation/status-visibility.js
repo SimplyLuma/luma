@@ -22,7 +22,7 @@ function fixture(mode = 'mobile') {
     const p = new context.Fixture();
     Object.assign(p, {mode, _status: {visible: false}, _home: {visible: false, hide() {this.visible = false;}},
         _windows: new Map(), _handheldOptions: {close() {}}, _editor: {setEditing() {}, syncVisibility() {}},
-        _tasks: {setMode() {}}, _syncGestureVisibility() {},
+        _tasks: {setMode() {}}, _syncGestureVisibility() {}, _barsStepAside() {return false;},
         _loanStatus() {this.loaned = true;}, _releaseStatus() {this.loaned = false;},
         hooks: new Map(), _connect(object, name, callback) {this.hooks.set(object === Main.sessionMode ? `session:${name}` : `shield:${name}`, callback);},
     });

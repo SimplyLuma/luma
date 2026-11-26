@@ -11,6 +11,8 @@ from luma_appkit.bar_share import ShareSheet, ShareSubject, ShareTarget
 from luma_appkit.bar_panel import PanelRow, panel_list
 from native_footer import NativeFooter
 from native_signin import SignInPanel, is_signin
+from native_extension_prompt import ExtensionPromptPanel, is_extension_prompt
+from native_extensions import NativeExtensions, extension_rows, rows_signature
 from native_address_focus import AddressEdit
 
 
@@ -40,6 +42,19 @@ def address_control(item, size):
 register_item(BrowserAddress, address_control)
 
 
+@dataclass
+class ExtensionBarItem:
+    widget: Gtk.Widget
+
+
+def extension_control(item, size):
+    # A pinned extension's own icon; LumaUI owns its place in the bar.
+    return item.widget
+
+
+register_item(ExtensionBarItem, extension_control)
+
+
 # Below these widths a browser window folds its sidebar away (compact) and
 # then becomes the phone composition.
 COMPACT_WIDTH = 900
@@ -66,6 +81,7 @@ class ResponsiveChrome:
         self.scroll_direction = 0
         self.signin = None
         self.signin_answered = None
+        self.extensions = host.extensions = NativeExtensions(host)
         self.center = ActionCenter().attach(host.page_layers)
         self.center.set_name('viola-page-bar')
         self.center.bar.add_css_class('viola-page-bar-motion')
@@ -97,6 +113,12 @@ class ResponsiveChrome:
         host.address_field.set_size_request(100 if host.mini else 180, 36)
         host.toolbar.set_visible(False)
         host.new_tab = host.sidebar.new_tab_row
+        self.tv = None
+        if not host.mini:
+            from native_tv import TvChrome
+            self.tv = TvChrome(self)
+            if hasattr(self.center, 'tv_open'):   # a LumaUI with the TV bar on demand
+                self.center.connect('notify::tv-demand', lambda *_a: self.tv_changed())
         self.render(force=True)
         host.add_tick_callback(self.allocated)
         # The bar folds a grown panel on Esc in its capture phase; on the
@@ -105,7 +127,44 @@ class ResponsiveChrome:
         signin_keys.connect('key-pressed', self.signin_key)
         host.add_controller(signin_keys)
 
+    def on_tv(self):
+        return self.tv is not None and self.tv.active
+
+    def tv_changed(self):
+        """TV posture began or ended: the page is the whole screen, and the bar is on demand."""
+        tv = self.on_tv()
+        layout = self.host.sidebar_layout
+        layout.hide_peek()
+        self.host.toggle.set_visible(not tv and not self.phone)
+        layout.fixed.set_visible(not tv and not self.compact and not layout.collapsed)
+        layout.handle.set_visible(not tv and not self.compact and not layout.collapsed)
+        layout.edge.set_visible(not tv and not self.compact and layout.collapsed)
+        self.bar_hidden = False
+        self.center.bar.remove_css_class('viola-bar-tucked')
+        self.center.bar.set_visible(True)
+        finding = self.finding()
+        if finding:
+            self.host.find.view.hold()
+        self.center.close_search()
+        self.center.fold()
+        self.panel = None
+        self.render(force=True)
+        if finding:
+            self.host.find.view.rebuilt()
+        self.update_bar_handle()
+        # The page is Viola's own TV presentation, the whole screen: LumaUI's TV frame
+        # (the title and clock strip) leaves a window showing a TV stage alone.
+        from luma_appkit import tv_frame
+        (self.host.page_layers.add_css_class if tv else self.host.page_layers.remove_css_class)('lumaui-tv-stage')
+        tv_frame.schedule(self.host)
+        if tv:
+            focus = self.host.get_focus()
+            if focus is None or isinstance(focus, Gtk.Editable):
+                self.host.page.grab_focus()   # the remote starts on the page; no keyboard until asked
+
     def allocated(self, *_):
+        if self.finding():
+            self.host.find.view.fit()
         if self.host.mini:
             # Keep the same retained bar/editor. Optional navigation and
             # downloads remain in the browser menu when the popup is narrow.
@@ -113,7 +172,7 @@ class ResponsiveChrome:
             for widget in (self.host.forward, self.host.reload, self.download_anchor):
                 widget.set_visible(not dense)
             return GLib.SOURCE_CONTINUE
-        phone = not self.host.mini and 0 < self.host.get_width() < PHONE_WIDTH
+        phone = not self.host.mini and not self.on_tv() and 0 < self.host.get_width() < PHONE_WIDTH
         compact = not self.host.mini and 0 < self.host.get_width() < COMPACT_WIDTH
         if phone != self.phone or compact != self.compact:
             focused = self.host.get_focus()
@@ -131,21 +190,34 @@ class ResponsiveChrome:
             if self.host.phone_device:
                 self.host.title_bar.set_visible(not phone)
             self.host.set_phone_bleed(phone)
-            layout.fixed.set_visible(not compact and not layout.collapsed)
-            layout.handle.set_visible(not compact and not layout.collapsed)
-            layout.edge.set_visible(not compact and layout.collapsed)
+            tv = self.on_tv()
+            layout.fixed.set_visible(not tv and not compact and not layout.collapsed)
+            layout.handle.set_visible(not tv and not compact and not layout.collapsed)
+            layout.edge.set_visible(not tv and not compact and layout.collapsed)
             self.query_generation += 1
+            finding = self.finding()
+            if finding:
+                # The row is rebuilt for the new layout; find stays open.
+                self.host.find.view.hold()
             self.center.close_search()
             self.center.fold()
             self.panel = None
             self.render(force=True)
-            if edit is not None:
+            if finding:
+                self.host.find.view.rebuilt()
+            elif edit is not None:
                 self.restore_address_edit(edit)
             elif focused is not None and not focused.get_mapped():
                 self.host.page.grab_focus()
         return GLib.SOURCE_CONTINUE
 
+    def finding(self):
+        find = getattr(self.host, 'find', None)
+        return bool(find and find.active)
+
     def capture_address_edit(self):
+        if self.finding():
+            return None
         if self.center.searching:
             field = self.host.get_focus()
             if isinstance(field, Gtk.Editable) and field.is_ancestor(self.center.entry_row):
@@ -189,11 +261,12 @@ class ResponsiveChrome:
         self.render_bar(force=force)
         self.sync_signin()
 
-    # A site's sign-in grows from the bar until it is answered: a fold without
-    # an answer (a rebuilt bar, a hidden bar, a click away) grows it again.
+    # A site's sign-in or an extension prompt grows from the bar until it is
+    # answered: a fold without an answer (a rebuilt bar, a hidden bar, a click
+    # away) grows it again.
     def sync_signin(self):
         prompt = (self.host.state or {}).get('permissionPrompt')
-        if not is_signin(prompt) or prompt['id'] == self.signin_answered:
+        if not (is_signin(prompt) or is_extension_prompt(prompt)) or prompt['id'] == self.signin_answered:
             if self.signin is not None and self.center.grown == 'signin':
                 self.signin = None
                 self.center.fold()
@@ -201,7 +274,8 @@ class ResponsiveChrome:
         if self.signin is not None and self.signin.prompt_id == prompt['id'] and self.center.grown == 'signin':
             return
         self.reveal_bar()
-        self.signin = SignInPanel(prompt, self.answer_signin)
+        self.signin = (SignInPanel(prompt, self.answer_signin) if is_signin(prompt)
+                       else ExtensionPromptPanel(prompt, self.answer_extension))
         self.center.grow('signin', self.signin, on_fold=self.signin_folded)
         self.panel = 'signin'
         GLib.idle_add(lambda: (self.signin is not None and self.signin.grab_focus(), False)[1])
@@ -230,6 +304,13 @@ class ResponsiveChrome:
         if self.center.grown == 'signin':
             self.center.fold()
 
+    def answer_extension(self, key, accepted):
+        self.signin_answered = key
+        self.signin = None
+        self.host.send('permission:respond', {'id': key, 'decision': 'allow' if accepted else 'dismiss'})
+        if self.center.grown == 'signin':
+            self.center.fold()
+
     def render_bar(self, *, force=False):
         state = self.host.state or {}
         self.update_bar_handle()
@@ -252,9 +333,14 @@ class ResponsiveChrome:
         # Desktop navigation sensitivity is updated on the retained buttons
         # by render_state. Rebuilding that bar would unparent a focused entry
         # exactly when New Tab delivers its first state.
-        signature = (self.phone, state.get('canGoBack') if self.phone else None,
-                     state.get('canGoForward') if self.phone else None,
-                     len(tabs) if self.phone else None)
+        tv = self.on_tv()
+        if self.tv is not None:
+            self.tv.state_changed(state)
+        signature = (self.phone, tv, state.get('canGoBack') if self.phone or tv else None,
+                     state.get('canGoForward') if self.phone or tv else None,
+                     len(tabs) if self.phone or tv else None,
+                     (url, state.get('activeTitle'), self.tv.saved(state)) if tv else None,
+                     rows_signature(extension_rows(state)))
         if not force and signature == self.signature:
             if self.phone and self.search and not self.center.searching:
                 self.search.set_text('' if url == 'about:blank' else url)
@@ -269,6 +355,9 @@ class ResponsiveChrome:
         self.query_generation += 1
         self.panel = None
         domain = urlsplit(url).netloc if url.startswith(('https://', 'http://')) else ''
+        if tv:
+            self.render_tv(state)
+            return
         if not self.phone:
             self.render_desktop(state)
             return
@@ -283,6 +372,26 @@ class ResponsiveChrome:
                       on_activate=self.show_tabs),
             BarAction('ellipsis', tooltip='More', on_activate=self.show_more),
         ], fill=True)
+        if self.finding():
+            self.host.find.view.rebuilt()
+
+    def render_tv(self, state):
+        url = state.get('activeUrl', '')
+        self.search = BarSearch('Search, or type an address', label='Address and search',
+                                text='' if url == 'about:blank' else url,
+                                on_change=self.changed, on_activate=self.navigate)
+        self.center.show_bar(self.tv.items(state))
+        children = []
+        child = self.center.bar_row.get_first_child()
+        while child is not None:
+            children.append(child)
+            child = child.get_next_sibling()
+        self.host.back, self.host.forward, self.host.reload = children[0], children[1], children[2]
+        self.share_anchor = children[-2]
+        self.download_anchor = None
+        self.host.menu_button = children[-1]
+        if self.finding():
+            self.host.find.view.rebuilt()
 
     def render_desktop(self, state):
         actions = [
@@ -294,8 +403,16 @@ class ResponsiveChrome:
             BarAction('rotate-cw', tooltip='Reload', on_activate=lambda: self.host.send('nav:reload')),
             BarAction('share-2', tooltip='Share page', on_activate=self.show_share),
             BarAction('download', tooltip='Downloads', on_activate=self.show_downloads),
-            BarAction('ellipsis', tooltip='Browser menu', on_activate=self.browser_menu),
         ]
+        # Pinned extensions keep their icon in the bar; the Extensions key
+        # lists every enabled one. Neither shows without extensions.
+        rows = [] if self.host.mini else extension_rows(state)
+        extension_items = [ExtensionBarItem(self.extensions.bar_button(row))
+                           for row in rows if row.get('pinned')][:4]
+        if rows:
+            extension_items.append(BarAction('blocks', tooltip='Extensions', on_activate=self.show_extensions))
+        actions += extension_items
+        actions.append(BarAction('ellipsis', tooltip='Browser menu', on_activate=self.browser_menu))
         if self.host.mini:
             actions.append(BarAction('', 'Open in Viola', primary=True, keep_label=True,
                 tooltip='Move this live page into the full browser',
@@ -308,13 +425,21 @@ class ResponsiveChrome:
         self.host.reload = self.host.address_field.get_next_sibling()
         self.share_anchor = self.host.reload.get_next_sibling()
         self.download_anchor = self.share_anchor.get_next_sibling()
-        self.host.menu_button = self.download_anchor.get_next_sibling()
+        following = self.download_anchor.get_next_sibling()
+        self.extensions_anchor = None
+        for index in range(len(extension_items)):
+            if index == len(extension_items) - 1:
+                self.extensions_anchor = following
+            following = following.get_next_sibling()
+        self.host.menu_button = following
         if self.host.mini:
             self.expand = self.host.menu_button.get_next_sibling()
             self.expand.set_visible(not getattr(self.host, 'developer_tools', False))
             if hasattr(self.host, 'mini_presentation'):
                 self.host.mini_presentation.expand = self.expand
         self.share_anchor.set_sensitive(state.get('activeUrl', '').startswith(('https://', 'http://')))
+        if self.finding():
+            self.host.find.view.rebuilt()
 
     def toggle_pin(self):
         state = self.host.state or {}
@@ -420,7 +545,7 @@ class ResponsiveChrome:
 
     def update_bar_handle(self):
         handle = self.bar_handle
-        shown = self.bar_hidden and not self.phone
+        shown = self.bar_hidden and not self.phone and not self.on_tv()
         handle.set_tooltip_text('Show address bar (Ctrl+L)')
         handle.update_property([Gtk.AccessibleProperty.LABEL], ['Show address bar'])
         if shown == handle.has_css_class('viola-bar-handle-shown') and handle.get_visible() == shown:
@@ -436,7 +561,7 @@ class ResponsiveChrome:
                         lambda: handle.set_visible(self.bar_hidden and not self.phone))
 
     def hide_bar(self):
-        if self.bar_hidden:
+        if self.bar_hidden or self.on_tv():
             return
         self.query_generation += 1
         self.host.address_suggestions.close()
@@ -468,8 +593,8 @@ class ResponsiveChrome:
         return None
 
     def page_scrolled(self, dx, dy):
-        if abs(dy) < abs(dx) or not dy:
-            return
+        if abs(dy) < abs(dx) or not dy or self.on_tv():
+            return  # (on a TV the bar is on demand: LumaUI puts it away)
         # Scrolling the page ends address editing before chrome retreats.
         if self.host.address_focused():
             self.host.address_suggestions.close()
@@ -491,6 +616,8 @@ class ResponsiveChrome:
 
     def focus_address(self):
         self.reveal_bar()
+        if self.finding():
+            self.host.find.close(refocus=False)
         self.center.open_search(self.search)
         # ActionCenter owns the live field; the BarSearch descriptor is the
         # resting well, not the hosted editor. Select after its focus idle.
@@ -577,11 +704,28 @@ class ResponsiveChrome:
                 PanelRow('Downloads', icon='download', on_activate=self.show_downloads),
                 PanelRow('Forward', icon='chevron-right', sensitive=bool(state.get('canGoForward')), on_activate=lambda: self.command('nav:forward')),
                 PanelRow('Reload', icon='rotate-cw', on_activate=lambda: self.command('nav:reload')),
+                PanelRow('Find on page', icon='search', on_activate=self.find_from_panel),
                 PanelRow('Unpin from top' if any(tab['id'] == state.get('activeTabId') for tab in state.get('favorites', [])) else 'Pin to top', icon='pin', on_activate=self.toggle_pin),
                 PanelRow('New private window', icon='eye-off', on_activate=self.host._new_private_window),
+                *([PanelRow('Extensions', icon='blocks', closes=False, on_activate=self.show_extensions)]
+                  if extension_rows(state) else []),
                 PanelRow('Browser menu', icon='ellipsis', on_activate=self.browser_menu)]
         self.center.grow('more', panel_list(rows, label='More'))
         self.panel = 'more'
+
+    def show_extensions(self):
+        # A row folds the panel itself; only a panel still grown folds here.
+        if self.center.grown == 'extensions':
+            self.center.fold(); self.panel = None
+            return
+        self.query_generation += 1
+        self.center.grow('extensions', self.extensions.panel,
+                         anchor=None if self.phone else getattr(self, 'extensions_anchor', None))
+        self.panel = 'extensions'
+
+    def find_from_panel(self):
+        self.center.fold(); self.panel = None
+        self.host.find.open()
 
     def command(self, channel):
         self.center.fold(); self.panel = None

@@ -2,7 +2,7 @@
 # Private experiment only. No composed pin or enabled service until Class D gates.
 Name:           luma-continuity
 Version:        0.1.0
-Release:        0.68.experiment%{?dist}
+Release:        0.69.experiment%{?dist}
 Summary:        Luma Connect experimental native device boundary
 License:        Apache-2.0
 BuildArch:      noarch
@@ -136,6 +136,19 @@ node shell/test-notification-export.mjs
 %{_datadir}/icons/hicolor/scalable/actions/luma-connect-*-symbolic.svg
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.69.experiment
+- Callers are held by their pidfd; a ProcessFD the bus names but doesn't
+  deliver is refused; only a bus that offers none falls back to the pid and
+  its start time.
+- Connect1 sends CompanionReplyRequested only to Connect's own verified
+  connections; a caller without a sandbox file must share this session's
+  filesystem. The agent's values are read by Connect, the person's programs,
+  and (enabled, phones-reachable, account only) Phone, Notes, Tasks and
+  Contacts.
+- Luma's launcher sandboxes (app-luma-* scopes, host D-Bus proxies) are
+  never native Connect1 callers. Native Connect is named by its app scope,
+  which is same-user trust.
+
 * Wed Nov 04 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.68.experiment
 - Connect in TV posture: sign-in, pairing and device pages for the remote,
   and the floating island.

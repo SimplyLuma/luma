@@ -5,7 +5,7 @@
 
 Name:           luma-android-runtime
 Version:        0.1.0
-Release:        1.luma.110%{?dist}
+Release:        1.luma.118%{?dist}
 Summary:        Project Luma integration for Android applications
 License:        Apache-2.0 AND GPL-3.0-or-later
 URL:            https://project-luma.local/android
@@ -133,13 +133,11 @@ for profile in config/profiles/*.conf; do
   install -D -m 0644 "$profile" \
     "%{buildroot}%{_datadir}/luma/android/profiles/$(basename "$profile")"
 done
-install -D -m 0644 config/hardware/fairphone-fp6-kernel-notes.sha256 \
-  %{buildroot}%{_datadir}/luma/android/hardware/fairphone-fp6-kernel-notes.sha256
 install -D -m 0644 config/fp6-software-weston.ini \
   %{buildroot}%{_datadir}/luma/android/fp6-software-weston.ini
 
 %check
-PYTHONPATH=%{buildroot}%{python3_sitelib} python3 %{SOURCE2} tests 148
+PYTHONPATH=%{buildroot}%{python3_sitelib} python3 %{SOURCE2} tests 158
 desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop %{buildroot}%{_datadir}/luma/desktop-overrides/applications/*.desktop
 
 %post
@@ -154,6 +152,8 @@ if ! install -p -m 0755 -- %{_libexecdir}/luma-waydroid-container "$runtime_entr
     exit 1
 fi
 /usr/sbin/restorecon %{_libexecdir}/luma-waydroid-container >/dev/null 2>&1 || :
+# Relabel built-in Binder nodes on a running system; boots get it from udev.
+/usr/sbin/restorecon /dev/binder /dev/hwbinder /dev/vndbinder >/dev/null 2>&1 || :
 /usr/bin/systemctl daemon-reload >/dev/null 2>&1 || :
 update-mime-database %{_datadir}/mime >/dev/null 2>&1 || :
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
@@ -222,6 +222,41 @@ update-desktop-database %{_datadir}/luma/desktop-overrides/applications >/dev/nu
 %{_unitdir}/luma-android-recover@.service
 
 %changelog
+* Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.118
+- The graphics watchdog re-reads only the two processes it already found
+  while both live on, instead of walking every process every 2 s (~2% of a
+  core on an idle phone)
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.117
+- Let any active local user run the package-session helper's fixed session
+  requests (input-policy, boot-from-charger-mode) without authentication;
+  installs, removals and package queries still require an administrator
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.116
+- Keep media-controller camera nodes (Intel IPU and other ISP capture) out of
+  the container and out of the world-writable device list
+
+* Sat Nov 14 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.115
+- Label built-in Binder devices binder_device_t instead of device_t
+
+* Sat Nov 14 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.114
+- Render Android on the Fairphone 6 GPU when its kernel is admitted or under qualification; keep the CPU renderer otherwise
+
+* Fri Nov 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.113
+- Admit FP6 kernels from the entry kernel-modules-luma-fp6 ships for its own kernel instead of a hand-edited list
+- Admit a kernel under on-phone qualification through a root-written, reboot-cleared digest marker
+- Latch the FP6 GPU fault at the first GMU firmware initialization timeout
+
+* Tue Nov 10 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.112
+- Skip the FP6 GPU watchdog and the container when the hardware gate is closed instead of failing them
+- Skip the Android session and its sign-in start on gated hardware; stop status probes from starting the container there
+- Bind the graphics watchdog to an active container
+
+* Sun Nov 08 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.111
+- Serve Android's session Binder services outside a user namespace so system_server's UID is admitted
+- Give Android a writable cgroup namespace so framework restarts end every app process
+- Apply the hardware profile's memory and task limits to Android's payload cgroup
+
 * Fri Nov 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.110
 - Retry app launches interrupted by Android recovery once.
 

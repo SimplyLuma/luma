@@ -36,20 +36,98 @@ fi
 ssh_cmd="ssh -i $DL_SSH_KEY -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$KNOWN_HOSTS"
 rs=(rsync --recursive --links --times --omit-dir-times --perms --chmod=D0755,F0644 --no-owner --no-group
     --partial-dir=.rsync-partial --timeout=600 -e "$ssh_cmd")
+fetch=("${rs[@]}")   # reads from the origin; never a dry run
 [ "$apply" = 1 ] || rs+=(--dry-run --itemize-changes)
 log() { printf '%s sync-origin: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# prune_repo PREFIX DESTINATION: delete from the origin the objects and static
+# deltas that no kept generation (DL_KEEP_GENERATIONS, the generations served
+# in the last DL_PRUNE_AFTER_HOURS) has. Deletion only (--existing with
+# --ignore-existing transfers nothing), so a prune never puts a summary ahead
+# of its objects. rsync merges the generations' file lists, so an object goes
+# only when every one of them lacks it. Skipped when the summary the origin
+# serves now is not one of the kept generations' summaries: then what the
+# origin's clients may need is unknown here, and nothing is deleted.
+prune_repo() {
+  local prefix=$1 destination=$2 generation_dir sources=() served_match=0
+  for generation_dir in ${DL_KEEP_GENERATIONS:-}; do
+    [ -f "$generation_dir/$prefix/config" ] || continue
+    sources+=("$generation_dir/$prefix/")
+  done
+  [ "${#sources[@]}" -gt 0 ] || { log "$prefix: no kept generation has this repository; origin not pruned"; return 0; }
+  rm -f "$work/served-summary"
+  "${fetch[@]}" "$DL_RSYNC_DEST:$destination/summary" "$work/served-summary" >/dev/null 2>&1 || true
+  if [ -f "$work/served-summary" ]; then
+    for generation_dir in "${sources[@]}"; do
+      cmp -s "$work/served-summary" "$generation_dir/summary" && { served_match=1; break; }
+    done
+  fi
+  [ "$served_match" = 1 ] ||
+    { log "$prefix: origin not pruned: its served summary is not in a kept generation"; return 0; }
+  "${rs[@]}" --existing --ignore-existing --delete-after \
+    --include 'objects/***' --include 'deltas/***' --exclude '*' \
+    "${sources[@]}" "$DL_RSYNC_DEST:$destination/"
+  log "$prefix: pruned to ${#sources[@]} served generation(s)"
+}
+
+# transfer_bytes RSYNC-ARGS...: bytes a transfer would write (dry run).
+transfer_bytes() {
+  "${rs[@]}" --dry-run --stats --no-human-readable "$@" |
+    sed -n 's/^Total transferred file size: \([0-9]*\) bytes$/\1/p'
+}
+
+# origin_space_check: refuse the upload unless the origin's file system has
+# room for it plus DL_ORIGIN_RESERVE_GIB. The origin's root timer writes
+# "<available bytes> <size bytes> <unix time>" to .luma-origin/space in the web
+# root every minute (config/os/origin/); the upload key itself cannot run df.
+# A budget alone (DL_MAX_GIB) does not see what else shares the disk: on
+# 2026-11-26 the budget said 18 of 25 GiB while the disk had 7 MiB left.
+origin_space_check() {
+  local need=0 part bytes file kind_dir kind channel prefix avail size stamp reserve
+  # Graph and key uploads are a few kilobytes and renamed into place; only
+  # repository and media uploads need the check.
+  [[ " $parts " =~ \ (repo|preview|media|media-tree)\  ]] || return 0
+  for part in $parts; do
+    case "$part" in
+      repo|preview)
+        local source=$generation/os/repo destination=$public_repo_destination
+        [ "$part" = preview ] && { source=$generation/os/preview-repo; destination=os/preview-repo; }
+        [ -f "$source/config" ] || continue
+        bytes=$(transfer_bytes --ignore-existing --exclude tmp/ --exclude state/ --exclude .lock "$source/" "$DL_RSYNC_DEST:$destination/")
+        need=$((need + ${bytes:-0})) ;;
+      media)
+        for file in $media; do need=$((need + $(stat -c %s "$file"))); done ;;
+      media-tree)
+        for kind_dir in "$MEDIA_TREE"/staff/* "$MEDIA_TREE"/public/*; do
+          [ -d "$kind_dir" ] || continue
+          kind=$(basename "$(dirname "$kind_dir")") channel=$(basename "$kind_dir")
+          prefix=$MEDIA_PUBLIC_PREFIX
+          [ "$kind" = staff ] && prefix=$MEDIA_STAFF_PREFIX
+          bytes=$(transfer_bytes --hard-links "$kind_dir/" "$DL_RSYNC_DEST:$prefix/$channel/")
+          need=$((need + ${bytes:-0}))
+        done ;;
+    esac
+  done
+  rm -f "$work/space"
+  "${fetch[@]}" "$DL_RSYNC_DEST:.luma-origin/space" "$work/space" >/dev/null 2>&1 ||
+    { log "upload refused: the origin reports no free space (.luma-origin/space; install config/os/origin/)"; exit 4; }
+  read -r avail size stamp <"$work/space" || true
+  [[ "$avail" =~ ^[0-9]+$ && "$size" =~ ^[0-9]+$ && "$stamp" =~ ^[0-9]+$ ]] ||
+    { log 'upload refused: unreadable origin space report'; exit 4; }
+  [ $(( $(date -u +%s) - stamp )) -le 900 ] ||
+    { log "upload refused: the origin space report is $(( ($(date -u +%s) - stamp) / 60 )) minutes old (timer stopped?)"; exit 4; }
+  reserve=$(( ${DL_ORIGIN_RESERVE_GIB:-2} * 1073741824 ))
+  [ $((need + reserve)) -le "$avail" ] ||
+    { log "upload refused: needs $((need / 1048576)) MiB + $((reserve / 1048576)) MiB reserve, origin has $((avail / 1048576)) MiB free of $((size / 1073741824)) GiB"; exit 4; }
+  log "origin space: upload $((need / 1048576)) MiB, $((avail / 1048576)) MiB free of $((size / 1073741824)) GiB"
+}
 
 sync_repo() {
   local source=$1 prefix=$2 destination=${3:-$2} file
   [ -f "$source/config" ] || { log "$prefix: no repository in this generation"; return 0; }
-  if [ "$prune" = 1 ]; then
-    # Deletion only (--existing with --ignore-existing transfers nothing): a
-    # prune never uploads, so it can never put a summary ahead of its objects.
-    "${rs[@]}" --existing --ignore-existing --delete-after --exclude tmp/ --exclude state/ --exclude .lock \
-      --exclude .rsync-partial/ "$source/" "$DL_RSYNC_DEST:$destination/"
-    log "$prefix: pruned to the served generation"
-    return 0
-  fi
   local immutable=("${rs[@]}")
   if [ "$prefix" = os/repo ] && [ -n "$public_repo_link_destination" ]; then
     immutable+=(--link-dest="$public_repo_link_destination")
@@ -67,6 +145,16 @@ sync_repo() {
   [ "${#last[@]}" -eq 0 ] || (cd "$source" && "${rs[@]}" --delay-updates --relative "${last[@]}" "$DL_RSYNC_DEST:$destination/")
   log "$prefix: uploaded"
 }
+
+# Retention before every upload, then the real free-space check.
+for part in $parts; do
+  case "$part" in
+    repo) prune_repo os/repo "$public_repo_destination" ;;
+    preview) prune_repo os/preview-repo os/preview-repo ;;
+  esac
+done
+[ "$prune" = 1 ] && { log "prune complete"; exit 0; }
+[ "$apply" = 1 ] && origin_space_check
 
 for part in $parts; do
   case "$part" in
@@ -114,7 +202,6 @@ for part in $parts; do
   esac
 done
 [ "$apply" = 1 ] || { log 'dry run: nothing uploaded'; exit 0; }
-[ "$prune" = 1 ] && { log 'prune complete'; exit 0; }
 
 # Verification through the origin's virtual host.
 #
@@ -124,8 +211,6 @@ done
 # compared by SHA-256 after a complete download: the tools image has coreutils
 # but not diffutils, and a pipe into a comparison that exits early makes curl
 # report a write failure instead of the real result.
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 failures=0
 fail() { log "$1"; failures=$((failures + 1)); }
 # Follow only the official immutable-object handoff. Custom origin Host routing

@@ -20,6 +20,8 @@ from luma_android.kernel import (
 GPU_FAULT_SIGNATURES = (
     b"hangcheck detected gpu lockup",
     b"Timeout waiting for GMU",
+    # The A810 failure starts here; OOB and hangcheck faults follow it.
+    b"GMU firmware initialization timed out",
 )
 
 
@@ -115,6 +117,8 @@ def monitor() -> int:
 
 def main() -> int:
     if sys.argv[1:] == ["--check"]:
+        # ExecCondition= of the watchdog and the container: 69 skips the unit
+        # without failing it, and the container still does not start.
         return 0 if (not is_fp6() or check_admission()) else 69
     if sys.argv[1:]:
         print("usage: luma-waydroid-fp6-gpu-watchdog [--check]", file=sys.stderr)

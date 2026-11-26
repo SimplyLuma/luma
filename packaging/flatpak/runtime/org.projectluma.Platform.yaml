@@ -23,6 +23,17 @@ rename:
 extension-overrides:
   org.projectluma.Platform.GL:
     versions: 44;1.4
+  # Cisco's OpenH264 binary (an extra-data extension: the device downloads it
+  # from Cisco when the extension is installed; scripts/depot/runtime/
+  # openh264-extension.sh). Its library directory comes before the runtime's
+  # own, so it replaces the noopenh264 stub for gstreamer1-plugin-openh264.
+  # Not autodownloaded: luma-openh264.service installs or removes it to
+  # follow luma-openh264 enable/disable.
+  org.projectluma.Platform.openh264:
+    directory: lib64/openh264
+    add-ld-path: extra
+    autodelete: true
+    no-autodownload: true
   org.projectluma.Platform.Locale:
     locale-subset: true
 
@@ -46,6 +57,13 @@ add-packages:
   - ibm-plex-mono-fonts
   # Media and documents used by first-party apps (Reel, Session, Canvas)
   - gst-editing-services
+  # Software H.264 encode and decode (openh264enc/openh264dec), linked to the
+  # runtime's noopenh264 placeholder; Cisco's binary replaces it from the
+  # org.projectluma.Platform.openh264 extension above
+  # (docs/design/media-codec-delivery.md). Hardware
+  # H.264/H.265 encode on Intel is GStreamer's va plugin with the iHD driver
+  # in org.projectluma.Platform.GL.default.
+  - gstreamer1-plugin-openh264
   # Client ABI for Tasks/Calendar/Contacts/Phone to use the existing host EDS
   # endpoints. The runtime removes the package's native factory/activation
   # executables below; profiles, identities and service ownership stay native.
@@ -75,6 +93,10 @@ cleanup-replace:
     to: "mkdir -p /usr/share/runtime/locale/$l/qt6 && mv $f /usr/share/runtime/locale/$l/qt6/\n    ln -sf ../../runtime/locale/$l/qt6/$f ."
 
 cleanup-append: |
+  # Mount point of org.projectluma.Platform.openh264 (bwrap cannot create it
+  # in the read-only /usr)
+  mkdir -p /usr/lib64/openh264
+
   # Luma: icon caches for the platform's own theme (file triggers do not run
   # for every theme in an install root)
   gtk-update-icon-cache -qf /usr/share/icons/Prairie
@@ -119,3 +141,23 @@ cleanup-append: |
   assert Path('/usr/share/icons/hicolor/scalable/actions/lumaui-tv-minimal-symbolic.svg').is_file()
   print('LumaUI TV kit (API level %d) PASS' % lumaui.LUMAUI_API_LEVEL)
   PY_TV
+
+  # Luma: OSTree exports every file with mtime 0, so the timestamp-checked
+  # bytecode in Fedora's Python packages never matches its source and, with
+  # /usr read-only, every app launch recompiles each module it imports (on a
+  # phone, a large part of an app's start). Hash-checked caches survive the
+  # export, as scripts/os/lib/prepare_python_bytecode.py makes them for the OS
+  # image. Last, so the imports above leave no timestamp caches behind; a
+  # module that does not compile keeps its old cache.
+  for d in /usr/lib/python3.* /usr/lib64/python3.*; do
+    [ -d "$d" ] || continue
+    python3 -m compileall -q -f -j0 -x '/(tests?|__pycache__)/' --invalidation-mode checked-hash "$d" || :
+  done
+  python3 - <<'PY_PYC'
+  import importlib.util, json, gi, luma_appkit
+  for module in (json, gi, luma_appkit):
+      with open(importlib.util.cache_from_source(module.__file__), 'rb') as f:
+          flags = int.from_bytes(f.read(8)[4:8], 'little')
+      assert flags & 1, f'{module.__name__}: timestamp-checked bytecode'
+  print('hash-checked Python bytecode PASS')
+  PY_PYC

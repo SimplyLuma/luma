@@ -205,18 +205,41 @@ def refresh_icon_cache() -> None:
                        check=False, capture_output=True)
 
 
-def write_launcher(application_id: str, name: str, comment: str, icon: str = "application-x-executable", startup_wm_class: str = "", terminal: bool = False, mime_types: list[str] | None = None) -> Path:
+def write_launcher(application_id: str, name: str, comment: str, icon: str = "application-x-executable", startup_wm_class: str = "", terminal: bool = False, mime_types: list[str] | None = None, hidden: bool = False) -> Path:
+    """The application's launcher in Applications.
+
+    A hidden launcher is not shown in Applications and opens no files: it is
+    there so a window the application opens is still known by its name and
+    icon, before the person decides to keep it.
+    """
     root = applications_root()
     root.mkdir(mode=0o755, parents=True, exist_ok=True)
-    destination = root / f"org.projectluma.Installed.{application_id}.desktop"
-    mime_types = list(dict.fromkeys(mime for mime in (mime_types or []) if MIME_TYPE.fullmatch(mime)))
-    contents = "\n".join((
+    destination = root / f"{LAUNCHER_PREFIX}{application_id}.desktop"
+    mime_types = [] if hidden else list(dict.fromkeys(mime for mime in (mime_types or []) if MIME_TYPE.fullmatch(mime)))
+    contents = launcher_contents(application_id, name, comment, icon, startup_wm_class, terminal, mime_types, hidden)
+    temporary = destination.with_suffix(".desktop.partial")
+    temporary.write_text(contents, encoding="utf-8")
+    temporary.chmod(0o644)
+    temporary.replace(destination)
+    refresh_icon_cache()
+    register_handlers(destination, mime_types)
+    return destination
+
+
+LAUNCHER_PREFIX = "org.projectluma.Installed."
+CAPSULE_LAUNCH = "/usr/bin/luma-capsule-launch"
+
+
+def launcher_contents(application_id: str, name: str, comment: str, icon: str, startup_wm_class: str,
+                      terminal: bool, mime_types: list[str], hidden: bool) -> str:
+    """The launcher write_launcher writes, as text."""
+    return "\n".join((
         "[Desktop Entry]",
         "Type=Application",
         f"Name={name.replace(chr(10), ' ')}",
         f"Comment={comment.replace(chr(10), ' ')}",
         f"Icon={icon}",
-        f"Exec=/usr/bin/luma-capsule-launch {application_id}" + (" %U" if mime_types else ""),
+        f"Exec={CAPSULE_LAUNCH} {application_id}" + (" %U" if mime_types else ""),
         *([f"MimeType={';'.join(mime_types)};"] if mime_types else []),
         # A console payload asks the desktop for a terminal; claiming otherwise
         # launches it into a closed pipe, where it exits without ever drawing.
@@ -224,6 +247,7 @@ def write_launcher(application_id: str, name: str, comment: str, icon: str = "ap
         f"StartupNotify={'false' if terminal else 'true'}",
         *([f"StartupWMClass={startup_wm_class}"] if startup_wm_class and not any(c in startup_wm_class for c in "\n\r\x00") else []),
         "Categories=Utility;",
+        *(["NoDisplay=true"] if hidden else []),
         "X-Luma-Managed=true",
         "Actions=Uninstall;",
         "",
@@ -232,13 +256,37 @@ def write_launcher(application_id: str, name: str, comment: str, icon: str = "ap
         f"Exec=/usr/bin/luma-install --remove {quote_exec_argument(application_id)}",
         "",
     ))
-    temporary = destination.with_suffix(".desktop.partial")
-    temporary.write_text(contents, encoding="utf-8")
-    temporary.chmod(0o644)
-    temporary.replace(destination)
-    refresh_icon_cache()
-    register_handlers(destination, mime_types)
-    return destination
+
+
+def is_own_launcher(path: str | Path) -> bool:
+    """The launcher Luma wrote for an installed application, unchanged.
+
+    Its name is org.projectluma.Installed.ID, the installer keeps a record for
+    ID, and its text is exactly what write_launcher writes for the values it
+    carries: it starts /usr/bin/luma-capsule-launch ID and nothing else."""
+    path = Path(path)
+    name = path.name
+    if not name.startswith(LAUNCHER_PREFIX) or not name.endswith(".desktop"):
+        return False
+    application_id = name[len(LAUNCHER_PREFIX):-len(".desktop")]
+    if application_id != safe_id(application_id) or path.parent != applications_root():
+        return False
+    try:
+        record = read_record(application_id)
+        contents = path.read_text(encoding="utf-8")
+        entry = parse_desktop_entry(contents)
+        capsule = os.stat(CAPSULE_LAUNCH)
+    except (InstallerError, OSError, UnicodeError):
+        return False
+    if not isinstance(record, dict) or record.get("application_id") != application_id:
+        return False
+    if capsule.st_uid != 0 or capsule.st_mode & 0o022:
+        return False
+    expected = launcher_contents(
+        application_id, entry.get("Name", ""), entry.get("Comment", ""), entry.get("Icon", ""),
+        entry.get("StartupWMClass", ""), entry.get("Terminal") == "true", desktop_mime_types(contents),
+        entry.get("NoDisplay") == "true")
+    return contents == expected
 
 
 def command_name(command: str) -> str:

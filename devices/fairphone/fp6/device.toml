@@ -15,8 +15,49 @@ fastboot_product = "FP6"
 tag = "luma-fp6-alpha1-7.1.2-luma-fp-ims1.gmu2.selinux1"
 release = "7.1.2-luma-fp-ims1.gmu2.selinux1"
 config = "luma/fp6/alpha1/config-7.1.2-luma-fp-ims1.gmu2.selinux1"
+# Merged over config in order (scripts/kernel/build-fp6.sh).
+config_fragments = ["config/kernel/fp6.fragment"]
+# Applied over the tag in order (scripts/kernel/build-fp6.sh).
+patches = [
+  "patches/linux-milos/0002-drm-msm-a810-gmu-timeout-diagnostics.patch",
+  "patches/linux-milos/0004-drm-msm-a810-use-gen8-3-gmu-boot-rate.patch",
+  "patches/linux-milos/0039-iio-fp6-add-motion-environment-sensor-stack.patch",
+  "patches/linux-milos/0040-iio-imu-inv-icm42600-add-icm42630.patch",
+  "patches/linux-milos/0041-scsi-ufs-qcom-power-down-ufs-during-system-suspend-on-milos.patch",
+  "patches/linux-milos/0042-Input-eswin_eph861x-reset-the-controller-before-unmasking.patch",
+  "patches/linux-milos/0043-power-supply-qcom_battmgr-derive-SM8350-power_now-from-voltage-and-current.patch",
+]
 dtb = "qcom/milos-fairphone-fp6.dtb"
+# The boot DTB is the built dtb with these overlays (scripts/kernel/compose-fp6-dtb.sh).
 dtb_overlays = "luma/fp6/alpha1/dtb"
+# The package that brings this kernel to phones (its boot image and modules;
+# [boot_update]) and how the ARM nightly builds it when its release changes.
+package = "kernel-modules-luma-fp6"
+build = "scripts/devices/build-fp6-kernel-package.sh"
+
+[kernel.android_gpu]
+# Android GPU admission (scripts/kernel/fp6-android-gpu-admission.py). The
+# kernel build writes the /sys/kernel/notes sha256 of an admitted kernel into
+# kernel-modules-luma-fp6; luma-android-runtime refuses GPU-rendered Android on
+# any other FP6 kernel. The A810 GMU fails firmware initialization under
+# Android load (GMU start timeout, GPU_SET OOB timeouts, GPU and DPU
+# hangchecks): the IFPC-off kernel was revoked on 2026-08-15 after that
+# failure. Patch 0004 (Gen8.3 650 MHz GMU boot rate, after the 0002 timeout
+# diagnostics) passed one cold workload; 0003 (AHB fence range) broke the
+# native shell. See patches/linux-milos/README.md.
+required_patches = [
+  "patches/linux-milos/0002-drm-msm-a810-gmu-timeout-diagnostics.patch",
+  "patches/linux-milos/0004-drm-msm-a810-use-gen8-3-gmu-boot-rate.patch",
+]
+rejected_patches = ["patches/linux-milos/0003-drm-msm-a810-use-gen8-3-ahb-fence-range.patch"]
+# Set by `fp6-android-gpu-admission.py qualify` after the on-phone
+# qualification passes; "" = no kernel has passed.
+qualified_gpu_inputs = "3a677fbc9d995fdfea158333f9e79836a441b88f42d324f012409bddd5b64265"
+qualified_notes_sha256 = "bd0064a79692982e68a272389017eb4018cd58b7bd3b82787af5b7574859c617"
+# Stamped by `fp6-android-gpu-admission.py stamp`; CI fails when the [kernel]
+# inputs change without restamping.
+kernel_inputs = "b329e7ea7febfc0dcf21c514e7c29d0d58141f7c6106b75dd5f59a7e23a3492f"
+admitted = true
 
 [boot]
 config = "boot.toml"
@@ -27,10 +68,19 @@ config = "boot.toml"
 #  1-2: postmarketOS edge initramfs (postmarketos-initramfs 3.12.0-r0), unmodified.
 #  3:   Luma overlay: init_functions.sh, Luma kernel modules, ostree-prepare-root
 #       with its Fedora 44 libraries, and the boot theme.
+# ramdisk_sha256 is those three, from Alpha 1. Boot images for the shared ARM
+# image add a fourth (scripts/mobile/build-fp6-boot-image.sh): init_functions.sh,
+# the shared OSTree boot resolver (scripts/mobile/common/initramfs) and the
+# modem store seed (scripts/mobile/fp6-initramfs), which copies modemst1/2,
+# fsc, fsg and study into /var/lib/luma/rmtfs on the first `fastboot boot`,
+# before any normal boot lets the bootloader erase modemst. With an empty
+# /etc/fstab postmarketOS would mount the boot partition (LumaBoot) on /boot;
+# init_functions.sh leaves /boot on the root filesystem, where ostree writes
+# the boot entries the resolver reads.
 ramdisk_sha256 = "944489269addf33f8cd5e8f305ccc368573396e26df03dc6ea63970242659a82"
 base = "postmarketos-initramfs 3.12.0-r0"
 init_functions = "scripts/mobile/fp6-native-init-functions.sh"
-init_functions_sha256 = "64bbcd91dbdc0c6956cf79e40ad580ed089494b646acf824138ba57b6f997f4c"
+init_functions_sha256 = "46bdcf79081c76d9619ca2fdb6d94ff9e829090d4817de15e3ad24b50ced00c1"
 ostree_package = "ostree-2026.5-1.luma.2.fc44"
 ostree_source = "config/mobile/fp6-ostree-source.json"
 
@@ -38,8 +88,34 @@ ostree_source = "config/mobile/fp6-ostree-source.json"
 manifest = "firmware.manifest"
 manifest_sha256 = "79a3c9b336f43dc341953426f1e8fc1ebf6c07d24a997dfe5c04370f31c80d7b"
 files = 267
-# Where the OS keeps it on the phone: shared /var, outside the signed /usr.
-store = "/var/lib/luma/device-firmware"
+# Files no postmarketOS firmware package carries, also in luma-fp6-firmware
+# (listed in packaging/rpm/luma-fp6-firmware-extra.manifest):
+#  - qcom/milos/Fairphone (Gen. 6)-tplg.bin: AudioReach topology, BSD-3-Clause,
+#    built from Catcrafts/audioreach-topology (branch fp6) and shipped as
+#    fp6-tplg.bin by Catcrafts/fp6-img soc-fairphone-fp6-audio (pkgver 3,
+#    fp6-img 738148b5). q6apm requests it by the sound card's model name; without
+#    it the card does not instantiate.
+#  - qcom/milos/fairphone/fp6/aw88261_acf.bin: AW88261 speaker amplifier profile,
+#    from the same package.
+#  - luma/fp6-carrier-pdc/{dsds-la-milos,att-volte-qrel1695,
+#    tmo-commercial-qrel1695}.mbn: the DSDS platform, AT&T VoLTE and T-Mobile
+#    commercial modem configurations from the Fairphone 6 QREL1695 modem
+#    partition (modem_pr/mcfg/configs/mcfg_hw/generic/common/Milos/STANDALONE/
+#    LA/DSDS/mcfg_hw.mbn, mcfg_sw/generic/NA/ATT/VoLTE/mcfg_sw.mbn,
+#    mcfg_sw/generic/NA/TMO/Commercial/mcfg_sw.mbn), which
+#    luma-fp6-carrier-pdc loads.
+#  - ath11k/WCN6750/hw1.0/board-2.bin: linux-firmware's WCN6750 board file
+#    (the board-2.bin.zst of the set above) with one entry appended by
+#    scripts/packages/ath11k-board-add.py:
+#    bus=ahb,qmi-chip-id=1,qmi-board-id=255,variant=Fairphone_Gen_6, holding
+#    image/qca6750/bdwlan.elf of the same modem partition (sha256 def4230e...
+#    936ff1). The kernel asks for that variant; without the entry ath11k falls
+#    back to the generic board data and cannot transmit on 5 GHz or 6 GHz.
+#    The loader prefers the uncompressed file over board-2.bin.zst.
+# luma-fp6-firmware from the device repository, in the deployment's
+# /usr/lib/firmware. Alpha 1 kept it in shared /var/lib/luma/device-firmware;
+# the initramfs still verifies and uses that store when it exists.
+store = "/usr/lib/firmware"
 
 [install]
 guide = "INSTALL.md"
@@ -49,7 +125,43 @@ method = "fastboot"
 preserve = ["modemst1", "modemst2", "fsg", "fsc", "persist"]
 
 [updates]
-ostree_ref = "luma/1/aarch64/fairphone-fp6/nightly"
+# The one ARM OS commit; the device repository is a client-side layer.
+ostree_ref = "luma/1/aarch64/nightly"
+
+[device_repo]
+# Signed rpm-md repository (Luma OS Release key) with the Fairphone 6 platform:
+# kernel modules, firmware, platform services, IMS, eSIM and the modem stack.
+id = "luma-fairphone-fp6"
+url = "https://dl.simplyluma.com/os/devices/aarch64/fairphone-fp6/"
+replace = ["ModemManager", "ModemManager-glib", "libqmi", "libqmi-utils", "libcamera", "libcamera-ipa", "libcamera-gstreamer"]
+install = ["kernel-modules-luma-fp6", "luma-fp6-firmware", "luma-fp6-platform", "luma-fp6-carrier-adapter", "luma-imsd", "luma-esim-broker", "lpac-fp6", "qbootctl", "tqftpserv"]
+
+[boot_update]
+# kernel-modules-luma-fp6 carries the boot image of its own kernel build
+# (scripts/packages/build-kernel-modules-luma-fp6.sh --boot-image) in
+# /usr/lib/luma/device-boot/fairphone-fp6/, so the modules and the kernel that
+# loads them change together. luma-device-boot (luma-update) writes it to the
+# inactive slot, sets that slot active with qbootctl and restarts once; the
+# bootloader returns to the previous slot when the new kernel does not boot.
+# qbootctl switches every A/B pair, so all the others (dtbo, firmware) must be
+# identical on both slots; dtbo stays blank on both and is never written.
+package = "kernel-modules-luma-fp6"
+slots = "qbootctl"
+partitions = ["boot_a", "boot_b"]
+
+[kit]
+compatible = ["fairphone,fp6"]
+# The first start is `fastboot boot`, never a reboot: a normal first restart
+# lets the bootloader erase the modem settings (see INSTALL.md).
+flash = [
+  "flash userdata {userdata}",
+  "flash userdata {kit}",
+  "flash dtbo_a {dtbo}",
+  "flash dtbo_b {dtbo}",
+  "flash boot_a {boot}",
+  "flash boot_b {boot}",
+  "boot {boot}",
+]
 
 [[releases]]
 name = "alpha1"
@@ -58,3 +170,27 @@ boot_image = "https://dl.simplyluma.com/mobile/fp6/alpha1/luma-mobile-alpha1-fp6
 boot_image_sha256 = "6b93fa901d85152efb29e9a58874d040e86fcad597c4dae0c9b11c897cf1051b"
 system_image = "https://dl.simplyluma.com/mobile/fp6/alpha1/luma-mobile-alpha1-fp6-userdata.sparse.zst"
 system_image_sha256 = "75ab6f59c6013017a4fe32d68768f20996b4c57aaf3bbc7a7e5da13c67ba251f"
+
+# Device kit only: userdata is the nightly's generic phone userdata image.
+[[releases]]
+name = "kit-20261109-2-fix3"
+date = "2026-11-10"
+boot_image = "https://media.simplyluma.com/mobile/fp6/kit-20261109.2-fix3/luma-fp6-20261109.2-fix3-boot.bin"
+boot_image_sha256 = "bde6146e38e3cb5f55ff69d6b77511a4747e138985eceaf268688ca61fba7545"
+kit_image = "https://media.simplyluma.com/mobile/fp6/kit-20261109.2-fix3/luma-fp6-20261109.2-fix3-kit.sparse"
+kit_image_sha256 = "5d8019855d86335a2177b1f2cdb45308fef65168b437c3df08d2e202ba6f5185"
+dtbo_image = "https://media.simplyluma.com/mobile/fp6/kit-20261109.2-fix3/dtbo-blank.bin"
+dtbo_image_sha256 = "75c91b29d5522c8a97c779e50bc33f11e07ed37b2baa31c8c727016e92915c1d"
+guide = "https://media.simplyluma.com/mobile/fp6/kit-20261109.2-fix3/FLASHING.md"
+
+# Kernel patches 0041/0042 (system suspend), luma-fp6-platform 16, firmware 4.
+[[releases]]
+name = "kit-20261111-1"
+date = "2026-11-11"
+boot_image = "https://media.simplyluma.com/mobile/fp6/kit-20261111.1/luma-fp6-20261111.1-boot.bin"
+boot_image_sha256 = "62ece6566207a81327a4d1883a383a53e97beacd4591e48aa9cd779a8dfba8af"
+kit_image = "https://media.simplyluma.com/mobile/fp6/kit-20261111.1/luma-fp6-20261111.1-kit.sparse"
+kit_image_sha256 = "e67160cf9ef9adae743cdbe362a73bc447412b05b4c3fc59e5a4603b8c9caf30"
+dtbo_image = "https://media.simplyluma.com/mobile/fp6/kit-20261111.1/dtbo-blank.bin"
+dtbo_image_sha256 = "75c91b29d5522c8a97c779e50bc33f11e07ed37b2baa31c8c727016e92915c1d"
+guide = "https://media.simplyluma.com/mobile/fp6/kit-20261111.1/INSTALL.md"

@@ -13,6 +13,9 @@
 #include "luma-navigation-sidebar.h"
 #include "luma-media-fader.h"
 #include "luma-audio-meter.h"
+#include "luma-volume-slider.h"
+#include "luma-mixer-strip.h"
+#include "luma-media-row.h"
 #include "luma-segmented-control.h"
 #include "luma-inspector-section.h"
 #include "luma-histogram.h"
@@ -20,6 +23,9 @@
 #include "luma-color-well.h"
 #include "luma-context.h"
 #include "luma-surface-backdrop.h"
+#include "luma-window-shape.h"
+#include "luma-window-capture.h"
+#include "luma-restore.h"
 #include "luma-save-sheet.h"
 
 /* LumaUI parts (ADR-052): the C twins of luma_appkit's structure_*, action_*
@@ -74,3 +80,5 @@ G_END_DECLS
 #include "luma-creative-tools.h"
 #include "luma-creative-layers.h"
 #include "luma-creative-properties.h"
+#include "luma-arrange-view.h"
+#include "luma-color-picker.h"

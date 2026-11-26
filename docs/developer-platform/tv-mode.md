@@ -43,6 +43,10 @@ posture for tests, reviews and capture harnesses. Without the shell-state
 service or schema (another distribution, a sandbox without the bus name) the
 posture is never TV.
 
+A TV is watched, not touched: while the posture is TV the session's idle
+default is never (`presentation_idle_default("tv")` is 0), so the screen does
+not dim or blank on its own. A delay the person chose is kept.
+
 ## What every window gets in TV posture
 
 - The shell runs the window full screen. LumaUI drops the title row and window
@@ -60,7 +64,7 @@ posture is never TV.
   posture).
 - A sidebar app gets the floating island with no TV code: its sidebar lifts
   off the window edge beside the page (Up/Down in the island opens each page,
-  Right steps into the page and folds the island to a rail, Back returns).
+  Right steps into the page while the island stays open beside it, Back returns).
   A window showing one island and no sidebar (a welcome, an error) is drawn
   centred in the safe area. `LumaApplicationWindow` (C) and `AppWindow`
   (luma_appkit: `IslandSplitView` or a box with a `NavigationSidebar` beside an
@@ -77,9 +81,15 @@ first user, the `test-tv-island` "Pantry" fixture the second):
 - The sidebar lifts into a floating island (bar material, radius 36, rows 68
   at 24/600, icons 30); a sidebar section becomes a hairline. Up/Down in the
   island opens each page at once; Right enters the page at its first row (the
-  hero or first group, never a switch beside the title); the island folds to a
-  100-wide rail; Left off the page's edge or Back returns to it; Back in the
-  island minimises the window.
+  hero or first group, never a switch beside the title); the island stays open
+  beside the page, the open page a chip (it never folds on its own); Left off
+  the page's edge or Back returns to it; Back in the island minimises the
+  window. A list longer than the island scrolls inside its plate and fades at
+  the plate's top and bottom while more lies past them (`tv.scroll` fade_top
+  each way), the plate itself whole; the remote never rests in a fade, as the
+  list scrolls on so the row is whole and the next one peeks. The frame does
+  this for any sidebar, a `LumaNavigationSidebar` or an app's own (told by the
+  `lumaui-tv-island` class).
 - The page keeps the desktop's order and draws its parts at TV size. Name them
   with `luma_ui_set_part`: `header`, `back`, `hero`, `group`, `card`, `row`,
   and for rows of choices drawn as themselves `chips` (the row's container),
@@ -97,8 +107,68 @@ first user, the `test-tv-island` "Pantry" fixture the second):
   row first. Questions over the page are TV sheets driven by the remote, Cancel
   focused, over a dimmed page. A focused field's row lifts above the TV
   keyboard once the page has shrunk.
-- The page fades out at an edge only while content continues past it (48
-  units at the top, 128 at the bottom, eased).
+- The page fades out at an edge only while content continues past it
+  (`tv.scroll`: fade_top at the top, fade_bottom at the bottom, eased; the
+  page's and the island's fades are one implementation, `luma-tv-fade.c`).
+- A page whose Back is not a visible control (up a level, end a search) gives
+  the page an unfocusable `lumaui-part-back` button, never drawn; the frame
+  presses it on Back. With none, Back returns to the island.
+- Sandboxed apps get the room too: inside a Flatpak the room reads the
+  person's wallpaper through `/run/host`, and Luma's default wallpaper (set in
+  the system dconf database, which a sandbox can't read) when the person
+  hasn't chosen one.
+
+### The action bar on a TV
+
+An app's `LumaActionCenter` attached to the page's layer host
+(`luma_action_center_attach`) is the TV's action bar, with no TV code in the
+app:
+
+- It is hidden until asked for: the remote's menu key, or OK held 0.5 s on an
+  item that has no menu of its own (a file in a grid, a row). A focused item
+  that offers `menu.popup` keeps its own menu.
+- It holds the remote while it is up, as a question over the page does. The
+  remote lands on its first button, never in a field: the TV keyboard waits
+  until the person chooses the search field. Enter in the field (the
+  keyboard's Done) puts the bar away and the remote on the page: search takes
+  you to the results.
+- Back folds a grown row first, then puts the bar away; an action that has
+  acted puts it away too. Either way the remote returns to the item it came
+  from, which stays a chip beneath the bar while the bar acts on it; if that
+  item has gone, the page takes the remote.
+- It is drawn at TV size (the mockups' `.tv-ab`). A grown row of chips or
+  tiles (`luma_panel_choices`, `luma_bar_tiles`) is one centred line with its
+  heading first; a tile is a chip with its words and its quiet second line
+  (`luma_bar_tile_set_subtitle`) side by side, dimmed while insensitive; a
+  `lumaui-panel-note` label can stand in for them. A grown row of
+  `luma_bar_panel_add_row` rows keeps its list.
+- The app decides only what the bar holds on a TV: rebuild it with
+  `luma_action_center_show_bar()` while `luma_window_get_tv_active()` is true.
+  `luma_action_center_grow_panel()` called by the app (not by a bar button)
+  brings the bar up with that row grown, the remote on it.
+
+### Grids, lists, layers and panels
+
+- A `GtkGridView` or `GtkListView` on a TV page: the focused item is the key,
+  the whole item; a chosen item is a chip. The app sizes its items.
+- A widget with the class `lumaui-tv-layer`, added over the window's content,
+  is a full-screen layer (a guard, a viewer): it holds the remote, and Back
+  presses its `lumaui-dialog-cancel` button, or reaches the layer's own key
+  handler when it has none.
+- `lumaui-tv-transport` is a full-screen activity's two-row transport (the
+  mockups' `.tv-ab.transport`): a `.top` row (`label.title`, `label.figure`
+  such as "3 of 44", `label.note`) over an `.acts` row of
+  `button.lumaui-tv-transport-item` (`.lumaui-tv-transport-round` for ‹ › and
+  play) with a `.rule` between groups; `.calm` hides it while it rests. It is
+  never narrower than 960 units: without a track (a photograph, a file) centre
+  it so it is as wide as what it holds; with a track (a film) let it fill.
+- A floating panel over the dimmed screen (Info, a game's page): a
+  `lumaui-tv-layer` that is also `lumaui-tv-scrim`, holding a
+  `lumaui-tv-panel` (the sheet material). Its parts: `.lumaui-tv-meta`,
+  `.lumaui-tv-h1`, a `.lumaui-tv-card` of `.lumaui-tv-fact` rows (a
+  `label.name` and a `label.value`), `.lumaui-tv-note`, and a `.lumaui-tv-acts`
+  row of `button.lumaui-tv-button` (`.go` for what OK does, in the accent).
+  The app lays the panel out; the kit gives the materials.
 
 ## The TV scale
 
@@ -147,11 +217,23 @@ TvIdle(focus, seconds=20, on_idle=show_glance, on_wake=hide_glance)
   a row land on its chosen item; `push_scope()` confines focus to a sheet and
   returns it on Back. `editable=True` items (a `TvField`'s `text`) keep typing,
   Left/Right and Backspace, so a real keyboard and the system's TV keyboard
-  type straight in. Back nothing takes falls through to the window (the TV
-  home at the app's top level).
-- **TvTopBar / TvTab**: the track of tabs and the clock; the open tab is the
+  type straight in. A `console=True` item (a terminal) takes every key itself,
+  arrows, Enter and repeats included; only Escape or Back leave it, through
+  `on_back`. Back nothing takes falls through to the window (the TV home at the
+  app's top level).
+- **TvTopBar / TvTab**: the track of tabs and the clock, with Home's weather
+  before it (weather | time, as on the TV home), read from the shell-state
+  `Weather` property (`a{ss}`: value, description, title, unit) and hidden
+  without a reading; the open tab is the
   key unless another tab holds the focus.
 - **TvButton**: 66 tall, chip at rest, key with the focus; `danger=True`.
+- **TvActionBar**: the desktop's floating action bar grown for the couch
+  (`tv.action_bar`): a bar-material panel centred on the bottom safe line
+  (`stage.place(bar, **TvActionBar.PIN)`), items 76 tall, quiet until the
+  remote reaches one (`add_item(label, icon=, label_for=, mono=)`, registered
+  with `TvFocus`), groups split by `add_divider()`. While it is placed the
+  stage is docked `"action-bar"`, so a toast rises above it. An `Island`
+  placed on a TV stage draws no card: it sits on the room.
 - **TvField**: a recessed field around a real `Gtk.Text`; `action=` labels the
   TV keyboard's action key (see "Typing").
 - **TvToast**: lead, kicker, title, value, sub, tint, ms; one at a time.
@@ -171,6 +253,7 @@ from luma_appkit import TvCover, TvTransportButton, TvNowPlayingPill, TvProgress
 
 room = stage.place(TvRoom(), fill=True)             # first: the item's own art, blurred, as the room
 room.set_artwork(path)                              # cross-fades over 1.1 s; hues=(h1, h2, h3) without art
+room.set_wallpaper()                                # or the person's desktop background (a screen without art)
 cover = TvCover(shape="square", artwork=path, title="Album", subtitle="Artist")
 focus.add(cover, on_activate=open_album)            # lifts 1.08, white ring on the art only
 play = TvTransportButton("play", main=True, label="Play")   # round: 108 main, 84 otherwise
@@ -202,7 +285,9 @@ shelf = TvSlide(row, orientation=Gtk.Orientation.HORIZONTAL, clip=False)
   stays smooth. A shade keeps the bar and text legible.
 - **TvSlide**: a row or page that slides to keep the focus in view (call
   `reveal(widget)` from `TvFocus`'s change callback), only as far as needed,
-  with `peek` of the next item; no scrollbars.
+  with `peek` of the next item; no scrollbars. A clipping slide clips itself
+  `SLIDE_BLEED` (56) beyond its edges, so a focused cover's lift and shadow
+  are never cut at the top of a page or the ends of a shelf.
 - `.tv-playing` colours the playing song (its title, number, equaliser).
 
 Values come from the `tv` block of `config/shared/design-tokens.json`
@@ -247,7 +332,27 @@ TvEmptyState("No results", "Try a different word, or browse a category.", icon="
 - `TvMenu.open(..., title=, first=)` drops a question as a list (the question
   on top, the focus on Cancel), as Depot's Remove asks about the app's data.
 
+### Terminal on a TV
+
+Terminal is the same app on a TV (`luma_terminal/tv.py`): its sessions and
+shells, drawn on a `TvStage` whose room is the wallpaper (`set_wallpaper()`)
+under a shade, the shared top bar with only the clock, the shell's text straight
+on the room at `tv.terminal.text_size`, and a `TvActionBar` with the session
+(OK lists the sessions), New session and the keys a remote lacks (esc, tab,
+⌃C, ↑, ↓). The shell is a `console=True` item: the system keyboard docks for it
+and the text stops above the keyboard; a keyboard plugged into the TV types
+straight in. Escape or Back goes down to the bar, Up returns to the shell, Back
+from the bar leaves for the TV home.
+
 ### Depot on a TV
+
+Depot on a TV is the same Depot (`luma_depot.tv_views`, hosted by the redesign's
+`DepotShell` and following the posture live): the desktop's places, in the same
+order (Today, Apps, Looks, Tweaks, Library, Updates, then Search), drawn from
+the same `World`, `Store` and `model.rules`, with this TV as the world's device
+(its form is `tv`), so every rule filters to the TV as it filters to a phone on
+a phone. Someone who knows Depot on a computer finds the same places; there are
+no TV-only categories.
 
 Depot lists only apps that run on a TV (`luma_depot.tv_facts`). Two facts per
 app, from data, never from a list in code:
@@ -261,10 +366,10 @@ app, from data, never from a list in code:
 
 An app with no TV facts is not listed. An installed app is listed in its
 installed state (Open, Remove). An app that is not installed is offered on a
-TV only when the catalogue carries `tv` for it and it has a build for this
-machine; no entry does yet, so today Depot on a TV lists the installed apps,
-their real updates and the system update. Publishing `tv` for an entry turns
-its download on, with no change in Depot.
+TV only when the catalogue carries `tv` for it (its `runs` then include `tv`)
+and it has a build for this machine. Publishing `tv` for an entry turns its
+download on, with no change in Depot; `tv.input` shows on its page as how it
+is driven (remote, controller, keyboard).
 
 Catalogue schema 4, optional and additive (malformed values are ignored):
 
@@ -278,6 +383,17 @@ action, and Search words), like every other listing field; the catalog and the
 installer's seed are exports of it. `action` names a desktop action of the
 app (Steam's `BigPicture`) that TV Mode should launch instead of the plain
 app; Depots that do not know it ignore it.
+
+## Android apps on a TV
+
+An Android app the person installed (Android records it under its own
+`/data/app`) reaches the TV home; the Android image's own apps (Calculator,
+Contacts, Play services) stay in the desktop's app grid. In TV posture
+Android's windows take the handheld policy a phone uses: each app fills its
+own window, with no freeform title bar and no host frame, and the TV takes it
+full screen with no bars reserved. Android draws at Android TV's density, 320
+at 1080p (scaled with the display). Changing posture changes the policy the
+next time an app opens (the readiness stamp includes it).
 
 ## Remotes and gamepads
 
@@ -493,7 +609,9 @@ it closes; outside TV posture dialogs are exactly as on the desktop.
   names) 30/700, text 26/500, small print 20/600, warnings in the danger
   colour. Rows a dialog adds after it opens are styled as they arrive. Entries are recessed fields 76 tall; buttons are TV actions 76 tall
   in a row, chips at rest. The focus is the one bright thing: the focused
-  button is the key, a focused field takes the white ring.
+  button is the key, a focused field takes the white ring (its own border,
+  grown inward, so the field keeps its size and the ring's corners are
+  smooth).
 - **The remote.** Arrows move the focus between fields and buttons by where
   they are on screen; in a field Up and Down leave it and Left and Right move
   the cursor. OK presses the focused button, and on a field opens the TV
@@ -563,7 +681,9 @@ posture.
   (Left/Right between them, OK switches; on is a chip with an accent icon,
   off is recessed). Sound: the output in use over the volume (Left/Right
   steps it through the output slider; OK lists the outputs when there are
-  several). Notifications, newest first (OK runs the notification's default
+  several, named as the Sound page names them, then its playing rows: each app with a sound stream,
+  named by what it plays, with its own volume: Left/Right steps it, OK plays
+  or pauses, or mutes an app without a player). Notifications, newest first (OK runs the notification's default
   action, as a click on its card does) and Clear all (never a critical one).
   All Settings. Sleep (suspend where logind allows it, else the screensaver's
   blank, as on a Raspberry Pi). Power drops Restart… and Power Off…, which ask
@@ -599,11 +719,47 @@ is no second app model: the apps are `Shell.AppSystem`'s (with
   An app still running after `force_after_ms` (3 s) says "Not responding" and
   its menu offers Force Close (each window's `kill()`, the desktop's Force
   Quit) and Wait.
-- **The TV home's tiles.** A running app's tile carries a small dot before its
-  name (the dock's running dot). A held OK or Menu on it drops Open and Close
-  under it; on an app that is not running a held OK is an ordinary OK.
+- **The TV home's tiles.** A running app's tile carries its running light: a
+  short soft line under its centred name (`app_switcher.running_light_*`) that
+  fades in while the app has a window and widens and brightens on the focused
+  tile. Its room is always kept, so names never move. An app is running only
+  while it has a window: an app loaded ahead (prepared) or a background service
+  is not.
+  A held OK or Menu on a running tile drops Open and Close under it; on an app
+  that is not running a held OK is an ordinary OK.
+- **Focus rings** on tiles, switcher cards and the search field are their own
+  bordered actors, concentric with what they ring (radius plus ring width),
+  never a box-shadow spread, which St draws without anti-aliasing at a rounded
+  corner.
+- **Home** from an app returns to the page the app was opened from (Apps, say);
+  Home on the TV home goes to its first page. An app with no wide tile (an
+  Android app) shows its icon at the tile's full height on the colour of the
+  icon's own edge (`tvModel.edgeColour`).
 - A held OK opens a menu once; the menu acts only on a new press, and a key's
   repeat never activates anything.
+
+## Opening at once: prepared TV apps
+
+On a TV, opening an app is a present, not a start. At sign-in in TV posture
+`luma-native-app-prewarm` starts each TV app listed in
+`/usr/share/luma-app-host/tv.json` (in that order, each waiting until the last
+owns its bus name, while at least 2 GB is free) as
+`luma-app-prepared@<app id>.service`. The app runs with `LUMA_APP_PREPARE=1`:
+C apps through `libluma-app-prepare.so`, Python apps through
+`luma_appkit.prepare`, which the kit installs when it is imported with that
+variable. The app runs as its D-Bus service (whatever its own argv), holds
+itself and runs its own `activate` once: its window is built, styled and
+realized, never mapped. A launch (D-Bus Activate) then shows that window on a
+new surface laid out for the output it opens on;
+one that arrives while the app is still preparing is kept and shown as soon as
+it is ready. A prepared app that is closed is prepared again; one already
+running, or a session that is no longer a TV, is left alone. A Flatpak's data
+check (`luma_appkit.migration_startup`) that fails while preparing leaves
+quietly (exit 75) and shows its repair screen only to a real launch.
+
+Nothing is needed from an app beyond the TV opt-in below and being a
+`GApplication` that presents its window from `activate`. List it in `tv.json`
+to have it prepared.
 
 ## Appearing on the TV home
 

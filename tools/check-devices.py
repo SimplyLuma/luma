@@ -7,7 +7,8 @@ INSTALL.md and tests/, plus an optional SUPPORT.md (hardware support matrix). Ma
 firmware manifest and initramfs sources against the hashes device.toml records, and the whole tree
 against the rules that keep it public: text only, no firmware blobs, no IMEI
 or ICCID values, and an owner in .github/CODEOWNERS for every directory.
-Each device's own tests then run.
+Kernels follow docs/kernel.md: a device points at a SimplyLuma/linux tag, and
+kernel patches stay out of this repository. Each device's own tests then run.
 
 Usage:  tools/check-devices.py [--root DIR] [--no-tests]
 Exit:   0 valid, 1 invalid, 2 could not run.
@@ -43,6 +44,20 @@ MANIFEST_PATH = re.compile(r"^[A-Za-z0-9_+-][A-Za-z0-9_.,/+-]*$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 DIGITS = re.compile(r"(?<![0-9A-Za-z])[0-9]{15,20}(?![0-9A-Za-z])")
 REQUIRED_ENFORCING = "enforcing=1"
+# docs/kernel.md, "Transition": these devices keep the kernel they had until
+# they move to the Luma base. Every other device points at a SimplyLuma/linux tag.
+TRANSITIONAL_KERNELS = {"fairphone/fp6", "microsoft/sp12in", "raspberrypi/rpi5"}
+# Kernel patch directories from before docs/kernel.md. New kernel work is a
+# pull request to SimplyLuma/linux, not a patches/linux-* directory.
+LEGACY_KERNEL_PATCH_DIRS = {
+    "linux-android-container", "linux-milos", "linux-milos-fingerprint", "linux-milos-nfc",
+    "linux-mt6878", "linux-qcomtee-control-v18", "linux-qcomtee-control-v22",
+    "linux-qcomtee-control-v23", "linux-qcomtee-control-v24", "linux-qcomtee-control-v25",
+    "linux-qseecom", "linux-qseecom-dedicated-heaps", "linux-qseecom-qseelog",
+    "linux-qseecom-shmbridge", "linux-qseecom-stock-heaps", "linux-surface-pro12", "linux-zumapro",
+}
+LUMA_KERNEL_REPOSITORY = "https://gitlab.com/simplyluma/linux"
+KCONFIG_LINE = re.compile(r"CONFIG_[A-Z0-9_]+=.+|# CONFIG_[A-Z0-9_]+ is not set|#( .*)?")
 
 
 def luhn_valid(number: str) -> bool:
@@ -219,6 +234,28 @@ class Checker:
         if files != firmware.get("files"):
             self.error(path, f"{files} files listed but device.toml says {firmware.get('files')}")
 
+    def check_kernel_fragments(self, device_dir: Path, kernel: dict) -> None:
+        """Config fragments are repository files of Kconfig assignments and comments."""
+        where = device_dir / "device.toml"
+        for fragment in kernel.get("config_fragments", []):
+            path = (self.root / fragment).resolve()
+            if not path.is_relative_to(self.root.resolve()) or not path.is_file():
+                self.error(where, f"kernel config fragment {fragment} must name a repository file")
+                continue
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                if line and not KCONFIG_LINE.fullmatch(line):
+                    self.error(path, f"line {number} is not a Kconfig assignment or comment")
+
+    def check_kernel_patches(self, device_dir: Path, kernel: dict) -> None:
+        """Kernel patches are repository files holding a unified diff."""
+        where = device_dir / "device.toml"
+        for patch in kernel.get("patches", []):
+            path = (self.root / patch).resolve()
+            if not path.is_relative_to(self.root.resolve()) or not path.is_file():
+                self.error(where, f"kernel patch {patch} must name a repository file")
+            elif "\ndiff --git a/" not in path.read_text():
+                self.error(path, "has no diff --git section")
+
     def check_kernel_source(self, device_dir: Path, kernel: dict) -> None:
         source = kernel.get("source_lock")
         if not source:
@@ -258,6 +295,33 @@ class Checker:
                     raise ValueError("unknown kernel patch source")
         except (ValueError, KeyError, TypeError, OSError) as exc:
             self.error(where, f"invalid kernel source lock: {exc}")
+
+    def check_kernel_policy(self, device_dir: Path, key: str, device: dict, soc: dict | None) -> None:
+        """docs/kernel.md: one Luma kernel; vendor or source-locked kernels stay experimental."""
+        kernel = device.get("kernel", {})
+        where = device_dir / "device.toml"
+        codename = device.get("codename", device_dir.name)
+        if kernel.get("source_lock") and device.get("tier") != "experimental":
+            self.error(where, "a source-locked kernel is not on the Luma base; the tier stays 'experimental'")
+        tag = kernel.get("tag", "")
+        prefixes = ("luma-kernel-", f"luma-{codename}-") if key in TRANSITIONAL_KERNELS else ("luma-kernel-",)
+        if tag and not tag.startswith(prefixes):
+            self.error(where, "kernel.tag must start with " + " or ".join(repr(p) for p in prefixes))
+        if key in TRANSITIONAL_KERNELS:
+            return
+        if kernel.get("source_lock") or kernel.get("patches"):
+            self.error(where, "kernel must be a SimplyLuma/linux tag; source locks and kernel patches "
+                              "in this repository are refused (docs/kernel.md)")
+        if tag and (soc or {}).get("kernel", {}).get("repository") != LUMA_KERNEL_REPOSITORY:
+            self.error(where, f"the SoC's kernel.repository must be {LUMA_KERNEL_REPOSITORY}")
+
+    def check_kernel_patch_dirs(self) -> None:
+        base = self.root / "patches"
+        if not base.is_dir():
+            return
+        for path in sorted(p for p in base.iterdir() if p.is_dir() and p.name.startswith("linux-")):
+            if path.name not in LEGACY_KERNEL_PATCH_DIRS:
+                self.error(path, "kernel patches go to SimplyLuma/linux as commits (docs/kernel.md)")
 
     def check_distribution_kernel(self, device_dir: Path, kernel: dict, soc: dict | None) -> None:
         """A distribution kernel's release must be exactly its package NEVR on the SoC's architecture."""
@@ -327,6 +391,50 @@ class Checker:
             if pattern.search(text):
                 self.error(path, f"writes or erases preserved partition {partition!r}")
 
+    def check_kit(self, device_dir: Path, device: dict) -> None:
+        """A device kit never writes a preserved partition and flashes every file it has."""
+        kit = device.get("kit")
+        where = device_dir / "device.toml"
+        if kit is None:
+            if device.get("device_repo") and device.get("form_factor") == "phone":
+                self.error(where, "a phone with a [device_repo] needs a [kit] to deliver it")
+            return
+        preserve = set(device.get("install", {}).get("preserve", []))
+        steps = kit.get("flash", [])
+        for step in steps:
+            words = step.split()
+            if len(words) > 1 and words[0] == "flash" and words[1] in preserve:
+                self.error(where, f"[kit] flash writes preserved partition {words[1]!r}")
+        joined = " ".join(steps)
+        for placeholder in ("{userdata}", "{boot}"):
+            if placeholder not in joined:
+                self.error(where, f"[kit] flash never uses {placeholder}")
+        if device.get("device_repo") and "{kit}" not in joined:
+            self.error(where, "[kit] flash never writes {kit}, the device repository")
+        if "{kit}" in joined and not device.get("device_repo"):
+            self.error(where, "[kit] flash writes {kit} but the device has no [device_repo]")
+
+    def check_boot_update(self, device_dir: Path, device: dict, boot: dict) -> None:
+        """Boot image updates write only both slots of the device's own boot partitions."""
+        update = device.get("boot_update")
+        if update is None:
+            return
+        where = device_dir / "device.toml"
+        partitions = update.get("partitions", [])
+        preserve = set(device.get("install", {}).get("preserve", []))
+        for name in partitions:
+            if name in preserve:
+                self.error(where, f"[boot_update] writes preserved partition {name!r}")
+            twin = name[:-1] + ("b" if name.endswith("a") else "a")
+            if twin not in partitions:
+                self.error(where, f"[boot_update] lists {name} without {twin}")
+        if boot.get("partition") and f"{boot['partition']}_a" not in partitions:
+            self.error(where, f"[boot_update] does not write the boot partition {boot['partition']!r}")
+        if update.get("package") not in device.get("device_repo", {}).get("install", []):
+            self.error(where, "[boot_update] package must be one of [device_repo] install")
+        if "partition_size" not in boot:
+            self.error(device_dir / "boot.toml", "[boot_update] needs the boot partition_size")
+
     def check_tests(self, device_dir: Path, vendor: str, codename: str) -> list[Path]:
         tests = device_dir / "tests"
         found = sorted(tests.glob("test_*.py")) if tests.is_dir() else []
@@ -375,13 +483,14 @@ class Checker:
                 soc = socs.get(device.get("soc", ""))
                 if soc is None:
                     self.error(device_dir / "device.toml", f"soc {device.get('soc')!r} has no socs/ directory")
+                self.check_kernel_policy(device_dir, f"{vendor.name}/{device_dir.name}", device, soc)
                 tag = device.get("kernel", {}).get("tag", "")
-                if tag and not tag.startswith(f"luma-{codename}-"):
-                    self.error(device_dir / "device.toml", f"kernel.tag must start with 'luma-{codename}-'")
                 release = device.get("kernel", {}).get("release", "")
                 if tag and release and not tag.endswith("-" + release):
                     self.error(device_dir / "device.toml", "kernel.tag must end with the kernel release")
                 self.check_kernel_source(device_dir, device.get("kernel", {}))
+                self.check_kernel_fragments(device_dir, device.get("kernel", {}))
+                self.check_kernel_patches(device_dir, device.get("kernel", {}))
                 self.check_distribution_kernel(device_dir, device.get("kernel", {}), soc)
                 self.check_initramfs(device_dir, device.get("initramfs"))
                 if (device_dir / "firmware.manifest").is_file():
@@ -389,6 +498,8 @@ class Checker:
                 self.check_boot(device_dir, boot, soc, device.get("tier", ""))
                 if (device_dir / "INSTALL.md").is_file():
                     self.check_install_guide(device_dir, device.get("install", {}))
+                self.check_kit(device_dir, device)
+                self.check_boot_update(device_dir, device, boot)
                 test_files += self.check_tests(device_dir, vendor.name, device_dir.name)
                 owned.append((device_dir, device.get("maintainers", [])))
         return test_files, owned
@@ -399,6 +510,7 @@ class Checker:
                 self.error(base, "missing directory")
                 return []
             self.check_public_tree(self.root / base)
+        self.check_kernel_patch_dirs()
         socs = self.check_socs()
         test_files, owned = self.check_devices(socs)
         soc_dirs = [(self.root / "socs" / key, []) for key in socs]

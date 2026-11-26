@@ -13,12 +13,12 @@ esac
 case "$architecture" in
   x86_64)
     builder=$FEDORA_RPM_BUILD_CONTAINER
-    engine_release=35
-    engine_sha=ab4b8994ff4634780102671070a6d3908161438c3c0baafb1db9c6f74a3e5b37 ;;
+    engine_release=52
+    engine_sha=e7b3b4ef8d88e627c644d518234085b513ec621a432ffeaceec1642ed396e00d ;;
   aarch64)
     builder=$FEDORA_RPM_BUILD_CONTAINER_AARCH64
-    engine_release=36
-    engine_sha=072d4bb42a64cde7efee51c653e112adbe15a24d078a098c0d501520984bb3b0 ;;
+    engine_release=53
+    engine_sha=1ca9e4b35399db0092b7c7c9724c96d9886c20ac92848fbaef0b6589eb6d48ea ;;
   *) printf 'error: unsupported Viola architecture: %s\n' "$architecture" >&2; exit 1 ;;
 esac
 if [ "$desktop_profile" = arm-preview ] && [ "$engine_release" -lt 32 ]; then

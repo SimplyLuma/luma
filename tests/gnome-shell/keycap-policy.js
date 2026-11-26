@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Keycap policy and its wiring into the Shell keyboard.
-// Run: gjs -m keycap-policy.js js/ui/lumaPresentation/keycap.js js/ui/keyboard.js
+// Run: gjs -m keycap-policy.js js/ui/lumaPresentation/keycap.js js/ui/keyboard.js [js/gdm/loginDialog.js [js/gdm/authPrompt.js]]
 // (node keycap-policy.js ... works too). The cases mirror Stevia's
 // test-keycap-history.c so both keyboards keep one behaviour.
 const gjs = typeof globalThis.ARGV !== 'undefined';
@@ -18,7 +18,11 @@ function assert(value, message) {
 }
 
 const Keycap = await import(`file://${absolute(args[0])}`);
+// safeAreas.js sits next to keycap.js (js/ui/lumaPresentation/).
+const SafeAreas = await import(`file://${absolute(args[0]).replace(/[^/]*$/, 'safeAreas.js')}`);
 const keyboard = read(args[1]);
+const loginDialog = args[2] ? read(args[2]) : null;
+const authPrompt = args[3] ? read(args[3]) : null;
 
 // Clutter's wire values (InputContentPurpose, InputContentHintFlags).
 const purpose = {NORMAL: 0, ALPHA: 1, DIGITS: 2, NUMBER: 3, PHONE: 4, URL: 5, EMAIL: 6,
@@ -163,6 +167,36 @@ assert(Keycap.bottomInset({width: 360, height: 808}, true, 28) === g.thumb_gap &
 assert(Keycap.bottomInset({width: 360, height: 808}, true, 0) === g.thumb_gap, 'the lock screen keeps the thumb gap');
 assert(Keycap.bottomInset({width: 808, height: 360}, true, 28) === 28, 'a phone on its side keeps only the home gesture');
 assert(Keycap.bottomInset({width: 1038, height: 1076}, false, 28) === 28, 'a tablet keeps only the home gesture');
+assert(Keycap.standaloneInset({width: 372, height: 828}, true) === g.thumb_gap,
+    'a handheld greeter keeps the thumb gap on a phone-width screen');
+assert(Keycap.standaloneInset({width: 828, height: 372}, true) === 0 &&
+    Keycap.standaloneInset({width: 1038, height: 1076}, true) === 0 &&
+    Keycap.standaloneInset({width: 372, height: 828}, false) === 0,
+    'no standalone inset on a phone on its side, a wide handheld screen or a desktop');
+// A panel's rounded bottom corners (its display profile) keep the outer keys
+// clear wherever the thumb gap does not already.
+{
+    // config/mobile/display-geometry/google-comet.json, outer panel (bottom corners only).
+    const profile = SafeAreas.selectDisplayProfile(SafeAreas.readDisplayProfiles(JSON.stringify({
+        schema: 1, connector: 'DSI-1', nativeWidth: 1080, nativeHeight: 2424,
+        cutouts: [{x: 0, y: 2376, width: 48, height: 48}, {x: 1032, y: 2376, width: 48, height: 48}],
+    })), 'DSI-1', true);
+    const phone = {width: 360, height: 808};
+    const corner = SafeAreas.bottomCornerClearance(profile, phone);
+    assert(corner === 16, `comet's 48 px corner squares are 16 logical px at 300% (${corner})`);
+    assert(SafeAreas.bottomCornerClearance(null, phone) === 0, 'no profile, no corner clearance');
+    assert(Keycap.bottomInset(phone, true, 0, corner) === g.thumb_gap &&
+        Keycap.bottomInset(phone, false, 0, corner) === 16 &&
+        Keycap.bottomInset(phone, false, 28, corner) === 28 &&
+        Keycap.bottomInset({width: 808, height: 360}, true, 0, corner) === 16,
+        'corners, gesture zone and thumb gap: the largest wins');
+    assert(Keycap.controlRow(Keycap.bottomInset(phone, true, 0, corner)) === g.min_row,
+        'the corners leave the thumb gap and its control row as they are');
+    assert(Keycap.standaloneInset(phone, true, corner) === g.thumb_gap &&
+        Keycap.standaloneInset(phone, false, corner) === 16 &&
+        Keycap.standaloneInset(phone, false) === 0,
+        'the greeter keeps a profiled panel\'s corners where it keeps no thumb gap');
+}
 assert(Keycap.keyboardHeight({width: 432, height: 970}, 4, 11.5, Keycap.bottomInset({width: 432, height: 970}, true, 28)) <= 970 / 2,
     'the thumb gap fits within half the screen');
 assert(Keycap.keyboardHeight({width: 404, height: 908}, 4, 11.5) < 908 / 3, 'tall phones are not sized by screen height');
@@ -181,10 +215,12 @@ for (const monitor of [{width: 360, height: 800}, {width: 800, height: 360}, {wi
 {
     const at = keyboard.indexOf('    _relayout() {');
     const body = keyboard.slice(keyboard.indexOf('{', at) + 1, keyboard.indexOf('\n    }', at));
-    const relayout = new Function('Main', 'St', 'Keycap', 'global', body);
-    let style = null, styleWrites = 0, sizeWrites = 0;
+    const relayout = new Function('Main', 'St', 'Keycap', 'global', 'GLib',
+        'panelProfile', 'bottomCornerClearance', body);
+    let style = null, styleWrites = 0, sizeWrites = 0, toolSyncs = 0;
     const sized = {};
     const actor = {_currentPage: {getRatio: () => [11.5, 4]},
+        _controls: {visible: false}, _syncTools() { toolSyncs++; },
         get_style: () => style, set_style(value) { style = value; styleWrites++; },
         get height() { return sized.height ?? 0; }, set height(v) { sized.height = v; sizeWrites++; },
         get width() { return sized.width ?? 0; }, set width(v) { sized.width = v; sizeWrites++; },
@@ -202,6 +238,117 @@ for (const monitor of [{width: 360, height: 800}, {width: 800, height: 360}, {wi
     run(360, 808);
     run(360, 808);
     assert(styleWrites === styles && sizeWrites === sizes, 'an unchanged relayout writes no style or size');
+    assert(!actor._controls.visible && style === 'padding-bottom: 28px;',
+        'a keyboard without the thumb gap keeps its controls in the strip');
+    // A phone held upright: settings and hide sit in the thumb gap's top
+    // row, the home gesture zone below it stays clear.
+    const phone = {width: 372, height: 828};
+    const phoneInset = Keycap.bottomInset(phone, true, 28);
+    const upright = () => relayout.call(actor, {layoutManager: {keyboardMonitor: phone},
+        presentation: {keyboardInset: () => phoneInset}}, {ThemeContext: {get_for_stage: () => ({scale_factor: 1})}},
+    Keycap, {stage: {}});
+    const syncs = toolSyncs;
+    upright();
+    assert(actor._controls.visible && toolSyncs === syncs + 1 &&
+        style === `padding-bottom: ${phoneInset - g.min_row}px;` &&
+        actor.height === Keycap.keyboardHeight(phone, 4, 11.5, phoneInset),
+    `the thumb gap holds the control row above the home gesture (${style}, ${actor.height})`);
+    const writes = [styleWrites, sizeWrites, toolSyncs];
+    upright();
+    assert(styleWrites === writes[0] && sizeWrites === writes[1] && toolSyncs === writes[2],
+        'an unchanged phone relayout writes nothing');
+    run(1038, 1076);
+    assert(!actor._controls.visible && toolSyncs === writes[2] + 1, 'a tablet returns the controls to the strip');
+    // The greeter has no presentation: a handheld keeps the thumb gap below
+    // the keys there, a desktop greeter keeps nothing.
+    const greeter = (deviceClass, profile = null) => relayout.call(actor,
+        {layoutManager: {keyboardMonitor: {width: 372, height: 828}}, presentation: null},
+        {ThemeContext: {get_for_stage: () => ({scale_factor: 1})}}, Keycap, {stage: {}},
+        {getenv: name => (name === 'LUMA_DEVICE_CLASS' ? deviceClass : null)},
+        () => profile, SafeAreas.bottomCornerClearance);
+    greeter('handheld');
+    assert(style === `padding-bottom: ${g.thumb_gap - g.min_row}px;` && actor._controls.visible &&
+        actor.height === Keycap.keyboardHeight({width: 372, height: 828}, 4, 11.5, g.thumb_gap),
+        `the handheld greeter keyboard keeps the thumb gap (${style}, ${actor.height})`);
+    greeter(null);
+    assert(style === null && !actor._controls.visible && actor.height === Keycap.keyboardHeight({width: 372, height: 828}, 4, 11.5),
+        'a greeter that is not a handheld keeps no inset');
+    // A profiled panel: a handheld keeps its thumb gap and control row, which
+    // already clear the corners; a greeter without one sits just above them.
+    const panel = {nativeWidth: 372, nativeHeight: 828,
+        cutouts: [{x: 0, y: 808, width: 20, height: 20}, {x: 352, y: 808, width: 20, height: 20}]};
+    greeter('handheld', panel);
+    assert(style === `padding-bottom: ${g.thumb_gap - g.min_row}px;` && actor._controls.visible,
+        `a profiled handheld greeter keeps the thumb gap and its controls (${style})`);
+    greeter(null, panel);
+    assert(style === 'padding-bottom: 20px;' && !actor._controls.visible &&
+        actor.height === Keycap.keyboardHeight({width: 372, height: 828}, 4, 11.5, 20),
+        `the greeter keyboard clears the panel's corners (${style}, ${actor.height})`);
+}
+
+// The thumb gap's control row: one touch row, only where the thumb gap is,
+// leaving at least the home gesture zone (28 px) below it.
+assert(Keycap.controlRow(g.thumb_gap) === g.min_row && Keycap.controlRow(g.thumb_gap + 8) === g.min_row,
+    'a phone thumb gap holds one touch row of controls');
+assert(Keycap.controlRow(28) === 0 && Keycap.controlRow(0) === 0, 'other insets hold no controls');
+assert(g.thumb_gap - g.min_row >= 28, 'the control row leaves the home gesture zone clear');
+
+// Settings and hide leave the strip while the control row shows them, so
+// hide stays reachable while suggestions fill the strip; number pads keep
+// hide (in the strip or the row) and gain Enter.
+{
+    const at = keyboard.indexOf('    _syncTools() {');
+    const body = keyboard.slice(keyboard.indexOf('{', at) + 1, keyboard.indexOf('\n    }', at));
+    const syncTools = new Function(body);
+    const tools = (controls, numeric, suggesting) => {
+        const actor = {_tools: {visible: true}, _suggestions: {visible: false, count: suggesting ? 3 : 0},
+            _suggestionsShown: true, _controls: {visible: controls}, _stripEnter: {visible: false},
+            _toolButtons: [0, 1, 2, 3, 4].map(() => ({visible: true})),
+            _keycapPolicy: {isNumeric: () => numeric}, _keyboardController: {purpose: 0}};
+        syncTools.call(actor);
+        return {strip: actor._toolButtons.map(b => (b.visible ? 1 : 0)).join(''),
+            enter: actor._stripEnter.visible, tools: actor._tools.visible, suggestions: actor._suggestions.visible};
+    };
+    assert(tools(false, false, false).strip === '11111', 'without the row the strip has every tool');
+    assert(tools(true, false, false).strip === '11100', 'with the row settings and hide leave the strip');
+    assert(tools(true, true, false).strip === '00000' && tools(true, true, false).enter, 'a number pad strip keeps Enter');
+    assert(tools(false, true, false).strip === '00001', 'a number pad without the row keeps hide in the strip');
+    const typing = tools(true, false, true);
+    assert(typing.suggestions && !typing.tools, 'suggestions take the strip while a word has them');
+    assert(keyboard.includes("add('chevron-down', _('Hide keyboard'), () => this.close(true))") &&
+        keyboard.includes('this.add_child(this._controls);'), 'the control row carries hide');
+}
+
+// A key never sets the row height: its label's font (a fallback font for one
+// glyph) must not raise the rows above the height the Keycap rule gives.
+{
+    const at = keyboard.indexOf('class Key extends St.BoxLayout {');
+    const key = keyboard.slice(at, keyboard.indexOf('\n});', at));
+    const from = key.indexOf('    vfunc_get_preferred_height(forWidth) {');
+    assert(at > 0 && from > 0, 'Key overrides its preferred height');
+    const body = key.slice(key.indexOf('{', from) + 1, key.indexOf('\n    }', from));
+    const preferred = new Function('forWidth', body.replace('super.vfunc_get_preferred_height(forWidth)', '[52, 52]'));
+    const [min, nat] = preferred(-1);
+    assert(min === 0 && nat === 52, `a key reports no minimum height (${min}, ${nat})`);
+}
+
+// The login dialog lays its content out above an open keyboard, as the
+// unlock dialog does, and lays out again when the keyboard shows or hides.
+if (loginDialog) {
+    const at = loginDialog.indexOf('    vfunc_allocate(dialogBox) {');
+    const allocate = loginDialog.slice(at, loginDialog.indexOf('\n    }', at));
+    assert(at > 0 && allocate.includes('Main.layoutManager.keyboardBox.height') &&
+        allocate.includes('const height = Math.max(fullHeight / 2, fullHeight - keyboard);'),
+        'the login dialog allocates in the height the keyboard leaves');
+    assert(/Main\.keyboard\.connectObject\('visibility-changed', \(\) => this\.queue_relayout\(\), this\)/.test(loginDialog),
+        'the login dialog follows the keyboard');
+
+    // The poster keeps the user list hidden; a focused hidden list retries
+    // focusing an item before every redraw, forever.
+    const activateAt = loginDialog.indexOf('    activate() {');
+    const activate = loginDialog.slice(activateAt, loginDialog.indexOf('\n    }', activateAt));
+    assert(activateAt > 0 && /if \(this\._userSelectionBox\.visible\)\s+this\._userList\.grab_key_focus\(\);/.test(activate),
+        'activate() focuses the user list only when it is shown');
 }
 
 const words2 = new Keycap.WordSuggester(['the', 'then', 'they', 'there', 'tax'],
@@ -350,4 +497,139 @@ for (const body of handlers) {
     const result = handle.call(owner, Clutter, stage, null, {type: () => Clutter.EventType.TOUCH_BEGIN});
     assert(closed && result === Clutter.EVENT_PROPAGATE, 'a press outside the menu closes it and propagates');
 }
-console.log('PASS Keycap privacy, actorless captured events, re-sizing, case, double space, shift lock, delete/space gestures, suggestions, sizing, clipboard history, key timing, hit testing, touch correction, text mirror');
+// Phone key arrangement (Gboard / AOSP LatinIME) from the shipped us layout.
+{
+    const layouts = absolute(args[1]).replace(/js\/ui\/keyboard\.js$/, 'data/osk-layouts/');
+    const us = JSON.parse(read(`${layouts}us.json`)).levels;
+    const name = key => key.label ?? (key.strings?.[0] === ' ' ? 'space' : key.strings?.[0]) ??
+        (key.keyval === '0xff0d' ? 'enter' : key.iconName === 'osk-shift-symbolic' ? 'shift' : key.action);
+    const plan = levels => levels.map(level => level.rows.map(row => row.map(key =>
+        `${key.leftOffset ? `+${key.leftOffset} ` : ''}${name(key)}${(key.width ?? 1) !== 1 ? `:${key.width}` : ''}`).join(' ')));
+    const [letters, shifted, symbols, more] = plan(Keycap.phoneLevels(us));
+    assert(JSON.stringify(letters) === JSON.stringify([
+        'q w e r t y u i o p',
+        '+0.5 a s d f g h j k l',
+        'shift:1.5 z x c v b n m delete:1.5',
+        '?123:1.5 , emoji space:4 . enter:1.5',
+    ]), `letters: delete after m, Enter bottom right, ?123 , emoji space . Enter (${JSON.stringify(letters)})`);
+    assert(shifted[2] === 'shift:1.5 Z X C V B N M delete:1.5', 'capitals keep the arrangement');
+    assert(JSON.stringify(symbols) === JSON.stringify([
+        '1 2 3 4 5 6 7 8 9 0',
+        '+0.5 @ # $ % & - + ( )',
+        '=/<:1.5 * " \' : ; ! ? delete:1.5',
+        'ABC:1.5 , _ space:3 / . enter:1.5',
+    ]), `symbols keep the skeleton, _ and / beside space (${JSON.stringify(symbols)})`);
+    assert(more[2].endsWith('delete:1.5') && more[3] === 'ABC:1.5 , < space:3 > . enter:1.5', 'second symbol page too');
+    const twoLanguages = plan(Keycap.phoneLevels(us, {languages: 2}));
+    assert(twoLanguages[0][3] === '?123:1.5 , languageMenu space:4 . enter:1.5',
+        'several input sources: the language key takes the emoji slot (emoji stays in the strip)');
+    const noEmoji = plan(Keycap.phoneLevels(us, {emoji: false}));
+    assert(noEmoji[0][3] === '?123:1.5 , space:5 . enter:1.5', 'fields without emoji give its width to space');
+    const period = Keycap.phoneLevels(us)[0].rows[3].find(key => key.strings?.[0] === '.');
+    assert(period.strings.includes('!') && period.strings.includes('?'), 'period keeps its long-press punctuation');
+    for (const file of ['email', 'url', 'de', 'fr', 'ru', 'th', 'il', 'ara']) {
+        for (const level of Keycap.phoneLevels(JSON.parse(read(`${layouts}${file}.json`)).levels)) {
+            const widths = level.rows.map(row => row.reduce((sum, key) => sum + (key.leftOffset ?? 0) + (key.width ?? 1), 0));
+            const all = level.rows.flat().flatMap(key => [key.width ?? 1, key.leftOffset ?? 0]);
+            assert(all.every(value => value >= 0 && Number.isInteger(value * 2)), `${file}: half-key grid`);
+            assert(widths.every(width => width <= Math.max(...widths)) && widths.at(-1) === Math.max(...widths),
+                `${file}/${level.level}: the bottom row spans the grid`);
+            const last = level.rows.at(-2), bottom = level.rows.at(-1);
+            assert(last.at(-1).action === 'delete', `${file}/${level.level}: delete ends the last letter row`);
+            assert(bottom.at(-1).keyval === '0xff0d', `${file}/${level.level}: Enter ends the bottom row`);
+            assert(!level.rows.flat().some(key => key.action === 'hide'), `${file}: hide lives in the strip`);
+        }
+    }
+    const url = Keycap.phoneLevels(JSON.parse(read(`${layouts}url.json`)).levels)[0];
+    assert(url.rows[3].find(key => key.strings?.[0] === ' ').width >= 2.5 &&
+        url.rows[3].reduce((sum, key) => sum + (key.width ?? 1), 0) === 10, 'URL keys fit the letters\' ten columns');
+    for (const file of ['digits', 'number', 'phone', 'us-extended']) {
+        const levels = JSON.parse(read(`${layouts}${file}.json`)).levels;
+        assert(Keycap.phoneLevels(levels) === levels, `${file} keeps its own arrangement`);
+    }
+    const build = keyboard.slice(keyboard.indexOf('    _updateLayout('), keyboard.indexOf('    _keycapRow('));
+    assert(/pad \|\| this\._tv \|\| !phone\s*\?\s*keyboardModel\.getLevels\(\)\s*:\s*Keycap\.phoneLevels\(/.test(build),
+        'the keyboard uses the phone arrangement except on number pads, TV, Tablet and Desktop');
+    assert(/const phone = Main\.presentation\s*\?\s*Main\.presentation\.mode === 'mobile'\s*:\s*GLib\.getenv\('LUMA_DEVICE_CLASS'\) === 'handheld';/.test(build),
+        'the phone arrangement follows Mobile, and a handheld greeter');
+}
+// A keyboard destroyed while shown (a mouse or keyboard plugged in) stops
+// following the keyboard box's height; a leaked handler wrote to the disposed
+// actor on every later monitor change.
+{
+    const at = keyboard.indexOf('        this._destroyed = true;');
+    const body = keyboard.slice(at, keyboard.indexOf('\n    }', at));
+    assert(at > 0 && body.includes('keyboardBox.disconnect(this._keyboardHeightNotifyId)'),
+        'a destroyed keyboard drops its keyboard-box height handler');
+}
+// A text field focused by a tap on its own window opens the keyboard: the
+// client's own request to show it came before the focus and went nowhere.
+// Only touch events arm it, so pointer and keyboard use stay as they were.
+{
+    const touch = keyboard.slice(keyboard.indexOf('    _onStageTouch(stage, event) {'),
+        keyboard.indexOf('\n    }\n', keyboard.indexOf('    _onStageTouch(stage, event) {')));
+    const focus = keyboard.slice(keyboard.indexOf('    _tapFieldFocus() {'),
+        keyboard.indexOf('\n    }\n', keyboard.indexOf('    _tapFieldFocus() {')));
+    const manager = keyboard.slice(keyboard.indexOf('export class KeyboardManager'),
+        keyboard.indexOf('export const Keyboard = '));
+    assert(/global\.stage\.connect\('captured-event', this\._onStageTouch\.bind\(this\)\)/.test(manager) &&
+        manager.includes('    _onStageTouch(stage, event) {'),
+        'the keyboard manager watches the stage for touches, so the touch that creates the keyboard counts');
+    assert(touch.includes('Clutter.EventType.TOUCH_BEGIN') && !/BUTTON_PRESS|KEY_PRESS/.test(touch) &&
+        touch.includes('window === global.display.focus_window'),
+        'only a touch on the focused window arms the tap');
+    assert(touch.includes('return Clutter.EVENT_PROPAGATE;') && !touch.includes('EVENT_STOP'),
+        'watching touches never takes them from the window');
+    assert(/this\._tvFieldFocus\(\);\s*this\._tapFieldFocus\(\);/.test(keyboard),
+        'a text input focus-in checks for the tap');
+    assert(focus.includes('monotonicMs() - tap.upMs > FIELD_TAP_TIME') && focus.includes('const tap = Main.keyboard.fieldTap;') && focus.includes('Main.keyboard.fieldTap = null;') &&
+        focus.includes('this.open();') && focus.includes('this._tv'),
+        'a recent tap opens the keyboard once, outside TV posture');
+    assert(focus.includes('getSurroundingText()') && focus.includes('cursor !== anchor'),
+        'a field focused with its text selected (by the application) stays without the keyboard');
+    assert(/if \(this\._tapFocusId\)\s*GLib\.source_remove\(this\._tapFocusId\);/.test(keyboard),
+        'a destroyed keyboard drops a pending tap focus');
+}
+// On Mobile and Tablet the keyboard shrinks the work area and Mutter places
+// again the windows that are not full screen (a dialog over its parent): that
+// move is the keyboard's own and keeps it open; a grab still closes it.
+{
+    const moved = keyboard.slice(keyboard.indexOf('    _onFocusWindowMoved() {'),
+        keyboard.indexOf('\n    }\n', keyboard.indexOf('    _onFocusWindowMoved() {')));
+    assert((keyboard.match(/connect\('window-moved',\s*this\._onFocusWindowMoved\.bind\(this\)\)/g) ?? []).length === 2 &&
+        !/'window-moved',\s*this\._onFocusWindowMoving/.test(keyboard),
+        'every window-moved connection goes through _onFocusWindowMoved');
+    assert(/if \(this\._resizesWindows\(\)\)\s*return;\s*this\._onFocusWindowMoving\(\);/.test(moved),
+        'a window placed again while the keyboard resizes windows keeps the keyboard open');
+    assert(/'window-grabbed', this\._onFocusWindowMoving\.bind\(this\)/.test(keyboard),
+        'a grab of the focused window still closes the keyboard');
+}
+// A Shell entry asks to toggle the keyboard on every tap on its text. On a
+// phone or tablet (and their greeter) a tap on a field only shows it; Desktop
+// keeps the toggle. Only the auth prompt entry's text line took a tap: one on
+// the rest of its box focuses the field and opens the keyboard.
+{
+    const start = keyboard.indexOf('    _onKeyboardStateChanged(controller, state) {');
+    const state = keyboard.slice(start, keyboard.indexOf('\n    }\n', start));
+    assert(/state === Clutter\.InputPanelState\.TOGGLE\)\s*enabled = this\._keyboardVisible === false \|\| this\._tapAlwaysShows\(\);/.test(state),
+        'a toggle request opens the keyboard where a tap always shows it');
+    const shows = keyboard.slice(keyboard.indexOf('    _tapAlwaysShows() {'),
+        keyboard.indexOf('\n    }\n', keyboard.indexOf('    _tapAlwaysShows() {')));
+    assert(/\['mobile', 'tablet'\]\.includes\(Main\.presentation\.mode\)/.test(shows) &&
+        /\['handheld', 'tablet'\]\.includes\(GLib\.getenv\('LUMA_DEVICE_CLASS'\)\)/.test(shows) &&
+        !/desktop|'tv'/.test(shows),
+        'a tap always shows the keyboard on Mobile, Tablet and a handheld or tablet greeter only');
+    if (authPrompt) {
+        assert(/^import \* as Main from '\.\.\/ui\/main\.js';$/m.test(authPrompt),
+            'the auth prompt imports Main');
+        const box = authPrompt.slice(authPrompt.indexOf("entry.connect('touch-event'"),
+            authPrompt.indexOf("entry.clutter_text.connect('text-changed'"));
+        assert(/Clutter\.EventType\.TOUCH_END/.test(box) &&
+            /global\.stage\.get_event_actor\(event\) !== entry/.test(box) &&
+            /!entry\.reactive/.test(box),
+            'only a touch that ends on the entry box itself, while the entry takes input, is handled');
+        assert(/entry\.clutter_text\.grab_key_focus\(\);\s*Main\.keyboard\.open\(Main\.layoutManager\.focusIndex\);\s*return Clutter\.EVENT_STOP;/.test(box),
+            'a tap on the entry box focuses the field and opens the keyboard');
+    }
+}
+console.log('PASS Keycap privacy, tap-focused fields, taps on phone fields, dialogs placed again, phone key arrangement, actorless captured events, re-sizing, case, double space, shift lock, delete/space gestures, suggestions, sizing, clipboard history, key timing, hit testing, touch correction, text mirror');

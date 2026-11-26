@@ -46,6 +46,9 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+SCRATCH_MIN_FREE = "1GB"
+
+
 def sniff(path: Path) -> str:
     with path.open("rb") as stream:
         head = stream.read(64)
@@ -69,6 +72,9 @@ def sniff(path: Path) -> str:
 def inspect_flatpak(upload: Path, work: Path) -> dict:
     repo = work / "repo"
     run(["ostree", "init", "--mode=archive-z2", f"--repo={repo}"])
+    # A scratch repository: a fixed floor instead of ostree's 3% default, which a
+    # large, mostly full data disk trips even with a hundred gigabytes free.
+    run(["ostree", "config", f"--repo={repo}", "set", "core.min-free-space-size", SCRATCH_MIN_FREE])
     imported = run(["flatpak", "build-import-bundle", "--no-update-summary", str(repo), str(upload)],
                    check=False, timeout=900)
     if imported.returncode != 0:
@@ -99,7 +105,7 @@ def inspect_flatpak(upload: Path, work: Path) -> dict:
     checkout = work / "files"
     run(["ostree", "checkout", f"--repo={repo}", "--user-mode", commit, str(checkout)], timeout=900)
     installed = sum(p.lstat().st_size for p in checkout.rglob("*") if p.is_file() and not p.is_symlink())
-    reach = words.flatpak_reach(metadata_text)
+    reach = words.flatpak_reach(metadata_text, runtime_metadata(application.get("runtime", "")))
     return {
         "format": "flatpak", "app_id": app_id, "arch": arch, "branch": branch, "ref": ref,
         "commit": commit, "runtime": application.get("runtime", ""), "sdk": application.get("sdk", ""),
@@ -108,6 +114,18 @@ def inspect_flatpak(upload: Path, work: Path) -> dict:
         "installed_size": installed, "scan_root": str(checkout),
         "reach": reach,
     }
+
+
+def runtime_metadata(runtime: str) -> str | None:
+    """The runtime's metadata as installed on the reviewer (its [Context] is part of what the
+    app gets); None when it is not installed here."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9_]+/[A-Za-z0-9._-]+", runtime or ""):
+        return None
+    for installation in ("--system", "--user"):
+        done = run(["flatpak", "info", installation, "--show-metadata", f"runtime/{runtime}"], check=False, timeout=60)
+        if done.returncode == 0 and done.stdout.strip():
+            return done.stdout
+    return None
 
 
 # -- Universal packages --------------------------------------------------------

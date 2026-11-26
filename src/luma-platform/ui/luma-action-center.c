@@ -7,6 +7,7 @@
 #include "luma-controls.h"
 #include "luma-layer-host.h"
 #include "luma-ui-private.h"
+#include "luma-tv-frame-private.h"
 
 #include <string.h>
 
@@ -436,9 +437,16 @@ static void center_item_pressed(LumaActionCenter *self, LumaBarItem *item, GtkWi
 
 static void item_clicked(GtkButton *button, gpointer user_data) {
   g_object_ref(button);
-  g_signal_emit(user_data, item_signals[ITEM_ACTIVATED], 0);
   GtkWidget *center = gtk_widget_get_ancestor(GTK_WIDGET(button), LUMA_TYPE_ACTION_CENTER);
-  if (center != NULL)
+  GtkWidget *owner = center != NULL ? center : g_object_get_data(G_OBJECT(button), "lumaui-action-center");
+  LumaBarItem *item = LUMA_BAR_ITEM(user_data);
+  /* On a TV the bar on demand goes once an action has acted (a panel or a field keeps it up). */
+  gboolean tv_done = LUMA_IS_ACTION_CENTER(owner) && luma_action_center_get_tv_open(LUMA_ACTION_CENTER(owner)) &&
+                     item->panel_func == NULL && item->kind == LUMA_BAR_ITEM_ACTION;
+  if (tv_done)
+    luma_action_center_tv_close(LUMA_ACTION_CENTER(owner));
+  g_signal_emit(user_data, item_signals[ITEM_ACTIVATED], 0);
+  if (center != NULL && !tv_done)
     center_item_pressed(LUMA_ACTION_CENTER(center), user_data, GTK_WIDGET(button));
   g_object_unref(button);
 }
@@ -689,6 +697,7 @@ struct _LumaActionEditor {
   gboolean submit_on_return;
   char *draft_summary;
   LumaActionCenter *center; /* weak */
+  GtkWidget *target;        /* weak: the content it edits in place, or NULL */
 };
 
 G_DEFINE_FINAL_TYPE(LumaActionEditor, luma_action_editor, GTK_TYPE_BOX)
@@ -699,6 +708,7 @@ static void editor_discard_clicked(GtkButton *button, gpointer user_data);
 static void luma_action_editor_dispose(GObject *object) {
   LumaActionEditor *self = LUMA_ACTION_EDITOR(object);
   g_clear_weak_pointer(&self->center);
+  g_clear_weak_pointer(&self->target);
   g_clear_object(&self->primary);
   G_OBJECT_CLASS(luma_action_editor_parent_class)->dispose(object);
 }
@@ -854,7 +864,7 @@ static void luma_action_editor_init(LumaActionEditor *self) {
   GtkWidget *room = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_set_hexpand(room, TRUE);
   gtk_box_append(GTK_BOX(self->footer), room);
-  self->hint = gtk_label_new("Esc to fold");
+  self->hint = gtk_label_new("Esc to cancel");
   gtk_widget_add_css_class(self->hint, "lumaui-ac-hint");
   gtk_box_append(GTK_BOX(self->footer), self->hint);
   gtk_box_append(GTK_BOX(self), self->footer);
@@ -1002,6 +1012,14 @@ void luma_action_editor_add_tool(LumaActionEditor *self, LumaBarItem *tool) {
   gtk_box_append(GTK_BOX(self->tools), control);
 }
 
+/* An empty section (a hidden body) takes no room: no blank band, no extra rule. */
+static void editor_collapse_empty(LumaActionEditor *self) {
+  gboolean empty = self->body != NULL && self->text_view == NULL && !gtk_widget_get_visible(self->body);
+  if (empty || !self->form)
+    gtk_widget_set_visible(self->scroller, !empty);
+  luma_ui_set_css_class(GTK_WIDGET(self), "bodyless", empty);
+}
+
 void luma_action_editor_set_body(LumaActionEditor *self, GtkWidget *body) {
   g_return_if_fail(LUMA_IS_ACTION_EDITOR(self));
   g_return_if_fail(body == NULL || GTK_IS_WIDGET(body));
@@ -1021,6 +1039,10 @@ void luma_action_editor_set_body(LumaActionEditor *self, GtkWidget *body) {
   gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(self->scroller),
                                              self->text_view != NULL ? LUMA_UI_ACTION_CENTER_TEXT_MIN_HEIGHT : 0);
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(self->scroller), body);
+  if (self->text_view == NULL) {
+    g_signal_connect_object(body, "notify::visible", G_CALLBACK(editor_collapse_empty), self, G_CONNECT_SWAPPED);
+    editor_collapse_empty(self);
+  }
 }
 
 void luma_action_editor_set_placeholder(LumaActionEditor *self, const char *placeholder) {
@@ -1034,14 +1056,25 @@ void luma_action_editor_set_placeholder(LumaActionEditor *self, const char *plac
                                  GTK_ACCESSIBLE_PROPERTY_LABEL, placeholder, -1);
 }
 
+void luma_action_editor_set_target(LumaActionEditor *self, GtkWidget *target) {
+  g_return_if_fail(LUMA_IS_ACTION_EDITOR(self));
+  g_return_if_fail(target == NULL || GTK_IS_WIDGET(target));
+  g_set_weak_pointer(&self->target, target);
+}
+
+GtkWidget *luma_action_editor_get_target(LumaActionEditor *self) {
+  g_return_val_if_fail(LUMA_IS_ACTION_EDITOR(self), NULL);
+  return self->target;
+}
+
 void luma_action_editor_set_submit_on_return(LumaActionEditor *self, gboolean enabled) {
   g_return_if_fail(LUMA_IS_ACTION_EDITOR(self));
   self->submit_on_return = enabled;
   g_autofree char *action = self->primary != NULL && self->primary->label != NULL
       ? g_utf8_strdown(self->primary->label, -1) : g_strdup("submit");
-  g_autofree char *hint = self->primary == NULL ? g_strdup("Esc to fold")
-      : enabled ? g_strdup_printf("Esc to fold · Return to %s", action)
-      : g_strdup("Esc to fold · Ctrl Return");
+  g_autofree char *hint = self->primary == NULL ? g_strdup("Esc to cancel")
+      : enabled ? g_strdup_printf("Esc to cancel · Return to %s", action)
+      : g_strdup("Esc to cancel · Ctrl Return");
   gtk_label_set_label(GTK_LABEL(self->hint), hint);
 }
 
@@ -1103,8 +1136,28 @@ static GtkWidget *first_focusable(GtkWidget *widget) {
   return NULL;
 }
 
+/* The first field's input, in the order the fields were added (the rows are the editor's children). */
+static GtkWidget *first_field(LumaActionEditor *self) {
+  for (GtkWidget *row = gtk_widget_get_first_child(GTK_WIDGET(self)); row != NULL; row = gtk_widget_get_next_sibling(row)) {
+    if (!gtk_widget_has_css_class(row, "lumaui-ac-field") || !gtk_widget_get_visible(row))
+      continue;
+    for (GtkWidget *input = gtk_widget_get_first_child(row); input != NULL; input = gtk_widget_get_next_sibling(input))
+      if (gtk_widget_has_css_class(input, "lumaui-ac-field-input") && gtk_widget_is_sensitive(input))
+        return input;
+  }
+  return NULL;
+}
+
 void luma_action_editor_focus_content(LumaActionEditor *self) {
   g_return_if_fail(LUMA_IS_ACTION_EDITOR(self));
+  /* What the editor is for: its first field (its text selected, to type over), else the composer. */
+  GtkWidget *field = first_field(self);
+  if (field != NULL) {
+    gtk_widget_grab_focus(field);
+    if (GTK_IS_EDITABLE(field))
+      gtk_editable_select_region(GTK_EDITABLE(field), 0, -1);
+    return;
+  }
   GtkWidget *target = self->text_view;
   if (target == NULL)
     target = first_focusable(self->body);
@@ -1164,6 +1217,8 @@ struct _LumaActionCenter {
   int text_cap;
   int bar_bottom;
   int phone_grown_inset;
+  /* The bar's width when it grew from rest: a grown bar is never narrower, so its row keeps its room. */
+  int resting_width;
   gboolean phone_wide;
   LumaActionEditor *editor;
   GtkWidget *bar, *context_line, *head_row, *bar_row, *card, *split;
@@ -1189,6 +1244,12 @@ struct _LumaActionCenter {
   guint safe_source;
   GPtrArray *shown_items; /* own every displayed item while its control is parented */
   GPtrArray *bar_controls; /* borrowed children, reset before each bar rebuild */
+  /* TV: the bar on demand (luma-tv-frame.c) */
+  gboolean tv_demand, tv_open;
+  GtkWidget *tv_from; /* weak: what the remote was on when the bar came up */
+  /* Light dismiss: a press and Esc watched on the window the bar is in (installed while rooted). */
+  GtkWidget *dismiss_root;
+  GtkEventController *dismiss_press, *dismiss_keys;
 };
 
 G_DEFINE_FINAL_TYPE(LumaActionCenter, luma_action_center, GTK_TYPE_BOX)
@@ -1242,8 +1303,108 @@ static void luma_action_center_get_property(GObject *object, guint id, GValue *v
     G_OBJECT_WARN_INVALID_PROPERTY_ID(object, id, pspec);
 }
 
+/* Light dismiss. A grown bar (a panel, ⋯, the editor) folds back to its row on a primary press or tap
+ * anywhere outside it in its window, or on Esc. The press is watched in the window's capture phase and never
+ * claimed: it folds the bar and goes on to what is under it, so a drag that starts there (a crop handle, a
+ * canvas) still works. A field in the bar with an edit commits first: it loses focus, which is where
+ * LumaUI's fields commit. A press on another layer over the island (a sheet, a toast) is not outside: that
+ * layer owns it. The editor's target (the content it edits in place) is not outside either: a press or Esc
+ * there is part of the edit. */
+static gboolean center_is_open(LumaActionCenter *self) {
+  return self->grown_key != NULL || g_str_equal(self->state, "editor");
+}
+
+static gboolean center_is_outside(LumaActionCenter *self, GtkWidget *widget) {
+  if (widget == NULL || widget == GTK_WIDGET(self) || gtk_widget_is_ancestor(widget, GTK_WIDGET(self)))
+    return FALSE;
+  if (self->host != NULL && GTK_IS_OVERLAY(self->host) && gtk_widget_is_ancestor(widget, self->host)) {
+    GtkWidget *layer = widget;
+    while (gtk_widget_get_parent(layer) != self->host)
+      layer = gtk_widget_get_parent(layer);
+    if (layer != gtk_overlay_get_child(GTK_OVERLAY(self->host)))
+      return FALSE;
+  }
+  return TRUE;
+}
+
+static gboolean center_on_target(LumaActionCenter *self, GtkWidget *widget) {
+  GtkWidget *target = self->editor != NULL && g_str_equal(self->state, "editor") ? self->editor->target : NULL;
+  return target != NULL && widget != NULL && (widget == target || gtk_widget_is_ancestor(widget, target));
+}
+
+static void center_light_dismiss(LumaActionCenter *self) {
+  GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
+  GtkWidget *focus = root != NULL ? gtk_root_get_focus(root) : NULL;
+  if (focus != NULL && gtk_widget_is_ancestor(focus, GTK_WIDGET(self)))
+    gtk_root_set_focus(root, NULL);
+  if (self->grown_key != NULL)
+    center_fold_panel(self, FALSE);
+  else
+    luma_action_center_fold(self);
+}
+
+static void center_outside_pressed(GtkGestureClick *gesture, int n_press G_GNUC_UNUSED, double x, double y,
+                                   gpointer user_data) {
+  LumaActionCenter *self = LUMA_ACTION_CENTER(user_data);
+  GtkWidget *root = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+  /* Never claimed: the press belongs to what is under it, a fold is only a side effect. */
+  gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_DENIED);
+  GtkWidget *picked = gtk_widget_pick(root, x, y, GTK_PICK_DEFAULT);
+  if (center_is_open(self) && gtk_widget_get_mapped(GTK_WIDGET(self)) && center_is_outside(self, picked) &&
+      !center_on_target(self, picked))
+    center_light_dismiss(self);
+}
+
+static gboolean center_outside_key(GtkEventControllerKey *keys G_GNUC_UNUSED, guint keyval, guint code G_GNUC_UNUSED,
+                                   GdkModifierType state G_GNUC_UNUSED, gpointer user_data) {
+  LumaActionCenter *self = LUMA_ACTION_CENTER(user_data);
+  if (keyval != GDK_KEY_Escape || !center_is_open(self) || !gtk_widget_get_mapped(GTK_WIDGET(self)))
+    return FALSE;
+  GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
+  GtkWidget *focus = root != NULL ? gtk_root_get_focus(root) : NULL;
+  if (focus != NULL && !gtk_widget_is_ancestor(focus, GTK_WIDGET(self)) &&
+      (!center_is_outside(self, focus) || center_on_target(self, focus)))
+    return FALSE; /* Esc belongs to the layer that has focus, or to the content being edited */
+  center_light_dismiss(self);
+  return TRUE;
+}
+
+static void luma_action_center_root(GtkWidget *widget) {
+  LumaActionCenter *self = LUMA_ACTION_CENTER(widget);
+  GTK_WIDGET_CLASS(luma_action_center_parent_class)->root(widget);
+  GtkWidget *root = GTK_WIDGET(gtk_widget_get_root(widget));
+  if (root == NULL)
+    return;
+  self->dismiss_press = GTK_EVENT_CONTROLLER(gtk_gesture_click_new());
+  gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(self->dismiss_press), GDK_BUTTON_PRIMARY);
+  gtk_event_controller_set_propagation_phase(self->dismiss_press, GTK_PHASE_CAPTURE);
+  gtk_event_controller_set_name(self->dismiss_press, "lumaui-light-dismiss");
+  g_signal_connect(self->dismiss_press, "pressed", G_CALLBACK(center_outside_pressed), self);
+  self->dismiss_keys = gtk_event_controller_key_new();
+  gtk_event_controller_set_propagation_phase(self->dismiss_keys, GTK_PHASE_CAPTURE);
+  gtk_event_controller_set_name(self->dismiss_keys, "lumaui-light-dismiss");
+  g_signal_connect(self->dismiss_keys, "key-pressed", G_CALLBACK(center_outside_key), self);
+  gtk_widget_add_controller(root, self->dismiss_press);
+  gtk_widget_add_controller(root, self->dismiss_keys);
+  self->dismiss_root = root;
+}
+
+static void luma_action_center_unroot(GtkWidget *widget) {
+  LumaActionCenter *self = LUMA_ACTION_CENTER(widget);
+  if (self->dismiss_root != NULL) {
+    gtk_widget_remove_controller(self->dismiss_root, self->dismiss_press);
+    gtk_widget_remove_controller(self->dismiss_root, self->dismiss_keys);
+    self->dismiss_root = NULL;
+    self->dismiss_press = self->dismiss_keys = NULL;
+  }
+  GTK_WIDGET_CLASS(luma_action_center_parent_class)->unroot(widget);
+}
+
 static void luma_action_center_class_init(LumaActionCenterClass *klass) {
   GObjectClass *object_class = G_OBJECT_CLASS(klass);
+  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS(klass);
+  widget_class->root = luma_action_center_root;
+  widget_class->unroot = luma_action_center_unroot;
   object_class->dispose = luma_action_center_dispose;
   object_class->finalize = luma_action_center_finalize;
   object_class->get_property = luma_action_center_get_property;
@@ -1445,6 +1606,8 @@ static void center_layout(LumaActionCenter *self, int width, gboolean *phone_out
   } else if (center_is_grown(self) && !g_str_equal(state, "split")) {
     int gutter = self->phone_grown_inset >= 0 ? self->phone_grown_inset : AC_PHONE_GUTTER;
     wanted = phone ? width - 2 * gutter : MIN(AC_GROWN_WIDTH, width - AC_GROWN_ROOM);
+    if (!phone && self->resting_width > 0)
+      wanted = MAX(wanted, MIN(self->resting_width, width - AC_GROWN_ROOM));
   } else if (phone && (self->phone_wide || wide || field || g_str_equal(state, "split"))) {
     wanted = width - 2 * AC_PHONE_GUTTER;
   } else if (wide) {
@@ -1763,7 +1926,7 @@ static void center_set_state(LumaActionCenter *self, const char *state) {
   for (guint i = 0; ac_states[i] != NULL; i++)
     if (g_str_equal(ac_states[i], state))
       self->state = ac_states[i];
-  gtk_widget_set_visible(GTK_WIDGET(self), !g_str_equal(state, "hidden"));
+  gtk_widget_set_visible(GTK_WIDGET(self), !g_str_equal(state, "hidden") && (!self->tv_demand || self->tv_open));
   gtk_widget_set_visible(self->bar, g_str_equal(state, "bar") || g_str_equal(state, "double"));
   gtk_widget_set_visible(self->card, g_str_equal(state, "editor"));
   gtk_widget_set_visible(self->split, g_str_equal(state, "split"));
@@ -1871,6 +2034,11 @@ static void bar_search_activated(GtkSearchEntry *entry, gpointer user_data) {
   LumaBarItem *item = LUMA_BAR_ITEM(user_data);
   g_signal_emit(item, item_signals[ITEM_SEARCH_ACTIVATED], 0,
                 gtk_editable_get_text(GTK_EDITABLE(entry)));
+  /* On a TV, Search (Enter, the keyboard's Done) takes you to the results: the bar on demand goes, and the remote
+   * goes to the page (the item it came from has gone with the search) */
+  LumaActionCenter *center = luma_action_center_find(GTK_WIDGET(entry));
+  if (center != NULL && center->tv_open && gtk_editable_get_text(GTK_EDITABLE(entry))[0] != '\0')
+    luma_action_center_tv_close(center);
 }
 
 static gboolean bar_search_key(GtkEventControllerKey *keys G_GNUC_UNUSED, guint keyval,
@@ -1989,6 +2157,8 @@ void luma_action_center_show_bar(LumaActionCenter *self, LumaBarItem *const *ite
       g_set_object(&self->search_item, item);
     g_ptr_array_add(self->items, g_object_ref(item));
     if (control != NULL) g_object_set_data(G_OBJECT(control), "luma-bar-item-ref", item);
+    /* the bar it belongs to, even once an action has rebuilt the bar under it (the TV bar on demand) */
+    if (control != NULL) g_object_set_data(G_OBJECT(control), "lumaui-action-center", self);
     g_ptr_array_add(self->bar_controls, control);
     if (control == NULL)
       continue;
@@ -2232,8 +2402,58 @@ static gboolean center_can_grow(LumaActionCenter *self) {
   return FALSE;
 }
 
+/* On a TV a grown row that holds chips or tiles, not rows (Sort by's orders, Copy to's destinations), is the
+ * mockups' grown row (.tv-ab.grown > .tv-ab-row.top): one centred line, its heading first, each tile a chip
+ * with its words and its quiet second line side by side. A panel of rows keeps its list. The panel is built
+ * afresh each time it grows, so nothing needs undoing. */
+static void tv_panel_row(GtkWidget *panel) {
+  if (!GTK_IS_BOX(panel) || !gtk_widget_has_css_class(panel, "lumaui-panel-list"))
+    return;
+  for (GtkWidget *c = gtk_widget_get_first_child(panel); c != NULL; c = gtk_widget_get_next_sibling(c))
+    if (!gtk_widget_has_css_class(c, "lumaui-panel-heading") && !gtk_widget_has_css_class(c, "lumaui-panel-choices") &&
+        !gtk_widget_has_css_class(c, "lumaui-bar-tiles") && !gtk_widget_has_css_class(c, "lumaui-panel-note"))
+      return;
+  gtk_orientable_set_orientation(GTK_ORIENTABLE(panel), GTK_ORIENTATION_HORIZONTAL);
+  gtk_widget_set_halign(panel, GTK_ALIGN_CENTER);
+  gtk_widget_add_css_class(panel, "lumaui-tv-row");
+  for (GtkWidget *c = gtk_widget_get_first_child(panel); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+    gtk_widget_set_valign(c, GTK_ALIGN_CENTER);
+    if (!gtk_widget_has_css_class(c, "lumaui-bar-tiles"))
+      continue;
+    /* the tiles in one line at their own widths, each glyph and words side by side */
+    g_object_set(c, "column-homogeneous", FALSE, "hexpand", FALSE, NULL);
+    GPtrArray *tiles = g_ptr_array_new_with_free_func(g_object_unref);
+    for (GtkWidget *t = gtk_widget_get_first_child(c); t != NULL; t = gtk_widget_get_next_sibling(t))
+      if (gtk_widget_has_css_class(t, "lumaui-bar-tile"))
+        g_ptr_array_add(tiles, g_object_ref(t));
+    GtkWidget *spacer = g_object_get_data(G_OBJECT(c), "lumaui-tile-spacer");
+    if (spacer != NULL)
+      gtk_widget_set_visible(spacer, FALSE);
+    for (guint i = 0; i < tiles->len; i++) {
+      GtkWidget *t = tiles->pdata[i];
+      gtk_grid_remove(GTK_GRID(c), t);
+      gtk_grid_attach(GTK_GRID(c), t, (int)i, 0, 1, 1);
+      gtk_widget_set_hexpand(t, FALSE);
+      GtkWidget *stack = gtk_button_get_child(GTK_BUTTON(t));
+      if (GTK_IS_BOX(stack))
+        gtk_orientable_set_orientation(GTK_ORIENTABLE(stack), GTK_ORIENTATION_HORIZONTAL);
+      for (GtkWidget *w = stack != NULL ? gtk_widget_get_first_child(stack) : NULL; w != NULL; w = gtk_widget_get_next_sibling(w))
+        if (GTK_IS_LABEL(w))
+          gtk_label_set_wrap(GTK_LABEL(w), FALSE);
+    }
+    g_ptr_array_unref(tiles);
+  }
+}
+
 static void center_open_panel(LumaActionCenter *self, const char *key, GtkWidget *panel, GtkWidget *entry) {
   luma_action_center_set_panel_padding(self, TRUE);
+  if (!center_is_grown(self)) {
+    /* What the row needs now (it may have just been shown), and never less than it had. */
+    int natural = 0;
+    gtk_widget_measure(GTK_WIDGET(self), GTK_ORIENTATION_HORIZONTAL, -1, NULL, &natural, NULL, NULL);
+    self->resting_width = MAX(gtk_widget_get_mapped(GTK_WIDGET(self)) ? gtk_widget_get_width(GTK_WIDGET(self)) : 0,
+                              natural);
+  }
   if (panel != NULL)
     g_object_ref_sink(panel);
   if (entry != NULL)
@@ -2245,6 +2465,8 @@ static void center_open_panel(LumaActionCenter *self, const char *key, GtkWidget
   panel_clear(self);
   if (panel != NULL) {
     gtk_widget_add_css_class(panel, "lumaui-ac-panel-content");
+    if (self->tv_demand)
+      tv_panel_row(panel);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(self->panel_slot), panel);
     luma_ui_on_next_frame(self->panel_slot, panel_shown, self->panel_slot);
   }
@@ -2331,6 +2553,11 @@ void luma_action_center_grow_panel(LumaActionCenter *self, const char *key, GtkW
     return;
   }
   center_open_panel(self, key, panel, NULL);
+  if (self->tv_demand && !self->tv_open) {
+    /* on a TV an app growing its bar (Filer's Info: Copy to…) brings the bar up, the remote on the row */
+    GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
+    luma_action_center_tv_open(self, root != NULL ? gtk_root_get_focus(root) : NULL);
+  }
 }
 
 void luma_action_center_grow_entry(LumaActionCenter *self, const char *key, GtkWidget *panel, GtkWidget *entry) {
@@ -2375,9 +2602,12 @@ static void center_item_pressed(LumaActionCenter *self, LumaBarItem *item, GtkWi
 
 static void panel_row_clicked(GtkButton *button, gpointer user_data G_GNUC_UNUSED) {
   LumaActionCenter *center = luma_action_center_find(GTK_WIDGET(button));
-  /* GtkActionable already ran its action; the panel closes after an action (v71). */
+  /* GtkActionable already ran its action; the panel closes after an action (v71), and on a TV the
+   * bar on demand with it. */
   if (center != NULL && center->grown_key != NULL)
-    center_fold_panel(center, TRUE);
+    center_fold_panel(center, !center->tv_open);
+  if (center != NULL && center->tv_open)
+    luma_action_center_tv_close(center);
 }
 
 GtkWidget *luma_bar_panel_new(const char *heading) {
@@ -3100,7 +3330,9 @@ void luma_action_center_grow_menu(LumaActionCenter *self, const char *key, GMenu
 static void fold_from(GtkWidget *widget) {
   LumaActionCenter *center = luma_action_center_find(widget);
   if (center != NULL && center->grown_key != NULL)
-    center_fold_panel(center, TRUE);
+    center_fold_panel(center, !center->tv_open);
+  if (center != NULL && center->tv_open) /* on a TV the bar on demand goes with it, as after a panel row */
+    luma_action_center_tv_close(center);
 }
 
 void luma_bar_panel_row_set_person(GtkWidget *row, gboolean person) {
@@ -3438,4 +3670,100 @@ void luma_action_center_set_head(LumaActionCenter *self, GtkWidget *head) {
   luma_ui_set_css_class(self->bar, "headed", head != NULL);
   luma_ui_set_css_class(self->bar, "wide", gtk_widget_has_css_class(self->bar, "wide") || head != NULL);
   center_schedule_safe(self);
+}
+
+/* ── TV: the bar on demand (luma-tv-frame.c; docs/developer-platform/tv-mode.md "The action bar") ── */
+
+static void center_tv_show(LumaActionCenter *self) {
+  gtk_widget_set_visible(GTK_WIDGET(self), !g_str_equal(self->state, "hidden") && (!self->tv_demand || self->tv_open));
+}
+
+void luma_action_center_set_tv_demand(LumaActionCenter *self, gboolean demand) {
+  g_return_if_fail(LUMA_IS_ACTION_CENTER(self));
+  if (self->tv_demand == !!demand)
+    return;
+  self->tv_demand = !!demand;
+  self->tv_open = FALSE;
+  g_clear_weak_pointer(&self->tv_from);
+  luma_ui_set_css_class(GTK_WIDGET(self), "lumaui-tv-demand", self->tv_demand);
+  center_tv_show(self);
+}
+
+gboolean luma_action_center_get_tv_demand(LumaActionCenter *self) {
+  g_return_val_if_fail(LUMA_IS_ACTION_CENTER(self), FALSE);
+  return self->tv_demand;
+}
+
+gboolean luma_action_center_get_tv_open(LumaActionCenter *self) {
+  g_return_val_if_fail(LUMA_IS_ACTION_CENTER(self), FALSE);
+  return self->tv_open;
+}
+
+/* The bar's first button that is not part of a field: landing in a field would bring the keyboard up
+ * before anyone asked to type (the search field is chosen with the remote like any other control). */
+static GtkWidget *center_first_button(GtkWidget *w) {
+  if (GTK_IS_EDITABLE(w) || !gtk_widget_get_mapped(w))
+    return NULL;
+  if (GTK_IS_BUTTON(w) && gtk_widget_get_focusable(w) && gtk_widget_is_sensitive(w))
+    return w;
+  for (GtkWidget *c = gtk_widget_get_first_child(w); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+    GtkWidget *found = center_first_button(c);
+    if (found != NULL) return found;
+  }
+  return NULL;
+}
+
+static gboolean center_tv_focus(gpointer data) {
+  LumaActionCenter *self = data;
+  GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
+  GtkWidget *focus = root != NULL ? gtk_root_get_focus(root) : NULL;
+  if (!self->tv_open || (focus != NULL && gtk_widget_is_ancestor(focus, GTK_WIDGET(self))))
+    return G_SOURCE_REMOVE;
+  /* the bar has just been shown: wait for it to be on screen (a frame or two), then the first button */
+  GtkWidget *button = center_first_button(self->bar != NULL ? self->bar : GTK_WIDGET(self));
+  if (button != NULL && gtk_widget_get_mapped(button) && gtk_widget_grab_focus(button))
+    return G_SOURCE_REMOVE;
+  int tries = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(self), "lumaui-tv-focus-tries"));
+  g_object_set_data(G_OBJECT(self), "lumaui-tv-focus-tries", GINT_TO_POINTER(tries + 1));
+  return tries < 30 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
+void luma_action_center_tv_open(LumaActionCenter *self, GtkWidget *from) {
+  g_return_if_fail(LUMA_IS_ACTION_CENTER(self));
+  if (!self->tv_demand || self->tv_open || g_str_equal(self->state, "hidden"))
+    return;
+  g_clear_weak_pointer(&self->tv_from);
+  if (from != NULL)
+    g_set_weak_pointer(&self->tv_from, from);
+  self->tv_open = TRUE;
+  center_tv_show(self);
+  /* the remote lands on the bar's first control, once the bar is on screen */
+  g_object_set_data(G_OBJECT(self), "lumaui-tv-focus-tries", NULL);
+  g_timeout_add_full(G_PRIORITY_DEFAULT, 16, center_tv_focus, g_object_ref(self), g_object_unref);
+}
+
+void luma_action_center_tv_close(LumaActionCenter *self) {
+  g_return_if_fail(LUMA_IS_ACTION_CENTER(self));
+  if (!self->tv_open)
+    return;
+  if (self->grown_key != NULL)
+    center_fold_panel(self, FALSE);
+  if (self->searching)
+    center_close_search(self);
+  self->tv_open = FALSE;
+  GtkWidget *from = self->tv_from;
+  g_clear_weak_pointer(&self->tv_from);
+  /* Back returns the remote to what it was on (a file, a row); the bar steps away. When that is gone
+   * (the action changed the page: another view, another folder), the page takes it, never a field. */
+  GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
+  GtkWidget *focus = root != NULL ? gtk_root_get_focus(root) : NULL;
+  gboolean inside = focus != NULL && gtk_widget_is_ancestor(focus, GTK_WIDGET(self));
+  center_tv_show(self);
+  if (from != NULL && gtk_widget_get_mapped(from) && gtk_widget_grab_focus(from))
+    return;
+  /* the focus is still on the bar (an action redrew the page first): the page takes it from the top */
+  if (root != NULL && (inside || focus == NULL) && self->host != NULL) {
+    gtk_root_set_focus(root, NULL);
+    gtk_widget_child_focus(self->host, GTK_DIR_TAB_FORWARD);
+  }
 }

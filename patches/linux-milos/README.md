@@ -54,8 +54,8 @@ process identity, a 44.4-degree Celsius cold-start peak that settled to 37
 degrees, and zero GMU, GPU, or DPU fault signatures. This is enough to retain
 the candidate for repetition, not enough to promote it: the Android boundary
 remained CPU-rendered at 30 Hz and its cold-start frame statistics were still
-poor. Repeat cold boot, display-power, interactive direct-render, and idle
-power gates remain open.
+poor. The repeat cold boot, display-power, interactive direct-render, and
+idle power gates stayed open until the 2026-11-14 qualification below.
 
 Promotion requires physical FP6 evidence showing:
 
@@ -63,6 +63,23 @@ Promotion requires physical FP6 evidence showing:
 - native Waydroid surfaces run without an Adreno hangcheck;
 - Android applications are managed as ordinary Luma application windows; and
 - idle-power measurements are understood.
+
+On 2026-11-14 the kernel built from the tag with 0002, 0004 and 0039-0042
+(`/sys/kernel/notes` sha256 `bd0064a7...c617`) passed the physical Android GPU
+qualification on an FP6 with `luma-android-runtime` 1.luma.114: three normal
+cold boots with a cold launch each, 69 minutes of Android rendered by
+freedreno on the A810 (apps switched every five minutes), ten display-power
+cycles, five s2idle `rtcwake` cycles with relaunch, and a 30-minute idle soak.
+No GMU, GPU, DPU or SMMU fault line, no watchdog latch, no thermal trip or
+throttle event, and GNOME Shell kept rendering. Peaks: GPU zones 76.2 C (first
+passive trip 85 C), CPU zones 80.8 C (first trip 110 C), battery 42 C; each run
+settled to within 1 C of its idle reading within five minutes.
+
+Android GPU admission follows `devices/fairphone/fp6/device.toml`
+`[kernel.android_gpu]`: it requires 0002 and 0004, refuses 0003, and the
+kernel build writes an admission entry into `kernel-modules-luma-fp6` only
+after `scripts/kernel/fp6-android-gpu-admission.py qualify` has recorded a
+passed physical qualification of those GPU inputs.
 
 The exact `cross-x86_64` baseline and the IFPC diagnostic have both passed
 RAM-only boot with Linux USB, Fedora userspace, and Luma Shell returning. The
@@ -130,3 +147,26 @@ sync series (`8ed47c2`, `2fd346e`, `5c9c899`, `9df8d66`, `e9a6b53`,
 Luma must backport that exact series to its running ABI, RAM-boot it, and pass
 capture/call acceptance. Do not represent working speaker output or an
 enumerated capture PCM as microphone or call-audio support.
+
+## FP6 suspend and resume
+
+`devices/fairphone/fp6/device.toml` `[kernel] patches` lists the patches
+`scripts/kernel/build-fp6.sh` applies over the kernel tag. Both touch built-in
+code, so the kernel release and `kernel-modules-luma-fp6` are unchanged.
+
+- `0041`: backport of mainline `fb2a238f15f0`. The Milos UFS PHY loses its
+  register state in system suspend; with the default suspend level every
+  resume failed to leave hibern8 and reset the host. System suspend now powers
+  the device down and takes the link off.
+- `0042`: the EPH861x driver left the touch controller running with its
+  interrupt masked during suspend and unmasked it again on resume. It now
+  pulses the reset line first, as the vendor driver's wake path does.
+
+## Battery power
+
+- `0043`: the FP6 battery firmware reports `power_now` at ten times voltage
+  times current (60.5 W against 5.93 W measured over 100 s of charging), and
+  UPower uses it as the energy rate. For every variant that reads properties one
+  by one (SM8350, SM8550, milos), the driver now reports voltage times current. The driver is shared by every
+  pmic-glink phone SoC (SM8350 and later, milos), so the same commit goes to
+  the shared kernel base; it only touches built-in code.

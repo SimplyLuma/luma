@@ -12,7 +12,7 @@
 .viola-tab.sleeping label { color: @luma_muted; }
 .viola-tab-close { background: transparent; border: 0; box-shadow: none; padding: 0; margin: 8px 0; min-width: 18px; min-height: 18px; opacity: 0; }
 .viola-tab-close image { -gtk-icon-size: 10px; }
-.viola-tab:hover .viola-tab-close, .viola-tab.active .viola-tab-close { opacity: .5; }
+.viola-tab:hover .viola-tab-close, .viola-tab:focus-within .viola-tab-close, .viola-tab.active .viola-tab-close { opacity: .5; }
 .viola-tab-close:hover { opacity: 1; }
 .viola-favorite { min-height: 42px; }
 .viola-favorite .viola-tab-activate { min-height: 42px; min-width: 0; padding: 0 12px; border-radius: 10px; }
@@ -39,6 +39,26 @@
 .viola-address button { min-width: 28px; min-height: 28px; padding: 0; border: 0; background: transparent; box-shadow: none; border-radius: 8px; }
 .viola-address button.lumaui-selected { color: @luma_accent; }
 .viola-address.secure entry image.left { color: @luma_green; }
+/* Find on page (handoffs viola-find-20261124): the bar's row becomes the find row.
+ * The field is the bar's search well with the count at its end; it keeps the
+ * focus ring while it holds focus, on a phone too. */
+box.lumaui-ac-row.viola-find entry.viola-find-field { padding: 0 12px 0 11px; border-spacing: 8px; }
+box.lumaui-ac-row.viola-find entry.viola-find-field > image { -gtk-icon-size: 15px; }
+box.lumaui-ac-row.viola-find entry.viola-find-field text > placeholder { color: @luma_faint; }
+box.lumaui-ac-row.viola-find entry.viola-find-field:focus-within {
+  box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 0 0 1.5px oklch(from @luma_accent 0.7 0.12 h / 0.7);
+}
+.lumaui-action-center.phone box.lumaui-ac-row.viola-find entry.viola-find-field { padding: 0 14px; border-spacing: 10px; }
+.lumaui-action-center.phone box.lumaui-ac-row.viola-find entry.viola-find-field > image { -gtk-icon-size: 18px; }
+.lumaui-action-center.phone box.lumaui-ac-row.viola-find entry.viola-find-field:focus-within {
+  box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 0 0 1.5px oklch(from @luma_accent 0.7 0.12 h / 0.7);
+}
+/* The count: ink-3, tabular; "No matches" (and "Unavailable") a step stronger, never red. */
+label.viola-find-count { font-size: 12px; font-feature-settings: "tnum"; color: @luma_muted; }
+label.viola-find-count.none { color: @luma_ink_secondary; }
+.lumaui-action-center.phone label.viola-find-count { font-size: 13px; }
+/* Previous and Next with nothing to step through. */
+box.lumaui-ac-row.viola-find button:disabled { opacity: 0.38; filter: none; }
 /* A deliberate, narrow control at the frame edge leaves bottom web inputs
  * accessible without revealing the whole bar on ordinary pointer movement. */
 /* It is a notch of the window's bottom frame: the frame's own colour, no
@@ -119,8 +139,9 @@
 .viola-download-progress progress { min-height: 6px; border-radius: 3px; background: @luma_accent; }
 .viola-download-progress.paused progress { background: @luma_muted; }
 
-/* A site's sign-in grown from the bar (native_signin.py): LumaUI's panel
-   confirm, with the primary key's fill on Sign in instead of the red action. */
+/* A site's sign-in or an extension prompt grown from the bar (native_signin.py,
+   native_extension_prompt.py): LumaUI's panel confirm, with the primary key's
+   fill on the accept action instead of the red action. */
 box.viola-signin { border-spacing: 8px; }
 button.viola-signin-action {
   background: @luma_key; background-image: linear-gradient(to bottom, @luma_key, @luma_key_end);

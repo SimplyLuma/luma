@@ -8,6 +8,16 @@ runtime rather than by shipping a second application.
 from .commands import Command, CommandGroup, CommandRegistry
 from .context import AppContext, InputMode, PresentationMode
 
+# Started to be prepared (LUMA_APP_PREPARE=1: a TV keeps its apps loaded,
+# windows built but not shown), the app's run and present follow Luma's
+# prepared-launch protocol. Every Luma Python app loads the kit before it
+# runs, as every C app loads libluma-app-prepare.so; an app that is never
+# prepared never loads the module.
+import os as _os
+if _os.environ.get("LUMA_APP_PREPARE") == "1":
+    from . import prepare as _prepare
+    _prepare.install()
+
 
 __all__ = [
     "DialKey",
@@ -51,6 +61,7 @@ __all__ = [
     "motion_duration",
     "NavigationRow",
     "NavigationSidebar",
+    "NavigationList",
     "NavigationTrail",
     "Place",
     "bind_navigation_input",
@@ -111,6 +122,8 @@ __all__ = [
     # wide tiles and app surfaces (API level 10)
     "TvWideTile", "TvShelf", "TvTileGrid", "TvPage", "TvProgressButton", "TvShot", "TvScreenshotViewer", "TvEmptyState",
     "compose_wide_tile", "wide_tile_art",
+    # the TV action bar, a console under the remote, the wallpaper room (API level 13)
+    "TvActionBar", "desktop_wallpaper",
     # the system's TV keyboard: action label, height
     "set_keyboard_action", "watch_tv_keyboard", "tv_keyboard_state",
     # remotes and gamepads: an app that reads the pad itself claims it
@@ -337,9 +350,24 @@ __all__ = [
     "WAVEFORM_KINDS",
     # ── end LumaUI media
     "ToolBar", "Tool", "Flyout", "TOOL_SEPARATOR", "Layer", "LayerTree",
-    "PropertySection", "PropertyNumber", "PropertyColor", "PropertyChoice", "AlignmentActions",
+    "PropertySection", "PropertyNumber", "PropertyColor", "ColorPicker", "recent_colors", "PropertyChoice", "AlignmentActions",
     "CreativeWorkspace",
     "FloatingPanel",
+    "ArrangeView", "ArrangeItem", "align_rects", "distribute_rects",
+    "Dock", "DockTile",
+    "AudioMeter",
+    "LevelMeter",
+    "LevelTap",
+    "VolumeSlider",
+    "MixerStrip",
+    "MixerRow",
+    "MediaRow", "MediaRowChip", "MEDIA_ROW_DENSITIES",
+    "SyncKey",
+    "OverrideDot",
+    "ToggleChip",
+    "Sparkline",
+    "ChatLine",
+    "ChatFeed",
 ]
 
 
@@ -371,7 +399,7 @@ def __getattr__(name: str):
         "AppWindow", "add_style_sheet", "add_style_builder", "command_menu_model", "evaluate_number", "NumericField", "AlignCluster", "AVATAR_TONES", "AVATAR_GLYPHS", "Avatar", "avatar_initials", "avatar_kind", "avatar_tone", "ConnectedButtonGroup",
         "ColorSwatch", "EmptyState", "ListEmptyState", "FieldRow", "IconButton",
         "InlineRenameField", "Island", "MobileHeader", "IslandSplitView", "IslandOverlaySplitView", "motion_duration",
-        "NavigationRow", "NavigationSidebar", "SaveStatus", "ScrollView", "SectionLabel",
+        "NavigationRow", "NavigationSidebar", "NavigationList", "SaveStatus", "ScrollView", "SectionLabel",
         "StatusBar", "Toolbar", "centre_controls", "install_appkit",
     }:
         from . import widgets
@@ -392,7 +420,7 @@ def __getattr__(name: str):
     if name == "tv_nearest":
         from .tv_focus import nearest
         return nearest
-    if name in {"TvTopBar", "TvTab", "TvButton", "TvField", "TvSwitchRow"}:
+    if name in {"TvTopBar", "TvTab", "TvButton", "TvField", "TvSwitchRow", "TvActionBar"}:
         from . import tv_parts
         return getattr(tv_parts, name)
     if name == "TvToast":
@@ -404,7 +432,8 @@ def __getattr__(name: str):
     if name == "TvIdle":
         from .tv_idle import TvIdle
         return TvIdle
-    if name in {"TvCover", "TvTransportButton", "TvNowPlayingPill", "TvEqualizer", "TvProgress", "TvRoom", "TvSlide"}:
+    if name in {"TvCover", "TvTransportButton", "TvNowPlayingPill", "TvEqualizer", "TvProgress", "TvRoom", "TvSlide",
+                "desktop_wallpaper"}:
         from . import tv_media
         return getattr(tv_media, name)
     if name in {"TvWideTile", "TvShelf", "TvTileGrid", "TvPage", "TvProgressButton", "TvShot", "TvScreenshotViewer",
@@ -660,7 +689,28 @@ def __getattr__(name: str):
         from . import waveform
         return getattr(waveform, name)
     # ── end LumaUI media
-    if name in {"ToolBar", "Tool", "Flyout", "TOOL_SEPARATOR", "Layer", "LayerTree", "PropertySection", "PropertyNumber", "PropertyColor", "PropertyChoice", "AlignmentActions"}:
+    if name in {"Dock", "DockTile"}:
+        from . import structure_dock
+        return getattr(structure_dock, name)
+    if name in {"ChatLine", "ChatFeed"}:
+        from . import content_chat
+        return getattr(content_chat, name)
+    if name == "Sparkline":
+        from .rows_sparkline import Sparkline
+        return Sparkline
+    if name in {"SyncKey", "OverrideDot", "ToggleChip"}:
+        from . import editor_sync
+        return getattr(editor_sync, name)
+    if name in {"MediaRow", "MediaRowChip", "MEDIA_ROW_DENSITIES"}:
+        from . import media_row
+        return getattr(media_row, name)
+    if name in {"AudioMeter", "LevelMeter", "VolumeSlider", "MixerStrip", "MixerRow"}:
+        from . import media_meter
+        return getattr(media_meter, name)
+    if name == "LevelTap":
+        from .level_tap import LevelTap
+        return LevelTap
+    if name in {"ToolBar", "Tool", "Flyout", "TOOL_SEPARATOR", "Layer", "LayerTree", "PropertySection", "PropertyNumber", "PropertyColor", "ColorPicker", "recent_colors", "PropertyChoice", "AlignmentActions", "ArrangeView", "ArrangeItem", "align_rects", "distribute_rects"}:
         from . import creative_parts
         return getattr(creative_parts, name)
     if name in {"CreativeWorkspace", "FloatingPanel"}:
