@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 Name:           luma-viewer
 Version:        0.1.0
-Release:        1.luma.18.nightly20261026.1%{?dist}
+Release:        1.luma.19%{?dist}
 Summary:        Open a file, fast, and look at it
 
 License:        Apache-2.0
@@ -122,6 +122,10 @@ gtk4-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Viewer.svg
 
 %changelog
+* Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.19
+- The open file comes back with the window after a restart and on another
+  device (luma_appkit.restore, ADR-055).
+
 * Wed Oct 07 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.16.creator20261007.1
 - Read-only EPUB chapters through Leaf, and bounded interactive OBJ/STL previews.
 

@@ -6,7 +6,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Name:           gnome-shell
  Version:        50.3
 -Release:        %autorelease
-+Release:        1.luma.183%{?dist}
++Release:        1.luma.215%{?dist}
  Summary:        Window management and application launching for GNOME
  
 -License:        GPL-2.0-or-later
@@ -14,7 +14,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  URL:            https://wiki.gnome.org/Projects/GnomeShell
  Source0:        https://download.gnome.org/sources/gnome-shell/%{major_version}/%{name}-%{tarball_version}.tar.xz
  
-@@ -32,6 +32,394 @@
+@@ -32,6 +32,445 @@ Patch: gnome-shell-favourite-apps-firefox.patch
  # Some users might have a broken PAM config, so we really need this
  # downstream patch to stop trying on configuration errors.
  Patch: 0001-gdm-Work-around-failing-fingerprint-auth.patch
@@ -344,6 +344,40 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1323:      0343-keyboard-first-touch-arms-tap.patch
 +Patch1324:      0344-keyboard-dialog-keeps-keyboard.patch
 +Patch1325:      0345-screenshot-pick-colors-once.patch
++Patch1326:      0346-keyboard-tap-on-field-shows.patch
++Patch1327:      0347-gdm-hidden-user-list-focus.patch
++Patch1328:      0348-file-drag-out-of-shell.patch
++Patch1329:      0349-well-background-apps.patch
++Patch1330:      0350-app-mixer.patch
++Patch1331:      0356-blur-one-target-per-framebuffer.patch
++Patch1332:      0357-share-previews-snapshot.patch
++Patch1333:      0351-screen-share-waits-for-unlock.patch
++Patch1334:      0352-screen-share-ring-follows-the-window.patch
++Patch1335:      0353-screen-share-tiles-show-their-screen.patch
++Patch1336:      0354-screen-share-pill-out-of-streams-and-dismiss.patch
++Patch1337:      0355-screen-share-ends-with-the-share.patch
++Patch1338:      0360-sound-page.patch
++Patch1339:      0358-notification-pill-breathes-once-per-notification.patch
++Patch1382:      0382-share-picker-marks-windows-hidden-from-capture.patch
++Patch1383:      0383-app-permissions-folder-offer-and-review.patch
++Patch1385:      0385-notification-lip-ink-on-the-phone.patch
++Patch1386:      0386-notification-lip-card-measured-at-its-width.patch
++Patch1387:      0387-icon-mask-cuts-in-actor-pixels.patch
++Patch1388:      0388-notification-lip-card-keeps-the-rim-pixel.patch
++Patch1389:      0389-app-icon-plate-fills-the-tile.patch
++Patch1392:      0392-session-snapshots-and-restore.patch
++Patch1393:      0393-layer-shell-surfaces.patch
++Patch1394:      0394-layer-permissions-indicator-and-offer.patch
++Patch1395:      0395-continue-banner.patch
++Patch1396:      0396-banner-lead-icon-draws-the-file.patch
++Patch1397:      0397-banner-cards-cast-their-drop-shadow.patch
++Patch1398:      0398-dock-icon-tiles-as-shelf-2.patch
++Patch1399:      0399-st-clamp-negative-margins-and-padding.patch
++Patch1400:      0400-continue-phone-tv-and-pending-cards.patch
++Patch1401:      0401-session-callers-held-by-pidfd.patch
++Patch1402:      0402-passwordless-accounts-lock.patch
++Patch1403:      0403-tv-services-answer-the-focused-app.patch
++Patch1404:      0404-connect-sync-approval-card-status-and-restoring-tiles.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
 +Source9002:     window-corners-first-commit.js
@@ -406,10 +440,27 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Source9059:     date-menu-panel-policy.js
 +Source9060:     cellularStatus.js
 +Source9061:     search-keyboard-policy.js
++Source9062:     file-drag-policy.js
++Source9063:     well-overflow-policy.js
++Source9064:     app-mixer-policy.js
++Source9065:     mediaRow.js
++Source9066:     mediaRowTokens.js
++Source9067:     soundPage.js
++Source9068:     soundPageModel.js
++Source9069:     sound-page-policy.js
++Source9070:     notification-breaths-policy.js
++Source9071:     icon-mask-policy.js
++Source9072:     app-icon-plate.js
++Source9080:     layer-shell-policy.js
++Source9082:     layer-shell-indicator-policy.js
++Source9081:     design-tokens.json
++Source9084:     connect-sync-policy.js
++Source9090:     app-permissions-policy.js
++Source9091:     callerWindow.js
  
  %define eds_version 3.45.1
  %define gnome_desktop_version 44.0-7
-@@ -71,6 +458,9 @@
+@@ -71,6 +510,9 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
  BuildRequires:  pkgconfig(gtk4) >= %{gtk4_version}
  BuildRequires:  gettext >= 0.19.6
  BuildRequires:  python3
@@ -419,7 +470,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  
  # for rst2man
  BuildRequires:  python3-docutils
-@@ -90,6 +480,16 @@
+@@ -90,6 +532,16 @@ Conflicts: %{name} < 48~rc-5
  %ifnarch s390 s390x
  Recommends:     gnome-bluetooth%{?_isa} >= %{gnome_bluetooth_version}
  %endif
@@ -436,7 +487,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Requires:       %{name}-common = %{version}-%{release}
  Requires:       gcr%{?_isa}
  Requires:       gjs%{?_isa} >= %{gjs_version}
-@@ -189,8 +589,60 @@
+@@ -189,8 +641,69 @@ BuildArch: noarch
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -487,9 +538,18 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +cp %{SOURCE9055} js/ui/lumaPresentation/tvPointer.js
 +# The cellular indicator's state mapping (status/cellular.js).
 +cp %{SOURCE9060} js/ui/lumaPresentation/cellularStatus.js
++cp %{SOURCE9065} js/ui/lumaPresentation/mediaRow.js
++cp %{SOURCE9066} js/ui/lumaPresentation/mediaRowTokens.js
++cp %{SOURCE9067} js/ui/lumaPresentation/soundPage.js
++cp %{SOURCE9068} js/ui/lumaPresentation/soundPageModel.js
++cp %{SOURCE9091} js/ui/lumaPresentation/callerWindow.js
 +# Keycap icons, derived from Stevia's Lucide outlines (generate-keycap-shell-icons.py).
 +tar -xf %{SOURCE9034} -C data/icons/scalable/status --exclude=LICENSE
 +tar -xOf %{SOURCE9034} LICENSE > LUCIDE-KEYCAP-LICENSE.txt
++# The layer-shell name tag's violet is the LumaUI overlay token (0393).
++printf '// Generated from design-tokens.json (overlay) when the package is built.\nexport const OVERLAY = "%%s";\n' \
++  "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["overlay"]["color"])' %{SOURCE9081})" \
++  > js/ui/lumaLayerShellTokens.js
  
  %build
 +sh data/theme/luma-notifications/verify-generated.sh
@@ -497,18 +557,17 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %meson \
    -Dextensions_app=false \
  %if %{portal_helper}
-@@ -207,10 +659,37 @@
- # Create empty directories where other packages can drop extensions
+@@ -208,9 +721,47 @@ BuildArch: noarch
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/extensions
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/search-providers
-+
+ 
 +# Keep generated helper shebangs on Fedora's canonical binary path. Native
 +# AArch64 build hosts may resolve python3 through the merged-/usr /usr/sbin
 +# symlink, which otherwise creates an unsatisfiable literal file dependency
 +# for offline/minimal-image transaction solvers.
 +sed -i '1s|^#!/usr/sbin/python3$|#!/usr/bin/python3|' \
 +  %{buildroot}%{_bindir}/gnome-shell-{extension,test}-tool
- 
++
  %find_lang %{name}
  
  %check
@@ -521,7 +580,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +gjs -m %{SOURCE9004} js/ui/panel.js
 +gjs -m %{SOURCE9005} js/ui/lumaAndroidActivation.js
 +gjs -m %{SOURCE9006} js/ui/shellDBus.js
-+gjs -m %{SOURCE9033} js/ui/lumaPresentation/keycap.js js/ui/keyboard.js js/gdm/loginDialog.js
++gjs -m %{SOURCE9033} js/ui/lumaPresentation/keycap.js js/ui/keyboard.js js/gdm/loginDialog.js js/gdm/authPrompt.js
 +gjs -m %{SOURCE9041} js/ui/lumaPresentation/tvKeyboard.js js/ui/lumaPresentation/tvTokens.js js/ui/keyboard.js
 +gjs -m %{SOURCE9044} js/ui/lumaPresentation/tvInputModel.js js/ui/lumaPresentation/tvTokens.js js/ui/lumaPresentation/tvInput.js js/ui/lumaPresentation/tv.js js/ui/lumaPresentation/tvPointer.js
 +gjs -m %{SOURCE9047} js/ui/lumaPresentation/tvDialogsModel.js js/ui/lumaPresentation/tvTokens.js js/ui/lumaPresentation/tvDialogs.js js/ui/lumaPresentation/tv.js js/ui/lumaPresentation/tvInput.js
@@ -532,10 +591,21 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +gjs -m %{SOURCE9058} js/ui/dateMenu.js
 +gjs -m %{SOURCE9059} js/ui/dateMenu.js js/ui/calendar.js src/calendar-server/gnome-shell-calendar-server.c
 +gjs -m %{SOURCE9061} js/ui/lumaSearch.js
++gjs -m %{SOURCE9062} js/ui/lumaFileDragModel.js js/ui/lumaFileDrag.js js/ui/lumaDockFolders.js js/ui/lumaPresentation/launcherFolders.js js/ui/xdndHandler.js
++gjs -m %{SOURCE9063} js/ui/lumaWellModel.js js/ui/lumaWell.js js/ui/notificationDaemon.js
++gjs -m %{SOURCE9064} js/ui/status/volume.js js/ui/quickSettings.js js/ui/panel.js js/ui/lumaPresentation/fillSlider.js
++gjs -m %{SOURCE9069} js/ui/lumaPresentation/soundPageModel.js js/ui/lumaPresentation/mediaRowTokens.js js/ui/lumaPresentation/soundPage.js js/ui/lumaPresentation/mediaRow.js js/ui/lumaPresentation/tvQuickPanel.js js/ui/status/volume.js js/ui/quickSettings.js
++gjs -m %{SOURCE9070} js/ui/lumaNotificationBeacon.js
++gjs -m %{SOURCE9071} js/ui/iconMask.js
++gjs -m %{SOURCE9072} js/ui/lumaAppIconPlate.js
++gjs -m %{SOURCE9080} js/ui/lumaLayerShellModel.js
++gjs -m %{SOURCE9082} js/ui/lumaLayerShellIndicatorModel.js
++gjs -m %{SOURCE9084} js/ui/lumaConnectSyncModel.js
++gjs -m %{SOURCE9090} js/ui/lumaAppPermissionsModel.js js/ui/lumaAppPermissions.js js/ui/lumaPermissionOffer.js js/ui/messageList.js
  desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Extensions.desktop
  
  %if %{portal_helper}
-@@ -218,7 +697,7 @@
+@@ -218,7 +769,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %endif
  
  %files -f %{name}.lang
@@ -544,7 +614,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %doc NEWS README.md
  %{_bindir}/gnome-shell
  %{_bindir}/gnome-extensions
-@@ -250,6 +729,11 @@
+@@ -250,6 +801,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/desktop-directories/X-GNOME-Shell-Utilities.directory
  %{_datadir}/icons/hicolor/scalable/apps/org.gnome.Shell.Extensions.svg
  %{_datadir}/icons/hicolor/symbolic/apps/org.gnome.Shell.Extensions-symbolic.svg
@@ -556,11 +626,14 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %{_userunitdir}/org.gnome.Shell-disable-extensions.service
  #{_userunitdir}/org.gnome.Shell.target
  %{_userunitdir}/org.gnome.Shell@.service
-@@ -271,6 +756,12 @@
- %files common
+@@ -272,6 +828,16 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
  %{_datadir}/glib-2.0/schemas/*.xml
  
  %changelog
++* Wed Nov 25 2026 Project Luma <builds@project-luma.local> - 50.3-1.luma.213
++- TV services (quick panel, gamepad claims, keyboard action label) answer only
++  the application whose window has the focus, named by its process.
++
 +* Mon Nov 16 2026 Project Luma <builds@project-luma.local> - 50.3-1.luma.183
 +- Sample handheld status ink with one stage paint instead of six.
 +
@@ -569,3 +642,4 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +
  ## START: Generated by rpmautospec
  * Tue Jun 30 2026 Milan Crha <mcrha@redhat.com> - 50.3-1
+ - Update to 50.3

@@ -16,7 +16,8 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {peekNotificationLip} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
 import {QuickMenuToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {SwipeTracker} from 'resource:///org/gnome/shell/ui/swipeTracker.js';
-import {displayDensity, hiddenFromHome, homeLayout, inkFor, pageProgress, statusGlyph, visiblePageRange} from './layout.js';
+import {barsStepAside, displayDensity, hiddenFromHome, homeLayout, inkFor, pageProgress, statusGlyph,
+    visiblePageRange} from './layout.js';
 import {bottomInset} from './keycap.js';
 import {bottomCornerClearance, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
 import {HandheldPowerButton} from './powerButton.js';
@@ -41,10 +42,18 @@ const STATUS_HEIGHT = 44;
 const INK_SAMPLE_MS = 400;
 // Longest a sample waits while the screen keeps repainting (video, a game).
 const INK_SETTLE_MAX_MS = 2000;
+// How long bars peeked over a fullscreen application stay after the pull.
+const PEEK_MS = 3000;
 
 function move(actor, parent) {
     actor.get_parent()?.remove_child(actor);
     parent.add_child(actor);
+}
+
+// MetaWindow:client-fullscreen (Mutter 0049): the application itself asked
+// for fullscreen. An older Mutter has no such property.
+function clientFullscreen(window) {
+    return Boolean(window?.get_client_fullscreen?.());
 }
 
 function button(name, onClick, styleClass = '') {
@@ -261,6 +270,7 @@ export class Presentation {
             this._updateStatusStyle();
             this._editor.syncVisibility();
             this._tasks?.sync();
+            this._syncBars();
             if (!this._home.visible) this._editor.setEditing(false);
         });
         // Ink follows what the screen paints under the bar; sampling stops
@@ -682,6 +692,7 @@ export class Presentation {
     }
 
     _leaveHandheld() {
+        this._endPeek();
         this._setHandheldQuickOptions(false);
         this._setStatusWindow(null);
         this._home.hide();
@@ -696,11 +707,13 @@ export class Presentation {
             window.disconnect(saved.identityId);
             saved.keepIds?.forEach(id => window.disconnect(id));
             if (saved.keepSource) GLib.source_remove(saved.keepSource);
-            if (!saved.fullscreen) window.unmake_fullscreen();
+            // A window whose application asked for fullscreen stays fullscreen.
+            const fullscreen = saved.fullscreen || clientFullscreen(window);
+            if (!fullscreen) window.unmake_fullscreen();
             if (!saved.maximized) window.unmaximize();
             // A window first configured in Mobile has no earlier windowed
             // rectangle. Let Mutter/client defaults restore it on Desktop.
-            if (!saved.fullscreen && !saved.maximized && saved.rect.width > 0 && saved.rect.height > 0)
+            if (!fullscreen && !saved.maximized && saved.rect.width > 0 && saved.rect.height > 0)
                 window.move_resize_frame(false, saved.rect.x, saved.rect.y,
                     saved.rect.width, saved.rect.height);
         }
@@ -817,9 +830,60 @@ export class Presentation {
             // unmaximizes it) is put back.
             this._windows.get(window).keepIds = ['notify::fullscreen', 'notify::maximized-horizontally',
                 'notify::maximized-vertically'].map(signal => window.connect(signal, () => this._queueKeep(window)));
+            // An application that asks for fullscreen in a side-by-side pair
+            // takes the whole screen.
+            if (typeof window.get_client_fullscreen === 'function') {
+                this._windows.get(window).keepIds.push(window.connect('notify::client-fullscreen', () => {
+                    if (clientFullscreen(window) && this._tasks.groupFor(window)) this._tasks.fill(window);
+                }));
+            }
         }
         if (!this._tasks.manage(window)) window.make_fullscreen();
         return true;
+    }
+
+    // Tablet and Mobile give the screen to an application that asked for
+    // fullscreen itself (a game, a video): the status bar and the home gesture
+    // bar step aside until it leaves fullscreen or Home opens. A pull from the
+    // top edge peeks them (StatusPulls).
+    _barsStepAside(peek = this._barsPeek) {
+        return barsStepAside(this.mode, {clientFullscreen: clientFullscreen(this._statusWindow),
+            home: this._home.visible, peek: Boolean(peek)});
+    }
+
+    _syncBars() {
+        if (this._destroyed) return;
+        const unlocked = !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter;
+        this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
+        this._syncGestureVisibility();
+        this._tasks?.sync();
+    }
+
+    // Peeked bars stay while the pull lasts (holding) and PEEK_MS after it,
+    // longer while something opened from them is open.
+    peekBars(holding) {
+        if (this._peekSource) GLib.source_remove(this._peekSource);
+        this._peekSource = 0;
+        this._barsPeek = true;
+        if (!holding) {
+            this._peekSource = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PEEK_MS, () => {
+                const menus = Main.panel.statusArea;
+                if (menus.quickSettings.menu.isOpen || menus.dateMenu.menu.isOpen || this._statusPulls?.owner ||
+                    this._handheldOptions?.isOpen || peekNotificationLip()?.isOpen)
+                    return GLib.SOURCE_CONTINUE;
+                this._peekSource = 0;
+                this._barsPeek = false;
+                this._syncBars();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        this._syncBars();
+    }
+
+    _endPeek() {
+        if (this._peekSource) GLib.source_remove(this._peekSource);
+        this._peekSource = 0;
+        this._barsPeek = false;
     }
 
     _syncStatusCompositing() {
@@ -885,7 +949,7 @@ export class Presentation {
             if (unlocked) this._loanStatus();
             else this._releaseStatus();
         }
-        this._status.visible = this.mode !== 'desktop' && unlocked;
+        this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
         this._syncGestureVisibility();
         if (!unlocked) { this._home.hide(); this._handheldOptions.close(); }
         if (!unlocked) this._editor.setEditing(false);
@@ -896,7 +960,7 @@ export class Presentation {
     _syncGestureVisibility() {
         this._gestureBar.reactive = this.mode !== 'mobile';
         this._gestureBar.visible = !this._destroyed && this.mode !== 'desktop' &&
-            !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter &&
+            !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter && !this._barsStepAside() &&
             !Main.panel.statusArea.quickSettings.menu.isOpen && !peekNotificationLip()?.isOpen;
         // The home gesture stays reachable above the on-screen keyboard,
         // which keeps keyboardInset() clear for it.
@@ -931,8 +995,11 @@ export class Presentation {
             for (const signal of ['notify::gtk-unique-bus-name', 'notify::gtk-window-object-path'])
                 this._statusWindowSignals.push([window, window.connect(signal, bind)]);
             this._statusWindowSignals.push([window, window.connect('unmanaged', () => this._setStatusWindow(null))]);
+            if (typeof window.get_client_fullscreen === 'function')
+                this._statusWindowSignals.push([window, window.connect('notify::client-fullscreen', () => this._syncBars())]);
         }
         bind();
+        this._syncBars();
     }
 
     _updateStatusStyle() {
@@ -948,7 +1015,7 @@ export class Presentation {
     }
 
     _queueInkSample() {
-        if (this._inkSampling || this._home.visible || !this._statusWindow ||
+        if (this._inkSampling || this._home.visible || !this._statusWindow || !this._status.visible ||
             this.mode === 'desktop' || Main.sessionMode.isLocked || Main.sessionMode.isGreeter)
             return;
         // Sample once the stage has settled. Every pick repaints the stage off
@@ -1410,6 +1477,7 @@ export class Presentation {
         if (this._rebuildSource) GLib.source_remove(this._rebuildSource);
         if (this._inkSampleSource) GLib.source_remove(this._inkSampleSource);
         if (this._visibilitySource) GLib.source_remove(this._visibilitySource);
+        this._endPeek();
         for (const [object, id] of this._signals) object.disconnect(id);
         this._editor.destroy();
         this._pageSwipe.destroy();

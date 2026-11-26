@@ -639,6 +639,16 @@
       "note": "The modified src/core/nm-manager.c carries an SPDX GPL-2.0-or-later identifier and the Novell and Red Hat copyrights (the Fedora package aggregate is GPL-2.0-or-later AND LGPL-2.1-or-later). Preserve that upstream notice."
     },
     {
+      "family": "wpa_supplicant",
+      "path": "patches/wpa_supplicant/",
+      "status": "documented",
+      "observed_patch_headers": {},
+      "documented_component_licenses": [
+        "BSD-3-Clause"
+      ],
+      "note": "The modified wpa_supplicant/*.c and *.h files are distributed under the hostap BSD license (README, Fedora License: BSD-3-Clause) with Jouni Malinen's copyright notices. Preserve those upstream notices."
+    },
+    {
       "family": "ostree",
       "path": "patches/ostree/",
       "status": "documented",

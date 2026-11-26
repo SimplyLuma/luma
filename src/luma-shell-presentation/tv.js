@@ -19,13 +19,15 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {getNotificationTray} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
 import {tv as TOKENS} from './tvTokens.js';
-import {okPress, okRelease} from './tvQuickPanelModel.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
+import {okPress, okRelease, toastParts} from './tvQuickPanelModel.js';
 import {TvAppSwitcher, TvItemMenu, appRunning, requestQuit, switcherApp} from './tvAppSwitcher.js';
 import {TvDialogs} from './tvDialogs.js';
 import {TvInput} from './tvInput.js';
 import {TvPointer} from './tvPointer.js';
 import {TvScreenEdges} from './tvScreenEdges.js';
 import {TvQuickPanel} from './tvQuickPanel.js';
+import {TvContinueHero} from 'resource:///org/gnome/shell/ui/lumaTvContinue.js';
 import {tileMenu} from './tvAppSwitcherModel.js';
 import {edgeColour, flatpakTile, flatpakTv, greetingPart, nearest, remoteAction, repeatAllowed, searchTvApps, tileGrid, tvApps, tvEntry, tvUnit,
     weatherGlyph} from './tvModel.js';
@@ -49,6 +51,84 @@ function visibleAppWindows() {
         .filter(window => normalWindow(window) && !window.minimized && window.showing_on_its_workspace());
 }
 
+// The shared TV toast (tokens.toast; Design Center tv/toast.js): bottom centre
+// on the safe line in toast material, one at a time (a new one replaces the
+// one showing). Parts: lead (an app's tile), title, value (a short figure),
+// sub (a quiet line). It rises in over motion.toast_in_ms and leaves after
+// motion.toast_ms, or toast_long_ms when it has a sub line to read.
+const VALUE_GAP = 14;  // toast.js: the value's margin from the words
+
+export class TvToast {
+    constructor(tv) {
+        this._tv = tv;
+        this.actor = new St.BoxLayout({style_class: 'luma-tv-toast', reactive: false, opacity: 0});
+        this._lead = new St.Icon({y_align: Clutter.ActorAlign.CENTER});
+        this._text = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, y_align: Clutter.ActorAlign.CENTER});
+        this._title = new St.Label();
+        this._sub = new St.Label();
+        this._value = new St.Label({y_align: Clutter.ActorAlign.CENTER});
+        this._text.add_child(this._title);
+        this._text.add_child(this._sub);
+        [this._lead, this._text, this._value].forEach(child => this.actor.add_child(child));
+        // Top chrome: above full-screen apps. It takes no input (a toast says one thing and goes).
+        Main.layoutManager.addTopChrome(this.actor);
+        this.actor.hide();
+        this._timeout = 0;
+    }
+
+    show({gicon, title, value = null, sub = null}) {
+        const tv = this._tv, {toast: t, motion} = TOKENS, px = v => tv._px(v);
+        tv._u = tv._unit();
+        const ink = TOKENS.materials.ink, ink3 = TOKENS.materials.ink_3;
+        // St has no line-height: the half-leading of v70's 1.45 lines over Figtree's own 1.2 as padding.
+        const lead = size => `padding: ${px(size * 0.125)} 0;`;
+        // toast.js sizes the box border-box (min_height includes the padding) and sets its words on
+        // v70's 1.45 lines; its rim is a shadow outside the box, not a border.
+        this.actor.style = `min-height: ${px(t.min_height - 2 * t.padding_y)}; padding: ${px(t.padding_y)} ${px(t.padding_end)} ${px(t.padding_y)} ${px(gicon ? t.padding_start : t.padding_end)};
+            spacing: ${px(t.gap)}; border-radius: ${px(t.radius)}; background-color: ${tv._material('toast')};
+            box-shadow: 0 ${px(18)} ${px(44)} ${px(-10)} rgba(0,0,0,.55); color: ${ink};`;
+        this._lead.visible = Boolean(gicon);
+        if (gicon) {
+            this._lead.gicon = gicon;
+            this._lead.icon_size = Math.round(t.lead * tv._u);
+        }
+        this._title.text = title;
+        this._title.style = `${tv._font(t.title_size, t.title_weight)} color: ${ink}; ${lead(t.title_size)}`;
+        this._sub.visible = Boolean(sub);
+        this._sub.text = sub ?? '';
+        this._sub.style = `${tv._font(t.sub_size, t.sub_weight)} color: ${ink3}; margin-top: ${px(2)}; ${lead(t.sub_size)}`;
+        this._value.visible = Boolean(value);
+        this._value.text = value ?? '';
+        // toast.js: the value's own 14 on top of the gap.
+        this._value.style = `${tv._font(t.value_size, t.value_weight)} color: ${ink}; margin-left: ${px(VALUE_GAP)}; ${lead(t.value_size)}`;
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor) return;
+        this.actor.show();
+        const [, width] = this.actor.get_preferred_width(-1);
+        const [, height] = this.actor.get_preferred_height(width);
+        const y = monitor.y + monitor.height - t.bottom * tv._u - height;
+        this.actor.set_position(Math.round(monitor.x + (monitor.width - width) / 2), Math.round(y));
+        this.actor.remove_all_transitions();
+        this.actor.translation_y = t.rise * tv._u;
+        this.actor.opacity = 0;
+        this.actor.ease({translation_y: 0, opacity: 255, duration: motion.toast_in_ms, mode: Clutter.AnimationMode.EASE_OUT_BACK});
+        if (this._timeout) GLib.source_remove(this._timeout);
+        this._timeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, sub ? motion.toast_long_ms : motion.toast_ms, () => {
+            this._timeout = 0;
+            this.actor?.ease({opacity: 0, duration: 300, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onComplete: () => this.actor?.hide()});
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    destroy() {
+        if (this._timeout) GLib.source_remove(this._timeout);
+        this._timeout = 0;
+        this.actor?.destroy();
+        this.actor = null;
+    }
+}
+
 export class TvPresentation {
     constructor(presentation) {
         this._presentation = presentation;
@@ -64,6 +144,9 @@ export class TvPresentation {
         this._fullscreened = new Map();
         this._minimizedOnEnter = new Set();
         this._settings = presentation._settings;
+        this._tokens = TOKENS;
+        // What another device was playing (Continue), for the home's hero.
+        this._continue = null;
         this._clock = new GnomeDesktop.WallClock({time_only: true});
         this._appSystem = Shell.AppSystem.get_default();
     }
@@ -129,6 +212,13 @@ export class TvPresentation {
         watch(this._notificationLip, 'notify::visible', hideLip);
         watch(this._notificationLip, 'parent-set', hideLip);
         hideLip();
+        // What would be a banner is the shared TV toast; the notification waits
+        // in the quick panel's list, where its actions are.
+        this._toast = new TvToast(this);
+        const noticeFrom = source => source.connectObject('notification-request-banner',
+            (_source, notification) => this._notice(source, notification), this);
+        Main.messageTray.getSources().forEach(noticeFrom);
+        Main.messageTray.connectObject('source-added', (_tray, source) => noticeFrom(source), this);
         watch(St.Settings.get(), 'notify::high-contrast', () => this._restyle());
         const model = this._presentation._liveWidgets?.model;
         if (model) watch(model, 'changed', () => this._tick());
@@ -175,6 +265,10 @@ export class TvPresentation {
     _leave() {
         for (const [object, id] of this._activeSignals) object.disconnect(id);
         this._activeSignals = [];
+        Main.messageTray.getSources().forEach(source => source.disconnectObject(this));
+        Main.messageTray.disconnectObject(this);
+        this._toast?.destroy();
+        this._toast = null;
         this._input?.destroy();
         this._pointer?.destroy();
         this._pointer = null;
@@ -261,7 +355,9 @@ export class TvPresentation {
         this._itemMenu?.close();
         for (const window of visibleAppWindows()) window.minimize();
         this._open(page);
-        this._focus = {kind: 'tab', index: PAGES.indexOf(page)};
+        // Focus starts on Continue, as it does on Resume.
+        this._focus = page === 'home' && this._hero?.visible ? {kind: 'hero', index: 0}
+            : {kind: 'tab', index: PAGES.indexOf(page)};
         this._home.show();
         Main.uiGroup.set_child_above_sibling(this._home, global.window_group);
         // Never from under a system dialog or menu that holds the grab: its
@@ -326,6 +422,11 @@ export class TvPresentation {
             search: new St.Widget({layout_manager: new Clutter.FixedLayout()}),
         };
         this._pages.home.add_child(this._greeting);
+        // Home: the hero carries what another device was playing (Continue).
+        this._hero = new TvContinueHero(this);
+        this._pages.home.add_child(this._hero.actor);
+        this._home.insert_child_above(this._hero.backdrop, this._backdrop);
+        if (this._continue) this._hero.set(this._continue.offer, this._continue.play);
         // Apps: the grid of wide tiles, or the empty state.
         this._grid = new St.Widget({layout_manager: new Clutter.FixedLayout()});
         this._empty = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
@@ -369,6 +470,15 @@ export class TvPresentation {
         this._layout();
     }
 
+    // A notification that would raise a banner: the TV toast, unless the tray
+    // holds banners back (Do Not Disturb, a low-urgency notice, a muted source).
+    _notice(source, notification) {
+        if (!this.active || !this._toast) return;
+        if (Main.messageTray.bannerBlocked || notification.urgency === MessageTray.Urgency.LOW) return;
+        if (source.policy?.showBanners === false && notification.urgency !== MessageTray.Urgency.CRITICAL) return;
+        this._toast.show({gicon: notification.gicon ?? source.icon ?? null, ...toastParts(notification)});
+    }
+
     _unit() {
         const monitor = Main.layoutManager.primaryMonitor;
         return monitor ? tvUnit(monitor.width, monitor.height, TOKENS.layout) : 1;
@@ -405,6 +515,7 @@ export class TvPresentation {
         this._home.set_position(monitor.x, monitor.y);
         this._home.set_size(monitor.width, monitor.height);
         this._backdrop.set_size(monitor.width, monitor.height);
+        this._hero.backdrop.set_size(monitor.width, monitor.height);
         for (const page of PAGES) this._pages[page].set_size(monitor.width, monitor.height);
         this._track.set_position(layout.safe_x * u, bar.top * u);
         this._track.set_height(bar.height * u);
@@ -453,6 +564,7 @@ export class TvPresentation {
             selected-color: ${m('key_ink')}; background: none; border: 0; box-shadow: none; padding: 0;
             min-height: 0; caret-size: ${this._px(3)};`;
         this._noResults.style = `${this._font(28, 500)} color: ${m('ink_3')};`;
+        this._hero?.restyle();
         this._tileStyle = {
             label: this._font(tile.label_size, tile.label_weight),
             radius: this._px(tile.width * tile.corner_x),
@@ -732,9 +844,11 @@ export class TvPresentation {
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 onComplete: () => { if (!on && this._page !== name) actor.hide(); }});
         }
+        this._hero?.showBackdrop(page === 'home', TOKENS.motion.page_ms);
     }
 
     _items() {
+        if (this._page === 'home') return this._hero?.items() ?? [];
         if (this._page === 'apps') return this._tiles.map((tile, index) => ({kind: 'tile', index, ...tile.rect}));
         if (this._page === 'search') {
             const field = {kind: 'field', x: this._field.x, y: this._field.y,
@@ -792,6 +906,7 @@ export class TvPresentation {
         if (kind === 'cluster') this._quick?.open('bar');
         else if (kind === 'tab' && this._page === 'search') this._focus = {kind: 'field'};
         else if (kind === 'tile' || kind === 'result') this._tileDown();
+        else if (kind === 'hero') this._hero.activate(index);
     }
 
     _focusedTile() {
@@ -1001,6 +1116,7 @@ export class TvPresentation {
             if (focused) made.cell.get_parent()?.set_child_above_sibling(made.cell, null);
         });
         this._drawCluster();
+        this._hero?.draw(this._focus);
         paint(this._tiles, 'tile');
         paint(this._resultTiles, 'result');
         const fieldFocused = this._focus.kind === 'field';
@@ -1056,6 +1172,30 @@ export class TvPresentation {
         if (!this.active || !this._home?.visible) return;
         if (origin === 'bar') this._focus = {kind: 'cluster'};
         this._draw();
+    }
+
+    // Continue (ADR-055 §6): what another device was playing, in the home's
+    // hero; play(fromStart, offer) starts it. null gives the hero back to the
+    // TV's own. Only a TV app this TV has; nothing else ever shows.
+    setContinue(offer, play) {
+        const id = offer?.media?.app;
+        const usable = id && this._apps.some(app => app.id === id) && this._appSystem.lookup_app(id);
+        this._continue = usable ? {offer, play: (fromStart, chosen) => {
+            this._continue = null;
+            play(fromStart, chosen);
+        }} : null;
+        this._hero?.set(this._continue?.offer ?? null, this._continue?.play);
+        if (this._focus.kind === 'hero' && !this._hero?.visible)
+            this._focus = {kind: 'tab', index: PAGES.indexOf(this._page)};
+        else if (this._hero?.visible && this._page === 'home' && this._focus.kind === 'tab')
+            this._focus = {kind: 'hero', index: 0};
+        this._draw();
+        return Boolean(this._continue);
+    }
+
+    // Continue's app, raised or started; the shell has its item and position ready for it.
+    launchApp(id) {
+        this._launch({id});
     }
 
     _launch(app) {

@@ -338,6 +338,27 @@ luma_os_tools() {
     --env LANG=C.UTF-8 "$image" "$@"
 }
 
+# Webroot generations the dl origin may still serve objects from: the newest
+# generation, and every older one that was still the switched generation less
+# than HOURS ago (its successor is younger than HOURS). A client can hold the
+# summary of any of them, so the origin keeps their objects; stage-webroot.sh
+# never removes them and sync-to-cdn.sh prunes the origin to exactly their
+# union. Generation names are their UTC switch times (stage-webroot.sh).
+luma_os_served_generations() {
+  local generations=$1 hours=$2 horizon names=() i stamp
+  horizon=$(( $(date -u +%s) - hours * 3600 ))
+  mapfile -t names < <(find "$generations" -mindepth 1 -maxdepth 1 -type d \
+    -regextype posix-extended -regex '.*/[0-9]{8}T[0-9]{6}Z' -printf '%f\n' | LC_ALL=C sort)
+  for ((i = 0; i < ${#names[@]}; i++)); do
+    if [ $((i + 1)) -lt ${#names[@]} ]; then
+      stamp=${names[i + 1]}
+      stamp=$(date -u -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2} ${stamp:9:2}:${stamp:11:2}:${stamp:13:2}" +%s)
+      [ "$stamp" -gt "$horizon" ] || continue
+    fi
+    printf '%s\n' "$generations/${names[i]}"
+  done
+}
+
 # GnuPG home and fingerprint of the Luma OS Release key.
 luma_os_gpg_home() { printf '%s\n' "$LUMA_OS_KEYS/os-release-gnupg"; }
 

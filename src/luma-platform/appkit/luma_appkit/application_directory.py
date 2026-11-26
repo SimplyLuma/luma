@@ -26,10 +26,10 @@ def sandboxed():
     return Path('/.flatpak-info').is_file()
 
 
-def _call(method, parameters, signature, cancellable=None):
+def _call(method, parameters, signature, cancellable=None, timeout=15000):
     return Gio.bus_get_sync(Gio.BusType.SESSION, cancellable).call_sync(
         BUS, OBJECT, BUS, method, parameters, GLib.VariantType.new(signature),
-        Gio.DBusCallFlags.NONE, 15000, cancellable).unpack()[0]
+        Gio.DBusCallFlags.NONE, timeout, cancellable).unpack()[0]
 
 
 @dataclass(frozen=True)
@@ -164,7 +164,10 @@ def launch(identity, files=(), *, context=None, callback=None, cancellable=None)
                 connection = Gio.bus_get_sync(Gio.BusType.SESSION, cancel)
                 uris = [_document_uri(connection, file, identity, cancel) for file in files]
                 if cancel.is_cancelled(): raise ValueError('Application launch was cancelled')
-                accepted = bool(_call('Launch', GLib.Variant('(sas)', (identity, uris)), '(b)', cancel))
+                # An app that is not the default for these documents opens once
+                # the person chooses it in Open With, which can take a while.
+                accepted = bool(_call('Launch', GLib.Variant('(sas)', (identity, uris)), '(b)', cancel,
+                                      timeout=10 * 60 * 1000))
             if not accepted: raise ValueError('The application did not accept the document')
         except Exception as failure:
             error = str(failure)

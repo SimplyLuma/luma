@@ -2734,7 +2734,7 @@
       "upstream": [
         {
           "name": "SimplyLuma/linux",
-          "url": "https://github.com/SimplyLuma/linux/tree/luma-fp6-alpha1-7.1.2-luma-fp-ims1.gmu2.selinux1"
+          "url": "https://gitlab.com/simplyluma/linux/-/tree/luma-fp6-alpha1-7.1.2-luma-fp-ims1.gmu2.selinux1"
         },
         {
           "name": "milos-mainline/linux",

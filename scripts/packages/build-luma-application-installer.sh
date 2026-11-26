@@ -73,6 +73,7 @@ mkdir -p "$work_dir/luma-application-installer/tests/fixtures"
 cp -R "$repo_root/tests/fixtures/valet-v70.json" "$work_dir/luma-application-installer/tests/fixtures/"
 cp -R "$repo_root/tests/fixtures/valet-v70" "$work_dir/luma-application-installer/tests/fixtures/"
 cp -R "$repo_root/tests/fixtures/depot-v70.json" "$work_dir/luma-application-installer/tests/fixtures/"
+cp "$repo_root/tests/fixtures/valet-restore.json" "$work_dir/luma-application-installer/tests/fixtures/"
 # Tests retain only the public identity projection, not private listing data.
 python3 "$repo_root/src/luma-installer/tests/public_first_party_policy.py" \
   --data "$repo_root/src/luma-installer/data" \
@@ -90,7 +91,7 @@ chmod -R a+rX "$rpmbuild_dir"
 bash "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" "$builder_container" '
     set -euo pipefail
-    dnf5 -y install platform/*.rpm desktop-file-utils rpm-build shared-mime-info python3-devel python3-gobject python3-cairo flatpak-libs flatpak gnupg2 xdg-dbus-proxy bubblewrap ostree-libs glib2 dconf systemd-rpm-macros gtk4 libadwaita xorg-x11-server-Xvfb dbus-daemon
+    dnf5 -y install platform/*.rpm desktop-file-utils rpm-build shared-mime-info python3-devel python3-gobject python3-cairo flatpak-libs flatpak gnupg2 xdg-dbus-proxy bubblewrap ostree-libs glib2 dconf systemd-rpm-macros gtk4 libadwaita xorg-x11-server-Xvfb dbus-daemon pipewire pipewire-utils
     # GitHub mounts HOME as a shared writable volume. Trust-boundary tests
     # need actual private ancestors; keep their files inside this container.
     check_home=$(mktemp -d /root/luma-installer-check.XXXXXX)

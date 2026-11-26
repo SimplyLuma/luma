@@ -1,11 +1,11 @@
 --- a/mutter.spec
 +++ b/mutter.spec
-@@ -29,13 +29,45 @@
+@@ -29,13 +29,63 @@
  
  Name:          mutter
  Version:       50.4
 -Release:       %autorelease
-+Release:       1.luma.21%{?dist}
++Release:       1.luma.34%{?dist}
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -14,6 +14,9 @@
  Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name}-%{tarball_version}.tar.xz
 +Source1:       ext-background-effect-v1.xml
 +Source2:       default-monitor-scale.py
++Source3:       luma-window-shape-v1.xml
++Source4:       luma-window-capture-v1.xml
++Source5:       wlr-layer-shell-unstable-v1.xml
 +Patch1000:     0001-luma-handheld-scales.patch
 +Patch1001:     0002-clutter-Add-blur-node-support-for-framebuffer-region.patch
 +Patch1002:     0003-compositor-Add-background-blur-support.patch
@@ -44,19 +47,40 @@
 +Patch1027:     0028-clutter-actor-Do-not-redraw-the-whole-stage-for-a-first-paint.patch
 +Patch1028:     0029-stage-impl-Clip-compact-damage-with-the-scissor-alone.patch
 +Patch1029:     0030-backends-native-Probe-input-again-when-a-session-starts-inactive.patch
++Patch1030:     0031-wayland-Let-the-compositor-drag-data-to-clients.patch
++Patch1031:     0032-wayland-Send-a-configure-without-resizing-when-a-resize-ends.patch
++Patch1032:     0033-wayland-Let-a-client-keep-its-window-at-an-aspect-ratio.patch
++Patch1033:     0034-screen-cast-Crop-window-streams-to-the-window-frame.patch
++Patch1034:     0035-screen-cast-Pause-screen-casts-while-the-session-is-locked.patch
++Patch1035:     0036-clutter-stage-Mark-capture-paints-let-captures-be-made-to-paint.patch
++Patch1036:     0037-clutter-Update-only-the-views-a-redraw-lands-on.patch
++Patch1041:     0042-Let-windows-hide-from-screen-captures.patch
++Patch1042:     0043-wayland-Tell-who-a-client-is.patch
++Patch1043:     0044-wayland-Let-another-protocol-give-an-xdg_popup-its-parent.patch
++Patch1044:     0045-wayland-Implement-wlr-layer-shell.patch
++Patch1045:     0046-wayland-Name-Luma-capsule-and-store-applications.patch
++Patch1046:     0047-constraints-A-window-that-keeps-its-shape-keeps-it-in-tiles.patch
++Patch1047:     0048-Let-a-configure-handler-restore-a-window-in-any-state.patch
++Patch1048:     0049-window-Expose-the-client-s-own-fullscreen-request.patch
  
  
  BuildRequires: cvt
-@@ -169,6 +197,8 @@
+@@ -169,6 +219,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
 +install -D -m 0644 %{SOURCE1} \
 +  src/wayland/protocol/ext-background-effect-v1.xml
++install -D -m 0644 %{SOURCE3} \
++  src/wayland/protocol/luma-window-shape-v1.xml
++install -D -m 0644 %{SOURCE4} \
++  src/wayland/protocol/luma-window-capture-v1.xml
++install -D -m 0644 %{SOURCE5} \
++  src/wayland/protocol/wlr-layer-shell-unstable-v1.xml
  
  %build
  %meson -Degl_device=true
-@@ -179,6 +209,29 @@
+@@ -179,6 +237,29 @@
  
  %find_lang %{name}
  
@@ -86,7 +110,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -200,6 +252,7 @@
+@@ -200,6 +281,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml

@@ -37,6 +37,12 @@
         "patches/NetworkManager/"
       ]
     },
+    "wpa-supplicant": {
+      "recipe": "scripts/packages/build-wpa-supplicant.sh",
+      "paths": [
+        "patches/wpa_supplicant/"
+      ]
+    },
     "plymouth": {
       "recipe": "scripts/packages/build-plymouth.sh",
       "paths": [
@@ -46,7 +52,9 @@
     "mutter": {
       "recipe": "scripts/packages/build-mutter.sh",
       "paths": [
-        "patches/mutter/"
+        "patches/mutter/",
+        "src/luma-platform/protocols/luma-window-shape-v1.xml",
+        "src/luma-platform/protocols/luma-window-capture-v1.xml"
       ]
     },
     "gnome-settings-daemon": {
@@ -225,6 +233,23 @@
       "recipe": "scripts/packages/build-mesa.sh",
       "paths": [
         "patches/mesa/"
+      ]
+    },
+    "noopenh264": {
+      "recipe": "scripts/packages/build-noopenh264.sh",
+      "paths": [
+        "patches/noopenh264/"
+      ]
+    },
+    "openh264": {
+      "recipe": "scripts/packages/build-luma-openh264.sh",
+      "architectures": [
+        "x86_64"
+      ],
+      "spec": "packaging/rpm/luma-openh264.spec",
+      "paths": [
+        "src/luma-openh264/",
+        "packaging/rpm/luma-openh264.spec"
       ]
     }
   }

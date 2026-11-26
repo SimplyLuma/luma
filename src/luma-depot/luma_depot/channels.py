@@ -358,7 +358,9 @@ def run_deb(action: str, entry, app_id: str, on_progress, *, machine=None) -> st
         report = inspect_package(path)
         if report.kind != 'deb' or report.title != source.package:
             raise apt.RepositoryError('The downloaded file is not the package the listing names.')
-        report = replace(report, verified=True, version=resolved.version,
+        from luma_installer import depot_access
+        report = replace(report, access=depot_access.take(app_id) or report.access, verified=True,
+                         version=resolved.version,
                          publisher=entry.channel.publisher if entry.channel else source.name,
                          identity=f'Signed by {source.name}’s repository; checked by Depot')
         transaction = Transaction(lambda event: say(0.6 + 0.39 * event.fraction, 'Installing'),

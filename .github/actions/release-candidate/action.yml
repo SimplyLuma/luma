@@ -1,0 +1,27 @@
+name: Release candidate
+description: >-
+  Write the releases this checkout gets if it merges now (docs/decisions/056-release-at-merge.md),
+  so the build makes the RPMs main will pin, and keep the record for the release job.
+inputs:
+  name:
+    description: Unique suffix for the record artifact within the run
+    required: true
+outputs:
+  record:
+    description: Path of the record
+    value: ${{ steps.write.outputs.record }}
+runs:
+  using: composite
+  steps:
+    - id: write
+      shell: bash
+      run: |
+        record="$RUNNER_TEMP/release-candidate-${{ inputs.name }}.json"
+        python3 scripts/os/release-at-merge.py candidate --out "$record"
+        echo "record=$record" >> "$GITHUB_OUTPUT"
+        echo "LUMA_RELEASE_CANDIDATE=$record" >> "$GITHUB_ENV"
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: release-candidate-${{ inputs.name }}
+        path: ${{ steps.write.outputs.record }}
+        retention-days: 14

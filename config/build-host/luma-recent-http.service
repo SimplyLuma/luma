@@ -2,7 +2,7 @@
 
 [Unit]
 Description=Project Luma signed Recent update archive
-Documentation=https://github.com/SimplyLuma/luma/blob/stage/docs/build/recent-ostree-channel.md
+Documentation=https://gitlab.com/simplyluma/luma/-/blob/stage/docs/build/recent-ostree-channel.md
 After=network.target
 ConditionPathIsSymbolicLink=/srv/luma-build/updates/webroot/current
 

@@ -5,6 +5,8 @@
 // app window, relative to the window) and DIR/spec-<state>.png (the window at scale 1).
 const fs = require('fs'), path = require('path');
 const { chromium } = require('./lib/playwright');
+// Required by a test, only the in-page dump is wanted.
+if (require.main !== module) { module.exports = { dump }; return; }
 
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf('--' + k); return i < 0 ? null : (args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : true); };
 const scenario = JSON.parse(fs.readFileSync(opt('scenario'), 'utf8'));
@@ -51,6 +53,39 @@ function dump({ winSel, groups, exclude, pairSels }) {
     // Content the page does not render (a closed <details> body: content-visibility hidden) is not on screen.
     if (el.checkVisibility && !el.checkVisibility()) return false;
     const cs = getComputedStyle(el); return cs.visibility !== 'hidden'; };
+  // Covered: an element wholly under a later, opaque sibling of itself or of one of its ancestors (a phone's
+  // full-screen list over the page it pushes) is not on screen. A cover is a shown box with an opaque background,
+  // its own opacity 1, no mask, clip-path or turn, its visible rect inset by 0.3 of its corner radius (as is the
+  // covered element's). It paints after the covered branch: a higher z-index than the highest on the way up, or
+  // the same and later in the DOM.
+  const alphaOf = c => { if (c === 'none' || c === 'transparent') return 0; const m = /^rgba?\(([^)]*)\)$/.exec(c || ''); if (!m) return 1;
+    const p = m[1].split(/[\s,/]+/).filter(Boolean); if (p.length < 4) return 1; return p[3].endsWith('%') ? parseFloat(p[3]) / 100 : parseFloat(p[3]); };
+  const radPx = (v, q) => /%$/.test(v.trim().split(/\s+/)[0]) ? Math.min(parseFloat(v) / 100 * Math.min(q.width, q.height), Math.min(q.width, q.height) / 2) : px(v);
+  const radiusInset = (cs, q) => 0.3 * Math.max(...[cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius].map(r => radPx(r, q)));
+  const zOf = e => { const cs = getComputedStyle(e), pcs = e.parentElement && getComputedStyle(e.parentElement);
+    return cs.zIndex !== 'auto' && (cs.position !== 'static' || (pcs && /flex|grid/.test(pcs.display))) ? parseInt(cs.zIndex, 10) || 0 : 0; };
+  // Frosted glass counts too: a surface at 3/4 or more over a backdrop blur of 8 px or more (v71's light --bar
+  // at .88 under blur(24px)) leaves nothing legible under it; GTK paints that surface opaque (no backdrop-filter).
+  const frosted = cs => { const m = /blur\(([\d.]+)px\)/.exec(cs.backdropFilter || cs.webkitBackdropFilter || ''); return !!m && parseFloat(m[1]) >= 8; };
+  // An opaque gradient is a solid surface too (v71's light bar material, white to #f7f8fa).
+  const solidGradient = cs => { const g = /^(?:linear|radial)-gradient\((.*)\)$/.exec(cs.backgroundImage || ''); if (!g) return false;
+    const stops = col(g[1]).match(/rgba?\([^)]*\)/g) || []; return stops.length >= 2 && stops.every(c => alphaOf(c) >= 0.98); };
+  const coverOf = s => { const cs = getComputedStyle(s), a = Math.max(alphaOf(col(cs.backgroundColor)), solidGradient(cs) ? 1 : 0); if (!shown(s) || (a < 0.98 && !(a >= 0.75 && frosted(cs))) || parseFloat(cs.opacity) < 0.98 || cs.clipPath !== 'none' || (cs.maskImage && cs.maskImage !== 'none')) return null;
+    if (cs.transform !== 'none') { const m = new DOMMatrix(cs.transform); if (Math.abs(m.b) > 1e-3 || Math.abs(m.c) > 1e-3) return null; }
+    const q = s.getBoundingClientRect(), v = isect(q, clipOf(s)); if (!v) return null;
+    const k = radiusInset(cs, q); return { s, z: zOf(s), l: v.left + k, t: v.top + k, r: v.left + v.width - k, b: v.top + v.height - k }; };
+  const coverKids = new Map();
+  // A sibling's cover may be any opaque part inside it (the phone's title island inside its transparent header):
+  // it paints with that sibling, at the sibling's level.
+  const coversIn = p => { let l = coverKids.get(p); if (!l) { l = []; for (const s of p.children) for (const d of [s, ...s.querySelectorAll('*')]) {
+      const c = coverOf(d); if (c) { c.z = forms(s) ? zOf(s) : Math.max(zOf(s), zOf(d)); c.s = s; l.push(c); } } coverKids.set(p, l); } return l; };
+  // A branch that makes its own stacking context paints as one at its own z; otherwise a descendant's z-index reaches the next level up.
+  const forms = e => { const cs = getComputedStyle(e); return (cs.zIndex !== 'auto' && zOf(e) !== 0) || cs.zIndex !== 'auto' && cs.position !== 'static' || parseFloat(cs.opacity) < 1 || cs.transform !== 'none' || cs.filter !== 'none' || cs.isolation === 'isolate' || cs.position === 'fixed' || cs.position === 'sticky'; };
+  const covered = (el, v, k) => { let z = 0;
+    for (let a = el; a !== win && a.parentElement; a = a.parentElement) { z = forms(a) ? zOf(a) : Math.max(z, zOf(a));
+      for (const c of coversIn(a.parentElement)) if (c.s !== a && (c.z > z || (c.z === z && (a.compareDocumentPosition(c.s) & Node.DOCUMENT_POSITION_FOLLOWING)))
+        && v.left + k >= c.l - 0.5 && v.top + k >= c.t - 0.5 && v.left + v.width - k <= c.r + 0.5 && v.top + v.height - k <= c.b + 0.5) return true; }
+    return false; };
   const roleOf = el => { const r = el.getAttribute('role'); if (r) return r; const t = el.tagName.toLowerCase();
     if (t === 'button' || t === 'summary') return el.classList.contains('sw') ? 'switch' : 'button';
     if (t === 'a') return 'link'; if (/^h[1-6]$/.test(t)) return 'heading'; if (t === 'input' && el.type === 'range') return 'slider'; if (t === 'input' || t === 'textarea') return (el.type === 'checkbox' ? 'checkbox' : el.type === 'search' || el.closest('.srch') ? 'searchbox' : 'textbox');
@@ -82,6 +117,7 @@ function dump({ winSel, groups, exclude, pairSels }) {
     const q = el.getBoundingClientRect(); if (q.width < 0.5 || q.height < 0.5) continue;
     const clip = clipOf(el), vis = el === win ? q : isect(q, clip);
     const cs = getComputedStyle(el), op = opacityOf(el); if (op < 0.02) continue;
+    if (el !== win && vis && covered(el, vis, radiusInset(cs, q))) continue;
     if (!vis) { for (const n of el.childNodes) if (n.nodeType === 3 && n.textContent.trim()) { const r = document.createRange(); r.selectNodeContents(n); const u = r.getBoundingClientRect();
         if (u.width > 0.5) texts.push({ el: null, text: tt(n.textContent.replace(/\s+/g, ' ').trim(), cs), offscreen: true, box: rel(u), font: font(cs, n.parentElement), color: col(cs.color), opacity: op, lines: 1 }); }
       continue; }
@@ -107,6 +143,17 @@ function dump({ winSel, groups, exclude, pairSels }) {
         const tq = isect({ left: x, top: y, right: x + m.width, bottom: y + ascent + descent }, clip);
         if (tq) texts.push({ el: id, text: s, placeholder: !v, box: rel(tq), font: font(cs, el), color: col(v ? cs.color : (getComputedStyle(el, '::placeholder').color || cs.color)), opacity: op, lines: 1 }); } }
     elements.push(rec);
+    // Words a block ::before draws at the top of its element (a phone list's large title, v71 .meside::before):
+    // the pseudo element is not in the DOM, so its run is placed from its box model, at the start of the parent's content.
+    const pb = getComputedStyle(el, '::before'), pc = /^"(.*)"$/s.exec(pb.content || '');
+    if (pc && pc[1].trim() && pb.display === 'block' && pb.position === 'static') {
+      const tx = pc[1].replace(/\s+/g, ' ').trim(), x = q.left + px(cs.borderLeftWidth) + px(cs.paddingLeft) + px(pb.marginLeft) + px(pb.paddingLeft),
+        y = q.top + px(cs.borderTopWidth) + px(cs.paddingTop) + px(pb.marginTop) + px(pb.paddingTop);
+      cx.font = `${pb.fontStyle} ${pb.fontWeight} ${pb.fontSize} ${pb.fontFamily}`; cx.letterSpacing = pb.letterSpacing === 'normal' ? '0px' : pb.letterSpacing;
+      const w = cx.measureText(tx).width; cx.letterSpacing = '0px';
+      const lh = pb.lineHeight === 'normal' ? px(pb.fontSize) * 1.2 : px(pb.lineHeight), tq = isect({ left: x, top: y, right: x + w, bottom: y + lh }, clip);
+      if (tq) texts.push({ el: id, text: tt(tx, pb), pseudo: 'before', box: rel(tq), full: rel({ left: x, top: y, width: w, height: lh }), font: font(pb, el), color: col(pb.color), opacity: op, lines: 1, baseline: +(y - W.top + (lh - px(pb.fontSize) * 1.2) / 2 + asc(pb)).toFixed(2) });
+    }
     // Own text runs: each direct text node, as the browser laid it out.
     for (const n of el.childNodes) { if (n.nodeType !== 3 || !n.textContent.trim()) continue;
       const r = document.createRange(); r.selectNodeContents(n); const rects = [...r.getClientRects()].filter(x => x.width > 0.5);
@@ -133,88 +180,107 @@ function dump({ winSel, groups, exclude, pairSels }) {
   const states = (phone ? scenario.states.filter(s => (scenario.phone_states || []).includes(s.name)) : scenario.states).filter(s => (!s.themes || s.themes.includes(theme)) && (phone || !s.phone_only));
   // spec.phone_url: the phone layer's own Studio file (v71 added the mobile layer; v70's phone view is frozen).
   const meta = { app: scenario.app, theme, phone, url: base + (phone && scenario.spec.phone_url || scenario.spec.url), states: [] };
-  for (const st of states) {
+  // One state's capture. A wait that times out says which page or selector
+  // it waited for; a state that fails is captured once more before the run
+  // fails (a loaded server can miss a page's network idle or a late node once).
+  const WAIT = 60000;
+  const captureState = async st => {
     // A state may ask for its own viewport (a maximized window fills the desk, so the desk sets its size).
     const vp = st.viewport || (phone && scenario.spec.phone_viewport) || scenario.spec.viewport || { width: 1600, height: 1000 };
-    const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 1, colorScheme: theme, reducedMotion: 'reduce' });
-    const page = await ctx.newPage();
-    // Serve the Studio's files from disk when its root is known (the dev server drops bursts
-    // of requests), and name every inline Lucide icon: v70 fetches icons/<name>.svg and inlines it.
-    const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.json': 'application/json' };
-    await page.route(u => u.href.startsWith(base), async route => { const u = new URL(route.request().url()), local = path.join(studioRoot, decodeURIComponent(u.pathname));
-      let body = fs.existsSync(local) && fs.statSync(local).isFile() ? fs.readFileSync(local) : null;
-      if (body == null) { for (let i = 0; i < 4 && body == null; i++) { try { const r = await route.fetch(); if (r.status() >= 400) return route.fulfill({ response: r }); body = await r.body(); } catch (e) { await new Promise(r => setTimeout(r, 150 * (i + 1))); } } }
-      if (body == null) return route.abort();
-      if (/\/icons\/[^/]+\.svg$/.test(u.pathname)) body = Buffer.from(body.toString('utf8').replace('<svg', `<svg data-icon="${decodeURIComponent(u.pathname.split('/').pop().replace(/\.svg$/, ''))}"`));
-      // v71+ loads every icon from one bundle ({name: svg}): name each as the single files are named.
-      if (/\/icons\/_bundle\.json$/.test(u.pathname)) { const b = JSON.parse(body.toString('utf8'));
-        for (const k of Object.keys(b)) if (typeof b[k] === 'string') b[k] = b[k].replace('<svg', `<svg data-icon="${k}"`);
-        body = Buffer.from(JSON.stringify(b)); }
-      route.fulfill({ status: 200, contentType: TYPES[path.extname(u.pathname).toLowerCase()] || 'application/octet-stream', body }); });
-    // A fixed clock (scenario.spec.clock, e.g. "2026-09-25T22:54:00") for pages that show the time.
-    if (scenario.spec.clock) await page.clock.setFixedTime(new Date(scenario.spec.clock));
-    // spec.init_script runs before the page's own scripts (a fixed Math.random, a frozen clock, a hook into an IIFE).
-    for (const script of [].concat(scenario.spec.init_script || [])) await page.addInitScript(script);
-    await page.goto(meta.url, { waitUntil: 'networkidle' });
-    // The app's own window is up first (spec.ready, default the window); a surface that only exists after
-    // the state's actions (a popover, a drawer, a pane named as the window) is waited for after them.
-    // Studio is up (spec.ready, or its review chrome); each action waits for its own target, and the window
-    // (which may be a popover or pane that only a click opens) is waited for after the actions.
-    await page.waitForSelector(scenario.spec.ready || (designCenter ? scenario.spec.window : '.review'), { state: 'attached' });
-    await page.evaluate(() => document.fonts.ready);
-    // Studio's own switch sets body[data-mode]; colorScheme alone does not. A Design Center page that
-    // carries the switch (the live simulator, current.html) uses it too; one without it keeps its own theme.
-    const modeSwitch = await page.evaluate(([t, required]) => { const b = document.querySelector(`.review [data-set-mode="${t}"]`); if (!b) { if (required) throw new Error('no Studio mode switch for ' + t); return false; } b.click(); return true; }, [theme, !designCenter]);
-    // A phone_url page is already the phone (v71+ ?phone=1): its apps open through the phone (spec.phone_before).
-    if (phone && !scenario.spec.phone_url) await page.evaluate(() => document.querySelector('.review #phone, #phone').click());
-    if (phone) for (const a of scenario.spec.phone_before || []) { if (a.eval) await page.evaluate(a.eval); await page.waitForTimeout(a.wait || 600); }
-    await page.waitForTimeout(500);
-    // Pointer states (hover, press) keep the pointer where the state put it; the rest park it off the window.
-    let pointer = false;
-    const target = sel => sel && page.waitForSelector(sel, { state: 'attached', timeout: 15000 });
-    for (const a of [...(scenario.spec.before || []), ...((phone && st.spec_phone) || st.spec || [])]) {
-      if (a.waitFor) await page.waitForSelector(a.waitFor, { state: 'visible', timeout: 15000 });  // late content (Depot's monogram)
-      await target(a.click || a.dblclick || a.hover || a.press || a.focus);
-      if (a.click) await page.evaluate(s => { const e = document.querySelector(s); if (!e) throw new Error('no element ' + s); e.click(); }, a.click);
-      if (a.dblclick) await page.evaluate(s => { const e = document.querySelector(s); if (!e) throw new Error('no element ' + s); e.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); }, a.dblclick);
-      if (a.hover) { await page.mouse.move(2, 2); await page.hover(a.hover); pointer = true; }
-      if (a.press) { await page.hover(a.press); await page.mouse.down(); pointer = true; }
-      if (a.focus) { await page.keyboard.press('Shift'); await page.focus(a.focus); }
-      if (a.key) await page.keyboard.press(a.key);
-      if (a.eval) await page.evaluate(a.eval);
-      await page.waitForTimeout(a.wait || 350);
-    }
-    await page.waitForSelector(st.window || scenario.spec.window, { state: 'visible', timeout: 15000 });
-    // A window that is a part inside a scrolled page (Depot's monogram) is brought into view first.
-    await page.locator(st.window || scenario.spec.window).first().scrollIntoViewIfNeeded();
-    for (const sel of [].concat(scenario.spec.wait_for || [], st.wait_for || [])) await page.waitForSelector(sel, { state: 'visible', timeout: 15000 });
-    // One accent for every scenario: Studio tints --acc with the wallpaper in light (168); v70's :root
-    // --acc is 250, Luma blue, the kit's accent in both modes. A scenario may name another (spec.accent_hue).
-    await page.evaluate(([sel, hue]) => { for (const e of [document.documentElement, document.body, ...document.querySelectorAll(sel)]) e.style.setProperty('--acc', String(hue)); },
-      [st.window || scenario.spec.window, scenario.spec.accent_hue ?? 250]);
-    if (!pointer) await page.mouse.move(2, 2);
-    await page.waitForTimeout(700);
-    const d = await page.evaluate(dump, { winSel: st.window || scenario.spec.window, groups: scenario.groups || [], exclude: scenario.spec.exclude || [], pairSels: (scenario.pairs || []).map(p => p.spec) });
-    // Optional exact text probes report the faces Chromium actually used. CSS
-    // computed font-family only names the requested family, not fallback runs.
-    if ((scenario.spec.font_probes || []).length) {
-      const cdp = await ctx.newCDPSession(page);
-      await cdp.send('DOM.enable'); await cdp.send('CSS.enable');
-      const dom = await cdp.send('DOM.getDocument');
-      d.platformFonts = {};
-      for (const probe of scenario.spec.font_probes) {
-        const node = await cdp.send('DOM.querySelector', { nodeId: dom.root.nodeId, selector: probe.selector });
-        if (node.nodeId) d.platformFonts[probe.text] = (await cdp.send('CSS.getPlatformFontsForNode', { nodeId: node.nodeId })).fonts;
+    // spec.scale: the PNG at that device scale (pixel mode against a 2x capture); boxes stay in CSS px.
+    const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: +(scenario.spec.scale || 1), colorScheme: theme, reducedMotion: 'reduce' });
+    try {
+      const page = await ctx.newPage();
+      const waitFor = (label, sel, state = 'visible') => page.waitForSelector(sel, { state, timeout: WAIT })
+        .catch(() => { throw new Error(`${label} ${sel} not ${state} after ${WAIT / 1000} s`); });
+      // Serve the Studio's files from disk when its root is known (the dev server drops bursts
+      // of requests), and name every inline Lucide icon: v70 fetches icons/<name>.svg and inlines it.
+      const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.json': 'application/json' };
+      await page.route(u => u.href.startsWith(base), async route => { const u = new URL(route.request().url()), local = path.join(studioRoot, decodeURIComponent(u.pathname));
+        let body = fs.existsSync(local) && fs.statSync(local).isFile() ? fs.readFileSync(local) : null;
+        if (body == null) { for (let i = 0; i < 4 && body == null; i++) { try { const r = await route.fetch(); if (r.status() >= 400) return route.fulfill({ response: r }); body = await r.body(); } catch (e) { await new Promise(r => setTimeout(r, 150 * (i + 1))); } } }
+        if (body == null) return route.abort();
+        if (/\/icons\/[^/]+\.svg$/.test(u.pathname)) body = Buffer.from(body.toString('utf8').replace('<svg', `<svg data-icon="${decodeURIComponent(u.pathname.split('/').pop().replace(/\.svg$/, ''))}"`));
+        // v71+ loads every icon from one bundle ({name: svg}): name each as the single files are named.
+        if (/\/icons\/_bundle\.json$/.test(u.pathname)) { const b = JSON.parse(body.toString('utf8'));
+          for (const k of Object.keys(b)) if (typeof b[k] === 'string') b[k] = b[k].replace('<svg', `<svg data-icon="${k}"`);
+          body = Buffer.from(JSON.stringify(b)); }
+        route.fulfill({ status: 200, contentType: TYPES[path.extname(u.pathname).toLowerCase()] || 'application/octet-stream', body }); });
+      // A fixed clock (scenario.spec.clock, e.g. "2026-09-25T22:54:00") for pages that show the time.
+      if (scenario.spec.clock) await page.clock.setFixedTime(new Date(scenario.spec.clock));
+      // spec.init_script runs before the page's own scripts (a fixed Math.random, a frozen clock, a hook into an IIFE).
+      for (const script of [].concat(scenario.spec.init_script || [])) await page.addInitScript(script);
+      await page.goto(meta.url, { waitUntil: 'networkidle', timeout: WAIT })
+        .catch(() => { throw new Error(`page.goto ${meta.url} not network-idle after ${WAIT / 1000} s`); });
+      // The app's own window is up first (spec.ready, default the window); a surface that only exists after
+      // the state's actions (a popover, a drawer, a pane named as the window) is waited for after them.
+      // Studio is up (spec.ready, or its review chrome); each action waits for its own target, and the window
+      // (which may be a popover or pane that only a click opens) is waited for after the actions.
+      await waitFor('ready', scenario.spec.ready || (designCenter ? scenario.spec.window : '.review'), 'attached');
+      await page.evaluate(() => document.fonts.ready);
+      // Studio's own switch sets body[data-mode]; colorScheme alone does not. A Design Center page that
+      // carries the switch (the live simulator, current.html) uses it too; one without it keeps its own theme.
+      const modeSwitch = await page.evaluate(([t, required]) => { const b = document.querySelector(`.review [data-set-mode="${t}"]`); if (!b) { if (required) throw new Error('no Studio mode switch for ' + t); return false; } b.click(); return true; }, [theme, !designCenter]);
+      // A phone_url page is already the phone (v71+ ?phone=1): its apps open through the phone (spec.phone_before).
+      if (phone && !scenario.spec.phone_url) await page.evaluate(() => document.querySelector('.review #phone, #phone').click());
+      if (phone) for (const a of scenario.spec.phone_before || []) { if (a.eval) await page.evaluate(a.eval); await page.waitForTimeout(a.wait || 600); }
+      await page.waitForTimeout(500);
+      // Pointer states (hover, press) keep the pointer where the state put it; the rest park it off the window.
+      let pointer = false;
+      const target = sel => sel && waitFor('action target', sel, 'attached');
+      for (const a of [...(scenario.spec.before || []), ...((phone && st.spec_phone) || st.spec || [])]) {
+        if (a.waitFor) await waitFor('waitFor', a.waitFor);  // late content (Depot's monogram)
+        await target(a.click || a.dblclick || a.hover || a.press || a.focus);
+        if (a.click) await page.evaluate(s => { const e = document.querySelector(s); if (!e) throw new Error('no element ' + s); e.click(); }, a.click);
+        if (a.dblclick) await page.evaluate(s => { const e = document.querySelector(s); if (!e) throw new Error('no element ' + s); e.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); }, a.dblclick);
+        if (a.hover) { await page.mouse.move(2, 2); await page.hover(a.hover); pointer = true; }
+        if (a.press) { await page.hover(a.press); await page.mouse.down(); pointer = true; }
+        if (a.focus) { await page.keyboard.press('Shift'); await page.focus(a.focus); }
+        if (a.key) await page.keyboard.press(a.key);
+        if (a.eval) await page.evaluate(a.eval);
+        await page.waitForTimeout(a.wait || 350);
       }
+      await waitFor('window', st.window || scenario.spec.window);
+      // A window that is a part inside a scrolled page (Depot's monogram) is brought into view first.
+      await page.locator(st.window || scenario.spec.window).first().scrollIntoViewIfNeeded();
+      for (const sel of [].concat(scenario.spec.wait_for || [], st.wait_for || [])) await waitFor('wait_for', sel);
+      // One accent for every scenario: Studio tints --acc with the wallpaper in light (168); v70's :root
+      // --acc is 250, Luma blue, the kit's accent in both modes. A scenario may name another (spec.accent_hue).
+      await page.evaluate(([sel, hue]) => { for (const e of [document.documentElement, document.body, ...document.querySelectorAll(sel)]) e.style.setProperty('--acc', String(hue)); },
+        [st.window || scenario.spec.window, scenario.spec.accent_hue ?? 250]);
+      if (!pointer) await page.mouse.move(2, 2);
+      await page.waitForTimeout(700);
+      const d = await page.evaluate(dump, { winSel: st.window || scenario.spec.window, groups: scenario.groups || [], exclude: scenario.spec.exclude || [], pairSels: (scenario.pairs || []).map(p => p.spec) });
+      // Optional exact text probes report the faces Chromium actually used. CSS
+      // computed font-family only names the requested family, not fallback runs.
+      if ((scenario.spec.font_probes || []).length) {
+        const cdp = await ctx.newCDPSession(page);
+        await cdp.send('DOM.enable'); await cdp.send('CSS.enable');
+        const dom = await cdp.send('DOM.getDocument');
+        d.platformFonts = {};
+        for (const probe of scenario.spec.font_probes) {
+          const node = await cdp.send('DOM.querySelector', { nodeId: dom.root.nodeId, selector: probe.selector });
+          if (node.nodeId) d.platformFonts[probe.text] = (await cdp.send('CSS.getPlatformFontsForNode', { nodeId: node.nodeId })).fonts;
+        }
+      }
+      if (designCenter && !modeSwitch) d.mode = theme;   // the page's own theme (the scenario's states name the themes they hold)
+      else if (d.mode !== theme) throw new Error(`Studio mode is ${d.mode}, wanted ${theme}`);
+      const box = await page.locator(st.window || scenario.spec.window).first().boundingBox();  // the first match, as the dump takes it
+      await page.screenshot({ path: path.join(out, `spec-${st.name}.png`), clip: { x: box.x, y: box.y, width: Math.round(box.width), height: Math.round(box.height) } });
+      d.state = st.name; d.about = st.about;
+      fs.writeFileSync(path.join(out, `spec-${st.name}.json`), JSON.stringify(d));
+      meta.states.push({ name: st.name, window: d.window, elements: d.elements.length, texts: d.texts.length, icons: d.icons.length });
+    } finally {
+      await ctx.close();
     }
-    if (designCenter && !modeSwitch) d.mode = theme;   // the page's own theme (the scenario's states name the themes they hold)
-    else if (d.mode !== theme) throw new Error(`Studio mode is ${d.mode}, wanted ${theme}`);
-    const box = await page.locator(st.window || scenario.spec.window).first().boundingBox();  // the first match, as the dump takes it
-    await page.screenshot({ path: path.join(out, `spec-${st.name}.png`), clip: { x: box.x, y: box.y, width: Math.round(box.width), height: Math.round(box.height) } });
-    d.state = st.name; d.about = st.about;
-    fs.writeFileSync(path.join(out, `spec-${st.name}.json`), JSON.stringify(d));
-    meta.states.push({ name: st.name, window: d.window, elements: d.elements.length, texts: d.texts.length, icons: d.icons.length });
-    await ctx.close();
+  };
+  for (const st of states) {
+    try {
+      await captureState(st);
+    } catch (e) {
+      console.error(`spec ${theme}${phone ? ' phone' : ''} ${st.name}: ${String(e.message || e).split('\n')[0]}; capturing once more`);
+      await captureState(st);
+    }
   }
   fs.writeFileSync(path.join(out, 'spec-meta.json'), JSON.stringify(meta, null, 1));
   await browser.close();

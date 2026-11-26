@@ -7,7 +7,7 @@
 # (org.projectluma.Terminal) and desktop file, and no Obsoletes or Conflicts.
 Name:           luma-terminal
 Version:        0.1.0
-Release:        1.luma.9%{?dist}
+Release:        1.luma.12%{?dist}
 Summary:        Terminal for Luma
 License:        MPL-2.0
 URL:            https://projectluma.org/
@@ -109,6 +109,34 @@ SHELL=/bin/bash XDG_DATA_HOME="$open_data" PYTHONPATH=$PWD GSK_RENDERER=cairo xv
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Terminal-tv.svg
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.12
+- A program typed into a new session waits until the shell has drawn its
+  prompt; a shell that never settles gets the path typed plain, without paste
+  markers, and still no Return for a downloaded program.
+- Callers are held by their pidfd; a ProcessFD the bus names but doesn't
+  deliver makes the caller a sandbox; only a bus that offers none falls back
+  to the pid and its start time.
+- Open over D-Bus opens folders only, whoever sends it. Programs run through
+  org.projectluma.Terminal1.RunProgram, which answers the host and the signed
+  Files app only; any other app is refused. A program from the internet is
+  typed at the prompt and runs when the person presses Return.
+- Open never runs a program, also when it starts Terminal. luma-terminal
+  PROGRAM hands the program to RunProgram from the launching process. A
+  program name with a control character is refused, and a program is typed
+  inside a bracketed paste.
+- A session an app opened at a folder (Open, or OpenFolder from a sandbox)
+  starts with a line saying which app opened it and where, and runs with
+  git's core.fsmonitor and hooks turned off for that session. The person's
+  own launches (luma-terminal FOLDER goes to OpenFolder) are unchanged.
+- Terminal1.Open (the shape of org.freedesktop.Application.Open) is Files'
+  Open in Terminal: the host and the signed Files get a plain session.
+
+* Wed Nov 18 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.11
+- Package files are world-readable when the checkout has restrictive default ACLs.
+
+* Wed Nov 18 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.10
+- Opening an executable file runs it in a new session in its folder.
+
 * Sat Oct 31 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.9
 - Require the developer platform that ships the shared application launcher.
 

@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # A newer push to the same pull request supersedes this run. Pushes to main and
+  # manual dispatches are never cancelled.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   android-recovery:
     runs-on: ubuntu-24.04
@@ -38,6 +44,8 @@ jobs:
         run: |
           gjs -m tests/gnome-shell/presentation/status-glyphs.js
           gjs -m tests/gnome-shell/presentation/cellular-status.js
+      - name: Handheld bars give way to an application's own fullscreen
+        run: gjs -m tests/gnome-shell/presentation/client-fullscreen-bars.js
   public-source-contracts:
     strategy:
       fail-fast: false
@@ -65,6 +73,18 @@ jobs:
       # fragment; hold the change here instead.
       - name: Check system-app update notes
         run: python3 -B scripts/os/lib/system_apps_current.py pr --repo . --base HEAD^1 --head HEAD
+      # A device kernel reaches devices only through its [kernel] package
+      # (docs/kernel.md, "Device kernel updates"): a kernel change must move
+      # that package's release.
+      - name: Check device kernel packages
+        run: python3 -B scripts/devices/device-kernels.py check --base HEAD^1 --head HEAD
+      # Releases are assigned at merge (docs/decisions/056-release-at-merge.md):
+      # a changed package needs a release the release job can count, and a
+      # change leaves assignable releases alone.
+      - name: Check the releases this change gets at merge
+        run: |
+          python3 -B -m unittest discover -s tests/os -p test_release_at_merge.py
+          python3 -B scripts/os/release-at-merge.py check --base HEAD^1 --head HEAD
       # Images ship the offline app baseline pinned in config/os/app-baseline-lock.json;
       # an app whose source changed needs a rebuilt bundle in a resealed baseline.
       - name: Check first-party apps against their baseline bundles
@@ -106,12 +126,23 @@ jobs:
 
   tester:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # The QEMU/OVMF set is ~47 MB and the runner mirror sometimes serves it at <100 kB/s.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/tester-apt
+          key: tester-apt-ubuntu-24.04-${{ hashFiles('.github/workflows/source-checks.yml') }}
+          restore-keys: tester-apt-ubuntu-24.04-
       - name: Install Tester contract dependencies
-        timeout-minutes: 5
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y python3-gi gir1.2-glib-2.0 gir1.2-gtk-4.0 gir1.2-gtk-vnc-2.0 xorriso qemu-utils qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 openssh-client rsync
+        timeout-minutes: 12
+        run: |
+          echo 'set man-db/auto-update false' | sudo debconf-communicate >/dev/null 2>&1 || true
+          sudo rm -f /var/lib/man-db/auto-update
+          mkdir -p ~/tester-apt/partial
+          sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 -o Dir::Cache::Archives="$HOME/tester-apt" -o APT::Keep-Downloaded-Packages=true install --no-install-recommends -y python3-gi gir1.2-glib-2.0 gir1.2-gtk-4.0 gir1.2-gtk-vnc-2.0 xorriso qemu-utils qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 openssh-client rsync
+          sudo chown -R "$USER" ~/tester-apt
       - name: Tester workspace, download and VM contracts
         run: PYTHONPATH=src/luma-tester /usr/bin/python3 -B -m unittest discover -s src/luma-tester/tests -p 'test_*.py'
 
@@ -122,3 +153,15 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Depot review checks, permission words and media rules
         run: /usr/bin/python3 -B -m unittest discover -s tools/depot-review/tests -p 'test_*.py'
+
+  touch-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Lua 5.4 for the plugin parity tests
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends liblua5.4-0
+      - name: Touch Lab recorder, decoders, features, role model and plugin
+        run: |
+          /usr/bin/python3 -B -c "import ast,glob; [ast.parse(open(f).read(), f) for f in glob.glob('tools/touch-lab/touchlab/*.py')]"
+          /usr/bin/python3 -B -m unittest discover -s tools/touch-lab/tests -p 'test_*.py'

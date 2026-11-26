@@ -7,10 +7,10 @@
 %global __requires_exclude_from ^/usr/lib/modules/.*$
 # modules_install strips before signing/compressing; RPM must not strip again.
 %global __spec_install_post %{nil}
-%global kver 7.3.0-1.luma.surface12.fc44.aarch64
+%global kver 7.3.0-3.luma.surface12.fc44.aarch64
 Name: kernel-surface-pro12
 Version: 7.3.0
-Release: 2.luma.surface12%{?dist}
+Release: 3.luma.surface12%{?dist}
 Summary: Linux for Surface Pro 12-inch first edition Snapdragon
 License: GPL-2.0-only AND BSD-3-Clause AND Apache-2.0
 URL: https://www.kernel.org

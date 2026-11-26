@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.128%{?dist}
+Release:        1.luma.158%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -36,6 +36,10 @@ BuildRequires:  xorg-x11-server-Xvfb
 BuildRequires:  xorg-x11-xauth
 BuildRequires:  xdotool
 BuildRequires:  weston
+# LevelTap's %check pipeline: audiotestsrc and audioconvert (base), level (good).
+BuildRequires:  gstreamer1
+BuildRequires:  gstreamer1-plugins-base
+BuildRequires:  gstreamer1-plugins-good
 Requires:       glib2 >= 2.80
 Requires:       gobject-introspection
 Requires:       gtk4 >= 4.18
@@ -161,6 +165,8 @@ xvfb-run -a --server-args="-screen 0 1280x1024x24" dbus-run-session -- \
   python3 tests/timeline.py
 # The standard badge value agents publish for their dock icon.
 PYTHONPATH="$PWD/appkit" python3 tests/background_badge.py
+# The audio capture client against a stand-in portal on a private bus.
+dbus-run-session -- env PYTHONPATH="$PWD/appkit" python3 tests/audio_capture.py
 # New UI regressions require a display: exit 77 is not package evidence.
 test_runtime=$(mktemp -d)
 chmod 0700 "$test_runtime"
@@ -171,7 +177,7 @@ python3 - <<'PY_CHECK'
 import json
 from pathlib import Path
 rows = [json.loads(line) for line in Path("%{_vpath_builddir}/meson-logs/testlog.json").read_text().splitlines() if line.strip()]
-expected = {"luma-developer-platform:" + name for name in ("semantics", "background-agent", "context", "adopted-context", "media-fader", "scaffold", "application-icon", "window-frame", "welcome", "application-menu", "native-app-updates", "empty-state", "save-sheet", "surface-policy", "surface-backdrop", "reorder-hint", "media-transport-lcd", "timeline", "mobile-identity", "hidden-width-watch", "first-frame-width", "tv-island")}
+expected = {"luma-developer-platform:" + name for name in ("semantics", "luma-sync", "luma-sync-gi", "background-agent", "context", "adopted-context", "media-fader", "scaffold", "application-icon", "window-frame", "welcome", "application-menu", "native-app-updates", "empty-state", "save-sheet", "surface-policy", "surface-backdrop", "window-shape", "window-capture", "restore", "reorder-hint", "media-transport-lcd", "timeline", "mobile-identity", "hidden-width-watch", "first-frame-width", "tv-island")}
 names = {row["name"] for row in rows}
 # Platform checks, plus LumaUI-1's own part tests, token check and C/Python parity.
 lumaui = {name for name in names if name.startswith("luma-developer-platform:lumaui-")}
@@ -341,6 +347,8 @@ done
 %{_libdir}/girepository-1.0/LumaAppearance-1.typelib
 %{_libdir}/libluma-semantics-1.so.0*
 %{_libdir}/libluma-ui-1.so.0*
+%{_libdir}/libluma-sync-1.so.0*
+%{_libdir}/girepository-1.0/LumaSync-1.typelib
 %{_libdir}/girepository-1.0/LumaSemantics-1.typelib
 %{_libdir}/girepository-1.0/LumaUI-1.typelib
 %{_datadir}/dbus-1/interfaces/org.projectluma.SemanticBroker1.xml
@@ -362,10 +370,13 @@ done
 %{_datadir}/gir-1.0/LumaAppearance-1.gir
 %{_libdir}/libluma-semantics-1.so
 %{_libdir}/libluma-ui-1.so
+%{_libdir}/libluma-sync-1.so
+%{_libdir}/pkgconfig/luma-sync-1.pc
 %{_libdir}/pkgconfig/luma-semantics-1.pc
 %{_libdir}/pkgconfig/luma-ui-1.pc
 %{_datadir}/gir-1.0/LumaSemantics-1.gir
 %{_datadir}/gir-1.0/LumaUI-1.gir
+%{_datadir}/gir-1.0/LumaSync-1.gir
 %{_datadir}/luma-platform/
 
 %files sdk
@@ -376,6 +387,306 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.158
+- Prairie: Lucide cloud-off, cloud-alert, laptop, loader-circle, log-in and
+  shield-x (Connect Sync).
+
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.157
+- LumaSyncStore (libluma-sync-1, LumaSync-1): an app's own records, assets
+  and leases on every device of the person's account through the Sync
+  portal (ADR-057), on GIO alone; without the portal everything works from
+  the app's data folder (status unavailable).
+
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.156
+- Phone sheets: save prompts, app questions and delete confirmations rise
+  from the action bar's place on phones, tablets and the Fold; a swipe down
+  cancels. LumaSheetRole, luma_sheet_button_set_role/get_role,
+  luma_save_sheet_add_choice, LUMA_SAVE_CHOICE_OTHER.
+- MediaRow (C, luma_appkit): one playing app as its content: artwork badged
+  with the app's icon (the icon on a neutral tile without artwork), a title
+  and a line, the transport its player offers and its volume on
+  LumaVolumeSlider. Regular is a card's block with a trailing picker
+  (MediaRowChip) and a segmented level meter under the slider; compact is a
+  row in a panel's well; touch is that row in a 64 px box (44 px artwork,
+  10 px above and below) with a 44 px key. A
+  regular row narrower than media_row.regular.stack_below stacks. The
+  Shell's St row reads the same tokens (mediaRowTokens.js).
+- AudioMeter: set_segment_shape(thickness, gap, radius) for a segmented bar
+  and set_zones(FALSE) for an output's level (one green over the control
+  fill, no loud or hot zone, no peak hold). MediaRow's meter is one: 28
+  segments, 3 px, 2 px apart, 1.5 px round.
+- VolumeSlider: set_compact(), a 12 px knob in a 16 px slot.
+- TV: Up and Down step a list of MediaRows row by row
+  (luma_media_row_focus_sibling), a focused horizontal VolumeSlider takes
+  Left and Right as a GtkRange does, and OK on a row plays or pauses.
+- Prairie: lumaui-airplay, lumaui-play-filled, lumaui-pause-filled.
+
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.155
+- ActionCenter light dismiss (Python and C) no longer claims the press: it
+  folds a grown bar and the press goes on to what is under it, so a drag that
+  starts there works (Photos' crop frame, a canvas).
+- ActionEditor(target=) and luma_action_editor_set_target(): the content an
+  editor works on in place; a press or Esc there does not fold it.
+  LUMAUI_API_LEVEL 16, LUMA_UI_API_LEVEL 13.
+- Callers are held by their pidfd; a ProcessFD the bus names but doesn't
+  deliver is refused; only a bus that offers none falls back to the pid and
+  its start time.
+- luma_appkit.agent_readers: an agent's Values property and its changes
+  reach only the app, the person's own programs, and bound signed apps (the
+  agent's shared values); nothing else, and only by unicast.
+  A signed Luma app's own sandbox must also be its signed deployment, and
+  Luma's launcher sandboxes (app-luma-* scopes, host D-Bus proxies) are
+  never the host.
+- Semantic Broker: no mount namespacing in its unit (in the user manager it
+  brought a user namespace where callers' /proc entries are unreadable);
+  every caller it can't read is refused; Live Extensions are read only by
+  /usr/bin/gnome-shell in the host filesystem holding org.gnome.Shell; Flatpak
+  scopes resolve only with their .flatpak-info.
+- Semantic Broker: a caller is held by its pidfd through every check; a
+  ProcessFD the bus names but doesn't deliver is refused; only a bus that
+  offers none falls back to the pid and its start time.
+- Semantic Broker: a caller that is not a Flatpak must be readable and in
+  the broker's filesystem, and is refused in an app-luma-* scope or as a host
+  xdg-dbus-proxy (Luma's launcher sandboxes).
+- Application directory: a sandboxed launch waits up to ten minutes, while the
+  person chooses the app in Open With.
+
+* Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.154
+- Prairie: lumaui-layers-2 and lumaui-panel-top (Lucide), for Settings'
+  On screen permissions.
+
+* Mon Nov 23 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.153
+- LumaRestore (luma_restore_get_default, _restore, _get_reason,
+  _add_document; signals save, save-window, restore, restore-window) and
+  luma_window_set_restore_key(): an app's windows, documents and state come
+  back after a restart and on the person's other devices, through the
+  shell's org.projectluma.Session1 (ADR-055). Python luma_appkit.restore and
+  AppWindow.restore_key, save_state(), restore_state(), documents().
+  C API level 12, Python 15.
+
+* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.152
+- luma_window_set_hidden_from_capture(), luma_window_get_hidden_from_capture()
+  and luma_window_get_capture_hiding_supported(): a window stays on screen
+  but out of screen shares and screenshots of the screen, through Luma's
+  luma_window_capture_v1 protocol; elsewhere a no-op that returns FALSE.
+  Python AppWindow.set_hidden_from_capture(). C API level 11, Python 14.
+
+* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.149
+- AudioMeter segments (0 continuous, up to 128 LED segments with the zone
+  colours, the peak hold a lit segment); LevelMeter is AudioMeter.
+- LevelTap(meter, source): a GStreamer level tap on a PipeWire node, an
+  AudioCapture or any source, running only while the meter is mapped.
+- MixerStrip: an icon slot (gicon, icon-name) and optional Mute and
+  Monitor keys, so one strip serves app panels and the volume mixer.
+- Island.do_snapshot draws its rim from cached geometry: no imports or
+  ancestor walks per frame under a live child.
+- ValueSlider.set_mixed(value=None) and .mixed.
+
+* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.148
+- Dock: a tile's header (and tab strip) is a band, @luma_dock_header, one
+  step toward the island from the well, 1px inside its ring with its top
+  corners, and a @luma_dock_header_line hairline under it; header_height
+  tall in all. DockTile.set_status(text, tone=None|"live"): a dot and a word
+  after the title, in the tile's accessible label.
+- MixerStrip/MixerRow (C, luma_appkit): vertical channel strips, a stereo
+  meter with peak hold beside a dB fader, readout, Mute and Monitor;
+  fixed --lumaui-mixer-strip-width, a row that scrolls sideways.
+- RowLead.thumbnail(fit="contain"): one fixed media_thumb tile (56x32) in
+  every state, drawn into by its paintable; a picture within
+  media_thumb_snap_pct of 16:9 fills it, others are contained, none shows
+  a glyph. Its size never follows the paintable.
+- ModeSwitch(icon_only=True): glyphs alone; labels are tooltips and
+  accessible names.
+- Prairie: lumaui-arrow-left (Move left). Every glyph named in luma_appkit
+  and the gallery must be imported (test-lumaui-icon-names.py).
+
+* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.147
+- ArrangeView: several boxes. Shift+click adds or removes, a rubber band
+  from empty canvas selects what it touches (Shift adds), Ctrl+A selects
+  all; set_selection()/get_selection()/select_all(),
+  selection-ids-changed. Two or more share one box: dragging moves all,
+  its handles scale all in proportion (Shift stretches, Alt from the
+  centre), arrows nudge all; group-changed/group-committed a{s(dddd)}.
+- luma_appkit: ArrangeView(on_selection=, on_group_change=,
+  on_group_commit=); align_rects() and distribute_rects().
+
+* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.146
+- Dock: a closed tile reopens where and how it was. Its record keeps its tab
+  group and index, or the tiles it was split from, the split, its side,
+  share, pixel size and a fitted side's size; reopening splits that whole
+  part again (the share, so a resized window keeps the proportion), else
+  the smallest part still holding what is left of it at the old size, else
+  the suggested or default place. A remembered place wins over open_tile's
+  beside/edge/size. Records persist in layout()["closed"].
+- ProgressLine (Python and C): a "warning" tone (amber).
+
+* Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.145
+- Popovers are opaque in every treatment: the dark treatment's menus were
+  alpha(@luma_window, .78) and frost/glass popovers the veil, so the window
+  under a menu showed through (nothing blurs behind a popover surface).
+- AppWindow: F10 and win.show-app-menu open the app menu.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.144
+- ChatLine and ChatFeed (luma_appkit): a live chat's lines (lead, badges,
+  the author's colour made readable, selectable text; action and notice
+  kinds; dimmed) and a feed that keeps the newest lines, follows the bottom
+  and offers Jump to newest. readable_color().
+- Dock: a seam a person drags keeps its size. The paned's own drag claims
+  the press, so the gesture that marked a held seam never saw it and every
+  drag was taken for GTK's layout and put back; the dock now marks the seam
+  from its capture phase (press to release). Real-pointer test.
+- Lucide: gem.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.143
+- ArrangeView: set_item_shown_rect()/clear_item_shown_rect(): the selection
+  outline and crop frame follow the picture actually on screen during a
+  drag; handles and hit testing keep the live rectangle.
+- ToggleChip (luma_appkit): a checkable chip for a header's actions; a
+  refusing on_toggle keeps it; a live dot.
+- DetailsPane(raised=True) / luma_details_pane_set_raised(): a raised island
+  of its own beside the main one (an Inspector).
+- Dock: close_tile(), open_tile(key, beside=, edge=, size=), is_open(),
+  request_close() with on_close(key) to refuse; DockTile(closable=True) adds
+  "Close panel" to its More menu. Closed tiles and their last places
+  round-trip in layout() ({"layout", "closed"}); several tiles may be main
+  (the first open one leads on a phone); on_rearrange covers close and open.
+- Command icons (app menu rows) resolve through the installed icon theme, so
+  a bare Lucide name shows its glyph on an installed system.
+- Sparkline (luma_appkit): recent values as a line with a soft area, accent,
+  warning or danger, marks, push()/set_values(), an accessible description.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.142
+- ActionEditor (Python and C): focuses its first field with the text
+  selected; a hidden body collapses (no band, one rule); the footer hint
+  says "Esc to cancel".
+- SyncKey and OverrideDot (luma_appkit): a section's link to another's look
+  at the foot of an editor section, and a per-field override mark.
+- RowLead.thumbnail(fit="contain", aspect=): a 16:9 or 9:16 picture whole in
+  the slot, small radius, hairline.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.141
+- Dock: tiles dock anywhere by their header or tab (a long press on touch):
+  edge bands of another tile split it, its middle stacks the two as tabs,
+  the dock's outer edge makes a full-height column or full-width row; a live
+  preview glides to the landing rectangle, nothing reflows until release,
+  Esc cancels; no docking on a phone. on_rearrange(previous, new) for undo.
+- Dock tab groups: {"tabs": [keys], "current": key} in layouts, a tab strip
+  with the current tile's actions and More, show_tile(key).
+- tree_dock(), tree_dock_edge(), tree_remove(), tree_keys() on plain layouts.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.140
+- FloatingMenu.popup(anchor, x=, y=) / luma_floating_menu_popup_at(): a
+  context menu with its corner on a point, flipped at the window's edges.
+- Cascading submenus: MenuItem(submenu=[...]) / add_submenu(); hover with a
+  250 ms aim grace, Right opens, Left and Esc close one level; drilled in
+  place with Back on a phone. MenuItem(shortcut=) / add_shortcut_item().
+- FloatingMenu: a menu opened in a window whose layer host is made by that
+  popup is no longer wrapped in a scroller a few rows tall.
+- Dock: header drags show their drop target again (the drag's content isn't
+  readable from PyGObject; the dock follows its own moving tile).
+- Lucide: ratio, save, unlink, headphone-off, maximize, shrink,
+  move-horizontal, move-vertical, redo-2, send-to-back, squircle.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.139
+- Dock: a split's ratio is a share of its own length (both tiles and the
+  seam, as drawn), so 0.5 gives two equal tiles. Only a person's move of a
+  seam changes the share; a move GTK makes while laying out goes back to it.
+- PanelRow (switch), PanelSwitch, PanelChoices: the CHECKED accessible state
+  is set as a tristate int, no longer a bool (a GLib critical).
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.138
+- LumaColorPicker (ColorPicker in luma_appkit): saturation/brightness area,
+  hue and opacity strips, Luma's palette, the document's colours and the
+  app's recent ones (kept in its config), an eyedropper through the
+  Screenshot portal's PickColor, and a hex code; color-changed live,
+  color-committed once per finished change.
+- LumaPropertyColor: the swatch opens the picker in an opaque popover, in an
+  action center's grown panel (set_action_center), or where an open-picker
+  handler puts it; new color-committed signal.
+- LumaArrangeView: handle drags scale a box that keeps its aspect from the
+  opposite edge or corner; Alt resizes from the centre, Shift stretches,
+  Ctrl crops a croppable box, live as modifiers change. Crop mode (double
+  click, Enter, set_cropping) crops with plain drags and pans inside.
+  Crops are per-edge source fractions (0-0.49): set_item_crop, crop-changed,
+  crop-committed; set_item_ghost draws the cut-away source dim; drag-mode
+  says what a drag does for a hint. Alt on a move still turns snapping off.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.137
+- Dock: a fitted side's seam moves anywhere between the tiles' minimums; a
+  person's drag (pointer or F8 and keys) keeps that size as "size" on the
+  split in layout(), and a double click on the seam fits it again.
+- Dock: seams show the resize cursor; a seam with no room to move shows no
+  mark and no resize cursor.
+- NavigationList(variant): a sidebar variant's list outside a sidebar.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.136
+- Light dismiss for a grown action bar (panel, More, editor; Python and C):
+  a primary press or tap outside it, or Esc, folds it; the press is consumed
+  and a field in the bar commits its edit first.
+- Dock tiles use --lumaui-dock-tile-radius (the card radius); an island
+  holding a dock is that radius plus the gap round, so radii stay concentric.
+- Dock: a side whose tiles all fit their content is as tall as the taller,
+  capped at Dock(fit_max=) / --lumaui-dock-fit-max-pct (40%), then scrolls;
+  DockTile(phone="drawer") makes a fitted tile a key and drawer on a phone.
+- NavigationSidebar: a section heading starts on the rows' lead in every
+  variant (files and tree insets; headings no longer take a toolkit row's
+  padding).
+- VolumeSlider and AudioMeter: the empty track reads at rest on a well.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.135
+- LumaVolumeSlider (VolumeSlider in luma_appkit): the kit's slider for a
+  volume, upright for a mixer's strip or flat for a row, with LumaAudioMeter
+  laid along exactly its track; unity mark and reset, muted, keys along it
+  only, ::moved for the person's moves; tokens --lumaui-volume-slider-*
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.134
+- DockTile(fit=True): a tile never larger than its content along its split;
+  on a phone it stays under the main tile; Dock.refit() after a change.
+- A grown action bar is never narrower than its resting row, so the subject
+  chip keeps its name while an editor is open (Python and C).
+- Dock tile headers: 28 px keys, glyphs inset 12 px at both ends.
+- RowAction(quiet=True) waits for hover, selection or focus.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.133
+- luma_appkit.audio_capture: request_audio_capture() and AudioCapture, the
+  client for the Audio Capture portal (pipewiresrc on the granted remote,
+  restore tokens, close)
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.132
+- luma_window_set_aspect_ratio(), luma_window_set_aspect_content() and
+  luma_window_get_aspect_ratio_enforced(): a window keeps its content at a
+  fixed ratio through Luma's luma_window_shape_v1 protocol, live while it is
+  resized; elsewhere a no-op that returns FALSE. C API level 10.
+
+* Fri Nov 20 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.131
+- Dock and DockTile: an island tiled with insets (concentric with the
+  island), seams that resize, tiles dragged by their headers onto another
+  tile's edge or middle, a bare stage tile, JSON layouts, a bar clearance
+  and a phone's drawers.
+- NavigationSidebar.append_pane: a second list under the first, with the
+  same rows and insets, resizable at a seam without a grabber.
+- CreativeWorkspace docks keyed panels left, right or bottom, with saved
+  layouts and work-area-changed.
+- ArrangeView: boxes on a canvas with handles, snapping guides and nudges.
+- AudioMeter is drawn by LumaUI (zones, peak hold, ballistics, rows).
+- BarChip(live=True) takes a detail and updates in place.
+* Wed Nov 18 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.130
+- Title island: its title button reads "<title>. Details" or "<title>.
+  Places", as v71 names it.
+- A list-first sidebar on a phone paints the window's flat ground, and its
+  pinned header sits under the large title.
+- Action bar: a recording well takes the row's spare width beside Pause and
+  Done; its words are ink at 700 with a 10 px dot.
+- Memo transport: the total after the time is v71's small (11.25 px).
+
+* Tue Nov 17 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.129
+- Title island: the title and subtitle sit on v71's 1.2 line boxes (18 and
+  14 px) instead of GTK's font-line factor; a sidebar grown into the island
+  drops its frame padding and row, footer and heading insets, so the panel's
+  menu padding is the drawer's only inset.
+- Action bar: a quick field that shares a phone bar row with a key is the
+  48 px kept well with 16 px text, as in a row of its own.
+
 * Sat Nov 14 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.128
 - Prepared launch: a prepared app's window is shown on a new surface made at
   the launch, not the one realized while preparing (often at session start,
