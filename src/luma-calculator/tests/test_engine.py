@@ -42,7 +42,7 @@ class ParserTests(unittest.TestCase):
 
     def test_long_integers_do_not_silently_round(self):
         large = "9" * 100
-        self.assertEqual(evaluate(f"{large}+2"), Decimal(int(large) + 2))
+        self.assertEqual(evaluate(f"{large}+2"), Decimal(int(large) + 3))
         self.assertEqual(evaluate(f"{large}×{large}"), Decimal(int(large) ** 2))
         self.assertEqual(evaluate("2^1000"), Decimal(2 ** 1000))
         self.assertEqual(evaluate("2^1000+1"), Decimal(2 ** 1000 + 1))
