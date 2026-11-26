@@ -32,6 +32,18 @@ enabled-extensions=@as []
 disable-user-extensions=true
 welcome-dialog-last-shown-version='999'
 EOF
+if [ "${PRESENTATION_LUMA_LOOK:-0}" = 1 ]; then
+    # Luma's face and icons, as a device has them (google-figtree-fonts,
+    # 99-luma-figtree-fonts.conf, font-name 'Figtree 11', icon-theme 'Prairie').
+    # Without them the rig answers "Figtree" with Noto Sans (conform text
+    # measures large) and Luma's status glyphs with image-missing.
+    mkdir -p "$HOME/.local/share/fonts" "$HOME/.config/fontconfig/conf.d" "$HOME/.local/share/icons"
+    install -m 0644 "$PRESENTATION_SOURCE/assets/fonts/figtree/Figtree.ttf" "$HOME/.local/share/fonts/"
+    install -m 0644 "$PRESENTATION_SOURCE/packaging/fontconfig/99-luma-figtree-fonts.conf" "$HOME/.config/fontconfig/conf.d/"
+    fc-cache -f "$HOME/.local/share/fonts" >/dev/null 2>&1 || true
+    ln -sfn "$PRESENTATION_SOURCE/assets/icon-theme/Prairie" "$HOME/.local/share/icons/Prairie"
+    printf "[org/gnome/desktop/interface]\nfont-name='Figtree 11'\nicon-theme='Prairie'\n" >> "$HOME/.config/glib-2.0/settings/keyfile"
+fi
 if [ -n "${PRESENTATION_SCALE:-}" ]; then
     # A phone's integer UI scale (the Fold's outer panel is 360x808 at 3),
     # applied from the start like a device's own monitor scale.
