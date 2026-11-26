@@ -62,6 +62,11 @@ DEFAULT_EXCLUDES = [
     "GPUCache", "ShaderCache", "GrShaderCache", "DawnCache", "shader-cache", "mesa_shader_cache*", "*.sock", ".luma-sync-*",
     # Locked with this device's portal secret; its items travel through the keychain zone instead (portal_secrets).
     "keyrings",
+    # Flatpak's linker cache for this device's runtime and CPU (x86_64 and aarch64 devices share an account).
+    ".ld.so",
+    # Where this device's windows were (LumaUI restore, ADR-055): each device has its own screens; Continue carries
+    # the session between devices. Synced, every LumaUI app closed on two devices became a conflict.
+    ".local/state/luma/windows",
 ]
 DATA_DIRS = [Path("/usr/share/luma/sync"), Path(__file__).resolve().parent.parent / "data" / "sync"]
 
@@ -117,10 +122,21 @@ def denied(app: str) -> bool:
 
 
 def is_excluded(relative: str, patterns: list[str], top_only: tuple[str, ...] = ("cache", ".cache", "tmp")) -> bool:
+    """A pattern without "/" matches any one path component; with "/", the path from the folder's top and all
+    beneath it."""
     parts = relative.split("/")
     if parts[0] in top_only:
         return True
-    return any(fnmatch.fnmatchcase(part, pattern) for part in parts for pattern in patterns if pattern not in top_only)
+    for pattern in patterns:
+        if pattern in top_only:
+            continue
+        if "/" in pattern:
+            depth = pattern.count("/") + 1
+            if len(parts) >= depth and fnmatch.fnmatchcase("/".join(parts[:depth]), pattern):
+                return True
+        elif any(fnmatch.fnmatchcase(part, pattern) for part in parts):
+            return True
+    return False
 
 
 def unit_of(relative: str) -> str:
@@ -921,12 +937,27 @@ class AppData:
         self._manifest_path(target).unlink(missing_ok=True)
 
 
+def flatpak_name(app: str) -> str:
+    """The app's name as its exported .desktop file gives it ("Depot"), else its ID."""
+    try:
+        import gi
+        try:
+            gi.require_version("GioUnix", "2.0")
+            from gi.repository import GioUnix as desktop
+        except (ImportError, ValueError):     # GLib before 2.86
+            from gi.repository import Gio as desktop
+        info = desktop.DesktopAppInfo.new(f"{app}.desktop")
+        return (info.get_name() if info else "") or app
+    except Exception:  # noqa: BLE001 - no GIO or no desktop file: the ID
+        return app
+
+
 def targets(device: str = "") -> dict[str, Target]:
     from . import apps
     out: dict[str, Target] = {}
     installed = apps.installed_flatpaks()
     for app in installed:
-        out[app] = Target(app, "flatpak", Path.home() / ".var/app" / app, app, flatpak_owner(app, installed, device))
+        out[app] = Target(app, "flatpak", Path.home() / ".var/app" / app, flatpak_name(app), flatpak_owner(app, installed, device))
     for record in apps.store_records():
         try:
             from luma_installer.desktop import read_record
