@@ -7,9 +7,9 @@ icon over a wrapped label. Draw it as Tasks' sidebar, the kit's
 kit's classes on the sidebar, its lists and Nautilus' live rows, so
 LumaUI owns the row height, inset, gap, hover and selection. GTK's
 navigation-sidebar look (its 11 px top padding and inset separators)
-is no longer used. While the sidebar shows, every window body around
-the split drops its left gutter, as the kit's sidebar marks its own, so
-the rows sit the kit's inset from the window edge. Section headings are Tasks' "Lists" heading: title
+is no longer used. The desktop sidebar toggle's empty host is hidden
+with the toggle, so it no longer adds the header bar's start spacing
+in front of the window identity. Section headings are Tasks' "Lists" heading: title
 case under a hairline the sidebar's full width, none over the first
 group. Long names still ellipsize in the middle. The phone layout is
 unchanged: there the sidebar is still the drawer behind the title
@@ -43,7 +43,7 @@ index b9af2e0..7e8f79e 100644
      self->file = NULL;
  }
 diff --git a/src/nautilus-sidebar.c b/src/nautilus-sidebar.c
-index 1bc9a5f..3c98fa6 100644
+index 1bc9a5f..f581af5 100644
 --- a/src/nautilus-sidebar.c
 +++ b/src/nautilus-sidebar.c
 @@ -435,17 +435,17 @@ list_box_header_func (GtkListBoxRow *row,
@@ -102,52 +102,14 @@ index 1bc9a5f..3c98fa6 100644
          gtk_list_box_row_set_header (row, header);
      }
  }
-@@ -764,20 +762,78 @@ add_fixture_places (NautilusSidebar *sidebar,
+@@ -764,20 +762,32 @@ add_fixture_places (NautilusSidebar *sidebar,
      }
  }
  
+-static void
+-refresh_luma_file_sidebar (NautilusSidebar *sidebar)
 +/* Tasks' sidebar, the kit's "destinations" variant: 224 px on the frame. */
 +#define FILER_SIDEBAR_WIDTH 224
-+
-+/* The window frame's body keeps its 8 px left gutter until a frame sidebar
-+ * marks it; the kit's NavigationSidebar marks its body while it is shown
-+ * (Tasks), but the live adapter marks only the split's own parent. Mark
-+ * every body around the split while the sidebar is shown. */
- static void
--refresh_luma_file_sidebar (NautilusSidebar *sidebar)
-+mark_frame_bodies (GtkWidget *sidebar,
-+                   gboolean   shown)
-+{
-+    GtkWidget *split = gtk_widget_get_ancestor (sidebar, ADW_TYPE_OVERLAY_SPLIT_VIEW);
-+    for (GtkWidget *body = split != NULL ? gtk_widget_get_parent (split) : NULL;
-+         body != NULL; body = gtk_widget_get_parent (body))
-+    {
-+        if (!gtk_widget_has_css_class (body, "luma-window-body"))
-+        {
-+            continue;
-+        }
-+        if (shown)
-+        {
-+            gtk_widget_add_css_class (body, "lumaui-frame-sidebar");
-+        }
-+        else
-+        {
-+            gtk_widget_remove_css_class (body, "lumaui-frame-sidebar");
-+        }
-+    }
-+}
-+
-+static void
-+on_sidebar_mapped (GtkWidget *sidebar)
-+{
-+    mark_frame_bodies (sidebar, TRUE);
-+}
-+
-+static void
-+on_sidebar_unmapped (GtkWidget *sidebar)
-+{
-+    mark_frame_bodies (sidebar, FALSE);
-+}
 +
 +void
 +nautilus_sidebar_adapt_to_split (NautilusSidebar *sidebar)
@@ -167,19 +129,12 @@ index 1bc9a5f..3c98fa6 100644
 -        luma_navigation_sidebar_adapt_live (ADW_OVERLAY_SPLIT_VIEW (split),
 -                                            GTK_WIDGET (sidebar), "rail");
 +        return;
-+    }
+     }
 +    AdwOverlaySplitView *view = ADW_OVERLAY_SPLIT_VIEW (split);
 +    luma_navigation_sidebar_adapt_live (view, GTK_WIDGET (sidebar), "narrow");
 +    gtk_widget_set_size_request (adw_overlay_split_view_get_sidebar (view), FILER_SIDEBAR_WIDTH, -1);
 +    adw_overlay_split_view_set_min_sidebar_width (view, FILER_SIDEBAR_WIDTH);
 +    adw_overlay_split_view_set_max_sidebar_width (view, FILER_SIDEBAR_WIDTH);
-+    if (g_object_get_data (G_OBJECT (sidebar), "filer-marks-frame") == NULL)
-+    {
-+        g_object_set_data (G_OBJECT (sidebar), "filer-marks-frame", GINT_TO_POINTER (1));
-+        g_signal_connect (sidebar, "map", G_CALLBACK (on_sidebar_mapped), NULL);
-+        g_signal_connect (sidebar, "unmap", G_CALLBACK (on_sidebar_unmapped), NULL);
-     }
-+    mark_frame_bodies (GTK_WIDGET (sidebar), gtk_widget_get_mapped (GTK_WIDGET (sidebar)));
 +}
 +
 +static void
@@ -189,7 +144,7 @@ index 1bc9a5f..3c98fa6 100644
  }
  
  static void
-@@ -3840,9 +3896,14 @@ nautilus_sidebar_init (NautilusSidebar *sidebar)
+@@ -3840,9 +3850,14 @@ nautilus_sidebar_init (NautilusSidebar *sidebar)
                                      GTK_POLICY_AUTOMATIC);
  
      /* list box */
@@ -206,7 +161,7 @@ index 1bc9a5f..3c98fa6 100644
  
      gtk_list_box_set_header_func (GTK_LIST_BOX (sidebar->list_box),
                                    list_box_header_func, sidebar, NULL);
-@@ -3886,8 +3947,7 @@ nautilus_sidebar_init (NautilusSidebar *sidebar)
+@@ -3886,8 +3901,7 @@ nautilus_sidebar_init (NautilusSidebar *sidebar)
      gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (sidebar->swin), sidebar->list_box);
  
      sidebar->trash_list_box = gtk_list_box_new ();
@@ -228,10 +183,20 @@ index 112d96a..6ea1db7 100644
  
  G_END_DECLS
 diff --git a/src/nautilus-window.c b/src/nautilus-window.c
-index 759175f..436ba55 100644
+index 759175f..7c5cae3 100644
 --- a/src/nautilus-window.c
 +++ b/src/nautilus-window.c
-@@ -3433,10 +3433,8 @@ nautilus_window_init (NautilusWindow *window)
+@@ -2665,6 +2665,9 @@ nautilus_window_constructed (GObject *self)
+      * sidebar); on a phone the title island's ☰ opens the places. The toggle
+      * stays as the one owner of the sidebar's open state, unshown. */
+     luma_sidebar_toggle_set_control_visible (window->sidebar_toggle, FALSE);
++    /* Its empty host would still take the header bar's start spacing and push
++     * the window's identity off the kit's inset. */
++    gtk_widget_set_visible (window->sidebar_toggle_desktop_host, FALSE);
+     gtk_widget_set_visible (window->sidebar_toggle_phone_host, FALSE);
+     GMenuModel *main_menu = NULL;
+     g_object_get (window->toolbar, "main-menu", &main_menu, NULL);
+@@ -3433,10 +3436,8 @@ nautilus_window_init (NautilusWindow *window)
                               G_CALLBACK (on_window_tier_changed), window, 0);
      update_action_center (window);
  
