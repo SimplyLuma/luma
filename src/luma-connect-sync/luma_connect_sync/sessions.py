@@ -21,6 +21,7 @@ import base64
 import json
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -28,6 +29,8 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
 
 from . import sodium
 from .crypto import SUITE, CryptoError, b64, lp, unb64
+from .handoff import LEAVING
+from .hub import Offline
 
 log = logging.getLogger(__name__)
 
@@ -200,6 +203,12 @@ class Sessions:
         self.local = local
         self.device = device
         self.devices = devices          # callable: the Hub's device list (name, class, state)
+        # Whether an empty snapshot may withdraw the session (handoff.Handoff.may_withdraw);
+        # without one, only snapshots taken as the person leaves are kept.
+        self.may_withdraw = None
+        # The cycle, the shell's snapshots, sleep and D-Bus calls all reach the zone.
+        self.lock = threading.RLock()
+        self.arrived = False            # another device's session came in since take_arrived()
 
     def _readers(self, eligible=ELIGIBLE) -> dict[str, bytes]:
         classes = {d["device"]: d.get("class", "computer") for d in self.devices() if d.get("state") == "member"}
@@ -213,6 +222,10 @@ class Sessions:
 
     def publish(self, force: bool = False) -> str:
         """Write this device's session for the others. Returns what happened."""
+        with self.lock:
+            return self._publish(force)
+
+    def _publish(self, force: bool) -> str:
         if not _setting("continue-share"):
             return self.withdraw()
         try:
@@ -225,6 +238,10 @@ class Sessions:
         if self.is_tv:
             return "none"   # a TV keeps no session for others
         if not snapshot.get("windows"):
+            if not self._may_withdraw(snapshot):
+                # Locked, asleep, just woken or leaving: the session stays where the person left it.
+                log.info("continue: kept the published session (empty %s snapshot)", snapshot.get("reason") or "unnamed")
+                return "kept"
             return self.withdraw()
         readers = self._readers()
         media = media_for_tv(snapshot.get("media"))
@@ -241,29 +258,58 @@ class Sessions:
             record["sealed"] = b64(sealed)
         else:
             record["blob"], _size = self.engine.put_blob(self.engine.zone(ZONE)["zone"], sealed)
-        self.engine.fetch(ZONE)
+        self._fetch()
         saved, _current = self.engine.save(ZONE, self.device, record)
         if not saved:
             # Our own record moved on another path; write over it with the newer session.
-            self.engine.fetch(ZONE)
+            self._fetch()
             self.engine.save(ZONE, self.device, record)
         self.local.put("continue_published", taken)
         log.info("continue: published %d windows for %d devices", len(snapshot.get("windows", [])), len(readers))
         return "published"
 
-    def withdraw(self) -> str:
-        self.engine.fetch(ZONE)
-        version, value = self.engine.get(ZONE, self.device)
-        if value:
-            self.engine.save(ZONE, self.device, None)
-            self.local.put("continue_published", 0)
-            return "withdrawn"
-        return "none"
+    def _fetch(self) -> None:
+        for name, value, _writer in self.engine.fetch(ZONE):
+            if name != self.device and value:
+                self.arrived = True
 
-    def _records(self) -> list[dict]:
-        self.engine.fetch(ZONE)
+    def refresh(self) -> None:
+        """Bring the other devices' sessions here (a Hub change woke the cycle)."""
+        with self.lock:
+            self._fetch()
+
+    def take_arrived(self) -> bool:
+        with self.lock:
+            arrived, self.arrived = self.arrived, False
+            return arrived
+
+    def _may_withdraw(self, snapshot: dict) -> bool:
+        if snapshot.get("reason") in LEAVING:
+            return False
+        return self.may_withdraw is None or bool(self.may_withdraw(snapshot))
+
+    def withdraw(self) -> str:
+        with self.lock:
+            self._fetch()
+            version, value = self.engine.get(ZONE, self.device)
+            if value:
+                self.engine.save(ZONE, self.device, None)
+                self.local.put("continue_published", 0)
+                log.info("continue: withdrew this device's session")
+                return "withdrawn"
+            return "none"
+
+    def _records(self, fetch: bool = True) -> list[dict]:
+        if fetch:
+            self._fetch()
         now = time.time()
-        members = set(self.account.members())
+        try:
+            members = set(self.account.members())
+        except Offline:
+            if fetch:
+                raise
+            # Offline: the members this device last counted (Account.members keeps them).
+            members = set(self.local.get("known_members", {}).get("members", []))
         out = []
         for name, (_version, value, _writer) in self.engine.all(ZONE).items():
             if not isinstance(value, dict) or value.get("v") != FORMAT:
@@ -281,17 +327,26 @@ class Sessions:
         sealed = unb64(record["sealed"]) if record.get("sealed") else self.engine.get_blob(self.engine.zone(ZONE)["zone"], record["blob"])
         return unseal(record, sealed, self.account.account, self.device, self.account.keys().box)
 
-    def offer(self) -> dict | None:
+    def offer(self, fetch: bool = True) -> dict | None:
         """The newest other device's session, as the offer shows it, or None.
-        On a TV: what was playing there, for the home's hero ({tv: true, media})."""
-        names = {d["device"]: d["name"] for d in self.devices()}
+        On a TV: what was playing there, for the home's hero ({tv: true, media}).
+        fetch=False answers from the records this device already holds."""
+        with self.lock:
+            return self._offer(fetch)
+
+    def _offer(self, fetch: bool) -> dict | None:
+        names = self._names(fetch)
         if self.is_tv:
-            return self._tv_offer(names)
-        for record in self._records():
+            return self._tv_offer(names, fetch)
+        for record in self._records(fetch):
             if str(record["taken"]) in self.local.get("continue_declined", []):
                 continue
             try:
                 snapshot = self._open(record)
+            except Offline:
+                if fetch:
+                    raise
+                continue        # a large session in a blob waits for the network
             except (CryptoError, ValueError, KeyError) as error:
                 log.warning("continue: a session from %s could not be opened: %s", record.get("device"), error)
                 continue
@@ -314,8 +369,16 @@ class Sessions:
                     "media": media_for_tv(snapshot.get("media"))}
         return None
 
-    def _tv_offer(self, names: dict) -> dict | None:
-        for record in self._records():
+    def _names(self, fetch: bool) -> dict:
+        try:
+            return {d["device"]: d["name"] for d in self.devices()}
+        except Offline:
+            if fetch:
+                raise
+            return {}           # offline: the snapshot's own device name
+
+    def _tv_offer(self, names: dict, fetch: bool = True) -> dict | None:
+        for record in self._records(fetch):
             if str(record["taken"]) in self.local.get("continue_declined", []):
                 continue
             try:
@@ -334,6 +397,10 @@ class Sessions:
     def take(self, offer_id: str) -> dict:
         """The full snapshot of an offer, named as this account knows the device.
         On a TV, only the offer's media."""
+        with self.lock:
+            return self._take(offer_id)
+
+    def _take(self, offer_id: str) -> dict:
         device, _, taken = offer_id.partition(":")
         names = {d["device"]: d["name"] for d in self.devices()}
         if self.is_tv:

@@ -5,6 +5,8 @@
 # and source checks run, and every package the change touches is built on x86_64 in
 # the pinned Fedora builder container, so its %check suite runs
 # (tools/interim/merge-branch.sh --checks-only). A red test fails the merge request.
+# Packages no workflow job builds get a package-check/<package> job with their Luma
+# dependencies taken from the pinned builds (tools/interim/ci.py package_check_jobs).
 # `merge` (manual) is the merge button: package builds on the release commit (reusing
 # the checks builds when the branch has not moved and main's changes do not touch them), then
 # main moves on luma-build and is pushed here, which marks the merge request merged.

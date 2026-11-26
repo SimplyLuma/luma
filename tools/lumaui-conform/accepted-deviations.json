@@ -885,7 +885,7 @@
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync"],
       "reason": "settings.html draws switch rows as plain divs, so a card takes its first row's words as its name; in Settings that row is a switch named the same, and the comparator pairs the card with it. The card itself is drawn at the reference's size.",
-      "subject": "^card \"(Apps installed|Kiln|Off: each device keeps its own)\"$",
+      "subject": "^card \"(Apps installed|Kiln|Off: each device keeps its own|On: your devices share one wallpaper)\"$",
       "prop": "^(size|position)$",
       "max_count": 4
     },

@@ -17,7 +17,12 @@
     each in a fresh checkout inside the workflow's pinned Fedora image, with
     LUMA_RPM_BUILDER_DIRECT=1, under luma-heavy. A workflow or action edit
     selects no build here (interim jobs use their own steps), except changed
-    run steps of desktop-packages.yml.
+    run steps of desktop-packages.yml;
+  - package-check/<package>/<arch>: every other package the change touches
+    (package_check_jobs) is built by its own recipe the same way, so its %check
+    runs, with its Luma build dependencies staged from the pinned builds. A
+    touched package with no recipe or an unpinned dependency fails; only
+    PACKAGE_CHECK_SKIP is exempt.
 x86_64 jobs run here. aarch64 jobs are written out as pending; ci-arm.sh runs
 them in the Mac's native ARM VM and records them. A change to the toolkit cohort's
 inputs (desktop-toolkit.yml paths) fails admission until a cohort built from it is
@@ -158,6 +163,7 @@ def module(path, name):
     import importlib.util
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod  # dataclasses look their module up
     spec.loader.exec_module(mod)
     return mod
 
@@ -308,6 +314,360 @@ def package_jobs(src, base, changed, full=False):
     return jobs
 
 
+# Packages package-check never builds. Every entry is a package this runner cannot build from a
+# checkout at all; any other touched package without a build fails its job.
+PACKAGE_CHECK_SKIP = {
+    # Kernels build for hours from device trees the kernel pipeline holds (scripts/kernel, scripts/devices).
+    'kernel-luma-rpi': 'a kernel, built natively on aarch64 from the recorded Raspberry Pi tree by the kernel pipeline',
+    'kernel-modules-luma-fp6': 'kernel modules built against the FP6 device kernel tree by the device pipeline',
+    'kernel-surface-pro12': 'a kernel, packaged from the device kernel tree by scripts/devices/build-sp12in-kernel-package.sh',
+    # Inputs that exist only on the hosts that assemble them, not in a checkout.
+    'luma-android-images': 'Android system images assembled from LUMA_ANDROID_TERMINAL_PAIR_DIR/LUMA_ANDROID_IMAGE_MEMBERS',
+    'luma-fp6-firmware': 'packs the Fairphone 6 vendor firmware tars (build-luma-fp6-firmware.sh FIRMWARE_TAR EXTRA_TAR), not in the repository',
+    'viola-browser-stable': 'needs the admitted multi-GB Chromium engine archive (LUMA_VIOLA_ENGINE_ARCHIVE), built out of band',
+}
+# Recipes the generic scan cannot read: they take positional arguments, or write their RPMs outside
+# build/packages. Each entry is how package-check calls one for a package: the recipe, its arguments,
+# the source paths that count as the package's, and where its RPMs land. In arguments and outputs
+# {checkout} is the merge checkout, {work} a fresh directory the recipe creates (build/package-check-work),
+# {platform}/{platform_devel} the pinned luma-developer-platform runtime and its -devel sibling.
+CREATOR_APPS = {'grid': 'luma-grid-preview', 'stage': 'luma-stage-preview', 'session': 'luma-session',
+                'canvas': 'luma-canvas-preview', 'write': 'luma-write', 'charlie': 'luma-charlie'}
+RECIPE_CALLS = {
+    # build-creator-external.sh APP SOURCE_ROOT WORK PLATFORM_RPM PLATFORM_DEVEL_RPM: the source-pinned
+    # creator apps (src/external/<app>, packaging/rpm/<package>.spec); RPMs in WORK/RPMS.
+    **{package: {'recipe': 'scripts/packages/build-creator-external.sh',
+                 'args': [app, '{checkout}', '{work}', '{platform}', '{platform_devel}'],
+                 'paths': [f'src/external/{app}/'] + (['src/luma-shell-state/org.project_luma.shell-state.gschema.xml']
+                                                      if app == 'charlie' else []),
+                 'output': '{work}'} for app, package in CREATOR_APPS.items()},
+    # build-fp6-gnss-rpm.sh libqmi|modemmanager OUTPUT_DIR (native aarch64): RPMs in OUTPUT_DIR/rpmbuild.
+    'libqmi': {'recipe': 'scripts/mobile/build-fp6-gnss-rpm.sh', 'args': ['libqmi', '{work}'], 'paths': [],
+               'output': '{work}/rpmbuild'},
+    'ModemManager': {'recipe': 'scripts/mobile/build-fp6-gnss-rpm.sh', 'args': ['modemmanager', '{work}'], 'paths': [],
+                     'output': '{work}/rpmbuild'},
+    # build-fp6-esim-rpm.sh / build-rmtfs-fp6.sh [OUTPUT_DIR] (native aarch64): default output is under
+    # build/mobile; RPMs in OUTPUT_DIR/rpmbuild.
+    'lpac-fp6': {'recipe': 'scripts/mobile/build-fp6-esim-rpm.sh', 'args': ['{work}'], 'paths': [], 'output': '{work}/rpmbuild'},
+    'rmtfs': {'recipe': 'scripts/mobile/build-rmtfs-fp6.sh', 'args': ['{work}'], 'paths': [], 'output': '{work}/rpmbuild'},
+    # build-luma-mod-recovery-drill.sh writes a test package to build/tests/luma-mod-recovery-drill.
+    'luma-mod-recovery-drill': {'recipe': 'scripts/packages/build-luma-mod-recovery-drill.sh', 'args': [], 'paths': [],
+                                'output': 'build/tests/luma-mod-recovery-drill'},
+}
+PACKAGE_CHECK_WORK = 'build/package-check-work'
+# Builder plumbing every recipe runs: a change to it selects the workflow packages (package_jobs), not every package.
+BUILD_HELPERS = {'scripts/packages/run-in-rpm-builder.sh', 'scripts/packages/spec-release.sh',
+                 'scripts/packages/patch-series.sh', 'scripts/packages/fetch-source-rpm.sh'}
+# Luma RPMs recipes take by environment variable: the build/packages directory and the RPM name.
+DEP_ENV = {'LUMA_PLATFORM_RPM': ('luma-developer-platform', 'luma-developer-platform'),
+           'LUMA_LEAF_RPM': ('luma-leaf', 'luma-leaf'), 'LUMA_BACKGROUND_RPM': ('luma-background', 'luma-background'),
+           'LUMA_CONTINUITY_PRAIRIE_RPM': ('prairie-core-apps', 'prairie-core-apps')}
+# Where pinned RPMs live: the nightly pool (colon-separated list), then the interim CI artifacts.
+POOL = [Path(p) for p in os.environ.get('LUMA_INTERIM_POOL', '/srv/luma-build/nightly-20261031/pipeline/rpms/pool').split(':') if p]
+RECIPE = re.compile(r'(?:^|/)scripts/(?:[^/]+/)*build-[^/]+\.sh\Z')
+CASE_ARM = re.compile(r'^[ \t]*([\w.+|-]+)\)[ \t]*\n(.*?)^[ \t]*;;[ \t]*$', re.M | re.S)
+# Directories every package's recipe names; naming one does not make a package of all of it.
+SHARED_DIRS = {'src', 'src/external', 'tests', 'tests/unit', 'tests/fixtures', 'patches', 'packaging', 'packaging/rpm', 'config',
+               'config/desktop', 'data', 'scripts', 'scripts/packages', 'scripts/os', 'scripts/os/lib', 'tools'}
+ARCH_VAR = re.compile(r'\$\{?(?:architecture|arch|platform_arch|LUMA_TARGET_ARCHITECTURE)\}?|\$\(uname -m\)')
+
+
+def code_lines(text):
+    """A recipe's executable lines: no comments, no messages."""
+    return '\n'.join(line for line in text.splitlines()
+                     if not line.lstrip().startswith('#') and not re.search(r'\b(?:printf|echo)\b', line))
+
+
+def package_check_jobs(src, base, head, changed, covered):
+    """package-check/<package>/<arch>: every package the change base..head touches that the jobs
+    in `covered` (package_jobs) do not build. The package's recipe runs in the pinned Fedora
+    builder on a fresh checkout, so its %check runs; its Luma build dependencies come from the
+    pinned builds (pool or interim artifacts), staged where the recipe reads them. A touched
+    package with no recipe, or a dependency with no pin, fails at once. Paths a package counts:
+    its release paths (package_releases.py, tests included), its recipe and the scripts that
+    recipe runs, the repository paths those name (for a recipe shared by several packages, its
+    own case arm), and src/<package>/."""
+    pr = module(src / 'scripts/os/lib/package_releases.py', 'package_releases_check')
+    tree, old = pr.Tree(src, head), pr.Tree(src, base)
+    found = pr.packages(tree)
+    values = inputs_env(src)
+    images = {'x86_64': values['FEDORA_RPM_BUILD_CONTAINER'], 'aarch64': values['FEDORA_RPM_BUILD_CONTAINER_AARCH64']}
+    groups = json.loads(tree.read('config/os/desktop-build-groups.json') or '{"groups": {}}')['groups']
+    every = tree.files('')
+    scripts = {p: tree.read(p) or '' for p in every if RECIPE.search(p)}
+    dirs = {p.split('/', 2)[1] for p in every if p.startswith('src/') and p.count('/') >= 2}
+    owned = {p for package in found.values() for p in package.paths if p.endswith('/')}
+    pins = []
+    for path in pr.PIN_FILES:
+        for token in re.split(r'[\s=]+', tree.read(path) or ''):
+            match = pr.NEVRA.match(token)
+            if match and match.group('arch') != 'src' and token not in pins:
+                pins.append(token)
+    pin_names = {pr.NEVRA.match(n).group('name') for n in pins}
+
+    # What package_jobs already builds: the recipes its jobs run, the UI components, the toolkit.
+    runs = '\n'.join(step['run'] for job in covered for step in job.get('steps', []))
+    built = set(re.findall(r'scripts/(?:[\w-]+/)*build-[\w.-]+\.sh', runs))
+    built_names = {job['env']['LUMA_DESKTOP_UI_COMPONENT'] for job in covered
+                   if 'LUMA_DESKTOP_UI_COMPONENT' in job.get('env', {})}
+    if any(job['name'].startswith('desktop-toolkit/') for job in covered):
+        built_names |= {'gtk4', 'libadwaita', 'luma-developer-platform', 'google-figtree-fonts'}
+
+    def recipe_of(name, package):
+        if name in RECIPE_CALLS:
+            recipe = RECIPE_CALLS[name]['recipe']
+            return (recipe, None) if recipe in scripts else (None, f'its RECIPE_CALLS recipe {recipe} is missing')
+        if package.group and groups.get(package.group, {}).get('recipe') in scripts:
+            return groups[package.group]['recipe'], None
+        if f'scripts/packages/build-{name}.sh' in scripts:
+            return f'scripts/packages/build-{name}.sh', None
+        own = [p for p in package.paths if p in scripts]
+        if len(own) == 1:
+            return own[0], None
+        named = sorted(p for p, body in scripts.items() if package.release_file in code_lines(body) or
+                       (package.series and f'patches/{name}/' in code_lines(body)))
+        if len(named) > 1:
+            named = [p for p in named if p.startswith('scripts/packages/')] or named
+        if len(named) == 1:
+            return named[0], None
+        if named:
+            return None, f'several recipes name {package.release_file}: {", ".join(named)}'
+        return None, f'no recipe builds it: no scripts/packages/build-{name}.sh, and no build script names {package.release_file}'
+
+    def closure(recipe):
+        """The recipe and the build scripts it runs; another package's recipe (a dependency
+        built when its RPM is missing) is not part of it."""
+        seen, todo = [], [recipe]
+        while todo:
+            path = todo.pop()
+            if path in seen:
+                continue
+            seen.append(path)
+            for ref in re.findall(r'((?:scripts/[\w./-]*/)?build-[\w.-]+\.sh)', code_lines(scripts.get(path, ''))):
+                target = ref if '/' in ref else str(Path(path).parent / ref)
+                if target in scripts and target not in seen and target not in {r for r, _ in recipes.values()}:
+                    todo.append(target)
+        return seen
+
+    def for_package(text, name):
+        """A shared recipe's text without the case arms of the other packages it builds."""
+        return CASE_ARM.sub(lambda m: m.group(0) if name in m.group(1).split('|') or
+                            not set(m.group(1).split('|')) <= set(found) else '', text)
+
+    def matches(path, own):
+        return any(path == s or (s.endswith('/') and path.startswith(s)) or path.startswith(s + '/') or
+                   ('*' in s and fnmatch.fnmatchcase(path, s)) for s in own)
+
+    recipes = {name: recipe_of(name, package) for name, package in found.items()}
+    jobs, deps_of = [], {}
+    for name, package in sorted(found.items()):
+        recipe, problem = recipes[name]
+        call = RECIPE_CALLS.get(name)
+        texts = {}
+        own = set(package.paths) | set(call['paths'] if call else [])
+        if recipe:
+            for path in closure(recipe):
+                texts[path] = code_lines(scripts[path] if path == recipe else for_package(scripts[path], name))
+                own.add(path)
+            for text in texts.values():
+                # Repository paths: $repo_root/<path>, or <path> as a word (recipes run in the checkout).
+                for ref in re.findall(r'(?:\$\{?repo_root\}?/|(?<=[\s"\'=(])|^)((?:src|tests|patches|packaging|config|data|scripts|tools)/'
+                                      r'[A-Za-z0-9._+*-][A-Za-z0-9._+*/-]*)(?![A-Za-z0-9._+*/$-])', text, re.M):
+                    if ref.rstrip('/.') not in SHARED_DIRS:
+                        own.add(ref.rstrip('.'))
+        if name in dirs and f'src/{name}/' not in owned:
+            own.add(f'src/{name}/')
+        own -= set(pr.PIN_FILES) | BUILD_HELPERS | {d + '/' for d in SHARED_DIRS}
+        hits = [p for p in changed if not p.endswith('.md') and p not in pr.PIN_FILES and matches(p, own)]
+        # A release commit's own Release line is not a change to test.
+        if package.release_file in hits and pr.normal(old.read(package.release_file), package.series) == \
+                pr.normal(tree.read(package.release_file), package.series):
+            hits.remove(package.release_file)
+        if not hits or name in built_names or (recipe and recipe in built):
+            continue
+        spec = tree.read(package.release_file) or ''
+        exclusive = re.search(r'^ExclusiveArch:\s*(.+)$', spec, re.M)
+        arm_only = bool(exclusive and 'aarch64' in exclusive.group(1) and 'x86_64' not in exclusive.group(1)
+                        and '%' not in exclusive.group(1)) or bool(recipe and re.search(
+                            r'\[\s*"\$\((?:uname -m)\)"\s*=\s*aarch64\s*\]|\[\s*"\$architecture"\s*=\s*aarch64\s*\]\s*&&',
+                            texts[recipe]))
+        arch = 'aarch64' if arm_only else 'x86_64'
+        job = {'name': f'package-check/{name}/{arch}', 'package': name, 'arch': arch, 'touched': hits[:5]}
+        if name in PACKAGE_CHECK_SKIP:
+            jobs.append(dict(job, kind='skip', reason=PACKAGE_CHECK_SKIP[name]))
+            continue
+        if problem:
+            jobs.append(dict(job, kind='fail', reason=f'{name} is touched ({hits[0]}) but {problem}; add a recipe, '
+                             'or list it in PACKAGE_CHECK_SKIP (tools/interim/ci.py) with the reason it cannot build here'))
+            continue
+
+        # Luma build dependencies the recipe reads: build/packages/<dir>, "<dir>/RPMS/" strings,
+        # "<dir>:<rpm>" pairs and the DEP_ENV variables. Each is staged from its pinned NEVRAs.
+        text = ARCH_VAR.sub(arch, '\n'.join(texts.values()))
+        outputs = {name, Path(recipe).stem[len('build-'):]} | set(re.findall(
+            r'\b\w*out\w*=["\']?\$\{?repo_root\}?/build/packages/([A-Za-z0-9][\w+-]*(?:\.[A-Za-z][\w+-]*)*)', text))
+        wanted = {}  # dir -> {'rpms': names or None, 'dests': set}
+        for d, rest in re.findall(r'build/packages/([A-Za-z0-9][\w.+-]*)(/[^\s"\';)]*)?', text):
+            if d in outputs or re.search(r'\.(?:work|lock)\b|\.$', d):  # recipes' scratch, not packages
+                continue
+            entry = wanted.setdefault(d, {'rpms': None, 'dests': set()})
+            # The file the recipe reads, by an inputs.env NEVRA key ($FIGTREE_NEVRA.rpm), names the RPM.
+            for key in re.findall(r'\$\{?([A-Z][A-Z0-9_]*)\}?\.rpm', rest or ''):
+                if pr.NEVRA.match(values.get(key, '')):
+                    entry['rpms'] = (entry['rpms'] or set()) | {pr.NEVRA.match(values[key]).group('name')}
+            segments = []
+            for segment in (rest or '').strip('/').split('/'):
+                if not segment or '$' in segment or '*' in segment or segment.endswith('.rpm'):
+                    break
+                segments.append(segment)
+            if segments:
+                entry['dests'].add('/'.join(['build/packages', d] + segments))
+        for d, rest in re.findall(r'["\s]([a-z][\w.+-]*)/RPMS/([^\s"\']*)', text):
+            if d not in outputs:
+                entry = wanted.setdefault(d, {'rpms': None, 'dests': set()})
+                for key in re.findall(r'\$\{?([A-Z][A-Z0-9_]*)\}?\.rpm', rest):
+                    if pr.NEVRA.match(values.get(key, '')):
+                        entry['rpms'] = (entry['rpms'] or set()) | {pr.NEVRA.match(values[key]).group('name')}
+        for d, rpm in re.findall(r'\b([a-z][\w.+-]*):([a-z][\w.+-]*)\b', text):
+            if rpm in pin_names and d not in outputs:
+                wanted.setdefault(d, {'rpms': None, 'dests': set()})['rpms'] = {rpm}
+        env_exports = []
+        for var, (d, rpm) in DEP_ENV.items():
+            if re.search(r'\$\{?' + var + r'\b', text) and d not in outputs:
+                entry = wanted.setdefault(d, {'rpms': None, 'dests': set()})
+                env_exports.append((var, d, rpm))
+        deps, missing = [], []
+        for d, entry in sorted(wanted.items()):
+            rpms = entry['rpms']
+            if rpms is None:
+                if d in found:
+                    rpms = found[d].binaries
+                elif f'scripts/packages/build-{d}.sh' in scripts:  # the specs its recipe builds
+                    rpms = set()
+                    for spec_path in re.findall(r'packaging/rpm/[A-Za-z0-9._+-]+\.spec', scripts[f'scripts/packages/build-{d}.sh']):
+                        spec_name = re.search(r'^Name:\s*(\S+)', tree.read(spec_path) or '', re.M)
+                        if spec_name and '%' not in spec_name.group(1):
+                            rpms |= pr._spec_binaries(tree.read(spec_path), spec_name.group(1))
+                rpms = rpms or {d}
+            nevras = [n for n in pins if pr.NEVRA.match(n).group('name') in rpms and
+                      pr.NEVRA.match(n).group('arch') in (arch, 'noarch')]
+            if not nevras:
+                missing.append(f'{d} ({"/".join(sorted(rpms))})')
+                continue
+            deps.append({'dir': d, 'nevras': nevras, 'dests': sorted(entry['dests'])})
+        arguments, output = [], None
+        if call:
+            output = call['output'].format(work=PACKAGE_CHECK_WORK)
+            platform = next((n for n in pins if pr.NEVRA.match(n).group('name') == 'luma-developer-platform'
+                             and pr.NEVRA.match(n).group('arch') == arch), None)
+            uses_platform = any('{platform' in a for a in call['args'])
+            if uses_platform and not platform:
+                missing.append('luma-developer-platform (luma-developer-platform)')
+            elif uses_platform:
+                # -devel is not pinned by itself: it is the pinned runtime's sibling from the same build.
+                devel = platform.replace('luma-developer-platform-', 'luma-developer-platform-devel-', 1)
+                sdk = [n for n in pins if pr.NEVRA.match(n).group('name') == 'luma-developer-platform-sdk']
+                stage_dir = f'build/packages/luma-developer-platform/{arch}/RPMS'
+                deps = [dep for dep in deps if dep['dir'] != 'luma-developer-platform']
+                deps.append({'dir': 'luma-developer-platform', 'nevras': [platform, devel, *sdk], 'dests': [stage_dir]})
+            for argument in call['args']:
+                argument = argument.format(checkout='"$PWD"', work=f'"$PWD/{PACKAGE_CHECK_WORK}"',
+                                           platform=f'"$PWD/build/packages/luma-developer-platform/{arch}/RPMS/{platform}.rpm"',
+                                           platform_devel=f'"$PWD/build/packages/luma-developer-platform/{arch}/RPMS/'
+                                           f'{(platform or "").replace("luma-developer-platform-", "luma-developer-platform-devel-", 1)}.rpm"')
+                arguments.append(argument if argument.startswith('"') else shlex.quote(argument))
+        if missing:
+            jobs.append(dict(job, kind='fail', reason=f'{name} builds against {", ".join(missing)}, and no {arch} or noarch '
+                             f'build of it is pinned in {", ".join(pr.PIN_FILES)}'))
+            continue
+        exports = []
+        for var, d, rpm in env_exports:
+            dep = next(dep for dep in deps if dep['dir'] == d)
+            nevra = next((n for n in dep['nevras'] if pr.NEVRA.match(n).group('name') == rpm), None)
+            if nevra is None:
+                jobs.append(dict(job, kind='fail', reason=f'{name} reads {var}, and no {arch} or noarch {rpm} is pinned'))
+                break
+            rpm_arch = pr.NEVRA.match(nevra).group('arch')
+            exports.append(f'export {var}="$PWD/build/packages/{d}/RPMS/{rpm_arch}/{re.sub(r"-[0-9]+:", "-", nevra, count=1)}.rpm"')
+        else:
+            deps_of[name] = {dep['dir'] for dep in deps}
+            command = ' '.join(['bash', shlex.quote(recipe), *arguments])
+            same = next((j for j in jobs if j.get('command') == command and j['arch'] == arch), None)
+            if same:  # one recipe that builds several of the touched packages runs once
+                same['packages'].append(name)
+                continue
+            jobs.append(dict(job, kind='build', recipe=recipe, command=command, packages=[name], image=images[arch], deps=deps,
+                             env={'LUMA_TARGET_ARCHITECTURE': arch, 'LUMA_RPM_BUILDER_DIRECT': '1',
+                                  'LUMA_RPM_BUILDER_ARCHITECTURE': arch, 'RPM_BUILD_NCPUS': NCPUS},
+                             steps=[{'name': f'Build {name} with its %check ({recipe})', 'run': '\n'.join([
+                                 f'test "$(rpm --eval \'%{{_arch}}\')" = "$LUMA_TARGET_ARCHITECTURE"',
+                                 'mkdir -p build && git -c safe.directory="$PWD" rev-parse HEAD > build/SOURCE-REVISION',
+                                 'export SOURCE_DATE_EPOCH=$(git -c safe.directory="$PWD" log -1 --format=%ct HEAD)',
+                                 *exports, command])}],
+                             artifact=f'package-check-{name}-{arch}',
+                             # Every RPM the recipe leaves, wherever under its output it lands.
+                             paths=[f'{output or "build/packages"}/**/*.rpm', f'{output or "build/packages"}/**/SHA256SUMS',
+                                    'build/SOURCE-REVISION']))
+    # A dependency this change also rebuilds runs first, so its job finds the new pin's RPM.
+    ordered, placed = [], set()
+
+    def place(job):
+        if job['name'] in placed:
+            return
+        placed.add(job['name'])
+        for other in jobs:
+            if other.get('package') in deps_of.get(job.get('package'), ()):
+                place(other)
+        ordered.append(job)
+    for job in jobs:
+        place(job)
+    return ordered
+
+
+def locate(nevra, commit, origin):
+    """The pinned RPM file for nevra: this run's own builds, the nightly pool, then the interim CI
+    build of the commit that set the pin (or its toolkit cohort), as nightly-preflight.py finds it."""
+    name = re.sub(r'-\d+:', '-', nevra, count=1) + '.rpm'
+    for directory in sorted((ARTIFACTS / commit).glob('*/')) if (ARTIFACTS / commit).is_dir() else []:
+        hit = next(directory.rglob(name), None)
+        if hit:
+            return hit
+    for pool in POOL:
+        if (pool / name).is_file():
+            return pool / name
+    if not ARTIFACTS.is_dir():
+        return None
+    preflight = module(HERE.parent / 'nightly-preflight.py', 'nightly_preflight')
+    setter = preflight.setter(origin, commit, nevra)
+    builds = preflight.interim_chain(origin, setter, commit) if setter else []
+    cohort = preflight.interim_cohort(origin, commit)
+    for built in builds + ([cohort] if cohort else []):
+        if (ARTIFACTS / built).is_dir():
+            hit = next((ARTIFACTS / built).rglob(name), None)
+            if hit:
+                return hit
+    return None
+
+
+def stage_deps(job, commit, origin, src):
+    """Copy each pinned dependency into the checkout where the recipe reads it; the reason when one is missing."""
+    for dep in job.get('deps', []):
+        for nevra in dep['nevras']:
+            found = locate(nevra, commit, origin)
+            if not found:
+                return (f'dependency {nevra} ({dep["dir"]}) is pinned, but no build of it is in this run, the pool '
+                        f'({":".join(map(str, POOL))}) or the interim CI artifacts of the commit that pinned it')
+            header = subprocess.run(['rpm', '-qp', '--nosignature', '--qf', '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}', str(found)],
+                                    capture_output=True, text=True).stdout
+            if header != re.sub(r'-\d+:', '-', nevra, count=1):
+                return f'dependency {found} carries {header or "no RPM header"}, not {nevra}'
+            arch = nevra.rsplit('.', 1)[1]
+            for dest in [f'build/packages/{dep["dir"]}/RPMS/{arch}', *dep['dests']]:
+                (src / dest).mkdir(parents=True, exist_ok=True)
+                shutil.copy2(found, src / dest / found.name)
+    return None
+
+
 def toolkit_jobs(src):
     """desktop-toolkit.yml's incremental dispatch, on both CPUs."""
     values = inputs_env(src)
@@ -386,6 +746,7 @@ def collect(src, job, dest):
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(real, target)
+                found += real.name.endswith('.rpm')
     return found
 
 
@@ -397,10 +758,16 @@ def run_job(job, commit, origin, workdir, out):
     jobdir.mkdir(parents=True)
     sh('git', 'clone', '-q', '--no-checkout', str(origin), str(src))
     sh('git', '-C', str(src), 'checkout', '-q', '--detach', commit)
-    script = jobdir / 'job.sh'
-    script.write_text(job_script(job))
     log = out / 'logs' / (re.sub(r'[^A-Za-z0-9_.-]', '_', job['name']) + '.log')
     log.parent.mkdir(parents=True, exist_ok=True)
+    problem = stage_deps(job, commit, origin, src)
+    if problem:
+        log.write_text(f'# {job["name"]} at {commit}\nFAILED before the build: {problem}\n')
+        shutil.rmtree(jobdir, ignore_errors=True)
+        return {'status': 'fail', 'rc': None, 'started': now(), 'finished': now(), 'reason': problem,
+                'log': str(log.relative_to(out))}
+    script = jobdir / 'job.sh'
+    script.write_text(job_script(job))
     DNF_CACHE.mkdir(parents=True, exist_ok=True)
     cmd = ['podman', 'run', '--rm', '--security-opt', 'label=disable', '--pull=never',
            '--name', f'interim-ci-{commit[:8]}-{os.getpid()}',
@@ -429,6 +796,8 @@ def run_job(job, commit, origin, workdir, out):
     result = {'status': 'pass' if rc == 0 else 'fail', 'rc': rc, 'started': started, 'finished': now(),
               'log': str(log.relative_to(out))}
     if rc == 0 and job['kind'] == 'build':
+        for dep in job.get('deps', []):  # the staged pinned RPMs are inputs, not this job's upload
+            shutil.rmtree(src / 'build/packages' / dep['dir'], ignore_errors=True)
         dest = out / job['artifact']
         shutil.rmtree(dest, ignore_errors=True)
         rpms = collect(src, job, dest)
@@ -503,7 +872,8 @@ def cmd_run(args):
                   'subject': sh('git', '-C', str(src), 'log', '-1', '--format=%s', commit).strip(),
                   'started': now(), 'changed': len(changed), 'jobs': []}
         try:
-            jobs = source_checks(src) + package_jobs(src, base, changed, full=args.full)
+            builds = package_jobs(src, base, changed, full=args.full)
+            jobs = source_checks(src) + builds + package_check_jobs(src, base, commit, changed, builds)
         except SystemExit as refusal:
             if args.plan:
                 print(refusal)
@@ -521,7 +891,8 @@ def cmd_run(args):
             for nevra in record['new_pins']:
                 print(f'pin    {nevra}')
             for job in jobs:
-                print(f'{job["kind"]:6} {job["name"]}' + (f'  -> {job["artifact"]}' if job.get('artifact') else ''))
+                print(f'{job["kind"]:6} {job["name"]}' + (f'  -> {job["artifact"]}' if job.get('artifact') else '') +
+                      (f'  ({job["reason"]})' if job.get('reason') else ''))
             return 0
         # --continue keeps what an earlier run of this commit settled (native failures rerun);
         # --reuse-builds takes passed package builds of an earlier merge of the same branch.
@@ -538,7 +909,10 @@ def cmd_run(args):
             first_base = json.loads((ARTIFACTS / first / 'ci.json').read_text()).get('base') or \
                 sh('git', '-C', str(REPO), 'rev-parse', f'{first}^1').strip()
             moved = sh('git', '-C', str(src), 'diff', '--name-only', first_base, base).split()
-            stale = {job['name'] for job in package_jobs(src, first_base, moved, full=args.full)} if moved else set()
+            stale = set()
+            if moved:
+                builds = package_jobs(src, first_base, moved, full=args.full)
+                stale = {job['name'] for job in builds + package_check_jobs(src, first_base, base, moved, builds)}
             for job in json.loads((ARTIFACTS / first / 'ci.json').read_text()).get('jobs', []):
                 if job['name'] in stale:
                     continue
@@ -547,7 +921,8 @@ def cmd_run(args):
         for job in jobs:
             if job['name'] in prior:
                 job['result'] = prior[job['name']]
-            elif job['name'] in reuse and reuse[job['name']][1]['artifact'] == job.get('artifact'):
+            elif job['name'] in reuse and reuse[job['name']][1]['artifact'] == job.get('artifact') and \
+                    reuse[job['name']][1].get('deps') == job.get('deps'):  # package-check: same pinned inputs
                 first, old = reuse[job['name']]
                 shutil.copytree(ARTIFACTS / first / old['artifact'], out / job['artifact'], dirs_exist_ok=True)
                 job['result'] = dict(old['result'], reused_from=first)
@@ -555,7 +930,7 @@ def cmd_run(args):
         for job in jobs:
             if 'result' in job:
                 continue
-            if job['kind'] != 'skip' and job['arch'] != os.uname().machine:
+            if job['kind'] not in ('skip', 'fail') and job['arch'] != os.uname().machine:
                 job['result'] = {'status': 'pending', 'reason': f'{job["arch"]} runs in the ARM VM (ci-arm.sh)'}
         save(out, record)
         ensure_check_image()
@@ -564,6 +939,8 @@ def cmd_run(args):
                 continue
             if job['kind'] == 'skip':
                 job['result'] = {'status': 'skip', 'reason': job['reason']}
+            elif job['kind'] == 'fail':
+                job['result'] = {'status': 'fail', 'reason': job['reason']}
             elif job['arch'] != os.uname().machine:
                 job['result'] = {'status': 'pending', 'reason': f'{job["arch"]} runs in the ARM VM (ci-arm.sh)'}
             elif args.only_checks and job['kind'] == 'build':

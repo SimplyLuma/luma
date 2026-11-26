@@ -519,7 +519,7 @@ new file mode 100644
 index 0000000..31be4d7
 --- /dev/null
 +++ b/shell/cc-luma-view-sync.c
-@@ -0,0 +1,2448 @@
+@@ -0,0 +1,2460 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (ADR-054; design-center 38858a5, mockups/connect-sync:
 + * settings.html, sheet.html, cs.css, cs.js). The hero with the main switch
@@ -903,6 +903,10 @@ index 0000000..31be4d7
 +flip_category (View *v, GtkWidget *row, gboolean on)
 +{
 +  const char *category = g_object_get_data (G_OBJECT (row), "cs-key");
++  /* A row whose words depend on the switch (Same wallpaper everywhere) follows it at once. */
++  GtkWidget *sub = g_object_get_data (G_OBJECT (row), "cs-sub");
++  const char *line = g_object_get_data (G_OBJECT (row), on ? "cs-line-on" : "cs-line-off");
++  if (sub && line) gtk_label_set_text (GTK_LABEL (sub), line);
 +  if (!live (v)) { fixture_set (v, "categories", category, on); return; }
 +  g_autoptr (JsonObject) change = json_object_new ();
 +  json_object_set_string_member (change, "category", category);
@@ -2297,12 +2301,13 @@ index 0000000..31be4d7
 +  return grid;
 +}
 +
-+static const struct { const char *key, *icon, *title, *line; } categories[] = {
++/* line_on: the subtitle while the switch is on, for a row whose words say which way it is set. */
++static const struct { const char *key, *icon, *title, *line, *line_on; } categories[] = {
 +  { "apps", "package", "Apps installed", "Installs them on your other computers · offered on other devices" },
 +  { "app_data", "app-window", "App data", NULL },
 +  { "settings", "sliders-horizontal", "Settings", "Language, region, clock, accessibility everywhere; the rest between computers" },
 +  { "appearance", "palette", "Appearance", "Dark mode and accent" },
-+  { "wallpaper", "image", "Same wallpaper everywhere", "Off: each device keeps its own" },
++  { "wallpaper", "image", "Same wallpaper everywhere", "Off: each device keeps its own", "On: your devices share one wallpaper" },
 +  { "keyboard", "keyboard", "Keyboard", "Layouts everywhere; shortcuts and key repeat between computers" },
 +  /* Wi-Fi networks, Passwords and sign-ins and Browser come back here, in this order, once they sync
 +   * (design-center 49153a5); until then KEEP_NOTE names them. */
@@ -2556,7 +2561,14 @@ index 0000000..31be4d7
 +  g_object_set_data_full (G_OBJECT (button), "cs-key", g_strdup (categories[i].key), g_free);
 +  GtkWidget *title = cf_text (categories[i].title, "cf-title");
 +  luma_ui_apply_type (title, "row-title");
-+  return custom_row (card, cf_lead_icon (categories[i].icon), title, sub_label (categories[i].line),
++  GtkWidget *sub = sub_label (on && categories[i].line_on ? categories[i].line_on : categories[i].line);
++  if (categories[i].line_on)
++    {
++      g_object_set_data (G_OBJECT (button), "cs-sub", sub);
++      g_object_set_data (G_OBJECT (button), "cs-line-on", (gpointer) categories[i].line_on);
++      g_object_set_data (G_OBJECT (button), "cs-line-off", (gpointer) categories[i].line);
++    }
++  return custom_row (card, cf_lead_icon (categories[i].icon), title, sub,
 +                     g_object_get_data (G_OBJECT (button), "cf-switch"), button);
 +}
 +
