@@ -2,8 +2,11 @@
 #
 # Every merge request runs `checks` on luma-build: the branch is merged onto main,
 # releases are assigned (docs/decisions/056-release-at-merge.md), the release rules
-# and source checks run (tools/interim/merge-branch.sh --checks-only).
-# `merge` (manual) is the merge button: package builds on the release commit, then
+# and source checks run, and every package the change touches is built on x86_64 in
+# the pinned Fedora builder container, so its %check suite runs
+# (tools/interim/merge-branch.sh --checks-only). A red test fails the merge request.
+# `merge` (manual) is the merge button: package builds on the release commit (reusing
+# the checks builds when the branch has not moved and main's changes do not touch them), then
 # main moves on luma-build and is pushed here, which marks the merge request merged.
 # aarch64 package jobs are owed to tools/interim/ci-arm.sh on the Mac.
 # GitLab's own merge button is disabled (main: merge = no one) so every merge
@@ -27,7 +30,7 @@ stages: [checks, merge]
 
 checks:
   stage: checks
-  timeout: 4h
+  timeout: 12h
   script:
     - sudo -n /srv/dev-storage/projects/luma-interim/gitlab-ci-job.sh checks "$CI_MERGE_REQUEST_IID" "$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME" "$CI_COMMIT_SHA"
 
