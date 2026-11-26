@@ -126,6 +126,8 @@ class GlobalOverride(unittest.TestCase):
         path = (data / "luma-flatpak-guard.path").read_text()
         self.assertIn("ExecStart=/usr/libexec/luma-flatpak-guard", service)
         self.assertIn("WantedBy=default.target", service)
+        # Every Flatpak transaction triggers it: no start rate limit can fail it (or the path unit).
+        self.assertIn("StartLimitIntervalSec=0", service.split("[Service]")[0])
         self.assertIn("PathChanged=%h/.local/share/flatpak/overrides/global", path)
         for watched in ("%h/.local/share/flatpak/.changed", "/var/lib/flatpak/.changed", "%h/.local/share/flatpak/app",
                         "/var/lib/flatpak/app", "/var/lib/flatpak/overrides"):
