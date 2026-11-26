@@ -88,6 +88,13 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- A new recovery key with every device kept: luma-sync recovery-key --replace
+  (--dry-run lists who is kept; --in-settings leaves the words for Settings'
+  Show new key… and never prints them) and ReplaceRecoveryKey. The old words
+  open nothing afterwards. Devices that joined while the old key was valid
+  and that this device never counted are removed first.
+
 * Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.12
 - Apps install in their own transient scope under the person's user
   manager, not inside the sync service: their memory and disk cache are the
