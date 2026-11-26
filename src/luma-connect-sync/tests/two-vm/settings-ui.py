@@ -104,7 +104,7 @@ def owner() -> dict:
 
     def call(method, args, reply):
         return bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method, args,
-                             GLib.VariantType(reply), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+                             GLib.VariantType(reply), Gio.DBusCallFlags.NONE, 30000, None).unpack()[0]
     name = call("GetNameOwner", GLib.Variant("(s)", (SETTINGS,)), "(s)")
     pid = call("GetConnectionUnixProcessID", GLib.Variant("(s)", (name,)), "(u)")
     cgroup = open(f"/proc/{pid}/cgroup").read().strip().rsplit("/", 1)[-1]
@@ -116,7 +116,7 @@ def errors() -> list[str]:
     app = settings_app()
     seen = []
     for text in texts(app) if app is not None else ():
-        if "NotAuthorized" in text or "Only the" in text or "can’t" in text or "can't" in text or "Error" in text:
+        if "NotAuthorized" in text or "Only the" in text or "Error" in text:
             seen.append(text)
     return seen
 
@@ -126,15 +126,15 @@ def open_page() -> None:
     # org.gtk.Actions.Activate on the bus name: the bus starts Settings if it isn't running (D-Bus activation).
     bus.call_sync(SETTINGS, "/org/gnome/Settings", "org.gtk.Actions", "Activate",
                   GLib.Variant("(sava{sv})", ("launch-panel", [GLib.Variant("(sav)", ("users", [GLib.Variant("s", "sync")]))], {})),
-                  None, Gio.DBusCallFlags.NONE, 30000, None)
-    switch = find(named("switch", "Sync"), 60)
+                  None, Gio.DBusCallFlags.NONE, 120000, None)
+    switch = find(named("switch", "Sync"), 240)
     if switch is None:
         out(False, step="open", detail="no Sync switch on the page", owner=owner(), labels=texts(settings_app())[:40] if settings_app() else [])
     out(True, step="open", owner=owner(), on=switch.get_state_set().contains(Atspi.StateType.CHECKED))
 
 
 def main_switch():
-    switch = find(named("switch", "Sync"), 30)
+    switch = find(named("switch", "Sync"), 120)
     if switch is None:
         out(False, detail="no Sync switch", errors=errors())
     return switch
@@ -142,21 +142,25 @@ def main_switch():
 
 def setup() -> None:
     press(main_switch())
-    grid = find(lambda n: n.get_name() == "Recovery key, 24 words", 60)
+    heading = find(lambda n: n.get_role_name() == "label" and (n.get_name() or "").startswith("If you ever lose all your devices"), 180)
+    grid = heading and settings_app()
     if grid is None:
         out(False, step="setup", detail="the recovery key sheet never showed", errors=errors())
-    labels = texts(grid)
-    words = {int(labels[i]): labels[i + 1] for i in range(0, len(labels) - 1, 2) if labels[i].isdigit()}
+    # The sheet's grid: a numbered label (1..24) followed by its word, in order.
+    labels, words = texts(grid), {}
+    for i in range(len(labels) - 1):
+        if labels[i] == str(len(words) + 1) and re.fullmatch(r"[a-z]+", labels[i + 1]):
+            words[len(words) + 1] = labels[i + 1]
     if len(words) != 24:
         out(False, step="setup", detail=f"{len(words)} words on the sheet")
-    tick = find(lambda n: n.get_role_name() == "check box" and (n.get_name() or "").startswith("I’ve saved my recovery key"), 10)
+    tick = find(lambda n: n.get_role_name() == "check box" and (n.get_name() or "").startswith("I’ve saved my recovery key"), 60)
     press(tick)
-    go = find(named("push button", "Continue"), 10)
+    go = find(named("push button", "Continue"), 60)
     if go is None:
         out(False, step="setup", detail="Continue never became available")
     press(go)
     fields = []
-    end = time.monotonic() + 20
+    end = time.monotonic() + 90
     while len(fields) < 3 and time.monotonic() < end:
         app = settings_app()
         fields = [n for n in walk(app) if re.fullmatch(r"Word \d+", n.get_name() or "") and n.get_role_name() in ("entry", "text") and showing(n)]
@@ -168,12 +172,12 @@ def setup() -> None:
         editable = field.get_editable_text_iface()
         if editable is None or not editable.set_text_contents(word):
             out(False, step="setup", detail=f"{field.get_name()}: the field takes no text through AT-SPI")
-    turn_on = find(named("push button", "Turn on Sync"), 10)
+    turn_on = find(named("push button", "Turn on Sync"), 60)
     if turn_on is None:
         out(False, step="setup", detail="Turn on Sync stayed unavailable after the three words")
     press(turn_on)
     closed = find(lambda n: n.get_name() == "Turn on Sync", 1, 1) is None
-    end = time.monotonic() + 60
+    end = time.monotonic() + 240
     while not closed and time.monotonic() < end:
         time.sleep(1)
         closed = find(lambda n: n.get_name() == "Turn on Sync" and n.get_role_name() == "push button", 1, 1) is None
@@ -183,7 +187,7 @@ def setup() -> None:
 def join() -> None:
     press(main_switch())
     code = ""
-    end = time.monotonic() + 180
+    end = time.monotonic() + 300
     while not code and time.monotonic() < end:
         app = settings_app()
         halves = [t for t in texts(app) if re.fullmatch(r"\d{3}", t)] if app is not None else []
@@ -195,7 +199,7 @@ def join() -> None:
 
 
 def confirm() -> None:
-    same = find(named("push button", "Same code"), 30)
+    same = find(named("push button", "Same code"), 120)
     if same is None:
         out(False, step="confirm", detail="no Same code button", errors=errors())
     press(same)

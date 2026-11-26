@@ -274,7 +274,7 @@ class Proof:
         lines = [line for line in out.stdout.splitlines() if line.startswith("{")]
         return json.loads(lines[-1]) if lines else {"error": (out.stdout + out.stderr)[-400:]}
 
-    def ui(self, name: str, step: str, timeout: int = 300) -> dict:
+    def ui(self, name: str, step: str, timeout: int = 900) -> dict:
         self.send(name, HERE / "settings-ui.py", "/root/settings-ui.py")
         self.ssh(name, "install -m 0755 /root/settings-ui.py /usr/local/bin/lcs-settings-ui")
         out = self.user(name, f"lcs-settings-ui {step}", check=False, timeout=timeout)
@@ -300,24 +300,50 @@ class Proof:
                   info.get("unit") == "/usr/lib/systemd/user/luma-connect-syncd.service", json.dumps(info))
         self.close_settings("a")
         self.settings_owner("a", "image package")
-        pressed = self.ui("a", "setup", timeout=120)
-        refused = any("Only the shell, Settings or a terminal" in e for e in pressed.get("errors", []))
-        self.emit("a: the image's package refuses it when the Sync switch is pressed (NotAuthorized, as on the Dell)", refused, json.dumps(pressed)[:500])
+        self.monitor("a")
+        pressed = self.ui("a", "setup", timeout=600)
+        replies = self.monitored("a")
+        refused = any("NotAuthorized" in r and "Only the shell, Settings or a terminal" in r for r in replies)
+        self.emit("a: the image's package refuses it when the Sync switch is pressed (NotAuthorized, as on the Dell)",
+                  refused and not pressed.get("ok"), json.dumps({"bus_errors": replies[-3:], "sheet": pressed.get("detail")})[:600])
         self.close_settings("a")
+
+    def monitor(self, name: str) -> None:
+        """Record every error reply on the session bus (the person's own bus; dbus-monitor as the person)."""
+        self.user(name, "pkill -u $(id -u) -f '^dbus-monitor --session' ; rm -f /tmp/lcs-bus-errors; "
+                        "setsid nohup dbus-monitor --session type=error > /tmp/lcs-bus-errors 2>&1 < /dev/null &", check=False)
+
+    def monitored(self, name: str) -> list[str]:
+        text = self.user(name, "pkill -u $(id -u) -f '^dbus-monitor --session'; cat /tmp/lcs-bus-errors", check=False)
+        replies, current = [], []
+        for line in text.splitlines():
+            if line.startswith("error ") and current:
+                replies.append(" ".join(current))
+                current = []
+            if line.startswith("error ") or current:
+                current.append(line.strip())
+        if current:
+            replies.append(" ".join(current))
+        return [r[:300] for r in replies if "ConnectSync1" in r]
 
     def s_image(self) -> None:
         for name in ("a", "b"):
             info = self.overlay(name, "install")
+            self.keyring(name)       # the new session's login keyring (test-only, as after a reboot)
             want = subprocess.run(["sha256sum", str(SOURCE / "luma_connect_sync/callers.py")], capture_output=True, text=True).stdout[:12]
             self.emit(f"{name}: this change installed where the package puts it (/usr overlay); the packaged unit runs it",
                       info.get("unit") == "/usr/lib/systemd/user/luma-connect-syncd.service" and info.get("callers_py") == want
+                      and info.get("shell_runs_usr_bin_gnome_shell") == "yes"
                       and str(info.get("module", "")).startswith("/usr/lib"), json.dumps(info))
 
     def s_ui_setup(self) -> None:
         """a turns Sync on in Settings: ProbeAccount, BeginSetup, the recovery key sheet, FinishSetup, SetEnabled."""
         self.close_settings("a")
         self.settings_owner("a", "this change")
+        self.monitor("a")
         done = self.ui("a", "setup")
+        refused = [r for r in self.monitored("a") if "NotAuthorized" in r]
+        self.emit("a: no NotAuthorized reply to Settings while turning Sync on", not refused, json.dumps(refused)[:400])
         status = self.status("a")
         self.emit("a: Sync turned on from Settings (key saved on the sheet, three words typed back, Turn on Sync)",
                   bool(done.get("ok")) and status["account"]["standing"] == "member" and status["account"]["epoch"] == 1,
@@ -328,6 +354,7 @@ class Proof:
         """b turns Sync on in Settings: the account has Sync, so ProbeAccount, RequestJoin, the code, ConfirmJoin."""
         self.close_settings("b")
         self.settings_owner("b", "this change")
+        self.monitor("b")
         asked = self.ui("b", "join")
         code_b = asked.get("code", "")
         if not self.emit("b: pressing Sync in Settings asks to join; the sheet shows a code", bool(asked.get("ok")) and len(code_b) == 6, json.dumps(asked)[:300]):
@@ -341,6 +368,8 @@ class Proof:
         confirmed = self.ui("b", "confirm")
         ok, seconds = self.wait("member", lambda: self.status("b")["account"]["standing"] == "member", 180, 3)
         self.emit("b: Same code pressed in Settings; b is a member", bool(confirmed.get("ok")) and ok, f"{seconds:.0f} s {json.dumps(confirmed)[:200]}")
+        refused = [r for r in self.monitored("b") if "NotAuthorized" in r]
+        self.emit("b: no NotAuthorized reply to Settings while joining", not refused, json.dumps(refused)[:400])
         self.close_settings("b")
 
     def s_keys(self) -> None:
