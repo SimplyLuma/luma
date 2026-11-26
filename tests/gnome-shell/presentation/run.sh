@@ -19,7 +19,7 @@ gjs -m "$PRESENTATION_SOURCE/tests/gnome-shell/presentation/compact-layout.js"
 gjs -m "$PRESENTATION_SOURCE/tests/gnome-shell/presentation/density.js"
 gjs -m "$PRESENTATION_SOURCE/tests/gnome-shell/presentation/home-catalog.js"
 gjs -m "$PRESENTATION_SOURCE/tests/gnome-shell/presentation/status-glyphs.js"
-export GSETTINGS_SCHEMA_DIR=/tmp/presentation-schemas GSETTINGS_BACKEND=keyfile
+export GSETTINGS_SCHEMA_DIR=/tmp/presentation-schemas
 export LIBGL_ALWAYS_SOFTWARE=1 LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1
 # Only inside this networkless, capability-free test container; screenshot
 # encoding otherwise attempts an unavailable nested user namespace.
@@ -28,7 +28,7 @@ install -m 0755 "$PRESENTATION_SOURCE/tests/gnome-shell/presentation/container-i
 export PATH=/tmp/presentation-bin:$PATH
 cat > "$HOME/.config/glib-2.0/settings/keyfile" <<'EOF'
 [org/gnome/shell]
-enabled-extensions=[]
+enabled-extensions=@as []
 disable-user-extensions=true
 welcome-dialog-last-shown-version='999'
 EOF
@@ -49,7 +49,7 @@ if [ -n "${PRESENTATION_INITIAL_MODE:-}" ]; then
         >> "$HOME/.config/glib-2.0/settings/keyfile"
 fi
 if [ "${PRESENTATION_DESKTOP_DRAG_ONLY:-0}" = 1 ] || [ "${PRESENTATION_OPTIONS_ONLY:-0}" = 1 ]; then
-    sed -i "s/enabled-extensions=\[\]/enabled-extensions=['tilingshell@ferrarodomenico.com','tiling-toggle@project-luma.local']/; s/disable-user-extensions=true/disable-user-extensions=false/" "$HOME/.config/glib-2.0/settings/keyfile"
+    sed -i "s/enabled-extensions=@as \[\]/enabled-extensions=['tilingshell@ferrarodomenico.com','tiling-toggle@project-luma.local']/; s/disable-user-extensions=true/disable-user-extensions=false/" "$HOME/.config/glib-2.0/settings/keyfile"
 fi
 if [ "${PRESENTATION_OPTIONS_ONLY:-0}" = 1 ]; then
     cat >> "$HOME/.config/glib-2.0/settings/keyfile" <<'EOF'
@@ -57,6 +57,13 @@ if [ "${PRESENTATION_OPTIONS_ONLY:-0}" = 1 ]; then
 icon-theme='Prairie'
 EOF
 fi
+# dconf, as on a device. The settings are written as a keyfile above and
+# compiled into the dconf user database: the keyfile backend lets one
+# process's write revert another's (each rewrites the whole file from its
+# own copy), and the Shell and luma-shell-state-service both write.
+unset GSETTINGS_BACKEND
+mkdir -p "$HOME/.config/dconf"
+dconf compile "$HOME/.config/dconf/user" "$HOME/.config/glib-2.0/settings"
 for fixture in graphical terminal hidden; do
   terminal=false; hidden=false; name='Graphical fixture'
   if [ "$fixture" = terminal ]; then terminal=true; name='Terminal command fixture'; fi
