@@ -7,7 +7,7 @@ Version:        0.1.0
 Release:        1.luma.25%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
-URL:            https://gitlab.com/simplyluma/luma
+URL:            https://github.com/SimplyLuma/luma
 BuildArch:      noarch
 
 Source0:        luma-mods.tar.gz

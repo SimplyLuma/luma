@@ -4,7 +4,7 @@ Version:        0.1.0
 Release:        1.luma.23%{?dist}
 Summary:        Fairphone 6 platform services for Luma
 License:        Apache-2.0
-URL:            https://gitlab.com/simplyluma/luma
+URL:            https://github.com/SimplyLuma/luma
 Source0:        luma-fp6-platform.tar.gz
 Source1:        LICENSE.md
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [Unit]
 Description=Luma application chooser portal backend
-Documentation=https://gitlab.com/simplyluma/luma
+Documentation=https://github.com/SimplyLuma/luma
 After=graphical-session.target
 PartOf=graphical-session.target
 

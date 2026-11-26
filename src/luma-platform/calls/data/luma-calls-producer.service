@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [Unit]
 Description=Project Luma call activity producer
-Documentation=https://gitlab.com/simplyluma/luma
+Documentation=https://github.com/SimplyLuma/luma
 After=luma-semantic-broker.service pipewire.service
 Wants=pipewire.service
 PartOf=graphical-session.target

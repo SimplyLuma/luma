@@ -17,7 +17,7 @@
       "sources": [
         {
           "type": "git",
-          "url": "https://gitlab.com/simplyluma/luma.git",
+          "url": "https://github.com/SimplyLuma/luma.git",
           "branch": "main"
         }
       ]

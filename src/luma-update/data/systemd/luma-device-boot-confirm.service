@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [Unit]
 Description=Mark the boot slot successful
-Documentation=https://gitlab.com/simplyluma/luma/-/blob/main/devices/README.md
+Documentation=https://github.com/SimplyLuma/luma/blob/main/devices/README.md
 # On a device that declares a boot image. A slot written by
 # luma-device-boot.service is marked only once its declared kernel runs; a trial
 # boot that never gets there is undone by the bootloader's A/B fallback.

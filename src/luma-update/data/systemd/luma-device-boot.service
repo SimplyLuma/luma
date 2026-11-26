@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [Unit]
 Description=Bring the boot partition in step with this deployment's kernel
-Documentation=https://gitlab.com/simplyluma/luma/-/blob/main/devices/README.md
+Documentation=https://github.com/SimplyLuma/luma/blob/main/devices/README.md
 # Only a device package that boots its own kernel from an A/B boot partition
 # declares an image (/usr/lib/luma/device-boot/<name>/device-boot.json).
 ConditionPathExists=/run/ostree-booted

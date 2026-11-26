@@ -446,7 +446,7 @@
         "name": "nmcmil"
       },
       "distribution": "publisher",
-      "homepage": "https://gitlab.com/simplyluma/apps/aura",
+      "homepage": "https://github.com/nmcmil/Aura",
       "icon": {
         "url": "https://dl.simplyluma.com/media/listings/aura/icon-512-97739525cf2815a1.png",
         "sha256": "97739525cf2815a1d0da1bb6f684a421ed097df2e63e1056c2f4107dbee4452a",
@@ -473,7 +473,7 @@
       "preinstalled_on_luma": false,
       "qualification": "admitted",
       "qualification_reason": "Aura 0.1.1 x86_64: signed Luma runtime compatibility, native controls, saved designs and full-resolution PNG exports qualified.",
-      "reference_url": "https://gitlab.com/simplyluma/apps/aura/-/releases/v0.1.1",
+      "reference_url": "https://github.com/nmcmil/Aura/releases/tag/v0.1.1",
       "release": {
         "version": "0.1.1",
         "date": "2026-10-11",
@@ -491,7 +491,7 @@
       ],
       "sign_in": "none",
       "source_id": "io.github.nmcmil.Aura",
-      "source_url": "https://gitlab.com/simplyluma/apps/aura",
+      "source_url": "https://github.com/nmcmil/Aura",
       "sources": {
         "flatpak": {
           "repository": "luma",
@@ -500,7 +500,7 @@
         }
       },
       "summary": "Create procedural wallpapers and seamless monitor layouts.",
-      "support_url": "https://gitlab.com/simplyluma/apps/aura/-/issues",
+      "support_url": "https://github.com/nmcmil/Aura/issues",
       "tier": "verified",
       "visibility": "public"
     },
@@ -1094,7 +1094,7 @@
         "verified": "organization"
       },
       "distribution": "publisher",
-      "homepage": "https://gitlab.com/simplyluma/apps/canvas",
+      "homepage": "https://github.com/SimplyLuma/Canvas",
       "icon": {
         "url": "https://dl.simplyluma.com/media/listings/canvas/icon-512-f80b2078bed5b927.png",
         "sha256": "f80b2078bed5b927b8ca8a76790d02c2e74caa6db74da280a151622be9356eb8",
@@ -1118,7 +1118,7 @@
       "preinstalled_on_luma": false,
       "qualification": "admitted",
       "qualification_reason": "Canvas 0.1.0 x86_64: native editing, persistent save/reopen, PNG/SVG/PDF, a 1,001-design library, narrow-window workflows, all 23 prototype animations and real exported Figma routes qualified against the signed Luma Platform44 runtime.",
-      "reference_url": "https://gitlab.com/simplyluma/apps/canvas/-/releases/v0.1.0",
+      "reference_url": "https://github.com/SimplyLuma/Canvas/releases/tag/v0.1.0",
       "release": {
         "version": "0.1.0",
         "date": "2026-10-12",
@@ -1137,7 +1137,7 @@
       ],
       "sign_in": "none",
       "source_id": "org.projectluma.Canvas",
-      "source_url": "https://gitlab.com/simplyluma/apps/canvas",
+      "source_url": "https://github.com/SimplyLuma/Canvas",
       "sources": {
         "flatpak": {
           "repository": "luma",
@@ -1146,7 +1146,7 @@
         }
       },
       "summary": "Visual design and interactive prototypes with Luma UI.",
-      "support_url": "https://gitlab.com/simplyluma/apps/canvas/-/issues",
+      "support_url": "https://github.com/SimplyLuma/Canvas/issues",
       "tier": "luma",
       "visibility": "public"
     },
@@ -1806,7 +1806,7 @@
         "verified": "organization"
       },
       "distribution": "publisher",
-      "homepage": "https://gitlab.com/simplyluma/apps/focus",
+      "homepage": "https://github.com/SimplyLuma/Focus",
       "icon": {
         "url": "https://dl.simplyluma.com/media/listings/darkroom/icon-512-2185cebd91d9df96.png",
         "sha256": "2185cebd91d9df9645fb4d4b561f050468ad8eb92362143342dc9501d24c067a",
@@ -1837,7 +1837,7 @@
       "preinstalled_on_luma": false,
       "qualification": "admitted",
       "qualification_reason": "Focus 0.1.0 x86_64 Linux release: packaged native GTK checks, image import, reversible edits, saved recipe recovery, HEIC decoding and full-resolution exports verified against the signed Luma runtime.",
-      "reference_url": "https://gitlab.com/simplyluma/apps/focus/-/releases/v0.1.0",
+      "reference_url": "https://github.com/SimplyLuma/Focus/releases/tag/v0.1.0",
       "release": {
         "version": "0.1.0",
         "date": "2026-10-10",
@@ -1855,7 +1855,7 @@
       ],
       "sign_in": "none",
       "source_id": "org.projectluma.Darkroom",
-      "source_url": "https://gitlab.com/simplyluma/apps/focus",
+      "source_url": "https://github.com/SimplyLuma/Focus",
       "sources": {
         "flatpak": {
           "repository": "luma",
@@ -6683,7 +6683,7 @@
       ],
       "sign_in": "none",
       "source_id": "com.rhyme.viola",
-      "source_url": "https://gitlab.com/simplyluma/luma/-/tree/main/src/external/viola",
+      "source_url": "https://github.com/SimplyLuma/luma/tree/main/src/external/viola",
       "sources": {
         "luma_system": {
           "package": "viola-browser-stable",
@@ -6697,7 +6697,7 @@
         }
       },
       "summary": "Luma’s default web browser, built around workspaces.",
-      "support_url": "https://gitlab.com/simplyluma/luma/-/issues",
+      "support_url": "https://github.com/SimplyLuma/luma/issues",
       "tier": "verified",
       "visibility": "public"
     },
@@ -7195,7 +7195,7 @@
         "verified": "organization"
       },
       "distribution": "publisher",
-      "homepage": "https://gitlab.com/simplyluma/apps/write",
+      "homepage": "https://github.com/SimplyLuma/Write",
       "icon": {
         "url": "https://dl.simplyluma.com/media/listings/write/icon-512-4024bbffb1d4302c.png",
         "sha256": "4024bbffb1d4302ce2df52ac5fe13d39bde9bcc0d0a183541a28acbcf4d002c9",
@@ -7232,7 +7232,7 @@
       ],
       "sign_in": "none",
       "source_id": "org.projectluma.Write",
-      "source_url": "https://gitlab.com/simplyluma/apps/write",
+      "source_url": "https://github.com/SimplyLuma/Write",
       "sources": {
         "luma_system": {
           "package": "luma-write",
@@ -7246,7 +7246,7 @@
         }
       },
       "summary": "A clear place for letters, reports and ideas.",
-      "support_url": "https://gitlab.com/simplyluma/apps/write/-/issues",
+      "support_url": "https://github.com/SimplyLuma/Write/issues",
       "tier": "luma",
       "visibility": "public"
     },

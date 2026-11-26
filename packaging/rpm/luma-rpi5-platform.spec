@@ -4,7 +4,7 @@ Version:        0.4.0
 Release:        1.luma.2%{?dist}
 Summary:        Raspberry Pi 5 platform support for Luma
 License:        Apache-2.0
-URL:            https://gitlab.com/simplyluma/luma
+URL:            https://github.com/SimplyLuma/luma
 Source0:        luma-rpi5-platform.tar.gz
 Source1:        LICENSE.md
 
