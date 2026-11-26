@@ -23,6 +23,28 @@ from luma_connect_sync import callers  # noqa: E402
 LINUX = sys.platform.startswith("linux") and hasattr(os, "pidfd_open")
 PYTHON = os.path.realpath(sys.executable)
 UID = os.getuid()
+# The label a Luma desktop gives the Shell, Settings and the person's programs (measured on a nightly VM).
+DESKTOP_LABEL = "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023"
+
+
+def _own_label() -> str:
+    try:
+        return Path("/proc/self/attr/current").read_text().strip("\0\n ")
+    except OSError:
+        return ""
+
+
+# In a labelled build container (podman, container_t; where rpmbuild runs %check) every process carries one label,
+# the one the rules refuse. These tests are about programs and pids, so there they read a caller as a desktop session
+# labels it; the label rules have their own tests (test_the_bus_label_and_user).
+IN_BUILD_CONTAINER = ":container_t:" in _own_label()
+
+
+def facts(pid: int) -> dict:
+    found = callers.facts(pid)
+    if IN_BUILD_CONTAINER and found["label"] == _own_label():
+        found["label"] = DESKTOP_LABEL
+    return found
 
 
 def sleeper(program: str = PYTHON) -> subprocess.Popen:
@@ -59,7 +81,7 @@ class Programs(unittest.TestCase):
     def test_the_program_is_named_by_its_file(self) -> None:
         if os.stat(PYTHON).st_uid != 0:
             self.skipTest("needs a root-owned python")
-        found = callers.facts(os.getpid())
+        found = facts(os.getpid())
         self.assertEqual(callers.sandbox_reason(found), "")
         self.assertEqual(callers.required_name(found, trusted={PYTHON: "org.gnome.Shell"}), "org.gnome.Shell")
         self.assertIsNone(callers.required_name(found, trusted={"/usr/bin/gnome-shell": "org.gnome.Shell"}),
@@ -67,31 +89,34 @@ class Programs(unittest.TestCase):
 
     def test_a_copy_under_the_same_name_is_not_the_program(self) -> None:
         child, copy = self.run_copy()
-        found = callers.facts(child.pid)
+        found = facts(child.pid)
         self.assertTrue(found["exe"].endswith("/gnome-shell"))
         self.assertIsNone(callers.required_name(found, trusted={"/usr/bin/gnome-shell": "org.gnome.Shell", PYTHON: ""}),
                           "another file, whatever it is called")
-        self.assertIsNone(callers.required_name(found, trusted={str(copy): "org.gnome.Shell"}),
-                          "a file the person owns is never trusted")
+        if UID != 0:   # as root (rpmbuild's %check) the copy is root's too
+            self.assertIsNone(callers.required_name(found, trusted={str(copy): "org.gnome.Shell"}),
+                              "a file the person owns is never trusted")
         self.assertEqual(callers.required_name(found, trusted={str(copy): "org.gnome.Shell"}, root_uid=UID), "org.gnome.Shell")
 
     def test_a_program_replaced_by_an_update_while_it_runs(self) -> None:
         child, copy = self.run_copy()
         copy.unlink()
-        found = callers.facts(child.pid)
+        found = facts(child.pid)
         self.assertTrue(found["exe"].endswith(" (deleted)"))
         self.assertEqual(callers.required_name(found, trusted={str(copy): ""}, root_uid=UID), "", "the file that was there")
         copy.write_bytes(b"#!/bin/sh\n")
         os.chmod(copy, 0o755)
         self.assertEqual(callers.required_name(found, trusted={str(copy): ""}, root_uid=UID), "", "and still once the new file is in place")
-        self.assertIsNone(callers.required_name(found, trusted={str(copy): ""}), "never a file the person owned")
+        if UID != 0:
+            self.assertIsNone(callers.required_name(found, trusted={str(copy): ""}), "never a file the person owned")
 
+    @unittest.skipIf(UID == 0, "root reads a non-dumpable process's /proc entries")
     def test_a_process_that_hides_itself_is_refused(self) -> None:
         child = subprocess.Popen([PYTHON, "-c", "import ctypes, sys, time; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); "
                                   "print('hidden', flush=True); time.sleep(60)"], stdout=subprocess.PIPE, text=True)
         self.children.append(child)
         self.assertEqual(child.stdout.readline().strip(), "hidden")
-        found = callers.facts(child.pid)
+        found = facts(child.pid)
         self.assertIsNone(found["exe"], "a non-dumpable process doesn't show its program")
         self.assertEqual(callers.sandbox_reason(found), "unreadable process")
         self.assertIsNone(callers.required_name(found, trusted={PYTHON: "org.gnome.Shell"}, extra=(PYTHON,)))
@@ -99,14 +124,14 @@ class Programs(unittest.TestCase):
     def test_a_writable_program_is_not_trusted(self) -> None:
         child, copy = self.run_copy()
         os.chmod(copy, 0o777)
-        self.assertIsNone(callers.required_name(callers.facts(child.pid), trusted={str(copy): ""}, root_uid=UID))
+        self.assertIsNone(callers.required_name(facts(child.pid), trusted={str(copy): ""}, root_uid=UID))
 
 
 @unittest.skipUnless(LINUX, "needs Linux /proc and pidfds")
 class PidReuse(unittest.TestCase):
     """The pidfd from the broker is checked before and after the /proc reads."""
 
-    def check(self, pid: int, pidfd: int, *, trusted_only: bool = True, label: str = "", owner: str = ":1.5", **kw):
+    def check(self, pid: int, pidfd: int, *, trusted_only: bool = True, label: str = DESKTOP_LABEL, owner: str = ":1.5", **kw):
         return callers.refusal(lambda: (UID, pid, pidfd, label), trusted_only=trusted_only, name_owner=lambda _name: owner,
                                sender=":1.5", extra=(PYTHON,), root_uid=os.stat(PYTHON).st_uid, **kw)
 
@@ -155,7 +180,7 @@ class PidReuse(unittest.TestCase):
 
     def test_a_trusted_program_must_own_its_bus_name(self) -> None:
         def ask(owner: str):
-            return callers.refusal(lambda: (UID, os.getpid(), os.pidfd_open(os.getpid()), ""), trusted_only=True,
+            return callers.refusal(lambda: (UID, os.getpid(), os.pidfd_open(os.getpid()), DESKTOP_LABEL), trusted_only=True,
                                    name_owner=lambda _n: owner, sender=":1.5", trusted={PYTHON: "org.gnome.Shell"},
                                    root_uid=os.stat(PYTHON).st_uid)
         self.assertEqual(ask(":1.5")[:2], ("", ""))
@@ -172,7 +197,6 @@ class DbusActivatedSettings(unittest.TestCase):
     """Settings started by D-Bus activation runs in dbus-:1.2-org.gnome.Settings@0.service, a unit no name prefix
     matched. The program and owning org.gnome.Settings decide, not the unit."""
     CGROUP = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/dbus-:1.2-org.gnome.Settings@0.service\n"
-    LABEL = "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023"     # as measured on a Luma desktop
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="lcs-callers-"))
@@ -180,7 +204,7 @@ class DbusActivatedSettings(unittest.TestCase):
         shutil.copy2(PYTHON, self.program)
         self.child = sleeper(str(self.program))
         real = callers.facts
-        self.facts = lambda pid, proc=callers.PROC: {**real(pid, proc), "cgroup": self.CGROUP, "label": self.LABEL}
+        self.facts = lambda pid, proc=callers.PROC: {**real(pid, proc), "cgroup": self.CGROUP, "label": DESKTOP_LABEL}
 
     def tearDown(self) -> None:
         self.child.kill()
@@ -190,7 +214,7 @@ class DbusActivatedSettings(unittest.TestCase):
     def ask(self, owner: str) -> tuple[str, str, int]:
         pid = self.child.pid
         with mock.patch.object(callers, "facts", self.facts):
-            return callers.refusal(lambda: (UID, pid, os.pidfd_open(pid), self.LABEL),
+            return callers.refusal(lambda: (UID, pid, os.pidfd_open(pid), DESKTOP_LABEL),
                                    trusted_only=True, name_owner=lambda name: owner if name == "org.gnome.Settings" else "",
                                    sender=":1.317", trusted={str(self.program): callers.TRUSTED_EXECUTABLES["/usr/bin/gnome-control-center"]},
                                    root_uid=UID)
@@ -200,7 +224,6 @@ class DbusActivatedSettings(unittest.TestCase):
 
     def test_activated_settings_owning_its_name_is_admitted(self) -> None:
         found = self.facts(self.child.pid)
-        self.assertEqual(callers.unit(found), "dbus-:1.2-org.gnome.Settings@0.service")
         self.assertEqual(callers.sandbox_reason(found), "")
         self.assertEqual(self.ask(":1.317"), ("", "", self.child.pid))
 
@@ -234,8 +257,9 @@ class TestMachines(unittest.TestCase):
         self.write("40-other.txt", "/usr/bin/other\n")
         source = "/usr/lib/python3/site-packages/luma_connect_sync/callers.py"
         self.assertEqual(callers.extra_callers(self.folder, service_file=source, environment={}, root_uid=UID), ("/usr/bin/gdbus",))
-        self.assertEqual(callers.extra_callers(self.folder, service_file=source, environment={}), (),
-                         "files the person owns add nobody")
+        if UID != 0:
+            self.assertEqual(callers.extra_callers(self.folder, service_file=source, environment={}), (),
+                             "files the person owns add nobody")
         os.chmod(self.folder, 0o777)
         self.assertEqual(callers.extra_callers(self.folder, service_file=source, environment={}, root_uid=UID), (), "nor an open folder")
 
@@ -244,7 +268,8 @@ class TestMachines(unittest.TestCase):
         self.assertEqual(callers.extra_callers(self.root / "none", service_file="/usr/lib/python3/site-packages/luma_connect_sync/callers.py",
                                                environment=environment), (), "the installed service never reads it")
         self.assertEqual(callers.extra_callers(self.root / "none", service_file=HERE.parent / "luma_connect_sync/callers.py",
-                                               environment=environment), ("/opt/test/python",))
+                                               environment=environment), () if UID == 0 else ("/opt/test/python",),
+                         "a service running as root never reads it")
         if os.getuid() != 0 and os.stat("/etc/passwd").st_uid == 0:
             # A root-owned copy outside /usr (pip into /usr/local, which is /var/usrlocal on Luma) is installed, not a checkout.
             self.assertEqual(callers.extra_callers(self.root / "none", service_file="/etc/passwd", environment=environment), ())

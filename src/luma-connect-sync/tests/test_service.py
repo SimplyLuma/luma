@@ -53,6 +53,11 @@ def _sandbox_reason_in_build(found):
 
 
 callers.sandbox_reason = _sandbox_reason_in_build
+# A service running as root never reads LUMA_CONNECT_SYNC_TRUSTED (rpmbuild's %check runs as root in a container):
+# there the test hands the service the same program list itself. The variable has its own tests (test_callers).
+if os.getuid() == 0:
+    _programs = tuple(path for path in os.environ.get("LUMA_CONNECT_SYNC_TRUSTED", "").split(":") if path.startswith("/"))
+    callers.extra_callers = lambda *args, **kw: _programs
 service.Service().run()
 """
 
