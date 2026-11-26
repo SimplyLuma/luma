@@ -24,7 +24,16 @@ async function until(fn, ms = 10000) {
     while (!(value = fn()) && GLib.get_monotonic_time() < end) await sleep(50);
     return value;
 }
+// Step timing and stage paints since the last step: shows where a slow run spends its time.
+let stepAt = GLib.get_monotonic_time(), paints = 0;
+function step(name) {
+    const now = GLib.get_monotonic_time();
+    console.log(`[app-menus-capture] step ${name} ${Math.round((now - stepAt) / 1000)}ms ${paints} paints`);
+    stepAt = now;
+    paints = 0;
+}
 async function shot(name) {
+    step(`before ${name}`);
     Gio._promisify(Shell.Screenshot.prototype, 'screenshot_stage_to_content');
     Gio._promisify(Shell.Screenshot, 'composite_to_stream');
     const [content] = await new Shell.Screenshot().screenshot_stage_to_content();
@@ -34,6 +43,7 @@ async function shot(name) {
     await Shell.Screenshot.composite_to_stream(texture, 0, 0,
         texture.get_width(), texture.get_height(), 1, null, 0, 0, 1, stream);
     stream.close(null);
+    step(`wrote ${name}`);
 }
 function desktopFile(id, name, icon) {
     const dir = `${GLib.get_home_dir()}/.local/share/applications`;
@@ -54,6 +64,7 @@ async function work() {
     await until(() => p.mode !== 'desktop');
     const form = p.mode === 'tablet' ? 'tablet' : 'phone';
     St.Settings.get().inhibit_animations();
+    global.stage.connect('after-paint', () => paints++);
     desktopFile('org.example.Tessera', 'Tessera', 'applications-graphics');
     desktopFile('org.example.Bookshelf', 'Bookshelf', 'accessories-dictionary');
     await sleep(800);
@@ -94,7 +105,9 @@ async function work() {
         await sleep(400);
         await shot(`${form}-sys-${mode}`);
         am.close();
+        step('drawer closed');
         await sleep(200);
+        step('after close');
         check(`${mode}: five states captured`, true, form);
     }
 }
