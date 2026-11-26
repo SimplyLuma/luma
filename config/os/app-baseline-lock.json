@@ -2,10 +2,10 @@
   "schema": "org.projectluma.os-app-baseline-lock/v1",
   "baselines": {
     "aarch64": {
-      "manifest_sha256": "d279491c981cc2c18fb933a70dbc4528f4a27fbafa5901df94fa012f2463ac5e"
+      "manifest_sha256": "1a9702d5c6acf35aeea5d9dfdb8ad9e2f7507ff5f987b0fca7ac0740ed6615d7"
     },
     "x86_64": {
-      "manifest_sha256": "dc04af6fc32b7c8c9673693cdbc170f6a083575b53f769dcebed9bd276254300"
+      "manifest_sha256": "7b2bde3dcdf92dadc26bc2f619e1266f2ea10106b6e5a8c67de0d9abc67ef9fc"
     }
   },
   "applications": {
@@ -27,10 +27,10 @@
     },
     "org.gnome.Nautilus": {
       "commits": {
-        "aarch64": "25284766c4f710ca8a65e4cdad7de3d9a28e3110e11051a534842131d76db0c7",
-        "x86_64": "3f90c9a270fdd0c0e563eebaf7d8261ece2208b9d5e049cf4877f3f592f79831"
+        "aarch64": "51a5c9a9a696a14fc938ee1ce8dba95f9c3cce624482f7430fef5f06f6d0cab1",
+        "x86_64": "8b8ce49d005e3437c332fc7401107ff87fd431d962b54e80e9af9b49face2eb0"
       },
-      "source_sha256": "def965be65b73bcc07f9632e61a26435569c43e9bfc379f81533c0e1ce415a7b",
+      "source_sha256": "e3c68fa7ec68973f64a7a17b638feec938d2231eb1938524824b6adf90f21a17",
       "version": "50.2.2.77"
     },
     "org.projectluma.Ari": {
