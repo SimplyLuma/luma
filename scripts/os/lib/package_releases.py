@@ -30,7 +30,11 @@ THROUGH = 'Release-through'
 # Values derived from a package's release outside its spec and pins, written
 # with it: {package: (path, pattern whose group 1 precedes the luma number)}.
 DERIVED = {'luma-application-installer': ('src/luma-installer/luma_installer/app_host_compatibility.py',
-                                          re.compile(r'^(SUPPORTED_INSTALLER_RELEASE\s*=\s*)\d+$', re.M))}
+                                          re.compile(r'^(SUPPORTED_INSTALLER_RELEASE\s*=\s*)\d+$', re.M)),
+           # Filer builds from this complete successor of its series spec patch
+           # (scripts/packages/build-nautilus.sh), so it carries the same Release.
+           'nautilus': ('packaging/nautilus/filer-spec-complete.patch',
+                        re.compile(r'^(\+Release:\s*\d+\.luma\.)\d+(?=%\{\?dist\}\s*$)', re.M))}
 TOKEN = re.compile(r'@RELEASE(?::([A-Za-z0-9._+-]+))?@')
 ARCH = r'(?:x86_64|aarch64|noarch|src)'
 NEVRA = re.compile(r'^(?P<name>.+)-(?P<version>(?:\d+:)?[^-]+)-(?P<release>[^-]+?)(?P<dist>\.fc\d+)?\.(?P<arch>' + ARCH + r')$')

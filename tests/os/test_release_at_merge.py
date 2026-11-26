@@ -245,6 +245,16 @@ class Apply(unittest.TestCase):
         pr.apply(repo.root, {'luma-foo': '1.luma.6%{?dist}'})
         self.assertEqual(repo.read(compat), 'X = 1\nSUPPORTED_INSTALLER_RELEASE = 112\n')
 
+    def test_filer_spec_successor_carries_the_release(self):
+        series = (ROOT / 'patches/nautilus/0000-luma-fedora-spec.patch').read_text()
+        complete = 'packaging/nautilus/filer-spec-complete.patch'
+        self.assertEqual(pr.release_of((ROOT / complete).read_text(), True), pr.release_of(series, True))
+        repo = Repo()
+        repo.write({'patches/nautilus/0000-luma-fedora-spec.patch': series,
+                    complete: '+Release:        1.luma.79%{?dist}\n+Requires:       x >= 0.1.0-1.luma.60\n'})
+        pr.apply(repo.root, {'nautilus': '1.luma.80%{?dist}'})
+        self.assertEqual(repo.read(complete), '+Release:        1.luma.80%{?dist}\n+Requires:       x >= 0.1.0-1.luma.60\n')
+
     def test_admission_reads_a_source_as_its_build_did(self):
         repo = Repo()
         source = repo.git('rev-parse', 'HEAD')
