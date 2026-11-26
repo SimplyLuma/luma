@@ -843,13 +843,13 @@ export class Presentation {
             return;
         const monitor = Main.layoutManager.monitors[window.get_monitor()] ?? Main.layoutManager.primaryMonitor;
         if (!monitor) return;
-        // The client must draw its first buffer at its real fullscreen size.
-        // Changing fullscreen at map is already too late: GTK has painted its
+        // The client must draw its first buffer at its real maximized size.
+        // Maximizing at map is already too late: GTK has painted its
         // remembered windowed size and will expose it before the resize reply.
         // A window that does not inset itself gets the area between the
-        // status bar and the home gesture bar (windowInsets()).
+        // status bar and the home gesture bar (windowInsets(), Mutter 0053).
         const {top, bottom} = this.windowInsets(window);
-        config.set_is_fullscreen(true);
+        config.set_is_maximized(true);
         config.set_position(monitor.x, monitor.y + top);
         config.set_size(monitor.width, monitor.height - top - bottom);
     }
@@ -884,8 +884,8 @@ export class Presentation {
                 if (this._tasks.pending) this._tasks.manage(window);
             });
             // Handheld windows are placed by the Shell. A window that leaves
-            // its place (a client or a stray move unfullscreens or
-            // unmaximizes it) is put back.
+            // its place (a stray move or unmaximize, the end of its own
+            // fullscreen) is put back.
             this._windows.get(window).keepIds = ['notify::fullscreen', 'notify::maximized-horizontally',
                 'notify::maximized-vertically'].map(signal => window.connect(signal, () => this._queueKeep(window)));
             this._windows.get(window).keepIds.push(window.connect('notify::minimized', () => this._clientMinimized(window)));
@@ -903,10 +903,18 @@ export class Presentation {
                     if (window === this._statusWindow) this._updateStatusStyle();
                 }));
         }
-        // Insets first, so the window's first fullscreen size has them.
+        // Insets first, so the window's first maximized size has them.
         this._syncInsets(window);
-        if (!this._tasks.manage(window)) window.make_fullscreen();
+        if (!this._tasks.manage(window)) this.maximizeWindow(window);
         return true;
+    }
+
+    // ADR-058: a handheld window is maximized between the status bar and the
+    // home gesture bar (Mutter 0053 with the insets above), so its own header
+    // stays. Fullscreen is the application's own choice (a video, a game) and
+    // is left alone: the window is maximized again when it leaves it.
+    maximizeWindow(window) {
+        if (!window.is_maximized()) window.maximize();
     }
 
     // Stage pixels a Shell-placed window keeps clear of the screen's edges:

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// Tablet and Mobile: a window that does not say it insets itself sits below
-// the status bar and above the home gesture bar (Mutter 0050 fullscreen
-// insets); a window that does (MetaWindow insets-itself, set by LumaUI) and
-// a window whose client asked for fullscreen cover the screen. Frames,
+// Tablet and Mobile: the Shell maximizes every window (ADR-058). One that
+// does not say it insets itself sits below the status bar and above the home
+// gesture bar (Mutter 0050 insets, 0053 maximized); a window that does
+// (MetaWindow insets-itself, set by LumaUI) covers the screen maximized, and a
+// window whose client asked for fullscreen covers it fullscreen. Frames,
 // committed client sizes and buffers are measured after configure and commit
 // at monitor scales 1, 1.5 and 2. Split pairs keep the bars clear too; the
 // Desktop is unchanged.
@@ -130,7 +131,7 @@ function measure(p, window) {
     const [ax, ay] = actor.get_transformed_position(), [aw, ah] = actor.get_transformed_size();
     return {monitor: plain(m), frame: plain(window.get_frame_rect()), buffer: plain(window.get_buffer_rect()),
         surface: surfaceSize(window), actor: [ax, ay, aw, ah].map(v => Math.round(v)),
-        insets: p.windowInsets(window), itself: window.get_insets_itself?.(), fullscreen: window.is_fullscreen(),
+        insets: p.windowInsets(window), itself: window.get_insets_itself?.(), fullscreen: window.is_fullscreen(), maximized: window.is_maximized(),
         clientFullscreen: window.get_client_fullscreen?.(), minHeight: minHeight(window),
         status: p._status.visible ? Math.round(p._status.get_transformed_extents().get_height()) : 0,
         gesture: p._gestureBar.visible ? Math.round(p._gestureBar.get_transformed_extents().get_y()) : -1};
@@ -160,7 +161,7 @@ async function placed(p, client, label) {
     const top = whole ? 0 : Math.min(r.insets.top, spare);
     const bottom = whole ? 0 : Math.min(r.insets.bottom, spare - top);
     check(`${label} ${client.name}: ${whole ? 'covers the screen' : 'sits between the bars'}`,
-        r.fullscreen && (whole ? r.insets.top === 0 && r.insets.bottom === 0 : r.insets.top > 0 && r.insets.bottom > 0) &&
+        (client.whole ? r.fullscreen : r.maximized && !r.fullscreen) && (whole ? r.insets.top === 0 && r.insets.bottom === 0 : r.insets.top > 0 && r.insets.bottom > 0) &&
         !r.clientFullscreen === !client.whole &&
         same(r.frame, {x: m.x, y: m.y + top, width: m.width, height: m.height - top - bottom}), detail);
     if (!whole && top === r.insets.top && bottom === r.insets.bottom) {

@@ -25,12 +25,12 @@ function run() {
             const window = {get_transient_for: () => transient ? {} : null,
                 get_monitor: () => Main.layoutManager.primaryIndex};
             configure.call(context, window, {
-                set_is_fullscreen: value => {writes.fullscreen = value;},
+                set_is_maximized: value => {writes.maximized = value;},
                 set_position: (x, y) => {writes.position = [x, y];},
                 set_size: (width, height) => {writes.size = [width, height];},
             });
             check(`${mode}/${transient}/${managed}: placement scope`, expected ?
-                writes.fullscreen === true && writes.size[0] === monitor.width &&
+                writes.maximized === true && writes.size[0] === monitor.width &&
                 writes.size[1] === monitor.height - 16 && writes.position[0] === monitor.x &&
                 writes.position[1] === monitor.y + 10 : Object.keys(writes).length === 0);
         }

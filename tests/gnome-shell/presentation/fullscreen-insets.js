@@ -120,11 +120,11 @@ for (const mode of ['tablet', 'mobile']) {
 
 // The wiring the stubs above cannot reach.
 const manageSource = between(source, '    _manage(window) {', '    // Stage pixels a Shell-placed window keeps clear');
-assert.ok(manageSource.indexOf('this._syncInsets(window);\n        if (!this._tasks.manage(window)) window.make_fullscreen();') > 0,
-    'insets are set before the window is made fullscreen');
+assert.ok(manageSource.indexOf('this._syncInsets(window);\n        if (!this._tasks.manage(window)) this.maximizeWindow(window);') > 0,
+    'insets are set before the window is maximized');
 assert.match(manageSource, /'notify::client-fullscreen', \(\) => \{\n\s+this\._syncInsets\(window\);/,
     'a fullscreen request re-syncs the insets');
-assert.match(manageSource, /'notify::insets-itself', \(\) => this\._syncInsets\(window\)/, 'the marker re-syncs the insets');
+assert.match(manageSource, /'notify::insets-itself', \(\) => \{\n\s+this\._syncInsets\(window\);/, 'the marker re-syncs the insets');
 assert.match(manageSource, /kept\.keepIds\?\.forEach\(id => window\.disconnect\(id\)\);\n\s+setInsets\(window, \{top: 0, bottom: 0\}\);/,
     'unmanage resets the insets');
 assert.match(between(source, '    _leaveHandheld() {', '    _queueKeep(window)'),

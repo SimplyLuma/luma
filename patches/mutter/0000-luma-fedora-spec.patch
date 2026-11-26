@@ -1,6 +1,6 @@
 --- a/mutter.spec
 +++ b/mutter.spec
-@@ -29,13 +29,67 @@
+@@ -29,13 +29,68 @@
  
  Name:          mutter
  Version:       50.4
@@ -66,10 +66,11 @@
 +Patch1049:     0050-window-Let-the-shell-keep-its-bars-beside-windows-that-do-not-inset-themselves.patch
 +Patch1050:     0051-Handheld-windows-no-client-maximize-and-the-shell-shows-menus.patch
 +Patch1051:     0052-wayland-Implement-org_kde_kwin_appmenu.patch
++Patch1052:     0053-Handheld-windows-are-maximized-between-the-shell-s-bars.patch
  
  
  BuildRequires: cvt
-@@ -169,6 +223,16 @@
+@@ -169,6 +224,16 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -86,7 +87,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -179,6 +243,29 @@
+@@ -179,6 +244,29 @@
  
  %find_lang %{name}
  
@@ -116,7 +117,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -200,6 +287,7 @@
+@@ -200,6 +288,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml

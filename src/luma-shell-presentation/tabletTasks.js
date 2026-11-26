@@ -328,7 +328,7 @@ export class TabletTasks {
             this._clearPending();
             for (const group of this.groups) {
                 for (const window of [group.left, group.right].filter(live)) {
-                    if (this.home.mode === 'mobile') window.make_fullscreen();
+                    if (this.home.mode === 'mobile') this.home.maximizeWindow(window);
                 }
             }
             if (this.home.mode !== 'tablet') { this.groups = []; this.active = null; }
@@ -397,7 +397,7 @@ export class TabletTasks {
         }
         this._detach(window); this.active = null; this.pickerSide = null;
         this._trackPlacement([]);
-        this.home._home.hide(); this.closeOverlay(); window.make_fullscreen();
+        this.home._home.hide(); this.closeOverlay(); this.home.maximizeWindow(window);
         window.unminimize(); window.activate(global.get_current_time()); this.sync();
     }
     removeSide(side) {
@@ -571,7 +571,7 @@ export class TabletTasks {
             if (window.get_maximize_flags()) window.unmaximize();
             const x = side === 'left' ? m.x : m.x + seam + gap / 2;
             const width = side === 'left' ? seam - gap / 2 : m.width - seam - gap / 2;
-            // As full-screen windows: one that does not inset itself sits
+            // As maximized windows: one that does not inset itself sits
             // between the status bar and the home gesture bar.
             const {top, bottom} = this.home.windowInsets?.(window) ?? {top: 0, bottom: 0};
             const y = m.y + top, h = Math.min(height, m.height - bottom) - top;

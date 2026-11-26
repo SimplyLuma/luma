@@ -104,7 +104,8 @@ async function place(p, app, label) {
     records.push(record);
     const detail = JSON.stringify(record);
     const top = insets.top, bottom = insets.bottom;
-    check(`${label} ${app.name}: fullscreen frame is the screen less its insets`, window.is_fullscreen() &&
+    check(`${label} ${app.name}: ${record.clientFullscreen ? 'fullscreen' : 'maximized'} frame is the screen less its insets`,
+        (record.clientFullscreen ? window.is_fullscreen() : window.is_maximized() && !window.is_fullscreen()) &&
         f.x === m.x && f.y === m.y + top && f.width === m.width && f.height === m.height - top - bottom, detail);
     if (app.lumaui !== undefined)
         check(`${label} ${app.name}: ${app.lumaui ? 'insets itself' : 'does not inset itself'}`,
