@@ -139,6 +139,11 @@ class Sync:
                 parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns), sort_keys=True))
                 parts.append(json.dumps(portal_secrets._stamp(target.app)))   # sign-ins change without the synced folder changing
         try:
+            # A new session snapshot is a local change too (Continue publishes it).
+            parts.append(str(sessions.snapshot_path().stat().st_mtime_ns))
+        except OSError:
+            pass
+        try:
             parts.append(self.system_settings.fingerprint(self._setting_categories()))
         except Exception:  # noqa: BLE001 - no GSettings (a test or a broken session): nothing to compare
             pass
@@ -206,7 +211,10 @@ class Sync:
                 if not only_app and self._setting_categories():
                     self.sync_settings()
                 if only_app is None:
+                    self.sessions.refresh()
                     self.sessions.publish()
+                    if self.sessions.take_arrived():
+                        self.emit("ContinueOfferChanged")
                 if self.apps_cycle is not None and not only_app:
                     self._remember_devices()
                     self.apps_cycle.run()

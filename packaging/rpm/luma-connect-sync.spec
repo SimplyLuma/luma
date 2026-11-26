@@ -88,6 +88,18 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- Continue: the session goes out as it changes (unlock, windows opening,
+  closing or changing, every shell snapshot), not on the next sync cycle.
+  Suspend publishes under a logind delay lock; what didn't go out is sent as
+  soon as the network is back.
+- An empty snapshot withdraws the session only when the windows were closed:
+  never on lock, suspend, lid, shutdown or log-out, while locked or asleep,
+  or in the first two minutes after waking or unlocking.
+- GetContinueOffer waits for the network after a wake, then answers from the
+  sessions this device holds; ContinueOfferChanged says when another device's
+  session arrives.
+
 * Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.10
 - Callers are named by their process, not their scope: the bus broker's pidfd,
   checked before and after reading /proc, and the executable compared by inode
