@@ -1,0 +1,187 @@
+diff --git a/src/adw-style-manager.c b/src/adw-style-manager.c
+index 2c5c66f..817b241 100644
+--- a/src/adw-style-manager.c
++++ b/src/adw-style-manager.c
+@@ -12,6 +12,7 @@
+ 
+ #include "adw-accent-color-private.h"
+ #include "adw-main-private.h"
++#include "adw-settings-impl-private.h"
+ #include "adw-settings-private.h"
+ #include <gtk/gtk.h>
+ 
+@@ -85,6 +86,11 @@ struct _AdwStyleManager
+   GListModel *luma_toplevels;
+   gulong luma_toplevels_changed;
+   GtkCssProvider *luma_provider;
++
++  /* The Settings portal's org.projectluma.presentation, for luma-handheld. */
++  GDBusProxy *luma_portal;
++  gboolean luma_presentation_seen;
++  gboolean luma_handheld;
+ };
+ 
+ G_DEFINE_FINAL_TYPE (AdwStyleManager, adw_style_manager, G_TYPE_OBJECT);
+@@ -666,6 +672,11 @@ luma_update_treatments (AdwStyleManager *self)
+       continue;
+ 
+     luma_apply_treatment (GTK_WIDGET (window), treatment);
++
++    if (self->luma_handheld)
++      gtk_widget_add_css_class (GTK_WIDGET (window), "luma-handheld");
++    else
++      gtk_widget_remove_css_class (GTK_WIDGET (window), "luma-handheld");
+   }
+ }
+ 
+@@ -687,6 +698,114 @@ luma_settings_changed_cb (GSettings       *settings,
+   luma_update_treatments (self);
+ }
+ 
++/* Handheld windows (ADR-058). In Luma's Tablet and Mobile presentations the
++ * Shell maximizes every window between its status bar and its gesture bar, so
++ * a maximized window meets the bars edge to edge and the round corners a
++ * maximized window keeps on the desktop (0034) would show the wallpaper
++ * against them. The presentation reaches every application, sandboxed or not,
++ * as the Settings portal's org.projectluma.presentation namespace, whose
++ * `mode` is the effective experience: desktop, tablet, mobile or tv. While it
++ * is tablet or mobile every toplevel carries luma-handheld.
++ */
++#define LUMA_PRESENTATION "org.projectluma.presentation"
++
++static void
++luma_set_presentation_mode (AdwStyleManager *self,
++                            GVariant        *value)
++{
++  const char *mode;
++  gboolean handheld;
++
++  if (!g_variant_is_of_type (value, G_VARIANT_TYPE_STRING))
++    return;
++
++  mode = g_variant_get_string (value, NULL);
++  handheld = g_str_equal (mode, "tablet") || g_str_equal (mode, "mobile");
++
++  if (handheld == self->luma_handheld)
++    return;
++
++  self->luma_handheld = handheld;
++  luma_update_treatments (self);
++}
++
++static void
++luma_presentation_changed_cb (GDBusProxy      *proxy,
++                              const char      *sender_name,
++                              const char      *signal_name,
++                              GVariant        *parameters,
++                              AdwStyleManager *self)
++{
++  const char *namespace, *key;
++  g_autoptr (GVariant) value = NULL;
++
++  if (g_strcmp0 (signal_name, "SettingChanged") != 0 ||
++      !g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(ssv)")))
++    return;
++
++  g_variant_get (parameters, "(&s&sv)", &namespace, &key, &value);
++
++  if (!g_str_equal (namespace, LUMA_PRESENTATION) || !g_str_equal (key, "mode"))
++    return;
++
++  self->luma_presentation_seen = TRUE;
++  luma_set_presentation_mode (self, value);
++}
++
++static void
++luma_presentation_read_cb (GObject      *source,
++                           GAsyncResult *result,
++                           gpointer      user_data)
++{
++  g_autoptr (AdwStyleManager) self = user_data;
++  g_autoptr (GVariant) reply = NULL;
++  g_autoptr (GVariant) namespaces = NULL;
++  g_autoptr (GVariant) keys = NULL;
++  g_autoptr (GVariant) mode = NULL;
++
++  /* No portal, or one without Luma's backend: not handheld. */
++  reply = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, NULL);
++
++  if (reply == NULL || self->luma_presentation_seen ||
++      !g_variant_is_of_type (reply, G_VARIANT_TYPE ("(a{sa{sv}})")))
++    return;
++
++  namespaces = g_variant_get_child_value (reply, 0);
++  keys = g_variant_lookup_value (namespaces, LUMA_PRESENTATION, G_VARIANT_TYPE_VARDICT);
++
++  if (keys != NULL)
++    mode = g_variant_lookup_value (keys, "mode", G_VARIANT_TYPE_STRING);
++
++  if (mode != NULL)
++    luma_set_presentation_mode (self, mode);
++}
++
++static void
++luma_presentation_init (AdwStyleManager *self)
++{
++  if (adw_get_disable_portal ())
++    return;
++
++  self->luma_portal =
++    g_dbus_proxy_new_for_bus_sync (G_BUS_TYPE_SESSION,
++                                   G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES,
++                                   NULL,
++                                   "org.freedesktop.portal.Desktop",
++                                   "/org/freedesktop/portal/desktop",
++                                   "org.freedesktop.portal.Settings",
++                                   NULL, NULL);
++
++  if (self->luma_portal == NULL)
++    return;
++
++  g_signal_connect (self->luma_portal, "g-signal",
++                    G_CALLBACK (luma_presentation_changed_cb), self);
++  g_dbus_proxy_call (self->luma_portal, "ReadAll",
++                     g_variant_new_parsed ("([%s],)", LUMA_PRESENTATION),
++                     G_DBUS_CALL_FLAGS_NONE, -1, NULL,
++                     luma_presentation_read_cb, g_object_ref (self));
++}
++
+ static void
+ luma_treatments_init (AdwStyleManager *self)
+ {
+@@ -718,6 +837,7 @@ luma_treatments_init (AdwStyleManager *self)
+                                               GTK_STYLE_PROVIDER (self->luma_provider),
+                                               GTK_STYLE_PROVIDER_PRIORITY_SETTINGS);
+ 
++  luma_presentation_init (self);
+   luma_update_treatments (self);
+ }
+ 
+@@ -857,6 +977,9 @@ adw_style_manager_dispose (GObject *object)
+     g_signal_handlers_disconnect_by_data (self->luma_a11y_settings, self);
+   g_clear_object (&self->luma_provider);
+   g_clear_object (&self->luma_settings);
++  if (self->luma_portal != NULL)
++    g_signal_handlers_disconnect_by_data (self->luma_portal, self);
++  g_clear_object (&self->luma_portal);
+   g_clear_object (&self->luma_a11y_settings);
+ 
+   G_OBJECT_CLASS (adw_style_manager_parent_class)->dispose (object);
+diff --git a/src/stylesheet/widgets/_window.scss b/src/stylesheet/widgets/_window.scss
+index 89456ad..6f4bc13 100644
+--- a/src/stylesheet/widgets/_window.scss
++++ b/src/stylesheet/widgets/_window.scss
+@@ -107,6 +107,13 @@ window {
+     outline: none;
+   }
+ 
++  // On a tablet or a phone (luma-handheld: the presentation portal's mode) a
++  // maximized window meets the Shell's bars edge to edge, so it is square.
++  &.csd.maximized.luma-handheld:not(.fullscreen) {
++    --window-radius: 0px;
++    border-radius: 0;
++  }
++
+   // Tiled windows sit in a gapped layout and keep the same corners.
+   &.csd.tiled:not(.fullscreen),
+   &.csd.tiled-top:not(.fullscreen),

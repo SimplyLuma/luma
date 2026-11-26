@@ -249,3 +249,13 @@ the event: libadwaita windows with the automatic identity showed hover but took
 no clicks, drags or keys. It now returns `GDK_EVENT_PROPAGATE`.
 `tests/tiling-shell/window-memory/launch-input.js` clicks and drags a freshly
 launched libadwaita window.
+
+`0044-luma-handheld-maximized-windows-are-square.patch` squares maximized
+windows in Luma's Tablet and Mobile presentations, where the Shell maximizes
+every window between its bars (ADR-058) and 0034's 15px corners showed the
+wallpaper against them. The style manager reads the Settings portal's
+`org.projectluma.presentation` `mode` (ReadAll, then SettingChanged) and,
+while it is `tablet` or `mobile`, adds `luma-handheld` to every toplevel next
+to 0042's treatment class; `.csd.maximized.luma-handheld` has radius 0. The
+desktop, and a session without Luma's portal backend, keep 0034's corners.
+`tests/gnome-shell/app-menus/partb.js` captures it.
