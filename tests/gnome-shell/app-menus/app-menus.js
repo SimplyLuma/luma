@@ -170,7 +170,7 @@ async function gtkCase(p, gtk) {
 async function noMenuCase(p) {
     const am = p._appMenus;
     desktopFile('org.example.Bookshelf', 'Bookshelf');
-    launch(['python3', `${source}/tests/gnome-shell/app-menus/gtk-menubar.py`, '--gtk', '4', '--no-menubar',
+    launch(['python3', `${source}/tests/gnome-shell/app-menus/gtk-menubar.py`, '--gtk', '4', '--no-menubar', '--headerbar',
         '--app-id', 'org.example.Bookshelf', '--title', 'Bookshelf']);
     const window = await drawerFor(p, 'Bookshelf', null, []);
     if (!window) return;
@@ -180,7 +180,7 @@ async function noMenuCase(p) {
     check('No menus: one line, no search, then the system actions', view && !view.search &&
         view.rows.length === 1 && view.rows[0].kind?.includes('none') && view.subtitle === 'Flatpak', view);
     check('No menus: the line names the app', am.drawer?._list.get_first_child()?.get_children()[1]?.text ===
-        'Bookshelf keeps its menu in its own window.');
+        'Bookshelf keeps its menu in its own window, at the top right.');
     am.close();
     await sleep(300);
     window.delete(global.get_current_time());

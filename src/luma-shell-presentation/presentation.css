@@ -13,7 +13,7 @@
 .luma-converged-status .panel-button > .panel-status-indicators-box { spacing: 6px; }
 .system-status-icon.luma-camera-privacy-indicator { icon-size: 16px; }
 .luma-converged-status .system-status-icon.luma-camera-privacy-indicator { icon-size: 16px; }
-.luma-converged-clock { padding: 0; min-width: 44px; min-height: 44px; font-size: 1.1em; font-weight: 600; border-radius: 12px; }
+.luma-converged-clock { padding: 0; min-width: 44px; min-height: 44px; font-size: 15px; font-weight: 650; letter-spacing: -0.15px; font-feature-settings: "tnum"; border-radius: 12px; }
 /* Below 360 logical px (large display scales) the row must still clear the island. */
 .luma-converged-status.narrow { spacing: 6px; }
 .luma-converged-status.narrow .system-status-icon { icon-size: 16px; }
@@ -53,6 +53,16 @@ StWidget.luma-notification-lip.luma-mobile-notifications .luma-lip-surface {
 .luma-converged-dock-search:hover, .luma-converged-dock-search:focus { background: rgba(255,255,255,0.24); }
 .luma-converged-home-control { background: transparent; }
 .luma-converged-home-pill { width: 0; height: 0; background: transparent; }
+/* The handle over the gesture strip while an app is up: 134 x 5 (120 on a
+ * phone), radius 3, the status ink at .7 (mockups/app-menus .mn-hb). */
+.luma-converged-home-pill.luma-converged-home-handle { width: 134px; height: 5px; border-radius: 3px; }
+.luma-converged-home-pill.luma-converged-home-handle.phone { width: 120px; }
+/* Handheld: the notification lip's resting nub is not drawn; the top edge
+ * still pulls notifications down and the pill shows when they wait. */
+StWidget.luma-notification-lip.luma-handheld-notifications.idle .luma-lip-surface,
+StWidget.luma-notification-lip.luma-handheld-notifications.idle .luma-lip-drop-shadow {
+  background-color: transparent; border-color: transparent; box-shadow: none;
+}
 .luma-converged-page { width: 44px; height: 44px; }
 .luma-converged-page-dot { width: 7px; height: 7px; border-radius: 4px; background: rgba(255,255,255,0.35); }
 .luma-converged-page.selected .luma-converged-page-dot { background: white; }

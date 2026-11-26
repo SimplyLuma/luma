@@ -70,7 +70,7 @@ async function work() {
     await sleep(800);
     launch(['python3', `${source}/tests/gnome-shell/app-menus/qt-menubar.py`, '--mockup',
         '--app-id', 'org.example.Tessera', '--title', 'Tessera'], {QT_QPA_PLATFORM: 'wayland', XDG_CURRENT_DESKTOP: 'GNOME'});
-    launch(['python3', `${source}/tests/gnome-shell/app-menus/gtk-menubar.py`, '--gtk', '4', '--no-menubar',
+    launch(['python3', `${source}/tests/gnome-shell/app-menus/gtk-menubar.py`, '--gtk', '4', '--no-menubar', '--headerbar',
         '--app-id', 'org.example.Bookshelf', '--title', 'Bookshelf']);
     const tessera = await until(() => windowFor('Tessera'), 15000);
     const bookshelf = await until(() => windowFor('Bookshelf'), 15000);

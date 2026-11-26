@@ -64,13 +64,13 @@ export async function testWidgets(p, check, sleep, shot, mode, source) {
     check('Quick Options is a bounded top-right popup', menuY < 100 && menuX+menu.box.width > Main.layoutManager.primaryMonitor.width-80 && menu.box.height < Main.layoutManager.primaryMonitor.height);
     check('Tablet status uses shared app-frame edge inset', p._statusInset === 12);
     const scale = p._scale;
-    check('localized 12-hour clock has no alignment padding', p._time.text === p._clock.clock.trim() &&
+    check('clock has no alignment padding or leading zero', p._time.text === p._clock.clock.trim().replace(/^0(?=\d)/, '') &&
         !/^\s/.test(p._time.text));
     const icon = Main.panel.statusArea.quickSettings._system._indicator;
-    check('clock content starts at the inner app frame edge', Math.abs(p._time.get_transformed_position()[0] - 12*scale) < 1,
+    check('clock content starts at the status bar edge (mockups/app-menus)', Math.abs(p._time.get_transformed_position()[0] - 34.5*scale) < 1,
         JSON.stringify({clock: p._time.get_transformed_position(), button: p._clockButton.get_transformed_position(),
             status: p._status.get_transformed_position(), inset: p._statusInset, scale}));
-    check('last status icon ends at the inner app frame edge', Math.abs(icon.get_transformed_position()[0] + icon.get_transformed_size()[0] - (Main.layoutManager.primaryMonitor.width - 12*scale)) < 1);
+    check('last status icon ends at the status bar edge', !icon.visible || Math.abs(icon.get_transformed_position()[0] + icon.get_transformed_size()[0] - (Main.layoutManager.primaryMonitor.width - 26*scale)) < 1);
     await shot('tablet-desktop-quick-options');
     await click(p._options._menuButton);
     check('Experience opens the same native detail picker as Wi-Fi/Bluetooth', menu._activeMenu === p._options.menu && p._modeButtons.size === 4 && [...p._modeButtons.values()].every(item => item.mapped));

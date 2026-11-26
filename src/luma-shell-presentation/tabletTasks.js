@@ -303,7 +303,8 @@ export class TabletTasks {
         this.home._clockButton?.set_style(`color: ${color(left)};`);
         this.home._statusRight.set_style(`color: ${color(right)};`);
         const handle = this.home._home.visible ? this.home._statusInk : this.home._sampledInk?.bottom ?? this.home._statusInk;
-        this.home._gestureBar.get_child()?.set_style(`background-color: ${color(handle)};`);
+        // The handle: the ink at .7 (mockups/app-menus .mn-hb).
+        this.home._gestureBar.get_child()?.set_style(`background-color: ${handle === 'light' ? 'rgba(255,255,255,.7)' : 'rgba(25,27,31,.7)'};`);
         this._bars.forEach((bar, i) => bar.get_child()?.set_style(`background-color: ${color(i ? right : left)};`));
     }
 

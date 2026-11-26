@@ -45,6 +45,14 @@ const INK_SAMPLE_MS = 400;
 const INK_SETTLE_MAX_MS = 2000;
 // How long bars peeked over a fullscreen application stay after the pull.
 const PEEK_MS = 3000;
+// Status bar side padding (logical px), mockups/app-menus: the time sits in
+// from the rounded corner, the indicators nearer the edge.
+const STATUS_EDGES = {tablet: {left: 34.5, right: 26}, mobile: {left: 30.5, right: 22}};
+
+// The user's clock format without a leading zero: 3:29, 13:05.
+function clockText(clock) {
+    return clock.clock.trim().replace(/^0(?=\d)/, '');
+}
 
 function move(actor, parent) {
     actor.get_parent()?.remove_child(actor);
@@ -173,7 +181,7 @@ export class Presentation {
         Main.uiGroup.set_child_above_sibling(this._home, global.window_group);
         this._status = new St.BoxLayout({style_class: 'luma-converged-status',
             reactive: true, visible: false});
-        this._time = new St.Label({text: this._clock.clock.trim(),
+        this._time = new St.Label({text: clockText(this._clock),
             x_expand: true, x_align: Clutter.ActorAlign.START,
             y_align: Clutter.ActorAlign.CENTER});
         const clockButton = button(_('Calendar'), () =>
@@ -209,7 +217,7 @@ export class Presentation {
         this._status.add_action(settingsTap);
         this._editor = new HomeEditor(this);
         this._gestureBar = button(_('Home'), () => this.showHome(), 'luma-converged-home-control');
-        this._gestureBar.set_child(new St.Widget({style_class: 'luma-converged-home-pill',
+        this._gestureBar.set_child(new St.Widget({style_class: 'luma-converged-home-pill luma-converged-home-handle',
             x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER}));
         Main.layoutManager.addChrome(this._gestureBar, {affectsStruts: false, trackFullscreen: false});
         this._gestureBar.hide();
@@ -292,7 +300,7 @@ export class Presentation {
         this._connect(this._settings, 'changed::reduce-transparency', () => this._syncAccessibilityStyles());
         this._connect(St.Settings.get(), 'notify::high-contrast', () => this._syncAccessibilityStyles());
         this._connect(this._clock, 'notify::clock', () => {
-            this._time.text = this._clock.clock.trim();
+            this._time.text = clockText(this._clock);
         });
         this._connect(this._appSystem, 'installed-changed', () => this._rebuild());
         this._connect(Gio.AppInfoMonitor.get(), 'changed', () => this._queueRebuild());
@@ -1058,6 +1066,25 @@ export class Presentation {
         // which keeps keyboardInset() clear for it.
         if (this._gestureBar.visible && this._gestureBar.get_parent() === Main.layoutManager.keyboardBox.get_parent())
             this._gestureBar.get_parent().set_child_above_sibling(this._gestureBar, Main.layoutManager.keyboardBox);
+        // Handheld: the notification lip's resting nub paints nothing; the
+        // top edge still pulls the notifications down.
+        const lip = peekNotificationLip();
+        if (this.mode !== 'desktop') lip?.add_style_class_name('luma-handheld-notifications');
+        else lip?.remove_style_class_name('luma-handheld-notifications');
+        this._syncSystemIndicator();
+    }
+
+    // Without a battery GNOME's system indicator falls back to a power
+    // glyph; the handheld status bar shows the battery or nothing there.
+    _syncSystemIndicator() {
+        const system = Main.panel.statusArea.quickSettings?._system;
+        const toggle = system?._systemItem?.powerToggle;
+        if (!system?._indicator || !toggle) return;
+        if (this._systemToggle !== toggle) {
+            this._systemToggle = toggle;
+            this._connect(toggle, 'notify::visible', () => this._syncSystemIndicator());
+        }
+        system._indicator.visible = this.mode === 'desktop' || toggle.visible;
     }
 
     _setStatusWindow(window) {
@@ -1111,6 +1138,13 @@ export class Presentation {
         this._statusGround = this.mode !== 'desktop' && !this._home.visible &&
             (drawer || (this._statusWindow && !insetsItself(this._statusWindow)))
             ? (darkSurface ? '#000000' : '#f5f6f9') : null;
+        // The gesture strip under an inset window is the same band, with the
+        // handle while an app is up (ADR-058: windows end above it).
+        this._gestureBar.set_style(this._statusGround ? `background-color: ${this._statusGround};` : null);
+        const handle = this._gestureBar.get_child();
+        handle.visible = Boolean(this._statusWindow) && !this._home.visible;
+        if (this.mode === 'mobile') handle.add_style_class_name('phone');
+        else handle.remove_style_class_name('phone');
         this._statusInk = this._statusGround ? (darkSurface ? 'light' : 'dark') :
             drawer ? (drawer.light ? 'dark' : 'light') : this._home.visible ? 'light' :
             ['light', 'dark'].includes(hint) ? hint : this._sampledInk?.all ?? (darkSurface ? 'light' : 'dark');
@@ -1356,8 +1390,9 @@ export class Presentation {
             this.mode, this._apps.length, metrics, this._homePreferences(), this._density);
         this._layout = layout;
         this._homeIconSize = layout.iconSize ?? 60;
+        const edges = STATUS_EDGES[this.mode] ?? {left: this._statusInset, right: this._statusInset};
         const safe = statusInsets(this._displayGeometry, display, STATUS_HEIGHT * scale,
-            (layout.compact ? 12 : this._statusInset) * scale, 8 * scale);
+            {left: edges.left * scale, right: edges.right * scale}, 8 * scale);
         this._safeStatus = {left: safe.left / scale, right: safe.right / scale};
         this._status.set_style(`padding: 0 ${safe.right / scale}px 0 ${safe.left / scale}px;` +
             this._statusStyleTail());

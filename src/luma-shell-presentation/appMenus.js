@@ -570,8 +570,11 @@ export class HandheldAppMenus {
 
     // Which side of its header the window keeps its own menu on; Luma cannot
     // read another toolkit's header, so it is not known.
-    menuSide(_window) {
-        return null;
+    // Where an app that exports no menus keeps its own: a GTK window that
+    // draws its own header bar has its primary menu at the top right (GNOME
+    // HIG). Other toolkits and server-decorated windows: not known.
+    menuSide(window) {
+        return window && !window.decorated && window.get_gtk_unique_bus_name?.() ? 'right' : null;
     }
 
     get isOpen() {

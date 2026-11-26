@@ -101,6 +101,16 @@ export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/tmp/presentation-system-bus
 # UID, which is deliberately forbidden by the container's empty capability set.
 dbus-daemon --session --fork --nopidfile --address="$DBUS_SYSTEM_BUS_ADDRESS"
 dbus-send --system --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.GetId
+# PRESENTATION_FAKE_DEVICES=1: a battery, Wi-Fi and a modem (python-dbusmock)
+# so the status bar draws its indicators in captures.
+mock_pids=()
+if [ -n "${PRESENTATION_FAKE_DEVICES:-}" ]; then
+  for template in upower networkmanager modemmanager; do
+    python3 -m dbusmock --system --template "$template" > "$PRESENTATION_OUT/mock-$template.log" 2>&1 &
+    mock_pids+=($!)
+  done
+  python3 "$PRESENTATION_SOURCE/tests/gnome-shell/presentation/fake-devices.py"
+fi
 # Setters answer only the Shell and Settings; the AppKit fixture drives the
 # presentation itself, so the service (not the fixture) names it trusted.
 export LUMA_SHELL_STATE_TRUSTED="$PRESENTATION_SOURCE/tests/gnome-shell/presentation/appkit-window.py"
@@ -113,6 +123,7 @@ timeout "${PRESENTATION_TIMEOUT:-120}" dbus-run-session -- bash -c '
   gnome-shell --headless --no-x11 "${monitors[@]}" \
     --automation-script="${PRESENTATION_AUTOMATION:-$PRESENTATION_SOURCE/tests/gnome-shell/presentation/native.js}"
 ' > "$PRESENTATION_OUT/shell.log" 2>&1
+[ ${#mock_pids[@]} -eq 0 ] || kill "${mock_pids[@]}" 2>/dev/null || true
 python3 - "$PRESENTATION_OUT/results.json" <<'PY'
 import json,sys
 checks=json.load(open(sys.argv[1]))
