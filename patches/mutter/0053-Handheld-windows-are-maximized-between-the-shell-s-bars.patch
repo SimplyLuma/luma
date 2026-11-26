@@ -1,5 +1,6 @@
+ok
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Project Luma <engineering@projectluma.org>
+From: rpm-build <rpm-build>
 Date: Thu, 26 Nov 2026 02:04:37 -0500
 Subject: [PATCH] Handheld windows are maximized between the shell's bars
 
@@ -16,8 +17,10 @@ window's fullscreen insets (meta_window_set_fullscreen_insets(), with the
 same quarter-of-the-monitor cap and minimum-height yield) and the
 on-screen keyboard inset (0025). Struts, edge reservations, the tile
 gaps of maximized windows and the aspect-lock fit, which shape the
-desktop's maximized windows, do not apply; neither does the keep-inside-
-the-work-area constraint (0014). A window that insets itself gets 0 and
+desktop's maximized windows, do not apply; neither do the keep-inside-
+the-work-area constraint (0014) and the fully-onscreen constraint, which
+pushed a window taller than the space between the bars up under the
+status bar instead of letting the bottom inset yield. A window that insets itself gets 0 and
 0 from the shell and covers the monitor, as before.
 
 Changing the insets of such a window, or switching handheld windows on
@@ -25,13 +28,13 @@ or off, re-constrains maximized windows. Fullscreen windows are
 unchanged: insets apply unless the client asked for fullscreen itself
 (0049).
 ---
- src/core/constraints.c | 30 ++++++++++++++++++++++++++++--
+ src/core/constraints.c | 32 ++++++++++++++++++++++++++++++--
  src/core/display.c     |  5 +++++
  src/core/window.c      |  8 ++++++--
- 3 files changed, 39 insertions(+), 4 deletions(-)
+ 3 files changed, 41 insertions(+), 4 deletions(-)
 
 diff --git a/src/core/constraints.c b/src/core/constraints.c
-index 06cae24..c495c0e 100644
+index 06cae24..62fb023 100644
 --- a/src/core/constraints.c
 +++ b/src/core/constraints.c
 @@ -1496,6 +1496,7 @@ constrain_maximization (MetaWindow         *window,
@@ -85,7 +88,16 @@ index 06cae24..c495c0e 100644
        !meta_window_is_fullscreen (window) &&
        get_aspect_lock (window, &lock))
      fit_rect_to_aspect_lock (&lock, &min_size, &target_size);
-@@ -2368,8 +2390,12 @@ inside_work_area_applies (MetaWindow     *window,
+@@ -2169,6 +2191,8 @@ constrain_fully_onscreen (MetaWindow         *window,
+   if (window->type == META_WINDOW_DESKTOP ||
+       window->type == META_WINDOW_DOCK    ||
+       meta_window_is_fullscreen (window)  ||
++      (meta_display_get_handheld_windows (window->display) &&
++       meta_window_is_maximized (window)) ||
+       !window->require_fully_onscreen     ||
+       info->is_user_action                ||
+       mtk_rectangle_is_empty (&info->current) ||
+@@ -2368,8 +2392,12 @@ inside_work_area_applies (MetaWindow     *window,
        return FALSE;
      }
  
