@@ -29,6 +29,88 @@
   ],
   "scale": 2
  },
+ "vm": {
+  "about": "VM route (vm-capture.sh): Settings from the nightly pool on the test VM at scale 2, the window 1062 logical px wide so the page column is the reference's 820 (phone: 400, the list-first page), cropped to #stage aligned on the content group.",
+  "launch": "gnome-control-center",
+  "kill": "pkill -x gnome-control-c",
+  "window": "org.gnome.Settings",
+  "size": [
+   1062,
+   1720
+  ],
+  "phone_size": [
+   400,
+   1720
+  ],
+  "wait": 12,
+  "align": "content",
+  "fixtures": [
+   "tests/fixtures/settings-app-perms.json",
+   "assets/wallpapers/prism.png",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-documents.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-browser.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-messages.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-files.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-music.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-mail.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-photos.svg",
+   "assets/wallpapers/meadow.png",
+   "assets/wallpapers/ember.png",
+   "src/luma-platform/ui/luma-creatives.png",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-calendar.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-phone.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-clock.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-app-store.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-maps.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-settings.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-calculator.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-contacts.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-notes.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-terminal.svg",
+   "assets/icon-theme/Prairie/scalable/apps/org.projectluma.Tasks.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-video-editor.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-camera.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-ari.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-designer.svg",
+   "assets/icon-theme/Prairie/scalable/apps/org.projectluma.VoiceMemos.svg",
+   "assets/icon-theme/Prairie/scalable/apps/luma-v3-weather.svg",
+   "tests/fixtures/overlay-perms/luma-v4-diskord.svg",
+   "tests/fixtures/overlay-perms/luma-v4-huddle.svg",
+   "tests/fixtures/overlay-perms/luma-v4-playground.svg",
+   "tests/fixtures/app-perms/luma-v4-kiln.svg",
+   "tests/fixtures/app-perms/luma-v4-connect.svg",
+   "tests/fixtures/app-perms/luma-v4-files.svg",
+   "tests/fixtures/app-perms/luma-v4-vault.svg"
+  ],
+  "env": {
+   "LUMA_SETTINGS_FIXTURE": "{fixtures}/settings-app-perms.json"
+  },
+  "states": {
+   "app": {
+    "env": {
+     "LUMA_SETTINGS_PAGE": "app:kiln"
+    }
+   },
+   "all": {
+    "env": {
+     "LUMA_SETTINGS_PAGE": "all-files"
+    }
+   },
+   "pending": {
+    "env": {
+     "LUMA_SETTINGS_PAGE": "app:kiln",
+     "LUMA_SETTINGS_FIXTURE": "{fixtures}/settings-app-perms-pending.json"
+    },
+    "derive": {
+     "from": "settings-app-perms.json",
+     "to": "settings-app-perms-pending.json",
+     "set": {
+      "data/CFAPPPERM/detail/com.kilnlabs.Kiln/pending_restart": true
+     }
+    }
+   }
+  }
+ },
  "states": [
   {
    "name": "app",

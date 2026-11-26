@@ -51,6 +51,25 @@ Reports can be placed in a caller-selected directory with `LUMAUI_CONFORM_OUT`.
 sets the configured state timeout. Capture logs should name the actual source,
 reference inputs and environment instead of relying on a private workspace path.
 
+## Pixel scenarios from a test VM
+
+A scenario without a `gtk` section is measured in pixel mode: `run.sh <app> --pixel
+PNGDIR` compares the reference with the app's own `<variant>/<state>.png`. When the
+scenario has a `vm` section, `vm-capture.sh` produces those PNGs from a Luma test VM:
+
+```sh
+tools/lumaui-conform/vm-capture.sh app-perms-settings
+tools/lumaui-conform/vm-capture.sh app-perms-install --variants "dark light"
+```
+
+It renders each variant's reference (`--spec-only`), boots or reuses the VM at scale 2
+(`harness/vm_capture.py`, which documents the `vm` section and the VM settings), opens
+each state, shoots the screen, crops it to the reference's size at the offset that
+best matches the `vm.align` group, and runs `--pixel` for dark, light and, when the
+scenario has phone states, both phone variants, one after another. Shots, crops,
+references, reports and `vm.log` go to `$LUMAUI_CONFORM_OUT/<app>/vm-<stamp>/`.
+`--keep-vm` leaves the VM running for the next call.
+
 ## Measurement limits
 
 - Hover, focus and motion are not checked; states are static, captured after they

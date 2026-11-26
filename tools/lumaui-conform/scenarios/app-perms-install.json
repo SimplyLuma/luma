@@ -29,6 +29,42 @@
   ],
   "scale": 2
  },
+ "vm": {
+  "about": "VM route (vm-capture.sh): Valet (luma-install) from the nightly pool on the test VM at scale 2, its own window size on the desktop and 430 logical px wide for phone (under the 560 px phone tier), cropped to #stage aligned on the body group.",
+  "launch": "luma-install",
+  "kill": "pkill -f '^[^ ]*python[0-9.]* .*luma.install'",
+  "window": "io.luma.Valet",
+  "phone_size": [
+   430,
+   1200
+  ],
+  "wait": 12,
+  "align": "body",
+  "fixtures": [
+   "tests/fixtures/valet-app-perms.json",
+   "tests/fixtures/valet-app-perms"
+  ],
+  "env": {
+   "LUMA_VALET_FIXTURE": "{fixtures}/valet-app-perms.json"
+  },
+  "states": {
+   "kiln": {
+    "env": {
+     "LUMA_VALET_STATE": "kiln"
+    }
+   },
+   "polychrome": {
+    "env": {
+     "LUMA_VALET_STATE": "polychrome"
+    }
+   },
+   "cli": {
+    "env": {
+     "LUMA_VALET_STATE": "cli"
+    }
+   }
+  }
+ },
  "states": [
   {
    "name": "kiln",
