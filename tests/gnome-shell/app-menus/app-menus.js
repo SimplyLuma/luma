@@ -251,7 +251,9 @@ async function work() {
     check('Desktop: button-layout restored', wm.get_string('button-layout') !== ':', wm.get_string('button-layout'));
     check('Desktop: Mutter handheld windows off', !global.display.get_handheld_windows?.());
     check('Desktop: the menubar override restored', !xsettings || menubarOverride() === undefined, String(menubarOverride()));
-    check('Desktop: nothing saved any more', shellState.get_value('presentation-menubar-override').get_maybe() === null);
+    const savedOverride = () => shellState.get_value('presentation-menubar-override').get_maybe()?.unpack() ?? null;
+    check('Desktop: nothing saved any more', await until(() => savedOverride() === null, 4000),
+        `saved ${savedOverride()}, overrides ${JSON.stringify(menubarOverride())}, handheld ${am.settings.handheld}`);
     check('Desktop: no chip, drawer closed', !am.chipTarget.visible && !am.isOpen);
     check('Desktop: the Registrar is released (Qt keeps its own menubar)',
         await until(() => !am.registrar.owned && !owner('com.canonical.AppMenu.Registrar'), 4000));

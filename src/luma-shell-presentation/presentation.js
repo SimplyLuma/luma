@@ -475,7 +475,7 @@ export class Presentation {
         if (this.mode === mode) {
             if ((favoritesChanged || homeChanged) && mode !== 'desktop') this._queueRebuild();
             this._tv.setActive(tv);
-            this._appMenus.setHandheld(mode !== 'desktop');
+            this._appMenus.setHandheld(mode !== 'desktop' && !tv);
             return;
         }
         const previous = this.mode;
@@ -498,7 +498,7 @@ export class Presentation {
         }
         this._tasks.setMode();
         this._tv.setActive(tv);
-        this._appMenus.setHandheld(mode !== 'desktop');
+        this._appMenus.setHandheld(mode !== 'desktop' && !tv);
     }
 
     // Runs on every monitor change: the primary display's connector picks its

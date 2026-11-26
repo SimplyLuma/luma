@@ -57,16 +57,23 @@ export class AppMenuRegistrar {
         this._listeners = new Set();
         this.owned = false;
         this._object = Gio.DBusExportedObject.wrapJSObject(REGISTRAR_XML, this);
-        this._object.export(Gio.DBus.session, REGISTRAR_PATH);
         this._owner = 0;
     }
 
+    // Exported and owned only while Tablet or Mobile is on.
     setOwned(owned) {
         if (owned === Boolean(this._owner)) return;
         if (!owned) {
             Gio.bus_unown_name(this._owner);
             this._owner = 0;
             this.owned = false;
+            this._object.unexport();
+            return;
+        }
+        try {
+            this._object.export(Gio.DBus.session, REGISTRAR_PATH);
+        } catch (error) {
+            console.warn(`AppMenu Registrar not exported: ${error.message}`);
             return;
         }
         this._owner = Gio.bus_own_name_on_connection(Gio.DBus.session, REGISTRAR,
@@ -141,9 +148,7 @@ export class AppMenuRegistrar {
         this._watches.clear();
         this._windows.clear();
         this._listeners.clear();
-        if (this._owner) Gio.bus_unown_name(this._owner);
-        this._owner = 0;
-        this._object?.unexport();
+        this.setOwned(false);
         this._object = null;
     }
 }
