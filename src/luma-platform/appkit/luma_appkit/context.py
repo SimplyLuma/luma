@@ -66,7 +66,7 @@ class AppContext:
     #: desktop presentation underneath, so presentation checks are unchanged.
     posture: str = ""
     #: The Shell's status and gesture bars over a full-screen window, logical
-    #: px; 0 on the desktop or when unknown (ADR-058, API level 16).
+    #: px; 0 on the desktop or when unknown (ADR-058, API level 17).
     status_height: int = 0
     gesture_height: int = 0
 

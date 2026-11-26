@@ -61,7 +61,8 @@ from . import lumaui_tokens as tokens  # noqa: E402
 # 15: luma_appkit.restore (enable, restore, reason); AppWindow.restore_key, save_state(), restore_state(),
 #     documents() (C LumaRestore, luma_window_set_restore_key).
 # 16: ActionEditor(target=) (C luma_action_editor_set_target): an editor bound to the content it edits.
-LUMAUI_API_LEVEL = 16
+# 17: AppContext.status_height, AppContext.gesture_height (C luma_context_get_status_height/_gesture_height).
+LUMAUI_API_LEVEL = 17
 
 _PACKAGE = Path(__file__).resolve().parent
 _portable_installed: set[int] = set()

@@ -46,7 +46,7 @@ gboolean luma_context_get_tv(LumaContext *self);
  * The Shell's status bar over a full-screen window, in logical pixels (the
  * `status-height` property): 0 on the desktop or when the session does not
  * say. Read from the Settings portal's `org.projectluma.presentation`
- * namespace, so a sandboxed app needs no talk-name. Since API level 16.
+ * namespace, so a sandboxed app needs no talk-name. Since API level 14.
  */
 int luma_context_get_status_height(LumaContext *self);
 /**
@@ -54,7 +54,7 @@ int luma_context_get_status_height(LumaContext *self);
  * @self: a context
  *
  * The Shell's gesture bar, like luma_context_get_status_height(). Since API
- * level 16.
+ * level 14.
  */
 int luma_context_get_gesture_height(LumaContext *self);
 
