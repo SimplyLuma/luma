@@ -85,12 +85,11 @@ for fragment in "${fragments[@]}"; do
 done
 mv "$obj/.config.new" "$obj/.config"
 "${K[@]}" -s olddefconfig
-# Every fragment assignment must survive olddefconfig (no unmet dependencies).
-for fragment in "${fragments[@]}"; do
-  grep -E '^(CONFIG_[A-Z0-9_]+=|# CONFIG_[A-Z0-9_]+ is not set)' "$source_dir/$fragment" | while IFS= read -r line; do
-    grep -qxF -- "$line" "$obj/.config" || fail "$fragment: '$line' did not survive olddefconfig"
-  done
-done
+# Every option's effective fragment value must survive olddefconfig (no unmet
+# dependencies), and a release's fragments may disagree only where
+# release.fragment settles it (docs/kernel.md, "Release build").
+(cd "$source_dir" && python3 -I "$repo_root/scripts/kernel/check-config-fragments.py" "$obj/.config" "${fragments[@]}") ||
+  fail "config fragments do not hold"
 [ "$("${K[@]}" -s kernelrelease)" = "$release" ] || fail "kernel release is not $release"
 
 "${K[@]}" -j"${JOBS:-16}" vmlinuz.efi modules "$dtb"
