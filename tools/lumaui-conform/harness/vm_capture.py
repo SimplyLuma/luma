@@ -156,7 +156,7 @@ def set_scale():
     time.sleep(4)
     got = shell_eval("(() => { const [w, h] = global.display.get_size(); return `${w}x${h}@${global.display.get_monitor_scale(0)}`; })()")
     log(f"display {connector} {mode} -> {got} {r.stderr.strip()[:200]}")
-    if not re.search(r"@2(\.0)?'", got):
+    if not re.search(r"x\d+@2(\.0)?\b", got):  # Eval returns a JSON string: (true, '"1280x1800@2"')
         raise SystemExit(f"vm: scale 2 did not apply: {got}")
 
 
