@@ -40,7 +40,9 @@ class OriginGraphsTests(unittest.TestCase):
             # Only the transport is inert; the complete maintained HTTP verifier
             # runs against separately staged real files, including failure cases.
             transport = bin_dir / 'rsync'
-            transport.write_text('#!/usr/bin/env python3\nimport json, os, sys\nwith open(os.environ["RSYNC_CALLS"], "a") as f: f.write(json.dumps(sys.argv[1:]) + "\\n")\n')
+            transport.write_text('#!/usr/bin/env python3\nimport json, os, sys, time\nwith open(os.environ["RSYNC_CALLS"], "a") as f: f.write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                                 # The origin space report (sync-origin.sh origin_space_check): plenty of room.
+                                 'if sys.argv[-2].endswith(":.luma-origin/space"): open(sys.argv[-1], "w").write("%d %d %d\\n" % (2**40, 2**41, time.time()))\n')
             transport.chmod(0o755)
             requests = []
             class Handler(SimpleHTTPRequestHandler):
@@ -68,7 +70,9 @@ class OriginGraphsTests(unittest.TestCase):
                 server.server_close()
                 thread.join(timeout=5)
             self.assertEqual(set(requests), {'/os/repo/summary'} if repo else {'/os/graph/' + path for path in paths})
-            result.transport_calls = [json.loads(line) for line in (work / 'calls.jsonl').read_text().splitlines()]
+            # Uploads only: the free-space dry run and the space report fetch are not uploads.
+            result.transport_calls = [call for call in map(json.loads, (work / 'calls.jsonl').read_text().splitlines())
+                                      if '--dry-run' not in call and not call[-2].endswith(':.luma-origin/space')]
             return result
 
     def test_verifies_legacy_architecture_and_device_graphs(self):
