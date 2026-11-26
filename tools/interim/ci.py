@@ -323,8 +323,38 @@ PACKAGE_CHECK_SKIP = {
     'kernel-surface-pro12': 'a kernel, packaged from the device kernel tree by scripts/devices/build-sp12in-kernel-package.sh',
     # Inputs that exist only on the hosts that assemble them, not in a checkout.
     'luma-android-images': 'Android system images assembled from LUMA_ANDROID_TERMINAL_PAIR_DIR/LUMA_ANDROID_IMAGE_MEMBERS',
+    'luma-fp6-firmware': 'packs the Fairphone 6 vendor firmware tars (build-luma-fp6-firmware.sh FIRMWARE_TAR EXTRA_TAR), not in the repository',
     'viola-browser-stable': 'needs the admitted multi-GB Chromium engine archive (LUMA_VIOLA_ENGINE_ARCHIVE), built out of band',
 }
+# Recipes the generic scan cannot read: they take positional arguments, or write their RPMs outside
+# build/packages. Each entry is how package-check calls one for a package: the recipe, its arguments,
+# the source paths that count as the package's, and where its RPMs land. In arguments and outputs
+# {checkout} is the merge checkout, {work} a fresh directory the recipe creates (build/package-check-work),
+# {platform}/{platform_devel} the pinned luma-developer-platform runtime and its -devel sibling.
+CREATOR_APPS = {'grid': 'luma-grid-preview', 'stage': 'luma-stage-preview', 'session': 'luma-session',
+                'canvas': 'luma-canvas-preview', 'write': 'luma-write', 'charlie': 'luma-charlie'}
+RECIPE_CALLS = {
+    # build-creator-external.sh APP SOURCE_ROOT WORK PLATFORM_RPM PLATFORM_DEVEL_RPM: the source-pinned
+    # creator apps (src/external/<app>, packaging/rpm/<package>.spec); RPMs in WORK/RPMS.
+    **{package: {'recipe': 'scripts/packages/build-creator-external.sh',
+                 'args': [app, '{checkout}', '{work}', '{platform}', '{platform_devel}'],
+                 'paths': [f'src/external/{app}/'] + (['src/luma-shell-state/org.project_luma.shell-state.gschema.xml']
+                                                      if app == 'charlie' else []),
+                 'output': '{work}'} for app, package in CREATOR_APPS.items()},
+    # build-fp6-gnss-rpm.sh libqmi|modemmanager OUTPUT_DIR (native aarch64): RPMs in OUTPUT_DIR/rpmbuild.
+    'libqmi': {'recipe': 'scripts/mobile/build-fp6-gnss-rpm.sh', 'args': ['libqmi', '{work}'], 'paths': [],
+               'output': '{work}/rpmbuild'},
+    'ModemManager': {'recipe': 'scripts/mobile/build-fp6-gnss-rpm.sh', 'args': ['modemmanager', '{work}'], 'paths': [],
+                     'output': '{work}/rpmbuild'},
+    # build-fp6-esim-rpm.sh / build-rmtfs-fp6.sh [OUTPUT_DIR] (native aarch64): default output is under
+    # build/mobile; RPMs in OUTPUT_DIR/rpmbuild.
+    'lpac-fp6': {'recipe': 'scripts/mobile/build-fp6-esim-rpm.sh', 'args': ['{work}'], 'paths': [], 'output': '{work}/rpmbuild'},
+    'rmtfs': {'recipe': 'scripts/mobile/build-rmtfs-fp6.sh', 'args': ['{work}'], 'paths': [], 'output': '{work}/rpmbuild'},
+    # build-luma-mod-recovery-drill.sh writes a test package to build/tests/luma-mod-recovery-drill.
+    'luma-mod-recovery-drill': {'recipe': 'scripts/packages/build-luma-mod-recovery-drill.sh', 'args': [], 'paths': [],
+                                'output': 'build/tests/luma-mod-recovery-drill'},
+}
+PACKAGE_CHECK_WORK = 'build/package-check-work'
 # Builder plumbing every recipe runs: a change to it selects the workflow packages (package_jobs), not every package.
 BUILD_HELPERS = {'scripts/packages/run-in-rpm-builder.sh', 'scripts/packages/spec-release.sh',
                  'scripts/packages/patch-series.sh', 'scripts/packages/fetch-source-rpm.sh'}
@@ -384,6 +414,9 @@ def package_check_jobs(src, base, head, changed, covered):
         built_names |= {'gtk4', 'libadwaita', 'luma-developer-platform', 'google-figtree-fonts'}
 
     def recipe_of(name, package):
+        if name in RECIPE_CALLS:
+            recipe = RECIPE_CALLS[name]['recipe']
+            return (recipe, None) if recipe in scripts else (None, f'its RECIPE_CALLS recipe {recipe} is missing')
         if package.group and groups.get(package.group, {}).get('recipe') in scripts:
             return groups[package.group]['recipe'], None
         if f'scripts/packages/build-{name}.sh' in scripts:
@@ -429,8 +462,9 @@ def package_check_jobs(src, base, head, changed, covered):
     jobs, deps_of = [], {}
     for name, package in sorted(found.items()):
         recipe, problem = recipes[name]
+        call = RECIPE_CALLS.get(name)
         texts = {}
-        own = set(package.paths)
+        own = set(package.paths) | set(call['paths'] if call else [])
         if recipe:
             for path in closure(recipe):
                 texts[path] = code_lines(scripts[path] if path == recipe else for_package(scripts[path], name))
@@ -521,6 +555,27 @@ def package_check_jobs(src, base, head, changed, covered):
                 missing.append(f'{d} ({"/".join(sorted(rpms))})')
                 continue
             deps.append({'dir': d, 'nevras': nevras, 'dests': sorted(entry['dests'])})
+        arguments, output = [], None
+        if call:
+            output = call['output'].format(work=PACKAGE_CHECK_WORK)
+            platform = next((n for n in pins if pr.NEVRA.match(n).group('name') == 'luma-developer-platform'
+                             and pr.NEVRA.match(n).group('arch') == arch), None)
+            uses_platform = any('{platform' in a for a in call['args'])
+            if uses_platform and not platform:
+                missing.append('luma-developer-platform (luma-developer-platform)')
+            elif uses_platform:
+                # -devel is not pinned by itself: it is the pinned runtime's sibling from the same build.
+                devel = platform.replace('luma-developer-platform-', 'luma-developer-platform-devel-', 1)
+                sdk = [n for n in pins if pr.NEVRA.match(n).group('name') == 'luma-developer-platform-sdk']
+                stage_dir = f'build/packages/luma-developer-platform/{arch}/RPMS'
+                deps = [dep for dep in deps if dep['dir'] != 'luma-developer-platform']
+                deps.append({'dir': 'luma-developer-platform', 'nevras': [platform, devel, *sdk], 'dests': [stage_dir]})
+            for argument in call['args']:
+                argument = argument.format(checkout='"$PWD"', work=f'"$PWD/{PACKAGE_CHECK_WORK}"',
+                                           platform=f'"$PWD/build/packages/luma-developer-platform/{arch}/RPMS/{platform}.rpm"',
+                                           platform_devel=f'"$PWD/build/packages/luma-developer-platform/{arch}/RPMS/'
+                                           f'{(platform or "").replace("luma-developer-platform-", "luma-developer-platform-devel-", 1)}.rpm"')
+                arguments.append(argument if argument.startswith('"') else shlex.quote(argument))
         if missing:
             jobs.append(dict(job, kind='fail', reason=f'{name} builds against {", ".join(missing)}, and no {arch} or noarch '
                              f'build of it is pinned in {", ".join(pr.PIN_FILES)}'))
@@ -536,20 +591,22 @@ def package_check_jobs(src, base, head, changed, covered):
             exports.append(f'export {var}="$PWD/build/packages/{d}/RPMS/{rpm_arch}/{re.sub(r"-[0-9]+:", "-", nevra, count=1)}.rpm"')
         else:
             deps_of[name] = {dep['dir'] for dep in deps}
-            same = next((j for j in jobs if j.get('recipe') == recipe and j['arch'] == arch), None)
+            command = ' '.join(['bash', shlex.quote(recipe), *arguments])
+            same = next((j for j in jobs if j.get('command') == command and j['arch'] == arch), None)
             if same:  # one recipe that builds several of the touched packages runs once
                 same['packages'].append(name)
                 continue
-            jobs.append(dict(job, kind='build', recipe=recipe, packages=[name], image=images[arch], deps=deps,
+            jobs.append(dict(job, kind='build', recipe=recipe, command=command, packages=[name], image=images[arch], deps=deps,
                              env={'LUMA_TARGET_ARCHITECTURE': arch, 'LUMA_RPM_BUILDER_DIRECT': '1',
                                   'LUMA_RPM_BUILDER_ARCHITECTURE': arch, 'RPM_BUILD_NCPUS': NCPUS},
                              steps=[{'name': f'Build {name} with its %check ({recipe})', 'run': '\n'.join([
                                  f'test "$(rpm --eval \'%{{_arch}}\')" = "$LUMA_TARGET_ARCHITECTURE"',
                                  'mkdir -p build && git -c safe.directory="$PWD" rev-parse HEAD > build/SOURCE-REVISION',
                                  'export SOURCE_DATE_EPOCH=$(git -c safe.directory="$PWD" log -1 --format=%ct HEAD)',
-                                 *exports, f'bash {shlex.quote(recipe)}'])}],
+                                 *exports, command])}],
                              artifact=f'package-check-{name}-{arch}',
-                             paths=['build/packages/**/RPMS/', 'build/packages/**/SRPMS/', 'build/packages/**/SHA256SUMS',
+                             # Every RPM the recipe leaves, wherever under its output it lands.
+                             paths=[f'{output or "build/packages"}/**/*.rpm', f'{output or "build/packages"}/**/SHA256SUMS',
                                     'build/SOURCE-REVISION']))
     # A dependency this change also rebuilds runs first, so its job finds the new pin's RPM.
     ordered, placed = [], set()
@@ -689,6 +746,7 @@ def collect(src, job, dest):
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(real, target)
+                found += real.name.endswith('.rpm')
     return found
 
 
