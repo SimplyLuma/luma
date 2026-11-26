@@ -71,7 +71,8 @@ async function work() {
         for (let i = 0; i < 30 && !presentation._optionsInstalled; i++) await sleep(100);
         readyActor.destroy();
         check('Experience follows native Quick Options page creation', presentation._optionsInstalled &&
-            presentation._options.get_parent() === presentation._modeUtilityRow,
+            presentation._options.get_parent() === (optionsMenu._surfaceLayout
+                ? optionsMenu._surfaceLayout._footer.child : presentation._modeUtilityRow),
             JSON.stringify({installed: presentation._optionsInstalled,
                 parent: presentation._options.get_parent()?.style_class}));
     }
