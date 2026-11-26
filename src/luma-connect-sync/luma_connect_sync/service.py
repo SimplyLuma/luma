@@ -103,6 +103,8 @@ class Service:
         now = time.monotonic()
         for app in apps:
             self.closed_at[app] = now
+            if self.sync is not None:
+                self.sync.appdata.mark_opened(app)
         self.wake.set()
 
     def worker(self) -> None:

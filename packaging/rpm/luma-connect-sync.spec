@@ -88,6 +88,14 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- Apps install in their own transient scope under the person's user
+  manager, not inside the sync service: their memory and disk cache are the
+  install's, and restarting the service doesn't cut an install short.
+- Changed on two devices: a card only when the person opened the app on both
+  since they last synced. Otherwise the newest copy is used and the other is
+  kept quietly for 30 days.
+
 * Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.11
 - Continue: the session goes out as it changes (unlock, windows opening,
   closing or changing, every shell snapshot), not on the next sync cycle.

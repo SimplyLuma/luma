@@ -10,7 +10,9 @@ import os
 import shutil
 import sqlite3
 import time
+import tempfile
 import unittest
+import unittest.mock
 import uuid
 from pathlib import Path
 
@@ -63,6 +65,28 @@ class Base(unittest.TestCase):
         self.assertEqual(newcomer.account.join_view().state, "code", "nothing is taken before the person confirms here")
         self.assertEqual(newcomer.account.confirm_join(True).state, "approved")
         return view.code
+
+
+class InstallScopeTests(unittest.TestCase):
+    """Installs run in their own transient scope, so their memory and I/O aren't the sync service's."""
+
+    def test_scoped_under_a_user_manager(self) -> None:
+        from luma_connect_sync import apps
+        with tempfile.TemporaryDirectory() as runtime:
+            os.makedirs(f"{runtime}/systemd")
+            open(f"{runtime}/systemd/private", "w").close()
+            with unittest.mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime}), \
+                    unittest.mock.patch.object(apps.shutil, "which", return_value="/usr/bin/systemd-run"):
+                argv = apps.scoped(["flatpak", "install", "x"], "org.example.App")
+        self.assertEqual(argv[:4], ["systemd-run", "--user", "--scope", "--quiet"])
+        self.assertTrue(any(a.startswith("--unit=luma-sync-install-org.example.App-") for a in argv))
+        self.assertEqual(argv[argv.index("--") + 1:], ["flatpak", "install", "x"])
+
+    def test_as_is_without_one(self) -> None:
+        from luma_connect_sync import apps
+        with tempfile.TemporaryDirectory() as runtime, unittest.mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime}):
+            self.assertEqual(apps.scoped(["flatpak", "install", "x"], "org.example.App"), ["flatpak", "install", "x"])
+        self.assertTrue(apps.scoped(["true"], "a b/c;d")[-1] == "true")
 
 
 class CryptoTests(unittest.TestCase):
@@ -228,15 +252,36 @@ class DataTests(Base):
         self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
         self.assertLess(self.b.hub.requests - writes, 4, "an idle check costs a request or two")
 
+    def test_files_an_app_wrote_by_itself_take_the_newest_without_a_card(self) -> None:
+        """Changed on two devices, but the person opened the app on only one: no card; the newest copy is in use and
+        the other is still kept."""
+        ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
+        self.fill(ta.folder)
+        self.a.appdata.sync_app(ta, quiet=True)
+        self.b.appdata.sync_app(tb, quiet=True)
+        (ta.folder / "data/documents/recipe.txt").write_text("written by the app on A\n")   # nobody opened it on A
+        self.a.appdata.sync_app(ta, quiet=True)
+        time.sleep(0.02)
+        self.b.appdata.mark_opened(tb.app)
+        (tb.folder / "data/documents/recipe.txt").write_text("from B, newer\n")
+        self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
+        self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), "from B, newer\n")
+        self.assertFalse(self.b.local.get("conflicts"), "no card for a change the person never made")
+        self.assertFalse(self.b.appdata.info("org.example.Kiln").get("conflict"))
+        self.assertEqual([p.read_text() for p in self.b.appdata.versions_root.rglob("recipe.txt")], ["written by the app on A\n"],
+                         "the other copy is still kept")
+
     def test_both_changed_keeps_both(self) -> None:
         ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
         self.fill(ta.folder)
         self.a.appdata.sync_app(ta, quiet=True)
         self.b.appdata.sync_app(tb, quiet=True)
+        self.a.appdata.mark_opened(ta.app)                  # the person used it on both devices
         (ta.folder / "data/documents/recipe.txt").write_text("from A\n")
         (ta.folder / "data/only-a.txt").write_text("a\n")
         self.a.appdata.sync_app(ta, quiet=True)
         time.sleep(0.02)
+        self.b.appdata.mark_opened(tb.app)
         (tb.folder / "data/documents/recipe.txt").write_text("from B, newer\n")
         (tb.folder / "data/only-b.txt").write_text("b\n")
         self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
