@@ -76,6 +76,19 @@ class HandoffPolicy(unittest.TestCase):
         self.clock.now += handoff.OFFER_GATE_SECONDS
         self.assertTrue(self.h.may_snapshot(), "no question came: not held for ever")
 
+    def test_an_offline_answer_keeps_the_gate(self) -> None:
+        # Woken before the network: the answer came from held sessions, and the
+        # shell asks again when another device's session arrives.
+        self.h.suspending()
+        self.h.resumed()
+        self.clock.now += 12
+        self.h.offer_answered(held=True)
+        self.assertFalse(self.h.may_snapshot())
+        self.assertAlmostEqual(self.h.gate_remaining(), handoff.OFFER_GATE_SECONDS)
+        self.clock.now += 6
+        self.h.offer_answered()
+        self.assertTrue(self.h.may_snapshot())
+
 
 class OfferAfterWake(unittest.TestCase):
     """GetContinueOffer, asked as the device wakes: waits for the network, then answers."""

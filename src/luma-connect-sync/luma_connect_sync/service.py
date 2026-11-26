@@ -421,8 +421,9 @@ class Service:
             source = "held"
             offer = self.sync.sessions.offer(fetch=False)
         finally:
-            self.handoff.offer_answered()
-            GLib.idle_add(self._gate_passed)
+            held = source == "held"
+            self.handoff.offer_answered(held=held)
+            GLib.idle_add(self._arm_gate if held else self._gate_passed)
         log.info("continue: offer asked: %s (%s, %d ms)", offer["id"] if offer else "none", source,
                  (time.monotonic() - started) * 1000)
         return self._json(offer)
@@ -647,10 +648,11 @@ class Service:
         self._arm_gate()
         self._arm_settle()
 
-    def _arm_gate(self) -> None:
+    def _arm_gate(self) -> bool:
         if self._gate_timer:
             GLib.source_remove(self._gate_timer)
         self._gate_timer = GLib.timeout_add(int(self.handoff.gate_remaining() * 1000) + 100, self._gate_timer_fired)
+        return False
 
     def _gate_timer_fired(self) -> bool:
         self._gate_timer = 0

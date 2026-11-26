@@ -75,9 +75,11 @@ class Handoff:
             self.asleep = False
             self._settle()
 
-    def offer_answered(self) -> None:
+    def offer_answered(self, held: bool = False) -> None:
+        """The shell has its answer. One from the sessions held here (the network
+        not back yet) keeps the gate: the shell asks again when one arrives."""
         with self.lock:
-            self.gate_until = 0.0
+            self.gate_until = self.clock() + OFFER_GATE_SECONDS if held else 0.0
 
     def _settle(self) -> None:
         now = self.clock()
