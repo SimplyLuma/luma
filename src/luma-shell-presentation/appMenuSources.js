@@ -4,9 +4,9 @@
 // paths the window carries (gtk_shell1 set_dbus_properties or _GTK_* X11
 // properties). DBusMenu: com.canonical.dbusmenu at the window's
 // org_kde_kwin_appmenu address (Mutter 0052) or what the window registered
-// with com.canonical.AppMenu.Registrar, which the Shell owns in every mode
-// (Qt exports its menu, and hides its menubar, only while that name has an
-// owner).
+// with com.canonical.AppMenu.Registrar, which the Shell owns in Tablet and
+// Mobile only (Qt exports its menu, and hides its menubar, only while that
+// name has an owner; Desktop has no menu surface, so it stays unowned there).
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {fromDbusmenu, fromGtkMenu, pickSource} from './appMenuModel.js';
@@ -58,6 +58,17 @@ export class AppMenuRegistrar {
         this.owned = false;
         this._object = Gio.DBusExportedObject.wrapJSObject(REGISTRAR_XML, this);
         this._object.export(Gio.DBus.session, REGISTRAR_PATH);
+        this._owner = 0;
+    }
+
+    setOwned(owned) {
+        if (owned === Boolean(this._owner)) return;
+        if (!owned) {
+            Gio.bus_unown_name(this._owner);
+            this._owner = 0;
+            this.owned = false;
+            return;
+        }
         this._owner = Gio.bus_own_name_on_connection(Gio.DBus.session, REGISTRAR,
             Gio.BusNameOwnerFlags.REPLACE, () => {
                 this.owned = true;

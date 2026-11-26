@@ -466,6 +466,7 @@ export class HandheldAppMenus {
     // Mode changes: tablet/mobile on, desktop (and TV) off.
     setHandheld(handheld) {
         if (this.settings.handheld !== handheld) this.settings.set(handheld);
+        this.registrar.setOwned(handheld);
         if (handheld && !this._accelerator) {
             this._accelerator = global.display.grab_accelerator('F10', Meta.KeyBindingFlags.NONE);
             if (this._accelerator)

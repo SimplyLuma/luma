@@ -239,7 +239,7 @@ async function work() {
         am.close();
         await sleep(300);
     }
-    // Desktop: every setting back, no chip, Registrar still owned.
+    // Desktop: every setting back, no chip, the Registrar released.
     const shellState = new Gio.Settings({schema_id: 'org.project_luma.shell-state'});
     shellState.set_string('presentation-mode', 'desktop');
     await until(() => p.mode === 'desktop' && wm.get_string('button-layout') !== ':', 8000);
@@ -248,9 +248,12 @@ async function work() {
     check('Desktop: the menubar override restored', !xsettings || menubarOverride() === undefined, String(menubarOverride()));
     check('Desktop: nothing saved any more', shellState.get_value('presentation-menubar-override').get_maybe() === null);
     check('Desktop: no chip, drawer closed', !am.chipTarget.visible && !am.isOpen);
-    check('Desktop: the Registrar stays owned', am.registrar.owned);
+    check('Desktop: the Registrar is released (Qt keeps its own menubar)',
+        await until(() => !am.registrar.owned && !owner('com.canonical.AppMenu.Registrar'), 4000));
     check('Desktop: the window menu is the Shell\'s own again', !am._windowMenu);
     shellState.set_string('presentation-mode', mode);
+    check('Back in Tablet or Mobile: the Shell owns the Registrar again',
+        await until(() => am.registrar.owned && owner('com.canonical.AppMenu.Registrar') === Gio.DBus.session.get_unique_name(), 8000));
     await until(() => p.mode === mode);
 }
 
