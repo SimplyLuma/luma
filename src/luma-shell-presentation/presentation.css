@@ -3,17 +3,17 @@
   font-family: Figtree;
   color: white;
 }
-.luma-converged-status { padding: 0 24px; spacing: 12px; }
-.luma-converged-status .panel-button { background: transparent; border: 0; box-shadow: none; padding: 0; min-height: 44px; }
+.luma-converged-status { padding: 4px 24px 0; spacing: 10px; }
+.luma-converged-status .panel-button { background: transparent; border: 0; box-shadow: none; padding: 0; min-height: 40px; }
 .luma-converged-status .panel-button.luma-shelf-material {
   background-color: transparent; color: inherit; border: 0; box-shadow: none;
   padding: 0; border-radius: 0; min-height: 44px;
 }
-.luma-converged-status .system-status-icon { icon-size: 18px; padding: 0; }
+.luma-converged-status .system-status-icon { icon-size: 16px; padding: 0; }
 .luma-converged-status .panel-button > .panel-status-indicators-box { spacing: 6px; }
 .system-status-icon.luma-camera-privacy-indicator { icon-size: 16px; }
 .luma-converged-status .system-status-icon.luma-camera-privacy-indicator { icon-size: 16px; }
-.luma-converged-clock { padding: 0; min-width: 44px; min-height: 44px; font-size: 1.1em; font-weight: 600; border-radius: 12px; }
+.luma-converged-clock { padding: 0; min-width: 0; min-height: 40px; font-size: 15px; font-weight: 650; letter-spacing: -0.15px; font-feature-settings: "tnum"; border-radius: 12px; }
 /* Below 360 logical px (large display scales) the row must still clear the island. */
 .luma-converged-status.narrow { spacing: 6px; }
 .luma-converged-status.narrow .system-status-icon { icon-size: 16px; }
@@ -51,8 +51,20 @@ StWidget.luma-notification-lip.luma-mobile-notifications .luma-lip-surface {
 .luma-converged-dock-app:hover, .luma-converged-dock-app:focus { background: rgba(255,255,255,0.14); }
 .luma-converged-dock-search { background: rgba(255,255,255,0.12); border-radius: 16px; padding: 0; border: 0; }
 .luma-converged-dock-search:hover, .luma-converged-dock-search:focus { background: rgba(255,255,255,0.24); }
-.luma-converged-home-control { background: transparent; }
+/* The handle's foot sits 8 px above the screen's bottom edge in the 28 px
+ * strip (mockups/app-menus .mn-hb: 5 px centred in 22). */
+.luma-converged-home-control { background: transparent; padding: 7px 0 0; }
 .luma-converged-home-pill { width: 0; height: 0; background: transparent; }
+/* The handle over the gesture strip while an app is up: 134 x 5 (120 on a
+ * phone), radius 3, the status ink at .7 (mockups/app-menus .mn-hb). */
+.luma-converged-home-pill.luma-converged-home-handle { width: 134px; height: 5px; border-radius: 3px; }
+.luma-converged-home-pill.luma-converged-home-handle.phone { width: 120px; }
+/* Handheld: the notification lip's resting nub is not drawn; the top edge
+ * still pulls notifications down and the pill shows when they wait. */
+StWidget.luma-notification-lip.luma-handheld-notifications.idle .luma-lip-surface,
+StWidget.luma-notification-lip.luma-handheld-notifications.idle .luma-lip-drop-shadow {
+  background-color: transparent; border-color: transparent; box-shadow: none;
+}
 .luma-converged-page { width: 44px; height: 44px; }
 .luma-converged-page-dot { width: 7px; height: 7px; border-radius: 4px; background: rgba(255,255,255,0.35); }
 .luma-converged-page.selected .luma-converged-page-dot { background: white; }

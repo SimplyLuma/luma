@@ -220,9 +220,12 @@ export function visiblePageRange(progress, pages) {
 
 // Pull regions use painted chrome geometry. Padding grows the notification
 // target without moving the nib or overlapping the clock/right indicators.
-export function statusPullZone(x, y, {status, clock = null, island = null, right, scale = 1}) {
+export function statusPullZone(x, y, {status, clock = null, island = null, right, app = null, scale = 1}) {
     if (x < status.x || x > status.x + status.width || y < status.y ||
         y > status.y + Math.max(status.height, 44 * scale)) return null;
+    // The app chip (ADR-058): its width plus 8 px each side, the full status
+    // height. The rest of the top edge stays Now's.
+    if (app && app.width > 0 && x >= app.x - 8 * scale && x <= app.x + app.width + 8 * scale) return 'app';
     if (island) {
         const center = island.x + island.width / 2;
         const half = Math.max(96 * scale, island.width + 48 * scale) / 2;
@@ -258,6 +261,19 @@ export function lipHiddenByFullscreen(mode, {windowsVisible = true, inFullscreen
 // Logical height of the top-edge band a peek pull starts in. Thin, so the
 // application keeps its own controls below it.
 const PEEK_EDGE = 20;
+
+// What a window placed fullscreen in Tablet and Mobile keeps clear of the
+// screen's top and bottom edges (Mutter 0050 fullscreen insets), in stage
+// pixels: a window that does not say it insets itself (MetaWindow
+// insets-itself, which LumaUI sets) sits below the status bar (status: its
+// height) and above the home gesture bar (gesture: its height). An
+// application that asked for fullscreen has the whole screen while the bars
+// step aside.
+export function windowInsets(mode, {insetsItself = false, clientFullscreen = false, status = 0, gesture = 0} = {}) {
+    if ((mode !== 'tablet' && mode !== 'mobile') || insetsItself || clientFullscreen)
+        return {top: 0, bottom: 0};
+    return {top: Math.max(0, Math.round(status)), bottom: Math.max(0, Math.round(gesture))};
+}
 
 // Whether a pull starting at (x, y) and moving dy (positive: down) peeks
 // bars that stepped aside. status is where the hidden status bar sits.

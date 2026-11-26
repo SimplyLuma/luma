@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rpm-build <rpm-build>
+Date: Thu, 26 Nov 2026 02:40:29 -0500
+Subject: [PATCH] wayland: Size hints follow the window geometry offsets
+
+A Wayland window's size hints hold the client's minimum and maximum size
+plus the window geometry offsets (custom_frame_extents, the client-side
+shadow margins) current when the client set them; get_size_limits()
+takes the current offsets off again. The offsets are updated in
+meta_window_wayland_finish_move_resize() before the move-resize it runs,
+but the hints are re-derived only after it, in the toplevel's
+post_apply_state. So in the commit where the offsets change, the
+constraints saw the client's limits with the old margins added on.
+
+A GTK window maximized while handheld (0053) commits its first maximized
+buffer without shadows: its offsets go from 29 to 0 while its minimum
+height still held them, so a 687 minimum became 716, taller than the
+688 between the shell's bars, and the window went up under the status
+bar (y 16 instead of 44).
+
+When the offsets change, the minimum and the bounded maximum now change
+by the same amount, so the hints always mean the client's own limits
+under the current offsets.
+---
+ src/wayland/meta-window-wayland.c | 54 +++++++++++++++++++++++++------
+ 1 file changed, 45 insertions(+), 9 deletions(-)
+
+diff --git a/src/wayland/meta-window-wayland.c b/src/wayland/meta-window-wayland.c
+index 1e75572..fdb6b0f 100644
+--- a/src/wayland/meta-window-wayland.c
++++ b/src/wayland/meta-window-wayland.c
+@@ -1628,6 +1628,42 @@ calculate_position (MetaWaylandWindowConfiguration *configuration,
+     }
+ }
+ 
++/*
++ * The size hints of a Wayland window hold the client's minimum and maximum
++ * size plus the window geometry offsets (custom_frame_extents) current when
++ * they were set, and get_size_limits() takes the current offsets off again.
++ * When the offsets change (a client drops its shadows when maximized) the
++ * hints follow, so constraints run with the new offsets see the client's
++ * own limits, not its old shadow margins added on.
++ */
++static void
++set_custom_frame_extents (MetaWindow      *window,
++                          MetaFrameBorder  extents)
++{
++  MetaFrameBorder *old = &window->custom_frame_extents;
++  MetaSizeHints *hints = &window->size_hints;
++  int dw, dh;
++
++  dw = (extents.left + extents.right) - (old->left + old->right);
++  dh = (extents.top + extents.bottom) - (old->top + old->bottom);
++
++  if (hints->flags & META_SIZE_HINTS_PROGRAM_MIN_SIZE)
++    {
++      hints->min_width = MAX (hints->min_width + dw, 0);
++      hints->min_height = MAX (hints->min_height + dh, 0);
++    }
++
++  if (hints->flags & META_SIZE_HINTS_PROGRAM_MAX_SIZE)
++    {
++      if (hints->max_width < G_MAXINT)
++        hints->max_width = MAX (hints->max_width + dw, 1);
++      if (hints->max_height < G_MAXINT)
++        hints->max_height = MAX (hints->max_height + dh, 1);
++    }
++
++  *old = extents;
++}
++
+ /**
+  * meta_window_move_resize_wayland:
+  *
+@@ -1676,18 +1712,18 @@ meta_window_wayland_finish_move_resize (MetaWindow              *window,
+   /* XXX: Find a better place to store the window geometry offsets. */
+   if (meta_wayland_surface_get_buffer (surface))
+     {
+-      window->custom_frame_extents.left = new_geom.x;
+-      window->custom_frame_extents.top = new_geom.y;
+-      window->custom_frame_extents.right =
+-        meta_wayland_surface_get_width (surface) * geometry_scale -
+-        new_geom.x - new_geom.width;
+-      window->custom_frame_extents.bottom =
+-        meta_wayland_surface_get_height (surface) * geometry_scale -
+-        new_geom.y - new_geom.height;
++      set_custom_frame_extents (window, (MetaFrameBorder) {
++        .left = new_geom.x,
++        .top = new_geom.y,
++        .right = meta_wayland_surface_get_width (surface) * geometry_scale -
++                 new_geom.x - new_geom.width,
++        .bottom = meta_wayland_surface_get_height (surface) * geometry_scale -
++                  new_geom.y - new_geom.height,
++      });
+     }
+   else
+     {
+-      window->custom_frame_extents = (MetaFrameBorder) { 0 };
++      set_custom_frame_extents (window, (MetaFrameBorder) { 0 });
+     }
+ 
+   flags = META_MOVE_RESIZE_WAYLAND_FINISH_MOVE_RESIZE;

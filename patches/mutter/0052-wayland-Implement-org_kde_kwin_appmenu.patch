@@ -1,0 +1,552 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Wed, 25 Nov 2026 18:00:00 -0600
+Subject: [PATCH] wayland: Implement org_kde_kwin_appmenu
+
+KDE's appmenu protocol (appmenu.xml from plasma-wayland-protocols, MIT),
+version 2: org_kde_kwin_appmenu_manager.create(surface) and
+org_kde_kwin_appmenu.set_address(service_name, object_path) name the
+DBusMenu (com.canonical.dbusmenu) of a surface's window. The address is
+not double-buffered, as in KWin: it applies to the window at once, or
+when the surface's xdg_toplevel gets a window, and is cleared when the
+appmenu object is destroyed. A second appmenu object for a surface
+replaces the first.
+
+MetaWindow:appmenu-service-name and MetaWindow:appmenu-object-path
+(meta_window_get_appmenu_service_name(), _get_appmenu_object_path())
+carry it, also from the X11 _KDE_NET_WM_APPMENU_SERVICE_NAME and
+_KDE_NET_WM_APPMENU_OBJECT_PATH properties (STRING, as KWin reads them).
+The shell reads the menus from there.
+
+---
+diff --git a/src/core/window-private.h b/src/core/window-private.h
+index 505b340..bfb5887 100644
+--- a/src/core/window-private.h
++++ b/src/core/window-private.h
+@@ -276,6 +276,10 @@ struct _MetaWindow
+   char *gtk_window_object_path;
+   char *gtk_app_menu_object_path;
+   char *gtk_menubar_object_path;
++  /* Luma: the window's DBusMenu (org_kde_kwin_appmenu, or the X11
++   * _KDE_NET_WM_APPMENU_* properties). */
++  char *appmenu_service_name;
++  char *appmenu_object_path;
+   char *a11y_dbus_name;
+   char *a11y_object_path;
+ 
+@@ -707,6 +711,9 @@ void        meta_window_queue_auto_maximize (MetaWindow       *window);
+ void        meta_window_make_fullscreen_internal (MetaWindow    *window);
+ void        meta_window_set_client_fullscreen (MetaWindow *window,
+                                                gboolean    fullscreen);
++void        meta_window_set_appmenu_address (MetaWindow *window,
++                                             const char *service_name,
++                                             const char *object_path);
+ void        meta_window_update_fullscreen_monitors (MetaWindow         *window,
+                                                     MetaLogicalMonitor *top,
+                                                     MetaLogicalMonitor *bottom,
+diff --git a/src/core/window.c b/src/core/window.c
+index 6187595..7b7e010 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -235,6 +235,8 @@ enum
+   PROP_A11Y_OBJECT_PATH,
+   PROP_HIDDEN_FROM_CAPTURE,
+   PROP_CLIENT_FULLSCREEN,
++  PROP_APPMENU_SERVICE_NAME,
++  PROP_APPMENU_OBJECT_PATH,
+ 
+   PROP_LAST,
+ };
+@@ -414,6 +416,8 @@ meta_window_finalize (GObject *object)
+   g_free (window->gtk_window_object_path);
+   g_free (window->gtk_app_menu_object_path);
+   g_free (window->gtk_menubar_object_path);
++  g_free (window->appmenu_service_name);
++  g_free (window->appmenu_object_path);
+   g_free (window->a11y_dbus_name);
+   g_free (window->a11y_object_path);
+   g_free (window->placement.rule);
+@@ -516,6 +520,12 @@ meta_window_get_property (GObject         *object,
+     case PROP_CLIENT_FULLSCREEN:
+       g_value_set_boolean (value, window->client_fullscreen);
+       break;
++    case PROP_APPMENU_SERVICE_NAME:
++      g_value_set_string (value, window->appmenu_service_name);
++      break;
++    case PROP_APPMENU_OBJECT_PATH:
++      g_value_set_string (value, window->appmenu_object_path);
++      break;
+     case PROP_DISPLAY:
+       g_value_set_object (value, window->display);
+       break;
+@@ -715,6 +725,31 @@ meta_window_class_init (MetaWindowClass *klass)
+                           G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY |
+                           G_PARAM_STATIC_STRINGS);
+ 
++  /**
++   * MetaWindow:appmenu-service-name:
++   *
++   * The D-Bus name of the service exporting the window's menus as a
++   * DBusMenu (com.canonical.dbusmenu), from org_kde_kwin_appmenu or the
++   * X11 _KDE_NET_WM_APPMENU_SERVICE_NAME property, or %NULL.
++   */
++  obj_props[PROP_APPMENU_SERVICE_NAME] =
++    g_param_spec_string ("appmenu-service-name", NULL, NULL,
++                         NULL,
++                         G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY |
++                         G_PARAM_STATIC_STRINGS);
++
++  /**
++   * MetaWindow:appmenu-object-path:
++   *
++   * The object path of the window's DBusMenu, from org_kde_kwin_appmenu or
++   * the X11 _KDE_NET_WM_APPMENU_OBJECT_PATH property, or %NULL.
++   */
++  obj_props[PROP_APPMENU_OBJECT_PATH] =
++    g_param_spec_string ("appmenu-object-path", NULL, NULL,
++                         NULL,
++                         G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY |
++                         G_PARAM_STATIC_STRINGS);
++
+   obj_props[PROP_DISPLAY] =
+     g_param_spec_object ("display", NULL, NULL,
+                          META_TYPE_DISPLAY,
+@@ -7827,6 +7862,53 @@ meta_window_get_client_fullscreen (MetaWindow *window)
+   return window->client_fullscreen;
+ }
+ 
++void
++meta_window_set_appmenu_address (MetaWindow *window,
++                                 const char *service_name,
++                                 const char *object_path)
++{
++  g_object_freeze_notify (G_OBJECT (window));
++
++  if (g_set_str (&window->appmenu_service_name, service_name))
++    g_object_notify_by_pspec (G_OBJECT (window),
++                              obj_props[PROP_APPMENU_SERVICE_NAME]);
++
++  if (g_set_str (&window->appmenu_object_path, object_path))
++    g_object_notify_by_pspec (G_OBJECT (window),
++                              obj_props[PROP_APPMENU_OBJECT_PATH]);
++
++  g_object_thaw_notify (G_OBJECT (window));
++}
++
++/**
++ * meta_window_get_appmenu_service_name:
++ * @window: a #MetaWindow
++ *
++ * Returns: (nullable): the D-Bus name of the service exporting @window's
++ *   menus as a DBusMenu
++ */
++const char *
++meta_window_get_appmenu_service_name (MetaWindow *window)
++{
++  g_return_val_if_fail (META_IS_WINDOW (window), NULL);
++
++  return window->appmenu_service_name;
++}
++
++/**
++ * meta_window_get_appmenu_object_path:
++ * @window: a #MetaWindow
++ *
++ * Returns: (nullable): the object path of @window's DBusMenu
++ */
++const char *
++meta_window_get_appmenu_object_path (MetaWindow *window)
++{
++  g_return_val_if_fail (META_IS_WINDOW (window), NULL);
++
++  return window->appmenu_object_path;
++}
++
+ void
+ meta_window_set_transient_for (MetaWindow *window,
+                                MetaWindow *parent)
+diff --git a/src/meson.build b/src/meson.build
+index daff5ba..18cf29d 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -687,6 +687,8 @@ mutter_sources += [
+   'wayland/meta-wayland-client-sandbox.h',
+   'wayland/meta-wayland-layer-shell.c',
+   'wayland/meta-wayland-layer-shell.h',
++  'wayland/meta-wayland-appmenu.c',
++  'wayland/meta-wayland-appmenu.h',
+   'wayland/meta-window-wayland.c',
+   'wayland/meta-window-wayland.h',
+ ]
+@@ -1095,6 +1097,9 @@ wayland_protocols = [
+   ['luma-window-capture-v1', 'private', ],
+   ['luma-window-shape-v1', 'private', ],
+   ['wlr-layer-shell-unstable-v1', 'private', ],
++  # Luma: KDE's appmenu.xml (plasma-wayland-protocols), a package source
++  # installed into this private protocol directory in %prep.
++  ['appmenu', 'private', ],
+   ['pointer-constraints', 'unstable', 1, ],
+   ['pointer-gestures', 'unstable', 1, ],
+   ['pointer-warp', 'staging', 1, ],
+diff --git a/src/meta/window.h b/src/meta/window.h
+index 386943c..1bf02df 100644
+--- a/src/meta/window.h
++++ b/src/meta/window.h
+@@ -339,6 +339,12 @@ gboolean    meta_window_is_hidden_from_capture  (MetaWindow *window);
+ META_EXPORT
+ gboolean    meta_window_get_client_fullscreen   (MetaWindow *window);
+ 
++META_EXPORT
++const char * meta_window_get_appmenu_service_name (MetaWindow *window);
++
++META_EXPORT
++const char * meta_window_get_appmenu_object_path (MetaWindow *window);
++
+ META_EXPORT
+ void        meta_window_delete             (MetaWindow  *window,
+                                             guint32      timestamp);
+diff --git a/src/wayland/meta-wayland-appmenu.c b/src/wayland/meta-wayland-appmenu.c
+new file mode 100644
+index 0000000..19cf447
+--- /dev/null
++++ b/src/wayland/meta-wayland-appmenu.c
+@@ -0,0 +1,203 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* org_kde_kwin_appmenu: a client names the D-Bus service and object path of
++ * a surface's DBusMenu (com.canonical.dbusmenu). The address is not
++ * double-buffered: it applies to the surface's window at once, or when the
++ * surface gets a window, and is cleared when the appmenu object goes. */
++
++#include "config.h"
++
++#include "wayland/meta-wayland-appmenu.h"
++
++#include "core/window-private.h"
++#include "wayland/meta-wayland-private.h"
++#include "wayland/meta-wayland-surface-private.h"
++#include "wayland/meta-wayland-versions.h"
++
++#include "appmenu-server-protocol.h"
++
++static GQuark quark_appmenu = 0;
++
++typedef struct _MetaWaylandAppmenu
++{
++  struct wl_resource *resource;
++  MetaWaylandSurface *surface;
++
++  char *service_name;
++  char *object_path;
++} MetaWaylandAppmenu;
++
++static void
++appmenu_surface_destroyed (gpointer data)
++{
++  MetaWaylandAppmenu *appmenu = data;
++
++  appmenu->surface = NULL;
++}
++
++static void
++appmenu_destructor (struct wl_resource *resource)
++{
++  MetaWaylandAppmenu *appmenu = wl_resource_get_user_data (resource);
++
++  if (appmenu->surface)
++    {
++      MetaWindow *window = meta_wayland_surface_get_window (appmenu->surface);
++
++      if (window && !window->unmanaging)
++        meta_window_set_appmenu_address (window, NULL, NULL);
++
++      g_object_steal_qdata (G_OBJECT (appmenu->surface), quark_appmenu);
++    }
++
++  g_free (appmenu->service_name);
++  g_free (appmenu->object_path);
++  g_free (appmenu);
++}
++
++static void
++appmenu_set_address (struct wl_client   *client,
++                     struct wl_resource *resource,
++                     const char         *service_name,
++                     const char         *object_path)
++{
++  MetaWaylandAppmenu *appmenu = wl_resource_get_user_data (resource);
++  MetaWindow *window;
++
++  g_free (appmenu->service_name);
++  appmenu->service_name = g_strdup (service_name);
++  g_free (appmenu->object_path);
++  appmenu->object_path = g_strdup (object_path);
++
++  if (!appmenu->surface)
++    return;
++
++  window = meta_wayland_surface_get_window (appmenu->surface);
++  if (window && !window->unmanaging)
++    meta_window_set_appmenu_address (window,
++                                     appmenu->service_name,
++                                     appmenu->object_path);
++}
++
++static void
++appmenu_release (struct wl_client   *client,
++                 struct wl_resource *resource)
++{
++  wl_resource_destroy (resource);
++}
++
++static const struct org_kde_kwin_appmenu_interface appmenu_interface = {
++  appmenu_set_address,
++  appmenu_release,
++};
++
++/**
++ * meta_wayland_appmenu_apply:
++ * @surface: the surface of an xdg_toplevel
++ * @window: its window
++ *
++ * Called by the xdg_toplevel role after a commit: gives a window the
++ * address its surface was given before the window existed (or after the
++ * role was reset).
++ */
++void
++meta_wayland_appmenu_apply (MetaWaylandSurface *surface,
++                            MetaWindow         *window)
++{
++  MetaWaylandAppmenu *appmenu;
++
++  if (!quark_appmenu)
++    return;
++
++  appmenu = g_object_get_qdata (G_OBJECT (surface), quark_appmenu);
++  if (!appmenu)
++    return;
++
++  /* Idempotent: nothing changes when the window already has it. */
++  meta_window_set_appmenu_address (window,
++                                   appmenu->service_name,
++                                   appmenu->object_path);
++}
++
++static void
++appmenu_manager_create (struct wl_client   *client,
++                        struct wl_resource *resource,
++                        uint32_t            id,
++                        struct wl_resource *surface_resource)
++{
++  MetaWaylandSurface *surface = wl_resource_get_user_data (surface_resource);
++  MetaWaylandAppmenu *appmenu;
++  MetaWaylandAppmenu *old_appmenu;
++
++  appmenu = g_new0 (MetaWaylandAppmenu, 1);
++  appmenu->surface = surface;
++  appmenu->resource = wl_resource_create (client,
++                                          &org_kde_kwin_appmenu_interface,
++                                          wl_resource_get_version (resource),
++                                          id);
++  wl_resource_set_implementation (appmenu->resource,
++                                  &appmenu_interface,
++                                  appmenu, appmenu_destructor);
++
++  /* The protocol has no error for a second appmenu object; as in KWin, the
++   * newest one is the surface's. */
++  old_appmenu = g_object_steal_qdata (G_OBJECT (surface), quark_appmenu);
++  if (old_appmenu)
++    old_appmenu->surface = NULL;
++
++  g_object_set_qdata_full (G_OBJECT (surface), quark_appmenu,
++                           appmenu, appmenu_surface_destroyed);
++}
++
++static void
++appmenu_manager_release (struct wl_client   *client,
++                         struct wl_resource *resource)
++{
++  wl_resource_destroy (resource);
++}
++
++static const struct org_kde_kwin_appmenu_manager_interface appmenu_manager_interface = {
++  appmenu_manager_create,
++  appmenu_manager_release,
++};
++
++static void
++bind_appmenu_manager (struct wl_client *client,
++                      void             *data,
++                      uint32_t          version,
++                      uint32_t          id)
++{
++  struct wl_resource *resource;
++
++  resource = wl_resource_create (client, &org_kde_kwin_appmenu_manager_interface,
++                                 version, id);
++  wl_resource_set_implementation (resource, &appmenu_manager_interface,
++                                  data, NULL);
++}
++
++void
++meta_wayland_init_appmenu (MetaWaylandCompositor *compositor)
++{
++  quark_appmenu = g_quark_from_static_string ("-meta-wayland-kde-appmenu");
++
++  if (wl_global_create (compositor->wayland_display,
++                        &org_kde_kwin_appmenu_manager_interface,
++                        META_ORG_KDE_KWIN_APPMENU_VERSION,
++                        compositor, bind_appmenu_manager) == NULL)
++    g_error ("Failed to register a global org_kde_kwin_appmenu_manager object");
++}
+diff --git a/src/wayland/meta-wayland-appmenu.h b/src/wayland/meta-wayland-appmenu.h
+new file mode 100644
+index 0000000..f408339
+--- /dev/null
++++ b/src/wayland/meta-wayland-appmenu.h
+@@ -0,0 +1,26 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include "meta/window.h"
++#include "wayland/meta-wayland.h"
++
++void meta_wayland_init_appmenu (MetaWaylandCompositor *compositor);
++
++void meta_wayland_appmenu_apply (MetaWaylandSurface *surface,
++                                 MetaWindow         *window);
+diff --git a/src/wayland/meta-wayland-versions.h b/src/wayland/meta-wayland-versions.h
+index f13bab8..046bbc0 100644
+--- a/src/wayland/meta-wayland-versions.h
++++ b/src/wayland/meta-wayland-versions.h
+@@ -74,3 +74,4 @@
+ #define META_LUMA_WINDOW_SHAPE_V1_VERSION 2
+ #define META_LUMA_WINDOW_CAPTURE_V1_VERSION 1
+ #define META_ZWLR_LAYER_SHELL_V1_VERSION 5
++#define META_ORG_KDE_KWIN_APPMENU_VERSION 2
+diff --git a/src/wayland/meta-wayland-xdg-shell.c b/src/wayland/meta-wayland-xdg-shell.c
+index a58a178..dabbb7f 100644
+--- a/src/wayland/meta-wayland-xdg-shell.c
++++ b/src/wayland/meta-wayland-xdg-shell.c
+@@ -30,6 +30,7 @@
+ #include "core/window-private.h"
+ #include "meta/display.h"
+ #include "meta/meta-window-config.h"
++#include "wayland/meta-wayland-appmenu.h"
+ #include "wayland/meta-wayland-outputs.h"
+ #include "wayland/meta-wayland-popup.h"
+ #include "wayland/meta-wayland-private.h"
+@@ -1148,6 +1149,7 @@ meta_wayland_xdg_toplevel_post_apply_state (MetaWaylandSurfaceRole  *surface_rol
+ 
+   meta_wayland_window_shape_apply (surface, window, pending->has_new_geometry);
+   meta_wayland_window_capture_apply (surface, window);
++  meta_wayland_appmenu_apply (surface, window);
+ 
+   if (update_min_size || update_max_size)
+     meta_window_recalc_features (window);
+diff --git a/src/wayland/meta-wayland.c b/src/wayland/meta-wayland.c
+index 6751340..b790793 100644
+--- a/src/wayland/meta-wayland.c
++++ b/src/wayland/meta-wayland.c
+@@ -38,6 +38,7 @@
+ #include "core/events.h"
+ #include "core/meta-context-private.h"
+ #include "wayland/meta-wayland-activation.h"
++#include "wayland/meta-wayland-appmenu.h"
+ #include "wayland/meta-wayland-background-effect.h"
+ #include "wayland/meta-wayland-buffer.h"
+ #include "wayland/meta-wayland-client-private.h"
+@@ -1111,6 +1112,7 @@ meta_wayland_compositor_new (MetaContext *context)
+   meta_wayland_init_color_representation (compositor);
+   meta_wayland_init_background_effect (compositor);
+   meta_wayland_layer_shell_init (compositor);
++  meta_wayland_init_appmenu (compositor);
+   meta_wayland_init_fixes (compositor);
+ 
+ #ifdef HAVE_WAYLAND_EGLSTREAM
+diff --git a/src/x11/atomnames.h b/src/x11/atomnames.h
+index 615de67..b1df691 100644
+--- a/src/x11/atomnames.h
++++ b/src/x11/atomnames.h
+@@ -177,6 +177,8 @@ item(_NET_WM_FULLSCREEN_MONITORS)
+ item(_NET_WM_STATE_FOCUSED)
+ item(_NET_WM_BYPASS_COMPOSITOR)
+ item(_LUMA_WINDOW_HIDDEN_FROM_CAPTURE)
++item(_KDE_NET_WM_APPMENU_SERVICE_NAME)
++item(_KDE_NET_WM_APPMENU_OBJECT_PATH)
+ item(_NET_WM_OPAQUE_REGION)
+ item(_NET_WM_FRAME_DRAWN)
+ item(_NET_WM_FRAME_TIMINGS)
+diff --git a/src/x11/window-props.c b/src/x11/window-props.c
+index e212858..09f27cb 100644
+--- a/src/x11/window-props.c
++++ b/src/x11/window-props.c
+@@ -1712,6 +1712,28 @@ RELOAD_STRING (gtk_menubar_object_path,     "gtk-menubar-object-path")
+ 
+ #undef RELOAD_STRING
+ 
++static void
++reload_appmenu_service_name (MetaWindow    *window,
++                             MetaPropValue *value,
++                             gboolean       initial)
++{
++  meta_window_set_appmenu_address (window,
++                                   value->type != META_PROP_VALUE_INVALID ?
++                                   value->v.str : NULL,
++                                   window->appmenu_object_path);
++}
++
++static void
++reload_appmenu_object_path (MetaWindow    *window,
++                            MetaPropValue *value,
++                            gboolean       initial)
++{
++  meta_window_set_appmenu_address (window,
++                                   window->appmenu_service_name,
++                                   value->type != META_PROP_VALUE_INVALID ?
++                                   value->v.str : NULL);
++}
++
+ /**
+  * meta_x11_display_init_window_prop_hooks:
+  * @x11_display: The #MetaX11Display
+@@ -1780,6 +1802,8 @@ meta_x11_display_init_window_prop_hooks (MetaX11Display *x11_display)
+     { x11_display->atom__NET_WM_STRUT_PARTIAL, META_PROP_VALUE_INVALID, reload_struts, NONE },
+     { x11_display->atom__NET_WM_BYPASS_COMPOSITOR, META_PROP_VALUE_CARDINAL,  reload_bypass_compositor, LOAD_INIT | INCLUDE_OR },
+     { x11_display->atom__LUMA_WINDOW_HIDDEN_FROM_CAPTURE, META_PROP_VALUE_CARDINAL, reload_hidden_from_capture, LOAD_INIT },
++    { x11_display->atom__KDE_NET_WM_APPMENU_SERVICE_NAME, META_PROP_VALUE_STRING_AS_UTF8, reload_appmenu_service_name, LOAD_INIT },
++    { x11_display->atom__KDE_NET_WM_APPMENU_OBJECT_PATH,  META_PROP_VALUE_STRING_AS_UTF8, reload_appmenu_object_path,  LOAD_INIT },
+     { x11_display->atom__NET_WM_WINDOW_OPACITY, META_PROP_VALUE_CARDINAL, reload_window_opacity, LOAD_INIT | INCLUDE_OR },
+     { x11_display->atom__NET_WM_WINDOW_TAG,    META_PROP_VALUE_STRING, reload_toplevel_tag, LOAD_INIT },
+     { x11_display->atom__NET_WM_FULLSCREEN_MONITORS, META_PROP_VALUE_CARDINAL_LIST, reload_fullscreen_monitors, LOAD_INIT | INIT_ONLY },

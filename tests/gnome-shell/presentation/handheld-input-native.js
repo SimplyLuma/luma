@@ -27,7 +27,7 @@ async function until(test, ms = 10000) {
 }
 const frame = window => {
     const rect = window.get_frame_rect();
-    return `${rect.width}x${rect.height}+${rect.x}+${rect.y}${window.is_fullscreen() ? ' fullscreen' : ''}`;
+    return `${rect.width}x${rect.height}+${rect.x}+${rect.y}${window.is_fullscreen() ? ' fullscreen' : window.is_maximized() ? ' maximized' : ''}`;
 };
 
 async function work() {
@@ -37,7 +37,7 @@ async function work() {
     await until(() => presentation?.mode === 'mobile');
     check('Mobile presentation', presentation?.mode === 'mobile');
     const monitor = Main.layoutManager.primaryMonitor;
-    const full = `${monitor.width}x${monitor.height}+${monitor.x}+${monitor.y} fullscreen`;
+    const full = `${monitor.width}x${monitor.height}+${monitor.x}+${monitor.y} maximized`;
 
     // Start without words learned by an earlier run.
     GLib.unlink(GLib.build_filenamev([GLib.get_user_data_dir(), 'luma', 'keycap-words.json']));
@@ -66,7 +66,7 @@ async function work() {
     check('keyboard opens over the application', Main.keyboard.visible, `${keyboard.width}x${keyboard.height}`);
     // Mobile resizes the application above the keyboard and keeps it full
     // screen (Mutter's input panel inset).
-    const above = `${monitor.width}x${monitor.height - keyboard.height}+${monitor.x}+${monitor.y} fullscreen`;
+    const above = `${monitor.width}x${monitor.height - keyboard.height}+${monitor.x}+${monitor.y} maximized`;
     check('application resizes above the keyboard and stays full screen', frame(window) === above,
         `${frame(window)}, expected ${above}`);
 
@@ -225,8 +225,8 @@ async function work() {
     Main.keyboard.close();
     await sleep(1200);
     check('application stays full screen after the keyboard closes', frame(window) === full, frame(window));
-    // Windows that leave full screen while handheld come back.
-    window.unmake_fullscreen();
+    // Windows that leave their place while handheld come back.
+    window.unmaximize();
     await sleep(1500);
     check('Mobile keeps its application full screen', frame(window) === full, frame(window));
     window.delete(global.get_current_time());

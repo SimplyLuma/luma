@@ -65,6 +65,10 @@ class AppContext:
     #: "tv" in TV posture, else "". Independent of presentation: a TV is a
     #: desktop presentation underneath, so presentation checks are unchanged.
     posture: str = ""
+    #: The Shell's status and gesture bars over a full-screen window, logical
+    #: px; 0 on the desktop or when unknown (ADR-058, API level 17).
+    status_height: int = 0
+    gesture_height: int = 0
 
     @property
     def tv(self) -> bool:
@@ -106,7 +110,8 @@ class AppContext:
 
 def context_from_session(base: AppContext, mode: str,
                          capabilities: Mapping[str, bool],
-                         posture: str | None = None) -> AppContext:
+                         posture: str | None = None, *,
+                         status_height: int = 0, gesture_height: int = 0) -> AppContext:
     """Project a resolved service choice; never resolve hardware policy here.
 
     `posture` is the service's effective posture (desktop, tablet, mobile or
@@ -121,7 +126,8 @@ def context_from_session(base: AppContext, mode: str,
     # LUMA_POSTURE forces the posture (tests, reviews, capture harnesses), over the service too.
     forced = os.environ.get("LUMA_POSTURE", "").strip()
     resolved = base.posture if posture is None or forced else (TV_POSTURE if posture == TV_POSTURE else "")
-    return AppContext(presentation, input_mode, device, resolved)
+    return AppContext(presentation, input_mode, device, resolved,
+                      max(0, int(status_height)), max(0, int(gesture_height)))
 
 
 def _set_session_context(context: AppContext) -> None:

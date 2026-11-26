@@ -303,7 +303,8 @@ export class TabletTasks {
         this.home._clockButton?.set_style(`color: ${color(left)};`);
         this.home._statusRight.set_style(`color: ${color(right)};`);
         const handle = this.home._home.visible ? this.home._statusInk : this.home._sampledInk?.bottom ?? this.home._statusInk;
-        this.home._gestureBar.get_child()?.set_style(`background-color: ${color(handle)};`);
+        // The handle: the ink at .7 (mockups/app-menus .mn-hb).
+        this.home._gestureBar.get_child()?.set_style(`background-color: ${handle === 'light' ? 'rgba(255,255,255,.7)' : 'rgba(25,27,31,.7)'};`);
         this._bars.forEach((bar, i) => bar.get_child()?.set_style(`background-color: ${color(i ? right : left)};`));
     }
 
@@ -327,7 +328,7 @@ export class TabletTasks {
             this._clearPending();
             for (const group of this.groups) {
                 for (const window of [group.left, group.right].filter(live)) {
-                    if (this.home.mode === 'mobile') window.make_fullscreen();
+                    if (this.home.mode === 'mobile') this.home.maximizeWindow(window);
                 }
             }
             if (this.home.mode !== 'tablet') { this.groups = []; this.active = null; }
@@ -396,7 +397,7 @@ export class TabletTasks {
         }
         this._detach(window); this.active = null; this.pickerSide = null;
         this._trackPlacement([]);
-        this.home._home.hide(); this.closeOverlay(); window.make_fullscreen();
+        this.home._home.hide(); this.closeOverlay(); this.home.maximizeWindow(window);
         window.unminimize(); window.activate(global.get_current_time()); this.sync();
     }
     removeSide(side) {
@@ -570,9 +571,13 @@ export class TabletTasks {
             if (window.get_maximize_flags()) window.unmaximize();
             const x = side === 'left' ? m.x : m.x + seam + gap / 2;
             const width = side === 'left' ? seam - gap / 2 : m.width - seam - gap / 2;
+            // As maximized windows: one that does not inset itself sits
+            // between the status bar and the home gesture bar.
+            const {top, bottom} = this.home.windowInsets?.(window) ?? {top: 0, bottom: 0};
+            const y = m.y + top, h = Math.min(height, m.height - bottom) - top;
             const rect = window.get_frame_rect();
-            if (rect.x !== Math.round(x) || rect.y !== m.y || rect.width !== Math.round(width) || rect.height !== height)
-                window.move_resize_frame(false, Math.round(x), m.y, Math.round(width), height);
+            if (rect.x !== Math.round(x) || rect.y !== y || rect.width !== Math.round(width) || rect.height !== h)
+                window.move_resize_frame(false, Math.round(x), y, Math.round(width), h);
         }
         this._seam.set_position(m.x + seam - 22 * this.home._scale, m.y + 44 * this.home._scale);
         this._seam.set_size(44 * this.home._scale, m.height - 72 * this.home._scale);
@@ -615,6 +620,7 @@ export class TabletTasks {
             ? !Main.sessionMode.isLocked && !this._switcherPopup : this.home.mode === 'mobile' && !Main.sessionMode.isLocked);
         if (!this.enabled) this.closeOverlay();
         this.updateInk();
+        this.home._appMenus?.sync();
     }
 
     _showLane(side) {
@@ -627,7 +633,7 @@ export class TabletTasks {
         this._dragSurface.show();
     }
     hideLane() { this._liftGhost?.destroy(); this._liftGhost = null; this._dragSurface.hide(); }
-    attachDrag(actor, info = null, window = null, lifecycle = null) {
+    attachDrag(actor, info = null, window = null, lifecycle = null, onHold = null) {
         const source = {tabletTasks: this, info, window,
             getDragActor: () => {
                 if (info) return new St.Icon({gicon: info.get_icon(), icon_size: 64});
@@ -659,11 +665,15 @@ export class TabletTasks {
         });
         draggable.connect('drag-end', (_drag, _time, success) => {
             if (this._destroyed) { lifecycle?.end(false); return; }
+            // A long press released where it began is a hold, not a drag.
+            const still = Math.hypot((draggable._dragX ?? 0) - (draggable._dragStartX ?? 0),
+                (draggable._dragY ?? 0) - (draggable._dragStartY ?? 0)) < 16 * this.home._scale;
             DND.removeDragMonitor(this._monitor); this.hideLane(); this._activeDrag = null;
             const overlay = this._overlay;
             GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
                 lifecycle?.end(success);
                 if (!this._destroyed && this._overlay === overlay) this.closeOverlay();
+                if (!this._destroyed && !success && still) onHold?.();
                 return GLib.SOURCE_REMOVE;
             });
         });
@@ -704,7 +714,19 @@ export class TabletTasks {
             else { popup.destroy(); this.home.showHome(); }
         });
         popup.add_action_full('LumaGridHome', Clutter.EventPhase.CAPTURE, home);
-        if (!this.enabled) return; // Split placement belongs to Tablet only.
+        // A long press on a card opens that app's drawer (ADR-058).
+        const holdFor = card => () => {
+            if (popup._destroyed) return;
+            const window = card.window;
+            popup.destroy();
+            Main.activateWindow(window);
+            this.home._appMenus?.open({window});
+        };
+        if (!this.enabled) {
+            for (const card of popup._cards ?? [])
+                if (this.home._windows.has(card.window)) this.home._appMenus?.attachHold(card, holdFor(card));
+            return; // Split placement belongs to Tablet only.
+        }
         for (const card of popup._cards) {
             if (!this.home._windows.has(card.window)) continue;
             this.attachDrag(card, null, card.window, {base,
@@ -723,7 +745,7 @@ export class TabletTasks {
                         popup.grab_key_focus();
                     }
                 },
-            });
+            }, holdFor(card));
         }
     }
     peek() {
@@ -753,7 +775,7 @@ export class TabletTasks {
         const header = new St.BoxLayout({style_class: 'luma-tablet-task-header'});
         header.add_child(new St.Label({text: title, x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
         header.add_child(control(_('Close'), () => this.closeOverlay(), 'window-close-symbolic'));
-        panel.add_child(header); this._overlay = backdrop; this._panelActor = panel;
+        panel.add_child(header); this._overlay = backdrop; this._panelActor = panel; this.home._appMenus?.sync();
         backdrop.connect('button-press-event', (_actor, event) => {
             if (event.get_source() !== backdrop) return Clutter.EVENT_PROPAGATE;
             this.closeOverlay(); return Clutter.EVENT_STOP;
@@ -816,6 +838,7 @@ export class TabletTasks {
         this._modalGrab = null;
         this._chrome = this._chrome.filter(actor => actor !== overlay);
         Main.layoutManager.removeChrome(overlay); overlay.destroy();
+        this.home._appMenus?.sync();
     }
     destroy() {
         this.endNavigation();

@@ -31,6 +31,10 @@ context_test = executable(
 )
 test('context', context_test)
 
+context_sources_test = executable('test-luma-context-sources', 'test-context-sources.c', dependencies: ui_dep)
+test('context-sources', context_sources_test,
+  env: ['G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory'], timeout: 60)
+
 adopted_context_test = executable('test-adopted-context', 'test-adopted-context.c', dependencies: ui_dep)
 test('adopted-context', adopted_context_test,
   env: ['G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'GTK_A11Y=none',
@@ -119,7 +123,7 @@ test(
 window_shape_test = executable(
   'test-luma-window-shape',
   'test-window-shape.c',
-  dependencies: ui_dep,
+  dependencies: [ui_dep, x11_dep],
 )
 test(
   'window-shape',

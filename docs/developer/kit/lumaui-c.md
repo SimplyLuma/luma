@@ -145,6 +145,28 @@ one. Elsewhere (another compositor, X11, macOS, Windows) the calls do nothing
 and return `FALSE`. Python reaches the same calls through introspection as
 `LumaUI.window_set_aspect_ratio()`.
 
+## Windows that keep clear of the tablet and phone bars
+
+In Tablet and Mobile, the Shell opens every window full screen and draws
+the status bar over the top edge and the home gesture bar over the bottom
+one. A window that does not say otherwise sits between the two bars. LumaUI
+windows (`LumaApplicationWindow`, and frames adopted with
+`luma_application_window_frame_adopt()`) keep their own content clear of the
+bars and say so on their own while their handheld frame is in use, so they
+get the whole screen (C API level 14). An app that insets a window in
+another way says so itself:
+
+```c
+luma_window_set_insets_itself (window, TRUE);
+```
+
+The call may come before or after the window is shown. It reaches Luma's
+compositor through the window-shape protocol on Wayland and the
+`_LUMA_WINDOW_INSETS_ITSELF` property (`CARDINAL`, 1) on X11, which Xwayland
+apps that do not use LumaUI can set themselves. It returns `TRUE` when the
+compositor was told. A window whose app asked for full screen itself, such
+as a game or a video, covers the whole screen either way.
+
 ## Windows hidden from screen capture
 
 A window that would capture itself, such as a recorder's controls or a

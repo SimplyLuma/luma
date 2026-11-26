@@ -1,6 +1,6 @@
 --- a/libadwaita.spec
 +++ b/libadwaita.spec
-@@ -16,13 +16,57 @@
+@@ -16,13 +16,58 @@
  
  Name:           libadwaita
  Version:        1.9.3
@@ -54,12 +54,13 @@
 +Patch1039:      0041-luma-frost-glass-frosted-title-band.patch
 +Patch1040:      0042-luma-one-glass-material-for-every-window.patch
 +Patch1041:      0043-luma-preserve-generic-client-layout.patch
++Patch1042:      0044-luma-handheld-maximized-windows-are-square.patch
 +Source9000:     generic-client.py
 +BuildRequires:  python3-gobject xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon libXtst
  
  BuildRequires:  desktop-file-utils
  BuildRequires:  gcc
-@@ -87,6 +131,7 @@
+@@ -87,6 +132,7 @@
  
  %build
  %meson \
@@ -67,7 +68,7 @@
      -Ddocumentation=true \
      %{nil}
  %meson_build
-@@ -100,6 +145,14 @@
+@@ -100,6 +146,14 @@
  %check
  appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/*.xml
  desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop

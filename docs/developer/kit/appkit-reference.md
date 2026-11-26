@@ -109,6 +109,8 @@ class AppContext:
     presentation: PresentationMode
     input_mode: InputMode
     device_class: str   # "desktop", "tablet" or "handheld"
+    status_height: int = 0    # API level 17
+    gesture_height: int = 0   # API level 17
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> AppContext
@@ -119,6 +121,10 @@ How the app is being presented. `from_environment()` reads
 `LUMA_PRESENTATION_MODE` and `LUMA_INPUT_MODE`. Without explicit values, a
 handheld is presented fullscreen, and tablets and handhelds use touch input.
 Unknown values fall back silently. `AppWindow` creates one as `window.context`.
+`status_height` and `gesture_height` are the Shell's status bar and home bar
+heights in logical pixels in Tablet and Phone modes (0 on the desktop), read
+from the Settings portal's `org.projectluma.presentation` namespace, so a
+sandboxed app needs no talk-name.
 
 Use presentation to decide chrome and input to decide target sizes. Never use
 either, or the device class, to choose a layout; use width.

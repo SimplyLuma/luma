@@ -71,7 +71,8 @@ async function work() {
         for (let i = 0; i < 30 && !presentation._optionsInstalled; i++) await sleep(100);
         readyActor.destroy();
         check('Experience follows native Quick Options page creation', presentation._optionsInstalled &&
-            presentation._options.get_parent() === presentation._modeUtilityRow,
+            presentation._options.get_parent() === (optionsMenu._surfaceLayout
+                ? optionsMenu._surfaceLayout._footer.child : presentation._modeUtilityRow),
             JSON.stringify({installed: presentation._optionsInstalled,
                 parent: presentation._options.get_parent()?.style_class}));
     }
@@ -270,21 +271,21 @@ async function work() {
     check('fixture window opened', Boolean(window));
     window?.activate(global.get_current_time());
     await sleep(250);
-    check('Tablet app fullscreen', window?.is_fullscreen());
+    check('Tablet app maximized, not fullscreen', window?.is_maximized() && !window.is_fullscreen());
     check('Home yields to app', !presentation._home.visible);
     if (window) {
         const sequence = window.get_stable_sequence();
         await mode('desktop');
         check('same app survives Desktop switch', window.get_stable_sequence() === sequence && Boolean(window.get_compositor_private()));
-        check('Desktop restores windowed app', !window.is_fullscreen());
+        check('Desktop restores windowed app', !window.is_fullscreen() && !window.is_maximized());
         check('Desktop Shelf returns', Main.shelf.visible);
         await mode('mobile');
-        check('Mobile keeps same app', window.get_stable_sequence() === sequence && window.is_fullscreen());
+        check('Mobile keeps same app', window.get_stable_sequence() === sequence && window.is_maximized());
         presentation.showHome();
         await sleep(300);
         check('Home preserves running app', presentation._home.visible && window.minimized && Boolean(window.get_compositor_private()));
         await mode('desktop');
-        check('Desktop restores Home-minimized app', !window.minimized && !window.is_fullscreen());
+        check('Desktop restores Home-minimized app', !window.minimized && !window.is_fullscreen() && !window.is_maximized());
     }
     launcher.force_exit();
     await mode('automatic');

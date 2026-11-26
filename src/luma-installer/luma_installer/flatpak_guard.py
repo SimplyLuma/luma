@@ -1213,6 +1213,36 @@ def assert_global(*, runner=subprocess.run, path: Path | None = None) -> list[st
     return absent
 
 
+# Names every Flatpak may talk to unless the person's global override says
+# otherwise (ADR-058): the Shell's AppMenu Registrar, so a Qt application
+# exports its menu to the app drawer. A narrow grant (flatpak-narrow-grants.json).
+DEFAULT_TALK = ("com.canonical.AppMenu.Registrar",)
+
+
+def session_policy(path: Path) -> dict[str, str]:
+    """The Session Bus Policy of a Flatpak override file."""
+    parser = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    parser.optionxform = str  # type: ignore[assignment]
+    try:
+        parser.read_string(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, configparser.Error):
+        return {}
+    return dict(parser.items("Session Bus Policy")) if parser.has_section("Session Bus Policy") else {}
+
+
+def assert_default_talk(*, runner=subprocess.run, path: Path | None = None) -> list[str]:
+    """Allow DEFAULT_TALK in the global override where the person set nothing for it."""
+    policy = session_policy(path or global_override())
+    absent = [name for name in DEFAULT_TALK if name not in policy]
+    if not absent:
+        return []
+    done = runner(["flatpak", "override", "--user", *[f"--talk-name={name}" for name in absent]],
+                  capture_output=True, text=True, timeout=60)
+    if done.returncode:
+        raise OSError(f"flatpak override: {(done.stderr or '').strip()[-300:]}")
+    return absent
+
+
 def _store():
     """The permission store, for Luma's recorded access; None without a session."""
     try:
@@ -1226,6 +1256,7 @@ def refresh() -> None:
     """After Luma installs or updates a Flatpak: the guard, before it can start. Never raises."""
     try:
         assert_global()
+        assert_default_talk()
         assert_applications(store=_store())
     except (OSError, subprocess.SubprocessError, ImportError) as error:
         print(f"luma-flatpak-guard: {error}", file=sys.stderr)
@@ -1237,6 +1268,9 @@ def main(argv: list[str] | None = None) -> int:
         added = assert_global()
         if added:
             print(f"luma-flatpak-guard: kept from every Flatpak: {', '.join(added)}")
+        allowed = assert_default_talk()
+        if allowed:
+            print(f"luma-flatpak-guard: every Flatpak may talk to: {', '.join(allowed)}")
     except (OSError, subprocess.SubprocessError) as error:
         print(f"luma-flatpak-guard: {error}", file=sys.stderr)
         code = 1

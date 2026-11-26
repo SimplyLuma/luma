@@ -80,8 +80,9 @@ export function bottomCornerClearance(profile, monitor) {
     return clearance;
 }
 
+// edge: one inset for both sides, or {left, right}.
 export function statusInsets(profile, monitor, height, edge = 12, gap = 8) {
-    let left = edge, right = edge;
+    let {left, right} = typeof edge === 'number' ? {left: edge, right: edge} : edge;
     for (const r of displayExclusions(profile, monitor)) {
         if (r.y >= height) continue;
         if (r.x < monitor.width / 3) left = Math.max(left, r.x + r.width + gap);

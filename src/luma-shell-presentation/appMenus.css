@@ -1,0 +1,106 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* ADR-058: the app chip (status bar, after the time) and the app drawer
+ * (the places drawer's shape, from the left). Measurements are the Design
+ * Center's mockups/app-menus/menus.css; colours are the LumaUI tokens
+ * (luma-73.css) in sRGB. Dark is the default; .light is the light surface. */
+
+/* The chip: --fill-1, 30 px (32 on a phone), radius 10. */
+.luma-app-chip {
+  font-family: Figtree; font-size: 13px; font-weight: 600;
+  height: 30px; min-height: 30px; padding: 0 8px 0 6px; border-radius: 10px;
+  color: #f2f3f5; background-color: rgba(255,255,255,.06);
+  border: 0; box-shadow: none;
+}
+.luma-app-chip { spacing: 6px; }
+.luma-app-chip .luma-app-chip-chevron { icon-size: 14px; color: #8d8f93; }
+.luma-app-chip:checked, .luma-app-chip:active { background-color: rgba(255,255,255,.16); }
+/* St adds the padding to min-width: 32 + 6 + 6 = the spec's 44. */
+.luma-app-chip.phone { height: 32px; min-height: 32px; min-width: 32px; padding: 0 6px; }
+.luma-app-chip.phone { spacing: 4px; }
+.luma-app-chip.light { color: #14161a; background-color: rgba(20,22,27,.05); }
+.luma-app-chip.light .luma-app-chip-chevron { color: #6c6f73; }
+.luma-app-chip.light:checked, .luma-app-chip.light:active { background-color: rgba(20,22,27,.13); }
+
+/* The drawer: scrim .44; panel --pop, padding 54 12 34, radius 0 34 34 0. */
+.luma-app-drawer-scrim { background-color: rgba(0,0,0,.44); }
+.luma-app-drawer {
+  font-family: Figtree; font-size: 13px; color: #f2f3f5;
+  padding: 54px 12px 34px; border-radius: 0 34px 34px 0;
+  background-color: rgb(48,50,53);
+  box-shadow: 18px 0 50px -18px rgba(0,0,0,.55);
+}
+.luma-app-drawer-header { padding: 6px 6px 14px; spacing: 12px; }
+/* The spec's title sits in a 24 px line (17/1.4); St has no line-height, so
+ * padding places the title ink and the subtitle 3.5 px lower as the line box does. */
+.luma-app-drawer-name { font-size: 17px; font-weight: 700; letter-spacing: -0.17px; padding: 1px 0 3.5px; }
+.luma-app-drawer-sub { font-size: 12.5px; color: #8d8f93; }
+.luma-app-drawer-search {
+  height: 44px; min-height: 44px; margin: 0 0 8px; padding: 0 14px; border-radius: 14px;
+  font-size: 14px; color: #f2f3f5; caret-color: #f2f3f5; selection-background-color: rgba(255,255,255,.16);
+  background-color: transparent; border: 0; box-shadow: none;
+}
+/* GNOME's entries give the hint margin-left 2px; the mockup's text and
+ * placeholder both start 9 px after the icon. */
+.luma-app-drawer-search StLabel.hint-text { color: #8d8f93; margin-left: 0; }
+/* StEntry adds 6 px (logical) after the icon: 3 + 6 = the mockup's 9 px gap. */
+.luma-app-drawer-search StIcon { icon-size: 17px; color: #8d8f93; padding-right: 3px; }
+.luma-app-drawer-list { spacing: 0; }
+.luma-app-menu-row {
+  min-height: 44px; padding: 0 12px 0 14px; border-radius: 12px;
+  font-size: 15px; color: #f2f3f5; background-color: transparent; border: 0; box-shadow: none;
+}
+.luma-app-menu-row > StBoxLayout { spacing: 10px; }
+.luma-app-menu-row:focus, .luma-app-menu-row:hover { background-color: rgba(255,255,255,.06); }
+.luma-app-menu-row:insensitive { color: #616367; background-color: transparent; }
+.luma-app-menu-row .luma-app-menu-accel { font-size: 12.5px; font-weight: 500; color: #8d8f93; font-feature-settings: "tnum"; }
+.luma-app-menu-row:insensitive .luma-app-menu-accel { color: #616367; }
+.luma-app-menu-row .luma-app-menu-path { font-size: 12.5px; color: #8d8f93; }
+.luma-app-menu-row .luma-app-menu-chevron { icon-size: 17px; color: #8d8f93; }
+.luma-app-menu-row .luma-app-menu-check { icon-size: 18px; color: #f2f3f5; margin-left: -2px; }
+.luma-app-menu-gap { height: 1px; margin: 6px 14px; background-color: rgba(255,255,255,.075); }
+.luma-app-menu-subhead { spacing: 6px; padding: 0 0 6px; }
+.luma-app-menu-subtitle { font-size: 15px; font-weight: 650; }
+.luma-app-menu-back {
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; border-radius: 14px;
+  color: #f2f3f5; background-color: rgba(255,255,255,.06); border: 0; box-shadow: none;
+}
+.luma-app-menu-back StIcon { icon-size: 18px; }
+.luma-app-menu-back:focus { background-color: rgba(255,255,255,.1); }
+.luma-app-menu-none {
+  spacing: 10px; margin: 4px 6px; padding: 12px 14px; border-radius: 14px;
+  font-size: 13.5px; color: #c2c4c7; background-color: rgba(255,255,255,.06);
+}
+.luma-app-menu-none StIcon { icon-size: 17px; color: #8d8f93; margin-top: 1px; }
+/* The system's actions: equal width, 60 px, radius 20, --fill-2, none filled. */
+.luma-app-drawer-actions { spacing: 8px; padding-top: 12px; margin: 0 2px; border-top: 1px solid rgba(255,255,255,.075); }
+.luma-app-drawer-action {
+  height: 60px; min-height: 60px; border-radius: 20px; padding: 0;
+  font-size: 12px; font-weight: 600; color: #f2f3f5;
+  background-color: rgba(255,255,255,.1); border: 0; box-shadow: none;
+}
+.luma-app-drawer-action > StBoxLayout { spacing: 3px; }
+.luma-app-drawer-action StIcon { icon-size: 19px; }
+.luma-app-drawer-action:focus, .luma-app-drawer-action:hover { background-color: rgba(255,255,255,.16); }
+
+.luma-app-drawer.light { color: #14161a; background-color: #ffffff; }
+.luma-app-drawer.light .luma-app-drawer-sub,
+.luma-app-drawer.light .luma-app-drawer-search StLabel.hint-text,
+.luma-app-drawer.light .luma-app-drawer-search StIcon,
+.luma-app-drawer.light .luma-app-menu-accel,
+.luma-app-drawer.light .luma-app-menu-path,
+.luma-app-drawer.light .luma-app-menu-chevron,
+.luma-app-drawer.light .luma-app-menu-none StIcon { color: #6c6f73; }
+.luma-app-drawer.light .luma-app-drawer-search { color: #14161a; caret-color: #14161a; selection-background-color: rgba(20,22,27,.13); }
+.luma-app-drawer.light .luma-app-menu-row,
+.luma-app-drawer.light .luma-app-menu-check,
+.luma-app-drawer.light .luma-app-menu-back,
+.luma-app-drawer.light .luma-app-drawer-action { color: #14161a; }
+.luma-app-drawer.light .luma-app-menu-row:focus, .luma-app-drawer.light .luma-app-menu-row:hover { background-color: rgba(20,22,27,.05); }
+.luma-app-drawer.light .luma-app-menu-row:insensitive,
+.luma-app-drawer.light .luma-app-menu-row:insensitive .luma-app-menu-accel { color: #96989c; }
+.luma-app-drawer.light .luma-app-menu-gap { background-color: rgba(20,22,27,.09); }
+.luma-app-drawer.light .luma-app-menu-back { background-color: rgba(20,22,27,.05); }
+.luma-app-drawer.light .luma-app-menu-none { color: #404247; background-color: rgba(20,22,27,.05); }
+.luma-app-drawer.light .luma-app-drawer-actions { border-top: 1px solid rgba(20,22,27,.09); }
+.luma-app-drawer.light .luma-app-drawer-action { background-color: rgba(20,22,27,.085); }
+.luma-app-drawer.light .luma-app-drawer-action:focus, .luma-app-drawer.light .luma-app-drawer-action:hover { background-color: rgba(20,22,27,.13); }

@@ -2,12 +2,16 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import St from 'gi://St';
 import {breathe} from '../../../src/luma-shell-presentation/notificationPulse.js';
 import {peekNotificationLip} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 export async function testWidgets(p, check, sleep, shot, mode, source) {
     const run = arg => new Promise((resolve, reject) => {
-        const child = Gio.Subprocess.new(['python3', `${source}/tests/gnome-shell/presentation/widget-data.py`, arg], Gio.SubprocessFlags.NONE);
+        const launcher = new Gio.SubprocessLauncher();
+        const path = GLib.getenv('PYTHONPATH');
+        launcher.setenv('PYTHONPATH', `${source}/src/prairie-core${path ? `:${path}` : ''}`, true);
+        const child = launcher.spawnv(['python3', `${source}/tests/gnome-shell/presentation/widget-data.py`, arg]);
         child.wait_check_async(null, (process, result) => {
             try { process.wait_check_finish(result); resolve(); } catch (error) { reject(error); }
         });
@@ -64,13 +68,17 @@ export async function testWidgets(p, check, sleep, shot, mode, source) {
     check('Quick Options is a bounded top-right popup', menuY < 100 && menuX+menu.box.width > Main.layoutManager.primaryMonitor.width-80 && menu.box.height < Main.layoutManager.primaryMonitor.height);
     check('Tablet status uses shared app-frame edge inset', p._statusInset === 12);
     const scale = p._scale;
-    check('localized 12-hour clock has no alignment padding', p._time.text === p._clock.clock.trim() &&
+    check('clock has no alignment padding or leading zero', p._time.text === p._clock.clock.trim().replace(/^0(?=\d)/, '') &&
         !/^\s/.test(p._time.text));
-    const icon = Main.panel.statusArea.quickSettings._system._indicator;
-    check('clock content starts at the inner app frame edge', Math.abs(p._time.get_transformed_position()[0] - 12*scale) < 1,
+    // The rightmost drawn status icon, whichever indicator it belongs to.
+    const icons = actor => [...(actor instanceof St.Icon && actor.mapped ? [actor] : []),
+        ...actor.get_children().flatMap(icons)];
+    const icon = icons(Main.panel.statusArea.quickSettings)
+        .sort((a, b) => b.get_transformed_position()[0] - a.get_transformed_position()[0])[0];
+    check('clock content starts at the status bar edge (mockups/app-menus)', Math.abs(p._time.get_transformed_position()[0] - 34.5*scale) < 1,
         JSON.stringify({clock: p._time.get_transformed_position(), button: p._clockButton.get_transformed_position(),
             status: p._status.get_transformed_position(), inset: p._statusInset, scale}));
-    check('last status icon ends at the inner app frame edge', Math.abs(icon.get_transformed_position()[0] + icon.get_transformed_size()[0] - (Main.layoutManager.primaryMonitor.width - 12*scale)) < 1);
+    check('last status icon ends at the status bar edge', icon && Math.abs(icon.get_transformed_position()[0] + icon.get_transformed_size()[0] - (Main.layoutManager.primaryMonitor.width - 26*scale)) < 1);
     await shot('tablet-desktop-quick-options');
     await click(p._options._menuButton);
     check('Experience opens the same native detail picker as Wi-Fi/Bluetooth', menu._activeMenu === p._options.menu && p._modeButtons.size === 4 && [...p._modeButtons.values()].every(item => item.mapped));

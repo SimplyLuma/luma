@@ -17,7 +17,7 @@ import {peekNotificationLip} from 'resource:///org/gnome/shell/ui/lumaNotificati
 import {QuickMenuToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {SwipeTracker} from 'resource:///org/gnome/shell/ui/swipeTracker.js';
 import {barsStepAside, displayDensity, hiddenFromHome, homeLayout, inkFor, pageProgress, statusGlyph,
-    visiblePageRange} from './layout.js';
+    visiblePageRange, windowInsets} from './layout.js';
 import {bottomInset} from './keycap.js';
 import {bottomCornerClearance, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
 import {HandheldPowerButton} from './powerButton.js';
@@ -28,6 +28,7 @@ import {HomeWidgets} from './widgets.js';
 import {TabletTasks, HandheldMotion, HandheldBackNavigation} from './tabletTasks.js';
 import {SwitcherDrag} from './switcherDrag.js';
 import {HandheldOptions, StatusPulls} from './handheldOptions.js';
+import {HandheldAppMenus} from './appMenus.js';
 import {tabletFrame} from './frameTokens.js';
 import {TvPresentation} from './tv.js';
 import {gettext as _} from 'gettext';
@@ -38,12 +39,23 @@ const PATH = '/org/project_luma/ShellState1';
 const GESTURE_HEIGHT = 28;
 // Logical height of the handheld status bar drawn over applications.
 const STATUS_HEIGHT = 44;
+// The status bar's content sits 4 px down: centred at 24 of its 44
+// (mockups/app-menus .mn-sb padding-top).
+const STATUS_TOP = 4;
 // Quiet time after the last repaint before status ink is sampled.
 const INK_SAMPLE_MS = 400;
 // Longest a sample waits while the screen keeps repainting (video, a game).
 const INK_SETTLE_MAX_MS = 2000;
 // How long bars peeked over a fullscreen application stay after the pull.
 const PEEK_MS = 3000;
+// Status bar side padding (logical px), mockups/app-menus: the time sits in
+// from the rounded corner, the indicators nearer the edge.
+const STATUS_EDGES = {tablet: {left: 30, right: 26}, mobile: {left: 26, right: 22}};
+
+// The user's clock format without a leading zero: 3:29, 13:05.
+function clockText(clock) {
+    return clock.clock.trim().replace(/^0(?=\d)/, '');
+}
 
 function move(actor, parent) {
     actor.get_parent()?.remove_child(actor);
@@ -54,6 +66,17 @@ function move(actor, parent) {
 // for fullscreen. An older Mutter has no such property.
 function clientFullscreen(window) {
     return Boolean(window?.get_client_fullscreen?.());
+}
+
+// Mutter 0050: a window says it lays itself out clear of the status and
+// gesture bars (LumaUI), and a fullscreen window keeps the Shell's bars
+// clear. An older Mutter has neither; windows then cover the screen.
+function insetsItself(window) {
+    return Boolean(window?.get_insets_itself?.());
+}
+
+function setInsets(window, {top, bottom}) {
+    if (typeof window?.set_fullscreen_insets === 'function') window.set_fullscreen_insets(top, bottom);
 }
 
 function button(name, onClick, styleClass = '') {
@@ -161,7 +184,7 @@ export class Presentation {
         Main.uiGroup.set_child_above_sibling(this._home, global.window_group);
         this._status = new St.BoxLayout({style_class: 'luma-converged-status',
             reactive: true, visible: false});
-        this._time = new St.Label({text: this._clock.clock.trim(),
+        this._time = new St.Label({text: clockText(this._clock),
             x_expand: true, x_align: Clutter.ActorAlign.START,
             y_align: Clutter.ActorAlign.CENTER});
         const clockButton = button(_('Calendar'), () =>
@@ -197,7 +220,7 @@ export class Presentation {
         this._status.add_action(settingsTap);
         this._editor = new HomeEditor(this);
         this._gestureBar = button(_('Home'), () => this.showHome(), 'luma-converged-home-control');
-        this._gestureBar.set_child(new St.Widget({style_class: 'luma-converged-home-pill',
+        this._gestureBar.set_child(new St.Widget({style_class: 'luma-converged-home-pill luma-converged-home-handle',
             x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER}));
         Main.layoutManager.addChrome(this._gestureBar, {affectsStruts: false, trackFullscreen: false});
         this._gestureBar.hide();
@@ -280,7 +303,7 @@ export class Presentation {
         this._connect(this._settings, 'changed::reduce-transparency', () => this._syncAccessibilityStyles());
         this._connect(St.Settings.get(), 'notify::high-contrast', () => this._syncAccessibilityStyles());
         this._connect(this._clock, 'notify::clock', () => {
-            this._time.text = this._clock.clock.trim();
+            this._time.text = clockText(this._clock);
         });
         this._connect(this._appSystem, 'installed-changed', () => this._rebuild());
         this._connect(Gio.AppInfoMonitor.get(), 'changed', () => this._queueRebuild());
@@ -288,11 +311,16 @@ export class Presentation {
             this._editor.cancel();
             this._refreshDisplayGeometry();
             this._refreshDensity();
+            this._syncAllInsets();
             this._tasks.layout();
             this._queueRebuild();
         });
         const themeContext = St.ThemeContext.get_for_stage(global.stage);
-        this._connect(themeContext, 'notify::scale-factor', () => this._queueRebuild());
+        this._connect(themeContext, 'notify::scale-factor', () => {
+            this._syncAllInsets();
+            this._tasks.layout();
+            this._queueRebuild();
+        });
         this._connect(themeContext, 'notify::font', () => this._queueRebuild());
         this._connect(global.display, 'window-created', (_display, window) => {
             this._watchInitialConfigure(window);
@@ -329,8 +357,11 @@ export class Presentation {
             this._syncVisibility();
             this._queueVisibilitySync();
         });
-        this._connect(Main.screenShield, 'locked-changed', () => this._queueVisibilitySync());
-        this._connect(Main.screenShield, 'active-changed', () => this._queueVisibilitySync());
+        // A session that cannot lock (no display manager) has no shield.
+        if (Main.screenShield) {
+            this._connect(Main.screenShield, 'locked-changed', () => this._queueVisibilitySync());
+            this._connect(Main.screenShield, 'active-changed', () => this._queueVisibilitySync());
+        }
         if (Main.keyboard)
             this._connect(Main.keyboard, 'visibility-changed', () => this._syncGestureVisibility());
         this._connect(Main.overview, 'showing', () => {
@@ -357,6 +388,9 @@ export class Presentation {
         this._addModeOptions();
         this._handheldOptions = new HandheldOptions(this);
         this._statusPulls = new StatusPulls(this);
+        // ADR-058: the app chip, the app drawer and the AppMenu Registrar
+        // (owned in every mode).
+        this._appMenus = new HandheldAppMenus(this);
         this._syncAccessibilityStyles();
         Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION,
             Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, null, BUS, PATH, BUS,
@@ -372,7 +406,10 @@ export class Presentation {
                     this._connect(proxy, 'notify::g-name-owner', () => this._refresh());
                     this._refresh();
                 } catch (error) {
-                    if (!this._destroyed) console.warn(`Presentation state unavailable: ${error.message}`);
+                    if (this._destroyed) return;
+                    console.warn(`Presentation state unavailable: ${error.message}`);
+                    // Desktop without the service: undo a handheld session's settings.
+                    this._appMenus.setHandheld(false);
                 }
             });
     }
@@ -449,6 +486,7 @@ export class Presentation {
         if (this.mode === mode) {
             if ((favoritesChanged || homeChanged) && mode !== 'desktop') this._queueRebuild();
             this._tv.setActive(tv);
+            this._appMenus.setHandheld(mode !== 'desktop' && !tv);
             return;
         }
         const previous = this.mode;
@@ -471,6 +509,7 @@ export class Presentation {
         }
         this._tasks.setMode();
         this._tv.setActive(tv);
+        this._appMenus.setHandheld(mode !== 'desktop' && !tv);
     }
 
     // Runs on every monitor change: the primary display's connector picks its
@@ -702,6 +741,7 @@ export class Presentation {
         this._releaseStatus();
         this._restoreMobileLockPanel();
         for (const [window, saved] of this._windows) {
+            setInsets(window, {top: 0, bottom: 0});
             if (!window.get_compositor_private()) continue;
             window.disconnect(saved.unmanagedId);
             window.disconnect(saved.identityId);
@@ -724,6 +764,23 @@ export class Presentation {
         this._homeMinimized.clear();
         Main.layoutManager.setChromeHidden(Main.layoutManager.panelBox, false);
         Main.shelf?._sync();
+    }
+
+    // ADR-058: a client's own minimize (its button, a gesture) of the app
+    // on screen is going Home; the app keeps running. The Shell's own
+    // minimizes are in _homeMinimized first.
+    _clientMinimized(window) {
+        if (!window.minimized) {
+            this._homeMinimized.delete(window);
+            return;
+        }
+        if (this._homeMinimized.has(window) || this._home.visible || this.mode === 'desktop' ||
+            Main.sessionMode.isLocked || window !== this._statusWindow) return;
+        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            if (!this._destroyed && this.mode !== 'desktop' && window.minimized && !this._home.visible)
+                this.showHome();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _queueKeep(window) {
@@ -789,12 +846,15 @@ export class Presentation {
             return;
         const monitor = Main.layoutManager.monitors[window.get_monitor()] ?? Main.layoutManager.primaryMonitor;
         if (!monitor) return;
-        // The client must draw its first buffer at its real fullscreen size.
-        // Changing fullscreen at map is already too late: GTK has painted its
+        // The client must draw its first buffer at its real maximized size.
+        // Maximizing at map is already too late: GTK has painted its
         // remembered windowed size and will expose it before the resize reply.
-        config.set_is_fullscreen(true);
-        config.set_position(monitor.x, monitor.y);
-        config.set_size(monitor.width, monitor.height);
+        // A window that does not inset itself gets the area between the
+        // status bar and the home gesture bar (windowInsets(), Mutter 0053).
+        const {top, bottom} = this.windowInsets(window);
+        config.set_is_maximized(true);
+        config.set_position(monitor.x, monitor.y + top);
+        config.set_size(monitor.width, monitor.height - top - bottom);
     }
 
     _manage(window) {
@@ -808,6 +868,7 @@ export class Presentation {
                 window.disconnect(this._windows.get(window).identityId);
                 const kept = this._windows.get(window);
                 kept.keepIds?.forEach(id => window.disconnect(id));
+                setInsets(window, {top: 0, bottom: 0});
                 if (kept.keepSource) GLib.source_remove(kept.keepSource);
                 this._tasks.unmanaged(window);
                 this._windows.delete(window);
@@ -826,20 +887,68 @@ export class Presentation {
                 if (this._tasks.pending) this._tasks.manage(window);
             });
             // Handheld windows are placed by the Shell. A window that leaves
-            // its place (a client or a stray move unfullscreens or
-            // unmaximizes it) is put back.
+            // its place (a stray move or unmaximize, the end of its own
+            // fullscreen) is put back.
             this._windows.get(window).keepIds = ['notify::fullscreen', 'notify::maximized-horizontally',
                 'notify::maximized-vertically'].map(signal => window.connect(signal, () => this._queueKeep(window)));
+            this._windows.get(window).keepIds.push(window.connect('notify::minimized', () => this._clientMinimized(window)));
             // An application that asks for fullscreen in a side-by-side pair
             // takes the whole screen.
             if (typeof window.get_client_fullscreen === 'function') {
                 this._windows.get(window).keepIds.push(window.connect('notify::client-fullscreen', () => {
+                    this._syncInsets(window);
                     if (clientFullscreen(window) && this._tasks.groupFor(window)) this._tasks.fill(window);
                 }));
             }
+            if (typeof window.get_insets_itself === 'function')
+                this._windows.get(window).keepIds.push(window.connect('notify::insets-itself', () => {
+                    this._syncInsets(window);
+                    if (window === this._statusWindow) this._updateStatusStyle();
+                }));
         }
-        if (!this._tasks.manage(window)) window.make_fullscreen();
+        // Insets first, so the window's first maximized size has them.
+        this._syncInsets(window);
+        if (!this._tasks.manage(window)) this.maximizeWindow(window);
         return true;
+    }
+
+    // ADR-058: a handheld window is maximized between the status bar and the
+    // home gesture bar (Mutter 0053 with the insets above), so its own header
+    // stays. Fullscreen is the application's own choice (a video, a game) and
+    // is left alone: the window is maximized again when it leaves it.
+    maximizeWindow(window) {
+        if (!window.is_maximized()) window.maximize();
+    }
+
+    // Stage pixels a Shell-placed window keeps clear of the screen's edges:
+    // in Tablet and Mobile, a window that does not inset itself and did not
+    // ask for fullscreen sits between the status bar and the home gesture
+    // bar. Both bars span the primary display.
+    windowInsets(window) {
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        // A window not yet placed (its first configure) has no monitor yet.
+        const monitor = window.get_monitor();
+        const handheld = this._windows.has(window) && !this._destroyed &&
+            (monitor < 0 || monitor === Main.layoutManager.primaryIndex);
+        return windowInsets(handheld ? this.mode : 'desktop', {insetsItself: insetsItself(window),
+            clientFullscreen: clientFullscreen(window), status: STATUS_HEIGHT * scale, gesture: GESTURE_HEIGHT * scale});
+    }
+
+    _syncInsets(window) {
+        const saved = this._windows.get(window);
+        const before = saved?.insets;
+        const insets = this.windowInsets(window);
+        setInsets(window, insets);
+        if (saved) saved.insets = insets;
+        // A side-by-side pair is placed by the Shell, not Mutter.
+        const active = this._tasks?.active;
+        if (before && (before.top !== insets.top || before.bottom !== insets.bottom) &&
+            active && (active.left === window || active.right === window))
+            this._tasks.layout(this._tasks._layoutSplit);
+    }
+
+    _syncAllInsets() {
+        for (const window of this._windows.keys()) this._syncInsets(window);
     }
 
     // Tablet and Mobile give the screen to an application that asked for
@@ -858,6 +967,7 @@ export class Presentation {
         this._syncLipStepAside(unlocked);
         this._syncGestureVisibility();
         this._tasks?.sync();
+        this._appMenus?.sync();
     }
 
     // The notification lip steps aside with the bars; critical notifications
@@ -959,10 +1069,21 @@ export class Presentation {
         this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
         this._syncLipStepAside(unlocked);
         this._syncGestureVisibility();
-        if (!unlocked) { this._home.hide(); this._handheldOptions.close(); }
+        if (!unlocked) { this._home.hide(); this._handheldOptions.close(); this._appMenus?.close(); }
         if (!unlocked) this._editor.setEditing(false);
         this._editor.syncVisibility();
         this._tasks.setMode();
+        this._appMenus?.sync();
+    }
+
+    // ADR-058: the app drawer and its scrim cover the whole screen below the
+    // status band (mockups/app-menus .mn-drawer inset 0 auto 0 0): directly
+    // under the status bar, with the gesture strip and handle under them.
+    stackDrawer(actor) {
+        const parent = this._status.get_parent();
+        if (!parent || actor.get_parent() !== parent) return;
+        parent.set_child_below_sibling(actor, this._status);
+        if (this._gestureBar.get_parent() === parent) parent.set_child_below_sibling(this._gestureBar, actor);
     }
 
     _syncGestureVisibility() {
@@ -974,6 +1095,26 @@ export class Presentation {
         // which keeps keyboardInset() clear for it.
         if (this._gestureBar.visible && this._gestureBar.get_parent() === Main.layoutManager.keyboardBox.get_parent())
             this._gestureBar.get_parent().set_child_above_sibling(this._gestureBar, Main.layoutManager.keyboardBox);
+        if (this._appMenus?.drawer?.actor) this.stackDrawer(this._appMenus.drawer.actor);
+        // Handheld: the notification lip's resting nub paints nothing; the
+        // top edge still pulls the notifications down.
+        const lip = peekNotificationLip();
+        if (this.mode !== 'desktop') lip?.add_style_class_name('luma-handheld-notifications');
+        else lip?.remove_style_class_name('luma-handheld-notifications');
+        this._syncSystemIndicator();
+    }
+
+    // Without a battery GNOME's system indicator falls back to a power
+    // glyph; the handheld status bar shows the battery or nothing there.
+    _syncSystemIndicator() {
+        const system = Main.panel.statusArea.quickSettings?._system;
+        const toggle = system?._systemItem?.powerToggle;
+        if (!system?._indicator || !toggle) return;
+        if (this._systemToggle !== toggle) {
+            this._systemToggle = toggle;
+            this._connect(toggle, 'notify::visible', () => this._syncSystemIndicator());
+        }
+        system._indicator.visible = this.mode === 'desktop' || toggle.visible;
     }
 
     _setStatusWindow(window) {
@@ -1010,16 +1151,37 @@ export class Presentation {
         this._syncBars();
     }
 
+    _statusStyleTail() {
+        return `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};` +
+            (this._statusGround ? ` background-color: ${this._statusGround};` : '');
+    }
+
     _updateStatusStyle() {
         if (!this._status) return;
         const hint = this._statusActions?.get_action_state('luma-status-ink')?.deep_unpack();
         const treatment = this._settings.get_user_value('surface-treatment')?.deep_unpack();
         const darkSurface = treatment ? treatment === 'dark' : this._state?.appearance === 'prefer-dark';
-        this._statusInk = this._home.visible ? 'light' :
+        // The app drawer runs under the status bar: its surface sets the ink.
+        const drawer = this._appMenus?.drawer;
+        // ADR-058: over a window the Shell insets, and while the app drawer is
+        // open, the status bar is the Shell's own band (--sbbg), not the app.
+        this._statusGround = this.mode !== 'desktop' && !this._home.visible &&
+            (drawer || (this._statusWindow && !insetsItself(this._statusWindow)))
+            ? (darkSurface ? '#000000' : '#f5f6f9') : null;
+        // The gesture strip under an inset window is the same band, with the
+        // handle while an app is up (ADR-058: windows end above it).
+        this._gestureBar.set_style(this._statusGround ? `background-color: ${this._statusGround};` : null);
+        const handle = this._gestureBar.get_child();
+        handle.visible = Boolean(this._statusWindow) && !this._home.visible;
+        if (this.mode === 'mobile') handle.add_style_class_name('phone');
+        else handle.remove_style_class_name('phone');
+        this._statusInk = this._statusGround ? (darkSurface ? 'light' : 'dark') :
+            drawer ? (drawer.light ? 'dark' : 'light') : this._home.visible ? 'light' :
             ['light', 'dark'].includes(hint) ? hint : this._sampledInk?.all ?? (darkSurface ? 'light' : 'dark');
-        this._status.set_style(`padding: 0 ${this._safeStatus?.right ?? this._statusInset ?? 24}px 0 ${this._safeStatus?.left ?? this._statusInset ?? 24}px;` +
-            `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};`);
+        this._status.set_style(`padding: ${STATUS_TOP}px ${this._safeStatus?.right ?? this._statusInset ?? 24}px 0 ${this._safeStatus?.left ?? this._statusInset ?? 24}px;` +
+            this._statusStyleTail());
         this._tasks?.updateInk();
+        this._appMenus?.updateInk();
     }
 
     _queueInkSample() {
@@ -1258,11 +1420,12 @@ export class Presentation {
             this.mode, this._apps.length, metrics, this._homePreferences(), this._density);
         this._layout = layout;
         this._homeIconSize = layout.iconSize ?? 60;
+        const edges = STATUS_EDGES[this.mode] ?? {left: this._statusInset, right: this._statusInset};
         const safe = statusInsets(this._displayGeometry, display, STATUS_HEIGHT * scale,
-            (layout.compact ? 12 : this._statusInset) * scale, 8 * scale);
+            {left: edges.left * scale, right: edges.right * scale}, 8 * scale);
         this._safeStatus = {left: safe.left / scale, right: safe.right / scale};
-        this._status.set_style(`padding: 0 ${safe.right / scale}px 0 ${safe.left / scale}px;` +
-            `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};`);
+        this._status.set_style(`padding: ${STATUS_TOP}px ${safe.right / scale}px 0 ${safe.left / scale}px;` +
+            this._statusStyleTail());
         const definitions = [...this._widgetHosts.values()].map((widget, index) => ({id: widget.id,
             kind: 'widget', w: layout.compact ? (index % 2 ? layout.columns - layout.widgetColumns : layout.widgetColumns) : widget.columns ?? 2, h: widget.rows ?? 2,
             minW: widget.minColumns ?? widget.columns ?? 2, minH: widget.minRows ?? widget.rows ?? 2,
@@ -1405,7 +1568,11 @@ export class Presentation {
             item.get_child().get_first_child().icon_size = compact ? size - 4 : size;
             item.set_size(size * scale, size * scale);
             dock.add_child(item);
-            if (draggable) this._tasks.attachDrag(item, info);
+            // A long press opens the app drawer for this app (ADR-058); in
+            // Tablet it is also the start of a drag to a side.
+            const hold = () => this._appMenus.open({app: this._appSystem.lookup_app(info.get_id())});
+            if (draggable) this._tasks.attachDrag(item, info, null, null, hold);
+            else this._appMenus.attachHold(item, hold);
         }
         const search = button(_('Search'), () => Main.lumaSearch?.open(), 'luma-converged-dock-search');
         search.set_style(`width: ${size}px; height: ${size}px; border-radius: ${size * 16 / 60}px;`);
@@ -1478,6 +1645,8 @@ export class Presentation {
         this.mode = 'desktop';
         Main.shelf?.setPresentationMode?.('desktop');
         this._leaveHandheld();
+        this._appMenus.setHandheld(false);
+        this._appMenus.destroy();
         this._statusPulls.destroy();
         this._handheldOptions.destroy();
         this._gridDrag.destroy();

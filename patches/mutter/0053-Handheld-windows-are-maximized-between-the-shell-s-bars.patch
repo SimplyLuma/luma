@@ -1,0 +1,154 @@
+ok
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rpm-build <rpm-build>
+Date: Thu, 26 Nov 2026 02:04:37 -0500
+Subject: [PATCH] Handheld windows are maximized between the shell's bars
+
+On a tablet or a phone the shell placed every window fullscreen and kept
+its bars clear with fullscreen insets (0050). GTK 4 and libadwaita hide
+their header bar while fullscreen, so an app's own title, back button
+and menu were gone. ADR-058: the shell maximizes handheld windows
+instead; fullscreen stays the application's own choice (a video, a game,
+a reader's immersive mode).
+
+While MetaDisplay:handheld-windows (0051) is TRUE, a window maximized in
+both directions and not fullscreen fills its logical monitor less the
+window's fullscreen insets (meta_window_set_fullscreen_insets(), with the
+same quarter-of-the-monitor cap and minimum-height yield) and the
+on-screen keyboard inset (0025). Struts, edge reservations, the tile
+gaps of maximized windows and the aspect-lock fit, which shape the
+desktop's maximized windows, do not apply; neither do the keep-inside-
+the-work-area constraint (0014) and the fully-onscreen constraint, which
+pushed a window taller than the space between the bars up under the
+status bar instead of letting the bottom inset yield. A window that insets itself gets 0 and
+0 from the shell and covers the monitor, as before.
+
+Changing the insets of such a window, or switching handheld windows on
+or off, re-constrains maximized windows. Fullscreen windows are
+unchanged: insets apply unless the client asked for fullscreen itself
+(0049).
+---
+ src/core/constraints.c | 32 ++++++++++++++++++++++++++++++--
+ src/core/display.c     |  5 +++++
+ src/core/window.c      |  8 ++++++--
+ 3 files changed, 41 insertions(+), 4 deletions(-)
+
+diff --git a/src/core/constraints.c b/src/core/constraints.c
+index 06cae24..62fb023 100644
+--- a/src/core/constraints.c
++++ b/src/core/constraints.c
+@@ -1496,6 +1496,7 @@ constrain_maximization (MetaWindow         *window,
+   gboolean constraint_already_satisfied;
+   MetaTileMode tile_mode;
+   AspectLock lock;
++  gboolean handheld;
+ 
+   if (priority > PRIORITY_MAXIMIZATION)
+     return TRUE;
+@@ -1546,11 +1547,32 @@ constrain_maximization (MetaWindow         *window,
+                                                 active_workspace_struts);
+    }
+ 
++  /* Luma: on a tablet or a phone (meta_display_set_handheld_windows()) the
++   * shell maximizes every window into its monitor less the shell's own bars
++   * (meta_window_set_fullscreen_insets()) and the on-screen keyboard. The
++   * desktop's struts, edge reservations, tile gaps and aspect fit do not
++   * apply there. A client's own fullscreen does not reach here. */
++  handheld = meta_display_get_handheld_windows (window->display) &&
++             meta_window_is_maximized (window) &&
++             !meta_window_is_fullscreen (window);
++  if (handheld)
++    {
++      get_size_limits (window, &min_size, &max_size);
++      target_size = info->entire_monitor;
++      meta_window_apply_fullscreen_insets (window, &target_size,
++                                           min_size.height);
++      meta_display_apply_input_panel_inset (window->display,
++                                            meta_window_get_monitor (window),
++                                            &info->entire_monitor,
++                                            &target_size);
++    }
++
+   /* Luma: a maximized window is the shell's largest tile, so it keeps the
+    * same gap from each edge that a tile does. Only a window maximized in
+    * both directions, and never a fullscreen one, which does not reach here.
+    */
+-  if (meta_window_is_maximized (window) && !meta_window_is_fullscreen (window))
++  if (!handheld && meta_window_is_maximized (window) &&
++      !meta_window_is_fullscreen (window))
+     {
+       int monitor = meta_window_get_monitor (window);
+       int top = meta_display_get_maximize_inset (window->display, monitor, META_SIDE_TOP);
+@@ -1575,7 +1597,7 @@ constrain_maximization (MetaWindow         *window,
+   /* A locked window maximizes to the largest size with its ratio, centred in
+    * the area it would otherwise fill, rather than stretching its content or
+    * leaving the client to letterbox a screen-sized window. */
+-  if (meta_window_is_maximized (window) &&
++  if (!handheld && meta_window_is_maximized (window) &&
+       !meta_window_is_fullscreen (window) &&
+       get_aspect_lock (window, &lock))
+     fit_rect_to_aspect_lock (&lock, &min_size, &target_size);
+@@ -2169,6 +2191,8 @@ constrain_fully_onscreen (MetaWindow         *window,
+   if (window->type == META_WINDOW_DESKTOP ||
+       window->type == META_WINDOW_DOCK    ||
+       meta_window_is_fullscreen (window)  ||
++      (meta_display_get_handheld_windows (window->display) &&
++       meta_window_is_maximized (window)) ||
+       !window->require_fully_onscreen     ||
+       info->is_user_action                ||
+       mtk_rectangle_is_empty (&info->current) ||
+@@ -2368,8 +2392,12 @@ inside_work_area_applies (MetaWindow     *window,
+       return FALSE;
+     }
+ 
++  /* Luma: a window the shell maximizes on a tablet or a phone covers its
++   * monitor less the shell's bars, not the work area (constrain_maximization). */
+   if (window->override_redirect ||
+       meta_window_is_fullscreen (window) ||
++      (meta_display_get_handheld_windows (window->display) &&
++       meta_window_is_maximized (window)) ||
+       meta_window_get_placement_rule (window) ||
+       mtk_rectangle_is_empty (&info->current))
+     return FALSE;
+diff --git a/src/core/display.c b/src/core/display.c
+index 149c3c7..099b462 100644
+--- a/src/core/display.c
++++ b/src/core/display.c
+@@ -4181,6 +4181,11 @@ meta_display_set_handheld_windows (MetaDisplay *display,
+ 
+       if (window->client_type == META_WINDOW_CLIENT_TYPE_WAYLAND)
+         meta_window_wayland_refresh_wm_capabilities (window);
++
++      /* A maximized window fills its monitor less the shell's insets
++       * while handheld, the work area otherwise. */
++      if (meta_window_is_maximized (window))
++        meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
+     }
+   g_list_free (windows);
+ 
+diff --git a/src/core/window.c b/src/core/window.c
+index bdebcb0..f764c80 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -7914,7 +7914,9 @@ meta_window_get_insets_itself (MetaWindow *window)
+  * fullscreen keeps its own bars beside those windows this way, while an
+  * application that asked for fullscreen (a game, a video) still covers the
+  * monitor. The window stays fullscreen; 0 and 0, the default, cover the
+- * monitor.
++ * monitor. While the display has handheld windows
++ * (meta_display_set_handheld_windows()), a maximized @window fills its
++ * monitor less the same insets.
+  */
+ void
+ meta_window_set_fullscreen_insets (MetaWindow *window,
+@@ -7932,7 +7934,9 @@ meta_window_set_fullscreen_insets (MetaWindow *window,
+   window->fullscreen_inset_top = top;
+   window->fullscreen_inset_bottom = bottom;
+   if (!window->constructing && !window->override_redirect &&
+-      meta_window_is_fullscreen (window) && !window->client_fullscreen)
++      ((meta_window_is_fullscreen (window) && !window->client_fullscreen) ||
++       (meta_display_get_handheld_windows (window->display) &&
++        meta_window_is_maximized (window))))
+     meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
+ }
+ 

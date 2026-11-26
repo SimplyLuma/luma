@@ -75,6 +75,9 @@ ui_c_args = []
 if gio_unix_dep.found() and meson.get_compiler('c').has_header('gio/gdesktopappinfo.h', dependencies: gio_unix_dep)
   ui_c_args += '-DLUMA_HAVE_DESKTOP_APP_INFO'
 endif
+if gtk_x11_dep.found() and x11_dep.found()
+  ui_c_args += '-DLUMA_HAVE_X11'
+endif
 wayland_protocol_sources = []
 if wayland_client_dep.found()
   ui_c_args += '-DLUMA_HAVE_WAYLAND'
@@ -163,7 +166,7 @@ ui_lib = library(
   soversion: '0',
   c_args: ui_c_args,
   dependencies: [glib_dep, gobject_dep, gio_dep, gio_unix_dep, gtk_dep, adw_dep, wayland_client_dep,
-                 semantics_dep, appearance_dep,
+                 x11_dep, semantics_dep, appearance_dep,
                  meson.get_compiler('c').find_library('m', required: false)],
   include_directories: ui_inc,
   install: true,

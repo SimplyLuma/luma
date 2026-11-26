@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Thu, 26 Nov 2026 02:00:00 -0600
+Subject: [PATCH] Window corners: square for handheld maximized windows
+
+ADR-058: on a tablet or a phone the Shell maximizes every window between
+its status bar and gesture bar (Mutter 0051 handheld windows, 0053)
+instead of making it fullscreen. Such a window meets the bars and the
+screen's sides, so it gets no corner mask and windowCornerRadius()
+returns 0 for it, as for a fullscreen window. Corners are re-decided when
+a window's maximized state or the display's handheld-windows changes.
+---
+diff --git a/js/ui/lumaWindowCorners.js b/js/ui/lumaWindowCorners.js
+index 2a44440..6683291 100644
+--- a/js/ui/lumaWindowCorners.js
++++ b/js/ui/lumaWindowCorners.js
+@@ -205,10 +205,17 @@ function flatpakInstance(pid) {
+         .map(Number).filter(other => other > 0);
+ }
+ 
++// On a tablet or a phone the Shell maximizes every window between its status
++// bar and gesture bar (Mutter 0051 handheld windows, 0053): it meets them and
++// the screen's sides square, as a fullscreen window meets the screen (ADR-058).
++function handheldMaximized(window) {
++    return Boolean(global.display.get_handheld_windows?.()) && window.is_maximized();
++}
++
+ function wantsMask(window) {
+     if (window.is_override_redirect() || !MASKED_TYPES.has(window.get_window_type()))
+         return false;
+-    if (window.is_fullscreen())
++    if (window.is_fullscreen() || handheldMaximized(window))
+         return false;
+     if ((window.get_wm_class() ?? '').toLowerCase().startsWith('waydroid'))
+         return false;
+@@ -230,6 +237,8 @@ export class WindowCorners {
+         this._interface.connectObject('changed::color-scheme', () => this._syncAll(), this);
+         global.display.connectObject('window-created',
+             (_display, window) => this._track(window), this);
++        if (typeof global.display.get_handheld_windows === 'function')
++            global.display.connectObject('notify::handheld-windows', () => this._syncAll(), this);
+         for (const actor of global.get_window_actors())
+             this._track(actor.meta_window);
+     }
+@@ -258,6 +267,8 @@ export class WindowCorners {
+         window.connectObject(
+             'size-changed', sync,
+             'notify::fullscreen', sync,
++            'notify::maximized-horizontally', sync,
++            'notify::maximized-vertically', sync,
+             'notify::decorated', sync,
+             'notify::window-type', sync, actor);
+         actor.connectObject(
+@@ -349,14 +360,15 @@ export class WindowCorners {
+  * frame drawn around it (the screen sharing ring) must follow. Luma's radius
+  * for every application window -- libadwaita draws it, maximized and tiled
+  * included (libadwaita 0034 and 0036), and this file's mask gives it to every
+- * other window -- and none for a fullscreen window, an Android window or a
+- * Mutter-framed X11 window, which keep square corners.
++ * other window -- and none for a fullscreen window, a handheld maximized
++ * window, an Android window or a Mutter-framed X11 window, which keep square
++ * corners.
+  *
+  * @param {Meta.Window} window
+  * @returns {number}
+  */
+ export function windowCornerRadius(window) {
+-    if (window.is_fullscreen())
++    if (window.is_fullscreen() || handheldMaximized(window))
+         return 0;
+     if ((window.get_wm_class() ?? '').toLowerCase().startsWith('waydroid'))
+         return 0;

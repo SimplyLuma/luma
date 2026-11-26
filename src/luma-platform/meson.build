@@ -17,6 +17,9 @@ gtk_dep = dependency('gtk4', version: '>= 4.18')
 adw_dep = dependency('libadwaita-1', version: '>= 1.7')
 wayland_client_dep = dependency('wayland-client', version: '>= 1.23', required: get_option('wayland'))
 gio_unix_dep = dependency('gio-unix-2.0', required: false)
+# GTK's X11 backend and Xlib, for window properties of X11 windows.
+gtk_x11_dep = dependency('gtk4-x11', required: false)
+x11_dep = dependency('x11', required: false)
 build_introspection = get_option('introspection').allowed() and meson.can_run_host_binaries()
 
 subdir('appearance')
