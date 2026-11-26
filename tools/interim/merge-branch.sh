@@ -176,8 +176,8 @@ verdict() { # verdict MERGE: refuse unless CI allows main to move; sets owed
   case "$status" in
     pass) ;;
     pending)
-      [ $checks_only = 1 ] && { say "CHECKS-ONLY: ${1:0:8} checks pass, builds not run; main not moved"; exit 0; }
       [ "$x86_owed" = 0 ] || die "CI pending on luma-build jobs: $owed"
+      [ $checks_only = 1 ] && { say "CHECKS-ONLY: ${1:0:8} checks and x86_64 package builds (with %check) pass; aarch64 owed: $owed; main not moved"; exit 0; }
       [ $arm_later = 1 ] || die "aarch64 jobs owed ($owed). Run tools/interim/ci-arm.sh ${1:0:12} on the Mac, then merge-branch.sh --resume ${1:0:12} $branch; or pass --arm-later" ;;
     *) die "CI $status for ${1:0:8} (record: $ART/$1/ci.json)" ;;
   esac
@@ -186,6 +186,13 @@ verdict() { # verdict MERGE: refuse unless CI allows main to move; sets owed
 # Phase A, then Phase B; when main moved meanwhile, Phase A again on the new main, reusing the
 # builds that main's own changes cannot have affected.
 first=
+# Reuse the package builds of this branch's last checks run when its head is unchanged.
+if [ $checks_only = 0 ] && [ -z "$resume" ] && git fetch -q origin "refs/interim/merge/$branch" 2>/dev/null; then
+  prev=$(git rev-parse FETCH_HEAD)
+  if [ -f "$ART/$prev/ci.json" ] && [ "$(git rev-parse "$(merge_of "$prev")^2" 2>/dev/null)" = "$head" ]; then
+    first=$prev; say "reusing package builds of ${prev:0:8} (last checks run of ${head:0:8})"
+  fi
+fi
 while :; do
   if [ -n "$resume" ]; then
     merge=$(git rev-parse --verify -q "$resume^{commit}") || { git fetch -q origin "refs/interim/merge/$branch"; merge=$(git rev-parse FETCH_HEAD); }
@@ -200,7 +207,9 @@ while :; do
   say "main ${base:0:8}, $branch ${head:0:8}, merge commit ${merge:0:8}$([ "$(merge_of "$merge")" = "$merge" ] || echo " (release commit over $(git rev-parse --short=8 "$(merge_of "$merge")"))") ($(git diff --name-only "$base" "$merge" | wc -l) files)"
   rules "$base" "$merge"
   LUMA_INTERIM_MERGE= git push -q -f origin "$merge:refs/interim/merge/$branch"
-  ciargs=(--commit "$merge" --base "$base"); [ $checks_only = 1 ] && ciargs+=(--only-checks); [ $full = 1 ] && ciargs+=(--full)
+  # checks (--checks-only) also builds the touched packages on x86_64, so their %check runs
+  # before the merge; only main stays put.
+  ciargs=(--commit "$merge" --base "$base"); [ $full = 1 ] && ciargs+=(--full)
   [ -f "$ART/$merge/ci.json" ] && ciargs+=(--continue)
   [ -n "$first" ] && ciargs+=(--reuse-builds "$first")
   python3 -I "$HERE/ci.py" run "${ciargs[@]}" || true
