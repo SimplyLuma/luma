@@ -254,5 +254,6 @@ nothing in the sandbox. The native build is unchanged.
 with Tasks' sidebar, the kit's `destinations` NavigationSidebar (224 px on
 the frame): the sidebar, its lists and Nautilus' live rows carry the kit's
 classes, so LumaUI draws row metrics, hover and selection; headings are
-Tasks' title-case heading under a full-width hairline. Actions and DnD are
-Nautilus' own. The phone drawer behind the title island's menu is unchanged.
+Tasks' title-case heading under a full-width hairline; inside a place, that
+place stays selected. The title row is the kit's 46 px. Actions and DnD are
+Nautilus' own. On a phone the title island grows into every place.
