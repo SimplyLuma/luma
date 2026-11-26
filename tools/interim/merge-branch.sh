@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # merge-branch.sh [--pr N] [--arm-later] [--checks-only] [--full] [--detach] [--resume MERGE] BRANCH
 #
-# Interim merge on luma-build while GitHub is unavailable. Merges BRANCH of the
+# Merge queue on luma-build for gitlab.com/simplyluma/luma (source of truth since
+# 2026-11-26). gitlab-sync.sh pulls GitLab branches into the interim repo; its
+# post-receive hook pushes main and tags back to GitLab, which marks the MR merged.
+# --pr N is the GitLab merge request number (!N). Merges BRANCH of the
 # interim repo (/srv/dev-storage/git/luma.git) into its main with a merge commit
 # (never a squash, so toolkit pins stay ancestors) and the rules GitHub enforced.
 # Releases are assigned at merge (docs/decisions/056-release-at-merge.md): on the
@@ -46,6 +49,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
+[ -x "$ROOT/gitlab-sync.sh" ] && "$ROOT/gitlab-sync.sh" >/dev/null 2>&1 || true
 branch=${1:?usage: merge-branch.sh [--pr N] [--arm-later] [--checks-only] [--detach] BRANCH}
 say() { echo "$(date -u +%FT%TZ) $*"; }
 die() { say "REFUSED: $*"; exit 1; }
@@ -73,13 +77,13 @@ git clone -q --no-checkout "$REPO" "$W/src"; cd "$W/src"
 git -c advice.detachedHead=false checkout -q -B main origin/main
 head=$(git rev-parse --verify -q "origin/$branch^{commit}") || die "no branch $branch in $REPO (push it: git push interim $branch)"
 git merge-base --is-ancestor "$head" origin/main && die "$branch (${head:0:8}) is already in main"
-title="Merge branch '$branch'"; [ -n "$pr" ] && title="Merge pull request #$pr from SimplyLuma/$branch"
+title="Merge branch '$branch' into 'main'"
 export GIT_AUTHOR_NAME="$NAME" GIT_COMMITTER_NAME="$NAME" GIT_AUTHOR_EMAIL="$EMAIL" GIT_COMMITTER_EMAIL="$EMAIL"
 podman image exists localhost/luma-interim-ci:2 || nice -n 10 ionice -c3 podman build -q -t localhost/luma-interim-ci:2 -f "$HERE/Containerfile" "$HERE"
 
 merge_onto() { # merge_onto MAIN: the branch merged onto MAIN and its release commit, checked out
   git -c advice.detachedHead=false checkout -q --detach "$1"
-  git merge -q --no-ff --no-edit -m "$title" -m "Interim merge on luma-build while GitHub is unavailable (branch head ${head:0:12})." "$head" \
+  git merge -q --no-ff --no-edit -m "$title" -m "$([ -n "$pr" ] && echo "See merge request simplyluma/luma!$pr" || echo "Branch head ${head:0:12}")" "$head" \
     || { git merge --abort || true; die "merge conflict with main ${1:0:8}: rebase $branch onto interim main"; }
   [ -f scripts/os/release-at-merge.py ] || return 0
   python3 -B scripts/os/release-at-merge.py commit > "$W/release.log" 2>&1 \
