@@ -66,6 +66,7 @@ install -D -m 0644 data/org.projectluma.connect-sync.policy %{buildroot}%{_datad
 install -D -m 0644 data/sync/exclude.d/00-luma.conf %{buildroot}%{_datadir}/luma/sync/exclude.d/00-luma.conf
 install -D -m 0644 data/sync/deny.d/00-self-syncing.txt %{buildroot}%{_datadir}/luma/sync/deny.d/00-self-syncing.txt
 install -D -m 0644 data/sync/deny.d/10-luma-connect-services.txt %{buildroot}%{_datadir}/luma/sync/deny.d/10-luma-connect-services.txt
+install -D -m 0644 data/sync/deny.d/20-device-state.txt %{buildroot}%{_datadir}/luma/sync/deny.d/20-device-state.txt
 install -D -m 0644 data/sync/settings.d/00-luma.toml %{buildroot}%{_datadir}/luma/sync/settings.d/00-luma.toml
 
 %check
@@ -87,6 +88,14 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- A device's own state no longer syncs as app data: where its windows were
+  (.local/state/luma/windows), Flatpak's linker cache (.ld.so) and Depot's
+  install history and update holds. Synced, they made a conflict every time
+  an app was used on two devices.
+- Exclusions may name a path from the top of the app's folder.
+- Flatpak apps are named as their desktop file names them, not by their ID.
+
 * Wed Nov 25 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.9
 - GetState says whether the account has Sync, whether this device is a member,
   its name and when the recovery key was saved; GetRestore rows name the device
