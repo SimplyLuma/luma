@@ -49,6 +49,30 @@ class Detection(unittest.TestCase):
                                                       min(t, 60) * 0.9, 100 << 20)])
         self.assertFalse([e for e in events if e.kind == "runaway-cpu"])
 
+    def test_disk_cache_is_not_growth(self):
+        """A unit whose reads and writes left 2.5 GB of cache (an app install it ran) holds no more memory."""
+        def build(t):
+            cache = int(min(t, 120) / 120 * 2.5 * GIB)
+            return [UnitSample("luma-connect-syncd.service", 0, 100 * 2**20 + cache, 0, 0, 0, 0, anon=100 * 2**20, file=cache)]
+        self.assertFalse([e for e in self.run_minutes(12, build) if e.kind == "memory-growth"])
+
+        def leak(t):
+            held = 100 * 2**20 + int(min(t, 120) / 120 * 2.5 * GIB)
+            return [UnitSample("leaky.service", 0, held + GIB, 0, 0, 0, 0, anon=held, file=GIB)]
+        grew = [e for e in self.run_minutes(12, leak) if e.kind == "memory-growth"]
+        self.assertTrue(grew)
+        self.assertIn("1.0 GB of disk cache", grew[0].summary)
+
+    def test_memory_stat_is_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            (path / "memory.current").write_text(str(3 * GIB))
+            (path / "memory.stat").write_text(f"anon {GIB}\nfile {2 * GIB}\nshmem {GIB // 4}\nkernel 1\n")
+            found = sampler._unit_sample(path, "x.service")
+        self.assertEqual(found.owned, GIB + GIB // 4, "anonymous and shared memory")
+        self.assertEqual(found.file, 2 * GIB - GIB // 4, "the cache, without shmem")
+        self.assertEqual(UnitSample("y", 0, 5, 5, 0, 0, 0).owned, 5, "without memory.stat, memory.current")
+
     def test_growth_and_an_idle_hog(self):
         grow = self.run_minutes(12, lambda t: [unit("localsearch-3.service", t * 0.01, int(GIB * (0.2 + t / 300)))])
         self.assertTrue(any(e.kind == "memory-growth" for e in grow))

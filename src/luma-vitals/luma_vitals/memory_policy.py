@@ -177,7 +177,7 @@ class MemoryPolicy:
             tracked = self.apps.get(unit.unit)
             if tracked is None:
                 tracked = self.apps[unit.unit] = Tracked(unit.systemd_unit, unit.unit, self.describe(unit.unit))
-            footprint = unit.memory + unit.swap
+            footprint = unit.owned + unit.swap      # disk cache charged to the app is not the app's memory
             tracked.history.append((now, footprint, unit.cpu_usec))
             while tracked.history and now - tracked.history[0][0] > GROWTH_SECONDS:
                 tracked.history.popleft()
@@ -222,7 +222,7 @@ class MemoryPolicy:
 
     def _warn(self, tracked: Tracked, unit: UnitSample, sample: MachineSample, now: float) -> list[Event]:
         total = sample.memory_total or 1
-        footprint = unit.memory + unit.swap
+        footprint = unit.owned + unit.swap
         grown = self.growth(tracked)
         large = footprint >= max(WARN_MIN_BYTES, total * WARN_SHARE)
         growing = grown >= max(GROWTH_MIN_BYTES, total * GROWTH_SHARE) and footprint >= total * GROWING_SHARE

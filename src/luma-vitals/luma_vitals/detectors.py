@@ -87,7 +87,7 @@ class Detectors:
         for unit in sample.units:
             present.add(unit.unit)
             history = self.history[unit.unit]
-            history.append((now, cpu.get(unit.unit, 0.0), unit.memory))
+            history.append((now, cpu.get(unit.unit, 0.0), unit.owned))
             while history and now - history[0][0] > HISTORY_SECONDS:
                 history.popleft()
             name = friendly(unit.unit)
@@ -102,11 +102,12 @@ class Detectors:
 
             window = [h for h in history if now - h[0] <= GROWTH_SECONDS]
             if window and now - window[0][0] >= GROWTH_SECONDS * 0.9:
-                grown = unit.memory - window[0][2]
+                grown = unit.owned - window[0][2]
                 if grown > GROWTH_BYTES:
+                    cache = f" (and {unit.file / GIB:.1f} GB of disk cache)" if unit.file >= GIB / 10 else ""
                     self._fire(events, now, "memory-growth", unit.unit,
                                f"{name} grew by {grown / GIB:.1f} GB in {GROWTH_SECONDS // 60} minutes "
-                               f"to {unit.memory / GIB:.1f} GB", grown=grown, memory=unit.memory)
+                               f"to {unit.owned / GIB:.1f} GB{cache}", grown=grown, memory=unit.owned, cache=unit.file)
             if sample.memory_total and unit.memory > sample.memory_total / 4:
                 self._fire(events, now, "memory-share", unit.unit,
                            f"{name} holds {unit.memory / GIB:.1f} GB, a quarter of this computer's memory",
