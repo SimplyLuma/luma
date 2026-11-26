@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Kernel modules of the Fairphone 6 kernel (SimplyLuma/linux tag
-# luma-fp6-alpha1-7.1.2-luma-fp-ims1.gmu2.selinux1, configuration
-# luma/fp6/alpha1/config-7.1.2-luma-fp-ims1.gmu2.selinux1 with
-# config/kernel/fp6.fragment, built by scripts/kernel/build-fp6.sh), the build
-# whose Image the Fairphone 6 boot image carries. Source0 is that build's
+# luma-kernel-7.2.15-luma1: luma-7.2 with the milos family branch, the arm64
+# defconfig with luma/config/milos.fragment, built by
+# scripts/kernel/build-fp6.sh), the build whose Image the Fairphone 6 boot
+# image carries. Source0 is that build's
 # /usr/lib/modules/<release> without vmlinuz and the boot images
 # (scripts/packages/build-kernel-modules-luma-fp6.sh). The modules are signed
 # with that build's key and match its BTF, so the package and the boot image
@@ -18,17 +18,17 @@
 # luma-device-boot (luma-update) in /usr/lib/luma/device-boot/fairphone-fp6/:
 # a deployment that brings these modules writes the image to the inactive boot
 # slot and restarts into it once (device.toml [boot_update]).
-%global kver 7.1.2-luma-fp-ims1.gmu2.selinux1
+%global kver 7.2.15-luma1
 %global debug_package %{nil}
 %global __strip /bin/true
 %global _build_id_links none
 
 Name:           kernel-modules-luma-fp6
-Version:        7.1.2
-Release:        1.luma.ims1.gmu2.selinux1.10%{?dist}
+Version:        7.2.15
+Release:        1.luma1%{?dist}
 Summary:        Kernel modules for the Fairphone 6 kernel
 License:        GPL-2.0-only
-URL:            https://github.com/SimplyLuma/linux/tree/luma-fp6-alpha1-7.1.2-luma-fp-ims1.gmu2.selinux1
+URL:            https://gitlab.com/simplyluma/linux/-/tree/luma-kernel-7.2.15-luma1
 Source0:        fp6-kernel-modules.tar
 ExclusiveArch:  aarch64
 AutoReqProv:    no
@@ -85,9 +85,9 @@ test "$(find $m/kernel -name '*.ko.zst' | wc -l)" -gt 300
 # One admission file; any entry in it is a bare sha256 (the runtime refuses a malformed file).
 a=%{buildroot}%{_datadir}/luma/android/hardware/fairphone-fp6-kernel-notes.d/%{kver}.sha256
 test -f $a && ! grep -Ev '^(#.*|[0-9a-f]{64}  %{kver})?$' $a
-# FUSE is built in (config/kernel/fp6.fragment).
+# FUSE is built in (luma/config/milos.fragment).
 test ! -e $m/kernel/fs/fuse/fuse.ko.zst && grep -qx kernel/fs/fuse/fuse.ko $m/modules.builtin
-# Motion and environment sensors (patches 0039/0040).
+# Motion and environment sensors (milos branch).
 for k in i2c/busses/i2c-gpio spi/spi-gpio iio/imu/inv_icm42600/inv-icm42600-spi \
     iio/light/stk3310 iio/magnetometer/qmc6308 iio/pressure/dps310; do
   test -f $m/kernel/drivers/$k.ko.zst
@@ -110,6 +110,12 @@ done
 %{_prefix}/lib/luma/device-boot/fairphone-fp6/
 
 %changelog
+* Thu Nov 26 2026 Project Luma <maintainers@projectluma.org> - 7.2.15-1.luma1
+- Kernel luma-kernel-7.2.15-luma1, the first Luma kernel release: Linux
+  7.2.15 (luma-7.2) with every family branch merged, arm64 defconfig with
+  the luma, family and release fragments. Carries everything selinux1.10
+  had (0002, 0004, 0039 to 0043, the firewalld netfilter modules) as commits.
+
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 7.1.2-1.luma.ims1.gmu2.selinux1.10
 - 0043: derive power_now from voltage times current on the SM8550 variant
   too; milos matches qcom,sm8550-pmic-glink, so selinux1.9 reported 0

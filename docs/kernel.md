@@ -9,22 +9,24 @@ Luma base.
 
 | Branch | What it is | Commit |
 |---|---|---|
-| `luma-7.2` | The base: upstream stable 7.2.y (now v7.2.15). | `497791a0a96b` |
-| `sm7250` | Qualcomm SM7250 family patches. Empty. | `497791a0a96b` |
+| `luma-7.2` | The base: upstream stable 7.2.y (now v7.2.15). | `@LUMA72@` |
+| `sm7250` | Qualcomm SM7250 family patches (Pixel 5a). | `dfc654d3f96b` |
 | `sdm845` | Qualcomm SDM845 family patches. Empty. | `497791a0a96b` |
 | `sc7280` | Qualcomm SC7280/QCM6490 family patches. Empty. | `497791a0a96b` |
 | `zuma` | Google Tensor G3 (zuma) family patches. Empty. | `497791a0a96b` |
 | `msm8953` | Qualcomm MSM8953 (Snapdragon 625/450/632) family patches. Empty. | `497791a0a96b` |
-| `milos` | Qualcomm SM7635, on milos-mainline 7.1.2. Moves to `luma-7.2` first (see Transition). | `c098393e36c0` |
+| `milos` | Qualcomm SM7635 family patches (Fairphone 6). The Alpha 1 tree on milos-mainline 7.1.2 is kept as `milos-7.1`. | `18a181c0e236` |
+| `sm8550` | Qualcomm SM8550/QCS8550 family patches (Retroid Pocket 6). | `1f3bd402249d` |
 | `intel-ipu` | Intel IPU6/IPU7 laptop cameras (sensor, ISYS and ipu-bridge fixes) for x86. Not built until x86 leaves the Fedora kernel (see below); every patch is written for upstream. | `9cd56a3b5e8f` |
 
-`497791a0a96b866d90add64041c47acdff49cae6` is the upstream `v7.2.15` commit.
+Family commits are their branch tips at the last release. `497791a0a96b866d90add64041c47acdff49cae6` is the upstream `v7.2.15` commit.
 `main` is the repository's fork point and is not used for builds.
 
 - **Base** (`luma-<major>.<minor>`): the current upstream stable series,
   nothing else on it except the shared Luma config fragment
   (`luma/config/luma.fragment`: SELinux, binder, DMA heaps and the rest every
-  device needs). That includes the ALSA sequencer, `CONFIG_SND_SEQUENCER=m`:
+  device needs) and the release fragment (`luma/config/release.fragment`, see
+  Release build). That includes the ALSA sequencer, `CONFIG_SND_SEQUENCER=m`:
   arm64 `defconfig` builds sound as modules without it, and Fedora's
   `alsa-lib` (`/usr/lib/modprobe.d/dist-alsa.conf`) loads `snd-seq` with every
   `snd-pcm` load, so without the module every sound driver loaded at that
@@ -54,8 +56,24 @@ result `luma-kernel-<kernel release>` and builds from it:
 
 - one arm64 kernel and one set of modules for every ARM device;
 - `.config` = the base defconfig + `luma/config/luma.fragment` + every
-  `luma/config/<family>.fragment`;
+  `luma/config/<family>.fragment` (in name order) +
+  `luma/config/release.fragment`, each merged with `merge_config.sh -m`,
+  then `olddefconfig`;
 - one DTB per device, from that tree.
+
+Every device on a release lists those fragments, in that order, as its
+`[kernel] config_fragments`, so every device builds the same `.config`.
+Where two family fragments set an option differently, `release.fragment`
+settles it: built in when a family needs the driver before its root
+filesystem, otherwise a module. Every fragment line must still hold after
+`olddefconfig`; a family line that cannot (its dependency is a module) is
+settled there too. A release with an unsettled disagreement is not tagged.
+
+### Releases
+
+| Tag | Date | Commit | Families | Reference device gate |
+|---|---|---|---|---|
+| `luma-kernel-7.2.15-luma1` | 2026-11-26 | `@REL@` | milos, sm7250, sm8550 | Fairphone 6 |
 
 `device.toml` `[kernel] tag` names the release tag. Long term the kernel
 moves into the one ARM OS image, and a device repository shrinks to firmware
@@ -176,10 +194,9 @@ Existing devices keep their current kernels until they move:
 
 | Device | Kernel today |
 |---|---|
-| Fairphone 6 | `milos`, milos-mainline 7.1.2, plus `patches/linux-milos` |
 | Raspberry Pi 5 | Raspberry Pi tree, source lock |
 | Surface Pro 12-inch | upstream 7.3 plus a patch overlay, source lock and `patches/linux-surface-pro12` |
 
-The Fairphone 6 moves to `luma-7.2` first, as the reference family. Each
-device leaves `TRANSITIONAL_KERNELS` in `tools/check-devices.py` when it
+The Fairphone 6, the reference device, moved with the first release
+(`luma-kernel-7.2.15-luma1`). Each device leaves `TRANSITIONAL_KERNELS` in `tools/check-devices.py` when it
 moves.
