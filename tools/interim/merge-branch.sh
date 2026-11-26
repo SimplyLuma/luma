@@ -29,6 +29,7 @@
 # The merge commit waits at refs/interim/merge/BRANCH until main is moved.
 set -euo pipefail
 unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+[ "${LUMA_VIA_GITLAB:-}" = 1 ] || { echo "REFUSED: merges moved to GitLab - open a merge request at https://gitlab.com/simplyluma/luma/-/merge_requests and use its merge job" >&2; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=${LUMA_INTERIM_REPO:-/srv/dev-storage/git/luma.git}
 ROOT=/srv/dev-storage/projects/luma-interim
