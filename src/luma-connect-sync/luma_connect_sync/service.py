@@ -40,7 +40,7 @@ log = logging.getLogger("luma-connect-sync")
 
 # Methods that hand out keys or take a recovery key answer only the Shell and Settings, by verified process (review M4;
 # callers.py). The luma-sync command works in-process and never asks the service.
-TRUSTED_ONLY = {"ProbeAccount", "ConfirmJoin", "AcknowledgeRecoveryKey", "UseVersion", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
+TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "AcknowledgeRecoveryKey", "UseVersion", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
 
 
@@ -287,6 +287,16 @@ class Service:
     def m_RevealRecoveryKey(self, sender):
         self._require(sender, REVEAL_ACTION)
         return GLib.Variant("(as)", (self.sync.account.recovery_words(),))
+
+    def m_ReplaceRecoveryKey(self, sender):
+        """A new recovery key with every device kept. The words come back once, in this reply, after the same check
+        as RevealRecoveryKey; the "new key" notice stays until AcknowledgeRecoveryKey."""
+        self._require(sender, REVEAL_ACTION)
+        with self.sync.exclusive():
+            epoch, words, left_out = self.sync.account.replace_recovery()
+        self.sync.emit("StateChanged")
+        self.wake.set()
+        return GLib.Variant("(ass)", (words, json.dumps({"epoch": epoch, "left_out": left_out})))
 
     def m_AcknowledgeRecoveryKey(self, _sender):
         self.sync.local.delete("recovery_replaced")

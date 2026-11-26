@@ -384,6 +384,22 @@ class Account:
             self.local.put("recovery_replaced", {"epoch": new.epoch, "at": int(time.time())})
         return new.epoch, words
 
+    def replace_recovery(self) -> tuple[int, list[str], list[str]]:
+        """A new recovery key, every device kept: a new account key epoch made with new recovery entropy, so the old
+        words open nothing from then on (a key that was seen, photographed or written somewhere unsafe).
+
+        Devices that joined during this epoch and that this device never counted are left out, as whenever the
+        words are retired (review S2): the old words may be how they got in. Returns (epoch, the new words, the
+        devices left out)."""
+        bundle = self.bundle()
+        if bundle is None:
+            raise SyncStateError("join_again", "This device has no account key.")
+        before = set(self.members(bundle))
+        epoch, words = self.rekey(set(), crypto.new_recovery_entropy())
+        if not words:
+            raise SyncStateError("busy", "Another device changed the keys at the same moment. Try again.")
+        return epoch, words, sorted(before - set(self.members(self.bundle())))
+
     def revoke(self, device: str, new_recovery: bool = False) -> tuple[int, list[str] | None]:
         """Remove a device. Returns (epoch, new recovery words or None); new words come whenever the device held them."""
         if device == self.device:

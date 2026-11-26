@@ -10,6 +10,7 @@
   recover [--words-file PATH]                      join with the recovery key (stdin otherwise)
   revoke DEVICE [--new-recovery-key FILE]          remove a device and replace the keys (and the recovery key)
   recovery-key [--words-file PATH]                 show (or write) a recovery key that was replaced, and clear the notice
+  recovery-key --replace [--words-file PATH]       make a new recovery key, keep every device; the old words stop working
   app on|off APP | app delete APP                  per-app switch; delete its synced data
   sync [--app APP]                                 one cycle now
   daemon                                           run the service (luma-connect-syncd)
@@ -99,6 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     confirm.add_argument("answer", choices=["yes", "no"])
     shown_key = commands.add_parser("recovery-key")
     shown_key.add_argument("--words-file")
+    shown_key.add_argument("--replace", action="store_true",
+                           help="make a new recovery key (every device keeps syncing; the old words stop working)")
     approve = commands.add_parser("approve")
     approve.add_argument("join")
     approve.add_argument("--code", required=True)
@@ -192,6 +195,22 @@ def main(argv: list[str] | None = None) -> int:
             print("Confirmed; this device joins once it is approved." if view.state in {"confirmed", "approved"}
                   else "Stopped. Ask again from the start.")
             return 0 if arguments.answer == "yes" else 1
+        elif arguments.command == "recovery-key" and arguments.replace:
+            with _WordsFile(arguments.words_file) as words_file:
+                with sync.exclusive():
+                    epoch, words, left_out = sync.account.replace_recovery()
+                print(f"The recovery key was replaced (epoch {epoch}). The old words open nothing now; your devices keep syncing.")
+                if left_out:
+                    names = {d["device"]: d.get("name") or d["device"] for d in sync.account.state().get("devices", [])}
+                    print("Left out, because they joined while the old key was valid and this device never saw them: "
+                          + ", ".join(names.get(d, d) for d in left_out))
+                if words_file.stream is not None and words_file.write(words):
+                    print("The new recovery key was written to the file you named.")
+                else:
+                    print("Your new recovery key (shown once):")
+                    _print_words(words)
+                sync.local.delete("recovery_replaced")          # the person has them now (file or screen)
+                sync.local.put("recovery_saved_at", int(time.time()))
         elif arguments.command == "recovery-key":
             words = sync.account.recovery_words()
             if arguments.words_file:
