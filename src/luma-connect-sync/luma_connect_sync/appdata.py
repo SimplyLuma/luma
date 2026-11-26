@@ -433,6 +433,16 @@ class AppData:
         self.local.put(f"app:{app}", info)
         return info
 
+    def mark_opened(self, app: str) -> None:
+        """The person ran the app here (the quiet watcher saw it close; Sync's own helpers never count)."""
+        self.local.put(f"opened:{app}", time.time())      # its own key: the watcher's thread never rewrites app info
+
+    def opened_since_sync(self, app: str) -> bool:
+        """Whether the app ran here since this device last synced it. A conflict card is for files the person
+        changed on two devices; files an app wrote by itself on a device nobody opened it on just take the newest."""
+        synced = float(self.info(app).get("last_synced") or 0)
+        return not synced or float(self.local.get(f"opened:{app}", 0) or 0) >= synced
+
     def enabled(self, app: str) -> bool:
         return self.info(app).get("enabled", True) and not denied(app)
 
@@ -576,7 +586,7 @@ class AppData:
     def publish(self, target: Target, snapshot: str, manifest: dict) -> bool:
         head = {"snapshot": snapshot, "parent": manifest.get("_parent"), "manifest": manifest["_blobs"], "device": self.device,
                 "owner": target.owner, "device_name": self.device_name, "created": manifest["created"],
-                "version_date": manifest.get("version_date", 0),
+                "version_date": manifest.get("version_date", 0), "opened": self.opened_since_sync(target.app),
                 "bytes": sum(e.get("s", 0) for e in manifest["files"].values() if e["t"] == "f")}
         ok, _current = self.engine.save(target.zone, "head", head)
         return ok
@@ -847,6 +857,7 @@ class AppData:
         if remote_new and version_date and head.get("version_date", 0) > version_date:
             return self._state(app, "waiting_update")
         base = self.base_manifest(target) if base_id else None
+        opened_here = self.opened_since_sync(app)
         local_new = self.local_changed(target, base) or (target.kind == "flatpak" and portal_secrets.changed(self.engine, self.local, target))
         if target.kind == "flatpak" and not remote_new:
             # A sign-in can change without the folder changing (the keyring file never syncs).
@@ -902,12 +913,17 @@ class AppData:
             local_keep = {rel for rel, entry in merged["files"].items() if manifest["files"].get(rel) == entry}
             self.apply(target, merged, local_keep=local_keep)
             if self.publish(target, merged["_snapshot"], merged):
-                if kept:
+                # Both copies are kept either way; the card only when the person used the app on both devices.
+                # A device before this field counts as opened (the card it always had).
+                if kept and opened_here and head.get("opened", True):  # type: ignore[union-attr]
                     conflicts = self.local.get("conflicts", [])
                     conflicts.append({"app": app, "name": target.name or app, "from": who, "at": int(time.time()),
                                       "files": [item.split(":", 1)[1] for item in kept][:50]})
                     self.local.put("conflicts", conflicts[-50:])
-                return self._state(app, "synced", conflict=bool(kept))
+                if kept and not (opened_here and head.get("opened", True)):  # type: ignore[union-attr]
+                    log.info("%s: changed by the app on two devices; the newest copy is in use, the other kept for %d days",
+                             app, VERSION_DAYS)
+                return self._state(app, "synced", conflict=bool(kept) and opened_here and bool(head.get("opened", True)))  # type: ignore[union-attr]
             base_id, base = merged["_snapshot"], self.base_manifest(target)
             _version, head = self.engine.get(target.zone, "head")
             remote_new = bool(head) and head["snapshot"] != base_id

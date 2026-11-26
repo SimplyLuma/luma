@@ -20,6 +20,8 @@ import configparser
 import json
 import os
 import platform
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -45,6 +47,18 @@ def image_apps() -> set[str]:
 def _run(arguments: list[str], timeout: int = 60, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(arguments, capture_output=True, text=True, timeout=timeout, check=check,
                           env={**os.environ, "LC_ALL": "C.UTF-8"})
+
+
+def scoped(arguments: list[str], app: str) -> list[str]:
+    """An install in its own transient scope under the person's user manager, not in luma-connect-syncd.service:
+    its memory, page cache and I/O are the install's (an app's first install showed as the service growing by
+    2.5 GB), and restarting the service doesn't cut an install short. Run as is without a user manager."""
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    if not shutil.which("systemd-run") or not (runtime / "systemd/private").exists():
+        return arguments
+    name = re.sub(r"[^A-Za-z0-9:_.-]", "_", app)[:120]
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit=luma-sync-install-{name}-{os.getpid()}-{time.monotonic_ns()}",
+            f"--description=Luma Connect Sync: installing {app}", "--"] + arguments
 
 
 def flatpak_available() -> bool:
@@ -205,7 +219,7 @@ def install_flatpak(value: dict[str, object]) -> None:
         _run(["flatpak", "remote-info", "--user", f"--arch={arch}", remote, f"app/{app}/{arch}/{branch}"], timeout=300)
     except subprocess.CalledProcessError:
         raise Unavailable(f"Not available for this device · {'x86 only' if arch == 'aarch64' else 'no build for this device'}") from None
-    _run(["flatpak", "install", "--user", "--noninteractive", "-y", remote, f"app/{app}/{arch}/{branch}"], timeout=TIMEOUT)
+    _run(scoped(["flatpak", "install", "--user", "--noninteractive", "-y", remote, f"app/{app}/{arch}/{branch}"], app), timeout=TIMEOUT)
     if value.get("hold"):
         _run(["flatpak", "mask", "--user", app], check=False)
 
@@ -223,7 +237,8 @@ def install_store(value: dict[str, object]) -> None:
         import luma_installer  # noqa: F401
     except ImportError:
         raise Unavailable("This device can't install apps from other systems.") from None
-    result = subprocess.run([sys.executable, "-m", "luma_connect_sync.store_rebuild"], input=json.dumps(value), text=True,
+    result = subprocess.run(scoped([sys.executable, "-m", "luma_connect_sync.store_rebuild"], str(value.get("id") or "store-app")),
+                            input=json.dumps(value), text=True,
                             capture_output=True, timeout=TIMEOUT, env={**os.environ, "LC_ALL": "C.UTF-8"})
     if result.returncode == 3:
         raise Unavailable(result.stdout.strip() or "Not available for this device")
