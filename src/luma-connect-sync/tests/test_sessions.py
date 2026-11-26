@@ -36,9 +36,9 @@ class Sessions(Base):
         os.environ["XDG_STATE_HOME"] = str(d.state)
         return d.sessions
 
-    def write_snapshot(self, d, taken=None, windows=3, expires=None):
+    def write_snapshot(self, d, taken=None, windows=3, expires=None, reason="periodic"):
         taken = taken or int(time.time())
-        snapshot = {"format": 1, "device": d.hub.device, "deviceName": d.name, "taken": taken,
+        snapshot = {"format": 1, "device": d.hub.device, "deviceName": d.name, "taken": taken, "reason": reason,
                     "expires": expires or taken + sessions.TTL,
                     "windows": [{"app": f"org.example.App{i}.desktop", "title": f"{CANARY} {i}", "index": i}
                                 for i in range(windows)],
@@ -142,6 +142,52 @@ class Sessions(Base):
         self.as_device(self.a).clear()
         self.assertIsNone(self.as_device(self.b).offer(), "Clear removes the record")
         self.assertFalse((self.a.state / "luma" / "session" / "current.json").exists())
+
+    def test_empty_snapshot_withdraws_only_when_the_windows_were_closed(self) -> None:
+        now = int(time.time())
+        self.write_snapshot(self.a, taken=now - 30)
+        self.assertEqual(self.as_device(self.a).publish(), "published")
+        # Taken as the person left: lock, suspend, lid, shutdown, log-out never withdraw.
+        for i, reason in enumerate(("lock", "suspend", "lid", "shutdown", "logout")):
+            self.write_snapshot(self.a, taken=now - 20 + i, windows=0, reason=reason)
+            self.assertEqual(self.as_device(self.a).publish(), "kept", reason)
+            self.assertIsNotNone(self.as_device(self.b).offer(), reason)
+        # Locked, asleep or just woken (the service's Handoff says no): kept.
+        self.a.sessions.may_withdraw = lambda snapshot: False
+        self.write_snapshot(self.a, taken=now - 5, windows=0)
+        self.assertEqual(self.as_device(self.a).publish(), "kept")
+        self.assertEqual(self.as_device(self.b).offer()["windows"], 3)
+        # The same empty desktop once settled: the person closed the windows.
+        self.a.sessions.may_withdraw = lambda snapshot: True
+        self.assertEqual(self.as_device(self.a).publish(), "withdrawn")
+        self.assertIsNone(self.as_device(self.b).offer())
+
+    def test_offer_from_held_records_while_offline(self) -> None:
+        self.write_snapshot(self.a)
+        self.as_device(self.a).publish()
+        offer = self.as_device(self.b).offer()
+        self.assertIsNotNone(offer)
+        from luma_connect_sync.hub import Offline
+
+        def offline(*_args, **_kwargs):
+            raise Offline("no network")
+        self.b.hub._send = offline
+        with self.assertRaises(Offline):
+            self.as_device(self.b).offer()
+        held = self.as_device(self.b).offer(fetch=False)
+        self.assertEqual(held["id"], offer["id"], "just woken, before the network: the session it already holds")
+
+    def test_another_devices_session_arriving_is_told(self) -> None:
+        self.write_snapshot(self.b)
+        self.as_device(self.b).publish()
+        self.assertFalse(self.b.sessions.take_arrived(), "its own session is no news")
+        self.write_snapshot(self.a)
+        self.as_device(self.a).publish()
+        self.as_device(self.b).refresh()
+        self.assertTrue(self.b.sessions.take_arrived())
+        self.assertFalse(self.b.sessions.take_arrived(), "told once")
+        self.as_device(self.b).refresh()
+        self.assertFalse(self.b.sessions.take_arrived(), "nothing new")
 
     def test_large_session_goes_in_a_blob(self) -> None:
         self.write_snapshot(self.a, windows=1500)

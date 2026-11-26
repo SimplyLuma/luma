@@ -99,6 +99,9 @@
     <signal name="RestoreChanged"><arg name="app" type="s"/></signal>
     <!-- Continue (ADR-055): sessions of the account's other devices. Only the shell, Settings or a terminal. -->
     <method name="GetContinueOffer"><arg name="json" type="s" direction="out"/></method>
+    <!-- Another device's session arrived from the Hub: the shell asks GetContinueOffer again
+         (a device that woke before its network got only the sessions it already held). -->
+    <signal name="ContinueOfferChanged"/>
     <method name="TakeContinue"><arg name="offer" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <method name="DeclineContinue"><arg name="offer" type="s" direction="in"/></method>
     <method name="PublishContinue"><arg name="json" type="s" direction="out"/></method>

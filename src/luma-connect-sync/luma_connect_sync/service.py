@@ -21,7 +21,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-from . import appdata, callers, crypto  # noqa: E402
+from . import appdata, callers, crypto, handoff  # noqa: E402
 from .account import SyncStateError  # noqa: E402
 from .hub import HubError, Offline  # noqa: E402
 from .quiet import Watcher  # noqa: E402
@@ -68,7 +68,7 @@ class Service:
         self.loop = GLib.MainLoop()
         self.wake = threading.Event()
         self.stop = threading.Event()
-        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="dbus")
+        self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="dbus")
         self.connection: Gio.DBusConnection | None = None
         self.setup = None
         self.seq = 0
@@ -79,6 +79,22 @@ class Service:
         self.offers: dict[int, str] = {}
         self.extra_callers = callers.extra_callers()
         self.refusals_logged: set[tuple[str, str]] = set()
+        # Continue: the session goes out as it changes and before sleep (handoff.py).
+        self.handoff = handoff.Handoff()
+        if self.sync is not None:
+            self.sync.sessions.may_withdraw = self.handoff.may_withdraw
+        self.network = threading.Event()
+        self.network.set()
+        self._sleep_lock = threading.Lock()
+        self._sleep_fd: int | None = None
+        self._suspend_snapshot = threading.Event()
+        self._change_timer = 0
+        self._change_first = 0.0
+        self._gate_timer = 0
+        self._settle_timer = 0
+        self._fresh_wanted = False
+        self._system: Gio.DBusConnection | None = None
+        self._monitor: Gio.NetworkMonitor | None = None
 
     # ------------------------------------------------------------ background work
     def _closed(self, apps: set[str]) -> None:
@@ -140,7 +156,8 @@ class Service:
         if self.connection is None:
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
-                     "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)"}[name]
+                     "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
+                     "ContinueOfferChanged": "()"}[name]
         self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
         return False
 
@@ -158,6 +175,7 @@ class Service:
             self.portal.register(connection)
             connection.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications", "ActionInvoked",
                                         "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE, self._offer_answered)
+            self._watch_continue(connection)
 
         def lost(*_args) -> None:
             # Another process holds the name: never queue behind it or take it back silently (review M4).
@@ -391,8 +409,38 @@ class Service:
 
     # Continue (ADR-055 §5)
     def m_GetContinueOffer(self, _sender):
-        """The newest unexpired session of another device shared with this one: {id, device, name, taken, expires, windows, apps}, or null."""
-        return self._json(self.sync.sessions.offer())
+        """The newest unexpired session of another device shared with this one: {id, device, name, taken, expires, windows, apps}, or null.
+
+        Asked as the device wakes or unlocks, often before the network is back:
+        it waits for the network a few seconds, then answers from the records it holds."""
+        started = time.monotonic()
+        source = "hub"
+        try:
+            offer = self._offer_now()
+        except Offline:
+            source = "held"
+            offer = self.sync.sessions.offer(fetch=False)
+        finally:
+            held = source == "held"
+            self.handoff.offer_answered(held=held)
+            GLib.idle_add(self._arm_gate if held else self._gate_passed)
+        log.info("continue: offer asked: %s (%s, %d ms)", offer["id"] if offer else "none", source,
+                 (time.monotonic() - started) * 1000)
+        return self._json(offer)
+
+    def _offer_now(self) -> dict | None:
+        deadline = time.monotonic() + handoff.OFFER_NETWORK_WAIT
+        while True:
+            try:
+                return self.sync.sessions.offer()
+            except Offline:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise
+                # Just woken: wait for the network to come back, then a moment for it to carry.
+                if not self.network.wait(left):
+                    raise
+                self.stop.wait(min(1.0, max(0.0, deadline - time.monotonic())))
 
     def m_TakeContinue(self, _sender, offer_id):
         """The offer's whole snapshot, after one sync cycle so closed-app data is current."""
@@ -496,6 +544,7 @@ class Service:
         except SyncStateError:
             return
         self.sync.watcher = self.watcher
+        self.sync.sessions.may_withdraw = self.handoff.may_withdraw
         log.info("Signed in to Luma Connect: Sync is ready")
 
     def reporter(self) -> None:
@@ -553,6 +602,202 @@ class Service:
         api.permissions.set(app, "on" if action == "allow" else "off")
         self._apps_status_changed()
         self.wake.set()
+
+    # ------------------------------------------------------------ Continue: when the session goes out
+    def _watch_continue(self, connection: Gio.DBusConnection) -> None:
+        """Lock, windows, the shell's snapshots, sleep and the network (handoff.py)."""
+        flags = Gio.DBusSignalFlags.NONE
+        connection.signal_subscribe("org.gnome.ScreenSaver", "org.gnome.ScreenSaver", "ActiveChanged", "/org/gnome/ScreenSaver",
+                                    None, flags, lambda *a: self._lock_changed(bool(a[5].unpack()[0])))
+        connection.signal_subscribe("org.gnome.Shell", "org.gnome.Shell.Introspect", None, "/org/gnome/Shell/Introspect",
+                                    None, flags, self._introspect_signal)
+        connection.signal_subscribe("org.projectluma.Session", "org.projectluma.Session1", "SnapshotTaken", "/org/projectluma/Session",
+                                    None, flags, lambda *a: self._snapshot_taken(str(a[5].unpack()[0])))
+        connection.call("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "GetActive", None,
+                        GLib.VariantType("(b)"), Gio.DBusCallFlags.NO_AUTO_START, 5000, None, self._lock_state_read)
+        try:
+            system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            system.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
+                                    "/org/freedesktop/login1", None, flags, lambda *a: self._prepare_for_sleep(bool(a[5].unpack()[0])))
+            self._system = system
+            self._take_sleep_inhibitor()
+        except GLib.Error as error:
+            log.info("continue: no logind (%s); nothing goes out before sleep", error.message)
+        monitor = Gio.NetworkMonitor.get_default()
+        if not monitor.get_network_available():
+            self.network.clear()
+        monitor.connect("network-changed", self._network_changed)
+        self._monitor = monitor
+
+    def _lock_state_read(self, connection, result) -> None:
+        try:
+            self.handoff.set_locked(bool(connection.call_finish(result).unpack()[0]))
+        except GLib.Error:
+            pass            # no screen saver yet: unlocked until it says otherwise
+
+    def _continue_ready(self) -> bool:
+        sync = self.sync
+        return sync is not None and sync.account.activated() and sync.settings().get("enabled", True)
+
+    def _lock_changed(self, locked: bool) -> None:
+        self.handoff.set_locked(locked)
+        if locked:
+            return          # the shell's lock snapshot follows and goes out (SnapshotTaken)
+        # In use again: a fresh snapshot once the shell has asked for another device's session.
+        self._fresh_wanted = True
+        self._arm_gate()
+        self._arm_settle()
+
+    def _arm_gate(self) -> bool:
+        if self._gate_timer:
+            GLib.source_remove(self._gate_timer)
+        self._gate_timer = GLib.timeout_add(int(self.handoff.gate_remaining() * 1000) + 100, self._gate_timer_fired)
+        return False
+
+    def _gate_timer_fired(self) -> bool:
+        self._gate_timer = 0
+        return self._gate_passed()
+
+    def _gate_passed(self) -> bool:
+        if self._gate_timer:
+            GLib.source_remove(self._gate_timer)
+            self._gate_timer = 0
+        if self._fresh_wanted and self.handoff.may_snapshot():
+            self._fresh_wanted = False
+            # A moment after the offer's answer, so the shell compares it with its snapshot from before.
+            GLib.timeout_add(2000, lambda: self._take_snapshot() and False)
+        return False
+
+    def _arm_settle(self) -> None:
+        """At the end of the settle time, an empty desktop may end the published session."""
+        if self._settle_timer:
+            GLib.source_remove(self._settle_timer)
+        self._settle_timer = GLib.timeout_add(int(self.handoff.settle_remaining() * 1000) + 1000, self._settled)
+
+    def _settled(self) -> bool:
+        self._settle_timer = 0
+        self.pool.submit(self._publish_continue, "settled")
+        return False
+
+    def _introspect_signal(self, _conn, _sender, _path, _iface, signal, _params) -> None:
+        if signal not in ("WindowsChanged", "RunningApplicationsChanged") or not self.handoff.may_snapshot():
+            return
+        # Gathered for a moment; a stream of changes still gets a snapshot every few seconds.
+        now = time.monotonic()
+        if self._change_timer:
+            GLib.source_remove(self._change_timer)
+        else:
+            self._change_first = now
+        delay = min(handoff.CHANGE_SETTLE_MS, max(0, int((self._change_first - now) * 1000) + handoff.CHANGE_MAX_MS))
+        self._change_timer = GLib.timeout_add(delay, self._changes_settled)
+
+    def _changes_settled(self) -> bool:
+        self._change_timer = 0
+        if self.handoff.may_snapshot():
+            self._take_snapshot()
+        return False
+
+    def _take_snapshot(self) -> bool:
+        """Ask the shell for a snapshot; its SnapshotTaken sends it."""
+        if self.connection is None or not self._continue_ready():
+            return False
+
+        def done(connection, result) -> None:
+            try:
+                connection.call_finish(result)
+            except GLib.Error as error:
+                log.info("continue: the shell took no snapshot: %s", error.message)
+        self.connection.call("org.projectluma.Session", "/org/projectluma/Session", "org.projectluma.Session1", "Snapshot",
+                             GLib.Variant("(s)", ("handoff",)), GLib.VariantType("(s)"), Gio.DBusCallFlags.NO_AUTO_START,
+                             10000, None, done)
+        return True
+
+    def _snapshot_taken(self, reason: str) -> None:
+        if reason == "suspend":
+            self._suspend_snapshot.set()
+            return          # sent by _before_sleep, under the inhibitor
+        self.pool.submit(self._publish_continue, reason)
+
+    def _publish_continue(self, why: str) -> str:
+        if not self._continue_ready():
+            return "off"
+        started = time.monotonic()
+        try:
+            result = self.sync.sessions.publish()
+        except Offline:
+            self.handoff.pending = True
+            log.info("continue: offline after a %s snapshot; it goes out when the network is back", why)
+            return "offline"
+        except Exception:  # noqa: BLE001 - logged; the next snapshot or cycle tries again
+            log.exception("continue: publishing after a %s snapshot failed", why)
+            return "failed"
+        self.handoff.pending = False
+        if result != "current":
+            log.info("continue: %s after a %s snapshot (%d ms)", result, why, (time.monotonic() - started) * 1000)
+        return result
+
+    # -- sleep
+    def _take_sleep_inhibitor(self) -> None:
+        if self._system is None:
+            return
+        with self._sleep_lock:
+            if self._sleep_fd is not None:
+                return
+        try:
+            reply, fds = self._system.call_with_unix_fd_list_sync(
+                "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "Inhibit",
+                GLib.Variant("(ssss)", ("sleep", "Luma Connect Sync", "Sending the open windows to your other devices", "delay")),
+                GLib.VariantType("(h)"), Gio.DBusCallFlags.NONE, 5000, None, None)
+            fd = fds.get(reply.unpack()[0])
+        except GLib.Error as error:
+            log.info("continue: no sleep delay lock: %s", error.message)
+            return
+        with self._sleep_lock:
+            self._sleep_fd = fd
+
+    def _release_sleep(self) -> bool:
+        with self._sleep_lock:
+            fd, self._sleep_fd = self._sleep_fd, None
+        if fd is not None:
+            os.close(fd)
+        return False
+
+    def _prepare_for_sleep(self, start: bool) -> None:
+        if start:
+            self.handoff.suspending()
+            self.network.clear()
+            GLib.timeout_add(int(handoff.SLEEP_BUDGET_SECONDS * 1000), self._release_sleep)
+            threading.Thread(target=self._before_sleep, daemon=True, name="continue-sleep").start()
+            return
+        self.handoff.resumed()
+        self._take_sleep_inhibitor()
+        self._fresh_wanted = not self.handoff.locked
+        self._arm_gate()
+        self._arm_settle()
+        if self._monitor is None or self._monitor.get_network_available():
+            self.network.set()
+        self.pool.submit(self._publish_continue, "resume")      # a session that didn't go out before sleep
+        self.wake.set()
+
+    def _before_sleep(self) -> None:
+        """The shell's suspend snapshot, sent while logind waits (it rarely gets out: the network goes down now too)."""
+        try:
+            self._suspend_snapshot.wait(1.0)
+            self._suspend_snapshot.clear()
+            self._publish_continue("suspend")
+        finally:
+            GLib.idle_add(self._release_sleep)
+
+    def _network_changed(self, monitor, available: bool) -> None:
+        if not available:
+            self.network.clear()
+            return
+        was = self.network.is_set()
+        self.network.set()
+        if self.handoff.pending:
+            self.pool.submit(self._publish_continue, "network")
+        if not was:
+            self.wake.set()
 
     # ------------------------------------------------------------ callers and polkit
     def _pid(self, sender: str) -> int:
