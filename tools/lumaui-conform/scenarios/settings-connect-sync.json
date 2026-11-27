@@ -1,7 +1,7 @@
 {
  "app": "settings-connect-sync",
  "title": "Settings: Luma account › Sync",
- "about": "Luma Connect Sync in Settings (gnome-control-center 0111) against design-center daccee5, mockups/connect-sync/settings.html: Luma account › Sync drawn from tests/fixtures/settings-connect-sync.json (settings-v70 with CFSYNC: up to date, 1.8 of 5 GB, Kiln, Diskord, Tide, Recipe Box (uses the API), ThinkPad, Dell XPS 14, Pixel 9). As settings-overlay-perms: the reference is the page alone; its stage takes the Settings window's size (1180 x 1060, the page clipped below the title row as Settings' scroller clips it; the second state scrolled 600 px) with the page 680 px wide where the main island puts it; the sidebar and title row are left out of the GTK side.",
+ "about": "Luma Connect Sync in Settings (gnome-control-center 0111) against design-center ecde093, mockups/connect-sync/settings.html: Luma account › Sync drawn from tests/fixtures/settings-connect-sync.json (settings-v70 with CFSYNC: up to date, 1.8 of 5 GB, Kiln, Diskord, Tide, Recipe Box (uses the API), ThinkPad, Dell XPS 14, Pixel 9). As settings-overlay-perms: the reference is the page alone; its stage takes the Settings window's size (1180 x 1060, the page clipped below the title row and above the island's 8 px foot, as Settings' scroller clips it; the second state scrolled 600 px) with the page 680 px wide where the main island puts it; the sidebar and title row are left out of the GTK side.",
  "spec": {
   "root": "design-center",
   "url": "mockups/connect-sync/settings.html",
@@ -14,7 +14,7 @@
   },
   "before": [
    {
-    "eval": "(() => { if (matchMedia('(prefers-color-scheme: light)').matches) document.documentElement.dataset.mode = 'light'; const s = document.querySelector('#stage'); s.style.boxSizing = 'border-box'; s.style.width = '1180px'; s.style.height = '1060px'; s.style.minHeight = '0'; s.style.overflow = 'hidden'; s.style.margin = '0'; s.style.padding = '47px 0 0 364px'; const page = s.querySelector('.cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; const clip = document.createElement('div'); clip.id = 'cs-clip'; clip.style.height = '1013px'; clip.style.overflow = 'hidden'; page.before(clip); clip.append(page); })()",
+    "eval": "(() => { if (matchMedia('(prefers-color-scheme: light)').matches) document.documentElement.dataset.mode = 'light'; const s = document.querySelector('#stage'); s.style.boxSizing = 'border-box'; s.style.width = '1180px'; s.style.height = '1060px'; s.style.minHeight = '0'; s.style.overflow = 'hidden'; s.style.margin = '0'; s.style.padding = '47px 0 0 364px'; const page = s.querySelector('.cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; const clip = document.createElement('div'); clip.id = 'cs-clip'; clip.style.height = '1005px'; clip.style.overflow = 'hidden'; page.before(clip); clip.append(page); })()",
     "wait": 300
    }
   ]
@@ -201,7 +201,7 @@
  "states": [
   {
    "name": "sync",
-   "about": "Luma account › Sync, top: header, hero, What syncs, App data",
+   "about": "Luma account › Sync, top: header, hero, What syncs, Continue",
    "spec": [],
    "gtk": [
     {
@@ -213,10 +213,10 @@
   },
   {
    "name": "sync-lower",
-   "about": "The same page scrolled 392 px, inside its range now that What syncs lists six rows (design-center 49153a5; at 600 Settings stops at its end, about 495, where the reference keeps moving). The window's top edge runs through Apps installed's line, its title hidden: both sides name What syncs' card after that line, which no Settings row is named after (App data's row is a button named by what it shows), as at 600 before; Recovery key stays whole (at least 366): App data, Devices, Recovery key",
+   "about": "The same page scrolled 740 px (Settings stops at 800): the window's top edge falls in the gap between What syncs' note and Continue's title, so no row is cut; Recovery key stays whole: Continue, App data, Devices, Recovery key",
    "spec": [
     {
-     "eval": "(() => { document.querySelector('#stage .cfpage').style.marginTop = '-392px'; })()",
+     "eval": "(() => { document.querySelector('#stage .cfpage').style.marginTop = '-740px'; })()",
      "wait": 300
     }
    ],
@@ -224,7 +224,7 @@
     {
      "env": {
       "LUMA_SETTINGS_PAGE": "sync",
-      "LUMA_SETTINGS_SCROLL": "392"
+      "LUMA_SETTINGS_SCROLL": "740"
      }
     }
    ]
@@ -322,10 +322,10 @@
   },
   {
    "name": "newkey-lower",
-   "about": "The same page scrolled 344 px (the new-key page is shorter: no storage bar; the top edge runs through Apps installed's line, its title hidden, as in sync-lower; the last card stays whole at 343 and up): the held-requests line under Devices, Replaced today · not saved yet",
+   "about": "The same page scrolled 690 px (the new-key page is 50 px shorter: no storage bar; the top edge falls between What syncs' note and Continue's title, as in sync-lower; Settings stops at 722): the held-requests line under Devices, Replaced today · not saved yet",
    "spec": [
     {
-     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.settings('newkey', 2); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; page.style.marginTop = '-344px'; })()",
+     "eval": "(() => { document.querySelector('#stage .cfpage').outerHTML = CS.settings('newkey', 2); const page = document.querySelector('#stage .cfpage'); page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; page.style.marginTop = '-690px'; })()",
      "wait": 500
     }
    ],
@@ -335,7 +335,7 @@
       "LUMA_SETTINGS_PAGE": "sync",
       "LUMA_SETTINGS_SYNC_STATE": "newkey",
       "LUMA_SETTINGS_SYNC_HELD": "2",
-      "LUMA_SETTINGS_SCROLL": "344"
+      "LUMA_SETTINGS_SCROLL": "690"
      }
     }
    ]
