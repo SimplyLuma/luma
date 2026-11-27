@@ -1690,9 +1690,9 @@
     },
     "appearance_metrics": {
       "_doc": "Numbers that differ by appearance: a raised chip brightens on hover in dark and dims slightly in light (v70 .lstk:hover); sidebar rows and headings on a light frame are 600, 500 on a dark one (v70 light Solid and Frost :is(.si, .sh) 600).",
-      "light": {"frame_title_weight": 600, "hover_brightness": 0.98, "lit_light_opacity": 0.35, "lit_wash_alpha": 0.6},
-      "dark": {"frame_title_weight": 500, "hover_brightness": 1.07, "lit_light_opacity": 0.55, "lit_wash_alpha": 0.35},
-      "high_contrast": {"frame_title_weight": 500, "hover_brightness": 1.0, "lit_light_opacity": 0, "lit_wash_alpha": 0}
+      "light": {"island_title_weight": 600, "frame_title_weight": 600, "hover_brightness": 0.98, "lit_light_opacity": 0.35, "lit_wash_alpha": 0.6},
+      "dark": {"island_title_weight": 650, "frame_title_weight": 500, "hover_brightness": 1.07, "lit_light_opacity": 0.55, "lit_wash_alpha": 0.35},
+      "high_contrast": {"island_title_weight": 600, "frame_title_weight": 500, "hover_brightness": 1.0, "lit_light_opacity": 0, "lit_wash_alpha": 0}
     },
     "colors": {
       "light": {

@@ -883,7 +883,7 @@
     {
       "id": "connect-sync-card-names",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
-      "apps": ["settings-connect-sync"],
+      "apps": ["settings-connect-sync", "continue-settings-sync"],
       "reason": "settings.html draws switch rows as plain divs, so a card takes its first row's words as its name; in Settings that row is a switch named the same, and the comparator pairs the card with it. The card itself is drawn at the reference's size.",
       "subject": "^card \"(Apps installed|Offer windows from my other devices|Kiln|Off: each device keeps its own|On: your devices share one wallpaper)\"$",
       "prop": "^(size|position)$",
@@ -938,7 +938,7 @@
     {
       "id": "connect-sync-page-material",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
-      "apps": ["settings-connect-sync"],
+      "apps": ["settings-connect-sync", "continue-settings-sync"],
       "reason": "Review 1: Settings' material is canonical. settings.html (daccee5) draws the Sync pages on a flat page with its own card fill; Settings has its page wash and LumaUI's group cards. The cards' fill, and the fill of the tiles and tags on them (fill-1 over that material), only.",
       "subject": "^(card|box) \"[^\"]+\"$",
       "prop": "^(background|surface colour)$"
@@ -957,7 +957,7 @@
     {
       "id": "connect-sync-switch-rows",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
-      "apps": ["settings-connect-sync"],
+      "apps": ["settings-connect-sync", "continue-settings-sync"],
       "reason": "settings.html draws switch rows and navigation rows as plain divs; in Settings a row with a switch is a switch and a row that opens a page or a confirm is a button, named for the row. Those controls only.",
       "subject": "^(switch \"[^\"]+\"|button \"(All [0-9]+ apps|App data|Delete synced data)\")$",
       "prop": "^extra$"
@@ -985,9 +985,29 @@
       "max_delta": 16
     },
     {
+      "id": "connect-sync-phone-note-rewrap",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["continue-settings-sync"],
+      "states": ["sync-phone"],
+      "reason": "On a phone Continue's note fills its first line in Chromium (355.8 of 356 px); with hinted Figtree advances (about 3% wider) that line's last word moves to the second, so the first line is about 22 px shorter. That note's width only.",
+      "subject": "^text \"Only your computers and phones get your",
+      "prop": "^width$",
+      "max_delta": 24
+    },
+    {
+      "id": "connect-sync-phone-island-width",
+      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
+      "apps": ["continue-settings-sync"],
+      "states": ["sync-phone"],
+      "reason": "LumaUI's phone title island is as wide as its words; its summary (3 devices · end-to-end encrypted) is a Figtree run that hinted advances make about 1.5% wider in GTK, so the island's title is up to 3 px wider than the reference's. That card's width only.",
+      "subject": "^card \"Sync\"$",
+      "prop": "^size$",
+      "max_delta": 3
+    },
+    {
       "id": "connect-sync-whole-pixel-rows",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
-      "apps": ["settings-connect-sync"],
+      "apps": ["settings-connect-sync", "continue-settings-sync"],
       "reason": "settings.html's two-line rows are 53.7 px (fractional line boxes); Settings allocates whole pixels (54), so a card's rows drift by 0.3 px each, at most 4.5 px at the foot of What syncs.",
       "group": "row groups",
       "prop": "^(position|size)$",

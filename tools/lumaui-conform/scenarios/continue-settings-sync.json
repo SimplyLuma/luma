@@ -1,7 +1,7 @@
 {
  "app": "continue-settings-sync",
  "title": "Settings: Luma account › Sync at phone width",
- "about": "Luma account › Sync at phone width (gnome-control-center 0111, 0115) against design-center mockups/continue/settings.html?page=sync&posture=phone, drawn from tests/fixtures/settings-connect-sync.json: the whole page unscrolled in a 400×2400 window. The desktop states are settings-connect-sync's. Open: the reference draws the desktop page header at phone width; Settings draws LumaUI's phone title island, so the content sits 20 px higher.",
+ "about": "Luma account › Sync at phone width (gnome-control-center 0111, 0115) against design-center mockups/continue/settings.html?page=sync&posture=phone, drawn from tests/fixtures/settings-connect-sync.json: the whole page unscrolled in a 400×2400 window. The desktop states are settings-connect-sync's. The reference draws LumaUI's phone title island (design-center 97778e9), as Settings does.",
  "spec": {
   "root": "design-center",
   "url": "mockups/continue/settings.html?page=sync",

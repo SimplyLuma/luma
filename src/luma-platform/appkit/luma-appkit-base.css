@@ -1741,7 +1741,7 @@ image.lumaui-title-island-disclosure { -gtk-icon-size: 14px; color: @luma_frame_
 /* The island reads as the title row does: frame inks (crisp near-black in light), the title 600 in light, 650 in dark (luma-appkit-dark.css).
  * The two lines sit on v71's line-height 1.2 as CSS means it (18 and 14 px boxes, no gap); a GTK factor would multiply
  * the font's own line, and the window's label line height would win over a bare label selector. */
-label.lumaui-title-island-label { font-size: var(--lumaui-title-island-title-size); font-weight: var(--lumaui-title-island-light-title-weight); color: @luma_frame_ink; }
+label.lumaui-title-island-label { font-size: var(--lumaui-title-island-title-size); font-weight: var(--lumaui-island-title-weight); color: @luma_frame_ink; }   /* v71 K-NAV: 650 in dark, 600 on light's frame (appearance metrics) */
 label.lumaui-title-island-subtitle { font-size: var(--lumaui-title-island-subtitle-size); font-weight: var(--lumaui-title-island-subtitle-weight); color: @luma_muted; }   /* v71 islands' small: --ink-3 (light #6c6f73) */
 box.lumaui-title-island label.lumaui-title-island-label { line-height: var(--lumaui-title-island-title-line-height); }
 box.lumaui-title-island label.lumaui-title-island-subtitle { line-height: var(--lumaui-title-island-subtitle-line-height); }

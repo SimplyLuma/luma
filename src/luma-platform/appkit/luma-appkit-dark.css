@@ -13,5 +13,3 @@
     0 24px 56px -18px alpha(@luma_island_shadow, .82);
 }
 
-/* LumaUI v71 (K-NAV): the title island's title is 650 in dark (600 on light's frame, luma-appkit-base.css). */
-label.lumaui-title-island-label { font-weight: var(--lumaui-title-island-title-weight); }

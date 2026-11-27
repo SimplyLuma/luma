@@ -3851,6 +3851,7 @@
 .lumaui-w-700.lumaui-w-700, .lumaui-w-700.lumaui-w-700 label, window.luma-app-window label.lumaui-w-700.lumaui-w-700, window.luma-app-window .lumaui-w-700.lumaui-w-700 label { font-weight: 700; }
 .lumaui-w-750.lumaui-w-750, .lumaui-w-750.lumaui-w-750 label, window.luma-app-window label.lumaui-w-750.lumaui-w-750, window.luma-app-window .lumaui-w-750.lumaui-w-750 label { font-weight: 750; }
 :root {
+  --lumaui-island-title-weight: 600;
   --lumaui-frame-title-weight: 500;
   --lumaui-hover-brightness: 1;
   --lumaui-lit-light-opacity: 0;
