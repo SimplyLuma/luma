@@ -1,0 +1,105 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<node>
+  <!--
+    org.projectluma.Cast1: the Luma Cast session service (ADR-034).
+
+    Session bus name org.projectluma.Cast1, manager object /org/projectluma/Cast1,
+    sessions at /org/projectluma/Cast1/sessions/<n>. The full contract, with
+    option keys, device dictionary keys, states and error codes, is
+    docs/developer/platform/cast.md. Dictionaries may gain keys within version 1;
+    clients ignore keys they do not know.
+  -->
+  <interface name="org.projectluma.Cast1">
+    <property name="Discovering" type="b" access="read"/>
+    <property name="Session" type="o" access="read"/>
+    <property name="WifiDirectAvailable" type="b" access="read"/>
+    <property name="Version" type="u" access="read"/>
+    <property name="Capabilities" type="as" access="read"/>
+
+    <method name="StartDiscovery"/>
+    <method name="StopDiscovery"/>
+    <method name="GetDevices">
+      <arg name="devices" type="aa{sv}" direction="out"/>
+    </method>
+    <method name="Connect">
+      <arg name="device_id" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg name="session" type="o" direction="out"/>
+    </method>
+    <method name="ForgetDevice">
+      <arg name="device_id" type="s" direction="in"/>
+    </method>
+    <method name="SetPinned">
+      <arg name="device_id" type="s" direction="in"/>
+      <arg name="pinned" type="b" direction="in"/>
+    </method>
+    <method name="GetRememberedDevices">
+      <arg name="devices" type="aa{sv}" direction="out"/>
+    </method>
+    <method name="CastMedia">
+      <annotation name="org.gtk.GDBus.C.UnixFD" value="true"/>
+      <arg name="device_id" type="s" direction="in"/>
+      <arg name="media" type="a{sv}" direction="in"/>
+      <arg name="session" type="o" direction="out"/>
+    </method>
+
+    <signal name="DevicesChanged">
+      <arg name="added_or_changed" type="aa{sv}"/>
+      <arg name="removed_ids" type="as"/>
+    </signal>
+  </interface>
+
+  <interface name="org.projectluma.Cast1.Session">
+    <property name="DeviceId" type="s" access="read"/>
+    <property name="DeviceName" type="s" access="read"/>
+    <property name="DeviceKind" type="s" access="read"/>
+    <property name="State" type="s" access="read"/>
+    <property name="Source" type="s" access="read"/>
+    <property name="Connector" type="s" access="read"/>
+    <property name="AppId" type="s" access="read"/>
+    <property name="Optimize" type="s" access="read"/>
+    <property name="Audio" type="s" access="read"/>
+    <property name="ErrorCode" type="s" access="read"/>
+    <property name="ErrorMessage" type="s" access="read"/>
+    <property name="CapturedConnectors" type="as" access="read"/>
+    <property name="PrivacyCurtain" type="b" access="read"/>
+    <property name="WindowIds" type="at" access="read"/>
+    <property name="AudioOutput" type="s" access="read"/>
+    <property name="Resolution" type="(uu)" access="read"/>
+    <property name="Framerate" type="d" access="read"/>
+    <property name="Codec" type="s" access="read"/>
+    <property name="HardwareEncoding" type="b" access="read"/>
+    <property name="StartedAt" type="x" access="read"/>
+    <property name="Stats" type="a{sv}" access="read"/>
+    <property name="Media" type="a{sv}" access="read"/>
+
+    <method name="Change">
+      <arg name="options" type="a{sv}" direction="in"/>
+    </method>
+    <method name="Stop"/>
+    <method name="SubmitCode">
+      <arg name="code" type="s" direction="in"/>
+    </method>
+    <method name="CancelPairing"/>
+    <method name="SetPrivacyCurtain">
+      <arg name="active" type="b" direction="in"/>
+      <arg name="reason" type="s" direction="in"/>
+    </method>
+    <method name="MediaControl">
+      <arg name="action" type="s" direction="in"/>
+      <arg name="arguments" type="a{sv}" direction="in"/>
+    </method>
+
+    <signal name="CodeRequested">
+      <arg name="mode" type="s"/>
+      <arg name="code" type="s"/>
+      <arg name="digits" type="u"/>
+    </signal>
+    <signal name="Ended">
+      <arg name="error_code" type="s"/>
+      <arg name="message" type="s"/>
+    </signal>
+  </interface>
+</node>

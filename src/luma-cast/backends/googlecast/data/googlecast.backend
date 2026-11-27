@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+[Backend]
+Name=googlecast
+BusName=org.projectluma.Cast1.Backend.GoogleCast
+Protocols=googlecast
