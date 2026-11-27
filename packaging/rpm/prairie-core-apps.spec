@@ -53,6 +53,8 @@ BuildRequires:  pipewire-pulseaudio
 BuildRequires:  libX11
 BuildRequires:  libXtst
 Requires:       google-figtree-fonts
+# Notes edits a page live with the person's other devices when pycrdt is installed; whole pages otherwise.
+Recommends:     python3-pycrdt
 Requires:       evolution-data-server
 Requires:       gtk4 >= 4.22
 Requires:       ibm-plex-mono-fonts
@@ -323,7 +325,7 @@ timeout 120s xvfb-run -a --server-args="-screen 0 1920x1080x24" dbus-run-session
 rm -rf "$username_root"
 # Luma Hub sync engine: exporter, shared lists/photos, Tide sources, messages/calls logs,
 # and which install (system package or Flatpak) of each synced app it targets.
-for unit in connect_sync_unit connect_profile_unit connect_shared_unit connect_tide_unit connect_messages_unit messages_cloud_unit connect_leaf_unit messages_accounts_unit connect_installs_unit connect_notes_unit connect_watch_unit notes_model_unit connect_calendar_unit collaboration_recipients_unit collaboration_ownership_unit collaboration_transport_unit collaboration_generation_unit phone_shared_data_unit; do
+for unit in connect_sync_unit connect_profile_unit connect_shared_unit connect_tide_unit connect_messages_unit messages_cloud_unit connect_leaf_unit messages_accounts_unit connect_installs_unit connect_notes_unit connect_watch_unit notes_model_unit notes_crdt_unit connect_calendar_unit collaboration_recipients_unit collaboration_ownership_unit collaboration_transport_unit collaboration_generation_unit phone_shared_data_unit; do
   env PYTHONPATH=%{buildroot}%{python3_sitelib} HOME=$(mktemp -d) python3 tests/$unit.py
 done
 # Notes invitation kinds, readonly recovery and live metadata invalidation.

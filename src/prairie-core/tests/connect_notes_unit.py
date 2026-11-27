@@ -18,7 +18,7 @@ import time
 import unittest
 from unittest import mock
 
-from prairie_apps import connect_notes, connect_sync
+from prairie_apps import connect_notes, connect_sync, notes_crdt
 from prairie_apps.connect_notes import CONFLICT_SUFFIX, NotesDeltaSync, local_etag, note_etag
 from prairie_apps.connect_sync import HubResponseError
 from prairie_apps.notes_attachments import attachments_directory, store_picture
@@ -709,6 +709,51 @@ class PullTests(unittest.TestCase):
         for device in (self.laptop, self.phone):
             self.assertEqual(device.copies(), [f"Plan{CONFLICT_SUFFIX}"], f"one copy on the {device.name}")
         self.assertEqual(sum(1 for row in self.hub.notes.values() if not row["deleted"]), 2)
+
+    def live_write(self, device, note_id: str, title: str, body: str, doc):
+        """A save from Notes on a live page: the page and its document, one version recorded."""
+        from dataclasses import replace
+        doc.set_content(title, body, ())
+        current = device.store.get_note(note_id)
+        doc.record_version(local_etag(replace(current, title=title, body=body, runs=())), device.name)
+        return device.store.update_note(note_id, title=title, body=body,
+                                        page_state=(doc.state(), doc.state_vector(), doc.version_index()))
+
+    @unittest.skipUnless(notes_crdt.available(), "pycrdt is not installed")
+    def test_live_pages_merge_and_never_make_copies(self) -> None:
+        """Both devices typed into a live page at once: the documents merged (the live channel), each saved
+        its own moment of it, and sync, seeing a version the document holds, keeps no copy."""
+        note = self.laptop.write("Plan", "original")
+        self.laptop.sync()
+        self.phone.sync()
+        laptop_doc = notes_crdt.PageDoc.genesis(note.id, "Plan", "original", ())
+        phone_doc = notes_crdt.PageDoc(laptop_doc.state())
+        self.live_write(self.phone, note.id, "Plan", "original, phone", phone_doc)
+        self.phone.sync()
+        laptop_doc.apply_update(phone_doc.update_since(laptop_doc.state_vector()))
+        self.live_write(self.laptop, note.id, "Plan", "laptop: original, phone", laptop_doc)
+        self.laptop.sync()
+        self.phone.sync()
+        phone_doc.apply_update(laptop_doc.update_since(phone_doc.state_vector()))
+        self.live_write(self.phone, note.id, "Plan", phone_doc.materialize()[1], phone_doc)
+        for _ in range(3):
+            self.phone.sync()
+            self.laptop.sync()
+        for device in (self.laptop, self.phone):
+            self.assertEqual(device.copies(), [], device.name)
+            self.assertEqual(device.pages(), {"Plan": "laptop: original, phone"}, device.name)
+
+    @unittest.skipUnless(notes_crdt.available(), "pycrdt is not installed")
+    def test_a_live_page_still_keeps_a_copy_of_a_version_from_a_device_without_documents(self) -> None:
+        note = self.laptop.write("Plan", "original")
+        self.laptop.sync()
+        self.phone.sync()
+        self.phone.write("Plan", "edited on an older phone", note.id)      # no document there
+        self.phone.sync()
+        doc = notes_crdt.PageDoc.genesis(note.id, "Plan", "original", ())
+        self.live_write(self.laptop, note.id, "Plan", "edited live on the laptop", doc)
+        self.assertIn("kept 1 other copy", self.laptop.sync())
+        self.assertEqual(self.laptop.copies(), [f"Plan{CONFLICT_SUFFIX}"])
 
     def test_a_page_deleted_elsewhere_and_unchanged_here_is_removed_here(self) -> None:
         note = self.laptop.write("Old list", "done")
