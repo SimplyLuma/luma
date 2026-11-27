@@ -29,7 +29,7 @@ CATEGORIES = (
     ("things", "photos", "Photos", "org.projectluma.Photos", "prairie", ("photos",)),
     ("things", "contacts", "Contacts", "org.projectluma.Contacts", "prairie", ("contacts",)),
     ("things", "calendar", "Calendar", "org.projectluma.Calendar", "prairie", ("calendar",)),
-    ("things", "tasks", "Tasks", "org.projectluma.Tasks", "none", ()),
+    ("things", "tasks", "Tasks", "org.projectluma.Tasks", "prairie", ("tasks",)),
     ("things", "clocks", "Clocks", "org.projectluma.Clock", "prairie", ("world-clocks",)),
     ("things", "weather", "Weather", "org.projectluma.Weather", "prairie", ("weather-places",)),
     ("things", "books", "Books", "org.projectluma.Leaf", "prairie", ("leaf-books",)),
@@ -184,6 +184,8 @@ class Overview:
                                               "from_name": next((m["name"] for m in members if m["device"] == attention.get("from")), None)}
                     elif cid in settings_sync.CATEGORIES and row["state"] != "soon":
                         row["last_success_at"] = (self.sync.local.get("settings_last") or {}).get("at")
+            if engine == "prairie" and not any(s in here_services for s in services):
+                row["state"], row["devices"] = "soon", {m["device"]: "soon" for m in members}   # this Prairie doesn't sync it yet
             for m in members:
                 if cid in NOT_ON_TV and forms.get(m["device"]) == "tv":
                     row["devices"][m["device"]] = "na"
