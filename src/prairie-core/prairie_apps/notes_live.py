@@ -293,10 +293,11 @@ class LivePage:
         if self.doc.set_content(title, body, runs, origin=LOCAL):
             self._queue(self.doc.update_since(sv))
 
-    def _queue(self, update: bytes) -> None:
+    def _queue(self, update: bytes, durable: bool = True) -> None:
         self.outbox.append(update)
         self.changed_at = time.monotonic()
-        self._mark_dirty()
+        if durable:
+            self._mark_dirty()
         if not self.in_flight and not self.batch_source:
             self.batch_source = GLib.timeout_add(BATCH_MS if len(self.outbox) == 1 else 0, self._send_batch)
 
@@ -480,7 +481,8 @@ class LivePage:
         sv = self.doc.state_vector()
         self.doc.record_version(etag, self.device or "this-device")
         if self.doc.state_vector() != sv:
-            self._queue(self.doc.update_since(sv))
+            # Peers learn the version now; the account's copy takes it with the next edit's commit.
+            self._queue(self.doc.update_since(sv), durable=False)
         return self.doc.state(), self.doc.state_vector(), self.doc.version_index()
 
     def _mark_dirty(self) -> None:
