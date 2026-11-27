@@ -1800,6 +1800,16 @@ class NotesWindow(AppWindow):
         return False
 
 
+def _restore_kit():
+    """luma_appkit.restore (LumaUI API level 15), or None on an older Luma
+    Platform runtime: Notes then opens a fresh window instead of failing."""
+    try:
+        from luma_appkit import restore
+    except ImportError:
+        return None
+    return restore
+
+
 class NotesApplication(Adw.Application):
     def __init__(self) -> None:
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_OPEN)
@@ -1810,9 +1820,10 @@ class NotesApplication(Adw.Application):
         install_appkit()
         _install_notes_style()
         # The note shown and the files open come back after a restart and on
-        # other devices (ADR-055).
-        from luma_appkit import restore
-        restore.enable(self, self._restore_window)
+        # other devices (ADR-055), where the Platform has luma_appkit.restore.
+        restore = _restore_kit()
+        if restore is not None:
+            restore.enable(self, self._restore_window)
 
     def _restore_window(self, key: str, state: dict) -> None:
         if key.startswith("file:"):
@@ -1828,8 +1839,8 @@ class NotesApplication(Adw.Application):
         window.present()
 
     def do_activate(self) -> None:
-        from luma_appkit import restore
-        if not self.get_windows() and restore.restore(self):
+        restore = _restore_kit()
+        if not self.get_windows() and restore is not None and restore.restore(self):
             return
         from .notes_lumaui import NotesLumaWindow
         window = next((window for window in self.get_windows() if isinstance(window, NotesWindow)), None)

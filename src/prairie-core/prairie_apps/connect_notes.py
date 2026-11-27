@@ -29,6 +29,13 @@ a person's own machine, say) without the device changing how it talks.
   as ``note_image_too_large`` (413) is never retried, and Notes offers to
   shrink it. Text keeps syncing either way. A page restored from Recently
   Deleted goes up again, and the host names any picture it has since swept.
+  The host only names missing pictures for pages it is sent, so each picture
+  this device's pages use is also checked against the host (``HEAD``), once
+  and again every day, and one the host lacks goes up: a page sent before
+  the host kept pictures, or whose picture never made it, is not left without.
+- A picture the host does not have (404) never keeps a page out: the page is
+  taken with that picture shown as missing, and the picture is asked for
+  again every few minutes until the device that has it sends it.
 - Only what changed since the last acknowledgement travels, in one request.
 - Changes travel both ways. Before sending, the device asks whether the
   account moved since it last looked; if so it reads the host's pages and
@@ -67,6 +74,15 @@ MAX_KEPT_VERSIONS = 1000
 # While pictures wait for storage, how often the host is asked how much of
 # it is in use (a removed picture here retries at once, without asking).
 USAGE_RECHECK_SECONDS = 600
+# How often a picture this device's pages use is checked against the host,
+# and at most how many are checked in one pass.
+BLOB_RECHECK_SECONDS = 24 * 3600
+MAX_BLOB_CHECKS = 50
+# How often a picture the host did not have is asked for again.
+ABSENT_RECHECK_SECONDS = 600
+# What fetching a picture came to: here now, try again later (the page waits),
+# or the host does not have it (the page is taken without it).
+PICTURE_HERE, PICTURE_LATER, PICTURE_ABSENT = "here", "later", "absent"
 # The host's pages are read again at least this often even when the account
 # revision says nothing moved.
 FULL_PULL_SECONDS = 900
@@ -195,6 +211,10 @@ class NotesDeltaSync:
         record.setdefault("blobs", {})
         # "<note id>|<etag>" of every host version kept here as an other copy.
         record.setdefault("kept", [])
+        # Pictures used here that the host was seen to hold: {sha256: checked at}.
+        record.setdefault("on_host", {})
+        # Pictures of pages taken without them, the host not having them: {sha256: asked at}.
+        record.setdefault("absent", {})
         return record
 
     def _bootstrap(self) -> None:
@@ -228,6 +248,7 @@ class NotesDeltaSync:
                     totals[key] += counts[key]
                 if not counts["conflicts"]:
                     break
+            self._check_host_pictures()
             totals["uploaded"] += self._upload_pending()
         finally:
             self._publish_status()
@@ -320,6 +341,7 @@ class NotesDeltaSync:
         counts = {"received": 0, "removed": 0, "kept": 0}
         record = self.record
         acked: dict[str, dict] = record["notes"]
+        self._retry_absent()
         if not record.get("pull_migrated"):
             # Before the host kept pages for the whole account, a change to a
             # page another device had made was refused and parked. Such a
@@ -416,9 +438,17 @@ class NotesDeltaSync:
         again on the next pull and nothing is sent for it meanwhile."""
         note_id, etag = item["id"], item["etag"]
         attachments = [sha for sha in item.get("attachments", []) or [] if _is_sha(sha)]
-        if not all(self._fetch_picture(sha) for sha in attachments):
+        fetched = {sha: self._fetch_picture(sha) for sha in attachments}
+        if PICTURE_LATER in fetched.values():
             _log(f"notes: page {note_id} waits for a picture from the host")
             return False
+        absent = [sha for sha, state in fetched.items() if state == PICTURE_ABSENT]
+        if absent:
+            # The host has the page but not the picture (the device that has
+            # it has not sent it): the page comes now, the picture when it can.
+            _log(f"notes: page {note_id} taken without {len(absent)} picture(s) the host does not have yet")
+            for sha in absent:
+                self.record["absent"][sha] = self.clock()
         title, body = _clean_note_title(str(item.get("title", ""))), item["body"]
         folder = item.get("folder_id") if isinstance(item.get("folder_id"), str) else None
         favorite = bool(item.get("favorite"))
@@ -449,11 +479,12 @@ class NotesDeltaSync:
                 return found.name
         return None
 
-    def _fetch_picture(self, sha: str) -> bool:
-        """Have the picture here, fetching it from the host if need be."""
+    def _fetch_picture(self, sha: str) -> str:
+        """Have the picture here, fetching it from the host if need be:
+        PICTURE_HERE, PICTURE_LATER, or PICTURE_ABSENT when the host has none."""
         from .connect_sync import ConnectError, HubResponseError
         if self._picture_name(sha):
-            return True
+            return PICTURE_HERE
         self.attachments.mkdir(mode=0o700, parents=True, exist_ok=True)
         temporary = self.attachments / f".incoming-{sha}"
         try:
@@ -461,17 +492,17 @@ class NotesDeltaSync:
             data = temporary.read_bytes()
             if hashlib.sha256(data).hexdigest() != sha:
                 _log(f"notes: the host's picture {sha[:12]} did not match its name; not kept")
-                return False
+                return PICTURE_LATER
             store_picture(data, self.attachments)
-            return True
+            return PICTURE_HERE
         except HubResponseError as error:
             if error.status == 429 or error.status >= 500:
                 raise
             _log(f"notes: the host could not give picture {sha[:12]}: {error}")
-            return False
+            return PICTURE_ABSENT if error.status in (404, 410) else PICTURE_LATER
         except (ConnectError, PictureError, OSError) as error:
             _log(f"notes: picture {sha[:12]} could not be fetched: {error}")
-            return False
+            return PICTURE_LATER
         finally:
             try:
                 os.unlink(temporary)
@@ -514,15 +545,73 @@ class NotesDeltaSync:
         order += [sha for sha in sorted(set(attachments)) if sha not in order]
         local_files = {run['start'] for run in runs if run.get('style') == 'file'}
         slots = [index for index, char in enumerate(body) if char == OBJECT and index not in local_files]
+        absent = self.record["absent"]
         for index, sha in zip(slots, order):
             name = self._picture_name(sha)
             if name is None:
-                continue
+                if sha not in absent:
+                    continue
+                # Not here yet: Notes shows it as missing, and finds the file
+                # by its content address whatever its type once it arrives.
+                name = f"{sha}.png"
             run = {"start": index, "end": index + 1, "style": "image", "src": name}
             if sha in widths:
                 run["width"] = widths[sha]
             runs.append(run)
         return tuple(sorted(runs, key=lambda run: (run["start"], run["end"])))
+
+    def _retry_absent(self) -> None:
+        """Ask again, every few minutes, for the pictures of pages taken
+        without them."""
+        absent: dict[str, float] = self.record["absent"]
+        for sha in sorted(absent):
+            if self.clock() - float(absent[sha] or 0) < ABSENT_RECHECK_SECONDS:
+                continue
+            state = self._fetch_picture(sha)
+            if state == PICTURE_HERE:
+                del absent[sha]
+            else:
+                absent[sha] = self.clock()
+
+    def _check_host_pictures(self) -> None:
+        """Owe the host every picture used here that it does not hold.
+
+        The host names missing pictures only for pages it is sent; a page sent
+        before it kept pictures, or whose picture upload was lost, would never
+        be asked for again. Each picture kept here is checked once, and again
+        daily, a few dozen per pass.
+        """
+        from .connect_sync import ConnectError, HubResponseError
+        exists = getattr(self.http, "exists", None)
+        record = self.record
+        on_host: dict[str, float] = record["on_host"]
+        for sha in list(on_host):
+            if sha not in self._referenced:
+                del on_host[sha]
+        for sha in list(record["absent"]):
+            if sha not in self._referenced:
+                del record["absent"][sha]
+        if exists is None:
+            return
+        owed = record["blobs"]
+        checked = 0
+        for sha in sorted(self._referenced):
+            if checked >= MAX_BLOB_CHECKS:
+                break
+            if sha in owed or self.clock() - float(on_host.get(sha, 0) or 0) < BLOB_RECHECK_SECONDS:
+                continue
+            if self._picture_name(sha) is None:
+                continue  # Not kept here: nothing this device could send.
+            checked += 1
+            try:
+                held = exists(f"{self.address}/api/hub/sync/notes/blobs/{sha}", token=self.token)
+            except (ConnectError, HubResponseError):
+                return  # Asked again on a later pass.
+            if held:
+                on_host[sha] = self.clock()
+            else:
+                _log(f"notes: the host lacks picture {sha[:12]} used here; sending it")
+                owed.setdefault(sha, {"reason": ""})
 
     def _refused(self, conflict: dict, bases: dict, pending_sent: dict, trashed) -> bool:
         """A change that named the very version the host holds, and was still
@@ -677,6 +766,7 @@ class NotesDeltaSync:
                     break
                 continue
             del owed[sha]
+            self.record["on_host"][sha] = self.clock()
             count += 1
         return count
 

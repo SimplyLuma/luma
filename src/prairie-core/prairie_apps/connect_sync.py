@@ -340,6 +340,17 @@ class HubClient:
             decoded = {}
         return decoded if isinstance(decoded, dict) else {}
 
+    def exists(self, url: str, *, token: str = "") -> bool:
+        """HEAD: whether the hub holds what the URL names (200) or not (404)."""
+        try:
+            with self._open(Request(url, method="HEAD", headers=self._headers(token)), None) as response:
+                response.read()
+        except HubResponseError as error:
+            if error.status == 404:
+                return False
+            raise
+        return True
+
     def download(self, url: str, destination: Path, *, token: str = "") -> None:
         with self._open(Request(url, headers=self._headers(token)), max(self.timeout, 300)) as response:
             with open(destination, "wb") as stream:

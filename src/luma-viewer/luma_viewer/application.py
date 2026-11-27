@@ -1415,6 +1415,16 @@ class ViewerWindow(ViewerUI, AppWindow):
         about.present(self)
 
 
+def _restore_kit():
+    """luma_appkit.restore (LumaUI API level 15), or None on an older Luma
+    Platform runtime: Viewer then opens a fresh window instead of failing."""
+    try:
+        from luma_appkit import restore
+    except ImportError:
+        return None
+    return restore
+
+
 class ViewerApplication(Adw.Application):
     def __init__(self) -> None:
         super().__init__(application_id=APP_ID,
@@ -1428,9 +1438,11 @@ class ViewerApplication(Adw.Application):
         install_lumaui()
         _install_viewer_style()
         _install_icon_path()
-        # Windows come back after a restart and on other devices (ADR-055).
-        from luma_appkit import restore
-        restore.enable(self, self._restore_window)
+        # Windows come back after a restart and on other devices (ADR-055),
+        # where the Platform has luma_appkit.restore.
+        restore = _restore_kit()
+        if restore is not None:
+            restore.enable(self, self._restore_window)
 
     def _restore_window(self, key, state) -> None:
         window = ViewerWindow(self, state.get("path", ""))
@@ -1445,8 +1457,9 @@ class ViewerApplication(Adw.Application):
         self.do_activate()
 
     def do_activate(self) -> None:
-        from luma_appkit import restore
-        if not self.opening and self.props.active_window is None and restore.restore(self):
+        restore = _restore_kit()
+        if (not self.opening and self.props.active_window is None and restore is not None
+                and restore.restore(self)):
             return
         window = self.props.active_window
         if window is None:
