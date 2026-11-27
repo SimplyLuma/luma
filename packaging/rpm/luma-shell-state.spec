@@ -2,7 +2,7 @@
 
 Name:           luma-shell-state
 Version:        0.2.0
-Release:        1.luma.43%{?dist}
+Release:        1.luma.44%{?dist}
 Summary:        Shared Project Luma shell-state contract
 License:        Apache-2.0
 URL:            https://project-luma.local/
@@ -174,7 +174,7 @@ PYTHONPYCACHEPREFIX=%{_builddir}/luma-state-check-pycache python3 -m py_compile 
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
-* Thu Nov 26 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+* Thu Nov 26 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.44
 - /usr/bin/gnome-control-center is admitted only on a connection that owns
   org.gnome.Settings, as the shells must own theirs.
 
