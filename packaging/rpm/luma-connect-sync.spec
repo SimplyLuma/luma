@@ -88,6 +88,19 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- An app removed on a device stays removed there; a list that can't be read,
+  or every app gone at once, is not taken as removals.
+- An app with no build for this device's CPU says "No ARM version yet" (or
+  x86) and is looked for again every 12 hours. App data compares app
+  versions, then build dates within one release; Flatpak dates are UTC.
+- The receiver's never-sync list wins over an older sender's manifest.
+- Chat, call, remote-access and self-syncing apps keep their folders on
+  their device; Chromium and Electron cookies, sessions and caches,
+  LevelDB locks and machine ids never sync.
+- A phone's device tree chassis-type makes it a handheld.
+- toolkit-accessibility no longer syncs (programs set it).
+
 * Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.14
 - The "new recovery key" notice says why: a key the person asked for reads
   "You made a new recovery key", not that a device was removed. The notice
