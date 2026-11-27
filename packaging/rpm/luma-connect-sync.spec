@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.14%{?dist}
+Release:        1.luma.15%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -33,6 +33,9 @@ Requires:       flatpak
 Requires:       polkit
 # ADR-052 store apps are rebuilt on the receiving device by its installer.
 Recommends:     luma-application-installer
+# Continuity Camera (ADR-061): camera nodes and H.264 through GStreamer and PipeWire.
+Recommends:     pipewire-gstreamer
+Recommends:     gstreamer1-plugins-bad-free
 
 %description
 The user service luma-connect-syncd and the luma-connect-sync command
@@ -54,7 +57,6 @@ install -D -m 0755 bin/luma-connect-syncd %{buildroot}%{_bindir}/luma-connect-sy
 install -D -m 0644 data/luma-connect-syncd.service %{buildroot}%{_userunitdir}/luma-connect-syncd.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
-%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
 install -D -m 0644 data/org.projectluma.ConnectSync1.Overview.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
 install -D -m 0644 data/org.projectluma.impl.portal.Sync.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
 install -d %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api
@@ -84,12 +86,23 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_userunitdir}/luma-connect-syncd.service
 %{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 %{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
+%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
 %{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
 %{_datadir}/luma-connect-sync/
 %{_datadir}/polkit-1/actions/org.projectluma.connect-sync.policy
 %{_datadir}/luma/sync/
 
 %changelog
+* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.15
+- Continuity Camera (ADR-061): a handheld offers its cameras to the
+  account's computers in an end-to-end encrypted camera zone; a computer
+  asks for one and shows it as a PipeWire camera ("Surface Camera") that
+  the camera portal, browsers and Snapshot list. The stream is H.264 over
+  mutually pinned TLS 1.3 on the LAN, hardware-encoded where the handheld
+  can. ListCameras, UseCamera, StopCamera, SetCameraOffer and
+  CamerasChanged on org.projectluma.ConnectSync1, for the Shell and
+  Settings only.
+
 * Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.14
 - The "new recovery key" notice says why: a key the person asked for reads
   "You made a new recovery key", not that a device was removed. The notice
