@@ -71,6 +71,7 @@ class Entry:
     schema: str
     app: str
     classes: tuple[str, ...]
+    match: tuple[tuple[str, str], ...] = ()       # more attributes the item must have (e.g. kind = "stream-key")
 
 
 def allow_list(folders: list[Path] | None = None) -> list[Entry]:
@@ -92,7 +93,9 @@ def allow_list(folders: list[Path] | None = None) -> list[Entry]:
                 if not isinstance(schema, str) or not schema:
                     continue
                 classes = tuple(c for c in table.get("classes", ("computer", "handheld")) if c in CLASSES)
-                out.append(Entry(schema, str(table.get("app") or ""), classes))
+                match = table.get("match") if isinstance(table.get("match"), dict) else {}
+                out.append(Entry(schema, str(table.get("app") or ""), classes,
+                                 tuple(sorted((str(k), str(v)) for k, v in match.items() if k != SCHEMA))))
     return out
 
 
@@ -181,7 +184,7 @@ class Passwords:
         return True
 
     def _searches(self) -> list[dict[str, str]]:
-        return [{MARK: MARK_ON}] + [{SCHEMA: e.schema} for e in self.entries()]
+        return [{MARK: MARK_ON}] + [{SCHEMA: e.schema, **dict(e.match)} for e in self.entries()]
 
     def _local(self, names: dict[str, dict]) -> dict[str, dict]:
         """name -> item, for every syncable item here and every item synced before (found by its attributes)."""

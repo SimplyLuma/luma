@@ -186,6 +186,24 @@ class PasswordTests(Base):
             self.assertIsNone(passwords.never({SCHEMA: entry.schema}), entry.schema)
             self.assertNotIn("tv", entry.classes)
 
+    def test_a_listed_schema_can_ask_for_one_kind_of_item(self) -> None:
+        entries = [Entry("org.example.Stream", "org.example.Stream", ("computer",), (("kind", "stream-key"),))]
+        self.p["a"]._entries = entries
+        k = self.keyrings["a"]
+        k.add("Key", {SCHEMA: "org.example.Stream", "account": "main", "kind": "stream-key"}, "live_123")
+        k.add("Sign-in", {SCHEMA: "org.example.Stream", "account": "main", "kind": "oauth"}, "refresh-token")
+        self.p["a"].run()
+        self.a.engine.fetch(passwords.ZONE)
+        sent = repr([v for _n, (_ver, v, _w) in self.a.engine.all(passwords.ZONE).items()])
+        self.assertIn("live_123", sent)
+        self.assertNotIn("refresh-token", sent)
+
+    def test_streamy_keys_are_listed_and_its_sign_ins_are_not(self) -> None:
+        folder = Path(__file__).resolve().parent.parent / "data/sync/keychain.d"
+        streamy = [e for e in passwords.allow_list([folder]) if e.app == "org.projectluma.Streamy"]
+        self.assertEqual({e.schema for e in streamy}, {"org.projectluma.Streamy", "org.projectluma.Streamy.Destination"})
+        self.assertTrue(all(dict(e.match) == {"kind": "stream-key"} and e.classes == ("computer",) for e in streamy))
+
 
 APP_ATTR = passwords.APP
 
