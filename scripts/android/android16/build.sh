@@ -44,28 +44,11 @@ lld="$PWD/prebuilts/clang/host/linux-x86/$clangver/bin/ld.lld"
 [ -x "$lld" ] || { echo "no prebuilt ld.lld at $lld"; exit 1; }
 ln -sf "$lld" /usr/bin/ld.lld
 bash /luma/scripts/android/android16/mesa-host-tools.sh "$PWD/external/mesa3d" /out/mesa-host-tools
-# acls <dir> strip|strip-dir|check: remove or count POSIX ACL xattrs (strip-dir: that folder only).
-acls() { python3 - "$1" "$2" <<'PY'
-import os, sys
-root, mode = sys.argv[1], sys.argv[2]
-n = 0
-walk = [(root, [], [])] if mode == "strip-dir" else os.walk(root)
-for d, dirs, files in walk:
-    for p in [d] + [os.path.join(d, f) for f in files]:
-        for a in ("system.posix_acl_access", "system.posix_acl_default"):
-            try:
-                if mode.startswith("strip"): os.removexattr(p, a, follow_symlinks=False)
-                else: os.getxattr(p, a, follow_symlinks=False)
-                n += 1
-            except OSError: pass
-print(f"posix ACLs {mode}: {n} under {root}")
-sys.exit(1 if mode == "check" and n else 0)
-PY
-}
+acls() { python3 /luma/scripts/android/android16/acls.py "$@"; }
 # The project folder carries default ACLs (other::---). Anything created under out/ inherits them, and
 # mkfs.erofs packs them: build_image.py stages the system image in a mkdtemp folder under out/soong/.temp.
 # Inside Android the ACL wins over fs_config modes, so non-root services cannot exec. Drop the default
-# ACLs where build outputs and temp folders are created, and check the finished image itself.
+# ACLs where build outputs and temp folders are created. run-build.sh checks the finished image.
 mkdir -p out/target/product out/soong/.temp
 acls out strip-dir
 acls out/soong strip-dir
@@ -87,11 +70,6 @@ mkdir -p /out
 for i in system vendor; do
   if [ "$(head -c4 "$out/$i.img" | od -An -tx4 | tr -d ' ')" = ed26ff3a ]; then simg2img "$out/$i.img" "/out/$i.img"; else cp "$out/$i.img" /out/; fi
 done
-x=out/acl-check
-rm -rf "$x"
-fsck.erofs --extract="$x" --xattrs /out/system.img >/dev/null
-acls "$x" check || { rm -rf "$x"; echo "system.img carries POSIX ACLs"; exit 1; }
-rm -rf "$x"
 (cd /out && sha256sum system.img vendor.img > SHA256SUMS)
 printf 'BASE=LineageOS 23.2 9776e518 + Waydroid-ATV dd850b3d (pinned, proprietary projects excluded)\nLUNCH=%s\nKEYMINT=android.hardware.security.keymint-service.luma\nSIGNED=%s\n' "${LUMA_LUNCH:-lineage_waydroid_arm64_only-bp4a-user}" "$cert" > /out/BUILD-INFO
 echo BUILD-OK

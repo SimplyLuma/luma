@@ -43,3 +43,8 @@ if [ -n "${GO:-}" ]; then
 fi
 luma-heavy podman run "${common[@]}" --cgroup-parent luma-heavy.slice --memory 44g --cpus "${CPUS:-12}" \
   localhost/luma-android16-builder:3 bash /luma/scripts/android/android16/build.sh
+# fsck.erofs cannot extract SELinux labels onto the project disk, so check the image as the kernel sees
+# it: a read-only loop mount in a private mount namespace (gone when the check exits).
+if ! nice unshare -m --propagation private sh -c 'm=$(mktemp -d) && mount -o ro,loop -t erofs "$1/out/system.img" "$m" && { python3 "$2" "$m" check; r=$?; umount "$m"; rmdir "$m"; exit $r; }' sh "$P" "$(dirname "$0")/acls.py"; then
+  rm -f "$P/out/SHA256SUMS"; echo "system.img carries POSIX ACLs"; exit 1
+fi
