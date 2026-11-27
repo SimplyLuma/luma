@@ -103,7 +103,8 @@ class ServiceTests(unittest.TestCase):
                "XDG_RUNTIME_DIR": str(home / "run"), "DBUS_SESSION_BUS_ADDRESS": address, "LCS_SOURCE": str(HERE.parent),
                "LUMA_CONNECT_SYNC_KEYSTORE": f"file:{home / 'keys'}", "PATH": "/usr/bin:/bin",
                "LUMA_CONNECT_SYNC_TRUSTED": os.path.realpath(sys.executable),
-               "GSETTINGS_BACKEND": "memory"}   # synced settings never reach the machine's own dconf
+               "GSETTINGS_BACKEND": "memory",   # synced settings never reach the machine's own dconf
+               "LUMA_SYNC_NETWORKMANAGER": "off"}   # nor synced networks the machine's NetworkManager
         (home / "run").mkdir(mode=0o700)
         child = subprocess.Popen([sys.executable, "-c", CHILD], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         self.children.append(child)

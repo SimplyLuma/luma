@@ -18,7 +18,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, appdata, portal_secrets, sessions, settings_sync
+from . import apps, appdata, passwords, portal_secrets, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -27,8 +27,11 @@ from .keystore import KeystoreError, open_keystore
 
 log = logging.getLogger("luma-connect-sync")
 CATEGORIES = ("apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "wifi", "passwords", "browser")
-PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES}   # the categories that sync today; Wi-Fi, passwords and the browser follow
+PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES, "wifi", "passwords"}   # the categories that sync today; the browser follows
+# Wi-Fi is on everywhere (every class shares it). Passwords are on for computers and handhelds, where only items apps mark
+# syncable go; off on a TV, which never reads that vault (turned on, a TV shares only its own apps' sign-ins with TVs).
 DEFAULT_OFF = {"wallpaper"}
+DEFAULT_OFF_BY_CLASS = {"tv": {"passwords"}}
 # An app with no build for this CPU yet is looked for again this often (Sync installs it once one appears).
 NOT_YET_RECHECK = 12 * 3600
 
@@ -99,6 +102,8 @@ class Sync:
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
         self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device, self.devices)
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
+        self.wifi = wifi.Wifi(self.engine, self.local, registration.device)
+        self.passwords = passwords.Passwords(self.engine, self.local, registration.device, self.device_class)
         self._watcher = None
         self.events: list[tuple[str, tuple]] = []
         self.last: dict[str, object] = self.local.get("last", {})
@@ -131,8 +136,9 @@ class Sync:
     # ------------------------------------------------------------ settings on this device
     def settings(self) -> dict:
         values = self.local.get("settings", {})
+        off = DEFAULT_OFF | DEFAULT_OFF_BY_CLASS.get(getattr(self, "device_class", ""), set())
         return {"enabled": values.get("enabled", True),
-                "categories": {name: values.get("categories", {}).get(name, name not in DEFAULT_OFF) for name in CATEGORIES}}
+                "categories": {name: values.get("categories", {}).get(name, name not in off) for name in CATEGORIES}}
 
     def set_setting(self, *, enabled: bool | None = None, category: str | None = None, on: bool | None = None) -> None:
         values = self.local.get("settings", {})
@@ -176,6 +182,11 @@ class Sync:
             parts.append(self.system_settings.fingerprint(self._setting_categories()))
         except Exception:  # noqa: BLE001 - no GSettings (a test or a broken session): nothing to compare
             pass
+        for name, part in self._parts():
+            try:
+                parts.append(name + part.fingerprint())
+            except Exception:  # noqa: BLE001 - no NetworkManager or keyring here: nothing to compare
+                pass
         return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
     def idle(self, remote_seq: int | None) -> bool:
@@ -239,6 +250,8 @@ class Sync:
                     self.sync_appdata(only_app)
                 if not only_app and self._setting_categories():
                     self.sync_settings()
+                for name, part in self._parts() if not only_app else ():
+                    self._run_part(name, part)
                 if only_app is None:
                     self.sessions.refresh()
                     self.sessions.publish()
@@ -385,6 +398,23 @@ class Sync:
         if counts["applied"] or counts["sent"]:
             log.info("Settings: %d from other devices, %d sent", counts["applied"], counts["sent"])
         self.local.put("settings_last", {**counts, "at": int(time.time())})
+
+    # ------------------------------------------------------------ Wi-Fi and passwords
+    def _parts(self) -> list[tuple[str, object]]:
+        categories = self.settings()["categories"]
+        return [(name, getattr(self, name)) for name in ("wifi", "passwords") if categories.get(name) and hasattr(self, name)]
+
+    def _run_part(self, name: str, part) -> None:
+        try:
+            self.local.put(f"{name}_last", {**part.run(), "at": int(time.time())})
+        except HubError as error:
+            if error.code != "stale_generation":
+                raise
+            log.info("%s: waiting for its zone key to be replaced", name)
+        except Offline:
+            raise
+        except Exception as error:  # noqa: BLE001 - no NetworkManager or keyring here (ImportError, GLib.Error): the rest syncs
+            log.warning("%s doesn't sync this time: %s", name, str(error)[:200])
 
     def _remember_devices(self) -> None:
         devices = {d["device"]: {"name": d.get("name", ""), "class": d.get("class", "computer"), "last_seen": d.get("last_seen_at") or 0}

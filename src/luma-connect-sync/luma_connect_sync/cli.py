@@ -123,7 +123,26 @@ def main(argv: list[str] | None = None) -> int:
     wipe.add_argument("--words-file")
     once = commands.add_parser("sync")
     once.add_argument("--app")
+    network = commands.add_parser("wifi", help="this device's Wi-Fi networks; mark one to stay on this device")
+    network.add_argument("action", choices=["list", "this-device-only", "follow"])
+    network.add_argument("network", nargs="?", help="its name or UUID")
     arguments = parser.parse_args(argv)
+
+    if arguments.command == "wifi":
+        from .wifi import BackendError, Wifi
+        networks = Wifi(None, None, "")
+        try:
+            if arguments.action == "list":
+                _print(networks.list())
+            elif not arguments.network:
+                parser.error("name the network")
+            else:
+                name = networks.set_device_only(arguments.network, arguments.action == "this-device-only")
+                print(f"{name} stays on this device." if arguments.action == "this-device-only" else f"{name} follows your devices.")
+        except BackendError as error:
+            print(f"luma-sync: {error}", file=sys.stderr)
+            return 2
+        return 0
 
     if arguments.command == "daemon":
         from .service import main as service_main

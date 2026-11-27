@@ -68,6 +68,7 @@ install -D -m 0644 data/sync/deny.d/00-self-syncing.txt %{buildroot}%{_datadir}/
 install -D -m 0644 data/sync/deny.d/10-luma-connect-services.txt %{buildroot}%{_datadir}/luma/sync/deny.d/10-luma-connect-services.txt
 install -D -m 0644 data/sync/deny.d/20-device-state.txt %{buildroot}%{_datadir}/luma/sync/deny.d/20-device-state.txt
 install -D -m 0644 data/sync/settings.d/00-luma.toml %{buildroot}%{_datadir}/luma/sync/settings.d/00-luma.toml
+install -D -m 0644 data/sync/keychain.d/00-luma.toml %{buildroot}%{_datadir}/luma/sync/keychain.d/00-luma.toml
 
 %check
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli"
@@ -100,6 +101,18 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
   LevelDB locks and machine ids never sync.
 - A phone's device tree chassis-type makes it a handheld.
 - toolkit-accessibility no longer syncs (programs set it).
+- Wi-Fi networks sync between every device, TVs included: SSID, security,
+  password, hidden, autoconnect, metered and the IP method when it isn't
+  per device. Interface, MAC, permissions, static addresses and 802.1X
+  certificate files never leave the device; networks marked this device
+  only (luma-sync wifi this-device-only NAME), hotspots and certificate
+  networks stay. A change is written only when it changes something and
+  never drops the network in use; a delete reaches only copies Sync made.
+- Passwords: keyring items marked luma:sync=1, or whose schema is listed in
+  /usr/share/luma/sync/keychain.d, sync between computers and handhelds.
+  Connect, device, SSH, GPG, NetworkManager and browser keys never do. Off
+  on TVs, which share only their own apps' sign-ins among TVs. A locked
+  keyring is never read; a new, empty one takes the account's items again.
 
 * Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.14
 - The "new recovery key" notice says why: a key the person asked for reads
