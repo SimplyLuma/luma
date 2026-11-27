@@ -181,7 +181,22 @@ def unit_of(relative: str) -> str:
 
 # ---------------------------------------------------------------- owners (review H4)
 
+_FINGERPRINTS: dict[str, tuple[tuple, list[str]]] = {}
+
+
 def _gpg_fingerprints(keyring: Path) -> list[str]:
+    try:
+        info = keyring.stat()
+    except OSError:
+        return []
+    stamp = (info.st_ino, info.st_mtime_ns, info.st_size)
+    cached = _FINGERPRINTS.get(str(keyring))
+    if cached is None or cached[0] != stamp:
+        cached = _FINGERPRINTS[str(keyring)] = (stamp, _read_fingerprints(keyring))
+    return list(cached[1])
+
+
+def _read_fingerprints(keyring: Path) -> list[str]:
     if not keyring.is_file():
         return []
     try:
