@@ -43,6 +43,12 @@ SCHEMAS = """<?xml version="1.0" encoding="UTF-8"?>
     <key name="close" type="as"><default>['&lt;Super&gt;q']</default></key>
     <key name="minimize" type="as"><default>['&lt;Super&gt;h']</default></key>
   </schema>
+  <schema id="org.gnome.desktop.wm.preferences" path="/org/gnome/desktop/wm/preferences/">
+    <key name="button-layout" type="s"><default>':minimize,maximize,close'</default></key>
+  </schema>
+  <schema id="org.project_luma.shell-state" path="/org/project_luma/shell-state/">
+    <key name="presentation-button-layout" type="ms"><default>nothing</default></key>
+  </schema>
   <schema id="org.example.machine" path="/org/example/machine/">
     <key name="display-scale" type="d"><default>1.0</default></key>
   </schema>
@@ -57,8 +63,10 @@ TABLES = [
     {"category": "wallpaper", "across": True, "classes": ["computer", "handheld"], "schema": "org.gnome.desktop.background", "keys": ["picture-uri"]},
     {"category": "keyboard", "across": True, "schema": "org.gnome.desktop.input-sources", "keys": ["sources"]},
     {"category": "keyboard", "classes": ["computer"], "schema": "org.gnome.desktop.wm.keybindings", "keys": ["*"]},
+    {"category": "settings", "classes": ["computer"], "schema": "org.gnome.desktop.wm.preferences", "keys": ["button-layout"]},
     {"category": "settings", "schema": "org.example.missing", "keys": ["anything"]},
 ]
+LAYOUT = ("org.gnome.desktop.wm.preferences", "button-layout")
 EVERYTHING = set(settings_sync.CATEGORIES)
 
 
@@ -204,6 +212,74 @@ class SettingsSyncTests(Base):
                            {"t": "s", "c": [2**50, 0, "x"], "v": "'file:///home/someone/secret.jpg'"})
         self.sb.run(EVERYTHING)
         self.assertEqual(self.get(self.sb, "org.gnome.desktop.background", "picture-uri").strip("'"), uri)
+
+    @staticmethod
+    def present(system, mode: str) -> None:
+        """What luma-shell-state does on a presentation change (presentation_button_layout): Tablet hides the window
+        controls and keeps the person's layout ("" = the default); Desktop puts it back."""
+        from gi.repository import GLib
+        wm, luma = system.backend.settings(LAYOUT[0]), system.backend.settings("org.project_luma.shell-state")
+        kept = luma.get_value("presentation-button-layout").get_maybe()
+        if mode == "tablet" and kept is None:
+            mine = wm.get_user_value("button-layout")
+            luma.set_value("presentation-button-layout", GLib.Variant("ms", mine.get_string() if mine else ""))
+            wm.set_string("button-layout", ":")
+        elif mode == "desktop" and kept is not None:
+            luma.set_value("presentation-button-layout", GLib.Variant("ms", None))
+            wm.reset("button-layout") if kept.get_string() == "" else wm.set_string("button-layout", kept.get_string())
+
+    def shown(self, system) -> str:
+        return system.backend.settings(LAYOUT[0]).get_string("button-layout")
+
+    def test_a_tablets_hidden_window_controls_never_reach_a_desktop(self) -> None:
+        self.put(self.sa, *LAYOUT, "s", "'close:'")
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.present(self.sa, "tablet")
+        self.assertEqual(self.shown(self.sa), ":")
+        self.assertEqual(self.sa.run(EVERYTHING)["sent"], 0, "the presentation's value is not a change")
+        self.sb.run(EVERYTHING)
+        self.assertEqual(self.shown(self.sb), "close:")
+        # The person changes the layout on the desktop while the tablet stays a tablet; then the tablet's kept
+        # default goes out as the default, never as ":".
+        self.put(self.sb, *LAYOUT, "s", "'appmenu:close'")
+        self.sb.run(EVERYTHING)
+        self.assertEqual(self.sa.run(EVERYTHING)["applied"], 1)
+        self.assertEqual(self.shown(self.sa), ":", "the tablet keeps its presentation")
+        self.present(self.sa, "desktop")
+        self.assertEqual(self.shown(self.sa), "appmenu:close", "and shows the person's layout back on Desktop")
+
+    def test_a_desktops_layout_waits_for_a_tablet_in_its_kept_value(self) -> None:
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.present(self.sb, "tablet")                       # b had no layout of its own: kept as ""
+        self.assertEqual(self.sb.run(EVERYTHING), {"sent": 0, "applied": 0, "skipped": 0})
+        self.put(self.sa, *LAYOUT, "s", "'menu:minimize,close'")
+        self.sa.run(EVERYTHING)
+        self.assertEqual(self.sb.run(EVERYTHING)["applied"], 1)
+        self.assertEqual(self.shown(self.sb), ":", "Tablet keeps its windows without controls")
+        kept = self.sb.backend.settings("org.project_luma.shell-state").get_value("presentation-button-layout").get_maybe()
+        self.assertEqual(kept.get_string(), "menu:minimize,close")
+        self.assertEqual(self.sb.run(EVERYTHING), {"sent": 0, "applied": 0, "skipped": 0}, "no echo")
+        self.assertEqual(self.sa.run(EVERYTHING), {"sent": 0, "applied": 0, "skipped": 0})
+        self.present(self.sb, "desktop")
+        self.assertEqual(self.shown(self.sb), "menu:minimize,close")
+        self.assertEqual(self.sb.run(EVERYTHING)["sent"], 0)
+
+    def test_a_tablet_with_the_default_layout_sends_the_default(self) -> None:
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.present(self.sa, "tablet")                       # no layout of its own: kept as ""
+        self.put(self.sb, *LAYOUT, "s", "'close:'")
+        self.sb.run(EVERYTHING)
+        self.sa.run(EVERYTHING)
+        self.assertEqual(self.shown(self.sa), ":")
+        from gi.repository import GLib
+        self.sa.backend.settings("org.project_luma.shell-state").set_value("presentation-button-layout", GLib.Variant("ms", ""))
+        with unittest.mock.patch.object(settings_sync.time, "time", return_value=time.time() + self.sa.REASSERT_SECONDS + 1):
+            self.assertEqual(self.sa.run(EVERYTHING)["sent"], 1)
+        self.sb.run(EVERYTHING)
+        self.assertEqual(self.shown(self.sb), ":minimize,maximize,close", "the default, not the tablet's ':'")
 
     def test_the_image_allow_list_parses_and_lists_no_machine_keys(self) -> None:
         tables = settings_sync.allow_list([Path(__file__).resolve().parent.parent / "data/sync/settings.d"])

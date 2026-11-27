@@ -36,6 +36,10 @@ SHARED_IMAGES = ("/usr/share/", "/usr/local/share/")
 WALLPAPER_KEYS = {("org.gnome.desktop.background", "picture-uri"), ("org.gnome.desktop.background", "picture-uri-dark"),
                   ("org.gnome.desktop.screensaver", "picture-uri")}
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".jxl", ".avif", ".svg", ".heic", ".xml"}
+# Keys a presentation rewrites while it owns them (luma-shell-state: Tablet and Mobile set button-layout to ":"). The
+# person's own value is kept in another key meanwhile ("" = the schema default, nothing = not owned). Sync reads and
+# writes that kept value, so a presentation's value never leaves the device and luma-shell-state stays in charge.
+PRESENTATION_KEPT = {("org.gnome.desktop.wm.preferences", "button-layout"): ("org.project_luma.shell-state", "presentation-button-layout")}
 
 
 @dataclass(frozen=True)
@@ -96,12 +100,26 @@ class Backend:
             self._settings[schema] = self.Gio.Settings.new_full(self.schema(schema), self.store, None)
         return self._settings[schema]
 
+    def _kept(self, schema: str, key: str):
+        """(settings, key) holding the person's value while a presentation owns schema/key; None when it doesn't."""
+        holder = PRESENTATION_KEPT.get((schema, key))
+        found = self.schema(holder[0]) if holder else None
+        if not found or not found.has_key(holder[1]) or found.get_key(holder[1]).get_value_type().dup_string() != "ms":
+            return None
+        settings = self.settings(holder[0])
+        return (settings, holder[1]) if settings.get_value(holder[1]).get_maybe() is not None else None
+
     def read(self, schema: str, key: str) -> tuple[str, str] | None:
         """(type, value as GVariant text), or None if this device has no such key."""
         found = self.schema(schema)
         if not found or not found.has_key(key):
             return None
-        value = self.settings(schema).get_value(key)
+        kept = self._kept(schema, key)
+        if kept is not None and found.get_key(key).get_value_type().dup_string() == "s":
+            text = kept[0].get_value(kept[1]).get_maybe().get_string()
+            value = found.get_key(key).get_default_value() if text == "" else self.GLib.Variant("s", text)
+        else:
+            value = self.settings(schema).get_value(key)
         return value.get_type_string(), value.print_(False)
 
     def write(self, schema: str, key: str, kind: str, text: str) -> bool:
@@ -120,6 +138,14 @@ class Backend:
         settings = self.settings(schema)
         if not settings.is_writable(key):
             return False                       # locked down by the administrator
+        kept = self._kept(schema, key) if kind == "s" else None
+        if kept is not None:
+            # A presentation owns the key here: the value becomes the one it restores, never the one it shows.
+            if not kept[0].is_writable(kept[1]):
+                return False
+            kept[0].set_value(kept[1], self.GLib.Variant("ms", value.get_string()))
+            self.Gio.Settings.sync()
+            return True
         settings.set_value(key, value)
         self.Gio.Settings.sync()
         return True
