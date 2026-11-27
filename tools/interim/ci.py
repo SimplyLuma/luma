@@ -44,6 +44,7 @@ import datetime
 import fnmatch
 import json
 import os
+import time
 import re
 import shlex
 import shutil
@@ -363,7 +364,25 @@ DEP_ENV = {'LUMA_PLATFORM_RPM': ('luma-developer-platform', 'luma-developer-plat
            'LUMA_LEAF_RPM': ('luma-leaf', 'luma-leaf'), 'LUMA_BACKGROUND_RPM': ('luma-background', 'luma-background'),
            'LUMA_CONTINUITY_PRAIRIE_RPM': ('prairie-core-apps', 'prairie-core-apps')}
 # Where pinned RPMs live: the nightly pool (colon-separated list), then the interim CI artifacts.
-POOL = [Path(p) for p in os.environ.get('LUMA_INTERIM_POOL', '/srv/luma-build/nightly-20261031/pipeline/rpms/pool').split(':') if p]
+# The nightly's RPM pool. /srv/luma-build/pool-current is repointed by
+# /srv/dev-storage/projects/luma-os/build/repoint-pool-current.sh after every successful publish;
+# the link's own mtime marks that publish. A missing or stale link fails the job (pool_problem).
+POOL_LINK = Path('/srv/luma-build/pool-current')
+POOL_MAX_AGE = 3 * 86400
+POOL = [Path(p) for p in os.environ.get('LUMA_INTERIM_POOL', str(POOL_LINK)).split(':') if p]
+
+
+def pool_problem():
+    """Why the default pool can't be trusted, or None. An explicit LUMA_INTERIM_POOL is taken as given."""
+    if os.environ.get('LUMA_INTERIM_POOL'):
+        return None
+    fix = 'run repoint-pool-current.sh PIPELINE_ROOT after a successful nightly publish'
+    if not POOL_LINK.is_symlink() or not POOL_LINK.resolve().is_dir():
+        return f'{POOL_LINK} is missing or broken; {fix}'
+    age = time.time() - POOL_LINK.lstat().st_mtime
+    if age > POOL_MAX_AGE:
+        return f'{POOL_LINK} was last repointed {age / 86400:.1f} days ago (limit 3): no nightly published since; {fix}'
+    return None
 RECIPE = re.compile(r'(?:^|/)scripts/(?:[^/]+/)*build-[^/]+\.sh\Z')
 CASE_ARM = re.compile(r'^[ \t]*([\w.+|-]+)\)[ \t]*\n(.*?)^[ \t]*;;[ \t]*$', re.M | re.S)
 # Directories every package's recipe names; naming one does not make a package of all of it.
@@ -651,6 +670,8 @@ def locate(nevra, commit, origin):
 
 def stage_deps(job, commit, origin, src):
     """Copy each pinned dependency into the checkout where the recipe reads it; the reason when one is missing."""
+    if job.get('deps') and (problem := pool_problem()):
+        return problem
     for dep in job.get('deps', []):
         for nevra in dep['nevras']:
             found = locate(nevra, commit, origin)
