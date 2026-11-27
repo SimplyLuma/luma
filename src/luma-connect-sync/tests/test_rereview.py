@@ -13,6 +13,7 @@ from luma_connect_sync import crypto
 from luma_connect_sync.account import SyncStateError
 from luma_connect_sync.crypto import b64, unb64
 from luma_connect_sync.hub import Hub, HubError, Registration
+from luma_connect_sync.sync import recovery_notice
 
 
 class N1ApproveFetchesTwice(Members):
@@ -123,6 +124,9 @@ class S1NewRecoveryKeyIsShown(Members):
         self.assertEqual(self.b.account.refresh(), "member")
         notice = self.b.local.get("recovery_replaced")
         self.assertTrue(notice, "the person is told to write down the new recovery key")
+        attention = recovery_notice(self.b.local.get("recovery_replaced"))
+        self.assertEqual((attention["reason"], attention["why"]), ("new_recovery_key", "removed"))
+        self.assertIn("when the device that kept it was removed", attention["detail"])
         words = self.b.account.recovery_words()
         self.assertEqual(len(words), 24)
         self.assertNotEqual(words, self.pending.words)

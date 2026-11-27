@@ -22,6 +22,7 @@ from luma_connect_sync import appdata, crypto
 from luma_connect_sync.account import SyncStateError
 from luma_connect_sync.hub import HubError
 from fake_hub import FakeHub, serve
+from luma_connect_sync.sync import recovery_notice
 
 CANARY = os.environ.get("LUMA_SYNC_CANARY") or "luma-canary-" + uuid.uuid4().hex
 
@@ -150,6 +151,9 @@ class KeyTests(Base):
         b.engine.fetch("apps")
         self.assertEqual(b.engine.get("apps", "flatpak:org.example.One")[1]["id"], "org.example.One", "data stays readable")
         self.assertTrue(a.local.get("recovery_replaced"), "the person is asked to write the new words down")
+        attention = recovery_notice(a.local.get("recovery_replaced"))
+        self.assertEqual((attention["reason"], attention["why"]), ("new_recovery_key", "asked"))
+        self.assertTrue(attention["detail"].startswith("You made a new recovery key."), "no removal it didn't have")
         with self.assertRaises(SyncStateError):
             c.account.join_with_recovery(pending.words)
         c.account.join_with_recovery(words)
@@ -358,10 +362,12 @@ class DataTests(Base):
         """Window places, Flatpak's linker cache and Depot's history describe one device; they never sync."""
         patterns = appdata.excludes()
         for rel in (".local/state/luma/windows/org.projectluma.Ari.json", ".local/state/luma/windows",
-                    ".ld.so/989395ab4536945261a7c13d14c788d8108f9e6e50b0ab27481ee0b4b36bd664"):
+                    ".ld.so/989395ab4536945261a7c13d14c788d8108f9e6e50b0ab27481ee0b4b36bd664",
+                    "config/pulse/cookie", ".config/pulse/cookie"):
             self.assertTrue(appdata.is_excluded(rel, patterns), rel)
         for rel in (".local/state/luma/depot-notes.json", "data/windows/plan.txt", ".local/state/luma/windowsill.txt",
-                    "data/.local/state/luma/windows/kept.json"):
+                    "data/.local/state/luma/windows/kept.json",
+                    "config/pulse/client.conf", "data/config/pulse/cookie"):
             self.assertFalse(appdata.is_excluded(rel, patterns), f"{rel}: only the folder's own state, by its path from the top")
         self.assertTrue(appdata.denied("org.projectluma.Depot"))
         self.assertEqual(appdata.flatpak_name("org.example.NoSuchApp"), "org.example.NoSuchApp")

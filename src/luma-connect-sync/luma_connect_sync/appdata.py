@@ -67,6 +67,8 @@ DEFAULT_EXCLUDES = [
     # Where this device's windows were (LumaUI restore, ADR-055): each device has its own screens; Continue carries
     # the session between devices. Synced, every LumaUI app closed on two devices became a conflict.
     ".local/state/luma/windows",
+    # The audio server's cookie for this device (an app's own PulseAudio client config).
+    "config/pulse/cookie", ".config/pulse/cookie",
 ]
 DATA_DIRS = [Path("/usr/share/luma/sync"), Path(__file__).resolve().parent.parent / "data" / "sync"]
 
