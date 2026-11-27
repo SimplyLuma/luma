@@ -481,7 +481,41 @@ class CallerAdmissionTests(unittest.TestCase):
                          "sm.puri.Phosh")
         self.assertEqual(state.admit_caller(self.facts(
             exe="/usr/bin/gnome-control-center", argv=["gnome-control-center"],
-            cgroup="0::/user.slice/user@1000.service/app.slice/app-gnome-org.gnome.Settings-4242.scope")), "")
+            cgroup="0::/user.slice/user@1000.service/app.slice/app-gnome-org.gnome.Settings-4242.scope")),
+            "org.gnome.Settings")
+
+    def test_settings_must_own_its_name(self):
+        """As the Shell must own org.gnome.Shell: Settings' process alone isn't enough, its connection must hold
+        org.gnome.Settings (what the running Settings does; D-Bus activated or launched)."""
+        try:
+            from gi.repository import Gio  # noqa: F401  the service needs PyGObject
+        except ImportError:
+            self.skipTest("PyGObject")
+        import importlib.machinery, os, sys
+        path = ROOT / "src/luma-shell-state/luma-shell-state-service"
+        loader = importlib.machinery.SourceFileLoader("luma_shell_state_service", str(path))
+        service = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(service)
+        settings = self.facts(exe="/usr/bin/gnome-control-center", argv=["/usr/bin/gnome-control-center", "--gapplication-service"],
+                              cgroup="0::/user.slice/user@1000.service/app.slice/dbus-:1.2-org.gnome.Settings@0.service\n")
+        owners = {}
+        instance = object.__new__(service.ShellStateService)
+        instance._extra_trusted = ()
+        instance._credentials = lambda sender: (os.getuid(), os.getpid(), -1, "")
+        instance._name_owner = lambda name: owners.get(name, "")
+        module = sys.modules[service.admit_caller.__module__]   # the service's own copy of luma_shell_state
+        original_root_owned = module._root_owned
+        module._root_owned = lambda path: path.startswith("/usr/")
+        self.addCleanup(setattr, module, "_root_owned", original_root_owned)
+        original_facts = service.caller_facts
+        service.caller_facts = lambda pid: dict(settings)
+        self.addCleanup(setattr, service, "caller_facts", original_facts)
+        reason, _pid = instance._refusal(":1.40")
+        self.assertEqual(reason, "does not own org.gnome.Settings")
+        owners["org.gnome.Settings"] = ":1.41"
+        self.assertEqual(instance._refusal(":1.40")[0], "does not own org.gnome.Settings", "someone else's name")
+        owners["org.gnome.Settings"] = ":1.40"
+        self.assertEqual(instance._refusal(":1.40")[0], "")
 
     def test_statectl_is_admitted_only_as_the_installed_script(self):
         statectl = self.facts(exe="/usr/bin/python3.14",
