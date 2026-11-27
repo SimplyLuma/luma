@@ -111,6 +111,8 @@
 @define-color luma_well_ring rgba(0, 0, 0, 0.42);
 @define-color luma_well_shade rgba(0, 0, 0, 0.35);
 @define-color luma_well_lip rgba(255, 255, 255, 0.05);
+@define-color luma_well_control_fill @luma_control_fill;
+@define-color luma_well_control_fill_hover @luma_control_fill_hover;
 @define-color luma_key #e7e8ea;
 @define-color luma_key_end #cecfd2;
 @define-color luma_key_ink #151619;

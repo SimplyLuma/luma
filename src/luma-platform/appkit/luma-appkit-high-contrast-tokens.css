@@ -118,6 +118,8 @@
 @define-color luma_well_ring @window_fg_color;
 @define-color luma_well_shade transparent;
 @define-color luma_well_lip transparent;
+@define-color luma_well_control_fill @luma_control_fill;
+@define-color luma_well_control_fill_hover @luma_control_fill_hover;
 @define-color luma_key @window_fg_color;
 @define-color luma_key_end @window_fg_color;
 @define-color luma_key_ink @window_bg_color;

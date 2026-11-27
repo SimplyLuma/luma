@@ -507,3 +507,8 @@ this <device>" (`continue-share`; off withdraws this device's record through
 (`ConnectSync1.ClearContinue`, no confirm), and the TV note. Fixture state is
 `CFSYNC.continue {offer, share, windows, saved}`.
 
+
+`0117-lumaui-well-fill-buttons.patch`: a fill button on a well (`.cf-card`,
+`.cf-hero`) takes LumaUI's `luma_well_control_fill` (platform tokens): opaque
+in light, so the page wash under the translucent well does not tint it. Dark
+and high contrast keep fill-2/fill-3. Conform: `settings-connect-sync`.

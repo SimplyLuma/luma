@@ -955,17 +955,6 @@
       "max_count": 1
     },
     {
-      "id": "connect-sync-page-material-top-button",
-      "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
-      "apps": ["settings-connect-sync"],
-      "states": ["sync-lower", "newkey-lower"],
-      "reason": "Extends connect-sync-page-material: in light, Settings' page wash is bluest at the top of the scroller, where the scrolled states put Continue's card; the translucent Clear button there blends with that material as the tiles beside it do (icon:clock #d6dbe2, the button one fill step darker, as in the reference). Clear's surface in the scrolled states only, ΔE 5 at most, one finding.",
-      "subject": "^button \"Clear\"$",
-      "prop": "^surface colour$",
-      "max_delta": 5,
-      "max_count": 1
-    },
-    {
       "id": "connect-sync-switch-rows",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
       "apps": ["settings-connect-sync"],
