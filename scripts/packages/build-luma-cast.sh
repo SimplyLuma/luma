@@ -29,7 +29,10 @@ cp -R "$repo_root/src/luma-cast/luma_cast" "$repo_root/src/luma-cast/bin" "$repo
   "$repo_root/src/luma-cast/LICENSES" "$repo_root/src/luma-cast/meson.build" "$source_dir/"
 mkdir -p "$source_dir/backends" "$source_dir/tests"
 cp -R "$repo_root/src/luma-cast/backends/loopback" "$source_dir/backends/"
-cp "$repo_root"/tests/luma-cast/test_*.py "$source_dir/tests/"
+# test_googlecast.py runs in luma-cast-googlecast's %check, next to the backend it imports.
+for test in "$repo_root"/tests/luma-cast/test_*.py; do
+  [ "$(basename "$test")" = test_googlecast.py ] || cp "$test" "$source_dir/tests/"
+done
 cp "$repo_root/config/shared/design-tokens.json" "$source_dir/tests/"
 find "$source_dir" -type d -name __pycache__ -prune -exec rm -rf {} +
 source_date_epoch=${SOURCE_DATE_EPOCH:-$(git -C "$repo_root" log -1 --format=%ct HEAD)}
