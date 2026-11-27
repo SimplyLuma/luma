@@ -184,6 +184,41 @@ class SettingsSyncTests(Base):
         self.sa.run(EVERYTHING)
         self.assertEqual(self.get(self.sa, *key), "'blue'")
 
+    def test_a_session_start_never_sends_its_login_value_over_the_accounts(self) -> None:
+        """Seen on the Pi TV: every session restart wrote its old wallpaper back ~11-25 s after start, and the fresh
+        syncd sent it to every device. A start takes the account's value; only the person's later changes go out."""
+        key = ("org.gnome.desktop.background", "picture-uri")
+        prism, meadow = "'file:///usr/share/backgrounds/luma/prism.png'", "'file:///usr/share/backgrounds/luma/meadow.png'"
+        shared = settings_sync.SHARED_IMAGES
+        settings_sync.SHARED_IMAGES = ("/usr/share/backgrounds/",)
+        self.addCleanup(setattr, settings_sync, "SHARED_IMAGES", shared)
+        with unittest.mock.patch.object(settings_sync.Path, "is_file", return_value=True):
+            self.put(self.sa, *key, "s", prism)
+            self.sa.run(EVERYTHING)
+            self.sb.run(EVERYTHING)
+            self.assertEqual(self.get(self.sb, *key), prism)
+            fresh = self.system(self.b, "computer")                  # b's session restarted: a new service
+            fresh.by_person = lambda name: False
+            self.put(fresh, *key, "s", meadow)                       # its login writes the old wallpaper
+            self.assertEqual(fresh.run(EVERYTHING), {"sent": 0, "applied": 1, "skipped": 0})
+            self.assertEqual(self.get(fresh, *key), prism, "the account's value is put back")
+            self.sa.run(EVERYTHING)
+            self.assertEqual(self.get(self.sa, *key), prism, "nothing reached the other device")
+            fresh.by_person = lambda name: True                      # the person picks meadow after the start
+            self.put(fresh, *key, "s", meadow)
+            self.assertEqual(fresh.run(EVERYTHING)["sent"], 1)
+            self.sa.run(EVERYTHING)
+            self.assertEqual(self.get(self.sa, *key), meadow)
+
+    def test_after_the_start_a_change_without_input_goes_out(self) -> None:
+        key = ("org.gnome.desktop.interface", "accent-color")
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.sb.by_person = lambda name: False
+        self.sb.started -= self.sb.STARTUP_SECONDS + 1
+        self.put(self.sb, *key, "s", "'teal'")                       # a script, an hour into the session
+        self.assertEqual(self.sb.run(EVERYTHING)["sent"], 1)
+
     def test_an_old_value_chosen_later_is_a_change(self) -> None:
         key = ("org.gnome.desktop.interface", "accent-color")
         self.put(self.sb, *key, "s", "'blue'")

@@ -161,6 +161,8 @@ class SystemSettings:
         self._tables = tables
         self.expect = None                  # (schema, key, text) before a write here: the watcher drops its echo
         self.by_person = None               # "schema/key" -> True/False: the last change here came with the person's input
+        self.started = time.monotonic()     # this process's start: a session (re)start writes defaults (STARTUP_SECONDS)
+        self._kept_at_start: set[str] = set()
 
     @property
     def backend(self) -> Backend:
@@ -334,6 +336,19 @@ class SystemSettings:
                     and state["was"] == text and record["c"] == state.get("c")
                     and 0 <= time.time() - float(state.get("at", 0)) < self.REASSERT_SECONDS)
 
+    # A session restart (GDM, a log-out) restarts this service with it; programs that set defaults at login do it in the
+    # first seconds (seen: a TV session wrote its old wallpaper back ~11-25 s after each start and it reached every device).
+    STARTUP_SECONDS = 90
+
+    def _starting(self, state: dict | None, record, name: str) -> bool:
+        """The local value differs from the one last synced, the account holds one that isn't newer than it, this process
+        started under STARTUP_SECONDS ago with a watcher, and the person's input didn't come with the change."""
+        if self.by_person is None:
+            return False                    # no watcher (the CLI, a one-off run): nothing to tell a login apart by
+        if state is None or record is None or time.monotonic() - self.started >= self.STARTUP_SECONDS:
+            return False
+        return not self.by_person(name)
+
     def _one(self, entry: Entry, zone: str, record) -> str | tuple | None:
         """One key: "applied", "skipped" or None, or what to send as (entry, value, text, state key)."""
         current = self.backend.read(entry.schema, entry.key)
@@ -351,6 +366,15 @@ class SystemSettings:
             return self._apply(entry, zone, record, kind, text, state_key)
         if not local_changed and record is not None:
             return None
+        if self._starting(state, record, entry.name):
+            # A session that just started (or this service, restarted with it) found a value that differs from what it
+            # last synced, without the person's input: a login default or a program, not a choice. The account's
+            # value stays and is put back here; only what the person changes after the start goes out.
+            if entry.name not in self._kept_at_start:
+                self._kept_at_start.add(entry.name)
+                log.info("%s: changed without the person while this session started; the account's value is kept",
+                         entry.name)
+            return self._apply(entry, zone, record, kind, text, state_key)
         if self._reassert(state, record, text, entry.name):
             # Once: should the old value come back again, it is the person's and goes out like any change.
             log.info("%s: the value from before %s's change came back %.0f s after it was applied; applied again",
