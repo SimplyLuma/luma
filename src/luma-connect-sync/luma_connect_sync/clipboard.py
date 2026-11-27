@@ -297,15 +297,28 @@ class Clipboard:
                 self.withdraw()
             self._readers = (0.0, {})
 
+    def _member_ids(self) -> set[str]:
+        """The account's members, read at most every READERS_FOR seconds (each read asks the Hub for the log)."""
+        at, ids = getattr(self, "_ids", (0.0, set()))
+        if not ids or time.monotonic() - at >= READERS_FOR:
+            ids = set(self.account.members())
+            self._ids = (time.monotonic(), ids)
+        return ids
+
     # ------------------------------------------------------------ reading
-    def fetch(self) -> bool:
-        """Bring the zone's changes here. True when another device's copy changed."""
+    def fetch(self, listed: bool = False) -> bool:
+        """Bring the zone's changes here. True when another device's copy changed. ``listed``: the zones were just
+        listed for the Hub's current sequence (Sync.list_zones): no request when the clipboard zone shows nothing new."""
         with self.lock:
+            known = getattr(self.engine, "known", None)
+            info = known(ZONE) if listed and known is not None else None
+            if info is not None and isinstance(info.get("seq"), int) and self.engine.local.token(info["zone"]) >= info["seq"]:
+                return False
             return any(name != self.device for name, _value, _writer in self.engine.fetch(ZONE))
 
     def _newest(self) -> dict | None:
         now = time.time()
-        members = set(self.account.members())
+        members = self._member_ids()
         best = None
         for name, (_version, value, _writer) in self.engine.all(ZONE).items():
             if not isinstance(value, dict) or value.get("v") != FORMAT or name == self.device:
@@ -335,12 +348,13 @@ class Clipboard:
                     "name": self._names.get(record["device"], ""), "copied": int(record["copied"]),
                     "expires": int(record["expires"]), "size": int(record.get("size", 0))}
 
-    def refresh(self) -> dict | None:
+    def refresh(self, listed: bool = False) -> dict | None:
         """After a Hub wake: the offer if it is new since the last one announced, else None."""
         with self.lock:
             if not self.enabled() or self.engine.zone(ZONE, create=False) is None:
                 return None
-            self.fetch()
+            if not self.fetch(listed) and self.announced:
+                return None                 # nothing new from another device since the last offer
             offer = self.offer()
             if offer is None or offer["id"] == self.announced:
                 return None

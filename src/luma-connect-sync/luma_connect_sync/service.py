@@ -258,7 +258,7 @@ class Service(OverviewMethods):
             if self.sync is None:
                 continue
             try:
-                offer = self.sync.clipboard.refresh()
+                offer = self.sync.clipboard.refresh(listed=self.sync._listed_for(self.seq))
             except Offline:
                 continue
             except Exception:  # noqa: BLE001 - the next wake tries again
