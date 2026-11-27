@@ -473,6 +473,15 @@ Continue); an app with `X-Luma-Continue=false` (read from a Flatpak's deployed
 entry too) shows the row off and disabled. Fixture keys on the app's entry:
 `reopen`, `reopen_self`.
 
+`0117-lumaui-live-unlisted-wallpaper.patch`: live Appearance accepts a
+picture that is none of GNOME's listed wallpapers (Connect Sync's files, the
+handheld `luma-prism.png` default). The appearance adapter publishes the file
+`picture-uri` names as the `current-wallpaper` asset; Appearance, Windows,
+Shelf and Notifications draw it, no tile is current, and accent and wallpaper
+picks still write. Before, the preview asked the fixture loader for an empty
+asset ("Unknown fixture asset…") and every pick failed validation ("Choose a
+value within the available range").
+
 `0109-lumaui-apps-display-over-other-apps.patch`: what apps may draw outside
 their windows (layer-shell surfaces; Mutter 0043–0045, gnome-shell 0393),
 read from the Shell's `org.projectluma.LayerShell1` (`Apps`, `Surfaces`,
