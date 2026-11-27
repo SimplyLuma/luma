@@ -110,7 +110,8 @@ def _places_write(path: Path, items, expected: bytes) -> bool:
 
 
 # ── Clock: prairie/clock/state.json holds world clocks beside alarms ───────
-# Alarms and timers stay on the device; only "world" is replaced.
+# World clocks are account-wide; only "world" is replaced. Alarms are a list
+# per device class (below); timers always stay on the device.
 
 def _clocks_read(path: Path):
     payload, raw = _read_json(path, {})
@@ -132,6 +133,99 @@ def _clocks_write(path: Path, items, expected: bytes) -> bool:
     payload = {"alarms": [], "timers": [], **payload}
     payload["world"] = [{"uid": uid, "label": data["label"], "zone": data["zone"]} for uid, data in items]
     return _replace(path, payload, expected)
+
+
+# Alarms follow the person between devices of one class: the alarm that wakes
+# you moves to your new phone. A computer's or TV's alarms stay on it by
+# default, so a laptop and a desktop do not both ring for the same alarm; the
+# Hub keeps a list for every class (clock-alarms-<class>) all the same, so
+# that default can change without a Hub change. Class as Connect Sync decides
+# it (ADR-054 §3, luma_connect_sync.sync.device_class).
+DEVICE_CLASSES = ("computer", "handheld", "tv")
+ALARMS_FOLLOW = frozenset({"handheld"})
+ALARM_FIELDS = ("label", "hour", "minute", "days", "enabled", "sound", "snooze_minutes", "ring_seconds")
+
+
+def device_class(environment: dict[str, str] | None = None, *, root: Path = Path("/")) -> str:
+    env = os.environ if environment is None else environment
+    configured = env.get("LUMA_DEVICE_CLASS", "")
+    if configured in DEVICE_CLASSES:
+        return configured
+    try:
+        chassis = (root / "sys/class/dmi/id/chassis_type").read_text().strip()
+    except OSError:
+        chassis = ""
+    if chassis == "30":   # a tablet; convertibles (31) and detachables (32) are computers
+        return "handheld"
+    try:
+        info = (root / "etc/machine-info").read_text()
+    except OSError:
+        info = ""
+    if "CHASSIS=handset" in info or "CHASSIS=tablet" in info:
+        return "handheld"
+    if "CHASSIS=tv" in info:
+        return "tv"
+    return "computer"
+
+
+def _alarm(record) -> dict:
+    days = sorted({int(day) for day in record.get("days", ())})
+    if any(day < 0 or day > 6 for day in days):
+        raise ValueError(days)
+    alarm = {"label": str(record.get("label", "")), "hour": int(record["hour"]), "minute": int(record["minute"]),
+             "days": days, "enabled": bool(record.get("enabled", True)), "sound": str(record.get("sound", "Chime")),
+             "snooze_minutes": int(record.get("snooze_minutes", 9)), "ring_seconds": int(record.get("ring_seconds", 60))}
+    if not (0 <= alarm["hour"] <= 23 and 0 <= alarm["minute"] <= 59):
+        raise ValueError(alarm)
+    return alarm
+
+
+def _alarms_read(path: Path):
+    payload, raw = _read_json(path, {})
+    if raw is None or not isinstance(payload, dict):
+        return None
+    items = []
+    for record in payload.get("alarms", []) or []:
+        try:
+            items.append((str(record["uid"]), _alarm(record)))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return items, raw
+
+
+def _alarms_write(path: Path, items, expected: bytes) -> bool:
+    payload, raw = _read_json(path, {})
+    if raw is None or raw != expected or not isinstance(payload, dict):
+        return False
+    before = {str(record.get("uid")): record for record in payload.get("alarms", []) or [] if isinstance(record, dict)}
+    payload = {"world": [], "timers": [], **payload}
+    # Fields this device's Clock knows and the list does not are kept.
+    payload["alarms"] = [{**before.get(uid, {}), "uid": uid, **{field: data[field] for field in ALARM_FIELDS}}
+                         for uid, data in items]
+    if not _replace(path, payload, expected):
+        return False
+    if any(data["enabled"] for _uid, data in items):
+        _wake_clock()
+    return True
+
+
+def _wake_clock() -> None:
+    """Ask luma-background for Clock's agent, which follows the store and rings
+    what arrived; with no agent, Clock arms them the next time it runs."""
+    try:
+        from .background_agent import ensure_agent
+        from .clock_alarms import APP_ID, BACKGROUND_REASON
+        ensure_agent(APP_ID, f"{APP_ID}.Agent", reason=BACKGROUND_REASON, timeout=2.0)
+    except Exception:
+        pass
+
+
+def _clock_path(env):
+    return _data_home(app_environment(CLOCK, env)) / "prairie" / "clock" / "state.json"
+
+
+def _clock_legacy_path(env):
+    return _data_home(env) / "prairie" / "clock" / "state.json"
 
 
 def _leaf_path(environment):
@@ -159,13 +253,20 @@ COLLECTIONS = (
                lambda env: _data_home(app_environment(WEATHER, env)) / "prairie" / "weather" / "places.json",
                _places_read, _places_write,
                lambda env: _data_home(env) / "prairie" / "weather" / "places.json"),
-    Collection("world-clocks", "world clocks",
-               lambda env: _data_home(app_environment(CLOCK, env)) / "prairie" / "clock" / "state.json",
-               _clocks_read, _clocks_write,
-               lambda env: _data_home(env) / "prairie" / "clock" / "state.json"),
+    Collection("world-clocks", "world clocks", _clock_path, _clocks_read, _clocks_write, _clock_legacy_path),
     # Leaf: where each book is up to, and what was marked in it (connect_leaf.py).
     Collection("leaf-books", "books", _leaf_path, _leaf_read, _leaf_write, _leaf_legacy_path),
 )
+
+
+ALARM_COLLECTIONS = {klass: Collection(f"clock-alarms-{klass}", "alarms", _clock_path, _alarms_read, _alarms_write,
+                                      _clock_legacy_path) for klass in DEVICE_CLASSES}
+
+
+def active_collections(environment: dict[str, str] | None = None) -> tuple[Collection, ...]:
+    """The lists this device takes part in: every shared list, and its class's alarms where alarms follow."""
+    klass = device_class(environment)
+    return COLLECTIONS + ((ALARM_COLLECTIONS[klass],) if klass in ALARMS_FOLLOW else ())
 
 
 def changes_since(base: list[tuple[str, dict]] | None, local: list[tuple[str, dict]]):

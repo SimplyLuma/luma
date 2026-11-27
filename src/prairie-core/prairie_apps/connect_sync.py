@@ -891,7 +891,7 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
                  environment: dict[str, str] | None, stream, problems: list, own_bumps: int = 0,
                  observed_revision=_UNOBSERVED_REVISION) -> None:
     """World clocks, Weather places and Photos. Each stands alone."""
-    from .connect_collections import COLLECTIONS, sync_collection
+    from .connect_collections import active_collections, sync_collection
     from .connect_photos import PhotoSyncError, sync_photos
     try:
         revision = (_event_revision(http.get_json(f"{address}/api/hub/sync/events?after=0&wait=0",
@@ -911,7 +911,7 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     enabled = enabled_services(connect_data_directory(environment))
     tasks = [(collection.name, lambda c=collection: sync_collection(
         c, address=address, token=identity.token, http=http, state=state, scope=scope,
-        environment=environment, remote_changed=remote_changed)) for collection in COLLECTIONS]
+        environment=environment, remote_changed=remote_changed)) for collection in active_collections(environment)]
     from .connect_calendar import CalendarSyncError, sync_calendar
     tasks.append(("calendar", lambda: sync_calendar(
         address=address, token=identity.token, http=http, state=state, scope=scope,

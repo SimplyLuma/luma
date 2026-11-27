@@ -50,8 +50,8 @@ SERVICES = (
             "This device stops sending and receiving photos. Photos only this device had are hidden "
             "in Luma Cloud and kept for recovery. Nothing is deleted here or on your other devices."),
     Service("world-clocks", "Clocks",
-            "Cities you add in Clock appear on your other devices.",
-            "This device stops sharing clocks. Its cities stay as they are, here and elsewhere."),
+            "Cities you add in Clock appear on your other devices. On a phone, alarms follow you to your other phones.",
+            "This device stops sharing clocks and alarms. They stay as they are, here and elsewhere."),
     Service("weather-places", "Weather",
             "Places you add in Weather appear on your other devices.",
             "This device stops sharing places. Its places stay as they are, here and elsewhere."),
@@ -79,8 +79,10 @@ SERVICES = (
             "passwords."),
 )
 SERVICE_IDS = tuple(service.id for service in SERVICES)
-# Sync steps that ride another service's switch: tasks share the calendar's account.
-SERVICE_OF = {"tasks": "calendar"}
+# Sync steps that ride another service's switch: tasks share the calendar's
+# account; alarms are Clock's, like world clocks.
+SERVICE_OF = {"tasks": "calendar",
+              **{f"clock-alarms-{klass}": "world-clocks" for klass in ("computer", "handheld", "tv")}}
 
 
 def settings_file(data_directory: Path) -> Path:
@@ -116,7 +118,8 @@ def forget_state(state: dict, scope: str, service: str) -> None:
         "notes": [f"{scope}|notes"],
         "contacts": [f"{scope}|contacts", f"{scope}|contacts-dav"],
         "calendar": [f"{scope}|calendar", f"{scope}|tasks"],
-        "world-clocks": [f"{scope}|collection|world-clocks"],
+        "world-clocks": [f"{scope}|collection|world-clocks",
+                         *(f"{scope}|collection|clock-alarms-{klass}" for klass in ("computer", "handheld", "tv"))],
         "weather-places": [f"{scope}|collection|weather-places"],
         "tide-sources": [f"{scope}|collection|tide-sources", f"{scope}|tide-secrets"],
         "leaf-books": [f"{scope}|collection|leaf-books"],
