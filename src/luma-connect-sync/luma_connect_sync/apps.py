@@ -11,8 +11,11 @@ A record names where the app came from, never a version or a binary:
   The receiving device rebuilds the tree from those repositories with its
   own installer; nothing built elsewhere is copied.
 
-Removing an app on one device does not remove it elsewhere. Records only
-travel between devices of the same class (Phase 1: computers).
+Removing an app on one device does not remove it elsewhere, and an app the
+person removed here is not put back. Records only travel between devices of
+the same class (Phase 1: computers). An app is one id on every CPU: each
+device installs its own CPU's build, and when there is none yet it says so
+quietly and looks again later (no CPU translation).
 """
 from __future__ import annotations
 
@@ -153,26 +156,49 @@ def _installed_flatpaks() -> dict[str, dict[str, str]]:
     return apps
 
 
-def flatpak_commit_date(app: str) -> int:
-    """When the installed build was made, to order app versions (state is never applied to an older build)."""
+def flatpak_build(app: str) -> tuple[str, int]:
+    """The installed build's app version and when it was made, to order app versions (state is never applied to an
+    older build). Each CPU's build is its own commit with its own date, so the version is what says two are the same."""
     # The deployed commit is the folder "active" points at: a new build is a new folder.
     paths = [Path(os.path.realpath(base / "app" / app / "current" / "active")) for base in (USER_FLATPAK, SYSTEM_FLATPAK)]
-    return _remembered(f"date:{app}", paths, lambda: _commit_date(app))
+    return _remembered(f"build:{app}", paths, lambda: _build(app))
 
 
-def _commit_date(app: str) -> int:
+def _build(app: str) -> tuple[str, int]:
     try:
         out = _run(["flatpak", "info", app], check=False).stdout
     except (subprocess.SubprocessError, OSError):
-        return 0
+        return "", 0
+    version, date = "", 0
     for line in out.splitlines():
         key, _, value = line.strip().partition(":")
-        if key == "Date":
+        if key == "Version":
+            version = value.strip()
+        elif key == "Date":
             try:
-                return int(time.mktime(time.strptime(value.strip()[:19], "%Y-%m-%d %H:%M:%S")))
+                date = int(time.mktime(time.strptime(value.strip()[:19], "%Y-%m-%d %H:%M:%S")))
             except ValueError:
-                return 0
-    return 0
+                date = 0
+    return version, date
+
+
+def flatpak_commit_date(app: str) -> int:
+    return flatpak_build(app)[1]
+
+
+# Without a version on both sides, builds this close together are the same release built for another CPU
+# (measured: Flathub 1-7 s apart, Luma's own repository up to 48 min).
+SAME_RELEASE_WINDOW = 6 * 3600
+
+
+def newer_build(head: dict, version: str, date: int) -> bool:
+    """Whether the build that wrote ``head`` is newer than this device's (version, date)."""
+    theirs, their_date = str(head.get("version") or ""), int(head.get("version_date") or 0)
+    if not date or not their_date:
+        return False
+    if version and theirs:
+        return theirs != version and their_date > date
+    return their_date > date + SAME_RELEASE_WINDOW
 
 
 def store_records() -> list[dict[str, object]]:
@@ -234,10 +260,61 @@ def installed_names() -> set[str]:
     return names
 
 
+def listable_kinds() -> set[str]:
+    """The kinds this device can list right now: an app missing from a list that can't be read wasn't removed."""
+    kinds = {"flatpak"} if flatpak_available() else set()
+    try:
+        import luma_installer  # noqa: F401
+        kinds.add("store")
+    except ImportError:
+        pass
+    return kinds
+
+
 # ---------------------------------------------------------------- installing on the receiving device
 
 class Unavailable(Exception):
     """Not available for this device, with the reason in plain words."""
+
+
+class NotYet(Unavailable):
+    """No build for this device's CPU yet; Sync looks again now and then and installs it when one appears."""
+
+
+ARCHES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
+ARCH_WORDS = {"x86_64": "x86", "aarch64": "ARM"}
+
+
+def native_arch() -> str:
+    return ARCHES.get(platform.machine().lower(), platform.machine().lower())
+
+
+def not_yet_reason(arch: str | None = None) -> str:
+    word = ARCH_WORDS.get(arch or native_arch())
+    return f"No {word} version yet" if word else "No version for this device yet"
+
+
+def check_flatpak(value: dict[str, object]) -> None:
+    """Raise Unavailable or NotYet unless the app's source has a build for this CPU. Changes nothing on the device."""
+    app, branch, url = str(value["id"]), str(value.get("branch") or "stable"), str(value["url"]).rstrip("/")
+    known = [r for r in remotes() if r["url"] == url and not r["disabled"]]
+    if not known:
+        raise Unavailable("Its source isn't set up on this device.")
+    arch = native_arch()
+    for remote in sorted(known, key=lambda r: r["installation"] != "user"):
+        try:
+            _run(["flatpak", "remote-info", f"--{remote['installation']}", f"--arch={arch}", remote["name"],
+                  f"app/{app}/{arch}/{branch}"], timeout=300)
+            return
+        except subprocess.CalledProcessError:
+            continue
+    raise NotYet(not_yet_reason(arch))
+
+
+def check(value: dict[str, object]) -> None:
+    """Whether this device can have the app, before anything is installed or shown as installing."""
+    if value.get("kind") == "flatpak":
+        check_flatpak(value)
 
 
 def _user_remote_for(url: str, name: str) -> str:
@@ -266,11 +343,11 @@ def _user_remote_for(url: str, name: str) -> str:
 def install_flatpak(value: dict[str, object]) -> None:
     app, branch = str(value["id"]), str(value.get("branch") or "stable")
     remote = _user_remote_for(str(value["url"]), str(value["remote"]))
-    arch = {"x86_64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(platform.machine(), platform.machine())
+    arch = native_arch()
     try:
         _run(["flatpak", "remote-info", "--user", f"--arch={arch}", remote, f"app/{app}/{arch}/{branch}"], timeout=300)
     except subprocess.CalledProcessError:
-        raise Unavailable(f"Not available for this device · {'x86 only' if arch == 'aarch64' else 'no build for this device'}") from None
+        raise NotYet(not_yet_reason(arch)) from None
     _run(scoped(["flatpak", "install", "--user", "--noninteractive", "-y", remote, f"app/{app}/{arch}/{branch}"], app), timeout=TIMEOUT)
     if value.get("hold"):
         _run(["flatpak", "mask", "--user", app], check=False)

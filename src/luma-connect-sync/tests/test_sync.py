@@ -423,7 +423,7 @@ class DataTests(Base):
         fake = SimpleNamespace(_kv_prefix=lambda prefix: installs, appdata=SimpleNamespace(info=lambda app: data.get(app, {})))
         rows = {r["app"]: r for r in Sync.restore(fake)}
         self.assertEqual(rows["org.example.Kiln"], {"app": "org.example.Kiln", "name": "Kiln", "kind": "flatpak", "state": "restoring",
-                                                    "progress": 0.44, "reason": "", "from": "dev-a", "bytes": 410})
+                                                    "progress": 0.44, "reason": "", "watching": False, "from": "dev-a", "bytes": 410})
         self.assertEqual((rows["org.example.Tide"]["state"], rows["org.example.Tide"]["bytes"], rows["org.example.Tide"]["from"]),
                          ("installing", None, "dev-a"))
 

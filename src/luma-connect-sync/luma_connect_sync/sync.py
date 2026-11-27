@@ -32,6 +32,8 @@ PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES}   # the categories t
 DEFAULT_OFF = {"wallpaper"}
 # A TV's home is drawn over the shared wallpaper (luma-shell !644): it follows the other devices' unless turned off.
 DEFAULT_ON_FOR = {("wallpaper", "tv")}
+# An app with no build for this CPU yet is looked for again this often (Sync installs it once one appears).
+NOT_YET_RECHECK = 12 * 3600
 
 
 def device_class() -> str:
@@ -376,6 +378,7 @@ class Sync:
             if current is None or not self._same(current[1], value):
                 self.engine.save(apps.ZONE, name, value)
         installed = apps.installed_names()
+        listable = apps.listable_kinds()
         shipped = {f"flatpak:{app}" for app in apps.image_apps()}
         everything = sorted((name, entry) for name, entry in self.engine.all(apps.ZONE).items() if name not in shipped)
         # Valet's restore list shows every app at once: the ones not reached yet as Waiting.
@@ -387,18 +390,31 @@ class Sync:
                 self._install_state(name, "ready", value)
                 continue
             state = self.local.get(f"install:{name}", {})
+            if state.get("state") == "ready":
+                # It was here and isn't now: the person removed it on this device. Never put it back on our own.
+                # (A list that can't be read right now says nothing either way.)
+                if value.get("kind") in listable:
+                    self._install_state(name, "removed", value)
+                continue
+            if state.get("state") == "removed":
+                continue
             if value.get("class", "computer") != self.device_class:
                 self._install_state(name, "offered", value, reason="Installed on another kind of device")
                 continue
-            if state.get("state") in {"unavailable", "declined"} and state.get("record") == value:
+            if state.get("state") == "declined" and state.get("record") == value:
+                continue
+            if state.get("state") == "unavailable" and state.get("record") == value and \
+                    not (state.get("watch", True) and time.time() - state.get("at", 0) >= NOT_YET_RECHECK):
+                # (Entries from before the watch have no flag: they are looked at once more, then carry one.)
                 continue
             if state.get("state") == "failed" and time.time() - state.get("at", 0) < 3600 and state.get("record") == value:
                 continue
-            self._install_state(name, "installing", value)
             try:
+                apps.check(value)
+                self._install_state(name, "installing", value)
                 apps.install(value)
             except apps.Unavailable as error:
-                self._install_state(name, "unavailable", value, reason=str(error))
+                self._install_state(name, "unavailable", value, reason=str(error), watch=isinstance(error, apps.NotYet))
                 continue
             except Exception as error:  # noqa: BLE001 - one app's failure doesn't stop the rest
                 log.warning("Installing %s failed: %s", name, str(error)[:200])
@@ -406,13 +422,15 @@ class Sync:
                 continue
             self._install_state(name, "ready", value)
 
-    def _install_state(self, name: str, state: str, value: dict, reason: str = "") -> None:
+    def _install_state(self, name: str, state: str, value: dict, reason: str = "", watch: bool = False) -> None:
         previous = self.local.get(f"install:{name}", {})
         entry = {"state": state, "reason": reason, "record": value, "at": int(time.time()), "id": value.get("id"),
-                 "name": value.get("name") or value.get("id"), "kind": value.get("kind")}
+                 "name": value.get("name") or value.get("id"), "kind": value.get("kind"), "watch": watch}
         if previous.get("state") != state or previous.get("reason") != reason:
             self.local.put(f"install:{name}", entry)
             self.emit("RestoreChanged", str(value.get("id")))
+        elif watch:
+            self.local.put(f"install:{name}", entry)     # looked again: still none; the next look is a recheck away
 
     # ------------------------------------------------------------ app data
     def sync_appdata(self, only_app: str | None = None) -> None:
@@ -422,10 +440,10 @@ class Sync:
             if only_app and app != only_app:
                 continue
             quiet = self.watcher.quiet(app) if self.watcher else app not in quiet_points.running()
-            version = apps.flatpak_commit_date(app) if target.kind == "flatpak" else 0
+            release, version = apps.flatpak_build(app) if target.kind == "flatpak" else ("", 0)
             before = self.appdata.info(app).get("state")
             try:
-                state = self.appdata.sync_app(target, quiet=quiet, version_date=version)
+                state = self.appdata.sync_app(target, quiet=quiet, version_date=version, version=release)
             except appdata.SnapshotAborted as error:
                 log.info("%s: %s; trying again at the next quiet point", app, error)
                 continue
@@ -586,6 +604,8 @@ class Sync:
         rows = []
         installs = {key[len("install:"):]: value for key, value in self._kv_prefix("install:").items()}
         for name, entry in sorted(installs.items()):
+            if entry.get("state") == "removed":
+                continue                      # the person removed it here; it isn't coming back on its own
             app = str(entry.get("id"))
             data = self.appdata.info(app)
             state = entry["state"]
@@ -598,6 +618,8 @@ class Sync:
             record = entry.get("record") or {}
             rows.append({"app": app, "name": entry.get("name") or app, "kind": entry.get("kind"), "state": state,
                          "progress": progress, "reason": entry.get("reason", ""),
+                         # Unavailable only until this device's CPU has a build: Sync keeps looking and installs it.
+                         "watching": state == "unavailable" and bool(entry.get("watch")),
                          # The device the app came from (ListDevices names it) and, while its data comes over, its size.
                          "from": record.get("from"), "bytes": data.get("total") if state == "restoring" else None})
         return rows

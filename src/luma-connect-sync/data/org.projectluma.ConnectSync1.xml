@@ -101,6 +101,7 @@
 
     <!-- Restore, for Valet and the launcher: [{app, name, kind,
          state: installing|restoring|waiting|ready|unavailable|failed|offered, progress, reason,
+         watching (unavailable only until this device's CPU has a build: Sync looks again and installs it),
          from (the device id the app came from, as ListDevices names it), bytes (while restoring: the size of the data
          being brought over, else null)}] -->
     <method name="GetRestore"><arg name="json" type="s" direction="out"/></method>
