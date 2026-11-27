@@ -62,7 +62,9 @@ def allow_list(folders: list[Path] | None = None) -> list[dict]:
     """The [[keys]] tables of every allow-list file, the image's first; later files can only add."""
     if folders is None:
         override = os.environ.get("LUMA_SYNC_SETTINGS_DIR")
-        folders = [Path(override)] if override else [SYSTEM_DIR if SYSTEM_DIR.is_dir() else PACKAGE_DIR]
+        # A source tree's own list first (a preview read the image's older one: no "tv" in the wallpaper tables);
+        # an installed package has no data/ beside the module and reads the image's.
+        folders = [Path(override)] if override else [PACKAGE_DIR if PACKAGE_DIR.is_dir() else SYSTEM_DIR]
     tables: list[dict] = []
     for folder in folders:
         for path in sorted(folder.glob("*.toml")) if folder.is_dir() else []:

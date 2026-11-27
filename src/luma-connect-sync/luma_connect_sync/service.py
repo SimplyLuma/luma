@@ -48,8 +48,11 @@ TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "Acknowledg
 
 
 def introspection() -> str:
-    for path in (Path("/usr/share/dbus-1/interfaces/org.projectluma.ConnectSync1.xml"),
-                 Path(__file__).resolve().parent.parent / "data" / "org.projectluma.ConnectSync1.xml"):
+    # The interface shipped beside this code first: a source tree (a preview, a test) runs its own methods, not the
+    # image's older list (seen: a preview without ReplaceRecoveryKey or the clipboard calls). Packages have no data/
+    # beside the module, so an installed service reads /usr/share.
+    for path in (Path(__file__).resolve().parent.parent / "data" / "org.projectluma.ConnectSync1.xml",
+                 Path("/usr/share/dbus-1/interfaces/org.projectluma.ConnectSync1.xml")):
         if path.is_file():
             return path.read_text()
     raise FileNotFoundError("org.projectluma.ConnectSync1.xml")

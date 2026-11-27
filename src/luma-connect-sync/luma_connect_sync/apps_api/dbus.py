@@ -39,8 +39,9 @@ PROC = Path("/proc")
 
 
 def introspection() -> str:
-    for path in (Path("/usr/share/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml"),
-                 Path(__file__).resolve().parent.parent.parent / "data" / "org.projectluma.impl.portal.Sync.xml"):
+    # Beside this code first (a source tree), then the image's (service.introspection).
+    for path in (Path(__file__).resolve().parent.parent.parent / "data" / "org.projectluma.impl.portal.Sync.xml",
+                 Path("/usr/share/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml")):
         if path.is_file():
             return path.read_text()
     raise FileNotFoundError("org.projectluma.impl.portal.Sync.xml")
