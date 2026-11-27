@@ -304,6 +304,9 @@ def sync_tide(*, address: str, token: str, http, state: dict, scope: str,
         # A receiving device need not launch Tide before its first sync.
         found = (_data_home(environment) / "luma-tide" / "library.db", "")
     database, code = found
+    if not database.is_file():
+        # A new or wiped library takes the account's servers; it never removes them from the other devices.
+        state.pop(f"{scope}|collection|tide-sources", None)
     if not database.is_file() or not _remote_capable(database):
         _model(database, code, {"op": "init"})
     key = f"{scope}|tide-secrets"

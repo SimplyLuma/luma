@@ -211,6 +211,10 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
             # A different install's file: start over rather than delete
             # everything the previous one held from the whole account.
             record = None
+    if record and not path.exists():
+        # The app's file is gone (reinstalled, reset, moved): this device starts over and takes the account's list.
+        # Read as an empty list against the old base, it would delete every item from every device.
+        record = None
     base = [(uid, data) for uid, data in record["items"]] if record else None
     changes, order = changes_since(base, local)
     url = f"{address}/api/hub/sync/collections/{collection.name}"

@@ -190,6 +190,13 @@ with tempfile.TemporaryDirectory(prefix="luma-shared-sync-") as directory:
 
     assert changes_since([("a", {"x": 1}), ("b", {"x": 2})], [("b", {"x": 2}), ("a", {"x": 1})]) == ([], ["b", "a"])
 
+    # --- a wiped app takes the account's list; it never deletes it everywhere --
+    PLACES.path(desk).unlink()
+    sync(PLACES, desk, hub, desk_state)
+    assert sorted(places(desk)) == ["New York", "Palo Alto", "San Francisco"], places(desk)
+    sync(PLACES, phone, hub, phone_state)
+    assert sorted(places(phone)) == ["New York", "Palo Alto", "San Francisco"], "nothing was deleted from the account"
+
     # --- photos: upload once, download elsewhere, never re-download deletes --
     picture = b"\x89PNG\r\n\x1a\n" + os.urandom(3000)
     (Path(phone["XDG_PICTURES_DIR"]) / "IMG_0001.png").write_bytes(picture)
