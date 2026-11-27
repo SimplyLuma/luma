@@ -312,6 +312,12 @@ mkdir -p /run/luma-husky-firmware /run/luma-husky-modules
 cp -r /lib/firmware/. /run/luma-husky-firmware/
 echo -n /run/luma-husky-firmware > /sys/module/firmware_class/parameters/path
 cp /luma/modules/*.ko /run/luma-husky-modules/ 2>/dev/null
+# With kernel-modules-luma-husky installed, udev may autoload these modules from
+# /lib/modules before their units run: the units accept a module that is already
+# loaded, and an autoloaded touch boost takes its floors from here.
+mkdir -p /run/modprobe.d
+echo 'options cpufreq_touch_boost freqs=1704000,0,0,0,1572000,0,0,0,1885000 hold_ms=3000' \
+	> /run/modprobe.d/luma-husky.conf
 
 # --- 6b. modem image, read-only and root-only ----------------------------------
 # As stock mounts the booted slot's modem partition read-only
@@ -383,7 +389,7 @@ ConditionPathExists=!/var/lib/luma-husky/aoc-off
 Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=-/usr/bin/chcon -R -t modules_object_t /run/luma-husky-modules
-ExecStart=/bin/sh -c 'cd /run/luma-husky-modules && for m in aoc aoc-channel aoc-usf aoc-usf-iio; do /usr/sbin/insmod $m.ko || exit 1; done'
+ExecStart=/bin/sh -c 'cd /run/luma-husky-modules && for m in aoc aoc-channel aoc-usf aoc-usf-iio; do /usr/sbin/insmod $m.ko || [ -d /sys/module/$(echo $m | tr - _) ] || exit 1; done'
 # Bluetooth over the AoC (hci_aoc). A failure here must not stop audio.
 ExecStart=-/usr/sbin/insmod /run/luma-husky-modules/hci_aoc.ko
 # Tap to wake: the Touch Bus Negotiator hands the touch bus to the AoC while
@@ -395,7 +401,7 @@ ExecStart=-/usr/sbin/insmod /run/luma-husky-modules/aoc-gesture-wake.ko
 # /var/lib/luma-husky/audio-off. Both amplifiers are muted as soon as the
 # card exists, before speaker protection is armed: their power-on default is
 # 0 dB.
-ExecStart=/bin/sh -c '[ -e /var/lib/luma-husky/audio-off ] && exit 0; cd /run/luma-husky-modules && for m in cs_dsp snd-soc-wm-adsp snd-soc-cs35l41-lib snd-soc-cs35l41 snd-soc-cs35l41-spi snd-soc-google-aoc; do /usr/sbin/insmod $m.ko || exit 1; done; for c in "Digital PCM Volume" "R Digital PCM Volume"; do /usr/bin/amixer -q -c aocaudio cset name="$c" 0 || exit 1; done'
+ExecStart=/bin/sh -c '[ -e /var/lib/luma-husky/audio-off ] && exit 0; cd /run/luma-husky-modules && for m in cs_dsp snd-soc-wm-adsp snd-soc-cs35l41-lib snd-soc-cs35l41 snd-soc-cs35l41-spi snd-soc-google-aoc; do /usr/sbin/insmod $m.ko || [ -d /sys/module/$(echo $m | tr - _) ] || exit 1; done; for c in "Digital PCM Volume" "R Digital PCM Volume"; do /usr/bin/amixer -q -c aocaudio cset name="$c" 0 || exit 1; done'
 # Arm the amplifiers' speaker protection with this phone's factory
 # calibration (persist, read-only); leaves them muted, and the UCM route
 # checks its report before it unmutes.
@@ -417,7 +423,7 @@ ConditionPathExists=!/var/lib/luma-husky/usbc-off
 Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=-/usr/bin/chcon -R -t modules_object_t /run/luma-husky-modules
-ExecStart=/bin/sh -c 'cd /run/luma-husky-modules && /usr/sbin/insmod tcpci_maxim.ko && /usr/sbin/insmod max77759_charger.ko'
+ExecStart=/bin/sh -c 'cd /run/luma-husky-modules && for m in tcpci_maxim max77759_charger; do /usr/sbin/insmod $m.ko || [ -d /sys/module/$m ] || exit 1; done'
 EOF
 ln -sf ../luma-husky-usbc.service /run/systemd/system/multi-user.target.wants/
 
@@ -438,7 +444,7 @@ ConditionPathExists=!/var/lib/luma-husky/touch-boost-off
 Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=-/usr/bin/chcon -R -t modules_object_t /run/luma-husky-modules
-ExecStart=/usr/sbin/insmod /run/luma-husky-modules/cpufreq-touch-boost.ko freqs=1704000,0,0,0,1572000,0,0,0,1885000 hold_ms=3000
+ExecStart=/bin/sh -c '/usr/sbin/insmod /run/luma-husky-modules/cpufreq-touch-boost.ko freqs=1704000,0,0,0,1572000,0,0,0,1885000 hold_ms=3000 || [ -d /sys/module/cpufreq_touch_boost ]'
 EOF
 ln -sf ../luma-husky-touch-boost.service /run/systemd/system/multi-user.target.wants/
 
@@ -455,7 +461,7 @@ ConditionPathExists=!/var/lib/luma-husky/nfc-off
 Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=-/usr/bin/chcon -R -t modules_object_t /run/luma-husky-modules
-ExecStart=/bin/sh -c 'cd /run/luma-husky-modules && for m in nfc nci st-nci st-nci_i2c; do /usr/sbin/insmod $m.ko || exit 1; done'
+ExecStart=/bin/sh -c 'cd /run/luma-husky-modules && for m in nfc nci st-nci st-nci_i2c; do /usr/sbin/insmod $m.ko || [ -d /sys/module/$(echo $m | tr - _) ] || exit 1; done'
 EOF
 ln -sf ../luma-husky-nfc.service /run/systemd/system/multi-user.target.wants/
 
