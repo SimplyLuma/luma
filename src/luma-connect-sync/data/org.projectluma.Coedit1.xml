@@ -1,0 +1,48 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- luma-coeditd (luma_connect_sync/coedit_service.py): live co-editing between this account's devices. -->
+<node>
+  <interface name="org.projectluma.Coedit1">
+    <method name="Status">
+      <arg direction="out" type="s" name="status"/>
+    </method>
+    <method name="Join">
+      <arg direction="in" type="s" name="document"/>
+      <arg direction="out" type="s" name="answer"/>
+    </method>
+    <method name="Leave">
+      <arg direction="in" type="s" name="document"/>
+    </method>
+    <method name="Send">
+      <arg direction="in" type="s" name="document"/>
+      <arg direction="in" type="ay" name="message"/>
+    </method>
+    <method name="SetPresence">
+      <arg direction="in" type="s" name="document"/>
+      <arg direction="in" type="ay" name="presence"/>
+    </method>
+    <method name="Commit">
+      <arg direction="in" type="s" name="document"/>
+      <arg direction="in" type="ay" name="state"/>
+      <arg direction="out" type="s" name="answer"/>
+    </method>
+    <signal name="Message">
+      <arg type="s" name="document"/>
+      <arg type="ay" name="message"/>
+      <arg type="s" name="device"/>
+    </signal>
+    <signal name="Presence">
+      <arg type="s" name="document"/>
+      <arg type="ay" name="presence"/>
+      <arg type="s" name="device"/>
+    </signal>
+    <signal name="Peers">
+      <arg type="s" name="document"/>
+      <arg type="s" name="peers"/>
+    </signal>
+    <signal name="Channel">
+      <arg type="s" name="status"/>
+    </signal>
+  </interface>
+</node>
