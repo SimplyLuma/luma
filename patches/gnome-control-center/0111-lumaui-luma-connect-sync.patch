@@ -16,7 +16,9 @@ state tile, state and line, the main switch and the storage bar ("1.8 GB of
 switch per category), App data (the four biggest apps, "size · state", the
 "Uses Luma Connect" tag and Delete synced data for Sync API apps, "All N
 apps" to page "sync-apps"), Devices (class icon, "Class · synced …",
-Remove… with its confirm) and Recovery key (Show…, RevealRecoveryKey).
+Remove… with its confirm) and Recovery key (Show…, RevealRecoveryKey;
+Replace…, ReplaceRecoveryKey, its confirm rising from the action bar when
+the window shows one).
 The account page gets a Luma Connect group with a row to it.
 
 Turning Sync on: BeginSetup, then a sheet: the 24 words numbered in a well
@@ -519,7 +521,7 @@ new file mode 100644
 index 0000000..31be4d7
 --- /dev/null
 +++ b/shell/cc-luma-view-sync.c
-@@ -0,0 +1,2460 @@
+@@ -0,0 +1,2521 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (ADR-054; design-center 38858a5, mockups/connect-sync:
 + * settings.html, sheet.html, cs.css, cs.js). The hero with the main switch
@@ -945,7 +947,7 @@ index 0000000..31be4d7
 +  return strstr (cgroup, "/luma-connect-syncd.service") != NULL;
 +}
 +
-+static const char * const guarded[] = { "BeginSetup", "FinishSetup", "RequestJoin", "GetJoin", "ConfirmJoin", "JoinWithRecoveryKey", "RevealRecoveryKey",
++static const char * const guarded[] = { "BeginSetup", "FinishSetup", "RequestJoin", "GetJoin", "ConfirmJoin", "JoinWithRecoveryKey", "RevealRecoveryKey", "ReplaceRecoveryKey",
 +                                        "AcknowledgeRecoveryKey", "ProbeAccount", NULL };
 +
 +/* A call to luma-connect-syncd whose answer the page or a sheet waits for. */
@@ -2074,7 +2076,7 @@ index 0000000..31be4d7
 +typedef struct { const char *icon, *cls, *title; char *line; } Look;
 +
 +/* The state the hero (and the Luma account row) shows. */
-+/* S1: the recovery key was replaced when the device that kept it was removed; shown until the new words are kept. */
++/* S1: a new recovery key (asked for, or the device that kept it was removed); shown until the new words are kept. */
 +static gboolean
 +new_key (JsonObject *st)
 +{
@@ -2104,7 +2106,10 @@ index 0000000..31be4d7
 +  if (new_key (st))
 +    {
 +      look.icon = "key-round"; look.cls = "cs-warn"; look.title = "New recovery key";
-+      look.line = g_strdup ("A device was removed, so your old words stopped working");
++      /* why: "asked" (Replace…, recovery-key --replace) or "removed" (the device that kept it went; older notices). */
++      look.line = g_strdup (g_strcmp0 (str (obj (st, "attention"), "why"), "asked") == 0
++                            ? "You made a new one, so your old words stopped working"
++                            : "A device was removed, so your old words stopped working");
 +      return look;
 +    }
 +  if (g_strcmp0 (state, "joining") == 0 && !member (st))
@@ -2542,6 +2547,55 @@ index 0000000..31be4d7
 +  sync_call ("RevealRecoveryKey", NULL, "(as)", NULL, revealed_new, g_object_ref (v->root));
 +}
 +
++/* Replace…: ReplaceRecoveryKey (the password, polkit, as for Show…) answers with the new words once; they open in
++ * the new-key sheet, whose Done (AcknowledgeRecoveryKey) clears the notice. Every device keeps syncing. */
++static void
++replaced (GObject *source, GAsyncResult *result, gpointer data)
++{
++  GtkWidget *root = data;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = finish (source, result, &error);
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  if (!reply)
++    {
++      if (v && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) cc_luma_view_report_error (v, error);
++      g_object_unref (root);
++      return;
++    }
++  Sheet *s = sheet_new (root, SHEET_NEWKEY, NULL);
++  g_variant_get (reply, "(^as&s)", &s->words, NULL);
++  sheet_present (s);
++  if (v) cc_luma_view_queue_refresh (v);
++  g_object_unref (root);
++}
++
++static void
++replace_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root)
++{
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  if (!v) return;
++  if (!live (v))
++    {
++      Sheet *s = fixture_sheet (sync_of (v), v->root, SHEET_NEWKEY);
++      s->capture = FALSE;
++      sheet_present (s);
++      return;
++    }
++  sync_call ("ReplaceRecoveryKey", NULL, "(ass)", NULL, replaced, g_object_ref (root));
++}
++
++/* The confirm rises from the action bar when the window shows one; otherwise LumaUI's own confirm. */
++static void
++replace_key_clicked (GtkButton *button, View *v)
++{
++  const char *title = "Replace your recovery key?";
++  const char *body = "Your devices keep syncing. The old words stop working, so write down the new ones.";
++  LumaActionCenter *center = luma_action_center_find (v->root);
++  LumaDestructiveDialog *dialog = center ? luma_destructive_dialog_in_bar (center, title, body, "Replace", "key-round", NULL) : NULL;
++  if (!dialog) dialog = luma_destructive_dialog_ask (v->root, title, body, "Replace", "key-round", NULL);
++  if (dialog) g_signal_connect_object (dialog, "confirmed", G_CALLBACK (replace_confirmed), v->root, 0);
++}
++
 +static void
 +lock_line (View *v)
 +{
@@ -2731,6 +2785,15 @@ index 0000000..31be4d7
 +      gtk_widget_set_name (show, new_key (st) ? "cs-show-new-key-row" : "cs-show-key");
 +      cc_luma_view_bind_command (v, show, new_key (st) ? G_CALLBACK (show_new_key_clicked) : G_CALLBACK (show_key_clicked));
 +      cf_row (card, cf_lead_icon ("key-round"), "Recovery key", line ? line : "The only way back if you lose every device", show, FALSE);
++      /* A key someone saw: new words, every device kept. Not while new words still wait to be written down. */
++      if (!new_key (st))
++        {
++          GtkWidget *replace = cf_button ("Replace…", "fill", TRUE);
++          gtk_widget_set_name (replace, "cs-replace-key");
++          cc_luma_view_bind_command (v, replace, G_CALLBACK (replace_key_clicked));
++          cf_row (card, cf_lead_icon ("refresh-cw"), "Replace recovery key", "Every device keeps syncing; the old words stop working",
++                  replace, FALSE);
++        }
 +    }
 +  if (!live (v) && g_getenv ("LUMA_SETTINGS_SCROLL"))
 +    for (guint ms = 400; ms <= 1600; ms += 600)
@@ -3263,7 +3326,7 @@ new file mode 100644
 index 0000000..dff3dd9
 --- /dev/null
 +++ b/shell/test-luma-connect-sync.c
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,444 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (0111).
 + * - words: sizes, relative times, an app's line, the paste field's count;
@@ -3271,7 +3334,8 @@ index 0000000..dff3dd9
 + *   (org.projectluma.ConnectSync1) on a private bus. Turning Sync on shows the
 + *   key; Continue waits for the tick; Cancel calls CancelSetup and leaves Sync
 + *   off; three typed words gate Turn on Sync, which calls FinishSetup and
-+ *   SetEnabled; a category switch calls SetCategory. */
++ *   SetEnabled; a category switch calls SetCategory; Replace… confirms, then
++ *   calls ReplaceRecoveryKey and shows the new words. */
 +#include "cc-luma-live.h"
 +#include "cc-luma-sync.h"
 +#include "cc-luma-view.h"
@@ -3338,6 +3402,8 @@ index 0000000..dff3dd9
 +  "<method name='GetJoin'><arg type='s' direction='out'/></method>"
 +  "<method name='ConfirmJoin'><arg type='b' direction='in'/><arg type='s' direction='out'/></method>"
 +  "<method name='CancelJoin'/>"
++  "<method name='ReplaceRecoveryKey'><arg type='as' direction='out'/><arg type='s' direction='out'/></method>"
++  "<method name='AcknowledgeRecoveryKey'/>"
 +  "<signal name='StateChanged'/>"
 +  "</interface></node>";
 +
@@ -3379,6 +3445,11 @@ index 0000000..dff3dd9
 +      g_autofree char *json = g_strdup_printf ("{\"set_up\":%s,\"member\":%s}", s->set_up ? "true" : "false",
 +                                               s->set_up && !s->member_off ? "true" : "false");
 +      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", json));
++      return;
++    }
++  if (g_str_equal (method, "ReplaceRecoveryKey"))
++    {
++      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(^as@s)", words, g_variant_new_string ("{\"epoch\":2,\"left_out\":[]}")));
 +      return;
 +    }
 +  if (g_str_equal (method, "BeginSetup"))
@@ -3508,6 +3579,20 @@ index 0000000..dff3dd9
 +  spin (150);
 +}
 +
++/* A button by its words in any window (a confirm Settings asks in its own layer). */
++static GtkWidget *
++button_anywhere (const char *text)
++{
++  GListModel *windows = gtk_window_get_toplevels ();
++  for (guint i = 0; i < g_list_model_get_n_items (windows); i++)
++    {
++      g_autoptr (GtkWidget) w = g_list_model_get_item (windows, i);
++      GtkWidget *found = button (w, text);
++      if (found) return found;
++    }
++  return NULL;
++}
++
 +static gboolean
 +writer (CcLumaFixture *model, const char *key, JsonNode *value, gpointer state, GError **error)
 +{
@@ -3623,6 +3708,28 @@ index 0000000..dff3dd9
 +  click (named (view, "cs-cat-wallpaper"));
 +  wait_call (&s, "SetCategory ('wallpaper', true)");
 +  g_assert_true (s.wallpaper);
++
++  /* Replace…: a confirm first (nothing called before it), then ReplaceRecoveryKey and its words in the new-key sheet. */
++  GtkWidget *replace = named (view, "cs-replace-key");
++  g_assert_nonnull (replace);
++  g_ptr_array_set_size (s.calls, 0);
++  click (replace);
++  spin (300);
++  g_assert_false (called (&s, "ReplaceRecoveryKey"));
++  GtkWidget *yes = button_anywhere ("Replace");
++  g_assert_nonnull (yes);
++  click (yes);
++  wait_call (&s, "ReplaceRecoveryKey");
++  card = sheet (window);
++  g_assert_nonnull (card);
++  GtkWidget *done = button (card, "Done");
++  g_assert_nonnull (done);
++  g_assert_false (gtk_widget_get_sensitive (done));
++  click (button (card, "I’ve saved my new recovery key and thrown away the old one"));
++  click (done);
++  wait_call (&s, "AcknowledgeRecoveryKey");
++  spin (400);
++  g_assert_null (named (window, "cs-sheet"));
 +
 +  /* A device joining an account that has Sync: Not approved, then Ask again asks again. */
 +  s.enabled = FALSE;
