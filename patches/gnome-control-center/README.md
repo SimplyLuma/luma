@@ -507,3 +507,6 @@ this <device>" (`continue-share`; off withdraws this device's record through
 (`ConnectSync1.ClearContinue`, no confirm), and the TV note. Fixture state is
 `CFSYNC.continue {offer, share, windows, saved}`.
 
+
+`0117-lumaui-sync-clipboard-row.patch`: Settings › Luma account › Sync lists
+Clipboard (ADR-062) after Keyboard, on by default (`SetCategory clipboard`).

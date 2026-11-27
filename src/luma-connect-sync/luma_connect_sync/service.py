@@ -46,6 +46,8 @@ log = logging.getLogger("luma-connect-sync")
 # callers.py). The luma-sync command works in-process and never asks the service.
 TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "AcknowledgeRecoveryKey", "UseVersion", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
+# Universal Clipboard: only the Shell reads and writes the clipboard (clipboard.py).
+TRUSTED_ONLY |= {"PublishClipboard", "GetClipboard", "TakeClipboard", "CopiedHere"}
 # Continuity Camera: only the Shell and Settings turn a camera on another device on.
 TRUSTED_ONLY |= {"ListCameras", "UseCamera", "StopCamera", "SetCameraOffer"}
 # Depot runs in its own sandbox and shows apps follow you: the account's devices, the offers here, one tap on one,
@@ -114,6 +116,8 @@ class Service(OverviewMethods):
         self._fresh_wanted = False
         self._system: Gio.DBusConnection | None = None
         self._monitor: Gio.NetworkMonitor | None = None
+        # A Hub wake reads the clipboard zone at once, apart from the full cycle (clipboard.py).
+        self.clipboard_wake = threading.Event()
 
     # ------------------------------------------------------------ background work
     def _closed(self, apps: set[str]) -> None:
@@ -223,6 +227,7 @@ class Service(OverviewMethods):
                         except (Offline, HubError):
                             pass                        # each pass then lists for itself
                         self._settings_changed(None)    # another device's settings apply before the full cycle runs
+                    self.clipboard_wake.set()           # after the listing, so the clipboard reads it
                     self.wake.set()
                     self._pace()
             except Offline:
@@ -246,6 +251,22 @@ class Service(OverviewMethods):
         if self.sync.hub.pace() <= 0:
             self._pacing = False
 
+    def clipboard_reader(self) -> None:
+        while not self.stop.is_set():
+            self.clipboard_wake.wait()
+            self.clipboard_wake.clear()
+            if self.sync is None:
+                continue
+            try:
+                offer = self.sync.clipboard.refresh()
+            except Offline:
+                continue
+            except Exception:  # noqa: BLE001 - the next wake tries again
+                log.exception("Reading the clipboard zone failed")
+                continue
+            if offer is not None:
+                GLib.idle_add(self._signal, "ClipboardChanged", (json.dumps(offer),))
+
     def _flush_events(self) -> None:
         events, self.sync.events = self.sync.events, []
         for name, args in events:
@@ -256,7 +277,7 @@ class Service(OverviewMethods):
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
-                     "ContinueOfferChanged": "()", "CamerasChanged": "()", "GlidePeersChanged": "()"}[name]
+                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()"}[name]
         self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
         return False
 
@@ -267,6 +288,7 @@ class Service(OverviewMethods):
         threading.Thread(target=self.reporter, daemon=True, name="reports").start()
         threading.Thread(target=self.worker, daemon=True, name="sync").start()
         threading.Thread(target=self.poller, daemon=True, name="hub-wait").start()
+        threading.Thread(target=self.clipboard_reader, daemon=True, name="clipboard").start()
         threading.Thread(target=self.settings_worker, daemon=True, name="settings").start()
 
         def acquired(connection: Gio.DBusConnection, _name: str) -> None:
@@ -601,6 +623,24 @@ class Service(OverviewMethods):
     def m_ClearContinue(self, _sender):
         self.sync.sessions.clear()
         return None
+
+    # Universal Clipboard (clipboard.py)
+    def m_PublishClipboard(self, _sender, items, mimetypes, app, copied):
+        return self._json({"result": self.sync.clipboard.publish({m: bytes(d) for m, d in items.items()}, mimetypes, app, copied)})
+
+    def m_CopiedHere(self, _sender, copied):
+        self.sync.clipboard.copied_here(copied)
+
+    def m_GetClipboard(self, _sender):
+        return self._json(self.sync.clipboard.offer())
+
+    def m_TakeClipboard(self, _sender, offer_id):
+        try:
+            content = self.sync.clipboard.take(offer_id)
+        except KeyError:
+            raise SyncStateError("expired", "That copy is no longer available.") from None
+        items = content.pop("items")
+        return GLib.Variant("(a{say}s)", ({m: bytes(d) for m, d in items.items()}, json.dumps(content)))
 
     def m_ListConflicts(self, _sender):
         """{recent: conflicts merged on this device, versions: {app: [labelled siblings kept in the app's zone]}}"""

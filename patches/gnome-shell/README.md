@@ -1073,6 +1073,17 @@ before the divider. `src/luma-shell-presentation/launcherFolders.js` draws
 the dock's folder tiles and All apps button at `DASH_TILE_SIZE` (they were
 45 px in a 40 px row: 2.5 px low). Measured headless at scale 1 and 2.
 
+`0409-universal-clipboard.patch`: Universal Clipboard (ADR-062).
+`js/ui/lumaClipboard.js`, started by `LumaSession`, reads each new clipboard
+copy (`MetaSelection::owner-changed`, `meta_selection_transfer_async`) and
+hands text, images or the files it names to Connect Sync
+(`PublishClipboard`); a copy carrying a password-manager or sensitive hint,
+or made while a password app has focus, is never read past its formats. A
+copy from another device (`ClipboardChanged`, `TakeClipboard`) is set with a
+`MetaSelectionSourceMemory` in its most useful format when it is newer than
+the last copy made here, waits for unlock, and is never shared back.
+`tests/gnome-shell/clipboard/run.sh` runs it in a headless Shell.
+
 `0410-background-fade-starts-after-the-first-draw.patch`: `BackgroundManager`
 starts the wallpaper crossfade (same 1000 ms, `EASE_OUT_QUAD`) after the
 frame that first draws the new wallpaper, not before it. That draw makes the
