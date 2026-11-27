@@ -126,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
     network = commands.add_parser("wifi", help="this device's Wi-Fi networks; mark one to stay on this device")
     network.add_argument("action", choices=["list", "this-device-only", "follow"])
     network.add_argument("network", nargs="?", help="its name or UUID")
+    choice = commands.add_parser("settings", help="settings from other devices: the join choice, undo, keys kept here")
+    choice.add_argument("action", choices=["join-choice", "undo", "keep-here", "device-only", "follow"])
+    choice.add_argument("value", nargs="?", help="account|device for join-choice; schema/key for device-only and follow")
     arguments = parser.parse_args(argv)
 
     if arguments.command == "wifi":
@@ -165,6 +168,19 @@ def main(argv: list[str] | None = None) -> int:
             bundle = sync.account.bundle()
             _print({**sync.state(), "account": {"epoch": hub["epoch"], "rekey": hub["rekey"], "standing": mine.get("state", "new"),
                                                 "local_epoch": bundle.epoch if bundle else None}})
+        elif arguments.command == "settings":
+            if arguments.action == "join-choice":
+                sync.set_join_choice(arguments.value or "")
+            elif arguments.action in {"undo", "keep-here"}:
+                shown = sync.state().get("settings_pass")
+                if not shown:
+                    print("Nothing to undo.")
+                    return 0
+                sync.undo_settings(shown["id"], keep_here=arguments.action == "keep-here")
+            elif arguments.value:
+                sync.set_setting_device_only(arguments.value, arguments.action == "device-only")
+            _print({"kept_here": sync.device_only_settings(), "join": sync.state().get("settings_join"),
+                    "last": sync.state().get("settings_pass")})
         elif arguments.command == "devices":
             _print(sync.devices())
         elif arguments.command == "apps":

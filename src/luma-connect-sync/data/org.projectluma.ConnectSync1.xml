@@ -26,6 +26,21 @@
     <method name="SyncNow"/>
     <signal name="StateChanged"/>
 
+    <!-- Settings from other devices (appearance, wallpaper, keyboard, settings).
+         GetState's settings_join {state: pending|done, choice: account|device}: right after a device joins, it asks
+         once whether to use the account's look (the default) or keep this device's; settings wait for the answer up
+         to 10 minutes, then use the account's. SetJoinChoice answers ("account" or "device"). -->
+    <method name="SetJoinChoice"><arg name="choice" type="s" direction="in"/></method>
+    <!-- A pass that changed something visible here: {id, at, from, from_name, categories, headline, keys}. Also in
+         GetState's settings_pass until undone or replaced. The service shows one quiet notification per pass. -->
+    <signal name="SettingsApplied"><arg name="json" type="s"/></signal>
+    <!-- Put back what that pass replaced, sending nothing; keep_here also keeps those keys on this device only. -->
+    <method name="UndoSettings"><arg name="pass_id" type="s" direction="in"/><arg name="keep_here" type="b" direction="in"/>
+      <arg name="restored" type="u" direction="out"/></method>
+    <!-- Keys kept on this device only (["schema/key", ...]): never sent from here, never taken here. -->
+    <method name="ListDeviceOnlySettings"><arg name="json" type="s" direction="out"/></method>
+    <method name="SetSettingDeviceOnly"><arg name="name" type="s" direction="in"/><arg name="on" type="b" direction="in"/></method>
+
     <!-- Turning Sync on: the 24 words and the three positions to check (1-based). -->
     <method name="BeginSetup">
       <arg name="words" type="as" direction="out"/>

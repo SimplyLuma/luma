@@ -132,6 +132,9 @@ class SystemSettings:
         self._backend = backend
         self.home = home or Path.home()
         self._tables = tables
+        from .settings_choice import Choices
+        self.choices = Choices(local)
+        self.changes: list[dict] = []          # what the last pass applied here, with what it replaced (for Undo)
 
     @property
     def backend(self) -> Backend:
@@ -142,6 +145,7 @@ class SystemSettings:
     # -- what syncs on this device
     def entries(self, categories: set[str] | None = None) -> list[Entry]:
         out: dict[str, Entry] = {}
+        kept_here = self.choices.device_only()          # keys the person keeps on this device only
         for table in self._tables if self._tables is not None else allow_list():
             category, schema = table.get("category"), table.get("schema")
             classes = tuple(c for c in table.get("classes", CLASSES) if c in CLASSES)
@@ -153,7 +157,7 @@ class SystemSettings:
             if keys == ["*"]:
                 keys = self.backend.keys(schema)
             for key in keys:
-                if isinstance(key, str) and key:
+                if isinstance(key, str) and key and f"{schema}/{key}" not in kept_here:
                     entry = Entry(schema, key, category, bool(table.get("across", False)), classes)
                     out.setdefault(entry.name, entry)          # a key is listed once; the first listing decides
         return list(out.values())
@@ -236,6 +240,7 @@ class SystemSettings:
     def run(self, categories: set[str]) -> dict[str, int]:
         """Send what changed here, take what is newer elsewhere. Returns counts: sent, applied, skipped."""
         counts = {"sent": 0, "applied": 0, "skipped": 0}
+        self.changes = []
         entries = self.entries(categories)
         zones = sorted({entry.zone(self.device_class) for entry in entries})
         remote: dict[str, dict] = {}
@@ -256,6 +261,8 @@ class SystemSettings:
                 outgoing.setdefault(zone, {})[entry.name] = result
             elif result:
                 counts[result] += 1
+                if result == "applied":
+                    self._note_change(entry)
         # What changed here goes in one request per zone (a first turn-on sends every key).
         for zone, items in outgoing.items():
             answers = self.engine.save_many(zone, {name: item[1] for name, item in items.items()})
@@ -265,6 +272,8 @@ class SystemSettings:
                     result = self._apply(entry, zone, now, value["t"], text, state_key)   # a newer one meanwhile
                     if result:
                         counts[result] += 1
+                        if result == "applied":
+                            self._note_change(entry)
                     continue
                 if not saved:
                     saved, _now = self.engine.save(zone, name, value)
@@ -295,6 +304,11 @@ class SystemSettings:
         local_changed = state is None or state.get("v") != text
         remote_newer = record is not None and (state is None or record["c"] > state.get("c", [0, 0, ""]))
 
+        if record is not None and remote_newer and state is None and self.choices.seed() == "device":
+            # The person chose to keep this device's look when it joined: the account's clock is noted, nothing is
+            # applied or sent, until the person changes the key here (or another device changes it later).
+            self.local.put(state_key, {"v": text, "c": record["c"]})
+            return None
         if record is not None and remote_newer and (state is None or not local_changed):
             # A device that just joined takes the account's settings; otherwise the newer clock wins.
             return self._apply(entry, zone, record, kind, text, state_key)
@@ -314,6 +328,32 @@ class SystemSettings:
             self.local.put(state_key, {"v": text, "c": clock})
             return "skipped"
         return (entry, {"t": kind, "c": clock, **body}, text, state_key)
+
+    def _note_change(self, entry: Entry) -> None:
+        state = self.local.get(f"setting:{entry.category}:{entry.name}") or {}
+        if "was" in state:
+            self.changes.append({"category": entry.category, "name": entry.name, "was": state["was"], "now": state.get("v"),
+                                 "from": state.get("c", [0, 0, ""])[2]})
+
+    def undo(self, changes: list[dict], keep_here: bool = False) -> int:
+        """Put back what a pass replaced, sending nothing: each key's state takes the restored value at the applied
+        clock, so neither side is newer. ``keep_here`` also keeps those keys on this device only from now on."""
+        restored = 0
+        for change in changes:
+            schema, _, key = str(change["name"]).partition("/")
+            category = str(change["category"])
+            state_key = f"setting:{category}:{change['name']}"
+            state = self.local.get(state_key) or {}
+            current = self.backend.read(schema, key)
+            if current is None or not state:
+                continue
+            if current[1] == change["was"] or self.backend.write(schema, key, current[0], str(change["was"])):
+                now = self.backend.read(schema, key)
+                self.local.put(state_key, {"v": now[1] if now else change["was"], "c": state.get("c")})
+                restored += 1
+        if keep_here:
+            self.choices.set_device_only({str(change["name"]) for change in changes}, True)
+        return restored
 
     def _apply(self, entry: Entry, zone: str, record: dict, kind: str, text: str, state_key: str) -> str | None:
         if record["t"] != kind:

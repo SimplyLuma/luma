@@ -24,6 +24,7 @@ from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
 from .hub import Hub, HubError, Offline, load_registration
 from .keystore import KeystoreError, open_keystore
+from .settings_choice import Choices
 
 log = logging.getLogger("luma-connect-sync")
 CATEGORIES = ("apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "wifi", "passwords", "browser")
@@ -474,11 +475,21 @@ class Sync:
 
     # ------------------------------------------------------------ settings, appearance, wallpaper, keyboard
     def sync_settings(self) -> None:
+        choices = self.system_settings.choices
+        if choices.ask_if_new(fresh=not self._kv_prefix("setting:")):
+            self.emit("StateChanged")           # Settings and Connect show the one join question
+        if choices.waiting():
+            return
         try:
             counts = self.system_settings.run(self._setting_categories())
         except ImportError as error:            # pragma: no cover - an image without PyGObject
             log.warning("Settings don't sync on this device: %s", error)
             return
+        if choices.seed() == "device":
+            choices.seeded()
+        shown = choices.record_pass(self.system_settings.changes)
+        if shown:
+            self.emit("SettingsApplied", json.dumps(self.settings_pass_view(shown)))
         if counts["applied"] or counts["sent"]:
             log.info("Settings: %d from other devices, %d sent", counts["applied"], counts["sent"])
         self.local.put("settings_last", {**counts, "at": int(time.time())})
@@ -499,6 +510,45 @@ class Sync:
             raise
         except Exception as error:  # noqa: BLE001 - no NetworkManager or keyring here (ImportError, GLib.Error): the rest syncs
             log.warning("%s doesn't sync this time: %s", name, str(error)[:200])
+
+    # ------------------------------------------------------------ settings from other devices: the choice and undo
+    def settings_pass_view(self, record: dict | None) -> dict | None:
+        """The last visible pass for the toast and the apps: {id, at, from, from_name, categories, headline, keys}."""
+        from .settings_choice import headline
+        if not record:
+            return None
+        name = (self.device_map().get(record.get("from") or "") or {}).get("name", "")
+        return {"id": record["id"], "at": record["at"], "from": record.get("from"), "from_name": name,
+                "categories": record.get("categories", []), "headline": headline(record, name),
+                "keys": [change["name"] for change in record.get("changes", [])]}
+
+    def set_join_choice(self, choice: str) -> None:
+        """The answer to the one question at join: "account" (use the account's look) or "device" (keep this one's)."""
+        with self.exclusive():
+            try:
+                self.system_settings.choices.answer(choice)
+            except ValueError as error:
+                raise SyncStateError("bad_choice", str(error)) from None
+        self.emit("StateChanged")
+
+    def undo_settings(self, pass_id: str, keep_here: bool = False) -> int:
+        """Undo the last visible pass (and with keep_here keep those keys on this device only). Sends nothing."""
+        with self.exclusive():
+            try:
+                record = self.system_settings.choices.take_pass(pass_id)
+            except KeyError:
+                raise SyncStateError("no_such_change", "That change was already undone or replaced.") from None
+            restored = self.system_settings.undo(record.get("changes", []), keep_here=keep_here)
+        self.emit("StateChanged")
+        return restored
+
+    def device_only_settings(self) -> list[str]:
+        return sorted(self.system_settings.choices.device_only())
+
+    def set_setting_device_only(self, name: str, on: bool) -> None:
+        with self.exclusive():
+            self.system_settings.choices.set_device_only({name}, on)
+        self.emit("StateChanged")
 
     def _remember_devices(self) -> None:
         devices = {d["device"]: {"name": d.get("name", ""), "class": d.get("class", "computer"), "last_seen": d.get("last_seen_at") or 0}
@@ -580,7 +630,10 @@ class Sync:
                 "enabled": settings["enabled"], "categories": settings["categories"], "phase_one": sorted(PHASE_ONE),
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
-                "join_requests_held": self.local.get("join_requests_held", 0)}
+                "join_requests_held": self.local.get("join_requests_held", 0),
+                # The one question after joining: "pending" until answered (or 10 minutes pass), then "done".
+                "settings_join": {k: v for k, v in Choices(self.local).join_state().items() if k in {"state", "choice"}},
+                "settings_pass": Sync.settings_pass_view(self, Choices(self.local).last_pass())}
 
     def devices(self) -> list[dict]:
         if not self.account.activated():
