@@ -250,5 +250,5 @@ def empty(data):
 
 
 print(f"connect_calendar_unit: {ran - failures} of {ran} passed")
-if failures or ran != 7:  # a case that silently stopped running is a failure too
+if failures or ran != 8:  # a case that silently stopped running is a failure too
     sys.exit(1)
