@@ -10,6 +10,7 @@
   </description>
   <launchable type="desktop-id">org.projectluma.Tasks.desktop</launchable>
   <releases>
+    <release version="0.1.7" date="2026-11-27" />
     <release version="0.1.6" date="2026-11-25" />
     <release version="0.1.5" date="2026-11-24"/>
     <release version="0.1.4" date="2026-11-18"/>
