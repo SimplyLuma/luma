@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Thu, 26 Nov 2026 22:00:00 -0600
+Subject: [PATCH] Status: the island's controls and the Well centred on a 40 px
+ tile
+
+0398 made the shelf tile 40 px and the island 62 px. The status
+controls kept a fixed 50 px (two 25 px rows, the 45 px tile's island) in
+a 44 px content box, and the minimum height the slots asked for held it
+there: the grid, the Well and its divider sat 3 px low, and the divider
+ran 6 px past the box. The controls take the box's height; along a
+horizontal shelf the slots ask no minimum and the rows centre on the box,
+on whole pixels.
+
+The Well put its spacing beside children that are zero wide, the host
+its status icons stay mapped in and an extension indicator that draws
+nothing: 3 px each before the divider. Its row now spaces only children
+that take room.
+---
+ js/ui/lumaWell.js | 65 +++++++++++++++++++++++++++++++++++++++++++++++
+ js/ui/panel.js    | 16 ++++++++----
+ 2 files changed, 76 insertions(+), 5 deletions(-)
+
+diff --git a/js/ui/lumaWell.js b/js/ui/lumaWell.js
+index 3936066..9e93990 100644
+--- a/js/ui/lumaWell.js
++++ b/js/ui/lumaWell.js
+@@ -464,12 +464,77 @@ class LumaWellTile extends St.Widget {
+     }
+ });
+ 
++// The Well's row. Spacing goes between the children that take room: the host
++// the status icons stay mapped in, and an extension's indicator that draws
++// nothing, are zero wide, and a gap beside one read as padding before the
++// divider.
++const WellLayout = GObject.registerClass(
++class LumaWellLayout extends Clutter.BoxLayout {
++    _sized(container, vertical, forSize) {
++        return container.get_children().filter(child => child.visible).map(child => {
++            const [min, nat] = vertical
++                ? child.get_preferred_height(forSize) : child.get_preferred_width(forSize);
++            return {child, min, nat};
++        });
++    }
++
++    _along(container, vertical, forSize) {
++        const sized = this._sized(container, vertical, forSize).filter(({nat}) => nat > 0);
++        const gaps = Math.max(0, sized.length - 1) * this.spacing;
++        return [sized.reduce((sum, {min}) => sum + min, 0) + gaps,
++            sized.reduce((sum, {nat}) => sum + nat, 0) + gaps];
++    }
++
++    _across(container, vertical) {
++        let min = 0, nat = 0;
++        for (const child of container.get_children().filter(actor => actor.visible)) {
++            const [childMin, childNat] = vertical
++                ? child.get_preferred_width(-1) : child.get_preferred_height(-1);
++            min = Math.max(min, childMin);
++            nat = Math.max(nat, childNat);
++        }
++        return [min, nat];
++    }
++
++    vfunc_get_preferred_width(container, forHeight) {
++        const vertical = this.orientation === Clutter.Orientation.VERTICAL;
++        return vertical ? this._across(container, true) : this._along(container, false, forHeight);
++    }
++
++    vfunc_get_preferred_height(container, forWidth) {
++        const vertical = this.orientation === Clutter.Orientation.VERTICAL;
++        return vertical ? this._along(container, true, forWidth) : this._across(container, false);
++    }
++
++    vfunc_allocate(container, box) {
++        const vertical = this.orientation === Clutter.Orientation.VERTICAL;
++        const rtl = !vertical && container.get_text_direction() === Clutter.TextDirection.RTL;
++        let at = 0, placed = false;
++        for (const {child, nat} of this._sized(container, vertical, vertical ? box.get_width() : box.get_height())) {
++            if (nat > 0 && placed)
++                at += this.spacing;
++            placed ||= nat > 0;
++            const childBox = new Clutter.ActorBox();
++            if (vertical) {
++                childBox.set_origin(box.x1, box.y1 + at);
++                childBox.set_size(box.get_width(), nat);
++            } else {
++                childBox.set_origin(rtl ? box.x2 - at - nat : box.x1 + at, box.y1);
++                childBox.set_size(nat, box.get_height());
++            }
++            child.allocate(childBox);
++            at += nat;
++        }
++    }
++});
++
+ export const Well = GObject.registerClass({
+     Signals: {'changed': {}},
+ }, class LumaWell extends St.BoxLayout {
+     _init() {
+         super._init({style_class: 'luma-well', reactive: true, y_align: Clutter.ActorAlign.CENTER,
+             accessible_role: Atk.Role.TOOL_BAR, accessible_name: _('Status bar apps')});
++        this.layout_manager = new WellLayout({orientation: this.layout_manager.orientation});
+         this._store = new WellStore();
+         this._sources = new Map();
+         this._items = new Map();
+diff --git a/js/ui/panel.js b/js/ui/panel.js
+index be36276..f935f08 100644
+--- a/js/ui/panel.js
++++ b/js/ui/panel.js
+@@ -1278,7 +1278,10 @@ class ShelfStatusLayout extends Clutter.LayoutManager {
+     vfunc_get_preferred_height(container, forWidth) {
+         if (container.has_style_class_name('luma-status-slots')) {
+             const size = (this._vertical ? Math.max(50, this._rows(container) * 25) : 50) * this._scale();
+-            return [size, size];
++            // Along a horizontal shelf two rows are taller than the island's
++            // content box: no minimum, so they centre on the box instead of
++            // running past its bottom.
++            return [this._vertical ? size : 0, size];
+         }
+         if (!this._shelfPresentation) {
+             let minHeight = 0;
+@@ -1306,7 +1309,7 @@ class ShelfStatusLayout extends Clutter.LayoutManager {
+             const lead = overlay ? 26 * scale : 0;
+             const rtl = container.get_text_direction() === Clutter.TextDirection.RTL;
+             let x = (box.get_width() - grid.columns * 26 * scale - lead) / 2;
+-            const y = (box.get_height() - grid.rows * 25 * scale) / 2;
++            const y = Math.floor((box.get_height() - grid.rows * 25 * scale) / 2);
+             for (const actor of container.get_children()) {
+                 if (!children.includes(actor) && actor !== overlay && actor.visible) actor.set_clip(0, 0, 0, 0);
+             }
+@@ -1315,7 +1318,7 @@ class ShelfStatusLayout extends Clutter.LayoutManager {
+                 const rows = Math.max(2, grid.rows);
+                 const cellBox = new Clutter.ActorBox();
+                 cellBox.set_origin(rtl ? x + grid.columns * 26 * scale : x,
+-                    (box.get_height() - rows * 25 * scale) / 2);
++                    Math.floor((box.get_height() - rows * 25 * scale) / 2));
+                 cellBox.set_size(26 * scale, rows * 25 * scale);
+                 overlay.allocate(cellBox);
+                 if (!rtl)
+@@ -2059,8 +2062,11 @@ class QuickSettings extends PanelMenu.Button {
+             label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+             label.clutter_text.line_alignment = Pango.Alignment.CENTER;
+         }
+-        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+-        this._statusControls.set_height(vertical ? -1 : 50 * scale);
++        // The controls take the island's content height. A fixed 50 px was
++        // the two rows of a 45 px tile's island; on a 40 px tile's it ran
++        // 6 px past the content box, so the grid, the Well and the divider
++        // sat 3 px low. The rows centre on the height they get.
++        this._statusControls.set_height(-1);
+         // _syncStatusSlots measures the live grid, including privacy changes.
+         this._syncStatusSlots();
+         this.remove_style_class_name('luma-status-light');
