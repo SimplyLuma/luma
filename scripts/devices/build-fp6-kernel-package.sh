@@ -28,7 +28,8 @@ cd "$repo_root"
 bash scripts/kernel/build-fp6.sh "$out/kernel"
 MKBOOTIMG=$kit/tools/mkbootimg.py UNPACK_BOOTIMG=$kit/tools/unpack_bootimg.py AVBTOOL=$kit/tools/avbtool.py \
   bash scripts/mobile/build-fp6-boot-image.sh --alpha-boot "$kit/alpha1/luma-mobile-alpha1-fp6-boot.bin" \
-  --kernel "$out/kernel/Image.gz" --dtb "$out/kernel/dtb" --output "$out/boot.img"
+  --kernel "$out/kernel/Image.gz" --modules "$(echo "$out"/kernel/modules/lib/modules/*)" \
+  --dtb "$out/kernel/dtb" --output "$out/boot.img"
 bash scripts/packages/build-kernel-modules-luma-fp6.sh --boot-image "$out/boot.img" --tree "$out/kernel/modules"
 cp -a build/packages/kernel-modules-luma-fp6/RPMS/aarch64/*.rpm "$out/"
 (cd "$out" && sha256sum boot.img ./*.rpm >SHA256SUMS)

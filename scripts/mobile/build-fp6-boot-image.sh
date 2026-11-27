@@ -24,9 +24,13 @@
 #
 # --kernel replaces the Alpha 1 kernel with a build of scripts/kernel/build-fp6.sh
 # (its Image.gz); kernel-modules-luma-fp6 must come from the same build. --dtb
-# replaces the Alpha 1 DTB with that build's composed dtb.
+# replaces the Alpha 1 DTB with that build's dtb. --modules is that build's
+# modules_install directory (lib/modules/<release>): the Alpha 1 ramdisk loads
+# modules of the Alpha 1 kernel only (USB gadget, input, panel, filesystems), so
+# the added archive carries the same modules, with their dependencies, from the
+# new build. One the new kernel builds in is left out.
 #
-# usage: build-fp6-boot-image.sh --alpha-boot FILE [--kernel FILE [--dtb FILE]] --output FILE
+# usage: build-fp6-boot-image.sh --alpha-boot FILE [--kernel FILE --modules DIR [--dtb FILE]] --output FILE
 #
 # Needs AOSP's mkbootimg.py, unpack_bootimg.py and avbtool.py (MKBOOTIMG,
 # UNPACK_BOOTIMG, AVBTOOL, default: on PATH), cpio, gzip and python3.
@@ -41,18 +45,22 @@ fail() { printf 'build-fp6-boot-image: %s\n' "$*" >&2; exit 1; }
 root_uuid=03797c05-cf87-4eda-adc4-6ce111baf2d3
 boot_uuid=032D-57AD
 
-alpha="" output="" kernel="" dtb=""
+alpha="" output="" kernel="" dtb="" modules=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --alpha-boot) alpha=$(realpath -e "${2:?}"); shift 2 ;;
     --output) output=${2:?}; shift 2 ;;
     --kernel) kernel=$(realpath -e "${2:?}"); shift 2 ;;
     --dtb) dtb=$(realpath -e "${2:?}"); shift 2 ;;
+    --modules) modules=$(realpath -e "${2:?}"); shift 2 ;;
     *) sed -n 's/^# usage: /usage: /p' "$0" >&2; exit 2 ;;
   esac
 done
 [ -n "$alpha" ] && [ -n "$output" ] || fail "missing arguments"
 [ -z "$dtb" ] || [ -n "$kernel" ] || fail "--dtb needs the --kernel of the same build"
+[ -z "$kernel" ] || [ -n "$modules" ] || fail "--kernel needs the --modules of the same build"
+[ -z "$modules" ] || [ -n "$kernel" ] || fail "--modules needs the --kernel of the same build"
+[ -z "$modules" ] || [ -f "$modules/modules.builtin" ] || fail "$modules is not a modules_install lib/modules/<release> directory"
 for f in "$shared/luma-ostree-boot.sh" "$shared/hooks-extra/50-luma-ostree-default.sh"; do
   [ -f "$f" ] || fail "missing $f (the shared OSTree boot resolver)"
 done
@@ -106,6 +114,62 @@ install -D -m 0644 "$script" "$o/init_functions.sh"
 install -D -m 0644 "$shared/luma-ostree-boot.sh" "$o/usr/lib/luma/ostree-boot.sh"
 install -D -m 0755 "$shared/hooks-extra/50-luma-ostree-default.sh" "$o/hooks-extra/50-luma-ostree-default.sh"
 install -D -m 0755 "$modem_store" "$o/hooks-cleanup/60-luma-fp6-modem-store.sh"
+if [ -n "$modules" ]; then
+  release=$(basename "$modules")
+  # The new build's copies of the modules the Alpha 1 ramdisk carries
+  # (usr/lib/modules/<release>/; /lib is a link to usr/lib there), their
+  # dependencies and a modules.dep for them. usr/lib/modules/initramfs.load,
+  # the list the initramfs loads, names modules and stays as it is.
+  python3 - "$work/in/ramdisk" "$modules" "$work/depmod/lib/modules/$release" <<'PY' || fail "ramdisk modules for $release"
+import gzip, re, shutil, sys
+from pathlib import Path
+data, files, i = gzip.open(sys.argv[1]).read(), {}, 0
+while i < len(data):
+    if data[i:i + 6] != b"070701":
+        i += 1
+        continue
+    h = [int(data[i + 6 + 8 * n:i + 14 + 8 * n], 16) for n in range(13)]
+    size, namesize = h[6], h[11]
+    name = data[i + 110:i + 110 + namesize - 1].decode()
+    start = (i + 110 + namesize + 3) & ~3
+    files[name.lstrip("./")] = data[start:start + size]
+    i = (start + size + 3) & ~3
+old = [n for n in files if re.fullmatch(r"(usr/)?lib/modules/[^/]+/.+\.ko(\.[a-z]+)?", n)]
+if not old:
+    sys.exit("the Alpha 1 ramdisk carries no modules")
+src, dst = Path(sys.argv[2]), Path(sys.argv[3])
+stem = lambda p: re.sub(r"\.ko(\.[a-z]+)?$", "", Path(p).name).replace("-", "_")
+built = {stem(l) for l in (src / "modules.builtin").read_text().split()}
+paths = {stem(p): p for p in src.rglob("*.ko*")}
+deps = {}
+for line in (src / "modules.dep").read_text().splitlines():
+    mod, _, rest = line.partition(":")
+    deps[stem(mod)] = [stem(d) for d in rest.split()]
+want, todo = set(), [stem(n) for n in old]
+while todo:
+    m = todo.pop()
+    if m in want or m in built:
+        continue
+    if m not in paths:
+        sys.exit(f"{m}: in the Alpha 1 ramdisk, but neither a module nor built in in {src}")
+    want.add(m)
+    todo += deps.get(m, [])
+dst.mkdir(parents=True, exist_ok=True)
+for m in sorted(want):
+    target = dst / paths[m].relative_to(src)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(paths[m], target)
+for f in ("modules.builtin", "modules.builtin.modinfo", "modules.order"):
+    if (src / f).exists():
+        shutil.copy2(src / f, dst / f)
+names = sorted({stem(n) for n in old})
+print(f"ramdisk modules for {dst.name}: {len(want)} ({len(names)} in Alpha 1, built in now: "
+      f"{sorted(n for n in names if n in built)})", file=sys.stderr)
+PY
+  depmod -b "$work/depmod" "$release" || fail "depmod for the ramdisk modules"
+  mkdir -p "$o/usr/lib/modules"
+  cp -a "$work/depmod/lib/modules/$release" "$o/usr/lib/modules/"
+fi
 # 00755: GNU chmod keeps a directory's setgid bit (inherited from TMPDIR) under 0755.
 find "$o" -type d -exec chmod 00755 {} +
 find "$o" -exec touch -h -d @0 {} +
@@ -152,7 +216,7 @@ python3 "$unpack" --boot_img "$work/boot.img" --out "$work/check" --format mkboo
 grep -Fq -- "--cmdline '$cmdline'" "$work/check.args" || fail "command line not in the image"
 cmp -s "$work/check/kernel" "$kernel" && cmp -s "$work/check/dtb" "$dtb" || fail "kernel or DTB changed"
 # Every archive in the ramdisk, in order, later entries replacing earlier ones.
-python3 - "$work/check/ramdisk" "$script" "$modem_store" <<'PY' || fail "the ramdisk lacks the OSTree boot pieces or the modem store seed"
+python3 - "$work/check/ramdisk" "$script" "$modem_store" "${release:-}" <<'PY' || fail "the ramdisk lacks the OSTree boot pieces, the modem store seed or the kernel's modules"
 import gzip, sys
 data, files, i = gzip.open(sys.argv[1]).read(), {}, 0
 while i < len(data):
@@ -173,6 +237,18 @@ for name in ("hooks-extra/50-luma-ostree-default.sh", "hooks-cleanup/60-luma-fp6
     assert files[name][0] & 0o111, name
 assert files["usr/lib/luma/ostree-boot.sh"][1], "ostree-boot.sh"
 assert files["hooks-cleanup/60-luma-fp6-modem-store.sh"][1] == open(sys.argv[3], "rb").read(), "modem store seed"
+release = sys.argv[4]
+if release:
+    base = f"usr/lib/modules/{release}/"
+    assert base + "modules.dep" in files, "modules.dep for " + release
+    assert files["lib"][0] & 0o170000 == 0o120000, "/lib must stay a link to usr/lib"
+    dep = files[base + "modules.dep"][1].decode()
+    builtin = files[base + "modules.builtin"][1].decode()
+    for name in files.get("usr/lib/modules/initramfs.load", (0, b""))[1].decode().split():
+        if name.startswith("#"):
+            continue
+        assert (f"/{name}.ko" in dep or f"/{name.replace('_', '-')}.ko" in dep
+                or f"/{name}.ko" in builtin or f"/{name.replace('_', '-')}.ko" in builtin), name
 PY
 python3 "$avbtool" verify_image --image "$work/boot.img" >/dev/null
 [ "$(stat -c %s "$work/boot.img")" = "$partition_size" ] || fail "the image is not the boot partition's size"
