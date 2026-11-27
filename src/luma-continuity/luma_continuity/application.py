@@ -46,6 +46,7 @@ except ImportError:  # an older kit: links open in the browser, and parts are no
     def set_link(_button,_uri):pass
     def set_code_field(_field,**_kw):pass
 from .phone_contract import BUS,PATH
+from .connect_pages import OverviewMixin,STYLE as OVERVIEW_STYLE
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
 from .connect_view import (COUNT_WORDS,device_icon,discoverable_subtitle,profile_subtitles,provider_name,
@@ -571,7 +572,7 @@ STYLE='''
 '''
 
 
-class ConnectWindow(PhonesMixin,AppWindow):
+class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
     def __init__(self,application):
         handheld=AppContext.from_environment().presentation is PresentationMode.FULLSCREEN
         super().__init__(application=application,app_id=APP_ID,title='Luma Connect',
@@ -580,6 +581,7 @@ class ConnectWindow(PhonesMixin,AppWindow):
         self.state=None;self.proxy=None;self.closed=False;self.handheld=handheld;self.compact=handheld
         self.panel=self.recall('panel','account')
         if self.panel not in {key for key,*_ in PANELS}:self.panel='account'
+        if self.panel in {'sync','devices'}:self.panel='home'
         self.cloud_sync=CloudSync();self.cloud=None;self.cloud_problem='';self.cloud_loading=False;self.cloud_busy=set()
         self.syncing_now=False;self.phones_only=False;self.pairing_dialog=None;self.reply_dialog=None;self.reply_shown=None
         self.shape=None;self.page_key=None;self.rows={};self.email_text=''
@@ -600,6 +602,7 @@ class ConnectWindow(PhonesMixin,AppWindow):
             BUS,PATH,BUS,None,self._connected)
         self._refresh_cloud()
         self.cloud_timer=GLib.timeout_add_seconds(CLOUD_REFRESH_SECONDS,self._cloud_tick)
+        self._ov_start()
 
     def _close(self,*_):
         self.closed=True
@@ -700,7 +703,7 @@ class ConnectWindow(PhonesMixin,AppWindow):
             if self.shape!='unavailable':
                 self.shape='unavailable';self._build_cloud_unavailable()
             return
-        if self._cloud_connected() or self._relay_signed_in():shape='account'
+        if self.ov or self._cloud_connected() or self._relay_signed_in():shape='account'
         elif self.phones_only:shape='phones-only'
         else:shape='welcome'
         if shape!=self.shape:
@@ -836,19 +839,14 @@ class ConnectWindow(PhonesMixin,AppWindow):
         self.sidebar=NavigationSidebar();self.rows={}
         # The sidebar island and the content island sit apart, as in every Luma app.
         self.sidebar.set_margin_end(9)
-        for key,label,icon in PANELS:
-            if key=='account':
-                portrait=Avatar(self._account_name(),compact=True) if Avatar else None
-                row=NavigationRow(self._account_name(),icon_widget=portrait,icon_name=None if portrait else icon,subtitle='Luma Account')
-                row.add_css_class('luma-connect-sidebar-account')
-            else:
-                row=NavigationRow(label,icon_name=icon)
-            row.panel=key;self.sidebar.append_row(row);self.rows[key]=row
+        self._fill_sidebar()
         self.sidebar_status=Gtk.Label(xalign=0,wrap=True,margin_start=14,margin_end=12,margin_bottom=12,margin_top=6)
         self.sidebar_status.add_css_class('caption');self.sidebar_status.add_css_class('dim-label')
         self.sidebar.append_footer(self.sidebar_status)
         self.content_bin=Adw.Bin(vexpand=True,hexpand=True)
-        content=Island();content.append(self.content_bin)
+        content=Island();content.append(self.content_bin);content.set_name('cn-island')
+        from luma_appkit import ActionCenter
+        self.ov_center=ActionCenter().attach(self.content_bin);self.ov_center.set_name('cn-action-bar');self.ov_center.set_visible(False)
         self.split=IslandSplitView(collapsed=self.compact,show_content=not self.compact)
         self.split.set_sidebar_width_unit(Adw.LengthUnit.PX)
         self.split.set_min_sidebar_width(187);self.split.set_max_sidebar_width(187)
@@ -858,7 +856,24 @@ class ConnectWindow(PhonesMixin,AppWindow):
         self.sidebar.list.connect('row-selected',self._selected)
         self.sidebar.list.connect('row-activated',lambda _l,_r:self.compact and self.split.set_show_content(True))
         self._sync_sidebar()
-        self.sidebar.list.select_row(self.rows[self.panel])
+        self.sidebar.set_name('cn-sidebar')
+        self.sidebar.list.select_row(self.rows.get(self.panel) or self.rows['account'])
+
+    def _panels(self):
+        if self.ov:return self.ov_panels()
+        return [(key,label,icon,'Luma Account' if key=='account' else '','') for key,label,icon in PANELS]
+
+    def _fill_sidebar(self):
+        self.sidebar.clear();self.rows={};self.sidebar_shape=[p[:2] for p in self._panels()]
+        for key,label,icon,subtitle,trailing in self._panels():
+            if key.startswith('dev:') and not any(k.startswith('dev:') for k in self.rows):self.sidebar.append_section('Devices')
+            if key=='account':
+                portrait=Avatar(self._account_name(),compact=True) if Avatar else None
+                row=NavigationRow(label,icon_widget=portrait,icon_name=None if portrait else 'luma-connect-user-symbolic',subtitle=subtitle)
+                row.add_css_class('luma-connect-sidebar-account')
+            else:
+                row=NavigationRow(label,icon_name=icon,trailing=trailing,subtitle=subtitle)
+            row.panel=key;self.sidebar.append_row(row);self.rows[key]=row
 
     def _account_name(self):
         cloud=(self.cloud or {}).get('account') or {}
@@ -866,6 +881,10 @@ class ConnectWindow(PhonesMixin,AppWindow):
         return cloud.get('name') or profile.get('name') or 'Luma Account'
 
     def _sync_sidebar(self):
+        if [p[:2] for p in self._panels()]!=getattr(self,'sidebar_shape',None):
+            self._fill_sidebar()
+            row=self.rows.get(self.panel) or self.rows.get('home') or self.rows['account']
+            self.sidebar.list.select_row(row)
         if self._cloud_connected():
             last=self._last_sync()
             text=when_text(last,prefix='Synced ') if last else 'Waiting for the first sync'
@@ -882,10 +901,18 @@ class ConnectWindow(PhonesMixin,AppWindow):
 
     def _selected(self,_list,row):
         if row is None:return
-        self.panel=row.panel;self.remember('panel',row.panel);self.page_key=None;self._render_page()
+        self.panel=row.panel;self.ov_place=row.panel;self.ov_selected=None
+        if not row.panel.startswith('dev:'):self.remember('panel',row.panel)
+        self.page_key=None;self._render_page()
 
     def _render_page(self):
         panel='phones' if self.shape=='phones-only' else self.panel
+        if self.ov and panel!='phones' and self.shape!='phones-only':
+            key=self.ov_key()
+            if key==self.page_key:return
+            self.page_key=key;self.ov_place=panel
+            page=self.ov_page(panel);page.panel=panel;self.content_bin.set_child(page);return
+        if getattr(self,'ov_center',None) is not None:self.ov_center.set_visible(False)
         key=json.dumps([panel,self.compact,stable(self.state),stable(self.cloud),sorted(self.cloud_busy),self.syncing_now,self.cloud_problem],sort_keys=True,default=str)
         if key==self.page_key:return
         scroll=None
@@ -1503,7 +1530,7 @@ class ConnectApplication(Adw.Application):
             here=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),'data','icons')
             if os.path.isdir(here):Gtk.IconTheme.get_for_display(display).add_search_path(here)
             # The kit owns this sheet, so it follows the surface treatment.
-            add_style_builder(lambda _appearance: STYLE)
+            add_style_builder(lambda _appearance: STYLE+OVERVIEW_STYLE)
     def do_activate(self):
         window=self.props.active_window or ConnectWindow(self);window.present()
 

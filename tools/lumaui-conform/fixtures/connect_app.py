@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: Apache-2.0
+"""lumaui-conform fixture: Luma Connect's places (scenario connect-app) with synthetic state, no daemon.
+
+The data mirrors the Design Center mockup's (mockups/apps/connect/data.js: fictional devices and counts) as
+ConnectSync1.GetState and the Overview interface would answer, so the comparison measures layout, not content.
+LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account. Nothing talks to D-Bus or the network.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+from pathlib import Path
+
+import gi  # noqa: E402
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, Gtk  # noqa: E402
+
+Gio.DBusProxy.new_for_bus = staticmethod(lambda *a, **k: None)
+from luma_continuity import application as A, cloud_sync  # noqa: E402
+
+cloud_sync.CloudSync.status = lambda self, cb: None
+cloud_sync.CloudSync.available = property(lambda self: True)
+A.ConnectWindow._ov_start = lambda self: setattr(self, "ov_bus", None)
+
+NOW = time.time()
+MIN = 60
+DEVICES = [
+    {"device": "dell", "name": "Dell XPS 14", "class": "computer", "form": "laptop", "cpu": "Intel Core Ultra 7 155H", "arch": "x86_64",
+     "model": None, "os": {"name": "Luma", "version": "2026.11.26"}, "this_device": True, "last_seen": NOW - 2 * MIN, "online": True},
+    {"device": "surface", "name": "Surface Pro 11", "class": "computer", "form": "tablet", "cpu": "Snapdragon X Elite", "arch": "aarch64",
+     "model": None, "os": {"name": "Luma", "version": "2026.11.26"}, "this_device": False, "last_seen": NOW - 48 * MIN, "online": None},
+    {"device": "fold", "name": "Pixel 9 Pro Fold", "class": "handheld", "form": "phone", "cpu": "Tensor G4", "arch": "aarch64",
+     "model": None, "os": {"name": "Luma", "version": "2026.11.25"}, "this_device": False, "last_seen": NOW - 6 * MIN, "online": True},
+    {"device": "tv", "name": "Living room TV", "class": "tv", "form": "tv", "cpu": "Raspberry Pi 5", "arch": "aarch64",
+     "model": None, "os": {"name": "Luma", "version": "2026.11.24"}, "this_device": False, "last_seen": NOW - 26 * 60 * MIN, "online": None},
+]
+IDS = [d["device"] for d in DEVICES]
+
+
+def row(group, cid, name, engine, cells, *, owner=None, count=None, state="ok", enabled=True, problem=None, waiting=None):
+    names = {"things": "Your things", "apps": "Apps", "setup": "This device’s setup", "between": "Between devices"}
+    return {"id": cid, "group": group, "group_name": names[group], "name": name, "owner_app": owner, "engine": engine,
+            "enabled": enabled, "state": state, "last_success_at": NOW - 2 * MIN if state == "ok" else None, "item_count": count,
+            "waiting_count": waiting, "problem": problem, "devices": dict(zip(IDS, cells))}
+
+
+CATEGORIES = [
+    row("things", "notes", "Notes", "prairie", ["ok", "ok", "ok", "na"], owner="org.projectluma.Notes", count=318),
+    row("things", "photos", "Photos", "prairie", ["ok", "ok", "ok", "ok"], owner="org.projectluma.Photos", count=2140),
+    row("things", "contacts", "Contacts", "prairie", ["ok", "ok", "ok", "na"], owner="org.projectluma.Contacts", count=1204),
+    row("things", "calendar", "Calendar", "prairie", ["ok", "ok", "ok", "na"], owner="org.projectluma.Calendar"),
+    row("things", "tasks", "Tasks", "prairie", ["soon"] * 3 + ["na"], owner="org.projectluma.Tasks", state="soon", enabled=False),
+    row("things", "clocks", "Clocks", "prairie", ["ok"] * 4, owner="org.projectluma.Clock", count=5),
+    row("things", "books", "Books", "prairie", ["ok", "ok", "ok", "na"], owner="org.projectluma.Leaf", count=42),
+    row("things", "music", "Music", "prairie", ["ok"] * 4, owner="org.projectluma.Tide", count=1),
+    row("things", "messages", "Messages and calls", "prairie", ["ok", "ok", "ok", "na"], owner="org.projectluma.Messages"),
+    row("apps", "apps", "Apps installed", "connect-sync", ["ok"] * 4, count=64),
+    row("apps", "app_data", "App data", "connect-sync", ["bad", "bad", "ok", "na"], count=12, state="bad",
+        problem={"reason": "conflict", "detail": "VLC changed on two devices", "app": "org.videolan.VLC", "from": "surface",
+                 "from_name": "Surface Pro 11"}),
+    row("setup", "settings", "System settings", "connect-sync", ["ok"] * 4),
+    row("setup", "appearance", "Appearance", "connect-sync", ["ok"] * 4),
+    row("setup", "wallpaper", "Wallpaper", "connect-sync", ["ok", "own", "ok", "ok"]),
+    row("setup", "keyboard", "Keyboard", "connect-sync", ["ok", "ok", "ok", "na"]),
+    row("setup", "wifi", "Wi-Fi networks", "connect-sync", ["soon"] * 4, state="soon", enabled=False),
+    row("setup", "passwords", "Passwords", "connect-sync", ["soon"] * 3 + ["na"], state="soon", enabled=False),
+    row("between", "continue", "Continue", "connect-sync", ["ok"] * 4),
+]
+STATE = {"state": "attention", "member": True, "last_sync": NOW - 2 * MIN, "recovery": {"saved_at": None}, "enabled": True,
+         "attention": {"reason": "conflict", "detail": "VLC changed on two devices", "app": "org.videolan.VLC", "from": "surface"}}
+STORAGE = {"used": 1615264047, "quota": 10737418240, "measured": True,
+           "kinds": [{"kind": "things", "bytes": 987842478}, {"kind": "app_data", "bytes": 558345748}, {"kind": "settings", "bytes": 193273528}]}
+CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "device": {"id": "dell"}, "devices": [],
+         "profile": {"name": "Nick", "email": "nick@example.com", "email_verified": True, "email_verified_by": "Google",
+                     "sign_in": {"method": "google", "name": "Google"}},
+         "services": []}
+
+
+def build(app: Adw.Application) -> None:
+    theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+    theme.add_search_path(str(Path(A.__file__).resolve().parents[1] / "data" / "icons"))
+    which = os.environ.get("LUMA_CONFORM_CONNECT_STATE", "home")
+    window = A.ConnectWindow(app)
+    window.set_default_size(1180, 820)
+    window.state = {"account_status": "signed_out", "enabled": True,
+                    "companion_devices": [{"fingerprint": "fold", "name": "Pixel 9 Pro Fold", "reachable": True}],
+                    "sync": {"items": [{"id": "clipboard", "label": "Clipboard", "enabled": True, "available": True}]}}
+    window.cloud = CLOUD
+    window.ov = {"state": STATE, "devices": DEVICES, "categories": CATEGORIES, "storage": STORAGE, "progress": {"items": []}}
+    window._update()
+    if which == "device":
+        window.ov_go("dev:surface")
+    elif which == "account":
+        window.ov_go("account")
+    else:
+        window.ov_go("home")
+    if which == "sel":
+        window.ov_select("wallpaper")
+    if which == "syncing":
+        window.syncing_now = True
+        window.page_key = None
+        window._render_page()
+    window.present()
+
+
+def main() -> int:
+    app = Adw.Application(application_id="org.projectluma.Connect", flags=Gio.ApplicationFlags.NON_UNIQUE)
+    app.connect("activate", build)
+    return app.run(sys.argv[:1])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

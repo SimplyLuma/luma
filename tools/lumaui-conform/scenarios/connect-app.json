@@ -1,0 +1,137 @@
+{
+ "app": "connect-app",
+ "title": "Luma Connect",
+ "about": "Luma Connect (src/luma-continuity): the account, Overview and each device, against Design Center mockups/apps/connect, every state from synthetic data (tools/lumaui-conform/fixtures/connect_app.py mirrors data.js as ConnectSync1 and its Overview interface answer).",
+ "spec": {
+  "root": "design-center",
+  "url": "mockups/luma-next-73.html?desktop=1&showcase=1&app=connect",
+  "window": "#w-connect",
+  "ready": "#cn-page .cfpage",
+  "exclude": [
+   ".grip"
+  ]
+ },
+ "gtk": {
+  "module": "connect_app",
+  "pythonpath": [
+   "src/luma-continuity",
+   "tools/lumaui-conform/fixtures"
+  ],
+  "app_id": "org.projectluma.Connect",
+  "env": {
+   "GSETTINGS_BACKEND": "memory"
+  }
+ },
+ "states": [
+  {
+   "name": "home",
+   "about": "Overview: hero, devices, needs a look, what syncs, use them together",
+   "spec": [],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CONNECT_STATE": "home"
+     }
+    }
+   ]
+  },
+  {
+   "name": "sel",
+   "about": "Wallpaper selected: the bar grows into Keep this … own / Open / Done",
+   "spec": [
+    {
+     "click": "[data-cn-sel=\"wallpaper\"]"
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CONNECT_STATE": "sel"
+     }
+    }
+   ]
+  },
+  {
+   "name": "syncing",
+   "about": "Sync now pressed: hero Syncing",
+   "spec": [
+    {
+     "click": "[data-cn-sync]",
+     "wait": 200
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CONNECT_STATE": "syncing"
+     }
+    }
+   ]
+  },
+  {
+   "name": "device",
+   "about": "Another device's page",
+   "spec": [
+    {
+     "click": "[data-cn-go=\"dev:surface\"]"
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CONNECT_STATE": "device"
+     }
+    }
+   ]
+  },
+  {
+   "name": "account",
+   "about": "Account: storage by kind, recovery key",
+   "spec": [
+    {
+     "click": "[data-cn-go=\"account\"]"
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CONNECT_STATE": "account"
+     }
+    }
+   ]
+  }
+ ],
+ "phone_states": [
+  "home",
+  "sel",
+  "device",
+  "account"
+ ],
+ "pairs": [
+  {
+   "spec": "#cn-side",
+   "gtk": "cn-sidebar",
+   "name": "sidebar"
+  },
+  {
+   "spec": "#cn-main",
+   "gtk": "cn-island",
+   "name": "main island"
+  },
+  {
+   "spec": "#cn-page .cfhero",
+   "gtk": "cn-hero",
+   "name": "state hero"
+  },
+  {
+   "spec": "#cn-page .cn-devs",
+   "gtk": "cn-devices",
+   "name": "device cards"
+  },
+  {
+   "spec": "#cn-bar",
+   "gtk": "cn-action-bar",
+   "name": "action bar"
+  }
+ ]
+}

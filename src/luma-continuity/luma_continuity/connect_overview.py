@@ -20,7 +20,7 @@ MARK = {"ok": "Synced", "wait": "Waiting", "bad": "Needs a look", "own": "Keeps 
 LEGEND = (("ok", "Synced"), ("wait", "Waiting"), ("bad", "Needs a look"), ("own", "Keeps its own"), ("soon", "Not yet"))
 ITEMS = {"notes": "notes", "photos": "photos", "contacts": "contacts", "calendar": "events", "clocks": "cities",
          "weather": "places", "books": "books", "music": "sources", "apps": "apps", "app_data": "apps"}
-CATEGORY_ICON = {"apps": "package", "app_data": "app-window", "settings": "sliders-horizontal", "appearance": "palette",
+CATEGORY_ICON = {"clipboard": "clipboard", "apps": "package", "app_data": "app-window", "settings": "sliders-horizontal", "appearance": "palette",
                  "wallpaper": "image", "keyboard": "keyboard", "wifi": "wifi", "passwords": "key-round", "continue": "square-stack",
                  "tasks": "list-checks"}
 ONLINE_SECONDS = 15 * 60
@@ -83,7 +83,7 @@ def card(device: dict, now: float | None = None) -> dict:
     """A device card: name as reported, kind · arch, CPU, seen. Missing facts are left out, never guessed."""
     line = " · ".join(x for x in (kind(device), arch(device)) if x)
     return {"device": device["device"], "name": device["name"], "icon": icon(device), "kind": line,
-            "model": " ".join(x for x in (device.get("model"),) if x) or None, "cpu": device.get("cpu"),
+            "model": device.get("model") or None, "cpu": device.get("cpu") or device.get("model") or None,
             "seen": seen(device, now), "online": online(device, now), "me": bool(device.get("this_device"))}
 
 
@@ -218,4 +218,4 @@ def keep_own_label(device: dict) -> str:
 def switchable(row: dict) -> bool:
     """This device's switch works for this row (prairie services through luma-connect-sync, the rest through
     ConnectSync1.SetCategory); not-yet rows show a switch that can't be moved."""
-    return row["engine"] in {"prairie", "connect-sync"} and row["state"] != "soon" and row["id"] != "continue"
+    return row["engine"] in {"prairie", "connect-sync", "connect1"} and row["state"] != "soon" and row["id"] != "continue"
