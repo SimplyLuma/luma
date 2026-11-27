@@ -69,42 +69,45 @@ def _dav(method: str, url: str, username: str, password: str, body: bytes | None
         raise CalendarSyncError(f"The calendar server could not be reached ({getattr(error, 'reason', error)}).") from None
 
 
-def ensure_collection(home: str, username: str, password: str) -> str:
-    url = home.rstrip("/") + f"/{COLLECTION}/"
+def ensure_collection(home: str, username: str, password: str, *, collection: str = COLLECTION,
+                      create: bytes = MKCALENDAR, label: str = "Luma calendar") -> str:
+    url = home.rstrip("/") + f"/{collection}/"
     status, _body = _dav("PROPFIND", url, username, password, PROPFIND_DEPTH1, {"Depth": "0"})
     if status == 207:
         return url
     if status == 404:
-        status, _body = _dav("MKCALENDAR", url, username, password, MKCALENDAR)
+        status, _body = _dav("MKCALENDAR", url, username, password, create)
         if status in (201, 405):
             return url
     if status == 401:
         raise CalendarSyncError("The calendar server did not accept this device's password.")
-    raise CalendarSyncError(f"The Luma calendar could not be prepared (HTTP {status}).")
+    raise CalendarSyncError(f"The {label} could not be prepared (HTTP {status}).")
 
 
-def server_event_uids(url: str, username: str, password: str) -> set[str]:
-    """The UID of every event the server holds in the collection (RFC 4791 calendar-query)."""
-    status, body = _dav("REPORT", url, username, password, CALENDAR_QUERY, {"Depth": "1"})
+def server_event_uids(url: str, username: str, password: str, *, component: str = "VEVENT",
+                      label: str = "Luma calendar") -> set[str]:
+    """The UID of every event (or task) the server holds in the collection (RFC 4791 calendar-query)."""
+    query = CALENDAR_QUERY.replace(b'name="VEVENT"', f'name="{component}"'.encode())
+    status, body = _dav("REPORT", url, username, password, query, {"Depth": "1"})
     if status != 207:
-        raise CalendarSyncError(f"The calendar server could not list the Luma calendar (HTTP {status}).")
+        raise CalendarSyncError(f"The calendar server could not list the {label} (HTTP {status}).")
     try:
         root = ElementTree.fromstring(body)
     except ElementTree.ParseError:
-        raise CalendarSyncError("The calendar server sent an unreadable list of the Luma calendar.") from None
+        raise CalendarSyncError(f"The calendar server sent an unreadable list of the {label}.") from None
     held: set[str] = set()
     for data in root.iter("{urn:ietf:params:xml:ns:caldav}calendar-data"):
-        held.update(_event_uids(data.text or ""))
+        held.update(_event_uids(data.text or "", component))
     return held
 
 
-def _backup(directory: Path, text: str) -> Path:
+def _backup(directory: Path, text: str, prefix: str = "personal") -> Path:
     """Write Personal's events aside before moving them; reuse the last copy if unchanged."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    previous = sorted(directory.glob("personal-*.ics"))
+    previous = sorted(directory.glob(f"{prefix}-*.ics"))
     if previous and previous[-1].read_bytes() == text.encode("utf-8"):
         return previous[-1]
-    backup = directory / f"personal-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.ics"
+    backup = directory / f"{prefix}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.ics"
     backup.write_bytes(text.encode("utf-8"))
     os.chmod(backup, 0o600)
     return backup
@@ -114,12 +117,12 @@ def _source_uid(device_id: str) -> str:
     return "luma-connect-" + re.sub(r"[^a-z0-9]", "", device_id.lower())[:12]
 
 
-def _event_uids(text: str) -> list[str]:
+def _event_uids(text: str, component: str = "VEVENT") -> list[str]:
     uids, inside = [], False
     for line in re.sub(r"\r?\n[ \t]", "", text).splitlines():
-        if line == "BEGIN:VEVENT":
+        if line == f"BEGIN:{component}":
             inside = True
-        elif line == "END:VEVENT":
+        elif line == f"END:{component}":
             inside = False
         elif inside and line.startswith("UID:"):
             uids.append(line[4:].strip())

@@ -907,13 +907,19 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
         return
     remote_changed = revision is None or _remote_changed(state, scope, revision, own_bumps)
     complete = revision is not None and not problems
-    from .connect_services import enabled_services
+    from .connect_services import SERVICE_OF, enabled_services
     enabled = enabled_services(connect_data_directory(environment))
     tasks = [(collection.name, lambda c=collection: sync_collection(
         c, address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed)) for collection in COLLECTIONS]
     from .connect_calendar import CalendarSyncError, sync_calendar
     tasks.append(("calendar", lambda: sync_calendar(
+        address=address, token=identity.token, http=http, state=state, scope=scope,
+        environment=environment, remote_changed=remote_changed,
+        data_directory=connect_data_directory(environment))))
+    # Tasks share the calendar's CalDAV account and its switch (connect_tasks.py).
+    from .connect_tasks import sync_tasks
+    tasks.append(("tasks", lambda: sync_tasks(
         address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed,
         data_directory=connect_data_directory(environment))))
@@ -944,7 +950,7 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
         address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
         scope=scope, environment=environment, remote_changed=remote_changed)))
     for label, task in tasks:
-        if not enabled.get(label, True):
+        if not enabled.get(SERVICE_OF.get(label, label), True):
             continue
         try:
             print(task(), file=stream)
