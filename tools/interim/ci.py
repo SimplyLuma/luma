@@ -365,8 +365,9 @@ DEP_ENV = {'LUMA_PLATFORM_RPM': ('luma-developer-platform', 'luma-developer-plat
            'LUMA_CONTINUITY_PRAIRIE_RPM': ('prairie-core-apps', 'prairie-core-apps')}
 # Where pinned RPMs live: the nightly pool (colon-separated list), then the interim CI artifacts.
 # The nightly's RPM pool. /srv/luma-build/pool-current is repointed by
-# /srv/dev-storage/projects/luma-os/build/repoint-pool-current.sh after every successful publish;
-# the link's own mtime marks that publish. A missing or stale link fails the job (pool_problem).
+# /srv/dev-storage/projects/luma-os/build/repoint-pool-current.sh after every successful publish.
+# Its age is the pool's content: the newest RPM in it, never the link. A missing link, an empty
+# pool or one whose newest RPM is older than 3 days fails the job (pool_problem).
 POOL_LINK = Path('/srv/luma-build/pool-current')
 POOL_MAX_AGE = 3 * 86400
 POOL = [Path(p) for p in os.environ.get('LUMA_INTERIM_POOL', str(POOL_LINK)).split(':') if p]
@@ -379,9 +380,15 @@ def pool_problem():
     fix = 'run repoint-pool-current.sh PIPELINE_ROOT after a successful nightly publish'
     if not POOL_LINK.is_symlink() or not POOL_LINK.resolve().is_dir():
         return f'{POOL_LINK} is missing or broken; {fix}'
-    age = time.time() - POOL_LINK.lstat().st_mtime
+    pool = POOL_LINK.resolve()
+    newest = max((entry.stat().st_mtime for entry in os.scandir(pool) if entry.name.endswith('.rpm')), default=None)
+    if newest is None:
+        return f'{POOL_LINK} -> {pool} holds no RPMs; {fix}'
+    age = time.time() - newest
     if age > POOL_MAX_AGE:
-        return f'{POOL_LINK} was last repointed {age / 86400:.1f} days ago (limit 3): no nightly published since; {fix}'
+        stamp = time.strftime('%Y-%m-%d', time.gmtime(newest))
+        return (f'{POOL_LINK} -> {pool}: its newest RPM is from {stamp} ({age / 86400:.1f} days, limit 3); '
+                f'the nightly has not added builds since, or the link points at an old pool; {fix}')
     return None
 RECIPE = re.compile(r'(?:^|/)scripts/(?:[^/]+/)*build-[^/]+\.sh\Z')
 CASE_ARM = re.compile(r'^[ \t]*([\w.+|-]+)\)[ \t]*\n(.*?)^[ \t]*;;[ \t]*$', re.M | re.S)
