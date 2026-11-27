@@ -17,10 +17,12 @@
 # Both jobs call one fixed root script on luma-build
 # (/srv/dev-storage/projects/luma-interim/gitlab-ci-job.sh); the runner user can run
 # nothing else as root. Merge requests from forks run no pipeline here until a
-# maintainer has read the diff and pushed the branch to this project.
+# maintainer has read the diff and pushed the branch to this project
+# (luma-mr.sh adopt); in the fork itself no pipeline is created at all, since its jobs
+# could only wait for a runner that is not there and fail the contributor's request.
 workflow:
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
+    - if: $CI_PROJECT_PATH == "simplyluma/luma" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
 
 default:
   tags: [luma-build]
