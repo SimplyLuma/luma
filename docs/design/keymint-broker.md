@@ -54,13 +54,16 @@ one Android instance use that TEE without letting it change what the TEE reports
   - `mtk`: Titan 2 Elite. Same shape as `qtee` (vendor HAL over the MediaTek TEE driver).
     Not started.
 - **Policy** (`src/policy.rs`). The broker can't set what the TEE attests:
-  - `SetBootInfo`, `SetAttestationIds` and `SetAdditionalAttestationInfo` are refused,
-    because the bootloader and the factory set them;
+  - `SetBootInfo` and `SetAttestationIds` are refused, because the bootloader and the
+    factory set them;
   - `DestroyAttestationIds` and `DeleteAllKeys` are refused, because the TEE is shared
     and those changes are irreversible or device-wide;
-  - `SetHalInfo`, `SetHalVersion` and `EarlyBootEnded` reach the TA once per boot,
-    carrying the instance's own OS version and patch levels. Identical repeats are
-    answered locally, and different values are refused;
+  - `SetHalInfo`, `SetHalVersion`, `EarlyBootEnded` and `SetAdditionalAttestationInfo`
+    reach the TA once per boot, carrying the instance's own OS version, patch levels and
+    APEX module hash. Android 16's keystore2 sends the module hash at start-up and stops
+    the boot if KeyMint refuses it. Identical repeats are answered locally, and different
+    values are refused, so a mainline module update in the instance needs a phone reboot
+    before keystore2 starts again;
   - everything else is forwarded unchanged.
 - **Access.** One socket per instance, with the peer UID checked. The RCS instance is
   the only one given a socket.
