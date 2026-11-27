@@ -13,7 +13,8 @@ Luma base.
 | `sm7250` | Qualcomm SM7250 family patches. Empty. | `497791a0a96b` |
 | `sdm845` | Qualcomm SDM845 family patches. Empty. | `497791a0a96b` |
 | `sc7280` | Qualcomm SC7280/QCM6490 family patches. Empty. | `497791a0a96b` |
-| `zuma` | Google Tensor G3 (zuma) family patches. Empty. | `497791a0a96b` |
+| `zuma` | Google Tensor G3 (zuma) family patches: Pixel 8 Pro (husky), maintained by @joshndroid. Empty, at the current base. | `9b20eeba6e6c` |
+| `sm7150` | Qualcomm SM7150 (Snapdragon 730/732G) family patches: POCO X3 NFC (surya), maintained by @fakeandroit. Empty, at the current base. | `9b20eeba6e6c` |
 | `msm8953` | Qualcomm MSM8953 (Snapdragon 625/450/632) family patches. Empty. | `497791a0a96b` |
 | `milos` | Qualcomm SM7635, on milos-mainline 7.1.2. Moves to `luma-7.2` first (see Transition). | `c098393e36c0` |
 | `intel-ipu` | Intel IPU6/IPU7 laptop cameras (sensor, ISYS and ipu-bridge fixes) for x86. Not built until x86 leaves the Fedora kernel (see below); every patch is written for upstream. | `9cd56a3b5e8f` |
