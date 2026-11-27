@@ -187,6 +187,7 @@ class Sync:
     def cycle(self, *, only_app: str | None = None, remote_seq: int | None = None) -> dict:
         settings = self.settings()
         started = time.time()
+        requests_at_start = self.hub.requests
         if only_app is None and self.idle(remote_seq):
             return self.last
         if not self.account.activated():
@@ -196,6 +197,10 @@ class Sync:
             try:
                 standing = self.account.refresh()
                 seq_at_start = int(self.account.state(fresh=False).get("seq", 0))
+                if standing == "member":
+                    # One listing, after the sequence above: a zone whose newest change this device has already read
+                    # is not asked again (engine.fetch); a change after it raises the sequence and wakes another cycle.
+                    self.engine.refresh_zones()
             except Offline as error:
                 return self._record("offline", str(error))
             except HubError as error:
@@ -220,6 +225,7 @@ class Sync:
                 return self._record("paused", "Sync is off on this device.")
             if self.last.get("state") == "new":
                 self._record("syncing", "")         # the first cycle after turning Sync on can take a while
+            self.engine.listing_fresh = True
             try:
                 self._joins()
                 if settings["categories"]["apps"] and not only_app:
@@ -246,6 +252,8 @@ class Sync:
                 if error.status == 429:
                     return self._record("syncing", "Waiting for the Hub.", code="rate_limited")
                 raise
+            finally:
+                self.engine.listing_fresh = False
             if only_app is None:
                 # Our own writes raised the sequence; the next cycle sees them once and is then idle.
                 self.local.put("cycle_seq", seq_at_start)
@@ -253,7 +261,10 @@ class Sync:
             if time.time() - self.local.get("pruned", 0) > 86400:
                 self.appdata.prune_versions()
                 self.local.put("pruned", int(time.time()))
-            return self._record("up_to_date", "", seconds=round(time.time() - started, 2))
+            requests = self.hub.requests - requests_at_start
+            if requests > 40:
+                log.info("A full cycle took %d Hub requests in %.1f s", requests, time.time() - started)
+            return self._record("up_to_date", "", seconds=round(time.time() - started, 2), requests=requests)
 
     def _record(self, state: str, detail: str, **extra) -> dict:
         prev = self.local.get("last", {})
