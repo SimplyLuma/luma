@@ -123,7 +123,10 @@ def seal(source, target, inputs=False, graph=False):
         # The catalogue signer validates legacy documents with the same
         # parser clients use. Keep those imports inside the sealed control.
         source / 'src/luma-installer/luma_installer/depot_catalog.py',
-        source / 'src/luma-installer/luma_installer/depot_signature.py']
+        source / 'src/luma-installer/luma_installer/depot_signature.py',
+        # publish-runtime.sh lays out org.projectluma.Platform.openh264 from
+        # Cisco's pinned binary record (runtime/openh264-extension.sh).
+        source / 'src/luma-openh264/cisco-openh264.conf']
     records = {}
     for path in sorted(selected):
         if '__pycache__' in path.parts: continue

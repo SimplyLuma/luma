@@ -84,6 +84,18 @@ class Custody(unittest.TestCase):
         (target / 'config/os/desktop-profiles.json').unlink()
         with self.assertRaises(ValueError): control.verify(target, digest)
 
+    def test_sealed_depot_control_lays_out_the_openh264_extension(self):
+        target = self.base / 'depot-control'
+        digest = control.seal(SOURCE, target)
+        control.verify(target, digest)
+        for architecture in ('x86_64', 'aarch64'):
+            out = self.base / f'openh264-{architecture}'
+            subprocess.run(['bash', str(target / 'scripts/depot/runtime/openh264-extension.sh'),
+                            str(out), architecture, '44'], check=True, capture_output=True)
+            metadata = (out / 'metadata').read_text()
+            self.assertIn(f'ref=runtime/org.projectluma.Platform/{architecture}/44', metadata)
+            self.assertIn('uri=https://ciscobinary.openh264.org/', metadata)
+
     def test_existing_empty_input_directory_allowed(self):
         source = self.base / 'empty-input'; source.mkdir(mode=0o700)
         target = self.base / 'empty-input-sealed'

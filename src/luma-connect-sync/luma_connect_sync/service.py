@@ -21,7 +21,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
-from . import appdata, callers, crypto, handoff  # noqa: E402
+from . import appdata, callers, camera_media, crypto, handoff  # noqa: E402
 from .account import SyncStateError  # noqa: E402
 from .hub import HubError, Offline  # noqa: E402
 from .quiet import Watcher  # noqa: E402
@@ -42,6 +42,8 @@ log = logging.getLogger("luma-connect-sync")
 # callers.py). The luma-sync command works in-process and never asks the service.
 TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "AcknowledgeRecoveryKey", "UseVersion", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
+# Continuity Camera: only the Shell and Settings turn a camera on another device on.
+TRUSTED_ONLY |= {"ListCameras", "UseCamera", "StopCamera", "SetCameraOffer"}
 
 
 def introspection() -> str:
@@ -160,7 +162,7 @@ class Service:
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
-                     "ContinueOfferChanged": "()", "SettingsApplied": "(s)"}[name]
+                     "ContinueOfferChanged": "()", "CamerasChanged": "()", "SettingsApplied": "(s)"}[name]
         if name == "SettingsApplied":
             self._settings_toast(json.loads(args[0]))
         self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
@@ -192,6 +194,8 @@ class Service:
             self.loop.run()
         finally:
             self.stop.set()
+            if self.sync is not None:
+                self.sync.cameras.shutdown()      # streams end with the service; asks are withdrawn
             self.watcher.stop()
 
     def _call(self, connection, sender, _path, _interface, method, parameters, invocation) -> None:
@@ -567,6 +571,35 @@ class Service:
         _api, cycle = self._apps_ready()
         with self.sync.exclusive():
             cycle.restore_zone(owner, app, label, int(epoch))
+        self.wake.set()
+        return None
+
+    # Continuity Camera (camera.py)
+    def _cameras_changed(self) -> None:
+        GLib.idle_add(self._signal, "CamerasChanged", ())
+
+    def m_ListCameras(self, _sender):
+        self.sync.cameras.on_change = self._cameras_changed
+        return self._json(self.sync.cameras.list())
+
+    def m_UseCamera(self, _sender, device, camera):
+        self.sync.cameras.on_change = self._cameras_changed
+        try:
+            started = self.sync.cameras.use(device, camera or None)
+        except KeyError:
+            raise SyncStateError("no_camera", "That device doesn't offer this camera now.") from None
+        except camera_media.Unavailable as error:
+            raise SyncStateError("camera_unavailable", error.code) from None
+        self._cameras_changed()
+        return self._json(started)
+
+    def m_StopCamera(self, _sender, device):
+        self.sync.cameras.stop(device or None)
+        self._cameras_changed()
+        return None
+
+    def m_SetCameraOffer(self, _sender, on):
+        self.sync.cameras.set_offering(on)
         self.wake.set()
         return None
 

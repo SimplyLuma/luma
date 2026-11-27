@@ -18,7 +18,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, appdata, passwords, portal_secrets, sessions, settings_sync, wifi
+from . import apps, appdata, camera, passwords, portal_secrets, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -106,6 +106,7 @@ class Sync:
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
         self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device, self.devices)
+        self.cameras = camera.Cameras(self.engine, self.account, self.local, registration.device, self.devices, self.keystore)
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
         self.wifi = wifi.Wifi(self.engine, self.local, registration.device)
         self.passwords = passwords.Passwords(self.engine, self.local, registration.device, self.device_class)
@@ -258,6 +259,7 @@ class Sync:
                 for name, part in self._parts() if not only_app else ():
                     self._run_part(name, part)
                 if only_app is None:
+                    self._cameras()
                     self.sessions.refresh()
                     self.sessions.publish()
                     if self.sessions.take_arrived():
@@ -283,6 +285,16 @@ class Sync:
                 self.appdata.prune_versions()
                 self.local.put("pruned", int(time.time()))
             return self._record("up_to_date", "", seconds=round(time.time() - started, 2))
+
+    def _cameras(self) -> None:
+        """Continuity Camera (camera.py): this device's offer and the asks for it; never fails the cycle."""
+        try:
+            if self.cameras.cycle():
+                self.emit("CamerasChanged")
+        except (Offline, HubError):
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("camera: the cycle failed")
 
     def _record(self, state: str, detail: str, **extra) -> dict:
         prev = self.local.get("last", {})
