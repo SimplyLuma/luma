@@ -85,6 +85,7 @@ class Sync:
         self.events: list[tuple[str, tuple]] = []
         self._sizes: dict[str, tuple[float, int]] = {}
         self._settings_lock = threading.Lock()
+        self._listing: dict[str, object] | None = None    # each zone's sequence at the last finished cycle
         self.last: dict[str, object] = self.local.get("last", {})
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
         if self.apps_api is not None:
@@ -226,6 +227,23 @@ class Sync:
             if self.last.get("state") == "new":
                 self._record("syncing", "")         # the first cycle after turning Sync on can take a while
             self.engine.listing_fresh = True
+            listing = self._listed()
+            if only_app is None and remote_seq is not None and self._only_light_zones_changed():
+                # Another device's Continue session or settings moved the sequence (a Continue snapshot goes out on
+                # every window change): bring the sessions in; settings have their own pass. No apps or app data
+                # pass, no per-app requests: that pass ran ~27 Hub requests on every other device's window change.
+                try:
+                    self.sessions.refresh()
+                    if self.sessions.take_arrived():
+                        self.emit("ContinueOfferChanged")
+                except Offline as error:
+                    return self._record("offline", str(error))
+                finally:
+                    self.engine.listing_fresh = False
+                self.local.put("cycle_seq", seq_at_start)
+                self._listing = listing
+                return self._record("up_to_date", "", seconds=round(time.time() - started, 2),
+                                    requests=self.hub.requests - requests_at_start)
             try:
                 self._joins()
                 if settings["categories"]["apps"] and not only_app:
@@ -255,6 +273,7 @@ class Sync:
             finally:
                 self.engine.listing_fresh = False
             if only_app is None:
+                self._listing = listing
                 # Our own writes raised the sequence; the next cycle sees them once and is then idle.
                 self.local.put("cycle_seq", seq_at_start)
                 self.local.put("cycle_local", self.local_fingerprint())
@@ -265,6 +284,29 @@ class Sync:
             if requests > 40:
                 log.info("A full cycle took %d Hub requests in %.1f s", requests, time.time() - started)
             return self._record("up_to_date", "", seconds=round(time.time() - started, 2), requests=requests)
+
+    def _only_light_zones_changed(self) -> bool:
+        """Every zone with something new since this device last read it is the Continue zone or a settings zone,
+        nothing changed here, and the sequence moved because of one (not a join, a device or a key change)."""
+        if self.idle_local_changed():
+            return False
+        if self._listing is None:
+            return False                    # the first cycle of this process looks at everything
+        light = {self.engine.zone_id(sessions.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
+                                                       for k in ("shared", *settings_sync.CLASSES)}
+        changed = {zone for zone, seq in self._listed().items() if self._listing.get(zone) != seq}
+        changed |= set(self._listing) - set(self._listed())
+        return bool(changed) and changed <= light
+
+    def _listed(self) -> dict[str, object]:
+        return {zone: info.get("seq") for zone, info in self.engine._zones.items()}
+
+    def idle_local_changed(self) -> bool:
+        if self.apps_cycle is not None and self.apps_cycle.has_work():
+            return True
+        if self.waiting_and_quiet():
+            return True
+        return self.local_fingerprint() != self.local.get("cycle_local")
 
     def _record(self, state: str, detail: str, **extra) -> dict:
         prev = self.local.get("last", {})
