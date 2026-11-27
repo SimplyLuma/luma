@@ -676,6 +676,28 @@ class TideLibraryTests(Temp):
             self.assertEqual([r[0] for r in db.execute("SELECT id FROM tracks WHERE favorite=1")], ["t-b"])
             db.close()
 
+    def test_a_tide_library_made_again_starts_over(self):
+        hub = Hub2()
+        path = self.library("dev", [])
+        self.edit(path, "INSERT INTO sources VALUES('nav','Navidrome','subsonic','https://music.example',0,'','online',"
+                        "'secret-service:nav',0,0,'nick')")
+        state = {}
+        collection = connect_tide.tide_collection(path, "", fetch_secret=lambda uid: None, on_pulled=lambda *a: None)
+        sync = lambda: sync_collection(collection, address="https://hub.test", token="t", http=hub, state=state,
+                                       scope="s", environment={}, remote_changed=True)
+        sync()
+        moved = path.with_name("old.db")
+        path.rename(moved)                        # keep the old inode alive, as a reset app does
+        db = sqlite3.connect(path)
+        db.executescript(TIDE_SCHEMA)
+        db.commit(); db.close()
+        with mock.patch.object(connect_tide, "_model", lambda p, code, request: tide_model(p, request)):
+            sync()
+        self.assertEqual(len(hub.lists["tide-sources"]["items"]), 1, "the server is not removed everywhere")
+        db = sqlite3.connect(path)
+        self.assertEqual(db.execute("SELECT id FROM sources").fetchall(), [("nav",)], "it comes back here")
+        db.close()
+
     def test_reinsert(self):
         self.assertEqual(connect_tide._reinsert(["a", "x", "b", "y", "c"], ["c", "b", "a"], {"a", "b", "c"}),
                          ["c", "b", "y", "a", "x"])

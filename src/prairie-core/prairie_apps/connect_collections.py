@@ -32,7 +32,7 @@ from typing import Callable
 
 from .app_installs import CLOCK, LEAF, WEATHER, app_environment
 from .connect_device import DEVICE_CLASSES, device_class
-from .connect_guard import mass_drop, recreated
+from .connect_guard import file_identity, mass_drop, recreated
 
 
 def _data_home(environment: dict[str, str] | None) -> Path:
@@ -93,6 +93,10 @@ class Collection:
     # (base, local, path) -> local, with what this device cannot hold filled
     # in from the account's list, so it is not read as a removal or an edit.
     local_view: Callable | None = None
+    # A database changed in place (not replaced on every save, as the JSON
+    # files are): a different file under the same path is a new store, and
+    # this device starts over (connect_guard.py).
+    stable_file: bool = False
 
 
 # ── Weather: prairie/weather/places.json is a list of Place records ────────
@@ -343,6 +347,9 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
         # The app's file is gone (reinstalled, reset, moved): this device starts over and takes the account's list.
         # Read as an empty list against the old base, it would delete every item from every device.
         record = None
+    identity = file_identity(path) if collection.stable_file else None
+    if record and identity and record.get("file") and list(record["file"]) != identity:
+        record = None   # the app made its store again: a new device
     base = [(uid, data) for uid, data in record["items"]] if record else None
     note = ""
     if base and started_over(base, local):
@@ -370,6 +377,8 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
         return f"{collection.label}: changed during sync, will retry"
     state[key] = {"revision": int(reply.get("revision", 0)), "items": [[uid, data] for uid, data in merged],
                   "path": str(path)}
+    if identity:
+        state[key]["file"] = identity
     return (f"{collection.label}: {len(merged)} synced" + (f", sent {len(changes)} change(s)" if changes else "")
             + note)
 

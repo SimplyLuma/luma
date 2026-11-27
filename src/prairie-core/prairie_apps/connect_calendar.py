@@ -84,6 +84,75 @@ def ensure_collection(home: str, username: str, password: str, *, collection: st
     raise CalendarSyncError(f"The {label} could not be prepared (HTTP {status}).")
 
 
+def component_versions(text: str, component: str = "VEVENT") -> dict[str, str]:
+    """UID -> when it last changed (LAST-MODIFIED, else DTSTAMP, digits only), newest across a series."""
+    versions: dict[str, str] = {}
+    uid, stamp, inside = None, "", False
+    for line in re.sub(r"\r?\n[ \t]", "", text).splitlines():
+        if line == f"BEGIN:{component}":
+            uid, stamp, inside = None, "", True
+        elif line == f"END:{component}" and inside:
+            if uid:
+                versions[uid] = max(versions.get(uid, ""), stamp)
+            inside = False
+        elif inside and line.startswith("UID:"):
+            uid = line[4:].strip()
+        elif inside and line.split(":", 1)[0].split(";", 1)[0] in ("LAST-MODIFIED", "DTSTAMP"):
+            value = re.sub(r"\D", "", line.split(":", 1)[-1])[:14]
+            if line.startswith("LAST-MODIFIED") or not stamp:
+                stamp = max(stamp, value) if line.startswith("DTSTAMP") else value
+    return versions
+
+
+def only_components(text: str, component: str, keep: set[str]) -> str:
+    """The calendar text with only the given UIDs' components (time zones and the rest kept)."""
+    out, block = [], None
+    for line in text.splitlines():
+        if line == f"BEGIN:{component}":
+            block = [line]
+            continue
+        if block is not None:
+            block.append(line)
+            if line == f"END:{component}":
+                found = re.search(r"^UID:(.*)$", re.sub(r"\n[ \t]", "", "\n".join(block)), re.MULTILINE)
+                if found and found.group(1).strip() in keep:
+                    out.extend(block)
+                block = None
+            continue
+        out.append(line)
+    return "\r\n".join(out) + "\r\n"
+
+
+def moves(text: str, held: dict[str, str], component: str = "VEVENT") -> tuple[list[str], set[str]]:
+    """What a move from Personal sends: every UID the server lacks, and one it
+    holds only when Personal's copy is newer. A copy the account already has
+    (turning the service off copied the account's items into Personal) never
+    replaces an edit made on another device. Returns (all UIDs, UIDs to send)."""
+    local = component_versions(text, component)
+    uids = _event_uids(text, component)
+    return uids, {uid for uid in uids if uid not in held or (local.get(uid, "") > held[uid] and held[uid])}
+
+
+def server_event_versions(url: str, username: str, password: str, *, component: str = "VEVENT",
+                          label: str = "Luma calendar") -> dict[str, str]:
+    """UID -> version of every event (or task) the server holds in the collection (RFC 4791 calendar-query)."""
+    query = CALENDAR_QUERY.replace(b'name="VEVENT"', f'name="{component}"'.encode())
+    status, body = _dav("REPORT", url, username, password, query, {"Depth": "1"})
+    if status != 207:
+        raise CalendarSyncError(f"The calendar server could not list the {label} (HTTP {status}).")
+    try:
+        root = ElementTree.fromstring(body)
+    except ElementTree.ParseError:
+        raise CalendarSyncError(f"The calendar server sent an unreadable list of the {label}.") from None
+    held: dict[str, str] = {}
+    for data in root.iter("{urn:ietf:params:xml:ns:caldav}calendar-data"):
+        for uid, version in component_versions(data.text or "", component).items():
+            held[uid] = max(held.get(uid, ""), version)
+        for uid in _event_uids(data.text or "", component):
+            held.setdefault(uid, "")
+    return held
+
+
 def server_event_uids(url: str, username: str, password: str, *, component: str = "VEVENT",
                       label: str = "Luma calendar") -> set[str]:
     """The UID of every event (or task) the server holds in the collection (RFC 4791 calendar-query)."""
@@ -186,12 +255,16 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
             password = stored_password(device_id, address) or _source_password(uid) or ""
             # Sent again on every pass until confirmed: an event already in the
             # Luma calendar is updated, not duplicated, so it holds Personal's
-            # current version before Personal's copy is removed.
-            import_ics(uid, text)
+            # current version before Personal's copy is removed. One the
+            # account already has in a newer version is not sent at all.
+            uids, send = moves(text, server_event_versions(record["url"], username, password))
+            if send:
+                import_ics(uid, only_components(text, "VEVENT", send))
             deadline = time.monotonic() + CONFIRM_SECONDS
             while True:
-                held = server_event_uids(record["url"], username, password)
-                missing = [event_uid for event_uid in uids if event_uid not in held]
+                held = server_event_versions(record["url"], username, password)
+                missing = [event_uid for event_uid in uids if event_uid not in held
+                           or (event_uid in send and moves(text, held)[1] & {event_uid})]
                 if not missing or time.monotonic() > deadline:
                     break
                 time.sleep(2)

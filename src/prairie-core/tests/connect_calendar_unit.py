@@ -156,8 +156,22 @@ def already_uploaded(data):
     assert state[KEY].get("migrated") is True, (status, state)
     assert world.personal == {}, f"Personal still holds {sorted(world.personal)}"
     assert "moved 2 event(s)" in status, status
-    # Re-sent once, so the Luma calendar holds Personal's current version of
-    # each event before Personal's copy is removed.
+    # The account already holds these very versions: nothing is sent again.
+    assert world.imports == 0, world.imports
+
+
+@case("a copy the account already has replaces it only when Personal's is newer")
+def stale_copy(data):
+    # Calendar turned off copied the account's events into Personal; on again
+    # finds them there. A stale copy must never undo an edit made elsewhere.
+    stamp = lambda uid, when, summary: event(uid, summary).replace("END:VEVENT", f"LAST-MODIFIED:{when}\r\nEND:VEVENT")
+    world = World({A: stamp(A, "20261101T000000Z", "Old"), B: stamp(B, "20261127T120000Z", "Edited here")},
+                  {f"{A}.ics": calendar(stamp(A, "20261120T000000Z", "Edited elsewhere")),
+                   f"{B}.ics": calendar(stamp(B, "20261110T000000Z", "Before"))})
+    status = run(world, fresh_state(), data)
+    assert world.personal == {}, status
+    assert "Edited elsewhere" in world.server[f"{A}.ics"], "the account's newer edit stays"
+    assert "Edited here" in world.server[f"{B}.ics"], "Personal's newer copy goes up"
     assert world.imports == 1, world.imports
 
 

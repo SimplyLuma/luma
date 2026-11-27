@@ -28,7 +28,8 @@ import time
 from pathlib import Path
 
 from . import connect_calendar
-from .connect_calendar import CalendarSyncError, _backup, _event_uids, _source_password, _source_uid, server_event_uids
+from .connect_calendar import (CalendarSyncError, _backup, _event_uids, _source_password, _source_uid, moves,
+                               only_components, server_event_uids, server_event_versions)
 
 COLLECTION = "luma-tasks"
 LOCAL_TASK_LIST = "system-task-list"
@@ -90,11 +91,16 @@ def sync_tasks(*, address: str, token: str, http, state: dict, scope: str,
             username = record.get("username") or ""
             from .connect_dav import stored_password
             password = stored_password(device_id, address) or _source_password(uid) or ""
-            import_ics(uid, text, tasks=True)
+            # A task the account already has in a newer version is not sent (connect_calendar.moves).
+            versions = lambda: server_event_versions(record["url"], username, password, component="VTODO", label=LABEL)
+            uids, send = moves(text, versions(), "VTODO")
+            if send:
+                import_ics(uid, only_components(text, "VTODO", send), tasks=True)
             deadline = time.monotonic() + CONFIRM_SECONDS
             while True:
-                held = server_event_uids(record["url"], username, password, component="VTODO", label=LABEL)
-                missing = [task_uid for task_uid in uids if task_uid not in held]
+                held = versions()
+                waiting = moves(text, held, "VTODO")[1] & send
+                missing = [task_uid for task_uid in uids if task_uid not in held or task_uid in waiting]
                 if not missing or time.monotonic() > deadline:
                     break
                 time.sleep(2)
