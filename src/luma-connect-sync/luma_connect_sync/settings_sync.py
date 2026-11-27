@@ -117,7 +117,8 @@ class Backend:
         kept = self._kept(schema, key)
         if kept is not None and found.get_key(key).get_value_type().dup_string() == "s":
             text = kept[0].get_value(kept[1]).get_maybe().get_string()
-            value = found.get_key(key).get_default_value() if text == "" else self.GLib.Variant("s", text)
+            # "" is the default as this session sees it: the image's system defaults included, not the bare schema's.
+            value = self.settings(schema).get_default_value(key) if text == "" else self.GLib.Variant("s", text)
         else:
             value = self.settings(schema).get_value(key)
         return value.get_type_string(), value.print_(False)
