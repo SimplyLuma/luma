@@ -45,6 +45,9 @@ class Device:
         self.emit = lambda *a: self.signals.append(a)
         self.appdata = SimpleNamespace(info=lambda _app: {})
         self._kv_prefix = lambda prefix: {k: v for k, v in self.local.kv.items() if k.startswith(prefix)}
+        self._publish_presence = lambda *a: Sync._publish_presence(self, *a)
+        self._apps_in_use = lambda records: Sync._apps_in_use(self, records)
+        self._member_devices = lambda: None
 
     def cycle(self, available: set[str], arch: str = "aarch64", now: float = 1_000_000.0,
               listable: frozenset = frozenset({"flatpak", "store"})) -> list[str]:

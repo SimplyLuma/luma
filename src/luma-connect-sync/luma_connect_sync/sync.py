@@ -34,6 +34,10 @@ DEFAULT_OFF = {"wallpaper"}
 DEFAULT_OFF_BY_CLASS = {"tv": {"passwords"}}
 # An app with no build for this CPU yet is looked for again this often (Sync installs it once one appears).
 NOT_YET_RECHECK = 12 * 3600
+# An app waiting for an update before newer data applies asks Depot to look at most this often.
+UPDATE_ASK_SECONDS = 6 * 3600
+# Each device's list of the apps it has, in the apps zone: "presence:<device id>".
+PRESENCE = "presence:"
 
 
 DMI_CHASSIS = Path("/sys/class/dmi/id/chassis_type")
@@ -300,20 +304,26 @@ class Sync:
     def sync_apps(self) -> None:
         self.engine.fetch(apps.ZONE)
         published = self.engine.all(apps.ZONE)
-        for name, value in apps.local_records(self.hub.device, self.device_class).items():
+        mine = apps.local_records(self.hub.device, self.device_class)
+        for name, value in mine.items():
             current = published.get(name)
             if current is None or not self._same(current[1], value):
                 self.engine.save(apps.ZONE, name, value)
         installed = apps.installed_names()
         listable = apps.listable_kinds()
         shipped = {f"flatpak:{app}" for app in apps.image_apps()}
-        everything = sorted((name, entry) for name, entry in self.engine.all(apps.ZONE).items() if name not in shipped)
         # Every app this device had installed gone at once is an installation that couldn't be read, not removals.
         had = {key[len("install:"):] for key, value in self._kv_prefix("install:").items() if value.get("state") == "ready"}
         unreadable = len(had) > 1 and not (had & installed)
+        if not unreadable:
+            self._publish_presence(published, set(mine), listable)
+        records = self.engine.all(apps.ZONE)
+        in_use = self._apps_in_use(records)
+        everything = sorted((name, entry) for name, entry in records.items() if name not in shipped and not name.startswith(PRESENCE))
         # Valet's restore list shows every app at once: the ones not reached yet as Waiting.
         for name, (_version, value, _writer) in everything:
-            if name not in installed and value.get("class", "computer") == self.device_class and not self.local.get(f"install:{name}"):
+            if name not in installed and value.get("class", "computer") == self.device_class and not self.local.get(f"install:{name}") \
+                    and (in_use is None or name in in_use):
                 self._install_state(name, "waiting", value)
         for name, (_version, value, _writer) in everything:
             if name in installed:
@@ -326,6 +336,10 @@ class Sync:
                 # be read right now, or every app gone at once, says nothing either way.
                 if state.get("state") == "ready" and value.get("kind") in listable and not unreadable:
                     self._install_state(name, "removed", value, reason="Removed on this device")
+                continue
+            if in_use is not None and name not in in_use:
+                # No device of the account has it any more: offered under "Previously used", never installed on its own.
+                self._install_state(name, "offered", value, reason="Not on any of your devices now", previous=True)
                 continue
             if value.get("class", "computer") != self.device_class:
                 self._install_state(name, "offered", value, reason="Installed on another kind of device")
@@ -351,11 +365,58 @@ class Sync:
                 continue
             self._install_state(name, "ready", value)
 
-    def _install_state(self, name: str, state: str, value: dict, reason: str = "", watch: bool = False) -> None:
-        previous = self.local.get(f"install:{name}", {})
+    def _publish_presence(self, published: dict, mine: set[str], listable: set[str]) -> None:
+        """This device's own list of the apps it has (``presence:<device>``), written only when it changes.
+
+        The apps zone is a union of records that are never deleted (removing an app here must not remove it
+        elsewhere). Presence is what retires them: an app no current device lists stops installing on its own.
+        Kinds this device can't list right now keep what it said before.
+        """
+        name = PRESENCE + self.hub.device
+        before = published.get(name)
+        said = set((before[1] or {}).get("apps") or []) if before else set()
+        kept = {app for app in said if app.split(":", 1)[0] not in listable}
+        now = sorted(mine | kept)
+        if before is None or sorted(said) != now:
+            self.engine.save(apps.ZONE, name, {"apps": now})
+
+    def _member_devices(self) -> set[str] | None:
+        """The account's current devices, or None when that isn't known (nothing is retired then)."""
+        try:
+            devices = self.account.state(fresh=False).get("devices") or []
+        except Exception:  # noqa: BLE001 - no account state yet: retire nothing
+            return None
+        members = {d["device"] for d in devices if d.get("state") == "member" and d.get("device")}
+        return members or None
+
+    def _apps_in_use(self, records: dict) -> set[str] | None:
+        """Record names some current device still has: what its presence lists, or, for a device that publishes no
+        presence yet (an older version), the records it wrote. None when the account's devices aren't known."""
+        members = self._member_devices()
+        if members is None:
+            return None
+        members.add(self.hub.device)
+        in_use: set[str] = set()
+        reporting: set[str] = set()
+        for name, (_version, value, writer) in records.items():
+            if not name.startswith(PRESENCE):
+                continue
+            device = name[len(PRESENCE):]
+            # Only a device's own list counts (a record another writer put under its name is ignored).
+            if device in members and writer == device and isinstance(value, dict) and isinstance(value.get("apps"), list):
+                reporting.add(device)
+                in_use.update(str(app) for app in value["apps"])
+        for name, (_version, value, _writer) in records.items():
+            if not name.startswith(PRESENCE) and isinstance(value, dict) and value.get("from") in members - reporting:
+                in_use.add(name)
+        return in_use
+
+    def _install_state(self, name: str, state: str, value: dict, reason: str = "", watch: bool = False,
+                       previous: bool = False) -> None:
+        before = self.local.get(f"install:{name}", {})
         entry = {"state": state, "reason": reason, "record": value, "at": int(time.time()), "id": value.get("id"),
-                 "name": value.get("name") or value.get("id"), "kind": value.get("kind"), "watch": watch}
-        if previous.get("state") != state or previous.get("reason") != reason:
+                 "name": value.get("name") or value.get("id"), "kind": value.get("kind"), "watch": watch, "previous": previous}
+        if before.get("state") != state or before.get("reason") != reason:
             self.local.put(f"install:{name}", entry)
             self.emit("RestoreChanged", str(value.get("id")))
         elif watch:
@@ -383,10 +444,33 @@ class Sync:
                 continue
             if state == "waiting" and not quiet:
                 waiting.add(app)
+            if state == "waiting_update":
+                self._ask_for_update(app, target.kind)
             if state != before:
                 self.emit("RestoreChanged", app)
         if waiting and self.watcher is not None:
             self.watcher.wait_for(waiting)      # applied when each is quiet, whether or not its close is seen
+
+    def _ask_for_update(self, app: str, kind: str) -> None:
+        """Data from a newer version of the app waits for this device's app to update (an older app may not read it).
+
+        Depot owns updates and holds, so Sync only asks it to look now, at most every few hours per app, rather than
+        waiting for its six-hourly round. An app the person held at its version stays as it is and says so.
+        """
+        if kind != "flatpak":
+            return
+        held = app in apps.masked()
+        if bool(self.appdata.info(app).get("held")) != held:
+            self.appdata.set_info(app, held=held)
+            self.emit("RestoreChanged", app)
+        if held:
+            return
+        asked = float(self.local.get(f"update_asked:{app}", 0) or 0)
+        if time.time() - asked < UPDATE_ASK_SECONDS:
+            return
+        self.local.put(f"update_asked:{app}", int(time.time()))
+        if apps.request_updates():
+            log.info("%s: data from a newer version waits; asked Depot to look for updates", app)
 
     # ------------------------------------------------------------ settings, appearance, wallpaper, keyboard
     def sync_settings(self) -> None:
@@ -525,18 +609,23 @@ class Sync:
                 continue                      # the person removed it here; it isn't coming back on its own
             app = str(entry.get("id"))
             data = self.appdata.info(app)
-            state = entry["state"]
+            state, reason = entry["state"], entry.get("reason", "")
             if state == "ready" and data.get("state") == "restoring":
                 state, progress = "restoring", data.get("progress")
-            elif state == "ready" and data.get("state") in {"waiting", "waiting_update"}:
+            elif state == "ready" and data.get("state") == "waiting_update":
+                state, progress = "waiting", None
+                reason = "Held at this version" if data.get("held") else "Waiting for an update"
+            elif state == "ready" and data.get("state") == "waiting":
                 state, progress = "waiting", None
             else:
                 progress = None
             record = entry.get("record") or {}
             rows.append({"app": app, "name": entry.get("name") or app, "kind": entry.get("kind"), "state": state,
-                         "progress": progress, "reason": entry.get("reason", ""),
+                         "progress": progress, "reason": reason,
                          # Unavailable only until this device's CPU has a build: Sync keeps looking and installs it.
                          "watching": state == "unavailable" and bool(entry.get("watch")),
+                         # Offered because a device once had it, though none does now ("Previously used").
+                         "previous": bool(entry.get("previous")),
                          # The device the app came from (ListDevices names it) and, while its data comes over, its size.
                          "from": record.get("from"), "bytes": data.get("total") if state == "restoring" else None})
         return rows

@@ -443,6 +443,9 @@ class DataTests(Base):
         fake._kv_prefix = lambda prefix: {k: self.b.local.get(k) for k in ("install:flatpak:org.example.Kiln",
                                                                             "install:flatpak:org.example.Tide") if self.b.local.get(k)}
         fake._install_state = lambda *a, **k: Sync._install_state(fake, *a, **k)
+        fake._publish_presence = lambda *a: Sync._publish_presence(fake, *a)
+        fake._apps_in_use = lambda records: Sync._apps_in_use(fake, records)
+        fake._member_devices = lambda: None
         installs = []
         with unittest.mock.patch.object(apps, "local_records", return_value={}), \
                 unittest.mock.patch.object(apps, "installed_names", side_effect=lambda: set(installed)), \
@@ -481,7 +484,7 @@ class DataTests(Base):
         fake = SimpleNamespace(_kv_prefix=lambda prefix: installs, appdata=SimpleNamespace(info=lambda app: data.get(app, {})))
         rows = {r["app"]: r for r in Sync.restore(fake)}
         self.assertEqual(rows["org.example.Kiln"], {"app": "org.example.Kiln", "name": "Kiln", "kind": "flatpak", "state": "restoring",
-                                                    "progress": 0.44, "reason": "", "watching": False, "from": "dev-a", "bytes": 410})
+                                                    "progress": 0.44, "reason": "", "watching": False, "previous": False, "from": "dev-a", "bytes": 410})
         self.assertEqual((rows["org.example.Tide"]["state"], rows["org.example.Tide"]["bytes"], rows["org.example.Tide"]["from"]),
                          ("installing", None, "dev-a"))
 

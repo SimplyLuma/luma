@@ -102,6 +102,9 @@
     <!-- Restore, for Valet and the launcher: [{app, name, kind,
          state: installing|restoring|waiting|ready|unavailable|failed|offered, progress, reason,
          watching (unavailable only until this device's CPU has a build: Sync looks again and installs it),
+         previous (offered because a device once had it and none does now: "Previously used"),
+         reason (for waiting: "Waiting for an update" when data from a newer version of the app waits for this device's
+         app to update, which Sync asks Depot to look for; "Held at this version" when the person held the app),
          from (the device id the app came from, as ListDevices names it), bytes (while restoring: the size of the data
          being brought over, else null)}] -->
     <method name="GetRestore"><arg name="json" type="s" direction="out"/></method>

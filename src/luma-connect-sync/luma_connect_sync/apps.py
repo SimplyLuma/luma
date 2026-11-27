@@ -226,6 +226,20 @@ def listable_kinds() -> set[str]:
     return kinds
 
 
+UPDATE_UNIT = "luma-depot-app-updates-login.service"
+
+
+def request_updates() -> bool:
+    """Ask Depot to look for app updates now (its sign-in check: it updates only when an update is waiting, through
+    its own path, holds and review included). Returns whether the request was made; nothing waits for it."""
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        return _run(["systemctl", "--user", "start", "--no-block", UPDATE_UNIT], timeout=20, check=False).returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
 # ---------------------------------------------------------------- installing on the receiving device
 
 class Unavailable(Exception):
