@@ -88,6 +88,13 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- The "new recovery key" notice says why: a key the person asked for reads
+  "You made a new recovery key", not that a device was removed. The notice
+  carries why ("asked" or "removed") for Settings.
+- An app's own audio server cookie (config/pulse/cookie) describes this
+  device and no longer syncs.
+
 * Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.13
 - A new recovery key with every device kept: luma-sync recovery-key --replace
   (--dry-run lists who is kept; --in-settings leaves the words for Settings'
