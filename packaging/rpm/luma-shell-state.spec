@@ -174,6 +174,10 @@ PYTHONPYCACHEPREFIX=%{_builddir}/luma-state-check-pycache python3 -m py_compile 
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
+* Thu Nov 26 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+- /usr/bin/gnome-control-center is admitted only on a connection that owns
+  org.gnome.Settings, as the shells must own theirs.
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.43
 - A caller whose /proc entries can't be read is refused, also in GNOME
   Shell's unit: gnome-shell is dumpable, and a unit name or org.gnome.Shell
