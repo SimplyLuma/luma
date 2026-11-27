@@ -1,5 +1,15 @@
 # Viola Linux changes
 
+## 2026-11-27
+
+- Typing into the address bar at an ordinary pace no longer selects the
+  whole address after each character. The suggestions popover moved focus
+  out of the field and back after the guard had cleared; the edit in
+  progress is now restored on that focus-enter. Host release native55,
+  engines native52 (x86) and native53 (ARM) unchanged.
+- The Flatpak may talk to the session manager, so a playing video keeps
+  the screen awake.
+
 ## 2026-11-24
 
 - Find on page in the page bar. Ctrl+F, or Find on page in the browser menu

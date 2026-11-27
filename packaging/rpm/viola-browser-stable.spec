@@ -9,7 +9,7 @@
 
 %global viola_version 0.2.10
 %global viola_build 8210
-%global native_release 54
+%global native_release 55
 # The native host is shared. Both CPUs use source-built engines from the same
 # tree (engine patches 0001-0011); each has its own release number.
 %ifarch aarch64
@@ -35,7 +35,7 @@
 
 Name:           viola-browser-stable
 Version:        151.0.7922.72
-Release:        15.viola%{viola_build}.native%{native_release}.creator20261125.1%{?dist}
+Release:        15.viola%{viola_build}.native%{native_release}.creator20261127.1%{?dist}
 Summary:        Viola web browser
 License:        GPL-3.0-only AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND IJG AND MIT AND GPL-2.0-or-later AND ISC AND OpenSSL AND (MPL-1.1 OR GPL-2.0-only OR LGPL-2.0-only)
 URL:            https://github.com/nmcmil/Viola
@@ -284,6 +284,10 @@ python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["engine_pa
 %{_mandir}/man1/viola-browser-stable.1*
 
 %changelog
+* Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native55.creator20261127.1
+- Typing in the address bar no longer selects the whole address when suggestions arrive.
+- Engines native52 (x86) and native53 (ARM), unchanged.
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native54.creator20261125.1
 - Find on page in the page bar (Ctrl+F): the bar's row becomes the find field with its count, Previous, Next and Close.
 - Engine patch 0010 implements the overlay's find channels in the bridge's contract.
