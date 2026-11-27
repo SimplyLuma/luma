@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.15%{?dist}
+Release:        1.luma.14%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -88,7 +88,7 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
-* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.15
+* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
 - A Tablet or Mobile presentation's hidden window controls (button-layout
   ":") no longer sync: the layout kept for Desktop goes out instead, and one
   that arrives on a device in Tablet or Mobile waits there for Desktop.
