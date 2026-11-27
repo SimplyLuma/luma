@@ -221,5 +221,43 @@ class UpdateBaselineTests(unittest.TestCase):
                 require_update_baseline(current, expected)
 
 
+class CatalogueLoadTests(unittest.TestCase):
+    """The catalogue is read on first use, not on import: the app-data broker
+    imports this module on every app launch after it idled out, for BRANCHES
+    and validate_remote only."""
+
+    def run_fresh(self, code):
+        import os, subprocess, sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[1])
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+            filter(None, (root, os.environ.get('PYTHONPATH')))))
+        result = subprocess.run([sys.executable, '-c', code], env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_import_does_not_read_the_catalogue(self):
+        self.run_fresh(
+            "import sys\n"
+            "import luma_installer.depot_flatpak as f\n"
+            "assert 'luma_installer.depot_catalog' not in sys.modules\n"
+            "assert not f._loaded\n"
+            "f.APPLICATIONS\n"
+            "assert f._loaded and 'luma_installer.depot_catalog' in sys.modules\n")
+
+    def test_internal_checks_load_the_catalogue_first(self):
+        self.run_fresh(
+            "from types import SimpleNamespace\n"
+            "import luma_installer.depot_flatpak as f\n"
+            "ref = SimpleNamespace(get_origin=lambda: 'flathub',\n"
+            "                      get_name=lambda: 'org.example.NotCatalogued')\n"
+            "try:\n"
+            "    f.removal_transaction(None, ref)\n"
+            "except f.SourceUnavailable:\n"
+            "    pass\n"
+            "else:\n"
+            "    raise AssertionError('an uncatalogued app was accepted')\n"
+            "assert f._loaded\n")
+
 if __name__ == "__main__":
     unittest.main()

@@ -77,17 +77,32 @@ def _catalogued():
 
 
 def _refresh():
-    global APPLICATION_SOURCES, APPLICATIONS, SOURCE_REMOTES
+    global APPLICATION_SOURCES, APPLICATIONS, SOURCE_REMOTES, _loaded
     catalogued = _catalogued()
     APPLICATION_SOURCES = {identity: value[0] for identity, value in catalogued.items()}
     SOURCE_REMOTES = {value[0]: (value[1], value[2]) for value in catalogued.values()}
     APPLICATIONS = frozenset(APPLICATION_SOURCES.values())
+    _loaded = True
 
 
-APPLICATION_SOURCES = {}
-SOURCE_REMOTES = {}
-APPLICATIONS = frozenset()
-_refresh()
+# The catalogue is read the first time one of these is used, not on import:
+# reading and validating it takes ~160 ms on a phone, and callers that only
+# want BRANCHES or validate_remote (the app-data broker, on every app launch
+# after it idled out) never look at it.
+_CATALOGUE = frozenset({'APPLICATION_SOURCES', 'SOURCE_REMOTES', 'APPLICATIONS'})
+_loaded = False
+
+
+def _ensure_catalogue():
+    if not _loaded:
+        _refresh()
+
+
+def __getattr__(name):
+    if name in _CATALOGUE:
+        _refresh()
+        return globals()[name]
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
 class SourceUnavailable(ValueError):
@@ -254,6 +269,7 @@ def installation_for(app_id, cancellable=None):
 
 
 def resolve(installation, app_id, architecture, cancellable=None, remote=None, branch=None):
+    _ensure_catalogue()
     if app_id not in APPLICATIONS:
         _refresh()
     catalogued_remote, catalogued_branch = SOURCE_REMOTES.get(app_id, ('', ''))
@@ -409,6 +425,7 @@ def revert_transaction(installation, ref, commit, cancellable=None):
     from gi.repository import Flatpak, GLib
     if not re.fullmatch(r'[0-9a-f]{64}', commit or ''):
         raise SourceUnavailable('That is not a version Depot can go back to.')
+    _ensure_catalogue()
     if ref.get_origin() not in REMOTES or ref.get_name() not in APPLICATIONS:
         raise SourceUnavailable('Depot does not manage this application.')
     validate_remote(installation.get_remote_by_name(ref.get_origin(), cancellable), ref.get_origin())
@@ -482,6 +499,7 @@ def verify_installed(installation, source, cancellable=None):
 def removal_transaction(installation, ref, cancellable=None):
     """Uninstall one catalogued application. Its data in ~/.var/app stays."""
     from gi.repository import Flatpak
+    _ensure_catalogue()
     if ref.get_origin() not in REMOTES or ref.get_name() not in APPLICATIONS:
         raise SourceUnavailable('Depot does not manage this application.')
     tx = Flatpak.Transaction.new_for_installation(installation, cancellable)
