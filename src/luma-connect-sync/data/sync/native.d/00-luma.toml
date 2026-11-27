@@ -7,7 +7,9 @@
 #   exclude  extra never-sync globs for this app
 # Not listed, on purpose:
 #   Calculator   its history is scratch kept only while it runs; nothing to follow you.
-#   Terminal     profiles are settings (settings.d); commands, history and sessions are this device's.
+#   Terminal     its look is LumaUI's (it follows Appearance); its profile only says how a shell starts here
+#                (a custom command, a login shell, a toolbox container), which runs code or names something
+#                that exists on this device only. History and sessions are this device's too.
 #   Maps' providers.toml (config): map service keys belong to the place they were set up.
 #   Streamy sign-ins (Twitch, YouTube) are per device; stream keys follow through the keychain (keychain.d).
 

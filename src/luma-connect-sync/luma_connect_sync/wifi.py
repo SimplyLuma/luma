@@ -29,6 +29,12 @@ receiving side, whatever the other device's version says:
 * 802.1X networks that use certificate or key files: copying one without its
   files would connect without checking the server.
 
+VPN connections are not Wi-Fi and never sync, by design: a WireGuard private
+key is the device's own identity to the server (two devices with one key
+knock each other off), OpenVPN and IPsec profiles point at certificate and key
+files on this device, and a corporate VPN is usually enrolled per device.
+Each device sets up its own (as iCloud, Chrome and Windows sync do too).
+
 A receiver changes a profile only when the account's record differs from it,
 with NetworkManager's "don't reapply", so the network in use stays up. Its
 own MAC, interface, static addresses and key management (WPA2/WPA3, which
