@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.13%{?dist}
+Release:        1.luma.14%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -88,7 +88,7 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
-* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.14
 - The "new recovery key" notice says why: a key the person asked for reads
   "You made a new recovery key", not that a device was removed. The notice
   carries why ("asked" or "removed") for Settings.
