@@ -27,6 +27,9 @@ SCHEMAS = """<?xml version="1.0" encoding="UTF-8"?>
     <key name="picture-uri-dark" type="s"><default>'file:///usr/share/backgrounds/luma/default.jxl'</default></key>
     <key name="not-synced" type="i"><default>0</default></key>
   </schema>
+  <schema id="org.gnome.desktop.screensaver" path="/org/gnome/desktop/screensaver/">
+    <key name="picture-uri" type="s"><default>''</default></key>
+  </schema>
 </schemalist>
 """
 URI = ("org.gnome.desktop.background", "picture-uri")
@@ -51,7 +54,8 @@ class InstantSettingsTests(unittest.TestCase):
         source = Gio.SettingsSchemaSource.new_from_directory(str(self.schemas), None, True)
         backend = Gio.memory_settings_backend_new()
         self.watcher.settings_source, self.watcher.settings_backend = source, backend
-        self.watcher.watch_settings({URI[0]: {URI[1], "picture-uri-dark"}})
+        self.watcher.watch_settings({URI[0]: {URI[1], "picture-uri-dark"}, "org.gnome.desktop.screensaver": {"picture-uri"}})
+        self.lock = Gio.Settings.new_full(source.lookup("org.gnome.desktop.screensaver", False), backend, None)
         self.settings = Gio.Settings.new_full(source.lookup(URI[0], False), backend, None)
         self.thread = threading.Thread(target=self.watcher.run, daemon=True)
         self.thread.start()
@@ -70,17 +74,26 @@ class InstantSettingsTests(unittest.TestCase):
     def wait(self, seconds: float) -> None:
         time.sleep(seconds)
 
+    def test_a_background_and_lock_screen_pick_is_one_send(self) -> None:
+        """Settings writes the background, then the lock screen ~0.6 s later: one pick, one send."""
+        self.write("picture-uri", "'file:///home/me/a.jpg'")
+        self.wait(0.6)
+        self.lock.set_value("picture-uri", GLib.Variant.parse(None, "'file:///home/me/a.jpg'", None, None))
+        self.wait(1.1)
+        self.assertEqual(len(self.calls), 1, self.calls)
+        self.assertEqual(self.calls[0][1], {NAME, "org.gnome.desktop.screensaver/picture-uri"})
+
     def test_a_burst_is_one_send_after_300_ms_of_quiet(self) -> None:
         start = time.monotonic()
         for n in range(5):
             self.write("picture-uri", f"'file:///home/me/{n}.jpg'")
             self.wait(0.1)
         last = time.monotonic()
-        self.wait(0.6)
+        self.wait(1.1)
         self.assertEqual(len(self.calls), 1, self.calls)
         at, names = self.calls[0]
         self.assertEqual(names, {NAME})
-        self.assertGreaterEqual(at - last, Watcher.SETTLE - 0.15)
+        self.assertGreaterEqual(at - last, Watcher.SETTLE_GROUPED - 0.15)
         self.assertLess(at - start, 1.5)
 
     def test_a_steady_stream_still_goes_out_within_2_s(self) -> None:
@@ -96,23 +109,23 @@ class InstantSettingsTests(unittest.TestCase):
     def test_its_own_write_is_no_change_but_the_next_one_is(self) -> None:
         self.watcher.expect(*URI, "'file:///home/me/from-the-laptop.jpg'")
         self.write("picture-uri", "'file:///home/me/from-the-laptop.jpg'")
-        self.wait(0.6)
+        self.wait(1.1)
         self.assertEqual(self.calls, [], "the echo of an apply never goes back out")
         self.write("picture-uri", "'file:///home/me/mine.jpg'")
-        self.wait(0.6)
+        self.wait(1.1)
         self.assertEqual([names for _at, names in self.calls], [{NAME}])
 
     def test_same_value_and_unlisted_keys_are_no_change(self) -> None:
         self.write("picture-uri", "'file:///usr/share/backgrounds/luma/default.jxl'")
         self.write("not-synced", "7")
-        self.wait(0.6)
+        self.wait(1.1)
         self.assertEqual(self.calls, [])
 
     def test_a_flapping_key_is_held_then_sent_once(self) -> None:
         self.watcher.FLAP_HOLD = 3.0
         for n in range(8):
             self.write("picture-uri", f"'file:///home/me/{n % 2}.jpg'")
-            self.wait(0.45)                    # each change settles on its own
+            self.wait(1.0)                     # each change settles on its own
         sent = len(self.calls)
         self.assertEqual(sent, Watcher.FLAP_COUNT, "held after five changes in a minute")
         self.wait(2.4)

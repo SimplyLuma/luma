@@ -221,6 +221,7 @@ class Sync:
                     # One listing, after the sequence above: a zone whose newest change this device has already read
                     # is not asked again (engine.fetch); a change after it raises the sequence and wakes another cycle.
                     self.engine.refresh_zones()
+                    self.listed_seq = seq_at_start
             except Offline as error:
                 return self._record("offline", str(error))
             except HubError as error:
@@ -442,7 +443,9 @@ class Sync:
             categories &= self.system_settings.categories_of(names)
         if not categories:
             return None
-        return self.sync_settings(categories, listed=names is None and self._listed_for(seq))
+        # The zones as listed for the sequence the Hub last answered: while that wait is still open nothing changed on
+        # the Hub since, so a change made here goes out with one request (the save) and no second listing.
+        return self.sync_settings(categories, listed=self._listed_for(seq))
 
     def sync_settings(self, categories: set[str] | None = None, listed: bool = False) -> dict | None:
         try:

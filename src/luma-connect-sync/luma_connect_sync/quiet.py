@@ -160,6 +160,11 @@ class Watcher:
     # A settings change goes out once the person stops for SETTLE seconds, and at most SETTLE_MAX after the first.
     SETTLE = 0.3
     SETTLE_MAX = 2.0
+    # Schemas a writer sets one after the other for one choice: Settings writes the background, then ~0.6 s later the
+    # lock screen's picture and colours. While one of them is pending, the quiet wait is SETTLE_GROUPED, so one pick
+    # is one send.
+    GROUPED = {"org.gnome.desktop.background", "org.gnome.desktop.screensaver"}
+    SETTLE_GROUPED = 0.8
     # A key that changes more than FLAP_COUNT times in FLAP_WINDOW seconds (two devices putting back their own
     # value, a program fighting the person) waits FLAP_HOLD seconds before it goes out again.
     FLAP_COUNT, FLAP_WINDOW, FLAP_HOLD = 5, 60.0, 30.0
@@ -391,7 +396,10 @@ class Watcher:
             return
         if self._setting_kick is not None:
             self._setting_kick.destroy()
-        delay = max(0.0, min(self.SETTLE, self._first + self.SETTLE_MAX - now))
+        with self._lock:
+            grouped = any(name.split("/", 1)[0] in self.GROUPED for name in self._pending)
+        settle = self.SETTLE_GROUPED if grouped else self.SETTLE
+        delay = max(0.0, min(settle, self._first + self.SETTLE_MAX - now))
         self._setting_kick = GLib.timeout_source_new(int(delay * 1000))
         self._setting_kick.set_callback(self._settings_settled)
         self._setting_kick.attach(self._loop.get_context())
