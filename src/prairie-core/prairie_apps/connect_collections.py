@@ -31,6 +31,8 @@ import tempfile
 from typing import Callable
 
 from .app_installs import CLOCK, LEAF, WEATHER, app_environment
+from .connect_device import DEVICE_CLASSES, device_class
+from .connect_guard import mass_drop, recreated
 
 
 def _data_home(environment: dict[str, str] | None) -> Path:
@@ -80,6 +82,17 @@ class Collection:
     # Where the list was before sync knew about Flatpak installs: what a base
     # recorded without a path was read from.
     legacy_path: Callable[[dict[str, str] | None], Path] | None = None
+    # Fields this device offers with a new item but never takes from the
+    # account (a book's title comes from the book here): once the account has
+    # the item, its value is kept, so two devices never trade theirs forever.
+    # A tuple, or (path) -> tuple when it depends on the app's schema.
+    sticky: tuple[str, ...] | Callable[[Path], tuple[str, ...]] = ()
+    # Removing an item here never removes it from the account (a book that
+    # left this device keeps its reading record for the others).
+    keeps_removed: bool = False
+    # (base, local, path) -> local, with what this device cannot hold filled
+    # in from the account's list, so it is not read as a removal or an edit.
+    local_view: Callable | None = None
 
 
 # ── Weather: prairie/weather/places.json is a list of Place records ────────
@@ -141,31 +154,8 @@ def _clocks_write(path: Path, items, expected: bytes) -> bool:
 # Hub keeps a list for every class (clock-alarms-<class>) all the same, so
 # that default can change without a Hub change. Class as Connect Sync decides
 # it (ADR-054 §3, luma_connect_sync.sync.device_class).
-DEVICE_CLASSES = ("computer", "handheld", "tv")
 ALARMS_FOLLOW = frozenset({"handheld"})
 ALARM_FIELDS = ("label", "hour", "minute", "days", "enabled", "sound", "snooze_minutes", "ring_seconds")
-
-
-def device_class(environment: dict[str, str] | None = None, *, root: Path = Path("/")) -> str:
-    env = os.environ if environment is None else environment
-    configured = env.get("LUMA_DEVICE_CLASS", "")
-    if configured in DEVICE_CLASSES:
-        return configured
-    try:
-        chassis = (root / "sys/class/dmi/id/chassis_type").read_text().strip()
-    except OSError:
-        chassis = ""
-    if chassis == "30":   # a tablet; convertibles (31) and detachables (32) are computers
-        return "handheld"
-    try:
-        info = (root / "etc/machine-info").read_text()
-    except OSError:
-        info = ""
-    if "CHASSIS=handset" in info or "CHASSIS=tablet" in info:
-        return "handheld"
-    if "CHASSIS=tv" in info:
-        return "tv"
-    return "computer"
 
 
 def _alarm(record) -> dict:
@@ -243,6 +233,11 @@ def _leaf_read(path: Path):
     return read(path)
 
 
+def _leaf_sticky(path: Path) -> tuple[str, ...]:
+    from .connect_leaf import sticky
+    return sticky(path)
+
+
 def _leaf_write(path: Path, items, expected: bytes) -> bool:
     from .connect_leaf import write
     return write(path, items, expected)
@@ -255,7 +250,8 @@ COLLECTIONS = (
                lambda env: _data_home(env) / "prairie" / "weather" / "places.json"),
     Collection("world-clocks", "world clocks", _clock_path, _clocks_read, _clocks_write, _clock_legacy_path),
     # Leaf: where each book is up to, and what was marked in it (connect_leaf.py).
-    Collection("leaf-books", "books", _leaf_path, _leaf_read, _leaf_write, _leaf_legacy_path),
+    Collection("leaf-books", "books", _leaf_path, _leaf_read, _leaf_write, _leaf_legacy_path,
+               sticky=_leaf_sticky, keeps_removed=True),
 )
 
 
@@ -290,6 +286,37 @@ def changes_since(base: list[tuple[str, dict]] | None, local: list[tuple[str, di
     return changes, order
 
 
+def started_over(base: list[tuple[str, dict]], local: list[tuple[str, dict]]) -> bool:
+    """A list that was emptied, replaced or mostly lost in one go is a reset app, not the person's edit.
+
+    The person removes things one or a few at a time, and each change syncs
+    within seconds. An app that lost its file or wrote a fresh default list
+    shows up as all of it at once: that device starts over and takes the
+    account's list, as a new device would (connect_guard.py).
+    """
+    before, now = {uid for uid, _data in base}, {uid for uid, _data in local}
+    return ((not now and len(before) >= 3) or recreated(before, now)
+            or mass_drop(len(before), len(before & now)))
+
+
+def outgoing(base: list[tuple[str, dict]] | None, local: list[tuple[str, dict]], sticky=()):
+    """What this device says each item is. Fields it does not know (a newer
+    device's) and fields it never takes (``sticky``) keep the account's value,
+    so an older device never strips or overwrites them."""
+    before = dict(base or [])
+    return [(uid, {**before[uid], **{key: value for key, value in data.items() if key not in sticky}})
+            if uid in before else (uid, data) for uid, data in local]
+
+
+def holds_all(merged: list[tuple[str, dict]], local: list[tuple[str, dict]], sticky=()) -> bool:
+    """Whether this device's list already says what the account's says, on
+    the fields this device can hold: nothing to write."""
+    if [uid for uid, _data in merged] != [uid for uid, _data in local]:
+        return False
+    return all(account.get(key) == value for (_uid, account), (_same, mine) in zip(merged, local)
+               for key, value in mine.items() if key not in sticky)
+
+
 def fingerprint(items: list[tuple[str, dict]]) -> str:
     return hashlib.sha256(json.dumps(items, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -317,7 +344,16 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
         # Read as an empty list against the old base, it would delete every item from every device.
         record = None
     base = [(uid, data) for uid, data in record["items"]] if record else None
-    changes, order = changes_since(base, local)
+    note = ""
+    if base and started_over(base, local):
+        note = ", started over from the account's list"
+        record, base = None, None
+    if base is not None and collection.local_view is not None:
+        local = collection.local_view(base, local, path)
+    sticky = collection.sticky(path) if callable(collection.sticky) else collection.sticky
+    changes, order = changes_since(base, outgoing(base, local, sticky))
+    if collection.keeps_removed:
+        changes = [change for change in changes if change["op"] != "delete"]
     url = f"{address}/api/hub/sync/collections/{collection.name}"
     if not changes and order is None and record and not remote_changed:
         return f"{collection.label}: unchanged"
@@ -327,13 +363,15 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
     else:
         reply = http.get_json(url, token=token)
     merged = [(str(item["uid"]), dict(item["data"])) for item in reply.get("items", [])]
-    if merged != local and not collection.write(path, merged, raw):
+    view = collection.local_view(merged, local, path) if collection.local_view is not None else local
+    if not holds_all(merged, view, sticky) and not collection.write(path, merged, raw):
         # The app wrote meanwhile. Keep the old base so its edit is still
         # seen as a change on the next round.
         return f"{collection.label}: changed during sync, will retry"
     state[key] = {"revision": int(reply.get("revision", 0)), "items": [[uid, data] for uid, data in merged],
                   "path": str(path)}
-    return f"{collection.label}: {len(merged)} synced" + (f", sent {len(changes)} change(s)" if changes else "")
+    return (f"{collection.label}: {len(merged)} synced" + (f", sent {len(changes)} change(s)" if changes else "")
+            + note)
 
 
 def source_directories(environment: dict[str, str] | None = None) -> tuple[Path, ...]:

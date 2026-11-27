@@ -73,10 +73,11 @@ SERVICES = (
             "devices. The books themselves are not copied.",
             "This device stops sharing reading. Its positions and highlights stay here, and your other devices "
             "keep theirs."),
-    Service("tide-sources", "Music servers",
-            "Music servers you add in Tide, and their passwords, appear on your other devices.",
-            "This device stops sharing music servers. Servers already added here stay, with their "
-            "passwords."),
+    Service("tide-sources", "Music",
+            "Music servers you add in Tide, and your playlists and favourite songs, appear on your other "
+            "devices. Server passwords go to your other devices too, except TVs: sign in on a TV itself.",
+            "This device stops sharing music servers, playlists and favourites. What is already here stays, "
+            "with its passwords."),
 )
 SERVICE_IDS = tuple(service.id for service in SERVICES)
 # Sync steps that ride another service's switch: tasks share the calendar's
@@ -89,21 +90,43 @@ def settings_file(data_directory: Path) -> Path:
     return data_directory / "services.json"
 
 
-def enabled_services(data_directory: Path) -> dict[str, bool]:
+# A TV is shared by whoever is in the room (ADR-054 §3): photos from your
+# other devices do not arrive on it unless you turn Photos on there.
+OFF_ON_TV = frozenset({"photos"})
+SETTINGS_VERSION = 2
+
+
+def default_enabled(service: Service, klass: str) -> bool:
+    return False if klass == "tv" and service.id in OFF_ON_TV else service.default
+
+
+def enabled_services(data_directory: Path, environment: dict[str, str] | None = None) -> dict[str, bool]:
+    from .connect_device import device_class
+    klass = device_class(environment)
     try:
         stored = json.loads(settings_file(data_directory).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         stored = {}
     stored = stored if isinstance(stored, dict) else {}
-    return {service.id: bool(stored.get(service.id, service.default)) for service in SERVICES}
+    # Before version 2 every default was written down whenever any switch
+    # changed, so a stored "on" for a TV-off service was not a choice.
+    chosen = stored.get("_version") == SETTINGS_VERSION
+    return {service.id: bool(stored.get(service.id, default_enabled(service, klass))
+                             if chosen or service.id not in OFF_ON_TV or klass != "tv"
+                             else default_enabled(service, klass))
+            for service in SERVICES}
 
 
-def save_enabled(data_directory: Path, enabled: dict[str, bool]) -> None:
+def save_enabled(data_directory: Path, enabled: dict[str, bool], environment: dict[str, str] | None = None) -> None:
+    from .connect_device import device_class
+    klass = device_class(environment)
     data_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix=".services-", dir=data_directory)
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            json.dump({service.id: bool(enabled.get(service.id, service.default)) for service in SERVICES}, stream, sort_keys=True)
+            json.dump({"_version": SETTINGS_VERSION,
+                       **{service.id: bool(enabled.get(service.id, default_enabled(service, klass)))
+                          for service in SERVICES}}, stream, sort_keys=True)
         os.chmod(temporary, 0o600)
         os.replace(temporary, settings_file(data_directory))
     except BaseException:
@@ -121,7 +144,8 @@ def forget_state(state: dict, scope: str, service: str) -> None:
         "world-clocks": [f"{scope}|collection|world-clocks",
                          *(f"{scope}|collection|clock-alarms-{klass}" for klass in ("computer", "handheld", "tv"))],
         "weather-places": [f"{scope}|collection|weather-places"],
-        "tide-sources": [f"{scope}|collection|tide-sources", f"{scope}|tide-secrets"],
+        "tide-sources": [f"{scope}|collection|tide-sources", f"{scope}|tide-secrets",
+                         f"{scope}|collection|tide-library"],
         "leaf-books": [f"{scope}|collection|leaf-books"],
     }.get(service, [])
     for key in keys:
@@ -164,5 +188,7 @@ def stop_units() -> None:
             pass
 
 
-def catalogue() -> list[dict]:
-    return [asdict(service) for service in SERVICES]
+def catalogue(environment: dict[str, str] | None = None) -> list[dict]:
+    from .connect_device import device_class
+    klass = device_class(environment)
+    return [{**asdict(service), "default": default_enabled(service, klass)} for service in SERVICES]

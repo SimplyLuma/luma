@@ -39,6 +39,11 @@ a person's own machine, say) without the device changing how it talks.
   a library of its own merges by page id on its first pull: nothing is
   duplicated.
 
+- A page's details (formatting, icon, place, the page it is inside) travel
+  beside its text, as the standalone Notes app sends them, and folders and the
+  sidebar order follow through the account's ``notes-layout`` list
+  (notes_layout_sync.py) on hosts that offer ``notes_layout`` 2.
+
 Hosts without the capability get the whole-library snapshot, as before.
 """
 
@@ -52,6 +57,7 @@ import sys
 import time
 from typing import Callable
 
+from .connect_guard import mass_drop
 from .notes_attachments import (
     MIME_TYPES, STORAGE_FULL, TOO_LARGE, PictureError, attachments_directory, picture_digest,
     referenced_pictures, store_picture, write_sync_status,
@@ -151,6 +157,7 @@ class NotesDeltaSync:
             reply = self.http.get_json(f"{self.address}/api/hub/sync/capabilities", token=self.token)
             delta = int(reply.get("notes_delta", 0) or 0) >= 1
             blobs = int(reply.get("notes_blobs", 0) or 0) >= 1
+            layout = int(reply.get("notes_layout", 0) or 0)
             usage = _usage(reply)
         except HubResponseError as error:
             # A host that predates the question answers it however it answers
@@ -160,8 +167,10 @@ class NotesDeltaSync:
             if error.status == 429 or error.status >= 500:
                 raise
             delta = blobs = False
+            layout = 0
             usage = {}
-        self.state[key] = {"notes_delta": delta, "notes_blobs": blobs, "checked": self.clock(), **usage}
+        self.state[key] = {"notes_delta": delta, "notes_blobs": blobs, "notes_layout": layout,
+                           "checked": self.clock(), **usage}
         return delta
 
     def _refresh_usage(self) -> None:
@@ -255,18 +264,20 @@ class NotesDeltaSync:
             live = store.list_notes()
             trashed = {note.id: note for note in store.list_notes(deleted=True)}
             names = {folder.id: folder.name for folder in store.list_folders()}
+            described = {note.id: self._describe(store, note, names) for note in live}
         finally:
             store.close()
         self._referenced = {picture_digest(name) for note in live for name in note_attachments(note)}
-        upserts, pending_sent, bases = [], {}, {}
+        upserts, pending_sent, bases, pending_meta = [], {}, {}, {}
         for note in live:
-            item = _item(note, names)
+            item = described[note.id]
             sent = _sent_hash(item)
             known = acked.get(note.id)
             if known and known.get("sent") == sent:
                 continue
             item["base_etag"] = known.get("etag") if known else None
             bases[note.id] = item["base_etag"]
+            pending_meta[note.id] = item.get("meta")
             upserts.append(item)
             pending_sent[note.id] = sent
         # Only pages moved to Recently Deleted here are deleted there. A page
@@ -292,7 +303,8 @@ class NotesDeltaSync:
             for accepted in reply.get("accepted", []):
                 note_id = accepted.get("id") if isinstance(accepted, dict) else None
                 if note_id in pending_sent:
-                    acked[note_id] = {"etag": str(accepted.get("etag", "")), "sent": pending_sent[note_id]}
+                    acked[note_id] = {"etag": str(accepted.get("etag", "")), "sent": pending_sent[note_id],
+                                      **_meta_fields(acked.get(note_id), pending_meta.get(note_id))}
                     counts["sent"] += 1
             for note_id in reply.get("deleted", []):
                 if acked.pop(note_id, None) is not None:
@@ -330,7 +342,7 @@ class NotesDeltaSync:
             record["pull_migrated"] = True
         reply = self.http.get_json(f"{self.address}/api/hub/sync/events?after=0&wait=0", token=self.token)
         revision = reply.get("revision") if isinstance(reply, dict) else None
-        if (isinstance(revision, int) and record.get("pulled_revision") == revision
+        if (isinstance(revision, int) and record.get("pulled_revision") == revision and record.get("details_pulled")
                 and self.clock() - float(record.get("pulled_at", 0) or 0) < FULL_PULL_SECONDS):
             return counts
         reply = self.http.get_json(f"{self.address}/api/hub/sync/notes", token=self.token)
@@ -350,16 +362,24 @@ class NotesDeltaSync:
                 etag, known = item["etag"], acked.get(note_id)
                 mine = live.get(note_id)
                 if mine is not None:
-                    sent = _sent_hash(_item(mine, names))
+                    sent = self._sent(store, mine, names)
+                    unchanged_here = bool(known) and known.get("sent") in (sent, _sent_hash(_item(mine, names)))
                     if local_etag(mine) == etag:
                         # Already the same here (a first pull, or both sides
                         # made the same change): nothing to take or to send.
+                        # Its details (formatting, icon, place) may have moved
+                        # there; taken when nothing changed here.
+                        if (_details_digest(item) is not None and (not known or unchanged_here)
+                                and (known or {}).get("meta") != _details_digest(item)):
+                            if self._take_details(store, item, mine, names):
+                                counts["received"] += 1
+                            continue
                         if not known or known.get("etag") != etag or not known.get("sent"):
-                            acked[note_id] = {"etag": etag, "sent": sent}
+                            acked[note_id] = {"etag": etag, "sent": sent, **_meta_fields(known, item.get("meta"))}
                         continue
                     if known and known.get("etag") == etag:
                         continue  # Unchanged there; the change here goes up.
-                    if known and known.get("sent") == sent and not known.get("refused"):
+                    if unchanged_here and not known.get("refused"):
                         if self._take(store, item, mine):
                             counts["received"] += 1
                         else:
@@ -375,7 +395,7 @@ class NotesDeltaSync:
                         continue  # Deleted here; the deletion goes up.
                     if not known and local_etag(gone) == etag:
                         # Deleted here after this very version: delete it there.
-                        acked[note_id] = {"etag": etag, "sent": _sent_hash(_item(gone, names))}
+                        acked[note_id] = {"etag": etag, "sent": self._sent(store, gone, names)}
                         continue
                     _log(f"notes: page {note_id} was changed elsewhere after it was deleted here; "
                          "bringing it back")
@@ -392,20 +412,33 @@ class NotesDeltaSync:
                 _log(f"notes: the host listed no pages but {len(missing)} were synced; "
                      "not removing any here")
                 missing = []
+            else:
+                # Most of the synced library gone from the host at once is a
+                # reset or a replaced store somewhere, not the person's edit
+                # (connect_guard.py): nothing is removed here.
+                synced_here = sum(1 for note_id in acked if note_id in live)
+                gone_here = sum(1 for note_id in missing if note_id in live)
+                if mass_drop(synced_here, synced_here - gone_here):
+                    _log(f"notes: {gone_here} of {synced_here} synced pages are gone from the host at once; "
+                         "not removing any here")
+                    missing = []
             for note_id in missing:
                 known = acked.pop(note_id)
                 mine = live.get(note_id)
                 if mine is None:
                     continue
-                if known.get("sent") == _sent_hash(_item(mine, names)) and not known.get("refused"):
+                if (known.get("sent") in (self._sent(store, mine, names), _sent_hash(_item(mine, names)))
+                        and not known.get("refused")):
                     store.soft_delete_note(note_id)
                     counts["removed"] += 1
                 else:
                     _log(f"notes: page {note_id} was deleted elsewhere but changed here since; "
                          "keeping it and sending it again")
+            self._settle_parents(store)
         finally:
             store.close()
         if not deferred and isinstance(revision, int):
+            record["details_pulled"] = True
             record["pulled_revision"] = revision
             record["pulled_at"] = self.clock()
         return counts
@@ -422,7 +455,8 @@ class NotesDeltaSync:
         title, body = _clean_note_title(str(item.get("title", ""))), item["body"]
         folder = item.get("folder_id") if isinstance(item.get("folder_id"), str) else None
         favorite = bool(item.get("favorite"))
-        runs = self._runs_for(body, attachments, mine)
+        details = self._usable_details(item, body, attachments)
+        runs = tuple(details["runs"]) if details else self._runs_for(body, attachments, mine)
         if note_etag(title, body, folder, favorite, [picture_digest(run["src"]) for run in runs
                                                       if run.get("style") == "image"]) != etag:
             _log(f"notes: page {note_id} from the host cannot be kept exactly here; left as it is")
@@ -439,9 +473,114 @@ class NotesDeltaSync:
         except NoteChangedError:
             _log(f"notes: page {note_id} was saved here while it was being taken; not overwriting it")
             return False
+        if details:
+            self._apply_details(store, note_id, details)
         names = {entry.id: entry.name for entry in store.list_folders()}
-        self.record["notes"][note_id] = {"etag": etag, "sent": _sent_hash(_item(note, names))}
+        self.record["notes"][note_id] = {"etag": etag, **_meta_fields(None, item.get("meta"),
+                                                                       lossy=isinstance(item.get("meta"), dict) and not details)}
+        self.record["notes"][note_id]["sent"] = self._sent(store, store.get_note(note_id), names)
         return True
+
+    # ------------------------------------------------------- page details
+    #
+    # A page's details (``meta``: formatting, its icon, its place among its
+    # folder's pages, the page it sits inside) travel beside its text, as the
+    # standalone Notes app sends them. The host keeps them as written and never
+    # reads them; they are not part of the page's version (etag). A device that
+    # cannot keep a page's details exactly (a file attached through the
+    # standalone app) takes the text, as before, and never sends its own
+    # details for that page, so the richer copy on the host is never replaced.
+
+    def _describe(self, store: NotesStore, note: Note, names: dict) -> dict:
+        known = self.record["notes"].get(note.id) or {}
+        return _item(note, names, None if known.get("lossy") else _details(store, note))
+
+    def _sent(self, store: NotesStore, note: Note, names: dict) -> str:
+        return _sent_hash(self._describe(store, note, names))
+
+    def _usable_details(self, item: dict, body: str, attachments: list[str]) -> dict | None:
+        from .notes_sync_metadata import validate
+        meta = item.get("meta")
+        if not isinstance(meta, dict):
+            return None
+        try:
+            details = validate(body, meta)
+        except (ValueError, TypeError, KeyError):
+            return None
+        runs = []
+        for run in details["runs"]:
+            if run.get("style") == "file":
+                return None   # files arrive only through the standalone app's sync
+            if run.get("style") == "image":
+                sha = picture_digest(str(run.get("src", "")))
+                name = self._picture_name(sha) if sha in attachments else None
+                if name is None:
+                    return None
+                run = dict(run, src=name)
+            runs.append(run)
+        return {**details, "runs": runs}
+
+    def _apply_details(self, store: NotesStore, note_id: str, details: dict) -> None:
+        store.set_mark("note", note_id, details["mark"])
+        with store.connection:
+            store.connection.execute("UPDATE notes SET sort_order=? WHERE id=?", (details["order"], note_id))
+            store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                                     (PARENT_KEY + note_id, json.dumps(details["parent"])))
+
+    def _take_details(self, store: NotesStore, item: dict, mine: Note, names: dict) -> bool:
+        """Only the host's details moved: keep this page's text, take its details."""
+        attachments = [sha for sha in item.get("attachments", []) or [] if _is_sha(sha)]
+        details = self._usable_details(item, mine.body, attachments)
+        acked = self.record["notes"]
+        if details is None:
+            acked[item["id"]] = {"etag": item["etag"], **_meta_fields(None, item.get("meta"), lossy=True)}
+            acked[item["id"]]["sent"] = self._sent(store, mine, names)
+            return False
+        try:
+            store.put_synced_note(mine.id, title=mine.title, body=mine.body, runs=tuple(details["runs"]),
+                                  folder_id=mine.folder_id, folder_name=names.get(mine.folder_id or "", ""),
+                                  favorite=mine.favorite, created_at=mine.created_at,
+                                  modified_at=mine.modified_at, expected=mine)
+        except NoteChangedError:
+            return False
+        self._apply_details(store, mine.id, details)
+        acked[item["id"]] = {"etag": item["etag"], **_meta_fields(None, item.get("meta"))}
+        acked[item["id"]]["sent"] = self._sent(store, store.get_note(mine.id), names)
+        return True
+
+    @staticmethod
+    def _settle_parents(store: NotesStore) -> None:
+        """Put pages inside the page the host says, once that page is here in the same folder."""
+        rows = store.connection.execute("SELECT key,value FROM metadata WHERE key LIKE ?", (PARENT_KEY + "%",)).fetchall()
+        if not rows:
+            return
+        notes = {note.id: note for note in store.list_notes()}
+        with store.connection:
+            for key, value in rows:
+                child, parent = key.removeprefix(PARENT_KEY), json.loads(value)
+                note = notes.get(child)
+                if note is None:
+                    store.connection.execute("DELETE FROM metadata WHERE key=?", (key,))
+                    continue
+                if parent is None:
+                    store.connection.execute("DELETE FROM note_hierarchy WHERE child_id=?", (child,))
+                    store.connection.execute("DELETE FROM metadata WHERE key=?", (key,))
+                    continue
+                above = notes.get(parent)
+                if above is None or above.folder_id != note.folder_id:
+                    continue   # waits for its parent page
+                ancestor, seen = parent, {child}
+                while ancestor is not None and ancestor not in seen:
+                    seen.add(ancestor)
+                    ancestor = store.connection.execute(
+                        "SELECT parent_id FROM note_hierarchy WHERE child_id=?", (ancestor,)).fetchone()
+                    ancestor = ancestor[0] if ancestor else None
+                if ancestor is not None:
+                    store.connection.execute("DELETE FROM metadata WHERE key=?", (key,))
+                    continue   # would make a loop: left where it is
+                store.connection.execute("DELETE FROM note_hierarchy WHERE child_id=?", (child,))
+                store.connection.execute("INSERT INTO note_hierarchy(child_id,parent_id) VALUES(?,?)", (child, parent))
+                store.connection.execute("DELETE FROM metadata WHERE key=?", (key,))
 
     def _picture_name(self, sha: str) -> str | None:
         for found in sorted(self.attachments.glob(f"{sha}.*")):
@@ -691,14 +830,51 @@ class NotesDeltaSync:
             pass
 
 
-def _item(note: Note, names: dict) -> dict:
-    """What is sent for a page."""
-    return {
+def _item(note: Note, names: dict, details: dict | None = None) -> dict:
+    """What is sent for a page; without details, the host keeps the ones it has."""
+    item = {
         "id": note.id, "title": note.title, "body": note.body, "folder_id": note.folder_id,
         "folder_name": names.get(note.folder_id or "", ""), "favorite": bool(note.favorite),
         "created_at": note.created_at, "modified_at": note.modified_at,
         "attachments": note_attachments(note),
     }
+    if details is not None:
+        item["meta"] = details
+    return item
+
+
+PARENT_KEY = "connect-parent:"
+
+
+def _details(store: NotesStore, note: Note) -> dict | None:
+    """This page's details as the host keeps them, or None when they cannot travel from here."""
+    from .notes_sync_metadata import metadata
+    try:
+        details = metadata(store, note)
+    except (ValueError, TypeError, KeyError):
+        return None
+    if any(run.get("style") == "file" for run in details["runs"]):
+        return None
+    return details
+
+
+def _details_digest(item: dict) -> str | None:
+    from .notes_sync_metadata import digest
+    meta = item.get("meta")
+    return digest(meta) if isinstance(meta, dict) else None
+
+
+def _meta_fields(known: dict | None, meta, *, lossy: bool | None = None) -> dict:
+    """What an acknowledgement remembers about a page's details."""
+    from .notes_sync_metadata import digest
+    fields = {}
+    if isinstance(meta, dict):
+        fields["meta"] = digest(meta)
+    elif known and known.get("meta"):
+        fields["meta"] = known["meta"]
+    if lossy if lossy is not None else bool(known and known.get("lossy")):
+        fields["lossy"] = True
+    return fields
 
 
 def _is_sha(value) -> bool:

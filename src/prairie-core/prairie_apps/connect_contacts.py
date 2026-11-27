@@ -22,7 +22,7 @@ from pathlib import Path
 import re
 import time
 
-from .connect_dav import DavError, count_items, credential, ensure_collection
+from .connect_dav import DavError, credential, ensure_collection
 
 COLLECTION = "contacts"
 LOCAL_BOOK = "system-address-book"
@@ -121,6 +121,12 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
         state[key] = record
         status = "contacts: Luma address book added"
 
+    # Move what was only on this device, once, never without a backup, and
+    # confirmed by UID as the calendar does: the server must hold every moved
+    # card. A card the account already has (turning Contacts off copied the
+    # account's cards into Personal; on again finds them there) is the
+    # account's: it is not sent again unless Personal's copy is newer (REV),
+    # so a stale copy never overwrites an edit made on another device.
     if not record.get("migrated") and registry.ref_source(LOCAL_BOOK) is not None:
         local = _client(registry, LOCAL_BOOK, book)
         cards = _all_cards(local)
@@ -132,20 +138,48 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
             os.chmod(backup, 0o600)
             from .connect_dav import stored_password
             password = stored_password(device_id, address) or ""
-            before = count_items(record["url"], record["username"], password, b".vcf")
+            username = record.get("username") or ""
+            try:
+                held = server_cards(record["url"], username, password)
+            except DavError as error:
+                raise ContactsSyncError(str(error)) from None
+            texts = {card.get_property("id"): _vcard(contacts, card) for card in cards}
+            fresh = [card_uid for card_uid in texts if card_uid not in held]
+            newer = [card_uid for card_uid in texts if card_uid in held and _newer(_rev(texts[card_uid]), held[card_uid])]
             remote = _client(registry, uid, book)
-            copies = [contacts.Contact.new_from_vcard_with_uid(_vcard(contacts, card), card.get_property("id")) for card in cards]
-            ok, _uids = remote.add_contacts_sync(copies, contacts.BookOperationFlags.NONE, None)
-            if not ok:
-                raise ContactsSyncError(f"The Luma address book did not accept the contacts; they stay in Personal (backup: {backup}).")
-            deadline = time.monotonic() + 60
-            while count_items(record["url"], record["username"], password, b".vcf") < before + len(cards):
-                if time.monotonic() > deadline:
-                    raise ContactsSyncError("The server has not confirmed every moved contact yet; they stay in "
-                                            f"Personal for now (backup: {backup}).")
+            if fresh:
+                ok, _uids = remote.add_contacts_sync(
+                    [contacts.Contact.new_from_vcard_with_uid(texts[card_uid], card_uid) for card_uid in fresh],
+                    contacts.BookOperationFlags.NONE, None)
+                if not ok:
+                    raise ContactsSyncError("The Luma address book did not accept the contacts; they stay in "
+                                            f"Personal (backup: {backup}).")
+            for card_uid in newer:
+                try:
+                    remote.modify_contacts_sync([contacts.Contact.new_from_vcard_with_uid(texts[card_uid], card_uid)],
+                                                contacts.BookOperationFlags.NONE, None)
+                except Exception:
+                    pass   # not confirmed below: it stays in Personal and is tried again
+            deadline = time.monotonic() + CONFIRM_SECONDS
+            while True:
+                held = server_cards(record["url"], username, password)
+                waiting = [card_uid for card_uid in texts if card_uid not in held
+                           or (card_uid in newer and _newer(_rev(texts[card_uid]), held[card_uid]))]
+                if not waiting or time.monotonic() > deadline:
+                    break
                 time.sleep(2)
-            local.remove_contacts_sync([card.get_property("id") for card in cards], contacts.BookOperationFlags.NONE, None)
-            status += f", moved {len(cards)} contact(s) from Personal (backup kept)"
+            confirmed = [card_uid for card_uid in texts if card_uid not in waiting]
+            if confirmed:
+                local.remove_contacts_sync(confirmed, contacts.BookOperationFlags.NONE, None)
+            if waiting:
+                # Not a failure: nothing was lost, and the next pass tries again.
+                status += (f", {len(confirmed)} of {len(texts)} contact(s) from Personal confirmed by the Luma "
+                           f"address book, waiting for the rest; they stay in Personal for now (backup: {backup})")
+                state[key] = record
+                return status
+            moved = len(fresh) + len(newer)
+            status += f", moved {moved} contact(s) from Personal (backup kept)" + (
+                f", {len(texts) - moved} already in your account" if len(texts) > moved else "")
         record["migrated"] = True
         state[key] = record
 
@@ -157,6 +191,43 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
             status += f", refresh deferred ({getattr(error, 'message', error)})"
     state[key] = record
     return status
+
+
+CONFIRM_SECONDS = 60
+CARD_QUERY = (b'<?xml version="1.0" encoding="utf-8"?>'
+              b'<card:addressbook-query xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">'
+              b'<d:prop><d:getetag/><card:address-data><card:prop name="UID"/><card:prop name="REV"/>'
+              b'</card:address-data></d:prop></card:addressbook-query>')
+
+
+def _rev(text: str) -> str:
+    """A card's REV as digits only (20261127T101500Z and 2026-11-27T10:15:00Z compare alike)."""
+    found = re.search(r"^REV[^:\r\n]*:([^\r\n]*)", re.sub(r"\r?\n[ \t]", "", text), re.MULTILINE | re.IGNORECASE)
+    return re.sub(r"\D", "", found.group(1))[:14] if found else ""
+
+
+def _newer(mine: str, theirs: str) -> bool:
+    return bool(mine) and bool(theirs) and mine > theirs
+
+
+def server_cards(url: str, username: str, password: str) -> dict[str, str]:
+    """UID -> REV of every card the server holds in the collection (RFC 6352 addressbook-query)."""
+    from xml.etree import ElementTree
+    from .connect_dav import request
+    status, body = request("REPORT", url, username, password, CARD_QUERY, {"Depth": "1"})
+    if status != 207:
+        raise DavError(f"The contacts server could not list the Luma address book (HTTP {status}).")
+    try:
+        root = ElementTree.fromstring(body)
+    except ElementTree.ParseError:
+        raise DavError("The contacts server sent an unreadable list of the Luma address book.") from None
+    held: dict[str, str] = {}
+    for data in root.iter("{urn:ietf:params:xml:ns:carddav}address-data"):
+        text = re.sub(r"\r?\n[ \t]", "", data.text or "")
+        found = re.search(r"^UID[^:\r\n]*:([^\r\n]*)", text, re.MULTILINE | re.IGNORECASE)
+        if found:
+            held[found.group(1).strip()] = _rev(text)
+    return held
 
 
 def _legacy_calendar_password(registry, scope: str) -> str | None:

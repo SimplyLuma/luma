@@ -16,6 +16,10 @@ A record for a book this device does not have waits in `synced_books` and is
 applied when the book arrives, rather than being mistaken for a removal. On a
 device without a Leaf library yet, the records wait in a library file holding
 only `synced_books`; Leaf's own schema adds its tables around it on first run.
+A book removed from this device keeps its record for the others: removing a
+book is never a removal from the account (``keeps_removed``). Its title and
+author are the account's once it has the book, and so is its shelf on a Leaf
+without shelf times (``sticky``), so no two devices trade values forever.
 """
 
 from __future__ import annotations
@@ -67,7 +71,7 @@ def _records(connection: sqlite3.Connection) -> list[tuple[str, dict]]:
         items[row["id"]] = {
             "book": row["id"], "title": row["title"][:400], "author": ", ".join(authors)[:400],
             "shelf": row["shelf"] if row["shelf"] in SHELVES else "new",
-            "shelf_at": float(row["shelf_at"]) if shelf_at else 0.0,
+            "shelf_at": float(row["shelf_at"] or 0) if shelf_at else 0.0,
             "position": position, "highlights": highlights, "bookmarks": bookmarks,
         }
     if _has(connection, "synced_books"):
@@ -78,6 +82,22 @@ def _records(connection: sqlite3.Connection) -> list[tuple[str, dict]]:
                 except ValueError:
                     continue
     return sorted(items.items())
+
+
+def sticky(path: Path) -> tuple[str, ...]:
+    """Fields this Leaf offers with a book but never takes from the account:
+    the title and author come from the book here, and a Leaf without shelf
+    times cannot take a shelf (the newest wins), so its shelf is said once."""
+    connection = _connect(path)
+    if connection is None:
+        return ("title", "author")
+    try:
+        held = _has(connection, "books", "shelf_at") or not _has(connection, "books")
+    except sqlite3.Error:
+        held = True
+    finally:
+        connection.close()
+    return ("title", "author") if held else ("title", "author", "shelf", "shelf_at")
 
 
 _SYNCED_BOOKS = "CREATE TABLE IF NOT EXISTS synced_books (book_id TEXT PRIMARY KEY, data TEXT NOT NULL)"
@@ -111,8 +131,9 @@ def write(path: Path, items, expected: bytes) -> bool:
     try:
         with connection:
             connection.execute("BEGIN IMMEDIATE")
-            if not _has(connection, "books"):
-                connection.execute(_SYNCED_BOOKS)
+            # Records for books this device does not have (any more) wait here;
+            # Leaf's own schema has the same table.
+            connection.execute(_SYNCED_BOOKS)
             if _fingerprint(_records(connection)) != expected:
                 return False   # Leaf changed something meanwhile: next round
             for book_id, data in items:

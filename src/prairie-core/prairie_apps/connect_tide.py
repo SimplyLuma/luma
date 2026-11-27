@@ -12,7 +12,11 @@ devices' keyrings, under the exact schema Tide itself reads.
 Tide owns its library. This module reads it read-only, and adds or removes a
 source only through Tide's own model code, so a Tide schema change cannot be
 bypassed by sync. Removing a source elsewhere forgets its records here; files
-Tide downloaded for offline play are left on disk.
+Tide downloaded for offline play are left on disk. Passwords never reach a TV,
+and a TV never sends its own (ADR-054 §3).
+
+The person's playlists and favourite songs are a second account-wide list
+(``tide-library``), applied through Tide's model code in the same way.
 """
 
 from __future__ import annotations
@@ -23,11 +27,13 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
 
 from .connect_collections import Collection
+from .connect_device import is_tv
 
 REFERENCE_PREFIX = "secret-service:"
 SECRET_PREFIX = "tide-source:"
@@ -117,6 +123,26 @@ elif request["op"] == "remove":
         store.remove_source(request["id"])
     except KeyError:
         pass
+elif request["op"] == "library":
+    def named(name):
+        return next((pid for pid, title, _count in store.playlists() if title.casefold() == name.casefold()), None)
+    for change in request["changes"]:
+        if change["op"] == "favorite":
+            try:
+                store.set_favorite(change["track"], change["on"])
+            except KeyError:
+                pass
+        elif change["op"] == "playlist":
+            found = named(change["name"])
+            if found is None:
+                found = store.create_playlist(change["name"])
+            elif any(title != change["name"] for pid, title, _count in store.playlists() if pid == found):
+                store.rename_playlist(found, change["name"])
+            store.set_playlist_tracks(found, change["tracks"])
+        elif change["op"] == "remove-playlist":
+            found = named(change["name"])
+            if found is not None:
+                store.delete_playlist(found)
 print(json.dumps({"ok": True}))
 """
 
@@ -289,6 +315,123 @@ def tide_collection(database: Path, code: str | FlatpakRuntime, *, fetch_secret,
     return Collection("tide-sources", "music sources", lambda _env: database, read, write)
 
 
+# ── Playlists and favourite songs ─────────────────────────────────────────
+#
+# What is the person's own in Tide, and not the server's: the playlists they
+# made and the songs they marked as favourites. Track ids are portable (Tide
+# derives them from the recording id, the file's digest, or the synced
+# server's own id), so the same song has the same id on every device. A
+# favourite or playlist entry for a song this device does not have waits in
+# the account's list rather than being read as removed here. The queue, the
+# play position, volume and play counts stay on each device: what plays now
+# is the device's own (Continuity hands playback over), and counts are
+# per-device statistics. Downloads for offline play are per device storage.
+
+MAX_PLAYLIST_TRACKS = 5000
+_TRACK = re.compile(r"^[A-Za-z0-9_-]{1,62}$")
+_CONTROL = re.compile(r"[\x00-\x1f]")
+
+
+def playlist_uid(name: str) -> str:
+    """A playlist is its name, as Tide keeps names unique: the same list on every device."""
+    return "p-" + hashlib.sha256(name.strip().casefold().encode("utf-8")).hexdigest()[:40]
+
+
+def _library(database: Path):
+    connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=5)
+    try:
+        present = {row[0] for row in connection.execute("SELECT id FROM tracks")}
+        favourites = [row[0] for row in connection.execute("SELECT id FROM tracks WHERE favorite=1 ORDER BY id")]
+        playlists = []
+        for playlist_id, name in connection.execute("SELECT id, name FROM playlists ORDER BY name COLLATE NOCASE, id"):
+            tracks = [row[0] for row in connection.execute(
+                "SELECT track_id FROM playlist_items WHERE playlist_id=? ORDER BY position", (playlist_id,))]
+            playlists.append((name, tracks[:MAX_PLAYLIST_TRACKS]))
+    finally:
+        connection.close()
+    # What the account cannot hold (a 400-character name, an odd id) stays on this device.
+    items = [(playlist_uid(name), {"kind": "playlist", "name": name, "tracks": [t for t in tracks if _TRACK.match(t)]})
+             for name, tracks in playlists if name.strip() and len(name) <= 400 and not _CONTROL.search(name)]
+    items += [(f"f-{track}", {"kind": "favorite", "track": track}) for track in favourites if _TRACK.match(track)]
+    return items, present
+
+
+def _reinsert(account: list[str], mine: list[str], present: set[str]) -> list[str]:
+    """This device's order of a playlist, with the songs it does not have kept where they were."""
+    mine = [track for track in mine if track in present]
+    if [track for track in account if track in present] == mine:
+        return list(account)
+    result, anchor, head = list(mine), None, 0
+    for track in account:
+        if track in present:
+            if track in result:
+                anchor = track
+            continue
+        if anchor is None:
+            result.insert(head, track)
+            head += 1
+        else:
+            result.insert(result.index(anchor) + 1, track)
+        anchor = track
+    return result
+
+
+def library_collection(database: Path, code: str | FlatpakRuntime) -> Collection:
+    def read(path: Path):
+        try:
+            items, _present = _library(path)
+        except sqlite3.Error:
+            return None
+        return items, hashlib.sha256(json.dumps(items, sort_keys=True).encode()).digest()
+
+    def view(base, local, path: Path):
+        try:
+            _items, present = _library(path)
+        except sqlite3.Error:
+            return local
+        mine = dict(local)
+        account = {uid for uid, _data in base}
+        out = []
+        for uid, data in base:
+            if uid in mine:
+                here = mine[uid]
+                if data.get("kind") == "playlist" and here.get("kind") == "playlist":
+                    here = {**here, "tracks": _reinsert(list(data.get("tracks") or []), here["tracks"], present)}
+                out.append((uid, here))
+            elif data.get("kind") == "favorite" and data.get("track") not in present:
+                out.append((uid, data))   # a song this device does not have: the favourite waits
+        out += [(uid, data) for uid, data in local if uid not in account]
+        return out
+
+    def write(path: Path, merged, expected: bytes) -> bool:
+        current = read(path)
+        if current is None or current[1] != expected:
+            return False
+        _items, present = _library(path)
+        local = dict(current[0])
+        wanted = dict(merged)
+        changes = []
+        for uid, data in merged:
+            if data.get("kind") == "favorite":
+                if uid not in local and data.get("track") in present:
+                    changes.append({"op": "favorite", "track": data["track"], "on": True})
+            elif data.get("kind") == "playlist":
+                tracks = [track for track in data.get("tracks") or [] if track in present]
+                mine = local.get(uid)
+                if mine is None or mine.get("tracks") != tracks or mine.get("name") != data.get("name"):
+                    changes.append({"op": "playlist", "name": data["name"], "tracks": tracks})
+        for uid, data in local.items():
+            if uid not in wanted:
+                changes.append({"op": "favorite", "track": data["track"], "on": False}
+                               if data["kind"] == "favorite" else {"op": "remove-playlist", "name": data["name"]})
+        if changes:
+            _model(path, code, {"op": "library", "changes": changes})
+        return True
+
+    return Collection("tide-library", "playlists and favourites", lambda _env: database, read, write,
+                      local_view=view)
+
+
 def sync_tide(*, address: str, token: str, http, state: dict, scope: str,
               environment: dict[str, str] | None, remote_changed: bool) -> str:
     from .connect_collections import sync_collection
@@ -315,7 +458,11 @@ def sync_tide(*, address: str, token: str, http, state: dict, scope: str,
     def digest(secret: str) -> str:
         return hmac.new(token.encode(), secret.encode(), hashlib.sha256).hexdigest()
 
+    tv = is_tv(environment)
+
     def fetch_secret(uid: str) -> str | None:
+        if tv:
+            return None
         try:
             return str(http.get_json(f"{address}/api/hub/sync/secrets/{secret_ref(uid)}", token=token).get("secret") or "") or None
         except HubResponseError as error:
@@ -329,6 +476,18 @@ def sync_tide(*, address: str, token: str, http, state: dict, scope: str,
     status = sync_collection(tide_collection(database, code, fetch_secret=fetch_secret, on_pulled=pulled),
                              address=address, token=token, http=http, state=state, scope=scope,
                              environment=environment, remote_changed=remote_changed)
+    try:
+        status += "; " + sync_collection(library_collection(database, code), address=address, token=token, http=http,
+                                         state=state, scope=scope, environment=environment,
+                                         remote_changed=remote_changed)
+    except HubResponseError as error:
+        if error.status != 404:
+            raise
+        status += "; playlists and favourites wait for Luma Cloud to support them"
+    if tv:
+        # Secrets never reach a TV (ADR-054 §3), whatever the switch says: a
+        # TV signs in to its servers itself, and its sign-ins stay on it.
+        return status + "; passwords stay off this TV"
 
     # Passwords: send one this device changed; take one another device changed.
     sent = received = unavailable = 0
