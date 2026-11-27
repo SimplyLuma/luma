@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import stat
@@ -291,6 +292,75 @@ def dconf_dump(path: str) -> str:
         return ""
 
 
+# ---------------------------------------------------------------- window state in an app's own settings (REVIEW row 14)
+
+# A Flatpak app's GSettings keyfile (and its dconf path) keep where and how big its windows were: that describes this
+# device's screen, so it stays here while the rest of the app's settings sync.
+SETTINGS_KEYFILES = ("config/glib-2.0/settings/keyfile",)
+WINDOW_KEY = re.compile(r"^(window-[\w-]*|[\w-]*-maximized|[\w-]*-fullscreen|is-maximized|is-fullscreen|[\w-]*-width|[\w-]*-height)$")
+
+
+def _window_line(line: str) -> bool:
+    key = line.split("=", 1)[0].strip()
+    return "=" in line and not line.lstrip().startswith(("#", "[")) and bool(WINDOW_KEY.match(key))
+
+
+def strip_window_state(text: str) -> str:
+    """The settings without window sizes and states (keyfile or dconf dump format). A group that held only those
+    goes too, with the blank lines before it."""
+    groups: list[list[str]] = [[]]
+    for line in text.splitlines(keepends=True):
+        if line.startswith("["):
+            groups.append([])
+        groups[-1].append(line)
+    out: list[str] = []
+    for lines in groups:
+        kept = [line for line in lines if not _window_line(line)]
+        if lines and lines[0].startswith("[") and len(kept) < len(lines) and not any(l.strip() for l in kept[1:]):
+            while out and not out[-1].strip():
+                out.pop()
+            continue
+        out.extend(kept)
+    return "".join(out)
+
+
+def carry_window_state(incoming: str, local: str) -> str:
+    """``incoming`` settings with this device's own window sizes and states put back, group by group."""
+    kept: dict[str, list[str]] = {}
+    group = ""
+    for line in local.splitlines(keepends=True):
+        if line.startswith("["):
+            group = line.strip()
+        elif _window_line(line):
+            kept.setdefault(group, []).append(line if line.endswith("\n") else line + "\n")
+    if not kept:
+        return incoming
+    out: list[str] = []
+    group, seen = "", set()
+
+    def flush() -> None:
+        if group in kept and group not in seen:
+            if out and not out[-1].endswith("\n"):
+                out[-1] += "\n"
+            out.extend(kept[group])
+            seen.add(group)
+    for line in incoming.splitlines(keepends=True):
+        if line.startswith("["):
+            flush()
+            group = line.strip()
+        out.append(line)
+    flush()
+    for missing, lines in kept.items():
+        if missing not in seen and missing:
+            out.append(missing + "\n")
+            out.extend(lines)
+    return "".join(out)
+
+
+def dconf_state(path: str) -> str:
+    return strip_window_state(dconf_dump(path))
+
+
 def dconf_load(path: str, dump: str) -> None:
     subprocess.run(["dconf", "reset", "-f", path], capture_output=True, timeout=20, check=False)
     if dump.strip():
@@ -456,7 +526,7 @@ def manifest_state(manifest: dict | None, arch: str | None = None) -> dict[str, 
         elif entry["t"] == "l":
             out[rel] = ["l", entry["to"]]
         else:
-            out[rel] = ["f", entry["s"], entry["mt"], entry["m"]]
+            out[rel] = ["f", entry.get("ds", entry["s"]), entry["mt"], entry["m"]]
     return out
 
 
@@ -562,7 +632,7 @@ class AppData:
             return bool(quick_state(target.folder, self.patterns_for(target))) or any(dconf_dump(p) for p in dconf)
         if quick_state(target.folder, self.patterns_for(target)) != manifest_state(base, self.arch):
             return True
-        return any(dconf_dump(path) != dump for path, dump in (base.get("dconf") or {}).items()) or \
+        return any(dconf_state(path) != dump for path, dump in (base.get("dconf") or {}).items()) or \
             bool(set(dconf) - set((base.get("dconf") or {}).keys()))
 
     # -- snapshot (upload)
@@ -604,7 +674,7 @@ class AppData:
                 units.setdefault(unit_of(rel), []).append(rel)
                 old = previous.get(rel)
                 key = _stat_key(info)
-                if old and [old["s"], old["mt"], old["m"]] == key and old.get("p") is not None:
+                if old and [old.get("ds", old["s"]), old["mt"], old["m"]] == key and old.get("p") is not None:
                     files[rel] = dict(old)
                     if "arch" not in old and maybe_binary(rel, info.st_mode):
                         # Sent before binaries were told apart: look once, so other CPUs keep their own.
@@ -641,6 +711,10 @@ class AppData:
                         content = stream.read(info.st_size + 1)
                         if len(content) != info.st_size:
                             raise SnapshotAborted(f"{rel} changed while it was read")
+                        if rel in SETTINGS_KEYFILES:
+                            stripped = strip_window_state(content.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+                            if stripped != content:
+                                entry["s"], entry["ds"], content = len(stripped), info.st_size, stripped
                         digest.update(content)
                         if content:
                             if pack_size + len(content) > PACK_LIMIT:
@@ -670,7 +744,7 @@ class AppData:
                 arch_files[self.arch] = own
             manifest = {"v": 2, "app": target.app, "owner": target.owner, "kind": target.kind, "files": files,
                         "arch_files": arch_files,
-                        "dconf": {path: dconf_dump(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])},
+                        "dconf": {path: dconf_state(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])},
                         "version_date": version_date, "version": version, "device": self.device, "created": int(time.time())}
             manifest = self.store_manifest(zone, manifest, parent, uploads)
             manifest["_uploaded"] = uploads.send()
@@ -781,6 +855,7 @@ class AppData:
         total = sum(e.get("s", 0) for e in mine.values() if e["t"] == "f") or 1
         done = 0
         foreign: set[str] = set()          # another CPU's binary from a device that doesn't tag them yet
+        disk: dict[str, int] = {}          # settings keyfiles as written here (with this device's window state)
         try:
             entries = sorted(mine.items())
             for rel, entry in entries:
@@ -799,7 +874,7 @@ class AppData:
                 here = current.get(rel)
                 same = here is not None and stat.S_ISREG(here.st_mode) and (
                     (local_keep and rel in local_keep)
-                    or (known.get(rel, {}).get("h") == entry["h"] and [known[rel]["s"], known[rel]["mt"], known[rel]["m"]] == _stat_key(here)))
+                    or (known.get(rel, {}).get("h") == entry["h"] and [known[rel].get("ds", known[rel]["s"]), known[rel]["mt"], known[rel]["m"]] == _stat_key(here)))
                 if same and root is not None:
                     # Copied from the verified descriptor, never linked by path through the live folder.
                     source = open_verified(root, rel, here)  # type: ignore[arg-type]
@@ -821,6 +896,19 @@ class AppData:
                                 os.chmod(path, stat.S_IMODE(here.st_mode))
                                 os.utime(path, ns=(here.st_mtime_ns, here.st_mtime_ns))
                             continue
+                if rel in SETTINGS_KEYFILES and not same and here is not None and stat.S_ISREG(here.st_mode) and root is not None:
+                    # The other device's settings, with this device's own window sizes and states kept.
+                    source = open_verified(root, rel, here)  # type: ignore[arg-type]
+                    with os.fdopen(source, "rb") as reader:
+                        local_text = reader.read().decode("utf-8", "surrogateescape")
+                    incoming = path.read_bytes().decode("utf-8", "surrogateescape")
+                    merged_text = carry_window_state(incoming, local_text).encode("utf-8", "surrogateescape")
+                    if merged_text != incoming.encode("utf-8", "surrogateescape"):
+                        path.unlink()
+                        with open(path, "xb") as writer:
+                            writer.write(merged_text)
+                if rel in SETTINGS_KEYFILES:
+                    disk[rel] = path.stat().st_size
                 os.chmod(path, int(entry["m"]) & 0o777)
                 os.utime(path, ns=(entry["mt"], entry["mt"]))
                 done += entry["s"]
@@ -857,7 +945,7 @@ class AppData:
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
             for path, dump in (manifest.get("dconf") or {}).items():
-                dconf_load(path, dump)
+                dconf_load(path, carry_window_state(dump, dconf_dump(path)))
             if folder.exists():
                 old = folder.parent / f".{folder.name}.luma-sync-old-{secrets.token_hex(4)}"
                 os.rename(folder, old)
@@ -872,6 +960,12 @@ class AppData:
             if root is not None:
                 os.close(root)
         applied = {key: value for key, value in manifest.items() if not key.startswith("_")}
+        for rel, size in disk.items():
+            entry = dict(applied["files"][rel])
+            entry.pop("ds", None)
+            if size != entry["s"]:
+                entry["ds"] = size
+            applied["files"] = {**applied["files"], rel: entry}
         if foreign:
             # Not what the folder holds: left out of the base, so this device's own copy goes out tagged next time.
             applied["files"] = {rel: entry for rel, entry in applied["files"].items() if rel not in foreign}
