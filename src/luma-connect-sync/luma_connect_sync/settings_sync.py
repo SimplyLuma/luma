@@ -280,11 +280,15 @@ class SystemSettings:
         zones = sorted({entry.zone(self.device_class) for entry in entries})
         remote: dict[str, dict] = {}
         known = getattr(self.engine, "known", None)
-        if known is not None and any(known(zone) is None for zone in zones):
-            self.engine.refresh_zones()          # once, not once per zone nobody has written yet
+        if known is not None:
+            self.engine.refresh_zones()          # one request: every zone with its newest sequence number
         for zone in zones:
-            if (known(zone) if known is not None else self.engine.zone(zone, create=False)) is not None:
-                self.engine.fetch(zone)
+            info = known(zone) if known is not None else self.engine.zone(zone, create=False)
+            if info is not None:
+                if known is not None and isinstance(info.get("seq"), int) and self.engine.local.token(info["zone"]) >= info["seq"]:
+                    pass                         # nothing new in this zone since the last look: no request
+                else:
+                    self.engine.fetch(zone)
                 for name, (_version, value, _writer) in self.engine.all(zone).items():
                     remote[f"{zone}\0{name}"] = value
         outgoing: dict[str, dict[str, tuple]] = {}               # zone -> name -> (entry, value, text, state key)
