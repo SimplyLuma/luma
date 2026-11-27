@@ -83,11 +83,12 @@ log = logging.getLogger("luma-connect-sync")
 @dataclass
 class Target:
     app: str
-    kind: str                         # flatpak | store
+    kind: str                         # flatpak | store | native (Luma's own, from the OS image)
     folder: Path
     name: str = ""
     owner: str = ""                   # who publishes it, resolved on this device (review H4)
     dconf: list[str] = field(default_factory=list)
+    exclude: list[str] = field(default_factory=list)      # never-sync globs of this app alone (native.d)
 
     @property
     def zone(self) -> str:
@@ -112,6 +113,49 @@ def _lines(kind: str) -> list[str]:
                 if path.suffix in {".conf", ".txt"} and not path.name.startswith(".") and path.is_file():
                     out += [line.strip() for line in path.read_text(errors="replace").splitlines() if line.strip() and not line.startswith("#")]
     return out
+
+
+NATIVE_OWNER = "image:luma"      # Luma's own native apps: the OS image names them (native.d), on every Luma device
+NATIVE_HOMES = {"data": ("XDG_DATA_HOME", ".local/share"), "config": ("XDG_CONFIG_HOME", ".config"),
+                "state": ("XDG_STATE_HOME", ".local/state")}
+APPLICATIONS = Path("/usr/share/applications")
+
+
+def native_apps() -> list[dict]:
+    """Luma's own native apps whose data folder syncs (``native.d/*.toml``), checked: a known XDG folder, a path
+    that stays inside it, a valid app id. Later files can only add apps."""
+    import tomllib
+    out: dict[str, dict] = {}
+    for root in DATA_DIRS:
+        folder = root / "native.d"
+        for path in sorted(folder.glob("*.toml")) if folder.is_dir() else []:
+            if path.name.startswith("."):
+                continue
+            try:
+                tables = tomllib.loads(path.read_text()).get("apps", [])
+            except (OSError, ValueError) as error:
+                log.warning("Native app list %s skipped: %s", path.name, error)
+                continue
+            for table in tables if isinstance(tables, list) else []:
+                app, where = table.get("id") if isinstance(table, dict) else None, str((table or {}).get("folder") or "")
+                kind, _, rel = where.partition(":")
+                if not isinstance(app, str) or app.count(".") < 2 or app in out or kind not in NATIVE_HOMES or not safe_relative(rel):
+                    continue
+                out[app] = {"id": app, "name": str(table.get("name") or app), "home": kind, "folder": rel,
+                            "process": [str(p) for p in table.get("process") or [] if isinstance(p, str) and p],
+                            "exclude": [str(p) for p in table.get("exclude") or [] if isinstance(p, str) and p]}
+        if out:
+            break                         # the image's list when it has one, else the package's own copy
+    return list(out.values())
+
+
+def native_folder(spec: dict) -> Path:
+    variable, default = NATIVE_HOMES[spec["home"]]
+    return Path(os.environ.get(variable) or Path.home() / default) / spec["folder"]
+
+
+def native_installed(spec: dict) -> bool:
+    return (APPLICATIONS / f"{spec['id']}.desktop").is_file()
 
 
 def excludes() -> list[str]:
@@ -470,6 +514,9 @@ class AppData:
         self.versions_root = Path.home() / ".local/share/luma/connect-sync/versions"
         self.still_quiet: Callable[[str], bool] = lambda app: True    # the service sets this from its watcher
 
+    def patterns_for(self, target: Target) -> list[str]:
+        return self.patterns + target.exclude if target.exclude else self.patterns
+
     # -- local bookkeeping
     def info(self, app: str) -> dict:
         return self.local.get(f"app:{app}", {})
@@ -512,8 +559,8 @@ class AppData:
     def local_changed(self, target: Target, base: dict | None) -> bool:
         dconf = dconf_paths(target.app) if target.kind == "flatpak" else []
         if base is None:
-            return bool(quick_state(target.folder, self.patterns)) or any(dconf_dump(p) for p in dconf)
-        if quick_state(target.folder, self.patterns) != manifest_state(base, self.arch):
+            return bool(quick_state(target.folder, self.patterns_for(target))) or any(dconf_dump(p) for p in dconf)
+        if quick_state(target.folder, self.patterns_for(target)) != manifest_state(base, self.arch):
             return True
         return any(dconf_dump(path) != dump for path, dump in (base.get("dconf") or {}).items()) or \
             bool(set(dconf) - set((base.get("dconf") or {}).keys()))
@@ -547,7 +594,7 @@ class AppData:
         try:
             root = open_folder(target.folder) if target.folder.is_dir() else None
             units: dict[str, list[str]] = {}
-            for rel, info in walk(target.folder, self.patterns):
+            for rel, info in walk(target.folder, self.patterns_for(target)):
                 if stat.S_ISDIR(info.st_mode):
                     files[rel] = {"t": "d", "m": stat.S_IMODE(info.st_mode)}
                     continue
@@ -668,8 +715,8 @@ class AppData:
         manifest = check_manifest(target, json.loads(body))
         # What this device never syncs never lands here, whatever an older device's list let through (a linker
         # cache, a keyring, a cookie): the receiver's list wins, so a newer rule protects it at once.
-        manifest["files"] = {rel: entry for rel, entry in manifest["files"].items() if not is_excluded(rel, self.patterns)}
-        manifest["arch_files"] = {arch: {rel: entry for rel, entry in entries.items() if not is_excluded(rel, self.patterns)}
+        manifest["files"] = {rel: entry for rel, entry in manifest["files"].items() if not is_excluded(rel, self.patterns_for(target))}
+        manifest["arch_files"] = {arch: {rel: entry for rel, entry in entries.items() if not is_excluded(rel, self.patterns_for(target))}
                                   for arch, entries in manifest["arch_files"].items()}
         manifest["_snapshot"] = head["snapshot"]
         return manifest
@@ -693,7 +740,8 @@ class AppData:
         if digest.hexdigest() != entry["h"]:
             raise SnapshotAborted("a file did not match its manifest")
 
-    def _carry_excluded(self, folder: Path, staging: Path, rel: str = "") -> None:
+    def _carry_excluded(self, folder: Path, staging: Path, rel: str = "", patterns: list[str] | None = None) -> None:
+        patterns = self.patterns if patterns is None else patterns
         base = staging.resolve()
         try:
             entries = list(os.scandir(folder / rel if rel else folder))
@@ -701,7 +749,7 @@ class AppData:
             return
         for entry in entries:
             path = f"{rel}/{entry.name}" if rel else entry.name
-            if is_excluded(path, self.patterns):
+            if is_excluded(path, patterns):
                 destination = staging / path
                 if os.path.lexists(destination):
                     continue
@@ -712,7 +760,7 @@ class AppData:
                     continue
                 os.rename(entry.path, destination)
             elif entry.is_dir(follow_symlinks=False):
-                self._carry_excluded(folder, staging, path)
+                self._carry_excluded(folder, staging, path, patterns)
 
     def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, progress=None) -> dict:
         """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied."""
@@ -724,7 +772,7 @@ class AppData:
         folder.parent.mkdir(parents=True, exist_ok=True)
         staging = folder.parent / f".{folder.name}.luma-sync-{secrets.token_hex(4)}"
         staging.mkdir(mode=0o700)
-        current = {rel: info for rel, info in walk(folder, self.patterns)}
+        current = {rel: info for rel, info in walk(folder, self.patterns_for(target))}
         root = open_folder(folder) if folder.is_dir() else None
         base = self.base_manifest(target) or {}
         known = {rel: e for rel, e in view(base, self.arch).items() if e["t"] == "f"}
@@ -805,7 +853,7 @@ class AppData:
             # What never syncs (caches, locks, the app's own keyring file) stays as it was on this device, at any
             # depth: data/keyrings/default.keyring holds this device's sign-ins under its own portal secret.
             if folder.is_dir():
-                self._carry_excluded(folder, staging)
+                self._carry_excluded(folder, staging, patterns=self.patterns_for(target))
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
             for path, dump in (manifest.get("dconf") or {}).items():
@@ -967,7 +1015,7 @@ class AppData:
             if remote_new:
                 log.info("%s: newer state waits until the app closes", app)
             return self._state(app, "waiting" if remote_new else info.get("state", "synced"))
-        if folder_bytes(target.folder, self.patterns) > BUDGET and not info.get("large_ok"):
+        if folder_bytes(target.folder, self.patterns_for(target)) > BUDGET and not info.get("large_ok"):
             return self._state(app, "over_budget")
         if remote_new and apps.newer_build(head, version, version_date):
             return self._state(app, "waiting_update")
@@ -1098,4 +1146,8 @@ def targets(device: str = "") -> dict[str, Target]:
         if not str(data_home) or str(data_home) == ".":
             data_home = Path.home() / ".local/share/luma/apps-data" / str(record["id"])
         out[str(record["id"])] = Target(str(record["id"]), "store", data_home, str(record["name"]), store_owner(record, device))
+    for spec in native_apps():
+        if spec["id"] not in out and native_installed(spec):
+            out[spec["id"]] = Target(spec["id"], "native", native_folder(spec), spec["name"], NATIVE_OWNER,
+                                     exclude=list(spec["exclude"]))
     return out

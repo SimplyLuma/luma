@@ -175,7 +175,7 @@ class Sync:
         parts = sorted(apps.installed_names())
         for app, target in sorted(appdata.targets(self.hub.device).items()):
             if self.watcher is None or self.watcher.quiet(app):
-                parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns), sort_keys=True))
+                parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns_for(target)), sort_keys=True))
                 parts.append(json.dumps(portal_secrets._stamp(target.app)))   # sign-ins change without the synced folder changing
         try:
             # A new session snapshot is a local change too (Continue publishes it).
@@ -595,7 +595,7 @@ class Sync:
         for app, target in sorted(appdata.targets(self.hub.device).items()):
             info = self.appdata.info(app)
             out.append({"app": app, "name": target.name or app, "kind": target.kind,
-                        "size": appdata.folder_bytes(target.folder, self.appdata.patterns),
+                        "size": appdata.folder_bytes(target.folder, self.appdata.patterns_for(target)),
                         "enabled": self.appdata.enabled(app), "denied": appdata.denied(app), "uses_api": False,
                         "state": info.get("state", "waiting"), "last_synced": info.get("last_synced"),
                         "syncs_when_closed": True})

@@ -63,12 +63,10 @@ for f in registry.pub registry.json registry.json.minisig; do
   if [ -f data/apps-registry/$f ]; then install -m 0644 data/apps-registry/$f %{buildroot}%{_datadir}/luma-connect-sync/$f; fi
 done
 install -D -m 0644 data/org.projectluma.connect-sync.policy %{buildroot}%{_datadir}/polkit-1/actions/org.projectluma.connect-sync.policy
-install -D -m 0644 data/sync/exclude.d/00-luma.conf %{buildroot}%{_datadir}/luma/sync/exclude.d/00-luma.conf
-install -D -m 0644 data/sync/deny.d/00-self-syncing.txt %{buildroot}%{_datadir}/luma/sync/deny.d/00-self-syncing.txt
-install -D -m 0644 data/sync/deny.d/10-luma-connect-services.txt %{buildroot}%{_datadir}/luma/sync/deny.d/10-luma-connect-services.txt
-install -D -m 0644 data/sync/deny.d/20-device-state.txt %{buildroot}%{_datadir}/luma/sync/deny.d/20-device-state.txt
-install -D -m 0644 data/sync/settings.d/00-luma.toml %{buildroot}%{_datadir}/luma/sync/settings.d/00-luma.toml
-install -D -m 0644 data/sync/keychain.d/00-luma.toml %{buildroot}%{_datadir}/luma/sync/keychain.d/00-luma.toml
+# Every never-sync, deny, settings, keychain and native-app list (a file left out here never reaches the image).
+(cd data/sync && find . -type f ! -name '.*' -print) | while read -r f; do
+  install -D -m 0644 "data/sync/$f" "%{buildroot}%{_datadir}/luma/sync/$f"
+done
 
 %check
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli"

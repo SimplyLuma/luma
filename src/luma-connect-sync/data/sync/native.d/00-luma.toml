@@ -1,0 +1,34 @@
+# Luma's own apps that ship in the OS image as native programs (not Flatpaks) and keep the person's data in a folder
+# of their own. Their folder syncs as app data, between computers, at quiet points, like a Flatpak's (ADR-054 §4).
+# Fields:
+#   id       the app id (its .desktop file in /usr/share/applications names it installed)
+#   folder   "<data|config|state>:<path>" under the person's XDG folder
+#   process  program names (argv[0] or a script's argv[1], by basename) that mean the app is running
+#   exclude  extra never-sync globs for this app
+# Not listed, on purpose:
+#   Calculator   its history is scratch kept only while it runs; nothing to follow you.
+#   Terminal     profiles are settings (settings.d); commands, history and sessions are this device's.
+#   Maps' providers.toml (config): map service keys belong to the place they were set up.
+#   Streamy sign-ins (Twitch, YouTube) are per device; stream keys follow through the keychain (keychain.d).
+
+# Sticky Notes: the notes themselves (one SQLite database).
+[[apps]]
+id = "org.projectluma.StickyNotes"
+name = "Sticky Notes"
+folder = "data:luma/sticky-notes"
+process = ["org.projectluma.StickyNotes"]
+
+# Maps: saved places and recents.
+[[apps]]
+id = "org.projectluma.Maps"
+name = "Maps"
+folder = "data:luma-maps"
+process = ["luma-maps"]
+
+# Streamy: scenes, layouts, destinations (their keys stay in the keychain) and settings. Recordings live in Videos.
+[[apps]]
+id = "org.projectluma.Streamy"
+name = "Streamy"
+folder = "data:streamy"
+process = ["streamy"]
+exclude = ["fake"]
