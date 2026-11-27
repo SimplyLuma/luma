@@ -33,6 +33,9 @@ Requires:       flatpak
 Requires:       polkit
 # ADR-052 store apps are rebuilt on the receiving device by its installer.
 Recommends:     luma-application-installer
+# Continuity Camera (ADR-061): camera nodes and H.264 through GStreamer and PipeWire.
+Recommends:     pipewire-gstreamer
+Recommends:     gstreamer1-plugins-bad-free
 
 %description
 The user service luma-connect-syncd and the luma-connect-sync command
@@ -88,6 +91,16 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
+* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- Continuity Camera (ADR-061): a handheld offers its cameras to the
+  account's computers in an end-to-end encrypted camera zone; a computer
+  asks for one and shows it as a PipeWire camera ("Surface Camera") that
+  the camera portal, browsers and Snapshot list. The stream is H.264 over
+  mutually pinned TLS 1.3 on the LAN, hardware-encoded where the handheld
+  can. ListCameras, UseCamera, StopCamera, SetCameraOffer and
+  CamerasChanged on org.projectluma.ConnectSync1, for the Shell and
+  Settings only.
+
 * Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.14
 - The "new recovery key" notice says why: a key the person asked for reads
   "You made a new recovery key", not that a device was removed. The notice
