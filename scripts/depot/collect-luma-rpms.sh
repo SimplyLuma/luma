@@ -29,11 +29,19 @@ esac
 gtk=${GTK4_NEVRA%.*}.$DEPOT_ARCH
 adwaita=${LIBADWAITA_NEVRA%.*}.$DEPOT_ARCH
 platform=${LUMA_DEVELOPER_PLATFORM_X86_64_NEVRA%.*}.$DEPOT_ARCH
+# flatpak-runtime-config is built from this repository's spec
+# (build-flatpak-runtime-config.sh): require the version and release it makes.
+runtime_config_spec=$depot_repo_root/packaging/flatpak/runtime/flatpak-runtime-config/flatpak-runtime-config.spec
+runtime_config_version=$(sed -n 's/^Version:[[:space:]]*\([^[:space:]]*\).*/\1/p' "$runtime_config_spec")
+runtime_config_release=$(sed -n 's/^Release:[[:space:]]*\([^%[:space:]]*\).*/\1/p' "$runtime_config_spec")
+[ -n "$runtime_config_version" ] && [ -n "$runtime_config_release" ] ||
+  depot_die "no Version or Release in $runtime_config_spec"
+runtime_config=flatpak-runtime-config-$runtime_config_version-$runtime_config_release.fc$DEPOT_FEDORA_RELEASE.$DEPOT_ARCH
 required=("$gtk" "${gtk/gtk4-/gtk4-devel-}" "${gtk/gtk4-/gtk4-devel-tools-}"
   "$adwaita" "${adwaita/libadwaita-/libadwaita-devel-}"
   "$platform" "${platform/luma-developer-platform-/luma-developer-platform-devel-}"
   "$LUMA_DEVELOPER_PLATFORM_SDK_NEVRA" "$FIGTREE_NEVRA" "$CAVEAT_NEVRA"
-  "$PRAIRIE_ICON_THEME_NEVRA" "flatpak-runtime-config-${DEPOT_FEDORA_RELEASE}-1.luma.2.fc${DEPOT_FEDORA_RELEASE}.${DEPOT_ARCH}")
+  "$PRAIRIE_ICON_THEME_NEVRA" "$runtime_config")
 # Luma's Mesa (H.264/H.265 hardware encode) for every runtime component: the
 # luma repository shadows Fedora's, so the whole family the Platform, GL.default
 # and the SDK install must be present at the one release.
