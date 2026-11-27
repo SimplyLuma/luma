@@ -81,9 +81,10 @@ sound stayed in sync at step 4, and any step that did not match its expectation.
 - **Media casting** (`CastMedia`, apps casting a video URL) is not built for
   Google Cast yet. The TV is listed for screen casting only.
 - **Sender binary provenance:** `luma-cast-googlecast-sender` is compiled from
-  Open Screen a904f5b8 with Open Screen's pinned clang/libc++ toolchain, not
-  Fedora's. Rebuilding from a vendored source tarball with Fedora's toolchain
-  is an open packaging gate.
+  Open Screen a904f5b8 and the source revisions its DEPS pins, with Fedora's
+  clang, lld and compiler-rt (gn built from Open Screen's pinned revision), on
+  x86_64 and aarch64. No prebuilt compiler or sysroot is downloaded. The
+  sources are still fetched at build time rather than vendored in a tarball.
 - **AirPlay** is a separate package held for counsel. It is not part of this test.
 
 ## Uninstall
