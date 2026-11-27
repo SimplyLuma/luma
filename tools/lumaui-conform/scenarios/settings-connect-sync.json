@@ -180,8 +180,14 @@
     "0106-lumaui-sound-volume-mixer.patch",
     "0107-lumaui-apps-openh264-switch.patch",
     "0109-lumaui-apps-display-over-other-apps.patch",
+    "0110-lumaui-apps-permissions-every-format.patch",
+    "0108-lumaui-sound-volume-mixer-rows.patch",
     "0111-lumaui-luma-connect-sync.patch",
-    "0112-lumaui-settings-list-first-at-phone-width.patch"
+    "0112-lumaui-settings-list-first-at-phone-width.patch",
+    "0113-lumaui-windows-reopen-after-restart.patch",
+    "0114-lumaui-settings-reopens-its-page.patch",
+    "0115-lumaui-sync-continue-group.patch",
+    "0116-lumaui-app-page-windows-group.patch"
    ]
   },
   "exclude": [
