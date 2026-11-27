@@ -18,7 +18,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, appdata, portal_secrets, sessions, settings_sync
+from . import apps, appdata, camera, portal_secrets, sessions, settings_sync
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -79,6 +79,7 @@ class Sync:
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
         self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device, self.devices)
+        self.cameras = camera.Cameras(self.engine, self.account, self.local, registration.device, self.devices, self.keystore)
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
         self._watcher = None
         self.events: list[tuple[str, tuple]] = []
@@ -221,6 +222,7 @@ class Sync:
                 if not only_app and self._setting_categories():
                     self.sync_settings()
                 if only_app is None:
+                    self._cameras()
                     self.sessions.refresh()
                     self.sessions.publish()
                     if self.sessions.take_arrived():
@@ -246,6 +248,16 @@ class Sync:
                 self.appdata.prune_versions()
                 self.local.put("pruned", int(time.time()))
             return self._record("up_to_date", "", seconds=round(time.time() - started, 2))
+
+    def _cameras(self) -> None:
+        """Continuity Camera (camera.py): this device's offer and the asks for it; never fails the cycle."""
+        try:
+            if self.cameras.cycle():
+                self.emit("CamerasChanged")
+        except (Offline, HubError):
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("camera: the cycle failed")
 
     def _record(self, state: str, detail: str, **extra) -> dict:
         prev = self.local.get("last", {})
