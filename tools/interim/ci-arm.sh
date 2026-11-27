@@ -6,6 +6,8 @@
 # remote. Each job: fresh checkout in the VM, the workflow's pinned aarch64 Fedora
 # image, the same job script as on luma-build; artifacts stream to
 # luma-build:/srv/dev-storage/projects/luma-interim/artifacts/COMMIT/ (no Mac disk).
+# After a toolkit merge (its cohort pinned for x86_64 only) it also builds the cohort's aarch64
+# half and has luma-build pin it on main (pin-arm-cohort.sh), then runs the jobs on that commit.
 set -euo pipefail
 VM=${LUMA_INTERIM_ARM_VM:-luma-fold-arm}
 MIN_GIB=${LUMA_INTERIM_ARM_MIN_GIB:-6}
@@ -19,13 +21,48 @@ say() { echo "$(date -u +%FT%TZ) $*"; }
 vm() { limactl shell "$VM" -- "$@"; }
 
 record=$("${SSH[@]}" "cat $ART/$commit/ci.json")
+pending() { python3 -c 'import json,sys; r=json.loads(sys.stdin.read())
+for j in r["jobs"]:
+    if j["arch"]=="aarch64" and j.get("result",{}).get("status")=="pending": print(j["name"])'; }
+
+# A toolkit merge pins its cohort's x86_64 record alone (--arm-later), so the commit's aarch64
+# desktop builds cannot pass admission. Build the cohort's aarch64 half first, let luma-build pin
+# it on main (pin-arm-cohort.sh: a commit of its own, CI, main moves, GitLab follows), and run
+# these jobs on that pin commit instead; here they are recorded as skipped in its favour.
+pinned=
+if [ $# = 0 ] && [ "$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("kind") or "")' <<< "$record")" != toolkit ]; then
+  read -r cohort arm < <("${SSH[@]}" "git -C /srv/dev-storage/git/luma.git show '$commit:config/os/desktop-toolkit-cohort.json'" 2>/dev/null \
+    | python3 -c 'import json,sys; p=json.load(sys.stdin).get("interim") or {}; print(p.get("commit") or "-", "aarch64" in p.get("records", {}))' 2>/dev/null || echo "- True")
+  if [ "$cohort" != - ] && [ "$arm" = False ]; then
+    say "${commit:0:8} pins toolkit cohort ${cohort:0:8} without its aarch64 record"
+    if "${SSH[@]}" "cat $ART/$cohort/ci.json" | pending | grep -q .; then
+      "$0" "$cohort" || { say "REFUSED: the aarch64 build of toolkit cohort ${cohort:0:8} failed; its pin stays owed"; exit 1; }
+    fi
+    out=$("${SSH[@]}" "$TOOLS/pin-arm-cohort.sh $cohort" | tail -n1)
+    say "pin-arm-cohort.sh: $out"
+    case "$out" in PIN\ *) pinned=${out#PIN } ;; esac
+  fi
+fi
+
 jobs=("$@")
 if [ ${#jobs[@]} = 0 ]; then
-  while read -r name; do [ -n "$name" ] && jobs+=("$name"); done < <(python3 -c 'import json,sys; r=json.loads(sys.stdin.read())
-for j in r["jobs"]:
-    if j["arch"]=="aarch64" and j.get("result",{}).get("status")=="pending": print(j["name"])' <<< "$record")
+  while read -r name; do [ -n "$name" ] && jobs+=("$name"); done < <(pending <<< "$record")
 fi
-[ ${#jobs[@]} -gt 0 ] || { say "no pending aarch64 jobs for ${commit:0:8}"; exit 0; }
+if [ -n "$pinned" ] && [ ${#jobs[@]} -gt 0 ]; then
+  names=$("${SSH[@]}" "cat $ART/$pinned/ci.json" | python3 -c 'import json,sys; print("\n".join(j["name"] for j in json.loads(sys.stdin.read())["jobs"]))') || names=
+  rest=()
+  for job in "${jobs[@]}"; do
+    if grep -qxF "$job" <<< "$names"; then
+      "${SSH[@]}" "python3 -I $TOOLS/ci.py record --commit $commit --job '$job' --status skip --reason 'runs on aarch64 cohort pin ${pinned:0:12}' --by 'ci-arm.sh ($VM)'" | tail -n1
+    else rest+=("$job"); fi
+  done
+  jobs=(${rest[@]+"${rest[@]}"})
+fi
+if [ ${#jobs[@]} = 0 ]; then
+  say "no pending aarch64 jobs for ${commit:0:8}"
+  [ -z "$pinned" ] || exec "$0" "$pinned"
+  exit 0
+fi
 say "${#jobs[@]} aarch64 job(s) for ${commit:0:8}: ${jobs[*]}"
 
 free=$(vm df -BG --output=avail / | tail -1 | tr -dc 0-9)
@@ -54,9 +91,27 @@ if [ -n "$cohort" ]; then
   say "interim toolkit cohort ${cohort:0:8} (aarch64) copied to the VM"
 fi
 
-# The workflow's pinned aarch64 image (rootless podman in the VM).
-image=$(python3 -c 'import json,sys; r=json.loads(sys.stdin.read()); print(sorted({j["image"] for j in r["jobs"] if j["arch"]=="aarch64" and j["kind"]=="build"})[0])' <<< "$record")
-vm podman image exists "$image" || vm podman pull -q "$image"
+# The jobs' images (rootless podman in the VM): the workflow's pinned aarch64 Fedora for builds,
+# localhost/luma-interim-ci:2 for checks, built natively from tools/interim/Containerfile.
+images=()  # read first: limactl shell would swallow a loop's stdin
+while read -r image; do [ -n "$image" ] && images+=("$image"); done < <(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); want=set(sys.argv[2:])
+print("\n".join(sorted({j["image"] for j in r["jobs"] if j["name"] in want})))' "$record" "${jobs[@]}")
+for image in "${images[@]}"; do
+  case "$image" in
+    localhost/luma-interim-ci:*)
+      # The Containerfile's base is the x86_64 builder; here it is the workflow's pinned aarch64 one,
+      # so the checks run natively (an amd64 copy would run under qemu-user: rebuilt).
+      [ "$(vm podman image inspect --format '{{.Architecture}}' "$image" 2>/dev/null)" = arm64 ] && continue
+      base=$("${SSH[@]}" "git -C /srv/dev-storage/git/luma.git show '$commit:config/desktop/inputs.env'" | sed -n 's/^FEDORA_RPM_BUILD_CONTAINER_AARCH64=//p')
+      [ -n "$base" ] || { say "REFUSED: no FEDORA_RPM_BUILD_CONTAINER_AARCH64 at ${commit:0:8}"; exit 3; }
+      say "building $image in $VM on $base"
+      "${SSH[@]}" "cat $TOOLS/Containerfile" | sed "s|^FROM .*|FROM $base|" \
+        | vm bash -c 'rm -rf ~/interim/ci-image && mkdir -p ~/interim/ci-image && cat > ~/interim/ci-image/Containerfile'
+      vm bash -c "podman build -q --platform linux/arm64 -t '$image' -f ~/interim/ci-image/Containerfile ~/interim/ci-image > /dev/null" ;;
+    localhost/*) vm podman image exists "$image" || { say "REFUSED: no recipe for $image in $VM"; exit 3; } ;;
+    *) vm podman image exists "$image" || vm podman pull -q "$image" > /dev/null ;;
+  esac
+done
 rc=0
 for job in "${jobs[@]}"; do
   free=$(vm df -BG --output=avail / | tail -1 | tr -dc 0-9)
@@ -76,4 +131,5 @@ for job in "${jobs[@]}"; do
   say "$job done"
 done
 vm podman image prune -f > /dev/null 2>&1 || true
+if [ -n "$pinned" ]; then "$0" "$pinned" || rc=1; fi
 exit $rc
