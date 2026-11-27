@@ -117,6 +117,8 @@ class Device:
                     continue
                 self.log.append(value)
                 self.events.put(value)
+                with open(self.home / "events.jsonl", "a") as events:
+                    events.write(line)
         threading.Thread(target=read, daemon=True).start()
 
     def send(self, **order) -> None:
@@ -247,7 +249,7 @@ def main() -> int:
         text = ("The quick brown fox jumps over the lazy dog. " * (1 + args.chars // 45))[:args.chars]
         start = time.monotonic()
         a.send(do="type", text=text, every_ms=args.every_ms, at="end")
-        a.wait(lambda v: v.get("done") == "type", 60)
+        a.wait(lambda v: v.get("done") == "type", 30 + len(text) * args.every_ms / 1000)
         b.wait(lambda v: v.get("seen") == base + len(text), 10)
         typed = {v["typed"]: v["t"] for v in a.log if "typed" in v}
         seen: dict[int, float] = {}

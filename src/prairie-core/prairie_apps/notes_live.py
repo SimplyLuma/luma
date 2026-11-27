@@ -343,7 +343,7 @@ class LivePage:
             self._before = None
         self.live.received_batches += 1
         self.live.last_applied = time.monotonic()
-        self._mark_dirty()
+        # Not marked for the account's copy: the device that typed it commits it (one write, not one per device).
         self.window.live_changed_here()
 
     def _body_event(self, event) -> None:
