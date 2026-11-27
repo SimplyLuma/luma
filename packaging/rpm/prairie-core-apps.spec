@@ -323,7 +323,7 @@ timeout 120s xvfb-run -a --server-args="-screen 0 1920x1080x24" dbus-run-session
 rm -rf "$username_root"
 # Luma Hub sync engine: exporter, shared lists/photos, Tide sources, messages/calls logs,
 # and which install (system package or Flatpak) of each synced app it targets.
-for unit in connect_sync_unit connect_profile_unit connect_shared_unit connect_tide_unit connect_messages_unit messages_cloud_unit connect_leaf_unit messages_accounts_unit connect_installs_unit connect_notes_unit connect_watch_unit notes_model_unit connect_calendar_unit collaboration_recipients_unit collaboration_ownership_unit collaboration_transport_unit collaboration_generation_unit phone_shared_data_unit; do
+for unit in connect_sync_unit connect_profile_unit connect_shared_unit connect_tide_unit connect_messages_unit messages_cloud_unit connect_leaf_unit messages_accounts_unit connect_installs_unit connect_notes_unit connect_watch_unit notes_model_unit connect_calendar_unit connect_tasks_unit connect_hardening_unit collaboration_recipients_unit collaboration_ownership_unit collaboration_transport_unit collaboration_generation_unit phone_shared_data_unit; do
   env PYTHONPATH=%{buildroot}%{python3_sitelib} HOME=$(mktemp -d) python3 tests/$unit.py
 done
 # Notes invitation kinds, readonly recovery and live metadata invalidation.
@@ -707,6 +707,25 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %dir %{_sysconfdir}/skel/Photos
 
 %changelog
+* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.1.0-@RELEASE@
+- Connect: an empty or recreated store never deletes the account's copy.
+  Messages, calls, Notes and Contacts snapshots and Photos refuse a push that
+  lost more than half (and at least 20) of what was sent, unless the person
+  deleted it (the apps' deletion journal, Recently Deleted, the Trash); a
+  store made after the last push is a new device and takes the account's
+  list. Shared lists start over when emptied, replaced or mostly lost.
+- Connect: photos stay off on TVs by default, and Tide passwords never reach
+  or leave a TV. Device class follows luma-connect-sync's order.
+- Connect: fields a device cannot hold or does not know are kept as the
+  account has them (shared lists, Leaf titles and shelves, Notes folders), so
+  nothing is stripped, echoed or traded between devices.
+- Connect: downloaded photos keep the time they were taken (the account's,
+  EXIF, or the file's), downloads are capped per round, and the downloaded
+  list follows the account's.
+- Connect: Contacts moves Personal's cards by UID; a card the account already
+  has is replaced only by a newer copy.
+- Connect: Tide playlists and favourite songs follow (tide-library); Notes
+  page details (formatting, icon, place) and folders follow on Luma devices.
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.139
 - Photos: the photo is the edit bar's target (ActionEditor target=, this
   platform release), so dragging the crop frame works and keeps the editor open.

@@ -69,42 +69,114 @@ def _dav(method: str, url: str, username: str, password: str, body: bytes | None
         raise CalendarSyncError(f"The calendar server could not be reached ({getattr(error, 'reason', error)}).") from None
 
 
-def ensure_collection(home: str, username: str, password: str) -> str:
-    url = home.rstrip("/") + f"/{COLLECTION}/"
+def ensure_collection(home: str, username: str, password: str, *, collection: str = COLLECTION,
+                      create: bytes = MKCALENDAR, label: str = "Luma calendar") -> str:
+    url = home.rstrip("/") + f"/{collection}/"
     status, _body = _dav("PROPFIND", url, username, password, PROPFIND_DEPTH1, {"Depth": "0"})
     if status == 207:
         return url
     if status == 404:
-        status, _body = _dav("MKCALENDAR", url, username, password, MKCALENDAR)
+        status, _body = _dav("MKCALENDAR", url, username, password, create)
         if status in (201, 405):
             return url
     if status == 401:
         raise CalendarSyncError("The calendar server did not accept this device's password.")
-    raise CalendarSyncError(f"The Luma calendar could not be prepared (HTTP {status}).")
+    raise CalendarSyncError(f"The {label} could not be prepared (HTTP {status}).")
 
 
-def server_event_uids(url: str, username: str, password: str) -> set[str]:
-    """The UID of every event the server holds in the collection (RFC 4791 calendar-query)."""
-    status, body = _dav("REPORT", url, username, password, CALENDAR_QUERY, {"Depth": "1"})
+def component_versions(text: str, component: str = "VEVENT") -> dict[str, str]:
+    """UID -> when it last changed (LAST-MODIFIED, else DTSTAMP, digits only), newest across a series."""
+    versions: dict[str, str] = {}
+    uid, stamp, inside = None, "", False
+    for line in re.sub(r"\r?\n[ \t]", "", text).splitlines():
+        if line == f"BEGIN:{component}":
+            uid, stamp, inside = None, "", True
+        elif line == f"END:{component}" and inside:
+            if uid:
+                versions[uid] = max(versions.get(uid, ""), stamp)
+            inside = False
+        elif inside and line.startswith("UID:"):
+            uid = line[4:].strip()
+        elif inside and line.split(":", 1)[0].split(";", 1)[0] in ("LAST-MODIFIED", "DTSTAMP"):
+            value = re.sub(r"\D", "", line.split(":", 1)[-1])[:14]
+            if line.startswith("LAST-MODIFIED") or not stamp:
+                stamp = max(stamp, value) if line.startswith("DTSTAMP") else value
+    return versions
+
+
+def only_components(text: str, component: str, keep: set[str]) -> str:
+    """The calendar text with only the given UIDs' components (time zones and the rest kept)."""
+    out, block = [], None
+    for line in text.splitlines():
+        if line == f"BEGIN:{component}":
+            block = [line]
+            continue
+        if block is not None:
+            block.append(line)
+            if line == f"END:{component}":
+                found = re.search(r"^UID:(.*)$", re.sub(r"\n[ \t]", "", "\n".join(block)), re.MULTILINE)
+                if found and found.group(1).strip() in keep:
+                    out.extend(block)
+                block = None
+            continue
+        out.append(line)
+    return "\r\n".join(out) + "\r\n"
+
+
+def moves(text: str, held: dict[str, str], component: str = "VEVENT") -> tuple[list[str], set[str]]:
+    """What a move from Personal sends: every UID the server lacks, and one it
+    holds only when Personal's copy is newer. A copy the account already has
+    (turning the service off copied the account's items into Personal) never
+    replaces an edit made on another device. Returns (all UIDs, UIDs to send)."""
+    local = component_versions(text, component)
+    uids = _event_uids(text, component)
+    return uids, {uid for uid in uids if uid not in held or (local.get(uid, "") > held[uid] and held[uid])}
+
+
+def server_event_versions(url: str, username: str, password: str, *, component: str = "VEVENT",
+                          label: str = "Luma calendar") -> dict[str, str]:
+    """UID -> version of every event (or task) the server holds in the collection (RFC 4791 calendar-query)."""
+    query = CALENDAR_QUERY.replace(b'name="VEVENT"', f'name="{component}"'.encode())
+    status, body = _dav("REPORT", url, username, password, query, {"Depth": "1"})
     if status != 207:
-        raise CalendarSyncError(f"The calendar server could not list the Luma calendar (HTTP {status}).")
+        raise CalendarSyncError(f"The calendar server could not list the {label} (HTTP {status}).")
     try:
         root = ElementTree.fromstring(body)
     except ElementTree.ParseError:
-        raise CalendarSyncError("The calendar server sent an unreadable list of the Luma calendar.") from None
-    held: set[str] = set()
+        raise CalendarSyncError(f"The calendar server sent an unreadable list of the {label}.") from None
+    held: dict[str, str] = {}
     for data in root.iter("{urn:ietf:params:xml:ns:caldav}calendar-data"):
-        held.update(_event_uids(data.text or ""))
+        for uid, version in component_versions(data.text or "", component).items():
+            held[uid] = max(held.get(uid, ""), version)
+        for uid in _event_uids(data.text or "", component):
+            held.setdefault(uid, "")
     return held
 
 
-def _backup(directory: Path, text: str) -> Path:
+def server_event_uids(url: str, username: str, password: str, *, component: str = "VEVENT",
+                      label: str = "Luma calendar") -> set[str]:
+    """The UID of every event (or task) the server holds in the collection (RFC 4791 calendar-query)."""
+    query = CALENDAR_QUERY.replace(b'name="VEVENT"', f'name="{component}"'.encode())
+    status, body = _dav("REPORT", url, username, password, query, {"Depth": "1"})
+    if status != 207:
+        raise CalendarSyncError(f"The calendar server could not list the {label} (HTTP {status}).")
+    try:
+        root = ElementTree.fromstring(body)
+    except ElementTree.ParseError:
+        raise CalendarSyncError(f"The calendar server sent an unreadable list of the {label}.") from None
+    held: set[str] = set()
+    for data in root.iter("{urn:ietf:params:xml:ns:caldav}calendar-data"):
+        held.update(_event_uids(data.text or "", component))
+    return held
+
+
+def _backup(directory: Path, text: str, prefix: str = "personal") -> Path:
     """Write Personal's events aside before moving them; reuse the last copy if unchanged."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    previous = sorted(directory.glob("personal-*.ics"))
+    previous = sorted(directory.glob(f"{prefix}-*.ics"))
     if previous and previous[-1].read_bytes() == text.encode("utf-8"):
         return previous[-1]
-    backup = directory / f"personal-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.ics"
+    backup = directory / f"{prefix}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.ics"
     backup.write_bytes(text.encode("utf-8"))
     os.chmod(backup, 0o600)
     return backup
@@ -114,12 +186,12 @@ def _source_uid(device_id: str) -> str:
     return "luma-connect-" + re.sub(r"[^a-z0-9]", "", device_id.lower())[:12]
 
 
-def _event_uids(text: str) -> list[str]:
+def _event_uids(text: str, component: str = "VEVENT") -> list[str]:
     uids, inside = [], False
     for line in re.sub(r"\r?\n[ \t]", "", text).splitlines():
-        if line == "BEGIN:VEVENT":
+        if line == f"BEGIN:{component}":
             inside = True
-        elif line == "END:VEVENT":
+        elif line == f"END:{component}":
             inside = False
         elif inside and line.startswith("UID:"):
             uids.append(line[4:].strip())
@@ -183,12 +255,16 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
             password = stored_password(device_id, address) or _source_password(uid) or ""
             # Sent again on every pass until confirmed: an event already in the
             # Luma calendar is updated, not duplicated, so it holds Personal's
-            # current version before Personal's copy is removed.
-            import_ics(uid, text)
+            # current version before Personal's copy is removed. One the
+            # account already has in a newer version is not sent at all.
+            uids, send = moves(text, server_event_versions(record["url"], username, password))
+            if send:
+                import_ics(uid, only_components(text, "VEVENT", send))
             deadline = time.monotonic() + CONFIRM_SECONDS
             while True:
-                held = server_event_uids(record["url"], username, password)
-                missing = [event_uid for event_uid in uids if event_uid not in held]
+                held = server_event_versions(record["url"], username, password)
+                missing = [event_uid for event_uid in uids if event_uid not in held
+                           or (event_uid in send and moves(text, held)[1] & {event_uid})]
                 if not missing or time.monotonic() > deadline:
                     break
                 time.sleep(2)

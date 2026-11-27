@@ -7,8 +7,10 @@ a server key today; end-to-end encryption is a launch requirement, so this
 module only ever hands the Hub the fields its log API defines.
 
 Only rows this device recorded are sent. Each row's digest is remembered, so a
-round sends what is new or changed and a tombstone for what was deleted here.
-Reading other devices' history back is a separate step (not done here).
+round sends what is new or changed and a tombstone for what the person deleted
+here. A recreated store is a new device and a store that lost most of its rows
+without the person deleting them sends nothing (connect_guard.py). Other
+devices' history comes back into a read-only cache (receive_log).
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ _ADDRESS_STRIP = re.compile(r"[^A-Za-z0-9+@._ ()-]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
+from .connect_guard import deleted_ids, mass_drop, recreated, refusal, same_store, store_identity
 from .connect_sync import ConnectError, HubResponseError
 
 
@@ -157,17 +160,46 @@ def _tombstone(kind: str, item_id: str, skeleton: dict) -> dict:
 
 
 def sync_log(kind: str, current: dict[str, dict], *, address: str, token: str, device_id: str,
-             http, state: dict, scope: str, dry_run: bool = False) -> str:
+             http, state: dict, scope: str, dry_run: bool = False, path: Path | None = None,
+             accept_drop: bool = False) -> str:
+    """Send what changed since the last accepted batch, and a tombstone for what the person deleted.
+
+    With ``path`` (the store the rows came from), the store's identity and the
+    app's deletion journal decide what a missing row means (connect_guard.py):
+    a new store retires the rows sent from the old one without deleting them,
+    and a store that lost most of its rows without the person deleting them
+    sends nothing.
+    """
     if kind not in SERVICES:
         raise ValueError(kind)
     key = f"{scope}|{kind}|sent"
+    store_key = f"{scope}|{kind}|store"
     sent: dict[str, dict] = state.get(key, {})
-    pending = [item for item_id, item in current.items() if sent.get(item_id, {}).get("digest") != _digest(item)]
+    live = {item_id for item_id, entry in sent.items() if not entry.get("deleted")}
     removed = [item_id for item_id in sent if item_id not in current and not sent[item_id].get("deleted")]
+    identity = store_identity(path) if path is not None else None
+    person_deleted = {_hub_id(uid) for uid in deleted_ids(path)} if path is not None else set()
+    unexplained = [item_id for item_id in removed if item_id not in person_deleted]
+    retired: list[str] = []
+    if identity is not None and removed and (
+            not same_store(state.get(store_key), identity)
+            or (recreated(live, set(current)) and len(unexplained) == len(removed))):
+        # A store made after the last push (a new database, new row ids): a new
+        # device. Its rows go up; the old store's stay in Luma Cloud.
+        retired, removed = removed, []
+    elif mass_drop(len(live), len(live) - len(unexplained)) and not accept_drop:
+        raise MessageSyncError(refusal(_LABELS[kind], len(unexplained), len(live), f"without being deleted in {_APPS[kind]}"))
+    pending = [item for item_id, item in current.items() if sent.get(item_id, {}).get("digest") != _digest(item)]
     pending += [_tombstone(kind, item_id, sent[item_id]["skeleton"]) for item_id in removed]
     unchanged = len(current) - (len(pending) - len(removed))
     if dry_run:
         return f"{kind}: would send {len(pending) - len(removed)}, delete {len(removed)}, unchanged {unchanged} (nothing sent)"
+    if retired:
+        for item_id in retired:
+            sent.pop(item_id, None)
+        state[key] = sent
+        # Take the account's history again, this device's earlier rows included.
+        state[f"{scope}|{kind}|restart-pull"] = True
     url = f"{address}/api/hub/sync/{kind}"
     for start in range(0, len(pending), MAX_BATCH):
         chunk = pending[start:start + MAX_BATCH]
@@ -184,15 +216,26 @@ def sync_log(kind: str, current: dict[str, dict], *, address: str, token: str, d
             else:
                 sent[item["id"]] = {"digest": _digest(item), "skeleton": _skeleton(kind, item)}
         state[key] = sent  # committed per accepted batch, so a failure resends only the rest
-    return f"{kind}: sent {len(pending) - len(removed)}, deleted {len(removed)}, unchanged {unchanged}"
+    if identity is not None:
+        state[store_key] = identity
+    line = f"{kind}: sent {len(pending) - len(removed)}, deleted {len(removed)}, unchanged {unchanged}"
+    return line + (f", a new {_LABELS[kind]} store: {len(retired)} earlier kept in Luma Cloud" if retired else "")
+
+
+_LABELS = {"messages": "messages", "calls": "calls"}
+_APPS = {"messages": "Messages", "calls": "Phone"}
+
+
+def _store(kind: str, environment: dict[str, str] | None):
+    return (messages_path(environment), message_items) if kind == "messages" else (calls_path(environment), call_items)
 
 
 def sync_messages_and_calls(*, address: str, token: str, device_id: str, http, state: dict, scope: str,
                             data_directory: Path, environment: dict[str, str] | None = None,
-                            dry_run: bool = False) -> list[str]:
+                            dry_run: bool = False, accept_drop: bool = False) -> list[str]:
     lines = []
-    for kind, path, load in (("messages", messages_path(environment), message_items),
-                             ("calls", calls_path(environment), call_items)):
+    for kind in SERVICES:
+        path, load = _store(kind, environment)
         if not explicitly_enabled(data_directory, kind):
             lines.append(f"{kind}: off")
             continue
@@ -200,7 +243,8 @@ def sync_messages_and_calls(*, address: str, token: str, device_id: str, http, s
             # A vanished store is not an emptied one: never tombstone history for it.
             raise MessageSyncError(f"refusing to sync {kind}: {path} is missing but history was sent before")
         lines.append(sync_log(kind, load(path), address=address, token=token, device_id=device_id,
-                              http=http, state=state, scope=scope, dry_run=dry_run))
+                              http=http, state=state, scope=scope, dry_run=dry_run, path=path,
+                              accept_drop=accept_drop))
     return lines
 
 
@@ -214,22 +258,26 @@ def _device_id(environment: dict[str, str] | None) -> str:
 
 def _run(kind: str, *, address: str, token: str, http, state: dict, scope: str,
          environment: dict[str, str] | None = None, remote_changed: bool = False,
-         device_id: str | None = None, data_directory: Path | None = None) -> str:
+         device_id: str | None = None, data_directory: Path | None = None, accept_drop: bool = False) -> str:
     # connect_sync only calls this when the switch is on; the stored setting is
     # checked again here so a caller that forgets the switch still sends nothing.
     from .connect_sync import connect_data_directory
     directory = data_directory or connect_data_directory(environment)
     if not explicitly_enabled(directory, kind):
         return f"{kind}: off"
-    path, load = (messages_path(environment), message_items) if kind == "messages" else (calls_path(environment), call_items)
+    path, load = _store(kind, environment)
     if not path.exists() and any(not entry.get("deleted") for entry in state.get(f"{scope}|{kind}|sent", {}).values()):
         raise MessageSyncError(f"refusing to sync {kind}: {path} is missing but history was sent before")
     device = device_id or _device_id(environment)
-    sent = sync_log(kind, load(path), address=address, token=token, device_id=device, http=http, state=state, scope=scope)
+    current = load(path)
+    sent = sync_log(kind, current, address=address, token=token, device_id=device, http=http, state=state, scope=scope,
+                    path=path, accept_drop=accept_drop)
     if sent.endswith("off on the hub"):
         return sent
+    restart = bool(state.get(f"{scope}|{kind}|restart-pull"))
     received = receive_log(kind, address=address, token=token, device_id=device, http=http, scope=scope,
-                           environment=environment)
+                           environment=environment, local_ids=set(current), restart=restart)
+    state.pop(f"{scope}|{kind}|restart-pull", None)
     return sent if received.endswith("off on the hub") else f"{sent}, {received}"
 
 
@@ -306,13 +354,19 @@ def _apply(connection: sqlite3.Connection, kind: str, item: dict) -> None:
 
 
 def receive_log(kind: str, *, address: str, token: str, device_id: str, http, scope: str,
-                environment: dict[str, str] | None = None) -> str:
-    """Pull every change after this device's cursor into the cloud history cache."""
+                environment: dict[str, str] | None = None, local_ids: set[str] | None = None,
+                restart: bool = False) -> str:
+    """Pull every change after this device's cursor into the cloud history cache.
+
+    This device's own rows are skipped while its store holds them. Rows it sent
+    from a store it no longer has (``local_ids`` lacks them) are history like
+    any other device's; ``restart`` reads the whole log again to find them.
+    """
     if kind not in SERVICES:
         raise ValueError(kind)
     connection = _open_cache(environment, scope)
     try:
-        row = connection.execute("SELECT value FROM meta WHERE key=?", (f"{kind}-cursor",)).fetchone()
+        row = None if restart else connection.execute("SELECT value FROM meta WHERE key=?", (f"{kind}-cursor",)).fetchone()
         cursor = int(row[0]) if row else 0
         received = 0
         for _page in range(MAX_PAGES):
@@ -326,7 +380,7 @@ def receive_log(kind: str, *, address: str, token: str, device_id: str, http, sc
             for item in items:
                 if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                     raise MessageSyncError(f"the hub sent an unreadable {kind} entry")
-                if item.get("device_id") == device_id:
+                if item.get("device_id") == device_id and (local_ids is None or item["id"] in local_ids):
                     continue  # this device's own history is in its own store
                 _apply(connection, kind, item)
                 received += 1

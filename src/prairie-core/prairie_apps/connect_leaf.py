@@ -13,7 +13,13 @@ removal of each kept. The source of truth applies the same rules
 (sync-collections.mjs, `leaf-books`), so a race between devices still merges.
 
 A record for a book this device does not have waits in `synced_books` and is
-applied when the book arrives, rather than being mistaken for a removal.
+applied when the book arrives, rather than being mistaken for a removal. On a
+device without a Leaf library yet, the records wait in a library file holding
+only `synced_books`; Leaf's own schema adds its tables around it on first run.
+A book removed from this device keeps its record for the others: removing a
+book is never a removal from the account (``keeps_removed``). Its title and
+author are the account's once it has the book, and so is its shelf on a Leaf
+without shelf times (``sticky``), so no two devices trade values forever.
 """
 
 from __future__ import annotations
@@ -47,7 +53,8 @@ def _has(connection: sqlite3.Connection, table: str, column: str | None = None) 
 def _records(connection: sqlite3.Connection) -> list[tuple[str, dict]]:
     shelf_at = _has(connection, "books", "shelf_at")
     items: dict[str, dict] = {}
-    for row in connection.execute("SELECT * FROM books ORDER BY id"):
+    rows = connection.execute("SELECT * FROM books ORDER BY id") if _has(connection, "books") else ()
+    for row in rows:
         highlights = [
             {"id": h["id"], "updated": float(h["updated_at"]), "deleted": bool(h["deleted"]), "range": h["range"],
              "colour": h["colour"], "text": h["text"][:4000], "note": h["note"][:8000]}
@@ -64,7 +71,7 @@ def _records(connection: sqlite3.Connection) -> list[tuple[str, dict]]:
         items[row["id"]] = {
             "book": row["id"], "title": row["title"][:400], "author": ", ".join(authors)[:400],
             "shelf": row["shelf"] if row["shelf"] in SHELVES else "new",
-            "shelf_at": float(row["shelf_at"]) if shelf_at else 0.0,
+            "shelf_at": float(row["shelf_at"] or 0) if shelf_at else 0.0,
             "position": position, "highlights": highlights, "bookmarks": bookmarks,
         }
     if _has(connection, "synced_books"):
@@ -75,6 +82,25 @@ def _records(connection: sqlite3.Connection) -> list[tuple[str, dict]]:
                 except ValueError:
                     continue
     return sorted(items.items())
+
+
+def sticky(path: Path) -> tuple[str, ...]:
+    """Fields this Leaf offers with a book but never takes from the account:
+    the title and author come from the book here, and a Leaf without shelf
+    times cannot take a shelf (the newest wins), so its shelf is said once."""
+    connection = _connect(path)
+    if connection is None:
+        return ("title", "author")
+    try:
+        held = _has(connection, "books", "shelf_at") or not _has(connection, "books")
+    except sqlite3.Error:
+        held = True
+    finally:
+        connection.close()
+    return ("title", "author") if held else ("title", "author", "shelf", "shelf_at")
+
+
+_SYNCED_BOOKS = "CREATE TABLE IF NOT EXISTS synced_books (book_id TEXT PRIMARY KEY, data TEXT NOT NULL)"
 
 
 def _fingerprint(items) -> bytes:
@@ -95,16 +121,27 @@ def read(path: Path):
 
 
 def write(path: Path, items, expected: bytes) -> bool:
-    connection = _connect(path)
-    if connection is None:
-        return not items
+    if not path.exists():
+        if not items:
+            return True
+        # No Leaf library on this device yet: keep the records for when it has one.
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    connection = sqlite3.connect(path, timeout=10)
+    connection.row_factory = sqlite3.Row
     try:
         with connection:
             connection.execute("BEGIN IMMEDIATE")
+            # Records for books this device does not have (any more) wait here;
+            # Leaf's own schema has the same table.
+            connection.execute(_SYNCED_BOOKS)
             if _fingerprint(_records(connection)) != expected:
                 return False   # Leaf changed something meanwhile: next round
             for book_id, data in items:
                 apply_record(connection, book_id, data)
+            if _has(connection, "synced_books"):
+                # A waiting record the account no longer has is gone, not new.
+                kept = [book_id for book_id, _data in items]
+                connection.execute(f"DELETE FROM synced_books WHERE book_id NOT IN ({','.join('?' * len(kept))})", kept)
         return True
     except sqlite3.Error:
         return False
@@ -124,7 +161,8 @@ def apply_record(connection: sqlite3.Connection, book_id: str, data: dict) -> No
 
 
 def _apply(connection: sqlite3.Connection, book_id: str, data: dict) -> None:
-    row = connection.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+    row = (connection.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+           if _has(connection, "books") else None)
     if row is None:
         if _has(connection, "synced_books"):
             connection.execute("INSERT INTO synced_books (book_id, data) VALUES (?, ?) "
