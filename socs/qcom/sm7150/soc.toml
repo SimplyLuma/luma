@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Shared configuration for every device on the Qualcomm SM7150 (surya) family.
+# A device on this SoC sets `soc = "qcom/sm7150"` and only declares what differs.
+schema = 1
+vendor = "qcom"
+family = "sm7150"
+name = "Qualcomm SM7150 (Snapdragon 732G)"
+arch = "aarch64"
+part_numbers = ["SM7150-AC"]
+
+[kernel]
+# The sm7150 family branch is not in SimplyLuma/linux yet (see tracking issue).
+# sm7150-mainline's 7.2.x rebased onto the Luma base.
+repository = "https://gitlab.com/simplyluma/linux"
+branch = "sm7150"
+upstream = "https://github.com/sm7150-mainline/linux"
+dts_directory = "arch/arm64/boot/dts/qcom"
+
+[boot]
+# Android bootloader (ABL) defaults for this family. Devices may override.
+format = "android-boot-v2"
+page_size = 4096
+slots = "a-only"
+dtb_in_boot_image = true
+
+[boot.offsets]
+base = 0x00000000
+kernel = 0x00008000
+ramdisk = 0x01000000
+second = 0x00000000
+tags = 0x00000100
+dtb = 0x01f00000
+
+[firmware]
+# Device firmware lives under this path on the phone, never in git.
+directory = "qcom/sm7150"
