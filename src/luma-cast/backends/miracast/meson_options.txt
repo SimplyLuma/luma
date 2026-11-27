@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Project Luma contributors
+
+option('systemd_user_unit_dir', type: 'string', value: '',
+  description: 'Directory for the systemd user unit (default: prefix/lib/systemd/user)')
+option('cast_slice', type: 'string', value: 'luma-background-essential.slice',
+  description: 'The slice the luma-cast core and its backends run in')
+option('firewalld_zone_dir', type: 'string', value: '',
+  description: 'Directory for the firewalld zone (default: prefix/lib/firewalld/zones)')

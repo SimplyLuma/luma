@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Luma Cast: AirPlay backend
+Documentation=https://projectluma.org/developer/platform/cast
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Cast1.Backend.AirPlay
+ExecStart=/usr/bin/luma-cast-airplay --serve
+# luma-cast decides about restarts (backend contract section 1).
+Restart=no
+Slice=luma-background-essential.slice
+MemoryHigh=192M
+MemoryMax=384M
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+KillMode=mixed
+TimeoutStopSec=3

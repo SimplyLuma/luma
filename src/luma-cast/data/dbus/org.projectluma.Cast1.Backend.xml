@@ -1,0 +1,101 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<node>
+  <!--
+    Internal interface between the luma-cast core and its protocol backends.
+    Backends own a bus name listed in /usr/share/luma-cast/backends/<name>.backend
+    and export /org/projectluma/Cast1/Backend. Only the core calls it. Contract:
+    docs/architecture/luma-cast-backends.md. Dictionaries may gain keys within
+    version 1; both sides ignore keys they do not know.
+  -->
+  <interface name="org.projectluma.Cast1.Backend">
+    <property name="Version" type="u" access="read"/>
+    <property name="Protocols" type="as" access="read"/>
+    <property name="Capabilities" type="a{sv}" access="read"/>
+    <property name="Discovering" type="b" access="read"/>
+    <property name="Available" type="b" access="read"/>
+    <property name="UnavailableReason" type="s" access="read"/>
+
+    <method name="StartDiscovery">
+      <arg name="options" type="a{sv}" direction="in"/>
+    </method>
+    <method name="StopDiscovery"/>
+    <method name="GetEndpoints">
+      <arg name="endpoints" type="a{sa{sv}}" direction="out"/>
+    </method>
+    <method name="Connect">
+      <arg name="endpoint_id" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg name="session" type="o" direction="out"/>
+    </method>
+    <method name="ForgetEndpoint">
+      <arg name="endpoint_id" type="s" direction="in"/>
+    </method>
+
+    <signal name="EndpointAdded">
+      <arg name="endpoint_id" type="s"/>
+      <arg name="info" type="a{sv}"/>
+    </signal>
+    <signal name="EndpointChanged">
+      <arg name="endpoint_id" type="s"/>
+      <arg name="info" type="a{sv}"/>
+    </signal>
+    <signal name="EndpointRemoved">
+      <arg name="endpoint_id" type="s"/>
+    </signal>
+  </interface>
+
+  <interface name="org.projectluma.Cast1.BackendSession">
+    <property name="Endpoint" type="s" access="read"/>
+    <property name="State" type="s" access="read"/>
+    <property name="Receiver" type="a{sv}" access="read"/>
+
+    <method name="StartStream">
+      <annotation name="org.gtk.GDBus.C.UnixFD" value="true"/>
+      <arg name="stream" type="a{sv}" direction="in"/>
+    </method>
+    <method name="UpdateStream">
+      <arg name="stream" type="a{sv}" direction="in"/>
+    </method>
+    <method name="SubmitAuth">
+      <arg name="prompt_id" type="s" direction="in"/>
+      <arg name="response" type="a{sv}" direction="in"/>
+    </method>
+    <method name="LoadMedia">
+      <arg name="media" type="a{sv}" direction="in"/>
+    </method>
+    <method name="MediaControl">
+      <arg name="action" type="s" direction="in"/>
+      <arg name="arguments" type="a{sv}" direction="in"/>
+    </method>
+    <method name="Stop"/>
+
+    <signal name="Connected">
+      <arg name="receiver" type="a{sv}"/>
+    </signal>
+    <signal name="AuthRequested">
+      <arg name="prompt_id" type="s"/>
+      <arg name="kind" type="s"/>
+      <arg name="details" type="a{sv}"/>
+    </signal>
+    <signal name="AuthCancelled">
+      <arg name="prompt_id" type="s"/>
+      <arg name="reason" type="s"/>
+    </signal>
+    <signal name="KeyframeRequested"/>
+    <signal name="BitrateHint">
+      <arg name="bits_per_second" type="u"/>
+    </signal>
+    <signal name="Stats">
+      <arg name="stats" type="a{sv}"/>
+    </signal>
+    <signal name="MediaStatus">
+      <arg name="status" type="a{sv}"/>
+    </signal>
+    <signal name="Ended">
+      <arg name="code" type="s"/>
+      <arg name="message" type="s"/>
+    </signal>
+  </interface>
+</node>

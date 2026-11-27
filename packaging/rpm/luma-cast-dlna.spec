@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: MPL-2.0
+%global backenddir %{_prefix}/lib/luma-cast/backends/dlna
+
+Name:           luma-cast-dlna
+Version:        0.1.0
+Release:        1.luma.1%{?dist}
+Summary:        DLNA fallback backend for Luma Cast
+
+# Luma-original OS service code (ADR-034). gmrender-resurrect is used only as
+# a separate test receiver and is not part of this package.
+License:        MPL-2.0
+URL:            https://projectluma.org
+Source0:        %{name}-%{version}.tar.gz
+
+BuildArch:      noarch
+BuildRequires:  python3-devel
+BuildRequires:  python3-pytest
+BuildRequires:  python3-gobject-base
+BuildRequires:  systemd-rpm-macros
+
+Requires:       luma-cast
+Supplements:    luma-cast
+Enhances:       luma-cast
+Requires:       python3
+Requires:       python3-gobject-base
+Requires:       gstreamer1
+Requires:       gstreamer1-plugins-base
+# h264parse, aacparse, mpegtsmux
+Requires:       gstreamer1-plugins-bad-free
+Requires:       gstreamer1-plugins-good
+Requires:       luma-cast-backend-common = %{version}-%{release}
+# AAC encoding when the core sends PCM
+Recommends:     gstreamer1-plugins-bad-free-extras
+
+%description
+The DLNA fallback backend for Luma Cast. It finds UPnP/DLNA media renderers
+with SSDP, plays media URLs on them, and, for renderers that nothing better
+reaches, shows the screen as a live MPEG-TS stream several seconds behind.
+Luma ranks it below Google Cast, AirPlay and Miracast for the same device.
+
+%package -n luma-cast-backend-common
+Summary:        Shared Python helper for Luma Cast protocol backends
+License:        MPL-2.0
+BuildArch:      noarch
+Requires:       python3-gobject-base
+
+%description -n luma-cast-backend-common
+luma_cast_backend implements the backend side of the luma-cast core's
+internal D-Bus contract (org.projectluma.Cast1.Backend): bus name, object
+export, typed dictionaries, file-descriptor hand-off, the core-only caller
+rule and the idle exit, plus the LCF1 frame reader and test tools.
+
+%prep
+%autosetup -n %{name}-%{version}
+
+%build
+# Pure Python.
+
+%install
+install -d %{buildroot}%{backenddir} %{buildroot}%{python3_sitelib}
+cp -r dlna/luma_cast_dlna %{buildroot}%{backenddir}/
+cp -r common/luma_cast_backend %{buildroot}%{python3_sitelib}/
+install -d %{buildroot}%{_libexecdir}/luma-cast
+cat > %{buildroot}%{_libexecdir}/luma-cast/luma-cast-dlna <<'EOF'
+#!/usr/bin/python3 -sP
+import sys
+sys.path.insert(0, "%{backenddir}")
+from luma_cast_dlna.__main__ import main
+sys.exit(main())
+EOF
+chmod 0755 %{buildroot}%{_libexecdir}/luma-cast/luma-cast-dlna
+install -Dpm0644 dlna/data/dlna.backend %{buildroot}%{_datadir}/luma-cast/backends/dlna.backend
+install -Dpm0644 dlna/data/org.projectluma.Cast1.Backend.DLNA.service \
+    %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Cast1.Backend.DLNA.service
+install -Dpm0644 dlna/data/luma-cast-backend-dlna.service \
+    %{buildroot}%{_userunitdir}/luma-cast-backend-dlna.service
+%py_byte_compile %{python3} %{buildroot}%{backenddir}
+%py_byte_compile %{python3} %{buildroot}%{python3_sitelib}/luma_cast_backend
+
+%check
+cd dlna
+PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m pytest -q -p no:cacheprovider tests/test_dlna.py
+
+%files
+%license LICENSES/MPL-2.0.txt
+%doc dlna/README.md
+%{backenddir}/
+%dir %{_prefix}/lib/luma-cast
+%dir %{_prefix}/lib/luma-cast/backends
+%dir %{_libexecdir}/luma-cast
+%{_libexecdir}/luma-cast/luma-cast-dlna
+%dir %{_datadir}/luma-cast
+%dir %{_datadir}/luma-cast/backends
+%{_datadir}/luma-cast/backends/dlna.backend
+%{_datadir}/dbus-1/services/org.projectluma.Cast1.Backend.DLNA.service
+%{_userunitdir}/luma-cast-backend-dlna.service
+
+%files -n luma-cast-backend-common
+%license LICENSES/MPL-2.0.txt
+%{python3_sitelib}/luma_cast_backend/
+
+%changelog
+* Tue Sep 15 2026 Project Luma <dev@projectluma.org> - 0.1.0-1.luma.1
+- DLNA fallback backend for Luma Cast (ADR-034): SSDP discovery, media
+  playback and live MPEG-TS screen streaming.
+- luma-cast-backend-common: the shared backend helper.

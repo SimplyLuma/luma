@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Project Luma contributors
+[Backend]
+Name=miracast
+BusName=org.projectluma.Cast1.Backend.Miracast
+Protocols=miracast;ms-mice
