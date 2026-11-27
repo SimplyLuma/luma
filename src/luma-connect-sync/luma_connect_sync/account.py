@@ -298,7 +298,8 @@ class Account:
             return
         self._keep(bundle)
 
-    def rekey(self, exclude: set[str] | None = None, new_recovery: bytes | None = None) -> tuple[int, list[str] | None]:
+    def rekey(self, exclude: set[str] | None = None, new_recovery: bytes | None = None,
+              why: str = "removed") -> tuple[int, list[str] | None]:
         """Remove devices: a new account key for the members that remain, new zone key generations for new writes.
 
         Members come from the signed bundle and statements, never from the Hub's list (review H2). If a removed
@@ -381,7 +382,7 @@ class Account:
         if words:
             self.keystore.put(self.device, "recovery", " ".join(words).encode())
             # Never silent (review S1): the person is asked to write the new words down until they have seen them.
-            self.local.put("recovery_replaced", {"epoch": new.epoch, "at": int(time.time())})
+            self.local.put("recovery_replaced", {"epoch": new.epoch, "at": int(time.time()), "why": why})
         return new.epoch, words
 
     def _left_out(self, bundle, members: dict) -> set[str]:
@@ -417,7 +418,7 @@ class Account:
         for device in sorted(late):
             self.local.put("removed", sorted(set(self.local.get("removed", [])) | {crypto.removal(device, members[device]["sign"])}))
             self.hub.revoke(device)
-        epoch, words = self.rekey(late, crypto.new_recovery_entropy())
+        epoch, words = self.rekey(late, crypto.new_recovery_entropy(), why="asked")
         if not words:
             raise SyncStateError("busy", "Another device changed the keys at the same moment. Try again.")
         return epoch, words, sorted(before - set(self.members(self.bundle())))

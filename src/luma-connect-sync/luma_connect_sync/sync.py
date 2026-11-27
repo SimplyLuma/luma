@@ -53,6 +53,16 @@ def device_class() -> str:
     return "computer"
 
 
+
+def recovery_notice(replaced: dict) -> dict:
+    """The "new recovery key" notice. why: "asked" (recovery-key --replace, Settings' Replace…) or "removed" (the
+    device that kept it went; older notices carry no why)."""
+    why = replaced.get("why", "removed")
+    detail = "You made a new recovery key. " if why == "asked" else \
+        "Your recovery key was replaced when the device that kept it was removed. "
+    return {"reason": "new_recovery_key", "at": replaced.get("at"), "why": why,
+            "detail": detail + "Write down the new one; the old words no longer work."}
+
 class Sync:
     def __init__(self, apps=None) -> None:
         registration = load_registration()
@@ -397,9 +407,7 @@ class Sync:
             attention = {"reason": "revoked", "detail": last.get("detail", ""), "at": last.get("since", last.get("at"))}
         elif replaced:
             # Review S1: never silent. Shown until the person reads the new words (RevealRecoveryKey) and acknowledges.
-            attention = {"reason": "new_recovery_key", "at": replaced.get("at"),
-                         "detail": "Your recovery key was replaced when the device that kept it was removed. "
-                                   "Write down the new one; the old words no longer work."}
+            attention = recovery_notice(replaced)
         elif last.get("code") in {"keys_unreadable", "not_enabled"}:
             attention = {"reason": last["code"], "detail": last.get("detail", "")}
         elif last.get("code") == "quota":

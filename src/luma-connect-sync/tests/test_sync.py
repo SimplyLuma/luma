@@ -22,6 +22,7 @@ from luma_connect_sync import appdata, crypto
 from luma_connect_sync.account import SyncStateError
 from luma_connect_sync.hub import HubError
 from fake_hub import FakeHub, serve
+from luma_connect_sync.sync import recovery_notice
 
 CANARY = os.environ.get("LUMA_SYNC_CANARY") or "luma-canary-" + uuid.uuid4().hex
 
@@ -150,6 +151,9 @@ class KeyTests(Base):
         b.engine.fetch("apps")
         self.assertEqual(b.engine.get("apps", "flatpak:org.example.One")[1]["id"], "org.example.One", "data stays readable")
         self.assertTrue(a.local.get("recovery_replaced"), "the person is asked to write the new words down")
+        attention = recovery_notice(a.local.get("recovery_replaced"))
+        self.assertEqual((attention["reason"], attention["why"]), ("new_recovery_key", "asked"))
+        self.assertTrue(attention["detail"].startswith("You made a new recovery key."), "no removal it didn't have")
         with self.assertRaises(SyncStateError):
             c.account.join_with_recovery(pending.words)
         c.account.join_with_recovery(words)
