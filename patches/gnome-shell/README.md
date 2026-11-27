@@ -1058,3 +1058,15 @@ for a minute after unlock or resume, Connect Sync's `ContinueOfferChanged`
 again, so a device that woke before its network still gets the offer. The
 device's own snapshot is read before the question, so one written while the
 answer waits for the network doesn't hide the offer.
+
+`0408-status-island-centred-on-40px-tiles.patch`: the status island's
+controls take the island's 44 px content box instead of a fixed 50 px (the
+two 25 px rows of a 45 px tile's island, before 0398); along a horizontal
+shelf the slots ask no minimum height and the rows centre on the box, on
+whole pixels. Before, the grid, the Well and its divider sat 3 px below the
+island's centre and the divider ran 6 px past the box. The Well's row
+(`LumaWellLayout`) spaces only children that take room: the zero-wide host
+and an extension indicator that draws nothing no longer add 3 px each
+before the divider. `src/luma-shell-presentation/launcherFolders.js` draws
+the dock's folder tiles and All apps button at `DASH_TILE_SIZE` (they were
+45 px in a 40 px row: 2.5 px low). Measured headless at scale 1 and 2.
