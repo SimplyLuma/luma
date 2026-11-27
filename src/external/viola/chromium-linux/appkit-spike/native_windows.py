@@ -103,13 +103,19 @@ class NativeWindows:
         window.page_input.on_motion = window.responsive.pointer_moved
         from native_dialogs import NativeDialogs
         context['dialogs'] = NativeDialogs(window)
+        from native_fullscreen import NativeFullscreen
         from native_page_editing import NativePageEditing
+        context['fullscreen'] = NativeFullscreen(window)
         context['editing'] = NativePageEditing(window)
         def session_changed():
             context['dialogs'].sync()
+            context['fullscreen'].session_changed()
             context['editing'].session_changed()
+        def session_attached(session):
+            context['fullscreen'].attached(session)
+            context['editing'].attached(session)
         window.page_input.on_session_changed = session_changed
-        window.page_input.on_session_attached = context['editing'].attached
+        window.page_input.on_session_attached = session_attached
         return context
 
     def event(self, event):
@@ -127,8 +133,9 @@ class NativeWindows:
                                   owner['window'].page_input.page_event(packet)
                                   if not owner['closed'] else False)
         if event.get('method') == 'Runtime.bindingCalled':
+            from native_fullscreen import BINDING as FULLSCREEN
             from native_page_editing import BINDING as EDITING
-            part = {EDITING: 'editing'}.get(event.get('params', {}).get('name'))
+            part = {FULLSCREEN: 'fullscreen', EDITING: 'editing'}.get(event.get('params', {}).get('name'))
             if part:
                 for context in tuple(self.contexts.values()):
                     if not context['closed'] and part in context:
