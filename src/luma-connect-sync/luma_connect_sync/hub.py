@@ -80,11 +80,17 @@ def load_registration(path: Path | None = None) -> Registration | None:
     return Registration(str(data["device_id"]), str(data["token"]), hub, str(data.get("name") or ""))
 
 
+def paused_message(seconds: float) -> str:
+    return "Sync paused until " + time.strftime("%H:%M", time.localtime(time.time() + seconds + 59)) + "."
+
+
 class Hub:
     def __init__(self, registration: Registration, timeout: float = TIMEOUT) -> None:
         self.registration = registration
         self.timeout = timeout
         self.requests = 0
+        # The Hub said "too many": every request waits until then (no thread keeps asking), monotonic seconds.
+        self.paused_until = 0.0
         # Signs requests that change something with this device's key (set by Account); see crypto.request_message.
         self.signer: Callable[[bytes], bytes] | None = None
 
@@ -104,6 +110,9 @@ class Hub:
             headers["X-Luma-Sync-Time"] = str(at)
             headers["X-Luma-Sync-Signature"] = b64(self.signer(request_message(self.device, method, relative, at, data or b"")))
         request = Request(url, data=data, method=method, headers=headers)
+        left = self.paused_until - time.monotonic()
+        if left > 0:
+            raise HubError(429, paused_message(left), "rate_limited", retry_after=int(left) + 1)
         self.requests += 1
         try:
             with _OPENER.open(request, timeout=timeout or self.timeout) as response:
@@ -119,6 +128,11 @@ class Hub:
                 body = {}
             message = str(body.get("error") or body.get("message") or f"The Hub answered {error.code}.")
             retry = int(error.headers.get("Retry-After") or body.get("retry_after") or 0) if error.code == 429 else 0
+            if error.code == 429:
+                # Never "busy": the device used its share for now. Everything here waits until the Hub says.
+                retry = max(retry, 5)
+                self.paused_until = time.monotonic() + retry
+                message = paused_message(retry)
             raise HubError(error.code, message, str(body.get("code") or ""), body, retry) from None
         except (URLError, TimeoutError, socket.timeout, ConnectionError, OSError) as error:
             raise Offline(f"The Hub could not be reached ({getattr(error, 'reason', error)}).") from None

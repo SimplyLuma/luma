@@ -96,6 +96,8 @@ class Service:
         self._suspend_snapshot = threading.Event()
         self._change_timer = 0
         self._change_first = 0.0
+        self._publish_timer = 0
+        self._last_publish = -1e9
         self._gate_timer = 0
         self._settle_timer = 0
         self._fresh_wanted = False
@@ -146,8 +148,20 @@ class Service:
                 log.exception("Settings sync failed")
             self._flush_events()
 
+    def _log_rate(self) -> None:
+        """Hub requests in the last 10 minutes, every 10 minutes (the Hub allows 3600 an hour per device)."""
+        if self.sync is None:
+            return
+        now = time.monotonic()
+        if now - self._rate_at >= 600:
+            if self._rate_at:
+                log.info("Hub requests: %d in %.0f min", self.sync.hub.requests - self._rate_count, (now - self._rate_at) / 60)
+            self._rate_at, self._rate_count = now, self.sync.hub.requests
+
     def worker(self) -> None:
+        self._rate_at, self._rate_count = 0.0, 0
         while not self.stop.is_set():
+            self._log_rate()
             try:
                 if self.sync is None:
                     self._try_sign_in()
@@ -778,7 +792,17 @@ class Service:
         if reason == "suspend":
             self._suspend_snapshot.set()
             return          # sent by _before_sleep, under the inhibitor
+        wait = self._last_publish + handoff.PUBLISH_MIN_SECONDS - time.monotonic()
+        if reason in handoff.LEAVING or wait <= 0:
+            self.pool.submit(self._publish_continue, reason)
+        elif not self._publish_timer:
+            # The newest snapshot then, once: publish reads the snapshot file when it runs.
+            self._publish_timer = GLib.timeout_add(int(wait * 1000) + 1, self._publish_due, reason)
+
+    def _publish_due(self, reason: str) -> bool:
+        self._publish_timer = 0
         self.pool.submit(self._publish_continue, reason)
+        return False
 
     def _publish_continue(self, why: str) -> str:
         if not self._continue_ready():
@@ -790,10 +814,21 @@ class Service:
             self.handoff.pending = True
             log.info("continue: offline after a %s snapshot; it goes out when the network is back", why)
             return "offline"
+        except HubError as error:
+            if error.status != 429:
+                log.exception("continue: publishing after a %s snapshot failed", why)
+                return "failed"
+            self.handoff.pending = True
+            if not self._publish_timer:
+                self._publish_timer = GLib.timeout_add((error.retry_after or 60) * 1000, self._publish_due, why)
+            log.info("continue: %s", error)
+            return "paused"
         except Exception:  # noqa: BLE001 - logged; the next snapshot or cycle tries again
             log.exception("continue: publishing after a %s snapshot failed", why)
             return "failed"
         self.handoff.pending = False
+        if result == "published":
+            self._last_publish = time.monotonic()
         if result != "current":
             log.info("continue: %s after a %s snapshot (%d ms)", result, why, (time.monotonic() - started) * 1000)
         return result

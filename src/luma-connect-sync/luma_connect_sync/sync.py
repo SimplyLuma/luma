@@ -79,7 +79,8 @@ class Sync:
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
-        self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device, self.devices)
+        self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device,
+                                           lambda: self.devices(fresh=False))   # as of the last cycle: no request per publish
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
         self._watcher = None
         self.events: list[tuple[str, tuple]] = []
@@ -210,6 +211,8 @@ class Sync:
                 if error.code == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
                     return self._record("attention", "Sync isn't open to this account yet. Everything on this device stays.",
                                         code="not_enabled")
+                if error.status == 429:
+                    return self._record("syncing", str(error), code="rate_limited")
                 raise
             except SyncStateError as error:
                 return self._record("attention", str(error), code=error.code)
@@ -268,7 +271,7 @@ class Sync:
                 if error.code == "rekey_pending":
                     return self._record("syncing", "Replacing keys after a device was removed.")
                 if error.status == 429:
-                    return self._record("syncing", "Waiting for the Hub.", code="rate_limited")
+                    return self._record("syncing", str(error), code="rate_limited")
                 raise
             finally:
                 self.engine.listing_fresh = False
@@ -509,10 +512,10 @@ class Sync:
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
                 "join_requests_held": self.local.get("join_requests_held", 0)}
 
-    def devices(self) -> list[dict]:
+    def devices(self, fresh: bool = True) -> list[dict]:
         if not self.account.activated():
             return []
-        hub = self.account.state()
+        hub = self.account.state(fresh=fresh)
         return [{"device": d["device"], "name": d["name"], "class": d.get("class", "computer"), "state": d["state"],
                  "this_device": d["device"] == self.hub.device, "last_sync": (d.get("last_seen_at") or 0) // 1000 or None}
                 for d in hub["devices"] if d["state"] != "revoked"]
