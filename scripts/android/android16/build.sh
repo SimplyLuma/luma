@@ -44,7 +44,30 @@ lld="$PWD/prebuilts/clang/host/linux-x86/$clangver/bin/ld.lld"
 [ -x "$lld" ] || { echo "no prebuilt ld.lld at $lld"; exit 1; }
 ln -sf "$lld" /usr/bin/ld.lld
 bash /luma/scripts/android/android16/mesa-host-tools.sh "$PWD/external/mesa3d" /out/mesa-host-tools
+# The build server's project folders carry default POSIX ACLs (other::---). Staged files inherit them, mkfs
+# copies them into the images, and inside Android they override the fs_config modes, so non-root services
+# cannot exec their binaries. Strip them from the product tree before staging and check after.
+acls() { python3 - "$1" "$2" <<'PY'
+import os, sys
+root, mode = sys.argv[1], sys.argv[2]
+n = 0
+for d, dirs, files in os.walk(root):
+    for p in [d] + [os.path.join(d, f) for f in files]:
+        for a in ("system.posix_acl_access", "system.posix_acl_default"):
+            try:
+                if mode == "strip": os.removexattr(p, a, follow_symlinks=False)
+                else: os.getxattr(p, a, follow_symlinks=False)
+                n += 1
+            except OSError: pass
+print(f"posix ACLs {mode}: {n} under {root}")
+sys.exit(1 if mode == "check" and n else 0)
+PY
+}
+mkdir -p out/target/product
+acls out/target/product strip
+umask 022
 m -j"${JOBS:-12}" systemimage vendorimage
+acls "$ANDROID_PRODUCT_OUT" check || { echo "staged files still carry POSIX ACLs"; exit 1; }
 out=$ANDROID_PRODUCT_OUT
 # get_build_var does not report BUILD_FINGERPRINT; check what the image really carries.
 if grep -h 'build.fingerprint=' "$out"/system/build.prop "$out"/vendor/build.prop | grep -q '=google/'; then
