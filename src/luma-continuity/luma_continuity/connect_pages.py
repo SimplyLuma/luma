@@ -42,7 +42,7 @@ STYLE = '''
 .cn-dev:hover, .cn-tile:hover { background: alpha(currentColor, .08); }
 .cn-dev.me { box-shadow: inset 0 0 0 1.5px @accent_bg_color; }
 .cn-dic { min-width: 38px; min-height: 38px; border-radius: 11px; background: alpha(currentColor, .07); margin-bottom: 8px; }
-.cn-on { min-width: 10px; min-height: 10px; border-radius: 5px; background: alpha(currentColor, .35); }
+.cn-on { min-width: 10px; min-height: 10px; border-radius: 5px; margin: 0 -2px 6px 0; background: alpha(currentColor, .35); }
 .cn-on.on { background: @success_color; }
 .cn-dev-name, .cn-tile-name { font-size: 13px; font-weight: 600; }
 .cn-dev-line, .cn-tile-line { font-size: 11.5px; }
@@ -217,6 +217,10 @@ class OverviewMixin:
                       margin_start=14 if phone else 28, margin_end=14 if phone else 28)
         box.add_css_class("cn-page-box")
         scroller.set_child(Adw.Clamp(maximum_size=760, tightening_threshold=600, child=box))
+        back = self._back() if self.ov_place != "home" else None
+        if back is not None:          # phone: Back sits top left (the places are the drawer)
+            back.set_halign(Gtk.Align.START)
+            box.append(back)
         return scroller, box
 
     def _ov_group(self, box: Gtk.Box, title: str | None, *, cols: bool = False) -> Adw.PreferencesGroup:
@@ -293,7 +297,7 @@ class OverviewMixin:
         tile.add_css_class("cn-dic")
         tile.append(Gtk.Image(icon_name=ic(card["icon"]), pixel_size=20, hexpand=True, vexpand=True))
         icon.set_child(tile)
-        dot = Gtk.Box(halign=Gtk.Align.END, valign=Gtk.Align.END, margin_end=-2, margin_bottom=6)
+        dot = Gtk.Box(halign=Gtk.Align.END, valign=Gtk.Align.END)
         dot.add_css_class("cn-on")
         if card["online"]:
             dot.add_css_class("on")

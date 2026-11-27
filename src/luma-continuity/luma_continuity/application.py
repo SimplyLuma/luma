@@ -845,14 +845,14 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.sidebar.append_footer(self.sidebar_status)
         self.content_bin=Adw.Bin(vexpand=True,hexpand=True)
         content=Island();content.append(self.content_bin);content.set_name('cn-island')
-        from luma_appkit import ActionCenter
-        self.ov_center=ActionCenter().attach(self.content_bin);self.ov_center.set_name('cn-action-bar');self.ov_center.set_visible(False)
         self.split=IslandSplitView(collapsed=self.compact,show_content=not self.compact)
         self.split.set_sidebar_width_unit(Adw.LengthUnit.PX)
         self.split.set_min_sidebar_width(187);self.split.set_max_sidebar_width(187)
         self.split.set_sidebar(Adw.NavigationPage.new(self.sidebar,'Luma Connect'))
         self.split.set_content(Adw.NavigationPage.new(content,'Account'))
         self.toasts.set_child(self.split)
+        from luma_appkit import ActionCenter
+        self.ov_center=ActionCenter().attach(self.content_bin);self.ov_center.set_name('cn-action-bar');self.ov_center.set_visible(False)
         self.sidebar.list.connect('row-selected',self._selected)
         self.sidebar.list.connect('row-activated',lambda _l,_r:self.compact and self.split.set_show_content(True))
         self._sync_sidebar()
