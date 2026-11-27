@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 SCHEMA = "org.projectluma.ConnectSync"
-KINDS = ("device-keys", "bundle", "recovery")
+KINDS = ("device-keys", "bundle", "recovery", "camera-tls")
 
 
 class KeystoreError(Exception):
@@ -87,7 +87,7 @@ class SecretServiceKeystore:
 
     def put(self, device: str, kind: str, secret: bytes) -> None:
         label = {"device-keys": "Luma Connect Sync device keys", "bundle": "Luma Connect Sync account key",
-                 "recovery": "Luma Connect Sync recovery key"}[kind]
+                 "recovery": "Luma Connect Sync recovery key", "camera-tls": "Luma Continuity Camera certificate"}[kind]
         try:
             ok = self.Secret.password_store_sync(self.schema, self._attributes(device, kind), self.Secret.COLLECTION_DEFAULT,
                                                  label, base64.b64encode(secret).decode(), None)

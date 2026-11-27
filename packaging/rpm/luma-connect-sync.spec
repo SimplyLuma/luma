@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.14%{?dist}
+Release:        1.luma.15%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -33,6 +33,9 @@ Requires:       flatpak
 Requires:       polkit
 # ADR-052 store apps are rebuilt on the receiving device by its installer.
 Recommends:     luma-application-installer
+# Continuity Camera (ADR-061): camera nodes and H.264 through GStreamer and PipeWire.
+Recommends:     pipewire-gstreamer
+Recommends:     gstreamer1-plugins-bad-free
 
 %description
 The user service luma-connect-syncd and the luma-connect-sync command
@@ -108,6 +111,29 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 - A Tablet or Mobile presentation's hidden window controls (button-layout
   ":") no longer sync: the layout kept for Desktop goes out instead, and one
   that arrives on a device in Tablet or Mobile waits there for Desktop.
+- A Hub wake lists the zones once for the settings pass and the light
+  cycle; a change here reuses that listing. Past 1800 requests in an hour,
+  wakes gather for 2-60 s, so a busy hour never reaches the Hub's limit.
+- Each thread keeps its Hub connection open between requests.
+- For 90 s after the service starts, a synced setting changed without the
+  person's input (a login default, a program) gets the account's value back
+  instead of going out.
+- Settings' background and lock-screen writes for one pick go out together.
+- A device approved while nothing asked for the join's progress finishes
+  joining from its saved request, or shows the code to compare: never
+  "join again".
+- Run from a source tree, the service uses that tree's D-Bus interface and
+  settings allow-list.
+
+* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.15
+- Continuity Camera (ADR-061): a handheld offers its cameras to the
+  account's computers in an end-to-end encrypted camera zone; a computer
+  asks for one and shows it as a PipeWire camera ("Surface Camera") that
+  the camera portal, browsers and Snapshot list. The stream is H.264 over
+  mutually pinned TLS 1.3 on the LAN, hardware-encoded where the handheld
+  can. ListCameras, UseCamera, StopCamera, SetCameraOffer and
+  CamerasChanged on org.projectluma.ConnectSync1, for the Shell and
+  Settings only.
 
 * Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.14
 - The "new recovery key" notice says why: a key the person asked for reads
