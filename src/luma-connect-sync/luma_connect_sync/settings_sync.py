@@ -159,6 +159,7 @@ class SystemSettings:
         self._backend = backend
         self.home = home or Path.home()
         self._tables = tables
+        self.expect = None                  # (schema, key, text) before a write here: the watcher drops its echo
 
     @property
     def backend(self) -> Backend:
@@ -187,6 +188,17 @@ class SystemSettings:
 
     def schemas(self) -> set[str]:
         return {entry.schema for entry in self.entries()}
+
+    def watched(self) -> dict[str, set[str]]:
+        """Every key that may sync here, by schema, whichever categories are on."""
+        out: dict[str, set[str]] = {}
+        for entry in self.entries():
+            out.setdefault(entry.schema, set()).add(entry.key)
+        return out
+
+    def categories_of(self, names: set[str]) -> set[str]:
+        """The categories these "schema/key" names belong to."""
+        return {entry.category for entry in self.entries() if entry.name in names}
 
     def fingerprint(self, categories: set[str]) -> str:
         """Cheap, no Hub request: every synced key's current value here."""
@@ -266,8 +278,11 @@ class SystemSettings:
         entries = self.entries(categories)
         zones = sorted({entry.zone(self.device_class) for entry in entries})
         remote: dict[str, dict] = {}
+        known = getattr(self.engine, "known", None)
+        if known is not None and any(known(zone) is None for zone in zones):
+            self.engine.refresh_zones()          # once, not once per zone nobody has written yet
         for zone in zones:
-            if self.engine.zone(zone, create=False) is not None:
+            if (known(zone) if known is not None else self.engine.zone(zone, create=False)) is not None:
                 self.engine.fetch(zone)
                 for name, (_version, value, _writer) in self.engine.all(zone).items():
                     remote[f"{zone}\0{name}"] = value
@@ -350,6 +365,8 @@ class SystemSettings:
         if value is not None and value == text:
             self.local.put(state_key, {"v": text, "c": record["c"]})
             return None
+        if value is not None and self.expect is not None:
+            self.expect(entry.schema, entry.key, value)
         if value is None or not self.backend.write(entry.schema, entry.key, kind, value):
             self.local.put(state_key, {"v": text, "c": record["c"]})
             return "skipped"

@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import socket
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -82,6 +83,8 @@ class Sync:
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
         self._watcher = None
         self.events: list[tuple[str, tuple]] = []
+        self._sizes: dict[str, tuple[float, int]] = {}
+        self._settings_lock = threading.Lock()
         self.last: dict[str, object] = self.local.get("last", {})
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
         if self.apps_api is not None:
@@ -101,7 +104,8 @@ class Sync:
         self._watcher = watcher
         if watcher is not None and hasattr(watcher, "watch_settings"):
             try:
-                watcher.watch_settings(self.system_settings.schemas())
+                watcher.watch_settings(self.system_settings.watched())
+                self.system_settings.expect = getattr(watcher, "expect", None)
             except Exception as error:  # noqa: BLE001 - no GSettings here: the 5-minute look still finds changes
                 log.warning("Settings changes aren't watched: %s", error)
 
@@ -144,7 +148,10 @@ class Sync:
     def local_fingerprint(self) -> str:
         """Cheap: what is installed, and the metadata of every closed app's folder. No Hub request."""
         parts = sorted(apps.installed_names())
+        data_on = self.settings()["categories"]["app_data"]
         for app, target in sorted(appdata.targets(self.hub.device).items()):
+            if not data_on or not target.syncs or not self.appdata.enabled(app):
+                continue                    # a folder that never syncs (Steam, an app turned off) is never read
             if self.watcher is None or self.watcher.quiet(app):
                 parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns), sort_keys=True))
                 parts.append(json.dumps(portal_secrets._stamp(target.app)))   # sign-ins change without the synced folder changing
@@ -339,15 +346,32 @@ class Sync:
             self.watcher.wait_for(waiting)      # applied when each is quiet, whether or not its close is seen
 
     # ------------------------------------------------------------ settings, appearance, wallpaper, keyboard
-    def sync_settings(self) -> None:
+    # The states a full cycle records for a member device with Sync on: settings may then go out between cycles.
+    SETTINGS_ALONE = {"up_to_date", "syncing"}
+
+    def cycle_settings(self, names: set[str] | None = None) -> dict | None:
+        """Settings alone, without the apps, app data or sessions: a change made here (``names``, "schema/key") or
+        one another device made (None: every category that is on). Runs beside a full cycle, never inside it."""
+        if not self.account.activated() or not self.settings()["enabled"] or self.last.get("state") not in self.SETTINGS_ALONE:
+            return None                     # the full cycle decides first (signed out, paused, removed, offline)
+        categories = self._setting_categories()
+        if names is not None:
+            categories &= self.system_settings.categories_of(names)
+        if not categories:
+            return None
+        return self.sync_settings(categories)
+
+    def sync_settings(self, categories: set[str] | None = None) -> dict | None:
         try:
-            counts = self.system_settings.run(self._setting_categories())
+            with self._settings_lock:
+                counts = self.system_settings.run(categories if categories is not None else self._setting_categories())
         except ImportError as error:            # pragma: no cover - an image without PyGObject
             log.warning("Settings don't sync on this device: %s", error)
             return
         if counts["applied"] or counts["sent"]:
             log.info("Settings: %d from other devices, %d sent", counts["applied"], counts["sent"])
         self.local.put("settings_last", {**counts, "at": int(time.time())})
+        return counts
 
     def _remember_devices(self) -> None:
         devices = {d["device"]: {"name": d.get("name", ""), "class": d.get("class", "computer"), "last_seen": d.get("last_seen_at") or 0}
@@ -444,11 +468,21 @@ class Sync:
         for app, target in sorted(appdata.targets(self.hub.device).items()):
             info = self.appdata.info(app)
             out.append({"app": app, "name": target.name or app, "kind": target.kind,
-                        "size": appdata.folder_bytes(target.folder, self.appdata.patterns),
+                        "size": self._size(app, target.folder),
                         "enabled": self.appdata.enabled(app), "denied": appdata.denied(app), "uses_api": False,
                         "state": info.get("state", "waiting"), "last_synced": info.get("last_synced"),
                         "syncs_when_closed": True})
         return out
+
+    SIZE_SECONDS = 600
+
+    def _size(self, app: str, folder: Path) -> int:
+        """An app's synced bytes, read again at most every 10 minutes: Settings asks for the list on every change."""
+        now = time.monotonic()
+        cached = self._sizes.get(app)
+        if cached is None or now - cached[0] > self.SIZE_SECONDS:
+            cached = self._sizes[app] = (now, appdata.folder_bytes(folder, self.appdata.patterns))
+        return cached[1]
 
     def restore(self) -> list[dict]:
         rows = []

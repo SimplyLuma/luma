@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -35,6 +36,8 @@ ERROR = "org.projectluma.ConnectSync1.Error"
 REVEAL_ACTION = "org.projectluma.connect-sync.reveal-recovery-key"
 MANAGE_ACTION = "org.projectluma.connect-sync.manage"      # approve a device, remove one, delete synced data, turn Sync off
 IDLE_WAIT = 240           # long-poll: about 15 requests an hour while nothing happens
+BURST_SETTLE = 1.0        # a burst of wakes (one Hub notice per change of a slider drag) is one full cycle,
+BURST_MAX = 5.0           # BURST_SETTLE after the last, at most BURST_MAX after the first
 log = logging.getLogger("luma-connect-sync")
 
 
@@ -73,7 +76,10 @@ class Service:
         self.setup = None
         self.seq = 0
         self.closed_at: dict[str, float] = {}
-        self.watcher = Watcher(on_closed=self._closed, on_installed=self.wake.set)
+        self.settings_wake = threading.Event()
+        self._settings_names: set[str] | None = set()
+        self._settings_names_lock = threading.Lock()
+        self.watcher = Watcher(on_closed=self._closed, on_installed=self.wake.set, on_settings=self._settings_changed)
         if self.sync is not None:
             self.sync.watcher = self.watcher
         self.offers: dict[int, str] = {}
@@ -107,6 +113,35 @@ class Service:
                 self.sync.appdata.mark_opened(app)
         self.wake.set()
 
+    def _settings_changed(self, names: set[str] | None) -> None:
+        """Synced settings changed here (names), or on another device (None: look at every category)."""
+        with self._settings_names_lock:
+            self._settings_names = None if names is None or self._settings_names is None else self._settings_names | names
+        self.settings_wake.set()
+
+    def settings_worker(self) -> None:
+        """Settings go out and come in on their own, at once: the full cycle (apps, app data) can take a while."""
+        attempt = 0
+        while not self.stop.is_set():
+            self.settings_wake.wait()
+            self.settings_wake.clear()
+            with self._settings_names_lock:
+                names, self._settings_names = self._settings_names, set()
+            if self.sync is None or names == set():
+                continue
+            try:
+                self.sync.cycle_settings(names)
+                attempt = 0
+            except (Offline, HubError) as error:
+                attempt += 1
+                retry = getattr(error, "retry_after", 0) or backoff(attempt)
+                log.info("Settings wait %.0f s: %s", retry, error)
+                self._settings_changed(names)        # what didn't go out is tried again
+                self.stop.wait(retry)
+            except Exception:  # noqa: BLE001 - logged; the next full cycle sends what is left
+                log.exception("Settings sync failed")
+            self._flush_events()
+
     def worker(self) -> None:
         while not self.stop.is_set():
             try:
@@ -121,8 +156,14 @@ class Service:
             self.portal.flush()
             # Woken by the Hub (another device changed something), an app closing,
             # an install or removal here, or a D-Bus call; otherwise a local look every 5 minutes.
-            self.wake.wait(300)
+            woke = self.wake.wait(300)
             self.wake.clear()
+            if woke:
+                deadline = time.monotonic() + BURST_MAX
+                while not self.stop.is_set() and self.wake.wait(max(0.0, min(BURST_SETTLE, deadline - time.monotonic()))):
+                    self.wake.clear()
+                    if time.monotonic() >= deadline:
+                        break
 
     def poller(self) -> None:
         attempt = 0
@@ -140,14 +181,17 @@ class Service:
                     self.apps[1].hint = hinted          # the registry changed: fetch it now, not in 6 hours (§10.3)
                     self.wake.set()
                 if seq != self.seq:
+                    first = self.seq == 0
                     self.seq = seq
+                    if not first:
+                        self._settings_changed(None)    # another device's settings apply before the full cycle runs
                     self.wake.set()
             except Offline:
                 attempt += 1
-                self.stop.wait(min(300, 5 * 2 ** min(attempt, 6)))
+                self.stop.wait(backoff(attempt))
             except HubError as error:
                 attempt += 1
-                self.stop.wait(error.retry_after or min(300, 5 * 2 ** min(attempt, 6)))
+                self.stop.wait(error.retry_after or backoff(attempt))
 
     def _flush_events(self) -> None:
         events, self.sync.events = self.sync.events, []
@@ -170,6 +214,7 @@ class Service:
         threading.Thread(target=self.reporter, daemon=True, name="reports").start()
         threading.Thread(target=self.worker, daemon=True, name="sync").start()
         threading.Thread(target=self.poller, daemon=True, name="hub-wait").start()
+        threading.Thread(target=self.settings_worker, daemon=True, name="settings").start()
 
         def acquired(connection: Gio.DBusConnection, _name: str) -> None:
             self.connection = connection
@@ -189,6 +234,7 @@ class Service:
             self.loop.run()
         finally:
             self.stop.set()
+            self.settings_wake.set()
             self.watcher.stop()
 
     def _call(self, connection, sender, _path, _interface, method, parameters, invocation) -> None:
@@ -837,6 +883,12 @@ class Service:
             return bool(result[0])
         except Exception:  # noqa: BLE001 - no polkit, no answer: refuse
             return False
+
+
+def backoff(attempt: int) -> float:
+    """Full-jitter exponential backoff: 1 s base, 5 minutes at most, so devices that lost the Hub together don't
+    come back together."""
+    return max(1.0, random.uniform(0, min(300.0, 2.0 ** min(attempt, 9))))
 
 
 def _camel(code: str) -> str:

@@ -127,6 +127,10 @@ class Engine:
             self.local.put("zone_generations", {**seen, **grown})
         return self._zones
 
+    def known(self, label: str) -> dict | None:
+        """The zone as last listed, without asking the Hub."""
+        return self._zones.get(self.zone_id(label))
+
     def zone(self, label: str, create: bool = True, owner: str | None = None) -> dict | None:
         zone = self.zone_id(label)
         if zone not in self._zones:

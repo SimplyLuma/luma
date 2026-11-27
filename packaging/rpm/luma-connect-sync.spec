@@ -52,6 +52,8 @@ install -m 0644 luma_connect_sync/*.py luma_connect_sync/bip39-english.txt %{bui
 install -D -m 0755 bin/luma-sync %{buildroot}%{_bindir}/luma-sync
 install -D -m 0755 bin/luma-connect-syncd %{buildroot}%{_bindir}/luma-connect-syncd
 install -D -m 0644 data/luma-connect-syncd.service %{buildroot}%{_userunitdir}/luma-connect-syncd.service
+%{_userpresetdir}/85-luma-connect-syncd.preset
+install -D -m 0644 data/85-luma-connect-syncd.preset %{buildroot}%{_userpresetdir}/85-luma-connect-syncd.preset
 install -D -m 0644 data/org.projectluma.ConnectSync1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
 install -D -m 0644 data/org.projectluma.impl.portal.Sync.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
@@ -73,6 +75,11 @@ install -D -m 0644 data/sync/settings.d/00-luma.toml %{buildroot}%{_datadir}/lum
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli"
 cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.py" -v
 
+%post
+# Every install and upgrade, not only the first: devices that had the service before the preset existed start it
+# with their next session too. A person's own disable (in their home) still wins.
+systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1 || :
+
 %files
 %license LICENSE.md
 %doc README.md
@@ -89,6 +96,15 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 
 %changelog
 * Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- Settings are instant: the service starts with the session, and a synced
+  setting changed here goes out 300 ms after the person stops (2 s at
+  most), on its own, without the apps and app data pass. One from another
+  device is applied as soon as the Hub says so. The service's own writes are
+  not sent back; a key that changes more than 5 times a minute waits 30 s.
+- The app data pass reads folders about 15 times faster, and never reads
+  the folders of apps that don't sync (Steam, browsers, apps turned off).
+  Settings' app list re-reads sizes at most every 10 minutes.
+- Bursts of changes are one full cycle; retries use jittered backoff.
 - A Tablet or Mobile presentation's hidden window controls (button-layout
   ":") no longer sync: the layout kept for Desktop goes out instead, and one
   that arrives on a device in Tablet or Mobile waits there for Desktop.

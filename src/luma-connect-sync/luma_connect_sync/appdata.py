@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import stat
@@ -123,22 +124,52 @@ def denied(app: str) -> bool:
     return any(fnmatch.fnmatchcase(app, pattern) for pattern in _lines("deny.d"))
 
 
-def is_excluded(relative: str, patterns: list[str], top_only: tuple[str, ...] = ("cache", ".cache", "tmp")) -> bool:
+TOP_ONLY = ("cache", ".cache", "tmp")
+
+
+class _Matcher:
+    """The exclude patterns, compiled once: one expression for the patterns that match a single path component, and
+    one per depth for those with "/" (matched against the path's first parts)."""
+
+    def __init__(self, patterns: tuple[str, ...], top_only: tuple[str, ...]) -> None:
+        self.top_only = frozenset(top_only)
+        parts = [p for p in patterns if "/" not in p and p not in top_only]
+        self.part = re.compile("|".join(f"(?:{fnmatch.translate(p)})" for p in parts)) if parts else None
+        deep: dict[int, list[str]] = {}
+        for pattern in patterns:
+            if "/" in pattern and pattern not in top_only:
+                deep.setdefault(pattern.count("/") + 1, []).append(pattern)
+        self.deep = {depth: re.compile("|".join(f"(?:{fnmatch.translate(p)})" for p in group)) for depth, group in deep.items()}
+
+    def one(self, parts: list[str]) -> bool:
+        """Whether the last part, or the path down to it, is excluded; what lies above it is not checked."""
+        if len(parts) == 1 and parts[0] in self.top_only:
+            return True
+        if self.part is not None and self.part.match(parts[-1]):
+            return True
+        deep = self.deep.get(len(parts))
+        return deep is not None and deep.match("/".join(parts)) is not None
+
+
+_MATCHERS: dict[tuple, _Matcher] = {}
+
+
+def _matcher(patterns: list[str], top_only: tuple[str, ...] = TOP_ONLY) -> _Matcher:
+    key = (tuple(patterns), top_only)
+    found = _MATCHERS.get(key)
+    if found is None:
+        if len(_MATCHERS) > 32:
+            _MATCHERS.clear()
+        found = _MATCHERS[key] = _Matcher(key[0], top_only)
+    return found
+
+
+def is_excluded(relative: str, patterns: list[str], top_only: tuple[str, ...] = TOP_ONLY) -> bool:
     """A pattern without "/" matches any one path component; with "/", the path from the folder's top and all
     beneath it."""
+    matcher = _matcher(patterns, top_only)
     parts = relative.split("/")
-    if parts[0] in top_only:
-        return True
-    for pattern in patterns:
-        if pattern in top_only:
-            continue
-        if "/" in pattern:
-            depth = pattern.count("/") + 1
-            if len(parts) >= depth and fnmatch.fnmatchcase("/".join(parts[:depth]), pattern):
-                return True
-        elif any(fnmatch.fnmatchcase(part, pattern) for part in parts):
-            return True
-    return False
+    return any(matcher.one(parts[:depth]) for depth in range(1, len(parts) + 1))
 
 
 def unit_of(relative: str) -> str:
@@ -320,28 +351,32 @@ def _stat_key(info: os.stat_result) -> list[int]:
 
 
 def walk(folder: Path, patterns: list[str]):
-    """(relative path, lstat) for everything that may sync, in a stable order. Never follows a symlink."""
+    """(relative path, lstat) for everything that may sync, in a stable order. Never follows a symlink.
+
+    An excluded folder is never entered, so each entry checks only its own name (and its path at that depth)."""
     if folder.is_symlink() or not folder.is_dir():
         return
-    stack = [""]
+    matcher = _matcher(patterns)
+    stack: list[tuple[str, list[str]]] = [("", [])]
     while stack:
-        relative = stack.pop()
+        relative, above = stack.pop()
         base = folder / relative if relative else folder
         try:
             entries = sorted(os.scandir(base), key=lambda entry: entry.name)
         except OSError:
             continue
         for entry in entries:
-            rel = f"{relative}/{entry.name}" if relative else entry.name
-            if is_excluded(rel, patterns):
+            parts = above + [entry.name]
+            if matcher.one(parts):
                 continue
+            rel = f"{relative}/{entry.name}" if relative else entry.name
             try:
                 info = entry.stat(follow_symlinks=False)
             except OSError:
                 continue
             if stat.S_ISDIR(info.st_mode):
                 yield rel, info
-                stack.append(rel)
+                stack.append((rel, parts))
             elif stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
                 if stat.S_ISREG(info.st_mode) and info.st_size > MAX_FILE:
                     continue
