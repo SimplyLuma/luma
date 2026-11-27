@@ -193,8 +193,7 @@
     "0113-lumaui-windows-reopen-after-restart.patch",
     "0114-lumaui-settings-reopens-its-page.patch",
     "0115-lumaui-sync-continue-group.patch",
-    "0116-lumaui-app-page-windows-group.patch",
-    "0117-lumaui-well-fill-buttons.patch"
+    "0116-lumaui-app-page-windows-group.patch"
    ]
   },
   "exclude": [

@@ -2035,6 +2035,14 @@ button.lumaui-text-button:hover { background: @luma_hover; }
 /* v70's one button standard (24 Sep): fill rests on fill-2 and hovers to fill-3, in every window. */
 button.lumaui-text-button.fill { background: @luma_control_fill; }
 button.lumaui-text-button.fill:hover { background: @luma_control_fill_hover; }
+/* On a well (a recessed card; a page's hero or group card, luma_ui_set_part) fill takes the well fill:
+ * opaque in light, where the translucent well would let the page wash tint fill-2. */
+box.lumaui-card.recessed button.lumaui-text-button.fill:not(.list),
+.lumaui-part-card button.lumaui-text-button.fill:not(.list),
+.lumaui-part-hero button.lumaui-text-button.fill:not(.list) { background: @luma_well_control_fill; }
+box.lumaui-card.recessed button.lumaui-text-button.fill:not(.list):hover,
+.lumaui-part-card button.lumaui-text-button.fill:not(.list):hover,
+.lumaui-part-hero button.lumaui-text-button.fill:not(.list):hover { background: @luma_well_control_fill_hover; }
 /* v70 .iwin .bt.pri: 0 15 0 13, 12 round, 600 at -.01em. */
 button.lumaui-text-button.key {
   padding: 0 var(--lumaui-text-button-key-padding-end) 0 var(--lumaui-text-button-key-padding-start);

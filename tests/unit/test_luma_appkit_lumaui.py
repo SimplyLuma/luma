@@ -159,16 +159,34 @@ class Layout(unittest.TestCase):
 
     def test_applications_do_not_restyle_kit_parts(self):
         # A design change must reach every app: no app sheet selects a LumaUI part. The kit's own sheets
-        # are the shared ones (appkit), LumaUI-1's (C), which draws the C kit's own layer-host drawers,
-        # and the Shell's (luma-shell-presentation): LumaUI's St parts for the Shell's own surfaces, a
-        # gnome-shell theme no GTK app can load.
-        kit_sheets = ("luma-platform/appkit", "luma-platform/ui/luma-ui.css", "luma-shell-presentation/")
-        sheets = list((ROOT / "src").rglob("*.css"))
+        # are the shared ones (appkit), LumaUI-1's (C: luma-ui.css and the C parts' own sheets), and the
+        # Shell's (luma-shell-presentation): LumaUI's St parts for the Shell's own surfaces, a
+        # gnome-shell theme no GTK app can load. App sheets are src/**/*.css and the CSS that app
+        # patches (patches/**) add. In a patch an app-scoped selector may adapt a part's geometry,
+        # never its paint: a material belongs to the kit, so every app gets it.
+        kit_sheets = ("luma-platform/appkit/", "luma-platform/ui/", "luma-shell-presentation/")
+        paint = re.compile(r"(?:^|;)\s*(?:background(?:-color|-image)?|color|box-shadow|border(?:-[a-z]+)?-color"
+                           r"|outline-color|filter)\s*:")
+        # Patch selectors that predate the patch scan, each owed a kit fix.
+        known = {
+            "patches/gnome-control-center/0110-lumaui-apps-permissions-every-format.patch: box.lumaui-dialog.ap-rm",
+            "patches/gnome-control-center/0110-lumaui-apps-permissions-every-format.patch: box.lumaui-dialog.ap-rm.light",
+            "patches/nautilus/0127-filer-selected-chip-width.patch: .luma-files-window box.lumaui-bar-chip",
+        }
+        sheets = [(str(p.relative_to(ROOT)), p.read_text(errors="ignore"), False)
+                  for p in (ROOT / "src").rglob("*.css") if not any(k in str(p) for k in kit_sheets)]
+        for patch in sorted((ROOT / "patches").rglob("*.patch")):
+            added, target = {}, None
+            for line in patch.read_text(errors="ignore").splitlines():
+                if line.startswith("+++ "):
+                    target = line[4:].strip()
+                    target = target if target.endswith(".css") and not any(k in target for k in kit_sheets) else None
+                elif target and line.startswith("+"):
+                    added.setdefault(target, []).append(line[1:])
+            sheets += [(str(patch.relative_to(ROOT)), "\n".join(lines), True) for lines in added.values()]
         offenders = []
-        for path in sheets:
-            if any(k in str(path) for k in kit_sheets):
-                continue
-            css = re.sub(r"/\*.*?\*/", "", path.read_text(errors="ignore"), flags=re.S)
+        for name, text, strict in sheets:
+            css = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
             for selectors, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
                 for selector in selectors.split(","):
                     if not re.search(r"\.lumaui-[a-z]", selector):
@@ -176,9 +194,10 @@ class Layout(unittest.TestCase):
                     # App roots and app-specific classes scope geometry adapters;
                     # a bare kit selector would change every consumer of the part.
                     scoped = re.search(r"#[\w-]+|\.(?!(?:lumaui|luma)-)[a-z][\w-]+", selector)
-                    if not scoped or re.search(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(", declarations):
-                        offenders.append(f"{path.relative_to(ROOT)}: {selector.strip()}")
-        self.assertEqual(offenders, [])
+                    if (not scoped or re.search(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(", declarations)
+                            or (strict and paint.search(declarations))):
+                        offenders.append(f"{name}: {selector.strip()}")
+        self.assertEqual(sorted(set(offenders) - known), [])
 
     def test_gallery_is_a_dev_tool_that_does_not_ship(self):
         gallery = ROOT / "src/luma-platform/tools/lumaui-gallery/lumaui_gallery.py"
