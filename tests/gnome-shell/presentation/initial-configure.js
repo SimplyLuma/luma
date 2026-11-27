@@ -14,13 +14,15 @@ function run() {
         const configure = Main.presentation._configureMobileWindow;
         check('initial placement hook installed', typeof configure === 'function');
         const monitor = Main.layoutManager.primaryMonitor;
-        for (const [mode, transient, managed, expected] of [
-            ['desktop', false, true, false], ['tablet', false, true, false],
-            ['mobile', true, true, false], ['mobile', false, false, false],
-            ['mobile', false, true, true],
+        const area = Main.layoutManager.getWorkAreaForMonitor(Main.layoutManager.primaryIndex);
+        // expected: null = untouched, 'area' = the work area below the status bar, 'full' = full screen
+        for (const [mode, transient, managed, between, expected] of [
+            ['desktop', false, true, false, null], ['tablet', false, true, false, null],
+            ['mobile', true, true, true, null], ['mobile', false, false, true, null],
+            ['mobile', false, true, true, 'area'], ['mobile', false, true, false, 'full'],
         ]) {
             const writes = {};
-            const context = {mode, _manage: () => managed};
+            const context = {mode, _manage: () => managed, _placesInWorkArea: () => between};
             const window = {get_transient_for: () => transient ? {} : null,
                 get_monitor: () => Main.layoutManager.primaryIndex};
             configure.call(context, window, {
@@ -28,10 +30,12 @@ function run() {
                 set_position: (x, y) => {writes.position = [x, y];},
                 set_size: (width, height) => {writes.size = [width, height];},
             });
-            check(`${mode}/${transient}/${managed}: placement scope`, expected ?
-                writes.fullscreen === true && writes.size[0] === monitor.width &&
-                writes.size[1] === monitor.height && writes.position[0] === monitor.x &&
-                writes.position[1] === monitor.y : Object.keys(writes).length === 0);
+            const at = r => writes.position?.[0] === r.x && writes.position?.[1] === r.y &&
+                writes.size?.[0] === r.width && writes.size?.[1] === r.height;
+            check(`${mode}/${transient}/${managed}/${between}: placement scope`,
+                expected === null ? Object.keys(writes).length === 0
+                    : expected === 'area' ? writes.fullscreen === undefined && at(area)
+                        : writes.fullscreen === true && at(monitor));
         }
         // The prepared runtime owns realized, deliberately unmapped windows.
         // They may still receive an initial configure if presented later.
