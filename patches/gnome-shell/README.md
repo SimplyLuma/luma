@@ -1070,3 +1070,13 @@ and an extension indicator that draws nothing no longer add 3 px each
 before the divider. `src/luma-shell-presentation/launcherFolders.js` draws
 the dock's folder tiles and All apps button at `DASH_TILE_SIZE` (they were
 45 px in a 40 px row: 2.5 px low). Measured headless at scale 1 and 2.
+
+`0410-background-fade-starts-after-the-first-draw.patch`: `BackgroundManager`
+starts the wallpaper crossfade (same 1000 ms, `EASE_OUT_QUAD`) after the
+frame that first draws the new wallpaper, not before it. That draw makes the
+wallpaper's texture; for Luma's 6016x3384 wallpapers on a Raspberry Pi 5 it
+blocked the Shell for about 930 ms while the fade's clock ran, so the fade
+was over before a frame of it showed (a hard flip). The old wallpaper goes to
+opacity 254 for that frame, so it stops culling the new one beneath it. On a
+fast GPU the fade starts one frame later and is otherwise unchanged. The TV
+home's backdrop uses the same `BackgroundManager`.
