@@ -145,6 +145,10 @@ k defconfig
 "$kernel/scripts/config" --file "$obj/.config" --set-str CMDLINE "$cmdline"
 "$kernel/scripts/config" --file "$obj/.config" --enable CMDLINE_FORCE
 "$kernel/scripts/config" --file "$obj/.config" --set-str LOCALVERSION "$localversion"
+# The kernel is built from a git checkout; without this the release would
+# gain a -g<commit> suffix and no longer match device.toml. (Luma's release
+# builds export the tree instead, so its fragments leave the option alone.)
+"$kernel/scripts/config" --file "$obj/.config" --disable LOCALVERSION_AUTO
 "$kernel/scripts/config" --file "$obj/.config" --set-str INITRAMFS_SOURCE \
 	"$work/root $work/devnodes.list"
 # The shared arm64 kernel is larger than the old Husky-only one; xz keeps the
