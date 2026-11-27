@@ -6,7 +6,7 @@
 #   across    true: between every device class (Computer, Handheld, TV);
 #             false: only between devices of the same class
 #   classes   the classes that take part at all (default: every class)
-# Never listed: displays, power, audio devices, touchpad and pointer
+# Never listed: displays, power, night light, audio devices, touchpad and pointer
 # calibration, hostnames, per-device paths, anything per-monitor.
 # A schema or key this device doesn't have is skipped.
 
@@ -52,6 +52,36 @@ category = "settings"
 across = true
 schema = "org.project_luma.shell-state"
 keys = ["reduce-transparency"]
+
+# Zoom: how the magnifier looks and follows (whether it is on is above).
+[[keys]]
+category = "settings"
+across = true
+schema = "org.gnome.desktop.a11y.magnifier"
+keys = ["*"]
+
+# Pointing aids: click assist, dwell click and the pointer's size. Pointer
+# speed and acceleration belong to the hardware and never sync.
+[[keys]]
+category = "settings"
+across = true
+schema = "org.gnome.desktop.a11y.mouse"
+keys = ["*"]
+
+[[keys]]
+category = "settings"
+across = true
+schema = "org.gnome.desktop.interface"
+keys = ["cursor-size"]
+
+# ---- Settings: notifications everywhere ---------------------------------
+# Do Not Disturb and what the lock screen shows. Per-app choices are not
+# listed: they name apps a device may not have.
+[[keys]]
+category = "settings"
+across = true
+schema = "org.gnome.desktop.notifications"
+keys = ["show-banners", "show-in-lock-screen"]
 
 # ---- Settings: the rest, between computers ------------------------------
 [[keys]]
