@@ -50,4 +50,67 @@ PY
 # empty. The vendor image is built from this tree, so it carries the platform patch level.
 bc=device/waydroid/waydroid/BoardConfig.mk
 grep -q '^VENDOR_SECURITY_PATCH :=' "$bc" || printf '\n# Luma: vendor is built from this tree\nVENDOR_SECURITY_PATCH := $(PLATFORM_SECURITY_PATCH)\n' >> "$bc"
+# ueventd coldboot writes "add" to every /sys/.../uevent. waydroid-preinit remounts the host's sysfs
+# read-write for it, so each write makes the kernel broadcast an add event to the whole host: udev
+# re-runs its rules for every disk and input device, and the compositor tries to hotplug every GPU.
+# Build each coldboot event from the device's uevent file inside the container instead.
+python3 - system/core/init/uevent_listener.cpp <<'PY'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+mark = "Luma: container coldboot"
+if mark not in s:
+    old = '''    int fd = openat(dfd, "uevent", O_WRONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        write(fd, "add\\n", 4);
+        close(fd);
+
+        Uevent uevent;
+        ReadUeventResult result;
+        while ((result = ReadUevent(&uevent)) != ReadUeventResult::kFailed) {
+            // Skip processing the uevent if it is invalid.
+            if (result == ReadUeventResult::kInvalid) continue;
+            if (callback(uevent) == ListenerAction::kStop) return ListenerAction::kStop;
+        }
+    }
+'''
+    new = '''    // Luma: container coldboot. The host shares this sysfs, so writing "add" here would broadcast
+    // the event to the whole host. Read the device's uevent file and build the event locally.
+    int fd = openat(dfd, "uevent", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        std::string contents, dir, link;
+        bool ok = android::base::ReadFdToString(fd, &contents);
+        close(fd);
+        if (ok && android::base::Readlink("/proc/self/fd/" + std::to_string(dfd), &dir) &&
+            android::base::StartsWith(dir, "/sys/")) {
+            std::string devpath = dir.substr(4);
+            std::string msg;
+            auto add = [&msg](const std::string& field) {
+                msg += field;
+                msg.push_back('\\0');
+            };
+            add("add@" + devpath);
+            add("ACTION=add");
+            add("DEVPATH=" + devpath);
+            if (android::base::Readlink(dir + "/subsystem", &link)) {
+                add("SUBSYSTEM=" + android::base::Basename(link));
+            }
+            for (const auto& line : android::base::Split(contents, "\\n")) {
+                if (!line.empty()) add(line);
+            }
+            msg.push_back('\\0');
+            Uevent uevent;
+            ParseEvent(msg.c_str(), &uevent);
+            if (callback(uevent) == ListenerAction::kStop) return ListenerAction::kStop;
+        }
+    }
+'''
+    assert s.count(old) == 1, "uevent_listener.cpp coldboot block changed upstream"
+    s = s.replace(old, new)
+    for inc in ("#include <android-base/file.h>\n", "#include <android-base/strings.h>\n"):
+        if inc not in s:
+            s = s.replace("#include <android-base/logging.h>\n", "#include <android-base/logging.h>\n" + inc, 1)
+            assert inc in s, "uevent_listener.cpp include block changed upstream"
+    p.write_text(s)
+PY
+grep -q 'Luma: container coldboot' system/core/init/uevent_listener.cpp
 echo INTEGRATE-OK
