@@ -130,7 +130,11 @@ class Service:
             if self.sync is None or names == set():
                 continue
             try:
-                self.sync.cycle_settings(names)
+                started, requests = time.monotonic(), self.sync.hub.requests
+                counts = self.sync.cycle_settings(names)
+                if counts and (counts["sent"] or counts["applied"]):
+                    log.info("Settings (%s): %d applied, %d sent in %.2f s, %d Hub requests", "here" if names else "Hub",
+                             counts["applied"], counts["sent"], time.monotonic() - started, self.sync.hub.requests - requests)
                 attempt = 0
             except (Offline, HubError) as error:
                 attempt += 1

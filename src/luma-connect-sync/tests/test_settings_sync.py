@@ -154,6 +154,22 @@ class SettingsSyncTests(Base):
         self.sa.run(EVERYTHING)
         self.assertEqual(self.get(self.sa, *key), "'blue'")
 
+    def test_the_person_picking_their_old_value_again_is_never_fought(self) -> None:
+        """Seen on the Dell: a wallpaper came from the Surface, the person chose their previous one again a minute
+        later, and the re-assert rule put the Surface's back. Input on this device at the change makes it theirs."""
+        key = ("org.gnome.desktop.interface", "accent-color")
+        self.put(self.sb, *key, "s", "'blue'")
+        self.sb.run(EVERYTHING)
+        self.sa.run(EVERYTHING)
+        self.put(self.sa, *key, "s", "'purple'")
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.sb.by_person = lambda name: name == "org.gnome.desktop.interface/accent-color"
+        self.put(self.sb, *key, "s", "'blue'")
+        self.assertEqual(self.sb.run(EVERYTHING), {"sent": 1, "applied": 0, "skipped": 0})
+        self.sa.run(EVERYTHING)
+        self.assertEqual(self.get(self.sa, *key), "'blue'")
+
     def test_an_old_value_chosen_later_is_a_change(self) -> None:
         key = ("org.gnome.desktop.interface", "accent-color")
         self.put(self.sb, *key, "s", "'blue'")

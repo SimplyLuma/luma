@@ -106,6 +106,7 @@ class Sync:
             try:
                 watcher.watch_settings(self.system_settings.watched())
                 self.system_settings.expect = getattr(watcher, "expect", None)
+                self.system_settings.by_person = getattr(watcher, "by_person", None)
             except Exception as error:  # noqa: BLE001 - no GSettings here: the 5-minute look still finds changes
                 log.warning("Settings changes aren't watched: %s", error)
 

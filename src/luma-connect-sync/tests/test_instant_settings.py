@@ -118,6 +118,17 @@ class InstantSettingsTests(unittest.TestCase):
         self.wait(2.4)
         self.assertEqual(len(self.calls), sent + 1, "its newest value goes out once the hold is over")
 
+    def test_a_change_with_the_persons_input_is_theirs(self) -> None:
+        idle = [60000]
+        self.watcher.idle_time = lambda: idle[0]
+        self.write("picture-uri", "'file:///home/me/a.jpg'")
+        self.wait(0.1)
+        self.assertFalse(self.watcher.by_person(NAME), "a minute without input: a program")
+        idle[0] = 300
+        self.write("picture-uri", "'file:///home/me/b.jpg'")
+        self.wait(0.1)
+        self.assertTrue(self.watcher.by_person(NAME))
+
     def test_idle_costs_nothing(self) -> None:
         self.wait(0.3)
         before = time.process_time()

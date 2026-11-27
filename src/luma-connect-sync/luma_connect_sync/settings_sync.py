@@ -160,6 +160,7 @@ class SystemSettings:
         self.home = home or Path.home()
         self._tables = tables
         self.expect = None                  # (schema, key, text) before a write here: the watcher drops its echo
+        self.by_person = None               # "schema/key" -> True/False: the last change here came with the person's input
 
     @property
     def backend(self) -> Backend:
@@ -319,8 +320,11 @@ class SystemSettings:
     # program putting its old value back (seen: the wallpaper reverted 36 s after an apply), not the person.
     REASSERT_SECONDS = 120
 
-    def _reassert(self, state: dict | None, record, text: str) -> bool:
-        """The local value is the one an apply just replaced, while the account still holds what was applied."""
+    def _reassert(self, state: dict | None, record, text: str, name: str = "") -> bool:
+        """The local value is the one an apply just replaced, while the account still holds what was applied, and
+        the person wasn't using this device when it came back (they may pick their old wallpaper again at once)."""
+        if self.by_person is not None and name and self.by_person(name):
+            return False
         return bool(state and record is not None and "was" in state and not state.get("reasserted")
                     and state["was"] == text and record["c"] == state.get("c")
                     and 0 <= time.time() - float(state.get("at", 0)) < self.REASSERT_SECONDS)
@@ -342,7 +346,7 @@ class SystemSettings:
             return self._apply(entry, zone, record, kind, text, state_key)
         if not local_changed and record is not None:
             return None
-        if self._reassert(state, record, text):
+        if self._reassert(state, record, text, entry.name):
             # Once: should the old value come back again, it is the person's and goes out like any change.
             log.info("%s: the value from before %s's change came back %.0f s after it was applied; applied again",
                      entry.name, record["c"][2], time.time() - float(state["at"]))

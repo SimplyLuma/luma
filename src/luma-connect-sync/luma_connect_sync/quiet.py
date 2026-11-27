@@ -196,6 +196,8 @@ class Watcher:
         self._flaps: dict[str, deque] = {}
         self._held: dict[str, float] = {}
         self._hold_timer = None
+        self._by_person: dict[str, bool] = {}
+        self.idle_time = None               # () -> ms since the person last touched this device, or None (tests set it)
 
     # -- what ran
     def _scan_flatpaks(self, now: float, live: set[str], ran: set[str]) -> None:
@@ -303,6 +305,27 @@ class Watcher:
             source.set_callback(lambda *_args: self._watch_settings_now() and False)
             source.attach(self._loop.get_context())
 
+    PERSON_MS = 5000
+
+    def by_person(self, name: str) -> bool:
+        """The last change of ``name`` seen here came while the person was using this device (input in the last 5 s).
+        False when unknown: no idle monitor, or no change seen."""
+        with self._lock:
+            return self._by_person.get(name, False)
+
+    def _idle_ms(self) -> int | None:
+        if self.idle_time is not None:
+            return self.idle_time()
+        try:
+            from gi.repository import Gio, GLib
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            answer = bus.call_sync("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core",
+                                   "org.gnome.Mutter.IdleMonitor", "GetIdletime", None, GLib.VariantType("(t)"),
+                                   Gio.DBusCallFlags.NO_AUTO_START, 500, None)
+            return int(answer.unpack()[0])
+        except Exception:  # noqa: BLE001 - no Mutter (a test, another compositor): unknown
+            return None
+
     def expect(self, schema: str, key: str, text: str) -> None:
         """This service is about to write ``text``: the change it causes here is not the person's (no echo)."""
         with self._lock:
@@ -344,6 +367,11 @@ class Watcher:
                 del self._expected[name]
                 if expected[0] == text and now <= expected[1]:
                     return                      # the echo of this service's own write
+            idle = self._idle_ms()
+            if idle is None:
+                self._by_person.pop(name, None)
+            else:
+                self._by_person[name] = idle < self.PERSON_MS
             flaps = self._flaps.setdefault(name, deque(maxlen=self.FLAP_COUNT + 1))
             flaps.append(now)
             if len(flaps) > self.FLAP_COUNT and now - flaps[0] < self.FLAP_WINDOW or now < self._held.get(name, 0):
