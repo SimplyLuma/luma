@@ -33,25 +33,42 @@ DEFAULT_OFF = {"wallpaper"}
 NOT_YET_RECHECK = 12 * 3600
 
 
+DMI_CHASSIS = Path("/sys/class/dmi/id/chassis_type")
+DEVICE_TREE_CHASSIS = Path("/sys/firmware/devicetree/base/chassis-type")
+MACHINE_INFO = Path("/etc/machine-info")
+
+
 def device_class() -> str:
-    """Computer, Handheld or TV (ADR-054 §3), from the machine's chassis."""
+    """Computer, Handheld or TV (ADR-054 §3): LUMA_DEVICE_CLASS, else machine-info's CHASSIS, else the machine's.
+
+    Phones have no DMI: their device tree's chassis-type says "handset". Without it a phone counted as a computer
+    and took computers' shortcuts, dock and apps.
+    """
     configured = os.environ.get("LUMA_DEVICE_CLASS", "")
     if configured in {"computer", "handheld", "tv"}:
         return configured
+    chassis = ""
     try:
-        chassis = Path("/sys/class/dmi/id/chassis_type").read_text().strip()
-    except OSError:
-        chassis = ""
-    if chassis == "30":                       # a tablet; convertibles (31) and detachables (32) are computers
-        return "handheld"
-    try:
-        hostnamectl = Path("/etc/machine-info").read_text()
-        if "CHASSIS=handset" in hostnamectl or "CHASSIS=tablet" in hostnamectl:
-            return "handheld"
-        if "CHASSIS=tv" in hostnamectl:
-            return "tv"
+        for line in MACHINE_INFO.read_text().splitlines():
+            if line.startswith("CHASSIS="):
+                chassis = line.partition("=")[2].strip().strip("\"'").lower()
     except OSError:
         pass
+    if not chassis:
+        try:
+            dmi = DMI_CHASSIS.read_text().strip()
+        except OSError:
+            dmi = None
+        if dmi is not None:
+            return "handheld" if dmi == "30" else "computer"    # a tablet; convertibles (31) and detachables (32) are computers
+        try:
+            chassis = DEVICE_TREE_CHASSIS.read_bytes().split(b"\0", 1)[0].decode("ascii", "replace").strip().lower()
+        except OSError:
+            chassis = ""
+    if chassis in {"handset", "tablet", "watch"}:
+        return "handheld"
+    if chassis == "tv":
+        return "tv"
     return "computer"
 
 
@@ -278,6 +295,9 @@ class Sync:
         listable = apps.listable_kinds()
         shipped = {f"flatpak:{app}" for app in apps.image_apps()}
         everything = sorted((name, entry) for name, entry in self.engine.all(apps.ZONE).items() if name not in shipped)
+        # Every app this device had installed gone at once is an installation that couldn't be read, not removals.
+        had = {key[len("install:"):] for key, value in self._kv_prefix("install:").items() if value.get("state") == "ready"}
+        unreadable = len(had) > 1 and not (had & installed)
         # Valet's restore list shows every app at once: the ones not reached yet as Waiting.
         for name, (_version, value, _writer) in everything:
             if name not in installed and value.get("class", "computer") == self.device_class and not self.local.get(f"install:{name}"):
@@ -287,20 +307,19 @@ class Sync:
                 self._install_state(name, "ready", value)
                 continue
             state = self.local.get(f"install:{name}", {})
-            if state.get("state") == "ready":
-                # It was here and isn't now: the person removed it on this device. Never put it back on our own.
-                # (A list that can't be read right now says nothing either way.)
-                if value.get("kind") in listable:
-                    self._install_state(name, "removed", value)
-                continue
-            if state.get("state") == "removed":
+            if state.get("state") in {"ready", "removed"}:
+                # It was here and isn't now: the person removed it on this device. It stays removed here (another
+                # device's copy keeps its record in the account) until it is installed here again. A list that can't
+                # be read right now, or every app gone at once, says nothing either way.
+                if state.get("state") == "ready" and value.get("kind") in listable and not unreadable:
+                    self._install_state(name, "removed", value, reason="Removed on this device")
                 continue
             if value.get("class", "computer") != self.device_class:
                 self._install_state(name, "offered", value, reason="Installed on another kind of device")
                 continue
-            if state.get("state") == "declined" and state.get("record") == value:
+            if state.get("state") == "declined" and self._same(state.get("record") or {}, value):
                 continue
-            if state.get("state") == "unavailable" and state.get("record") == value and \
+            if state.get("state") == "unavailable" and self._same(state.get("record") or {}, value) and \
                     not (state.get("watch", True) and time.time() - state.get("at", 0) >= NOT_YET_RECHECK):
                 # (Entries from before the watch have no flag: they are looked at once more, then carry one.)
                 continue

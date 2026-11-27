@@ -8,6 +8,8 @@
 #   classes   the classes that take part at all (default: every class)
 # Never listed: displays, power, audio devices, touchpad and pointer
 # calibration, hostnames, per-device paths, anything per-monitor.
+# Nor anything the system writes for a mode or a program rather than the
+# person (toolkit-accessibility turns on whenever an assistive program runs).
 # A schema or key this device doesn't have is skipped.
 
 # ---- Settings: language, region, clock, accessibility everywhere ----------
@@ -21,7 +23,7 @@ keys = ["region"]
 category = "settings"
 across = true
 schema = "org.gnome.desktop.interface"
-keys = ["clock-format", "toolkit-accessibility", "cursor-blink"]
+keys = ["clock-format", "cursor-blink"]
 
 [[keys]]
 category = "settings"

@@ -605,6 +605,9 @@ class AppData:
         if hashlib.sha256(body).hexdigest()[:32] != head["snapshot"]:
             raise SnapshotAborted("the snapshot's manifest does not match its id")
         manifest = check_manifest(target, json.loads(body))
+        # What this device never syncs never lands here, whatever an older device's list let through (a linker
+        # cache, a keyring, a cookie): the receiver's list wins, so a newer rule protects it at once.
+        manifest["files"] = {rel: entry for rel, entry in manifest["files"].items() if not is_excluded(rel, self.patterns)}
         manifest["_snapshot"] = head["snapshot"]
         return manifest
 
