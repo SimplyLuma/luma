@@ -2,7 +2,7 @@
 # Private experiment only. No composed pin or enabled service until Class D gates.
 Name:           luma-continuity
 Version:        0.1.0
-Release:        0.69.experiment%{?dist}
+Release:        0.70.experiment%{?dist}
 Summary:        Luma Connect experimental native device boundary
 License:        Apache-2.0
 BuildArch:      noarch
@@ -136,6 +136,19 @@ node shell/test-notification-export.mjs
 %{_datadir}/icons/hicolor/scalable/actions/luma-connect-*-symbolic.svg
 
 %changelog
+* Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.70.experiment
+- Sign in from a device without a browser to hand (a TV): BeginDeviceLogin
+  runs the OAuth 2.0 device authorization grant (RFC 8628) with the device
+  client; GetState's device_login carries the code and verification address
+  (https, on the issuer's host) for Settings to show as a QR code and letters;
+  the approved answer is verified like any sign-in (ID token for the device
+  client, the account API's identity) before it is stored. CancelDeviceLogin
+  withdraws it.
+- An account shown as locked looks at the keyring again when asked for its
+  state (at most every ten seconds) and when the Secret Service reports a
+  collection change, so a keyring opened another way no longer leaves Connect
+  saying locked.
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.69.experiment
 - Callers are held by their pidfd; a ProcessFD the bus names but doesn't
   deliver is refused; only a bus that offers none falls back to the pid and

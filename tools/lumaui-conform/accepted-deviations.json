@@ -1051,6 +1051,22 @@
       "subject": "^(text|card) \"orbit lantern",
       "prop": "^(lines|size|position)$",
       "max_count": 3
+    },
+    {
+      "id": "tv-account-card-in-row",
+      "doc": "lumaui-deviations.md: TV account row (tv-account-*)",
+      "reason": "On a TV the sidebar's LumaAccountCard is the island's first row: the row is the control the remote reaches, and the card inside it stays the same GtkButton as on a computer (neither focusable nor targetable there), so the tree has one more button, named for the person.",
+      "apps": ["tv-settings"],
+      "subject": "^button \"Nick\"$",
+      "prop": "extra"
+    },
+    {
+      "id": "tv-account-cloud-off-ink",
+      "doc": "lumaui-deviations.md: TV account row (tv-account-*)",
+      "reason": "Prairie's cloud-off is Lucide's current geometry with GTK's symbolic stroke (1.6, round caps); the slash's caps reach further toward the box's corners than the mockup's drawing of the glyph, so its measured ink is a few px larger in the same 26 box.",
+      "apps": ["tv-settings"],
+      "subject": "^icon cloud-off$",
+      "prop": "size"
     }
   ]
 }

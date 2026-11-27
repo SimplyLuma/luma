@@ -1,0 +1,962 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 27 Nov 2026 12:00:00 -0600
+Subject: [PATCH] lumaui: the Luma account on a TV, signed in with a phone
+
+The account card leads the TV island and opens Luma account (me), as on
+a computer; the TV-only tv-account page and its row under System go.
+Luma account gets Luma Connect's group once Connect reports (Connect1
+GetState): Sync, and how this device signs in. Signed out, a TV opens
+Sign in with your phone (me-signin): the identity provider's device code
+(RFC 8628, Connect1.BeginDeviceLogin) as a QR code and as letters,
+approved on another device; a computer opens Luma Connect's sign-in.
+Locked, Unlock... asks Saved Passwords (luma-keyring "open"), else
+Connect1.UnlockAccount. Signed in on a TV: Sign out of this TV. A TV's
+account page has no password row.
+---
+diff --git a/shell/cc-luma-connect.h b/shell/cc-luma-connect.h
+new file mode 100644
+index 0000000..a3e26bf
+--- /dev/null
++++ b/shell/cc-luma-connect.h
+@@ -0,0 +1,7 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Luma Connect's account service, as Settings reads and asks it (cc-luma-live-connect.c,
++ * cc-luma-view-connect.c). */
++#pragma once
++
++#define CC_LUMA_CONNECT_BUS "org.projectluma.Connect1"
++#define CC_LUMA_CONNECT_PATH "/org/projectluma/Connect"
+diff --git a/shell/cc-luma-live-connect.c b/shell/cc-luma-live-connect.c
+new file mode 100644
+index 0000000..cc051d7
+--- /dev/null
++++ b/shell/cc-luma-live-connect.c
+@@ -0,0 +1,103 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* The Luma account, as Luma Connect keeps it (org.projectluma.Connect1: GetState, followed by
++ * StateChanged): whether this device is signed in, locked (its saved passwords are) or signed out,
++ * the account's name and email, and a sign-in with a code approved on another device (RFC 8628,
++ * BeginDeviceLogin) while one runs. Luma account (me) shows it in every posture; on a TV, Sign in
++ * with your phone (me-signin) shows the code. No daemon: the state is "unavailable". */
++#include "cc-luma-live.h"
++#include "cc-luma-connect.h"
++#include <json-glib/json-glib.h>
++
++typedef struct {
++  CcLumaFixture *model;
++  GDBusConnection *bus;
++  GCancellable *cancel;
++  guint changed_id;
++  gboolean ready;
++} Account;
++
++static const char *
++text_of (JsonObject *o, const char *name)
++{
++  JsonNode *n = o ? json_object_get_member (o, name) : NULL;
++  return n && JSON_NODE_HOLDS_VALUE (n) && json_node_get_value_type (n) == G_TYPE_STRING ? json_node_get_string (n) : "";
++}
++
++static void
++account_publish (Account *a, const char *status, JsonObject *profile, JsonObject *login)
++{
++  cc_luma_fixture_publish_string (a->model, "lumaAccount", status);
++  cc_luma_fixture_publish_string (a->model, "lumaAccountName", text_of (profile, "name"));
++  cc_luma_fixture_publish_string (a->model, "lumaAccountEmail", text_of (profile, "email"));
++  cc_luma_fixture_publish_string (a->model, "lumaLogin", text_of (login, "state"));
++  cc_luma_fixture_publish_string (a->model, "lumaLoginCode", text_of (login, "user_code"));
++  cc_luma_fixture_publish_string (a->model, "lumaLoginUri", text_of (login, "verification_uri"));
++  cc_luma_fixture_publish_string (a->model, "lumaLoginUriComplete", text_of (login, "verification_uri_complete"));
++  if (!a->ready) { a->ready = TRUE; cc_luma_live_ready (a->model, "connect"); }
++}
++
++static void
++account_state (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  Account *a = data;
++  if (!reply) { account_publish (a, "unavailable", NULL, NULL); return; }
++  const char *text = NULL;
++  g_variant_get (reply, "(&s)", &text);
++  g_autoptr (JsonParser) parser = json_parser_new ();
++  JsonNode *root = json_parser_load_from_data (parser, text, -1, NULL) ? json_parser_get_root (parser) : NULL;
++  JsonObject *state = root && JSON_NODE_HOLDS_OBJECT (root) ? json_node_get_object (root) : NULL;
++  if (!state) { account_publish (a, "unavailable", NULL, NULL); return; }
++  const char *account = text_of (state, "account_status");
++  JsonNode *p = json_object_get_member (state, "profile"), *l = json_object_get_member (state, "device_login");
++  /* signed in, locked (the saved passwords), or not signed in here (signed out, a sign-in needed again) */
++  account_publish (a, g_str_equal (account, "signed_in") ? "signed_in" : g_str_equal (account, "locked") ? "locked" : "signed_out",
++                   p && JSON_NODE_HOLDS_OBJECT (p) ? json_node_get_object (p) : NULL,
++                   l && JSON_NODE_HOLDS_OBJECT (l) ? json_node_get_object (l) : NULL);
++}
++
++static void
++account_fetch (Account *a)
++{
++  g_dbus_connection_call (a->bus, CC_LUMA_CONNECT_BUS, CC_LUMA_CONNECT_PATH, CC_LUMA_CONNECT_BUS, "GetState", NULL,
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NONE, 5000, a->cancel, account_state, a);
++}
++
++static void
++account_changed (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
++                 const char *signal, GVariant *parameters, gpointer data)
++{
++  account_fetch (data);
++}
++
++static gpointer
++account_start (CcLumaFixture *model)
++{
++  Account *a = g_new0 (Account, 1);
++  a->model = model;
++  a->cancel = g_cancellable_new ();
++  a->bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++  if (!a->bus) { account_publish (a, "unavailable", NULL, NULL); return a; }
++  a->changed_id = g_dbus_connection_signal_subscribe (a->bus, CC_LUMA_CONNECT_BUS, CC_LUMA_CONNECT_BUS, "StateChanged",
++                                                      CC_LUMA_CONNECT_PATH, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
++                                                      account_changed, a, NULL);
++  account_fetch (a);
++  return a;
++}
++
++static void
++account_stop (gpointer data)
++{
++  Account *a = data;
++  g_cancellable_cancel (a->cancel);
++  if (a->bus && a->changed_id) g_dbus_connection_signal_unsubscribe (a->bus, a->changed_id);
++  g_clear_object (&a->bus);
++  g_clear_object (&a->cancel);
++  g_free (a);
++}
++
++const CcLumaAdapter cc_luma_adapter_connect = {
++  "connect", (const char * const[]) { "me-signin", NULL }, account_start, NULL, account_stop
++};
+diff --git a/shell/cc-luma-live-tv.c b/shell/cc-luma-live-tv.c
+index ee1dabc..54b13b4 100644
+--- a/shell/cc-luma-live-tv.c
++++ b/shell/cc-luma-live-tv.c
+@@ -32,86 +32,3 @@ const CcLumaAdapter cc_luma_adapter_tv = {
+   "tv", (const char * const[]) { "tv-idle", "tv-remotes", NULL }, tv_start, tv_write, (GDestroyNotify) cc_luma_gs_table_free
+ };
+ 
+-/* ── Account, in TV posture: the Luma account, as Luma Connect keeps it ─────────────────────
+- * Read from the Connect daemon (org.projectluma.Connect1 GetState, followed by StateChanged):
+- * whether this TV is signed in, and the account's name and email. Signing in and out stay in
+- * Luma Connect; Settings opens it. No daemon: the page says Connect is not installed. */
+-
+-#define CONNECT_BUS "org.projectluma.Connect1"
+-#define CONNECT_PATH "/org/projectluma/Connect"
+-
+-typedef struct {
+-  CcLumaFixture *model;
+-  GDBusConnection *bus;
+-  GCancellable *cancel;
+-  guint changed_id;
+-  gboolean ready;
+-} Account;
+-
+-static void account_publish (Account *a, const char *status, const char *name, const char *email)
+-{
+-  cc_luma_fixture_publish_string (a->model, "lumaAccount", status);
+-  cc_luma_fixture_publish_string (a->model, "lumaAccountName", name);
+-  cc_luma_fixture_publish_string (a->model, "lumaAccountEmail", email);
+-  if (!a->ready) { a->ready = TRUE; cc_luma_live_ready (a->model, "tv-account"); }
+-}
+-
+-static void account_state (GObject *source, GAsyncResult *result, gpointer data)
+-{
+-  g_autoptr (GError) error = NULL;
+-  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
+-  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+-  Account *a = data;
+-  if (!reply) { account_publish (a, "unavailable", "", ""); return; }
+-  const char *text = NULL;
+-  g_variant_get (reply, "(&s)", &text);
+-  g_autoptr (JsonParser) parser = json_parser_new ();
+-  JsonNode *root = json_parser_load_from_data (parser, text, -1, NULL) ? json_parser_get_root (parser) : NULL;
+-  JsonObject *state = root && JSON_NODE_HOLDS_OBJECT (root) ? json_node_get_object (root) : NULL;
+-  if (!state) { account_publish (a, "unavailable", "", ""); return; }
+-  const char *account = json_object_get_string_member_with_default (state, "account_status", "signed_out");
+-  JsonObject *profile = json_object_has_member (state, "profile") && JSON_NODE_HOLDS_OBJECT (json_object_get_member (state, "profile"))
+-    ? json_object_get_object_member (state, "profile") : NULL;
+-  account_publish (a, g_str_equal (account, "signed_in") ? "signed_in" : g_str_equal (account, "locked") ? "locked" : "signed_out",
+-                   profile ? json_object_get_string_member_with_default (profile, "name", "") : "",
+-                   profile ? json_object_get_string_member_with_default (profile, "email", "") : "");
+-}
+-
+-static void account_fetch (Account *a)
+-{
+-  g_dbus_connection_call (a->bus, CONNECT_BUS, CONNECT_PATH, CONNECT_BUS, "GetState", NULL, G_VARIANT_TYPE ("(s)"),
+-                          G_DBUS_CALL_FLAGS_NONE, 5000, a->cancel, account_state, a);
+-}
+-
+-static void account_changed (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
+-                             const char *signal, GVariant *parameters, gpointer data)
+-{
+-  account_fetch (data);
+-}
+-
+-static gpointer account_start (CcLumaFixture *model)
+-{
+-  Account *a = g_new0 (Account, 1);
+-  a->model = model;
+-  a->cancel = g_cancellable_new ();
+-  a->bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+-  if (!a->bus) { account_publish (a, "unavailable", "", ""); return a; }
+-  a->changed_id = g_dbus_connection_signal_subscribe (a->bus, CONNECT_BUS, CONNECT_BUS, "StateChanged", CONNECT_PATH, NULL,
+-                                                      G_DBUS_SIGNAL_FLAGS_NONE, account_changed, a, NULL);
+-  account_fetch (a);
+-  return a;
+-}
+-
+-static void account_stop (gpointer data)
+-{
+-  Account *a = data;
+-  g_cancellable_cancel (a->cancel);
+-  if (a->bus && a->changed_id) g_dbus_connection_signal_unsubscribe (a->bus, a->changed_id);
+-  g_clear_object (&a->bus);
+-  g_clear_object (&a->cancel);
+-  g_free (a);
+-}
+-
+-const CcLumaAdapter cc_luma_adapter_tv_account = {
+-  "tv-account", (const char * const[]) { "tv-account", NULL }, account_start, NULL, account_stop
+-};
+diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
+index fc7c9f4..ca58ff0 100644
+--- a/shell/cc-luma-live.c
++++ b/shell/cc-luma-live.c
+@@ -14,7 +14,7 @@ extern const CcLumaAdapter cc_luma_adapter_network, cc_luma_adapter_airplane,
+ extern const CcLumaAdapter cc_luma_adapter_users, cc_luma_adapter_about, cc_luma_adapter_ssh, cc_luma_adapter_datetime,
+   cc_luma_adapter_sharing, cc_luma_adapter_region, cc_luma_adapter_privacy, cc_luma_adapter_accounts,
+   cc_luma_adapter_wellbeing, cc_luma_adapter_security;
+-extern const CcLumaAdapter cc_luma_adapter_apps, cc_luma_adapter_appoptions, cc_luma_adapter_tv, cc_luma_adapter_tv_account,
++extern const CcLumaAdapter cc_luma_adapter_apps, cc_luma_adapter_appoptions, cc_luma_adapter_tv, cc_luma_adapter_connect,
+   cc_luma_adapter_openh264, cc_luma_adapter_layer,
+   cc_luma_adapter_app_permissions, cc_luma_adapter_sync;
+ static const CcLumaAdapter *adapters[] = {
+@@ -46,7 +46,7 @@ static const CcLumaAdapter *adapters[] = {
+   &cc_luma_adapter_app_permissions,
+   /* Luma Connect Sync (ADR-054, luma-connect-syncd): Luma account › Sync. */
+   &cc_luma_adapter_sync,
+-  &cc_luma_adapter_tv, &cc_luma_adapter_tv_account,
++  &cc_luma_adapter_tv, &cc_luma_adapter_connect,
+   NULL
+ };
+ 
+diff --git a/shell/cc-luma-rows.c b/shell/cc-luma-rows.c
+index c5e9986..5e97f43 100644
+--- a/shell/cc-luma-rows.c
++++ b/shell/cc-luma-rows.c
+@@ -62,6 +62,7 @@ static const char *parent_of (View *v, const char **parent_title)
+   if (g_str_has_prefix (v->page, "app:") || g_str_equal (v->page, "all-files")) parent = "apps";
+   /* Sync sits under the Luma account, which it calls Luma Connect (mockups/connect-sync). */
+   if (g_strcmp0 (v->page, "sync") == 0) { *parent_title = "Luma Connect"; return "me"; }
++  if (g_strcmp0 (v->page, "me-signin") == 0) { *parent_title = "Luma account"; return "me"; }
+   if (v->live_lock || v->live_permission) { *parent_title = "Privacy & Security"; return "privacy"; }
+   for (guint i = 0; parent && pages && i < json_array_get_length (pages); i++)
+     {
+diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
+index b76e747..1703eb8 100644
+--- a/shell/cc-luma-shell.c
++++ b/shell/cc-luma-shell.c
+@@ -57,13 +57,13 @@ static const struct { const char *page; const char *panel; } routes[] = {
+   { "remote", "system" }, { "ssh", "system" }, { "about", "system" }, { "about-sys", "system" }, { "me", "system" },
+   { "sync", "system" }, { "sync-apps", "system" }, { "sync-versions", "system" },
+   /* TV posture's pages; their nearest GNOME panels, should the LumaUI page be unavailable. */
+-  { "tv-idle", "power" }, { "tv-remotes", "bluetooth" }, { "tv-account", "system" },
++  { "tv-idle", "power" }, { "tv-remotes", "bluetooth" }, { "me-signin", "system" },
+ };
+ /* System's subpages are opened with a parameter naming them. */
+ static const struct { const char *page; const char *sub; } system_pages[] = {
+   { "region", "region" }, { "datetime", "datetime" }, { "users", "users" }, { "user-priya", "users" },
+   { "remote", "remote-desktop" }, { "ssh", "remote-desktop" }, { "about", "about" }, { "about-sys", "about" }, { "me", "users" },
+-  { "sync", "users" }, { "sync-apps", "users" }, { "sync-versions", "users" }, { "tv-account", "users" },
++  { "sync", "users" }, { "sync-apps", "users" }, { "sync-versions", "users" }, { "me-signin", "users" },
+ };
+ static const struct { const char *panel; const char *page; } panel_pages[] = {
+   { "background", "appearance" }, { "appearance", "appearance" }, { "dash", "shelf" }, { "multitasking", "windows" },
+diff --git a/shell/cc-luma-view-connect.c b/shell/cc-luma-view-connect.c
+new file mode 100644
+index 0000000..518cfa6
+--- /dev/null
++++ b/shell/cc-luma-view-connect.c
+@@ -0,0 +1,319 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* The Luma account's Luma Connect group (Luma account, every posture) and, on a TV, signing in
++ * with a phone (me-signin; design-center mockups/luma-tv-settings.html ?p=me|signin).
++ *
++ * Luma Connect owns the account (cc-luma-live-connect.c reads it). Signed in, the group holds the
++ * row to Sync and, on a TV, Sign out of this TV. Signed out, a TV signs in with nothing typed: the
++ * identity provider's device code (RFC 8628, Connect1.BeginDeviceLogin) shown as a QR code for a
++ * phone's camera and as letters for any other device, approved there; a computer opens Luma
++ * Connect's own sign-in. With the saved passwords locked, the group offers to unlock them (the
++ * Saved Passwords sheet, luma-keyring), which a TV then opens by itself. */
++#include "cc-luma-rows.h"
++#include "cc-luma-connect.h"
++#include "../panels/network/qrcodegen.h"
++#include <gio/gdesktopappinfo.h>
++
++gboolean cc_luma_view_connect_page (const char *page)
++{
++  return g_strcmp0 (page, "me-signin") == 0;
++}
++
++/* The account's state: live, Connect's; a fixture, its lumaAccount, or LUMA_SETTINGS_ACCOUNT=in|out|locked. */
++static const char *account_state (View *v)
++{
++  const char *want = cc_luma_fixture_is_live (v->model) ? NULL : g_getenv ("LUMA_SETTINGS_ACCOUNT");
++  if (want) return g_str_equal (want, "out") ? "signed_out" : g_str_equal (want, "locked") ? "locked" : "signed_in";
++  return cc_luma_view_text (v, "lumaAccount");
++}
++
++/* The hero's line on a TV: the email and whether this TV is signed in to Luma Connect. */
++char *cc_luma_view_connect_line (View *v, const char *email)
++{
++  const char *state = account_state (v);
++  if (g_str_equal (state, "signed_in"))
++    {
++      const char *mail = *cc_luma_view_text (v, "lumaAccountEmail") ? cc_luma_view_text (v, "lumaAccountEmail") : email;
++      return mail && *mail ? g_strdup_printf ("%s · Signed in to Luma Connect", mail) : g_strdup ("Signed in to Luma Connect");
++    }
++  if (g_str_equal (state, "locked")) return g_strdup ("Your saved passwords are locked");
++  if (g_str_equal (state, "signed_out")) return g_strdup ("Not signed in to Luma Connect");
++  return NULL;
++}
++
++static void connect_call (const char *method, GVariant *args)
++{
++  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++  if (bus)
++    g_dbus_connection_call (bus, CC_LUMA_CONNECT_BUS, CC_LUMA_CONNECT_PATH, CC_LUMA_CONNECT_BUS, method, args, NULL,
++                            G_DBUS_CALL_FLAGS_NONE, 10000, NULL, NULL, NULL);
++}
++
++/* A computer signs in in Luma Connect itself (its browser sign-in). */
++static void open_connect (GtkButton *button, View *v)
++{
++  g_autoptr (GDesktopAppInfo) app = g_desktop_app_info_new ("org.projectluma.Connect.desktop");
++  if (!app || !g_app_info_launch (G_APP_INFO (app), NULL, NULL, NULL))
++    luma_toast_show (v->root, "Luma Connect isn’t installed", "error");
++}
++
++/* Unlock…: the Saved Passwords sheet (luma-keyring's "open"), which also lets a TV open them by
++ * itself from then on; without it, Luma Connect asks the Secret Service to unlock. */
++static void unlocked (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, NULL);
++  if (!reply) connect_call ("UnlockAccount", NULL);
++}
++
++static void unlock_clicked (GtkButton *button, View *v)
++{
++  if (!cc_luma_fixture_is_live (v->model)) { luma_toast_show (v->root, "Opens Saved Passwords to unlock them", NULL); return; }
++  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++  if (!bus) return;
++  g_dbus_connection_call (bus, "org.projectluma.Keyring", "/org/projectluma/Keyring", "org.freedesktop.Application",
++                          "ActivateAction", g_variant_new ("(sava{sv})", "open", NULL, NULL), NULL,
++                          G_DBUS_CALL_FLAGS_NONE, 10000, NULL, unlocked, NULL);
++}
++
++static void sign_out_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root)
++{
++  connect_call ("SignOut", g_variant_new ("(s)", "current"));
++  luma_toast_show (root, "Signed out of Luma Connect", NULL);
++}
++
++static void sign_out_clicked (GtkButton *button, View *v)
++{
++  if (!cc_luma_fixture_is_live (v->model)) { luma_toast_show (v->root, "Signed out of Luma Connect", NULL); return; }
++  LumaDestructiveDialog *dialog = luma_destructive_dialog_ask (v->root, "Sign out of this TV?",
++    "Sync and Messages stop here until you sign in again. Your apps and files stay.", "Sign Out", "log-out", NULL);
++  g_signal_connect_object (dialog, "confirmed", G_CALLBACK (sign_out_confirmed), v->root, 0);
++}
++
++/* Luma account › Luma Connect: Sync, and how this device signs in or out. */
++void cc_luma_view_connect_group (View *v)
++{
++  const char *state = account_state (v);
++  gboolean tv = luma_ui_tv_posture ();
++  gboolean asks = g_str_equal (state, "signed_out") || g_str_equal (state, "locked");
++  GtkBox *card = asks || cc_luma_view_sync_known (v) ? cf_group (v, "Luma Connect", NULL) : NULL;
++  if (g_str_equal (state, "signed_out"))
++    {
++      if (tv)
++        cf_nv (v, card, "me-signin", "Sign in with your phone", "Scan a code and approve it there. Nothing to type.", NULL,
++               cf_lead_icon ("smartphone"));
++      else
++        {
++          GtkWidget *row = cf_bt (v, card, "Sign in", "To sync, message and get apps with your account", "Sign In…", FALSE,
++                                  G_CALLBACK (open_connect));
++          gtk_box_prepend (GTK_BOX (row), cf_lead_icon ("log-in"));
++        }
++    }
++  else if (g_str_equal (state, "locked"))
++    {
++      GtkWidget *row = cf_bt (v, card, "Unlock saved passwords", "Luma Connect keeps its sign-in there. They open by themselves after this.",
++                              "Unlock…", FALSE, G_CALLBACK (unlock_clicked));
++      gtk_box_prepend (GTK_BOX (row), cf_lead_icon ("lock"));
++    }
++  if (card) cc_luma_view_sync_row_in (v, card, state);
++  if (tv && g_str_equal (state, "signed_in"))
++    {
++      GtkBox *out = cf_group (v, NULL, NULL);
++      GtkWidget *row = cf_bt (v, out, "Sign out of this TV", "Your apps and files stay. Sync and Messages stop until you sign in again.",
++                              "Sign Out…", FALSE, G_CALLBACK (sign_out_clicked));
++      gtk_box_prepend (GTK_BOX (row), cf_lead_icon ("log-out"));
++    }
++}
++
++/* ── Sign in with your phone (a TV) ─────────────────────────────────── */
++
++/* The pairing card (mockups/luma-tv-settings.html ?p=signin: .pairing, .qr, .say, .ucode, .wait), drawn
++ * at 1920 x 1080 over the TV frame's hero (LumaUI's TV sheet sits at USER + 10). */
++#define SIGNIN_TV_CSS \
++  "window.lumaui-tv .lumaui-part-hero#cf-signin { padding: 40px; }\n" \
++    "window.lumaui-tv box.cf-signin-qr { min-width: 328px; min-height: 328px; padding: 26px; border-radius: 28px; background-color: #ffffff; }\n" \
++  "window.lumaui-tv box.cf-signin-qr.spent { opacity: 0.18; }\n" \
++  "window.lumaui-tv box.cf-signin-say label.cf-signin-title { font-size: 34px; font-weight: 700; letter-spacing: -0.68px; color: rgba(247, 248, 250, 1); margin: 0; }\n" \
++  "window.lumaui-tv box.cf-signin-say label.cf-signin-body { font-size: 25px; font-weight: 500; line-height: 35px; color: rgba(255, 255, 255, 0.74); margin-top: 12px; }\n" \
++  "window.lumaui-tv box.cf-signin-say label.cf-signin-or { font-size: 22px; font-weight: 500; line-height: 31px; color: rgba(255, 255, 255, 0.52); margin-top: 30px; }\n" \
++  "window.lumaui-tv box.cf-signin-say label.cf-signin-url { font-size: 22px; font-weight: 650; line-height: 31px; color: rgba(255, 255, 255, 0.74); margin-top: 2px; }\n" \
++  "window.lumaui-tv box.cf-signin-code { margin-top: 14px; }\n" \
++  "window.lumaui-tv box.cf-signin-code label.cf-signin-letter { min-width: 64px; min-height: 84px; border-radius: 18px; font-size: 44px; font-weight: 700;\n" \
++  "  color: rgba(247, 248, 250, 1); background-color: rgba(4, 6, 9, 0.45); margin: 0;\n" \
++  "  box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, 0.42), inset 0 2px 4px rgba(0, 0, 0, 0.38), 0 1.5px 0 rgba(255, 255, 255, 0.07); }\n" \
++  "window.lumaui-tv box.cf-signin-code.spent label.cf-signin-letter { color: rgba(255, 255, 255, 0.52); }\n" \
++  "window.lumaui-tv box.cf-signin-wait { margin-top: 28px; }\n" \
++  "window.lumaui-tv box.cf-signin-wait label { font-size: 21px; font-weight: 600; color: rgba(255, 255, 255, 0.52); margin: 0; }\n" \
++  "window.lumaui-tv box.cf-signin-wait.bad label { color: oklch(0.8 0.14 60); }\n" \
++  "window.lumaui-tv box.cf-signin-wait spinner { min-width: 22px; min-height: 22px; -gtk-icon-size: 22px; color: rgba(255, 255, 255, 0.85); }\n"
++
++static void signin_style (GtkWidget *widget)
++{
++  static GtkCssProvider *provider;
++  if (provider) return;
++  provider = gtk_css_provider_new ();
++  gtk_css_provider_load_from_string (provider, SIGNIN_TV_CSS);
++  gtk_style_context_add_provider_for_display (gtk_widget_get_display (widget), GTK_STYLE_PROVIDER (provider),
++                                              GTK_STYLE_PROVIDER_PRIORITY_USER + 20U);
++}
++
++/* The code to scan: black modules on the white plate (qrcodegen, level M, as the mockup's). */
++static void qr_draw (GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data)
++{
++  const char *text = data;
++  uint8_t code[qrcodegen_BUFFER_LEN_MAX], scratch[qrcodegen_BUFFER_LEN_MAX];
++  if (!text || !*text || !qrcodegen_encodeText (text, scratch, code, qrcodegen_Ecc_MEDIUM, qrcodegen_VERSION_MIN,
++                                                 qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true))
++    return;
++  int size = qrcodegen_getSize (code);
++  double unit = MIN (width, height) / (double) size;
++  cairo_set_antialias (cr, CAIRO_ANTIALIAS_NONE);
++  cairo_set_source_rgb (cr, 0, 0, 0);
++  for (int y = 0; y < size; y++)
++    for (int x = 0; x < size; x++)
++      if (qrcodegen_getModule (code, x, y))
++        {
++          double x0 = round (x * unit), y0 = round (y * unit);
++          cairo_rectangle (cr, x0, y0, round ((x + 1) * unit) - x0, round ((y + 1) * unit) - y0);
++        }
++  cairo_fill (cr);
++}
++
++static GtkWidget *qr_plate (const char *text, gboolean spent)
++{
++  GtkWidget *plate = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  GtkWidget *area = gtk_drawing_area_new ();
++  gtk_widget_add_css_class (plate, "cf-signin-qr");
++  if (spent) gtk_widget_add_css_class (plate, "spent");
++  gtk_widget_set_size_request (area, 328, 328);
++  gtk_widget_set_halign (plate, GTK_ALIGN_START);
++  gtk_widget_set_hexpand (plate, FALSE);
++  gtk_widget_set_vexpand (plate, FALSE);
++  gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (area), qr_draw, g_strdup (text), g_free);
++  gtk_box_append (GTK_BOX (plate), area);
++  gtk_widget_set_valign (plate, GTK_ALIGN_CENTER);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (area), GTK_ACCESSIBLE_PROPERTY_LABEL, "QR code to sign in to Luma Connect", -1);
++  return plate;
++}
++
++/* The user code in wells, four and four (the mockup's .ucode). */
++static GtkWidget *code_wells (const char *code, gboolean spent)
++{
++  GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
++  gtk_widget_add_css_class (row, "cf-signin-code");
++  if (spent) gtk_widget_add_css_class (row, "spent");
++  for (const char *c = code; c && *c; c++)
++    {
++      if (*c == '-' || *c == ' ')
++        {
++          GtkWidget *gap = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
++          gtk_widget_set_size_request (gap, 18, -1);
++          gtk_box_append (GTK_BOX (row), gap);
++          continue;
++        }
++      char letter[2] = { g_ascii_toupper (*c), 0 };
++      GtkWidget *well = gtk_label_new (letter);
++      gtk_widget_add_css_class (well, "cf-signin-letter");
++      gtk_box_append (GTK_BOX (row), well);
++    }
++  g_autofree char *spoken = g_strdup_printf ("Code %s", code ? code : "");
++  gtk_accessible_update_property (GTK_ACCESSIBLE (row), GTK_ACCESSIBLE_PROPERTY_LABEL, spoken, -1);
++  return row;
++}
++
++static gboolean begun_for (View *v)
++{
++  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (v->root), "cf-signin-begun"));
++}
++
++static void new_code_clicked (GtkButton *button, View *v)
++{
++  if (cc_luma_fixture_is_live (v->model)) connect_call ("BeginDeviceLogin", NULL);
++  else luma_toast_show (v->root, "New code", NULL);
++}
++
++void cc_luma_view_connect_render (View *v)
++{
++  gboolean live = cc_luma_fixture_is_live (v->model);
++  const char *login = live ? cc_luma_view_text (v, "lumaLogin") : g_getenv ("LUMA_SETTINGS_SIGNIN") ? g_getenv ("LUMA_SETTINGS_SIGNIN") : "waiting";
++  const char *code = live ? cc_luma_view_text (v, "lumaLoginCode") : "WDJB-MJHT";
++  const char *uri = live ? cc_luma_view_text (v, "lumaLoginUri") : "https://id.simplyluma.com/realms/luma-connect/device";
++  const char *complete = live ? cc_luma_view_text (v, "lumaLoginUriComplete")
++                              : "https://id.simplyluma.com/realms/luma-connect/device?user_code=WDJB-MJHT";
++  signin_style (v->root);
++  cf_header (v, "Sign in with your phone", "The code works once, for a few minutes.", NULL);
++  /* Opening the page asks Luma Connect for a code once; a code that ran out waits for New Code. */
++  if (live && !begun_for (v) && !g_str_equal (login, "waiting"))
++    {
++      g_object_set_data (G_OBJECT (v->root), "cf-signin-begun", GINT_TO_POINTER (1));
++      connect_call ("BeginDeviceLogin", NULL);
++      login = "starting";
++    }
++  if (live && g_str_equal (account_state (v), "signed_in"))
++    {
++      /* approved: back to the account, signed in */
++      g_object_set_data (G_OBJECT (v->root), "cf-signin-begun", NULL);
++      luma_toast_show (v->root, "Signed in to Luma Connect", NULL);
++      cc_luma_view_navigate (v, "me");
++      return;
++    }
++  gboolean waiting = g_str_equal (login, "waiting") && *code;
++  gboolean spent = g_str_equal (login, "expired") || g_str_equal (login, "denied") || g_str_equal (login, "failed");
++  /* a grid, not a row with a lead: the code is the hero itself, at its own size (no TV lead tile or mark scale) */
++  GtkWidget *card = gtk_grid_new ();
++  gtk_grid_set_column_spacing (GTK_GRID (card), 56);
++  gtk_widget_add_css_class (card, "cf-signin");
++  gtk_grid_attach (GTK_GRID (card), qr_plate (waiting || spent ? complete : NULL, !waiting), 0, 0, 1, 1);
++  GtkWidget *say = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  gtk_widget_add_css_class (say, "cf-signin-say");
++  gtk_widget_set_valign (say, GTK_ALIGN_CENTER);
++  gtk_widget_set_hexpand (say, TRUE);
++  const char *title = g_str_equal (login, "expired") ? "That code ran out"
++                    : g_str_equal (login, "denied") ? "The sign-in was turned down"
++                    : g_str_equal (login, "failed") ? "Luma Connect couldn’t sign in"
++                    : "Scan this with your phone’s camera";
++  const char *body = g_str_equal (login, "expired") ? "Codes work for a few minutes. Get a new one and scan it again."
++                   : spent ? "Get a new code to try again."
++                   : "Sign in to Luma Connect there and approve this TV. Nothing to type here.";
++  GtkWidget *t = cf_text (title, "cf-signin-title");
++  GtkWidget *p = cf_text (body, "cf-signin-body");
++  gtk_label_set_wrap (GTK_LABEL (p), TRUE);
++  gtk_label_set_max_width_chars (GTK_LABEL (p), 48);
++  gtk_box_append (GTK_BOX (say), t);
++  gtk_box_append (GTK_BOX (say), p);
++  if (*code)
++    {
++      /* the address as the provider gave it, its host and path (no scheme) */
++      g_autoptr (GUri) parsed = g_uri_parse (uri, G_URI_FLAGS_NONE, NULL);
++      g_autofree char *shown = parsed ? g_strconcat (g_uri_get_host (parsed), g_uri_get_path (parsed), NULL) : g_strdup (uri);
++      GtkWidget *or = cf_text ("Or on any device, go to this address and enter the code", "cf-signin-or");
++      gtk_label_set_wrap (GTK_LABEL (or), TRUE);
++      gtk_box_append (GTK_BOX (say), or);
++      gtk_box_append (GTK_BOX (say), cf_text (shown, "cf-signin-url"));
++      gtk_box_append (GTK_BOX (say), code_wells (code, !waiting));
++    }
++  GtkWidget *wait = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
++  gtk_widget_add_css_class (wait, "cf-signin-wait");
++  gtk_widget_set_halign (wait, GTK_ALIGN_START);
++  if (waiting || !spent)
++    {
++      GtkWidget *spinner = gtk_spinner_new ();
++      gtk_spinner_set_spinning (GTK_SPINNER (spinner), TRUE);
++      gtk_box_append (GTK_BOX (wait), spinner);
++    }
++  else gtk_widget_add_css_class (wait, "bad");
++  gtk_box_append (GTK_BOX (wait), cf_text (spent ? "This code no longer works" : waiting ? "Waiting for you to approve it" : "Getting a code…", NULL));
++  gtk_box_append (GTK_BOX (say), wait);
++  gtk_grid_attach (GTK_GRID (card), say, 1, 0, 1, 1);
++  cf_hero (v, card, "cf-signin");
++  GtkBox *rows = cf_group (v, NULL, NULL);
++  GtkWidget *row = cf_bt (v, rows, "Get a new code", spent ? "This one ran out" : "If this one doesn’t scan", "New Code", FALSE,
++                          G_CALLBACK (new_code_clicked));
++  gtk_box_prepend (GTK_BOX (row), cf_lead_icon ("refresh-cw"));
++}
++
++/* Leaving the page withdraws a code nobody approved (Luma account draws again). */
++void cc_luma_view_connect_left (View *v)
++{
++  if (!cc_luma_fixture_is_live (v->model) || !begun_for (v)) return;
++  g_object_set_data (G_OBJECT (v->root), "cf-signin-begun", NULL);
++  if (g_str_equal (cc_luma_view_text (v, "lumaLogin"), "waiting")) connect_call ("CancelDeviceLogin", NULL);
++}
+diff --git a/shell/cc-luma-view-private.h b/shell/cc-luma-view-private.h
+index 00bbaeb..e3acd38 100644
+--- a/shell/cc-luma-view-private.h
++++ b/shell/cc-luma-view-private.h
+@@ -174,6 +174,14 @@ void cc_luma_view_sync_render (View *v);
+ void cc_luma_view_sync_apps_render (View *v);
+ void cc_luma_view_sync_versions_render (View *v);
+ gboolean cc_luma_view_sync_row (View *v);
++gboolean cc_luma_view_sync_row_in (View *v, GtkBox *card, const char *account);
++gboolean cc_luma_view_sync_known (View *v);
++/* cc-luma-view-connect.c: Luma account's Luma Connect group and, on a TV, Sign in with your phone. */
++void cc_luma_view_connect_group (View *v);
++char *cc_luma_view_connect_line (View *v, const char *email);
++gboolean cc_luma_view_connect_page (const char *page);
++void cc_luma_view_connect_render (View *v);
++void cc_luma_view_connect_left (View *v);
+ /* cc-luma-view-app-permissions.c (ADR-052 step 3): an app's page for every
+  * format (FALSE: the service doesn't report the app; the older page is drawn),
+  * Apps' row to the all-files list, and the list. */
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index 8ef8722..42cc3d8 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -2618,6 +2618,32 @@ cc_luma_view_sync_row (View *v)
+   return TRUE;
+ }
+ 
++gboolean
++cc_luma_view_sync_known (View *v)
++{
++  return sync_of (v) != NULL;
++}
++
++/* The same row in Luma Connect's group (cc-luma-view-connect.c), which knows the account: signed
++ * out it is off until a sign-in, with the saved passwords locked it waits for them. */
++gboolean
++cc_luma_view_sync_row_in (View *v, GtkBox *card, const char *account)
++{
++  JsonObject *sync = sync_of (v);
++  if (!sync) return FALSE;
++  if (g_strcmp0 (account, "signed_out") == 0)
++    cf_nv (v, card, "sync", "Sync", "Keeps your devices in step once you’re signed in", "Off", cf_lead_icon ("cloud-off"));
++  else if (g_strcmp0 (account, "locked") == 0)
++    cf_nv (v, card, "sync", "Sync", "Paused until your saved passwords open", "Paused", cf_lead_icon ("cloud-off"));
++  else
++    {
++      Look look = look_for (sync, now_for (sync));
++      cf_nv (v, card, "sync", "Sync", look.title, NULL, cf_lead_icon ("cloud"));
++      g_free (look.line);
++    }
++  return TRUE;
++}
++
+ /* The Shell's "Join again" (and a fixture) asks for the sheet with the page. */
+ void
+ cc_luma_view_sync_request (GtkWidget *root, const char *what)
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index 812fbda..24cebb0 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -593,17 +593,41 @@ static void add_row (View *v, GtkBox *card, const char *label, GCallback clicked
+ 
+ /* ── Live pages ─────────────────────────────────────────────────────────── */
+ 
++/* A TV (mockups/luma-tv-settings.html ?p=me): the same page, its face at TV size, the hero saying
++ * whether this TV is signed in to Luma Connect, and the account's Luma Connect group (Sync, signing
++ * in with a phone, Sign out of this TV). No password row: a TV signs in by itself. */
++/* The hero's face at its own size beside the words (a grid: LumaUI's TV frame would take a row's
++ * first widget for a drawn mark and scale it). */
++#define TV_FACE 104
++static GtkWidget *tv_identity (GtkWidget *face, GtkWidget *words)
++{
++  GtkWidget *grid = gtk_grid_new ();
++  gtk_grid_set_column_spacing (GTK_GRID (grid), 28);
++  gtk_widget_add_css_class (grid, "cf-id");
++  gtk_widget_set_valign (face, GTK_ALIGN_CENTER);
++  gtk_widget_set_valign (words, GTK_ALIGN_CENTER);
++  gtk_widget_set_hexpand (words, TRUE);
++  gtk_grid_attach (GTK_GRID (grid), face, 0, 0, 1, 1);
++  gtk_grid_attach (GTK_GRID (grid), words, 1, 0, 1, 1);
++  return grid;
++}
++
+ static void live_me (View *v)
+ {
+   const char *name = cc_luma_view_text (v, "myName"), *user = cc_luma_view_text (v, "me.user");
++  gboolean tv = luma_ui_tv_posture ();
+   g_autofree char *at = g_strdup_printf ("@%s", user);
++  g_autofree char *line = tv ? cc_luma_view_connect_line (v, NULL) : NULL;
++  cc_luma_view_connect_left (v);
+   cf_header (v, "Luma account", at, NULL);
+-  cf_hero (v, identity (v, live_avatar (v, name, "me-picture", 64), "cf-id", id_words (name, at, NULL), NULL), "cf-me-id");
++  if (tv) cf_hero (v, tv_identity (live_avatar (v, name, "me-picture", TV_FACE), id_words (name, line ? line : at, NULL)), "cf-me-id");
++  else cf_hero (v, identity (v, live_avatar (v, name, "me-picture", 64), "cf-id", id_words (name, at, NULL), NULL), "cf-me-id");
+   GtkBox *g = cf_group (v, "Account", NULL);
+   tx (v, g, "myName", "Name", NULL);
+   cf_vl (v, g, "Username", at, NULL, FALSE, NULL, NULL);
+-  bt_lead (v, g, NULL, "Password", NULL, "Change…", FALSE, G_CALLBACK (live_password_clicked), "cf-pw");
+-  cc_luma_view_sync_row (v);
++  if (!tv) bt_lead (v, g, NULL, "Password", NULL, "Change…", FALSE, G_CALLBACK (live_password_clicked), "cf-pw");
++  if (tv || *cc_luma_view_text (v, "lumaAccount")) cc_luma_view_connect_group (v);
++  else cc_luma_view_sync_row (v);
+ }
+ 
+ static void live_person_clicked (GtkButton *row, GtkWidget *root)
+@@ -910,9 +934,21 @@ static void live_remote (View *v)
+ 
+ /* ── Pages ──────────────────────────────────────────────────────────────── */
+ 
++static void tv_me (View *v)
++{
++  g_autofree char *line = cc_luma_view_connect_line (v, "nick@simplyluma.com");
++  cf_header (v, "Luma account", "@nick", NULL);
++  cf_hero (v, tv_identity (avatar ("Nick", 250, TV_FACE), id_words ("Nick", line, NULL)), "cf-me-id");
++  GtkBox *g = cf_group (v, "Account", NULL);
++  tx (v, g, "myName", "Name", "Shown to people you message");
++  cf_vl (v, g, "Username", "@nick", NULL, FALSE, NULL, NULL);
++  cc_luma_view_connect_group (v);
++}
++
+ static void me (View *v)
+ {
+   if (live (v)) { live_me (v); return; }
++  if (luma_ui_tv_posture ()) { tv_me (v); return; }
+   cf_header (v, "Luma account", "@nick · nick@simplyluma.com", NULL);
+   cf_hero (v, identity (v, avatar ("Nick", 250, 64), "cf-id",
+                         id_words ("Nick", "@nick", "Messages, sync and Depot use this account"), NULL), "cf-me-id");
+diff --git a/shell/cc-luma-view-tv.c b/shell/cc-luma-view-tv.c
+index db16bd5..ac6c465 100644
+--- a/shell/cc-luma-view-tv.c
++++ b/shell/cc-luma-view-tv.c
+@@ -4,13 +4,12 @@
+  * already keeps the value: the shell state's tv-idle-delay, the session's idle delay (the screen
+  * turning off), the mouse pointer speed and BlueZ's devices. Rows with no owner yet are not shown. */
+ #include "cc-luma-rows.h"
+-#include <gio/gdesktopappinfo.h>
+ #include <math.h>
+ #include <string.h>
+ 
+ gboolean cc_luma_view_tv_page (const char *page)
+ {
+-  return g_strcmp0 (page, "tv-idle") == 0 || g_strcmp0 (page, "tv-remotes") == 0 || g_strcmp0 (page, "tv-account") == 0;
++  return g_strcmp0 (page, "tv-idle") == 0 || g_strcmp0 (page, "tv-remotes") == 0;
+ }
+ 
+ /* The hero: the thing itself, an icon tile beside its name and state. */
+@@ -150,54 +149,8 @@ void cc_luma_view_tv_display_rows (View *v)
+   cf_rg (v, fit, "tvEdges", "Screen edges", "Shrink the picture if the TV cuts off its edges", 0, 10, 1, NULL, NULL, percent_format);
+ }
+ 
+-/* ── Account ───────────────────────────────────────────────────────────── */
+-
+-/* Luma Connect owns the account: signing in (a code, or later a QR code), syncing, signing out. */
+-static void open_connect (GtkButton *button, View *v)
+-{
+-  g_autoptr (GDesktopAppInfo) app = g_desktop_app_info_new ("org.projectluma.Connect.desktop");
+-  g_autoptr (GError) error = NULL;
+-  if (!app || !g_app_info_launch (G_APP_INFO (app), NULL, NULL, &error))
+-    luma_toast_show (v->root, "Luma Connect isn’t installed", "error");
+-}
+-
+-/* Signing in from the TV itself, later: a QR code here that a phone (or another Luma device)
+- * scans to approve this TV, beside the code Luma Connect asks for today. Until that flow
+- * exists the page offers Luma Connect's own sign-in and adds nothing here. */
+-static void account_qr_hook (View *v, GtkBox *rows)
+-{
+-  (void) v; (void) rows;
+-}
+-
+-static void account (View *v)
+-{
+-  const char *status = cc_luma_view_text (v, "lumaAccount");
+-  const char *name = cc_luma_view_text (v, "lumaAccountName"), *email = cc_luma_view_text (v, "lumaAccountEmail");
+-  cc_luma_view_header (v, "Account", "Your Luma account on this TV.", NULL);
+-  if (g_str_equal (status, "signed_in"))
+-    {
+-      g_autofree char *detail = *email ? g_strdup_printf ("%s · Signed in", email) : g_strdup ("Signed in");
+-      cf_hero (v, cc_luma_view_tv_hero_line ("user", *name ? name : "Luma Account", detail), "cf-tv-account");
+-      GtkBox *rows = cf_group (v, NULL, NULL);
+-      cf_bt (v, rows, "Syncing and devices", "In Luma Connect", "Open", FALSE, G_CALLBACK (open_connect));
+-      cf_bt (v, rows, "Sign out", "In Luma Connect", "Open", FALSE, G_CALLBACK (open_connect));
+-    }
+-  else if (g_str_equal (status, "unavailable"))
+-    cf_hero (v, cc_luma_view_tv_hero_line ("user", "Luma Connect isn’t installed", "Install it from Depot to sign in"), "cf-tv-account");
+-  else
+-    {
+-      gboolean locked = g_str_equal (status, "locked");
+-      cf_hero (v, cc_luma_view_tv_hero_line ("user", locked ? "Account locked" : "Not signed in",
+-                             locked ? "Unlock it in Luma Connect" : "Keep photos, contacts, calendar and notes in step"), "cf-tv-account");
+-      GtkBox *rows = cf_group (v, NULL, NULL);
+-      account_qr_hook (v, rows);
+-      cf_bt (v, rows, locked ? "Unlock" : "Sign in", "With Luma Connect", locked ? "Open" : "Sign In…", FALSE, G_CALLBACK (open_connect));
+-    }
+-}
+-
+ void cc_luma_view_tv_render (View *v)
+ {
+   if (g_str_equal (v->page, "tv-idle")) idle_sleep (v);
+   else if (g_str_equal (v->page, "tv-remotes")) remotes (v);
+-  else if (g_str_equal (v->page, "tv-account")) account (v);
+ }
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index 87711c2..4f2055c 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -99,7 +99,7 @@ static gboolean page_supported (const char *page)
+   if (cc_luma_privacy_page (page)) return TRUE;
+   if (page && g_str_has_prefix (page, "app:")) return TRUE;
+   if (cc_luma_view_hardware_page (page) || cc_luma_view_people_page (page) || cc_luma_view_system_page (page)) return TRUE;
+-  if (cc_luma_view_tv_page (page)) return TRUE;
++  if (cc_luma_view_tv_page (page) || cc_luma_view_connect_page (page)) return TRUE;
+   const char *pages[] = { "wifi", "wifi-net", "wifi-known", "hotspot", "network",
+     "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "overlay-apps", "all-files", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom", "sync", "sync-apps", "sync-versions" };
+   for (guint i = 0; i < G_N_ELEMENTS (pages); i++)
+@@ -1370,6 +1370,7 @@ static void render_page (View *v)
+   else if (cc_luma_view_people_page (v->page)) cc_luma_view_people_render (v);
+   else if (cc_luma_view_system_page (v->page)) cc_luma_view_system_render (v);
+   else if (cc_luma_view_tv_page (v->page)) cc_luma_view_tv_render (v);
++  else if (cc_luma_view_connect_page (v->page)) cc_luma_view_connect_render (v);
+ }
+ static void search_render (View *v);
+ static gboolean restore_scroll (gpointer data);
+@@ -1577,7 +1578,7 @@ static gboolean valid_wifi_model (CcLumaFixture *model)
+ static gboolean page_valid (CcLumaFixture *model, const char *page)
+ {
+   if (cc_luma_view_hardware_page (page) || cc_luma_view_people_page (page) || cc_luma_view_system_page (page)) return TRUE;
+-  if (cc_luma_view_tv_page (page)) return TRUE;
++  if (cc_luma_view_tv_page (page) || cc_luma_view_connect_page (page)) return TRUE;
+   if (g_str_equal (page, "apps")) return cc_luma_fixture_apps_validate (model);
+   if (g_str_equal (page, "overlay-apps")) return TRUE; /* drawn from whatever CFLAYER holds, or none */
+   if (g_str_equal (page, "sync") || g_str_equal (page, "sync-apps") || g_str_equal (page, "sync-versions")) return TRUE; /* drawn from whatever CFSYNC holds, or none */
+diff --git a/shell/cc-luma-window.c b/shell/cc-luma-window.c
+index a737d9c..e8644c7 100644
+--- a/shell/cc-luma-window.c
++++ b/shell/cc-luma-window.c
+@@ -63,7 +63,6 @@ static const Destination tv_destinations[] = {
+   { "tv-remotes", "Remotes", "smartphone" },
+   { NULL, "System", NULL },
+   { "a11y", "Accessibility", "accessibility" },
+-  { "tv-account", "Account", "user" },
+   { "about", "About", "info" },
+ };
+ 
+@@ -240,13 +239,14 @@ static void follow_page (CcLumaShell *shell, const char *page, gpointer data)
+   /* v71 phone ("Settings (polish)"): the list shows no selected row, and the account card is a card,
+    * never the raised selected chip. */
+   gboolean phone = phone_form_factor ();
+-  luma_account_card_set_selected (LUMA_ACCOUNT_CARD (f->account), !phone && !f->tv && g_str_equal (root, "me"));
+   row = phone ? NULL : g_hash_table_lookup (f->rows, root);
+   if (row)
+     {
+       gtk_list_box_select_row (f->list, row);
+     }
+   else gtk_list_box_unselect_all (f->list);
++  /* after the list: on a TV the card is the island's first row (LumaUI), and choosing it selects that row */
++  luma_account_card_set_selected (LUMA_ACCOUNT_CARD (f->account), !phone && g_str_equal (root, "me"));
+   g_hash_table_iter_init (&iter, f->rows);
+   while (g_hash_table_iter_next (&iter, &id, &row))
+     {
+diff --git a/shell/luma-settings-structure.json b/shell/luma-settings-structure.json
+index 25860b5..5df0f3f 100644
+--- a/shell/luma-settings-structure.json
++++ b/shell/luma-settings-structure.json
+@@ -1 +1 @@
+-{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","£1,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 €","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1 234 567,89","1 234,56 €","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","₹1,234.56","Metric","A4"],"JP":["日本","2026年9月24日木曜日","15:42","1,234,567.89","￥1,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Español"],["fr-FR","Français"],["hi-IN","हिन्दी"],["ja-JP","日本語"],["pt-BR","Português (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = ⌫","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 ß ´ ⌫","Tab q w e r t z u i o p ü + #","Caps a s d f g h j k l ö ä Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Français":["² & é \" ' ( - è _ ç à ) = ⌫","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m ù Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi‑Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"overlay-apps","title":"Display over other apps","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"}]}
+\ No newline at end of file
++{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","£1,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 €","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1 234 567,89","1 234,56 €","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","₹1,234.56","Metric","A4"],"JP":["日本","2026年9月24日木曜日","15:42","1,234,567.89","￥1,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Español"],["fr-FR","Français"],["hi-IN","हिन्दी"],["ja-JP","日本語"],["pt-BR","Português (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = ⌫","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 ß ´ ⌫","Tab q w e r t z u i o p ü + #","Caps a s d f g h j k l ö ä Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Français":["² & é \" ' ( - è _ ç à ) = ⌫","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m ù Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi‑Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"overlay-apps","title":"Display over other apps","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"},{"id":"me-signin","title":"Sign in with your phone","parent":"me"},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"}]}
+\ No newline at end of file
+diff --git a/shell/meson.build b/shell/meson.build
+index 188c627..d46a58f 100644
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -108,6 +108,8 @@ common_sources = files(
+   'cc-luma-live-apps.c',
+   'cc-luma-live-shelf.c',
+   'cc-luma-live-tv.c',
++  'cc-luma-live-connect.c',
++  'cc-luma-view-connect.c',
+   'cc-luma-live-windows.c',
+   'cc-luma-live-notifications.c',
+   'cc-luma-live-search.c',
+@@ -399,6 +401,7 @@ fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c']
+ fixture_view_sources += ['cc-luma-view-live-permission.c', 'cc-luma-permissions.c', 'cc-luma-applications.c']
+ fixture_view_sources += ['../panels/privacy/screen/cc-screen-page.c']
+ fixture_view_sources += ['cc-luma-view-sync.c']
++fixture_view_sources += ['cc-luma-view-connect.c', '../panels/network/qrcodegen.c']
+ fixture_view_sources += ['../panels/privacy/camera/cc-camera-page.c', '../panels/privacy/location/cc-location-page.c']
+ fixture_view_deps = [json_glib_dep, gio_dep, gtk_dep, libadwaita_dep, dependency('luma-ui-1'), dependency('luma-appearance-1'), m_dep]
+ fixture_view_deps += [goa_dep, dependency('goa-backend-1.0', version: goa_req_version)]
+@@ -433,7 +436,7 @@ test('luma-settings-live-bluetooth', live_bluetooth_test, timeout: 45,
+     'GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir() / 'test-fixture-schemas'])
+ 
+ if host_is_linux
+-  live_network_test = executable('test-luma-live-network', ['test-luma-live-network.c', 'cc-luma-live-network.c', '../panels/network/qrcodegen.c'] + fixture_view_sources + generated_sources,
++  live_network_test = executable('test-luma-live-network', ['test-luma-live-network.c', 'cc-luma-live-network.c'] + fixture_view_sources + generated_sources,
+     include_directories: top_inc, dependencies: fixture_view_deps + [network_manager_deps[0]],
+     c_args: ['-DTEST_NM_SERVICE="' + meson.project_source_root() / 'tests/network/nm-utils/test-networkmanager-service.py' + '"'])
+   test('luma-settings-live-network', live_network_test, timeout: 45,
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index b444cf3..fdb14cb 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -870,6 +870,43 @@ static GtkWidget *find_button_caption (GtkWidget *root, const char *caption)
+   }
+   return NULL;
+ }
++/* Luma account on a TV (design-center mockups/luma-tv-settings.html ?p=me|signin): the same page, with
++ * Luma Connect's group saying how this TV signs in. Signed out, Sign in with your phone opens the device
++ * code page (a QR and the letters, nothing to type); locked, Unlock…; signed in, Sign Out…. */
++static void tv_account (void)
++{
++  g_autoptr (CcLumaFixture) model = load ();
++  g_setenv ("LUMA_POSTURE", "tv", TRUE);
++  const char *states[][2] = { { "out", "Sign in with your phone" }, { "locked", "Unlock…" }, { "in", "Sign Out…" } };
++  for (guint i = 0; i < G_N_ELEMENTS (states); i++)
++    {
++      g_setenv ("LUMA_SETTINGS_ACCOUNT", states[i][0], TRUE);
++      GtkWidget *view = g_object_ref_sink (cc_luma_view_new (model, "me", NULL));
++      drain ();
++      g_assert_true (has_text (view, "Luma Connect"));
++      g_assert_true (has_text (view, states[i][1]));
++      g_assert_null (find_button_caption (view, "Change…"));   /* a TV has no password row */
++      g_object_unref (view);
++    }
++  g_setenv ("LUMA_SETTINGS_ACCOUNT", "out", TRUE);
++  GtkWidget *view = g_object_ref_sink (cc_luma_view_new (model, "me-signin", NULL));
++  drain ();
++  g_assert_true (has_text (view, "Scan this with your phone’s camera"));
++  g_assert_true (has_text (view, "W") && has_text (view, "T"));
++  g_assert_nonnull (find_button_caption (view, "New Code"));
++  g_assert_nonnull (find_kind (view, GTK_TYPE_DRAWING_AREA));
++  g_object_unref (view);
++  /* a computer's Luma account is unchanged: its password row stays */
++  g_setenv ("LUMA_POSTURE", "desktop", TRUE);
++  view = g_object_ref_sink (cc_luma_view_new (model, "me", NULL));
++  drain ();
++  g_assert_nonnull (find_button_caption (view, "Change…"));
++  g_object_unref (view);
++  g_unsetenv ("LUMA_SETTINGS_ACCOUNT");
++  g_unsetenv ("LUMA_POSTURE");
++  drain ();
++}
++
+ /* TV Mode's way back (Nick's Dell, 4 Nov): in TV posture the Display page opens with Turn off
+  * TV Mode, a focusable button that calls the shell state's SetPosture ("automatic"), the call
+  * Quick Options and the TV quick panel make. A stand-in shell state on the session bus answers. */
+@@ -2432,6 +2469,7 @@ int main (int argc, char **argv)
+   g_test_add_func ("/settings/view/nearby-join", nearby_join);
+   g_test_add_func ("/settings/view/nearby-in-place", nearby_in_place);
+   g_test_add_func ("/settings/view/tv-leave", tv_leave);
++  g_test_add_func ("/settings/view/tv-account", tv_account);
+   g_test_add_func ("/settings/view/turn-on", turn_on);
+   g_test_add_func ("/settings/view/scenario-variants", scenario_variants);
+   g_test_add_func ("/settings/view/bluetooth", bluetooth_view);

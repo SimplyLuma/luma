@@ -2,6 +2,7 @@
 #include "luma-navigation-sidebar.h"
 #include "luma-ui-private.h"
 #include "luma-ui-tokens-private.h"
+#include "luma-cards.h"
 
 struct _LumaNavigationSidebar {
   GtkBox parent_instance;
@@ -14,6 +15,9 @@ struct _LumaNavigationSidebar {
   gboolean tv, rail;
   gboolean header_shown, footer_shown; /* as the app left them, for leaving TV posture */
   GtkAlign valign_shown;
+  /* On a TV, an account card in the header is the island's first row, a hairline under it. */
+  GtkWidget *account_row, *account_rule, *account_card;
+  gulong account_activated;
 };
 G_DEFINE_FINAL_TYPE(LumaNavigationSidebar, luma_navigation_sidebar, GTK_TYPE_BOX)
 
@@ -58,6 +62,7 @@ static void sidebar_unmapped(GtkWidget *widget, gpointer data G_GNUC_UNUSED) {
 static void luma_navigation_sidebar_dispose(GObject *object) {
   LumaNavigationSidebar *self = LUMA_NAVIGATION_SIDEBAR(object);
   g_clear_pointer(&self->variant, g_free);
+  g_clear_object(&self->account_card);
   G_OBJECT_CLASS(luma_navigation_sidebar_parent_class)->dispose(object);
 }
 static void sidebar_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
@@ -167,9 +172,16 @@ void luma_navigation_sidebar_set_variant(LumaNavigationSidebar *self, const char
   gtk_widget_set_size_request(GTK_WIDGET(self), pixels - 2 * LUMA_UI_SIDEBAR_GUTTER, -1);
 }
 
+static void account_tv(LumaNavigationSidebar *self, gboolean tv, gboolean rail);
 void luma_navigation_sidebar_append_header(LumaNavigationSidebar *self, GtkWidget *child) {
   g_return_if_fail(LUMA_IS_NAVIGATION_SIDEBAR(self) && GTK_IS_WIDGET(child));
   gtk_box_append(GTK_BOX(self->header), child);
+  if (self->tv) {
+    /* already a TV: the header stays aside (shown again on leaving), an account card becomes the island's row */
+    self->header_shown = TRUE;
+    account_tv(self, TRUE, self->rail);
+    return;
+  }
   gtk_widget_set_visible(self->header, TRUE);
 }
 void luma_navigation_sidebar_append_footer(LumaNavigationSidebar *self, GtkWidget *child) {
@@ -207,7 +219,9 @@ void luma_navigation_sidebar_clear(LumaNavigationSidebar *self) {
   g_return_if_fail(LUMA_IS_NAVIGATION_SIDEBAR(self));
   for (GtkWidget *child = gtk_widget_get_first_child(self->list); child != NULL; ) {
     GtkWidget *next = gtk_widget_get_next_sibling(child);
-    gtk_list_box_remove(GTK_LIST_BOX(self->list), child);
+    /* the account's row belongs to the header's card, not to the app's destinations */
+    if (child != self->account_row && child != self->account_rule)
+      gtk_list_box_remove(GTK_LIST_BOX(self->list), child);
     child = next;
   }
 }
@@ -426,6 +440,70 @@ void luma_navigation_row_set_trail(LumaNavigationRow *self, GtkWidget *trail) {
  * (no meta, subtitle or trail), and the folded rail shows leads alone. Leaving restores all of it. */
 static void row_tv(GtkWidget *row, gboolean tv, gboolean rail);
 
+/* The account card (LumaAccountCard) is the person at the top of the sidebar; on a TV it is the
+ * island's first row, so the remote reaches it as it reaches every destination (Up and Down open
+ * it at once, its page a chip while open) and a hairline sets it apart from the destinations
+ * (mockups/luma-tv-settings.html .row.acct). Activating the row clicks the card, whose selected
+ * state the row shows. Leaving the posture puts the card back in the header. */
+static void account_activated(GtkListBox *list, GtkListBoxRow *row, LumaNavigationSidebar *self) {
+  (void)list;
+  if (self->account_row != NULL && GTK_WIDGET(row) == self->account_row && self->account_card != NULL)
+    g_signal_emit_by_name(self->account_card, "clicked");
+}
+
+static GtkWidget *header_account(LumaNavigationSidebar *self) {
+  for (GtkWidget *c = gtk_widget_get_first_child(self->header); c != NULL; c = gtk_widget_get_next_sibling(c))
+    if (LUMA_IS_ACCOUNT_CARD(c)) return c;
+  return NULL;
+}
+
+static void account_tv(LumaNavigationSidebar *self, gboolean tv, gboolean rail) {
+  if (tv && self->account_row == NULL) {
+    GtkWidget *card = header_account(self);
+    if (card == NULL) return;
+    gboolean selected = gtk_widget_has_css_class(card, "on");
+    self->account_card = g_object_ref(card);
+    gtk_box_remove(GTK_BOX(self->header), card);
+    self->account_row = gtk_list_box_row_new();
+    gtk_widget_add_css_class(self->account_row, "luma-navigation-account");
+    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(self->account_row), card); /* self->account_card keeps its own reference */
+    {
+      /* the row speaks for the card: "Nick, Luma account" */
+      GtkWidget *line = gtk_button_get_child(GTK_BUTTON(card));
+      GtkWidget *words = line != NULL ? gtk_widget_get_next_sibling(gtk_widget_get_first_child(line)) : NULL;
+      GtkWidget *name = words != NULL ? gtk_widget_get_first_child(words) : NULL;
+      GtkWidget *caption = name != NULL ? gtk_widget_get_next_sibling(name) : NULL;
+      g_autofree char *label = GTK_IS_LABEL(name) && GTK_IS_LABEL(caption)
+        ? g_strdup_printf("%s, %s", gtk_label_get_text(GTK_LABEL(name)), gtk_label_get_text(GTK_LABEL(caption)))
+        : g_strdup("Luma account");
+      luma_ui_set_accessible_label(self->account_row, label);
+    }
+    gtk_list_box_insert(GTK_LIST_BOX(self->list), self->account_row, 0);
+    self->account_rule = gtk_list_box_row_new();
+    gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(self->account_rule), FALSE);
+    gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(self->account_rule), FALSE);
+    gtk_widget_set_focusable(self->account_rule, FALSE);
+    gtk_widget_add_css_class(self->account_rule, "luma-navigation-section");
+    gtk_widget_add_css_class(self->account_rule, "lumaui-row-section");
+    gtk_list_box_insert(GTK_LIST_BOX(self->list), self->account_rule, 1);
+    if (self->account_activated == 0)
+      self->account_activated = g_signal_connect(self->list, "row-activated", G_CALLBACK(account_activated), self);
+    if (selected) gtk_list_box_select_row(GTK_LIST_BOX(self->list), GTK_LIST_BOX_ROW(self->account_row));
+  } else if (!tv && self->account_row != NULL) {
+    GtkWidget *card = g_object_ref(self->account_card);
+    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(self->account_row), NULL);
+    gtk_list_box_remove(GTK_LIST_BOX(self->list), self->account_row);
+    gtk_list_box_remove(GTK_LIST_BOX(self->list), self->account_rule);
+    self->account_row = self->account_rule = NULL;
+    g_clear_object(&self->account_card);
+    gtk_box_prepend(GTK_BOX(self->header), card);
+    _luma_account_card_set_tv(card, FALSE, FALSE);
+    g_object_unref(card);
+    return;
+  }
+  if (self->account_card != NULL) _luma_account_card_set_tv(self->account_card, tv, rail);
+}
+
 void luma_navigation_sidebar_set_tv(LumaNavigationSidebar *self, gboolean tv, gboolean rail) {
   g_return_if_fail(LUMA_IS_NAVIGATION_SIDEBAR(self));
   if (tv && !self->tv) {
@@ -445,6 +523,7 @@ void luma_navigation_sidebar_set_tv(LumaNavigationSidebar *self, gboolean tv, gb
   }
   self->tv = tv;
   self->rail = tv && rail;
+  account_tv(self, tv, rail);
   for (GtkWidget *row = gtk_widget_get_first_child(self->list); row != NULL; row = gtk_widget_get_next_sibling(row)) {
     if (gtk_widget_has_css_class(row, "luma-navigation-section")) {
       GtkWidget *line = gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row));

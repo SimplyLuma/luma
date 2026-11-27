@@ -300,7 +300,10 @@
    "cpu": "Arm Cortex-A76 × 4",
    "gpu": "VideoCore VII",
    "disk": "23 GB used of 64 GB"
-  }
+  },
+  "lumaAccount": "signed_in",
+  "lumaAccountName": "Nick",
+  "lumaAccountEmail": "nick@simplyluma.com"
  },
  "data": {
   "CFMIX": {
@@ -1662,6 +1665,286 @@
     "OAK-guest": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-2 -2 29 29\"><rect x=\"-2\" y=\"-2\" width=\"29\" height=\"29\" fill=\"#fff\"/><g fill=\"#111\"><rect x=\"12\" y=\"0\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"0\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"0\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"3\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"3\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"3\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"3\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"3\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"6\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"6\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"6\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"6\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"6\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"4\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"6\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"4\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"4\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"6\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"4\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"6\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"6\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"0\" width=\"7\" height=\"7\"/><rect x=\"1\" y=\"1\" width=\"5\" height=\"5\" fill=\"#fff\"/><rect x=\"2\" y=\"2\" width=\"3\" height=\"3\"/><rect x=\"18\" y=\"0\" width=\"7\" height=\"7\"/><rect x=\"19\" y=\"1\" width=\"5\" height=\"5\" fill=\"#fff\"/><rect x=\"20\" y=\"2\" width=\"3\" height=\"3\"/><rect x=\"0\" y=\"18\" width=\"7\" height=\"7\"/><rect x=\"1\" y=\"19\" width=\"5\" height=\"5\" fill=\"#fff\"/><rect x=\"2\" y=\"20\" width=\"3\" height=\"3\"/></g></svg>",
     "Coastline Rail": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-2 -2 29 29\"><rect x=\"-2\" y=\"-2\" width=\"29\" height=\"29\" fill=\"#fff\"/><g fill=\"#111\"><rect x=\"10\" y=\"0\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"0\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"0\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"0\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"0\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"0\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"2\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"3\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"3\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"3\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"4\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"5\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"6\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"6\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"4\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"6\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"7\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"8\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"4\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"9\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"4\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"6\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"10\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"6\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"11\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"4\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"6\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"12\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"13\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"4\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"6\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"14\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"4\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"6\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"15\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"5\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"16\" width=\"1\" height=\"1\"/><rect x=\"1\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"3\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"4\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"17\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"18\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"19\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"16\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"23\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"20\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"12\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"21\" width=\"1\" height=\"1\"/><rect x=\"8\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"10\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"22\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"14\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"18\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"20\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"21\" y=\"23\" width=\"1\" height=\"1\"/><rect x=\"9\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"11\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"13\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"15\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"17\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"19\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"22\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"24\" y=\"24\" width=\"1\" height=\"1\"/><rect x=\"0\" y=\"0\" width=\"7\" height=\"7\"/><rect x=\"1\" y=\"1\" width=\"5\" height=\"5\" fill=\"#fff\"/><rect x=\"2\" y=\"2\" width=\"3\" height=\"3\"/><rect x=\"18\" y=\"0\" width=\"7\" height=\"7\"/><rect x=\"19\" y=\"1\" width=\"5\" height=\"5\" fill=\"#fff\"/><rect x=\"20\" y=\"2\" width=\"3\" height=\"3\"/><rect x=\"0\" y=\"18\" width=\"7\" height=\"7\"/><rect x=\"1\" y=\"19\" width=\"5\" height=\"5\" fill=\"#fff\"/><rect x=\"2\" y=\"20\" width=\"3\" height=\"3\"/></g></svg>"
    }
+  },
+  "CFSYNC": {
+   "now": 1795314180,
+   "state": {
+    "state": "up_to_date",
+    "detail": "",
+    "attention": null,
+    "last_sync": 1795314060,
+    "enabled": true,
+    "set_up": true,
+    "member": true,
+    "categories": {
+     "apps": true,
+     "app_data": true,
+     "settings": true,
+     "appearance": true,
+     "wallpaper": false,
+     "keyboard": true,
+     "wifi": true,
+     "passwords": true,
+     "browser": true
+    },
+    "storage": {
+     "used": 1932735283,
+     "quota": 5368709120,
+     "kinds": [
+      [
+       "Apps",
+       1288490188
+      ],
+      [
+       "Settings and passwords",
+       4194304
+      ],
+      [
+       "Browser",
+       629145600
+      ]
+     ]
+    },
+    "devices": 3,
+    "recovery": {
+     "saved_at": 1795284000
+    },
+    "device_name": "Living room"
+   },
+   "apps": [
+    {
+     "app": "org.example.Kiln",
+     "name": "Kiln",
+     "size": 429916160,
+     "enabled": true,
+     "state": "synced",
+     "last_synced": 1795314060,
+     "glyph": "image",
+     "tint": "cs-kiln"
+    },
+    {
+     "app": "org.example.Diskord",
+     "name": "Diskord",
+     "size": 90177536,
+     "enabled": true,
+     "state": "waiting",
+     "asset": "luma-v4-diskord"
+    },
+    {
+     "app": "org.projectluma.Tide",
+     "name": "Tide",
+     "size": 41943040,
+     "enabled": true,
+     "state": "synced",
+     "last_synced": 1795227780,
+     "asset": "luma-v4-music"
+    },
+    {
+     "app": "com.example.RecipeBox",
+     "name": "Recipe Box",
+     "size": 3145728,
+     "enabled": true,
+     "uses_api": true,
+     "state": "synced",
+     "glyph": "app-window"
+    },
+    {
+     "app": "org.projectluma.Notes",
+     "name": "Notes",
+     "size": 2097152,
+     "enabled": true,
+     "state": "synced",
+     "last_synced": 1795310580
+    },
+    {
+     "app": "org.projectluma.Tasks",
+     "name": "Tasks",
+     "size": 1887436,
+     "enabled": true,
+     "state": "synced",
+     "last_synced": 1795310580
+    },
+    {
+     "app": "org.projectluma.Write",
+     "name": "Write",
+     "size": 1677721,
+     "enabled": true,
+     "state": "synced",
+     "last_synced": 1795310580
+    },
+    {
+     "app": "org.projectluma.Calendar",
+     "name": "Calendar",
+     "size": 1468006,
+     "enabled": true,
+     "state": "synced",
+     "last_synced": 1795310580
+    },
+    {
+     "app": "org.projectluma.Contacts",
+     "name": "Contacts",
+     "size": 1258291,
+     "enabled": true,
+     "state": "synced",
+     "last_synced": 1795310580
+    },
+    {
+     "app": "org.projectluma.Memos",
+     "name": "Memos",
+     "size": 1048576,
+     "enabled": true,
+     "state": "synced",
+     "last_synced": 1795310580
+    },
+    {
+     "app": "org.projectluma.Clock",
+     "name": "Clock",
+     "size": 838860,
+     "enabled": true,
+     "state": "synced",
+     "last_synced": 1795310580
+    },
+    {
+     "app": "org.projectluma.Maps",
+     "name": "Maps",
+     "size": 629145,
+     "enabled": true,
+     "state": "synced",
+     "last_synced": 1795310580
+    }
+   ],
+   "devices": [
+    {
+     "device": "d-tv",
+     "name": "Living room",
+     "class": "tv",
+     "state": "member",
+     "this_device": true,
+     "last_sync": 1795314060
+    },
+    {
+     "device": "d-xps",
+     "name": "Dell XPS 14",
+     "class": "computer",
+     "state": "member",
+     "this_device": false,
+     "last_sync": 1795313880
+    },
+    {
+     "device": "d-pixel",
+     "name": "Pixel 9",
+     "class": "handheld",
+     "state": "member",
+     "this_device": false,
+     "last_sync": 1795227780
+    }
+   ],
+   "words": [
+    "orbit",
+    "lantern",
+    "cactus",
+    "velvet",
+    "harbor",
+    "magnet",
+    "pencil",
+    "timber",
+    "ripple",
+    "saddle",
+    "quartz",
+    "meadow",
+    "ember",
+    "falcon",
+    "basket",
+    "gentle",
+    "cobalt",
+    "walnut",
+    "summit",
+    "tunnel",
+    "violin",
+    "anchor",
+    "prism",
+    "juniper"
+   ],
+   "check": [
+    4,
+    13,
+    22
+   ],
+   "typed": [
+    "velvet",
+    "ember",
+    "anc"
+   ],
+   "join": {
+    "state": "code",
+    "code": "418207",
+    "approvers": [
+     {
+      "device": "d-xps",
+      "name": "Dell XPS 14",
+      "class": "computer"
+     },
+     {
+      "device": "d-pixel",
+      "name": "Pixel 9",
+      "class": "handheld"
+     }
+    ]
+   },
+   "entered": "orbit lantern cactus velvet harbor magnet pencil timber ripple saddle quartz meadow ember falcon basket gentle cobalt walnut ",
+   "conflicts": {
+    "recent": [
+     {
+      "app": "org.example.Kiln",
+      "name": "Kiln",
+      "from": "Dell XPS 14",
+      "at": 1795275660,
+      "files": [
+       "data/kiln.db"
+      ]
+     }
+    ],
+    "versions": {},
+    "kept": {
+     "org.example.Kiln": [
+      {
+       "label": "20261121-0938 Dell XPS 14",
+       "device": "Dell XPS 14",
+       "at": 1795275480,
+       "kept_until": 1797953880,
+       "files": [
+        "data/kiln.db"
+       ]
+      }
+     ]
+    }
+   },
+   "words_new": [
+    "cedar",
+    "lagoon",
+    "pixel",
+    "thunder",
+    "marble",
+    "oyster",
+    "canyon",
+    "velour",
+    "hazel",
+    "puzzle",
+    "beacon",
+    "trellis",
+    "copper",
+    "mantis",
+    "glacier",
+    "ribbon",
+    "nectar",
+    "quiver",
+    "saffron",
+    "tundra",
+    "walrus",
+    "zephyr",
+    "lattice",
+    "orchid"
+   ]
   }
  },
  "pages": [
@@ -1669,6 +1952,26 @@
    "id": "me",
    "title": "Luma account",
    "parent": null
+  },
+  {
+   "id": "me-signin",
+   "title": "Sign in with your phone",
+   "parent": "me"
+  },
+  {
+   "id": "sync",
+   "title": "Sync",
+   "parent": "me"
+  },
+  {
+   "id": "sync-apps",
+   "title": "App data",
+   "parent": "sync"
+  },
+  {
+   "id": "sync-versions",
+   "title": "Versions",
+   "parent": "sync"
   },
   {
    "id": "wifi",
@@ -1936,5 +2239,5 @@
    "parent": "about"
   }
  ],
- "_doc": "TV conform fixture (scenario tv-settings): settings-v70.json with the Design Center TV mockup's network and sound output names (same structure), so the comparison measures layout, not data."
+ "_doc": "TV conform fixture (scenario tv-settings): settings-v70.json with the Design Center TV mockup's network and sound output names (same structure), so the comparison measures layout, not data. Luma account (27 Nov): lumaAccount* and CFSYNC (the TV as this device, settings-connect-sync.json's otherwise) for the account card, Luma account, Sign in with your phone and Sync; LUMA_SETTINGS_ACCOUNT=in|out|locked and LUMA_SETTINGS_SIGNIN=waiting|expired vary them."
 }

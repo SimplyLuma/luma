@@ -507,3 +507,22 @@ this <device>" (`continue-share`; off withdraws this device's record through
 (`ConnectSync1.ClearContinue`, no confirm), and the TV note. Fixture state is
 `CFSYNC.continue {offer, share, windows, saved}`.
 
+
+`0117-lumaui-tv-luma-account.patch` (on 0111-0116): the Luma account on a TV is
+the desktop's. The account card leads the TV island (LumaUI makes a sidebar
+header's `LumaAccountCard` the island's first row) and
+opens `me`; the TV-only `tv-account` page and its island row under System are
+gone. `me` gets Luma Connect's group in every posture once Connect reports
+(`cc-luma-live-connect.c`, `Connect1.GetState`): Sync, and how this device
+signs in. Signed out, a TV opens `me-signin` ("Sign in with your phone"): the
+identity provider's device code (RFC 8628, `Connect1.BeginDeviceLogin`,
+luma-continuity) as a QR code (qrcodegen, level M) and as letters,
+approved on any other device, `CancelDeviceLogin` when left; a computer opens
+Luma Connect's own sign-in. Locked, Unlock… activates luma-keyring's `open`
+(Saved Passwords, which can then open them by itself on a TV), falling back
+to `Connect1.UnlockAccount`. Signed in on a TV: Sign out of this TV
+(`SignOut("current")`, confirmed). A TV's `me` has no password row. Design:
+design-center `mockups/luma-tv-settings.html` `?p=me|signin|sync`,
+`?acct=in|out|locked`. Fixture: `lumaAccount*` with `LUMA_SETTINGS_ACCOUNT`
+and `LUMA_SETTINGS_SIGNIN`. Test: `/settings/view/tv-account`; conform:
+`tv-settings` (account, account-out, account-locked, signin, sync).

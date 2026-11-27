@@ -367,6 +367,21 @@ static const char *const tv_sheet =
 ".lumaui-tv-frame .luma-navigation-section { min-height: 1.5tv; margin: 8tv 18tv; padding: 0; border-radius: 0;\n"
 "  background-color: alpha(white, 0.1); background-image: none; box-shadow: none; }\n"
 ".lumaui-tv-frame .luma-navigation-section * { min-height: 0; margin: 0; padding: 0; }\n"
+/* the person (the header's account card) as the island's first row: the face, the name over "Luma account"
+ * (mockups/luma-tv-settings.html .row.acct), a chip while its page is open, the key under the remote */
+".lumaui-tv-frame .luma-navigation-account { min-height: 84tv; padding: 0 16tv; margin: 0 0 2tv 0; border-radius: 22tv;\n"
+"  background: none; box-shadow: none; border: none; outline: none; color: @ink_2@; }\n"
+".lumaui-tv-frame .luma-navigation-account:selected { background-color: @chip@; background-image: none;\n"
+"  box-shadow: inset 0 1.5tv 0 @chip_glint@, 0 0 0 1.5tv @chip_rim@, 0 2tv 5tv @chip_drop@; }\n"
+".lumaui-tv-frame .luma-navigation-account:focus-visible { background-image: linear-gradient(180deg, @key_top@, @key_bottom@);\n"
+"  box-shadow: inset 0 1.5tv 0 @key_glint@, 0 0 0 1.5tv @key_rim@, 0 3tv 10tv @key_drop@; outline: none; }\n"
+".lumaui-tv-frame .luma-navigation-account button.lumaui-account-card { padding: 0; margin: 0; min-height: 0; border: none; border-radius: 0;\n"
+"  background: none; box-shadow: none; outline: none; }\n"
+".lumaui-tv-frame .luma-navigation-account .lumaui-account-content { border-spacing: 16tv; }\n"
+".lumaui-tv-frame .luma-navigation-account label.lumaui-account-name { font-family: Figtree, sans-serif; font-size: 24tv; font-weight: 650; color: @ink@; }\n"
+".lumaui-tv-frame .luma-navigation-account label.lumaui-t-caption { font-family: Figtree, sans-serif; font-size: 19tv; font-weight: 600; color: @ink_3@; margin-top: 2tv; }\n"
+".lumaui-tv-frame .luma-navigation-account:focus-visible label.lumaui-account-name { color: @key_ink@; }\n"
+".lumaui-tv-frame .luma-navigation-account:focus-visible label.lumaui-t-caption { color: alpha(@key_ink@, 0.62); }\n"
 /* the action bar on demand (an action center on a TV page, luma-action-center.c): the mockups' .tv-ab, the desktop's
  * floating bar grown for the couch; it comes up with the menu key or a held OK. Near opaque over the page, as the
  * drop lists: there is no live blur. */

@@ -411,6 +411,68 @@ static void check_tv(GtkApplication *app) {
   spin(100);
 }
 
+/* An account card in the sidebar's header (Settings' Luma account): on a TV it is the island's first row,
+ * a hairline under it, reached and opened by the remote as any destination; its selected state is the row's;
+ * the app clearing its destinations keeps it. Off a TV it stays in the header. */
+static int account_opened;
+static void account_clicked(GtkButton *b, gpointer d) { (void)b; (void)d; account_opened++; }
+
+static GtkWidget *pantry_with_account(GtkApplication *app, GtkWidget **sidebar, GtkWidget **card) {
+  GtkWidget *page;
+  GtkWidget *window = pantry_new(app, sidebar, &page);
+  *card = luma_account_card_new("Nick", "Luma account");
+  g_signal_connect(*card, "clicked", G_CALLBACK(account_clicked), NULL);
+  luma_navigation_sidebar_append_header(LUMA_NAVIGATION_SIDEBAR(*sidebar), *card);
+  return window;
+}
+
+static void check_account(GtkApplication *app) {
+  GtkWidget *sidebar, *card;
+  g_setenv("LUMA_POSTURE", "desktop", TRUE);
+  GtkWidget *window = pantry_with_account(app, &sidebar, &card);
+  gtk_window_present(GTK_WINDOW(window));
+  spin(400);
+  GtkListBox *list = luma_navigation_sidebar_get_list(LUMA_NAVIGATION_SIDEBAR(sidebar));
+  CHECK(!gtk_widget_is_ancestor(card, GTK_WIDGET(list)));         /* a computer: the card heads the sidebar */
+  CHECK(gtk_widget_get_mapped(card));
+  gtk_window_destroy(GTK_WINDOW(window));
+  spin(100);
+
+  g_setenv("LUMA_POSTURE", "tv", TRUE);
+  window = pantry_with_account(app, &sidebar, &card);
+  gtk_window_present(GTK_WINDOW(window));
+  spin(600);
+  list = luma_navigation_sidebar_get_list(LUMA_NAVIGATION_SIDEBAR(sidebar));
+  GtkListBoxRow *first = gtk_list_box_get_row_at_index(list, 0), *rule = gtk_list_box_get_row_at_index(list, 1);
+  CHECK(first != NULL && gtk_widget_has_css_class(GTK_WIDGET(first), "luma-navigation-account"));
+  CHECK(first != NULL && gtk_list_box_row_get_child(first) == card);
+  CHECK(rule != NULL && gtk_widget_has_css_class(GTK_WIDGET(rule), "luma-navigation-section"));
+  CHECK(gtk_widget_get_mapped(card) && !gtk_widget_get_focusable(card));   /* the row is the control */
+  /* Up from the first destination: the account, opened at once (its card clicked) */
+  CHECK(gtk_list_box_get_selected_row(list) == gtk_list_box_get_row_at_index(list, 2));
+  int opened = account_opened;
+  CHECK(luma_tv_frame_key(GTK_WINDOW(window), GDK_KEY_Up));
+  spin(100);
+  CHECK(account_opened == opened + 1);
+  CHECK(gtk_root_get_focus(GTK_ROOT(window)) == GTK_WIDGET(first));
+  /* the app marks the card chosen: the row is the chosen one; unmarked, it is not */
+  luma_account_card_set_selected(LUMA_ACCOUNT_CARD(card), TRUE);
+  CHECK(gtk_list_box_get_selected_row(list) == first);
+  luma_account_card_set_selected(LUMA_ACCOUNT_CARD(card), FALSE);
+  CHECK(gtk_list_box_get_selected_row(list) != first);
+  /* Down passes the hairline to the first destination */
+  CHECK(luma_tv_frame_key(GTK_WINDOW(window), GDK_KEY_Down));
+  spin(100);
+  CHECK(gtk_list_box_get_selected_row(list) == gtk_list_box_get_row_at_index(list, 2));
+  /* the app redraws its destinations: the account stays first */
+  luma_navigation_sidebar_clear(LUMA_NAVIGATION_SIDEBAR(sidebar));
+  luma_navigation_sidebar_append_row(LUMA_NAVIGATION_SIDEBAR(sidebar), GTK_LIST_BOX_ROW(row_new("Recipes", "book-open")));
+  CHECK(gtk_list_box_get_row_at_index(list, 0) == first && gtk_list_box_row_get_child(first) == card);
+  CHECK(gtk_list_box_get_row_at_index(list, 2) != NULL && gtk_list_box_get_row_at_index(list, 3) == NULL);
+  gtk_window_destroy(GTK_WINDOW(window));
+  spin(100);
+}
+
 static void activate(GtkApplication *app, gpointer data) {
   (void)data;
   if (show_only) {
@@ -421,6 +483,7 @@ static void activate(GtkApplication *app, gpointer data) {
   g_application_hold(G_APPLICATION(app));
   check_desktop(app);
   check_tv(app);
+  check_account(app);
   check_chip_parts();
   g_application_release(G_APPLICATION(app));
   g_application_quit(G_APPLICATION(app));

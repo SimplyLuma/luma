@@ -363,3 +363,124 @@ class DeviceHandoff:
         except (KeyError, TypeError):
             raise AccountError('invalid_identity_metadata') from None
         finally: login.close()
+
+
+class DeviceLogin:
+    """Sign in on a device with no browser to hand (a TV, from the couch).
+
+    The OAuth 2.0 device authorization grant (RFC 8628) with the configured
+    device client, as luma-setup runs it at first boot: the identity provider
+    issues a user code and a verification address, the device shows both (the
+    address as a QR code for a phone's camera), and the person approves the
+    sign-in on their phone or any other device. Nothing is typed on the device
+    and no password reaches it. The token response is verified as any other
+    sign-in is (issuer, ID token for the device client, then the account API's
+    identity) and stored in the Secret Service through ``tokens``.
+
+    ``start`` asks for the code; ``wait`` polls the token endpoint until the
+    person approves, denies or the code runs out (or ``cancelled`` is set);
+    ``adopt`` verifies and stores the answer. A code is never reused.
+    """
+    GRANT = 'urn:ietf:params:oauth:grant-type:device_code'
+
+    def __init__(self, config, api, tokens, *, http_transport=None, now=time.monotonic):
+        self.config, self.api, self.tokens = config, api, tokens
+        self.http_transport = http_transport  # isolated protocol tests only
+        self.now = now
+        self.login = None
+        self.metadata = None
+        self.grant = None
+
+    def _form(self, url, fields):
+        """POST a form to the provider; its JSON answer (errors included), bounded."""
+        response = self.login.client.request('POST', url, data=fields, withhold_token=True,
+                                             headers={'Accept': 'application/json', 'Accept-Encoding': 'identity'})
+        if response.headers.get('Content-Encoding', 'identity').lower() != 'identity' or len(response.content) > 65536:
+            raise AccountError('invalid_identity_metadata')
+        try: answer = response.json()
+        except ValueError: raise AccountError('identity_unavailable') from None
+        if not isinstance(answer, dict): raise AccountError('identity_unavailable')
+        return response.status_code, answer
+
+    def _address(self, value):
+        """A verification address the device may show: https, on the issuer's host, no credentials or fragment."""
+        source, target = urlsplit(self.config.issuer), urlsplit(value if isinstance(value, str) else '')
+        if (target.scheme != 'https' or target.netloc != source.netloc or target.username or target.password
+                or target.fragment or len(value) > 512):
+            raise AccountError('untrusted_identity_endpoint')
+        return value
+
+    def start(self):
+        """The code to show: {'user_code', 'verification_uri', 'verification_uri_complete', 'expires_in'}."""
+        client_id = self.config.device_client_id
+        if not client_id: raise AccountError('login_unavailable')
+        self.login = BrowserLogin(self.config, self.api, self.tokens, http_transport=self.http_transport)
+        self.login.client = self.login._token_client(client_id)
+        try:
+            self.metadata = self.login._json(self.config.issuer + '/.well-known/openid-configuration')
+            if self.metadata.get('issuer') != self.config.issuer: raise AccountError('issuer_mismatch')
+            if not self.metadata.get('device_authorization_endpoint'): raise AccountError('login_unavailable')
+            endpoint = self.login._endpoint(self.metadata['device_authorization_endpoint'])
+            self.token_endpoint = self.login._endpoint(self.metadata['token_endpoint'])
+            self.jwks_uri = self.login._endpoint(self.metadata['jwks_uri'])
+            status, grant = self._form(endpoint, {'client_id': client_id, 'scope': self.config.scope})
+            if status != 200: raise AccountError('login_unavailable')
+            code, device = grant.get('user_code'), grant.get('device_code')
+            if (not isinstance(code, str) or not 4 <= len(code) <= 32 or not code.replace('-', '').isalnum()
+                    or not isinstance(device, str) or not device or len(device) > 4096):
+                raise AccountError('invalid_identity_metadata')
+            uri = self._address(grant.get('verification_uri'))
+            complete = self._address(grant['verification_uri_complete']) if grant.get('verification_uri_complete') else uri
+            expires = grant.get('expires_in', 600)
+            interval = grant.get('interval', 5)
+            if type(expires) is not int or not 30 <= expires <= 3600: expires = 600
+            if type(interval) is not int or not 1 <= interval <= 60: interval = 5
+            self.grant = {'device_code': device, 'interval': max(5, interval), 'deadline': self.now() + expires}
+            return {'user_code': code.upper(), 'verification_uri': uri, 'verification_uri_complete': complete,
+                    'expires_in': expires}
+        except BaseException:
+            self.close(); raise
+
+    def wait(self, cancelled):
+        """Poll until approved (the token response), else AccountError: login_expired, login_denied,
+        login_cancelled or identity_unavailable. ``cancelled`` is a threading.Event."""
+        import httpx
+        grant, interval = self.grant, self.grant['interval']
+        while not cancelled.wait(interval):
+            if self.now() >= grant['deadline']: raise AccountError('login_expired')
+            try:
+                status, answer = self._form(self.token_endpoint, {'grant_type': self.GRANT, 'device_code': grant['device_code'],
+                                                                  'client_id': self.config.device_client_id})
+            except httpx.HTTPError:
+                continue  # a dropped poll is retried at the next interval, until the code runs out
+            if status == 200 and 'access_token' in answer: return answer
+            error = answer.get('error')
+            if error == 'authorization_pending': continue
+            if error == 'slow_down': interval += 5; continue
+            if error == 'access_denied': raise AccountError('login_denied', 400)
+            if error == 'expired_token': raise AccountError('login_expired')
+            raise AccountError('identity_unavailable')
+        raise AccountError('login_cancelled', 400)
+
+    def adopt(self, answer):
+        """Verify the approved sign-in and store it; the account's identity."""
+        try:
+            if (not isinstance(answer.get('access_token'), str) or not answer['access_token']
+                    or str(answer.get('token_type', '')).lower() != 'bearer'):
+                raise AccountError('invalid_access_token')
+            client_id = self.config.device_client_id
+            # A device grant carries no nonce (RFC 8628); the ID token is checked for the device client.
+            claims = validate_id_token(answer.get('id_token'), self.login._json(self.jwks_uri), self.config, None,
+                                       answer['access_token'], refreshed=True, client_id=client_id)
+            binding = {'issuer': claims['iss'], 'subject': claims['sub']}
+            if isinstance(claims.get('sid'), str) and claims['sid']: binding['session_id'] = claims['sid']
+            token = dict(answer, _identity=binding, _nonce=None, _client_id=client_id, _pending_verification=True)
+            if isinstance(token.get('expires_in'), int) and 'expires_at' not in token:
+                token['expires_at'] = int(time.time()) + token['expires_in']
+            self.tokens.set(token)
+            self.login._verify_replacement(token, self.metadata)
+            return binding
+        finally: self.close()
+
+    def close(self):
+        if self.login: self.login.close(); self.login = None

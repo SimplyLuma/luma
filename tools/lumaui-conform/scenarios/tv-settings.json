@@ -1,7 +1,7 @@
 {
  "app": "tv-settings",
  "title": "Settings on TV",
- "about": "Settings in TV posture (LUMA_POSTURE=tv, LumaUI's TV frame) against the Design Center's TV mockup at 1920x1080: the floating island open and folded to its rail, grouped rows, chip rows, a choice list and a field taking the TV keyboard (the keyboard is the Shell's). The island must be as tall as its rows (pair \"island\"). Dark only: a TV is always dark.",
+ "about": "Settings in TV posture (LUMA_POSTURE=tv, LumaUI's TV frame) against the Design Center's TV mockup at 1920x1080: the floating island open and folded to its rail, grouped rows, chip rows, a choice list and a field taking the TV keyboard (the keyboard is the Shell's). The island must be as tall as its rows (pair \"island\"). Dark only: a TV is always dark. Luma account (27 Nov, 0117): the account card heads the island; signed in, out and locked; Sign in with your phone (device code), waiting and expired.",
  "spec": {
   "root": "design-center",
   "url": "mockups/luma-tv-settings.html",
@@ -164,7 +164,28 @@
     "0093-lumaui-tv-account-appearance-sound.patch",
     "0094-lumaui-tv-about-board-facts.patch",
     "0095-lumaui-tv-wifi-nearby-in-place.patch",
-    "0096-lumaui-tv-page-words-and-one-display-fixture.patch"
+    "0096-lumaui-tv-page-words-and-one-display-fixture.patch",
+    "0097-lumaui-one-image-decode-per-file.patch",
+    "0098-lumaui-page-wash-300px-and-hidden-on-tv.patch",
+    "0099-lumaui-tv-turn-off-tv-mode.patch",
+    "0100-lumaui-phone-search-keeps-bar.patch",
+    "0101-lumaui-mobile-network-with-a-modem.patch",
+    "0102-lumaui-phone-panel-status-inset.patch",
+    "0103-wwan-mobile-data-on-by-default.patch",
+    "0104-lumaui-phone-requested-page-leaves-list.patch",
+    "0105-global-shortcuts-without-a-dialog.patch",
+    "0106-lumaui-sound-volume-mixer.patch",
+    "0107-lumaui-apps-openh264-switch.patch",
+    "0108-lumaui-sound-volume-mixer-rows.patch",
+    "0109-lumaui-apps-display-over-other-apps.patch",
+    "0110-lumaui-apps-permissions-every-format.patch",
+    "0111-lumaui-luma-connect-sync.patch",
+    "0112-lumaui-settings-list-first-at-phone-width.patch",
+    "0113-lumaui-windows-reopen-after-restart.patch",
+    "0114-lumaui-settings-reopens-its-page.patch",
+    "0115-lumaui-sync-continue-group.patch",
+    "0116-lumaui-app-page-windows-group.patch",
+    "0117-lumaui-tv-luma-account.patch"
    ],
    "meson_options": [
     "-Dtests=false",
@@ -356,7 +377,7 @@
   },
   {
    "name": "choice",
-   "about": "Display, Right to its arrangement, Down to Resolution, OK: the list drops from the row",
+   "about": "Display, Right to its arrangement, Down past Turn off TV Mode to Resolution, OK: the list drops from the row",
    "themes": [
     "dark"
    ],
@@ -371,6 +392,10 @@
     },
     {
      "key": "ArrowRight",
+     "wait": 300
+    },
+    {
+     "key": "ArrowDown",
      "wait": 300
     },
     {
@@ -398,6 +423,10 @@
     },
     {
      "key": "Right",
+     "wait": 400
+    },
+    {
+     "key": "Down",
      "wait": 400
     },
     {
@@ -533,6 +562,140 @@
      "wait": 600
     }
    ]
+  },
+  {
+   "name": "account",
+   "about": "Up from Wi-Fi: the account card, the island's first row, opens Luma account (signed in: Name, Username, Luma Connect › Sync, Sign out of this TV)",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "key": "ArrowUp",
+     "wait": 300
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_PAGE": "wifi",
+      "LUMA_SETTINGS_ACCOUNT": "in"
+     }
+    },
+    {
+     "key": "Up",
+     "wait": 400
+    }
+   ]
+  },
+  {
+   "name": "account-out",
+   "about": "Signed out: Luma Connect's group offers Sign in with your phone; the remote on Name",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ACCT.st = 'out'; draw()",
+     "wait": 200
+    },
+    {
+     "key": "ArrowUp",
+     "wait": 300
+    },
+    {
+     "key": "ArrowRight",
+     "wait": 300
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_PAGE": "wifi",
+      "LUMA_SETTINGS_ACCOUNT": "out"
+     }
+    },
+    {
+     "key": "Up",
+     "wait": 400
+    },
+    {
+     "key": "Right",
+     "wait": 400
+    }
+   ]
+  },
+  {
+   "name": "account-locked",
+   "about": "The saved passwords locked: Unlock saved passwords, Sync paused",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ACCT.st = 'locked'; draw()",
+     "wait": 200
+    },
+    {
+     "key": "ArrowUp",
+     "wait": 300
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_PAGE": "wifi",
+      "LUMA_SETTINGS_ACCOUNT": "locked"
+     }
+    },
+    {
+     "key": "Up",
+     "wait": 400
+    }
+   ]
+  },
+  {
+   "name": "signin",
+   "about": "Sign in with your phone: the device code as a QR and letters, waiting; the remote on the account row",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ACCT.st = 'out'; S.page = 'signin'; S.zone = 'island'; S.focus = 'me'; draw()",
+     "wait": 300
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_PAGE": "me-signin",
+      "LUMA_SETTINGS_ACCOUNT": "out"
+     }
+    }
+   ]
+  },
+  {
+   "name": "signin-expired",
+   "about": "The code ran out: the QR dimmed, the letters quiet, This code no longer works",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ACCT.st = 'out'; ACCT.code = 'expired'; S.page = 'signin'; S.zone = 'island'; S.focus = 'me'; draw()",
+     "wait": 300
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_PAGE": "me-signin",
+      "LUMA_SETTINGS_ACCOUNT": "out",
+      "LUMA_SETTINGS_SIGNIN": "expired"
+     }
+    }
+   ]
   }
  ],
  "text_aliases": {
@@ -545,6 +708,9 @@
   "smartphone": "remote",
   "accessibility": "access",
   "chevron-right": "chev",
-  "chevron-down": "down"
+  "chevron-down": "down",
+  "refresh-cw": "refresh",
+  "key-round": "key",
+  "chevron-left": "back"
  }
 }

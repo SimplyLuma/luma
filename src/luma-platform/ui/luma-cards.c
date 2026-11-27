@@ -544,6 +544,32 @@ void luma_account_card_set_picture(LumaAccountCard *self, GdkPaintable *picture)
 void luma_account_card_set_selected(LumaAccountCard *self, gboolean selected) {
   g_return_if_fail(LUMA_IS_ACCOUNT_CARD(self));
   luma_ui_set_css_class(GTK_WIDGET(self), "on", selected);
+  /* On a TV the card is a row of the island's list (luma-navigation-sidebar.c): the row is what
+   * shows the choice, as every other destination's row does. */
+  GtkWidget *row = gtk_widget_get_parent(GTK_WIDGET(self));
+  GtkWidget *list = row != NULL ? gtk_widget_get_parent(row) : NULL;
+  if (GTK_IS_LIST_BOX_ROW(row) && GTK_IS_LIST_BOX(list)) {
+    if (selected) gtk_list_box_select_row(GTK_LIST_BOX(list), GTK_LIST_BOX_ROW(row));
+    else if (gtk_list_box_row_is_selected(GTK_LIST_BOX_ROW(row))) gtk_list_box_unselect_row(GTK_LIST_BOX(list), GTK_LIST_BOX_ROW(row));
+  }
+}
+
+void _luma_account_card_set_tv(GtkWidget *card, gboolean tv, gboolean rail) {
+  LumaAccountCard *self = LUMA_ACCOUNT_CARD(card);
+  gboolean compact = gtk_widget_has_css_class(card, "compact"), recessed = gtk_widget_has_css_class(card, "recessed");
+  luma_ui_set_css_class(card, "tv", tv);
+  person_avatar_set_size(self->avatar, tv ? LUMA_UI_ACCOUNT_CARD_TV_AVATAR
+                                       : compact ? LUMA_UI_ACCOUNT_CARD_COMPACT_AVATAR
+                                       : recessed ? LUMA_UI_ACCOUNT_CARD_RECESSED_AVATAR : LUMA_UI_ACCOUNT_CARD_AVATAR);
+  /* the line: the face, the name over its caption, a chevron (the island has no chevrons; folded, the face alone) */
+  GtkWidget *line = gtk_button_get_child(GTK_BUTTON(card));
+  GtkWidget *words = line != NULL ? gtk_widget_get_next_sibling(gtk_widget_get_first_child(line)) : NULL;
+  GtkWidget *chevron = words != NULL ? gtk_widget_get_next_sibling(words) : NULL;
+  if (words != NULL) gtk_widget_set_visible(words, !(tv && rail));
+  if (chevron != NULL) gtk_widget_set_visible(chevron, !tv);
+  /* the row is the control: the card inside it takes neither the remote nor a click of its own */
+  gtk_widget_set_focusable(card, !tv);
+  gtk_widget_set_can_target(card, !tv);
 }
 
 void luma_account_card_set_recessed(LumaAccountCard *self, gboolean recessed) {

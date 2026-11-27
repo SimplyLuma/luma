@@ -73,6 +73,8 @@ XML=f'''<node><interface name="{BUS}">
   <signal name="CallsChanged"/>
   <method name="OpenAccountSettings"/>
   <method name="BeginLogin"><arg name="email" type="s" direction="in"/></method>
+  <method name="BeginDeviceLogin"/>
+  <method name="CancelDeviceLogin"/>
   <method name="UpgradeSession"/>
   <method name="SetSyncEnabled"><arg name="category" type="s" direction="in"/><arg name="enabled" type="b" direction="in"/></method>
   <method name="SignOut"><arg name="target" type="s" direction="in"/></method>
@@ -115,6 +117,8 @@ class Daemon:
     companion=None;companion_effects=None;companion_network_timer=None
     # The ADR-033 agent presence (agent.ConnectAgent), when started as the agent.
     agent=None
+    # A sign-in with a code approved on another device (RFC 8628), shown in GetState as device_login.
+    device_login=None;device_cancel=None;locked_probe=0;collection_subscription=None
 
     def __init__(self,connection,model,config=None,*,observe_environment=True,relay_runtime=None):
         from gi.repository import Gio,GLib
@@ -287,6 +291,11 @@ class Daemon:
         self.secret_subscription=connection.signal_subscribe('org.freedesktop.secrets',
             'org.freedesktop.DBus.Properties','PropertiesChanged',None,
             'org.freedesktop.Secret.Collection',Gio.DBusSignalFlags.NONE,self._credentials_changed)
+        # A keyring opened another way (a new login keyring, one reloaded from disk) changes the
+        # collection without a Locked property change: look again then.
+        self.collection_subscription=connection.signal_subscribe('org.freedesktop.secrets',
+            'org.freedesktop.Secret.Service',None,'/org/freedesktop/secrets',None,Gio.DBusSignalFlags.NONE,
+            lambda *_args:self._probe_lock(force=True))
         self.network_monitor=None;self.network_handler=None
         if observe_environment:
             self.network_monitor=Gio.NetworkMonitor.get_default()
@@ -508,6 +517,21 @@ class Daemon:
         elif changed.get('Locked') is False:self.credential_locked=False
         if not self.awake or not self.online or not self._schedule(self.model.refresh):self.credentials_pending=True
 
+    def _probe_lock(self,force=False):
+        # Shown as locked, but the keyring may have opened since (an unlock this process never
+        # heard about): read the collection's Locked property again, at most every ten seconds
+        # unless the Secret Service just changed, and refresh when it is open.
+        if self.closed or self.latest.get('account_status')!='locked' or self.model.tokens is None:return False
+        now=time.monotonic()
+        if not force and now-self.locked_probe<10:return False
+        self.locked_probe=now
+        def work():
+            if self.model.tokens.locked():return
+            self.credential_locked=False
+            self.model.refresh()
+        if not self._schedule(work):self.credentials_pending=True
+        return False
+
     def _publish(self,state,error=None,environment_generation=None):
         if self.closed: return False
         self.busy=False
@@ -580,6 +604,7 @@ class Daemon:
             rows=state.get('call_devices',[]);current=False
         state['call_devices']=[dict(row) for row in rows]
         if self.companion is not None:state.update(self.companion.snapshot())
+        state['device_login']=dict(self.device_login) if self.device_login else None
         if not current:
             for row in state['call_devices']:
                 row.update(connected=False,connection=dict(reason='unavailable',retry_at=None),
@@ -675,7 +700,10 @@ class Daemon:
             from .quick_state import quick_state
             invocation.return_value(self.GLib.Variant('(s)',(json.dumps(quick_state(self.latest,self.enabled)),)));return
         if method=='GetState':
+            self._probe_lock()
             invocation.return_value(self.GLib.Variant('(s)',(json.dumps(self._public_state(),allow_nan=False),)));return
+        if method in ('BeginDeviceLogin','CancelDeviceLogin'):
+            self._device_login_call(method,invocation);return
         if method=='GetCallState':
             invocation.return_value(self.GLib.Variant('(s)',(json.dumps(self.calls.state()),)));return
         values=parameters.unpack()
@@ -879,6 +907,53 @@ class Daemon:
             invocation.return_dbus_error(BUS+'.Error.Busy','Connect is busy');return
         invocation.return_value(self.GLib.Variant('()',()))
 
+    def _set_device_login(self,value):
+        self.device_login=value
+        self._signal()
+        return False
+
+    def _device_login_call(self,method,invocation):
+        if self.device_cancel is not None:
+            self.device_cancel.set();self.device_cancel=None
+        if method=='CancelDeviceLogin':
+            self._set_device_login(None)
+            invocation.return_value(self.GLib.Variant('()',()));return
+        if (not self.config or not self.model.tokens or not self.config.device_client_id
+                or self.latest['account_status'] in ('signed_in','locked')):
+            invocation.return_dbus_error(BUS+'.Error.Unavailable','Sign-in is unavailable');return
+        import threading
+        from .login import DeviceLogin
+        cancelled=threading.Event();self.device_cancel=cancelled
+        login=DeviceLogin(self.config,self.model.api,self.model.tokens)
+        idle=lambda value:self.GLib.idle_add(lambda:False if cancelled.is_set() else self._set_device_login(value))
+        def adopt(answer):
+            # Verified and stored on the account worker, as every other credential change.
+            if cancelled.is_set() or self.closed:login.close();return False
+            def work():
+                try:login.adopt(answer)
+                except AccountError as failure:
+                    idle({'state':'failed','error':failure.code});raise
+                finally:self.model.refresh()
+                idle(None)
+            if not self._schedule(work):return True  # the worker is busy: try again shortly
+            return False
+        def run():
+            try:
+                code=login.start()
+                idle(dict(code,state='waiting',expires_at=int(time.time())+code.pop('expires_in')))
+                answer=login.wait(cancelled)
+                idle({'state':'approved'})
+                self.GLib.timeout_add(250,adopt,answer)
+            except AccountError as failure:
+                login.close()
+                state={'login_expired':'expired','login_denied':'denied','login_cancelled':None}.get(failure.code,'failed')
+                if state:idle({'state':state,'error':failure.code})
+            except Exception:
+                login.close()
+                idle({'state':'failed','error':'identity_unavailable'})
+        threading.Thread(target=run,name='luma-connect-device-login',daemon=True).start()
+        invocation.return_value(self.GLib.Variant('()',()))
+
     def _emit_reply(self,request):
         # The phone's notification goes to Connect alone: the signed Connect
         # UI and Connect's own native processes that have called this
@@ -927,6 +1002,8 @@ class Daemon:
         if effects['clipboard']:effects['clipboard'].caller.close()
         self.connection.unregister_object(self.registration)
         self.connection.signal_unsubscribe(self.secret_subscription)
+        if self.collection_subscription is not None:self.connection.signal_unsubscribe(self.collection_subscription)
+        if self.device_cancel is not None:self.device_cancel.set()
         self.worker.shutdown(wait=True,cancel_futures=True)
 
 

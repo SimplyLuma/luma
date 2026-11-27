@@ -51,6 +51,8 @@ void luma_ui_set_css_class(GtkWidget *widget, const char *name, gboolean on);
 /* The floating island's sidebar (luma-tv-frame.c): destinations only, folded to leads in the rail. */
 typedef struct _LumaNavigationSidebar LumaNavigationSidebar;
 void luma_navigation_sidebar_set_tv(LumaNavigationSidebar *self, gboolean tv, gboolean rail);
+/* An account card drawn as the TV island's first row (luma-navigation-sidebar.c): its face at TV size, no chevron. */
+void _luma_account_card_set_tv(GtkWidget *card, gboolean tv, gboolean rail);
 /* The accessible label (and nothing else). */
 void luma_ui_set_accessible_label(GtkWidget *widget, const char *label);
 

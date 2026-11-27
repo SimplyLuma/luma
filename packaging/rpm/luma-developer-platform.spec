@@ -387,6 +387,13 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- TV: an account card in a sidebar's header (LumaAccountCard) is the floating
+  island's first row, a hairline under it: its face at 46, the name over its
+  caption, no chevron; the remote reaches and opens it as any destination,
+  the card's selected state is the row's, and clearing the destinations keeps
+  it. Leaving TV posture puts it back in the header.
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.158
 - Prairie: Lucide cloud-off, cloud-alert, laptop, loader-circle, log-in and
   shield-x (Connect Sync).

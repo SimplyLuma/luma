@@ -118,6 +118,11 @@ class SecretTokens:
         self.collection_path = collection.get_object_path() if collection else None
         return collection
 
+    def locked(self):
+        """Whether the default collection is locked now (no collection: not locked)."""
+        collection = self._collection()
+        return collection is not None and self._locked(collection)
+
     def unlock(self):
         collection = self._collection()
         if collection is not None and self._locked(collection):
