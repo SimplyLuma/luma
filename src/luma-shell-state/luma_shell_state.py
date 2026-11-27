@@ -621,7 +621,9 @@ TRUSTED_EXECUTABLES = {
     "/usr/bin/gnome-shell": "org.gnome.Shell",
     "/usr/bin/phosh": "sm.puri.Phosh",
     "/usr/libexec/phosh": "sm.puri.Phosh",
-    "/usr/bin/gnome-control-center": "",
+    # Settings is a GtkApplication: its primary instance owns its application id. A process that only runs the
+    # binary (a host program exec'ing it after connecting) doesn't.
+    "/usr/bin/gnome-control-center": "org.gnome.Settings",
 }
 TRUSTED_SCRIPTS = frozenset({"/usr/bin/luma-shell-statectl"})
 SCRIPT_INTERPRETER = re.compile(r"/usr/bin/python3(?:\.[0-9]+)?")
