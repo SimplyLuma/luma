@@ -97,6 +97,10 @@ class Collection:
     # files are): a different file under the same path is a new store, and
     # this device starts over (connect_guard.py).
     stable_file: bool = False
+    # Whether the app keeps the list in an order of its own. A list the app
+    # sorts itself (books by id, servers by name) never sends an order, or the
+    # account's order and the app's would be traded every round.
+    ordered: bool = True
 
 
 # ── Weather: prairie/weather/places.json is a list of Place records ────────
@@ -255,7 +259,7 @@ COLLECTIONS = (
     Collection("world-clocks", "world clocks", _clock_path, _clocks_read, _clocks_write, _clock_legacy_path),
     # Leaf: where each book is up to, and what was marked in it (connect_leaf.py).
     Collection("leaf-books", "books", _leaf_path, _leaf_read, _leaf_write, _leaf_legacy_path,
-               sticky=_leaf_sticky, keeps_removed=True),
+               sticky=_leaf_sticky, keeps_removed=True, ordered=False),
 )
 
 
@@ -312,12 +316,15 @@ def outgoing(base: list[tuple[str, dict]] | None, local: list[tuple[str, dict]],
             if uid in before else (uid, data) for uid, data in local]
 
 
-def holds_all(merged: list[tuple[str, dict]], local: list[tuple[str, dict]], sticky=()) -> bool:
+def holds_all(merged: list[tuple[str, dict]], local: list[tuple[str, dict]], sticky=(), *, ordered=True) -> bool:
     """Whether this device's list already says what the account's says, on
     the fields this device can hold: nothing to write."""
-    if [uid for uid, _data in merged] != [uid for uid, _data in local]:
+    if ordered and [uid for uid, _data in merged] != [uid for uid, _data in local]:
         return False
-    return all(account.get(key) == value for (_uid, account), (_same, mine) in zip(merged, local)
+    account = dict(merged)
+    if account.keys() != dict(local).keys():
+        return False
+    return all(account[uid].get(key) == value for uid, mine in local
                for key, value in mine.items() if key not in sticky)
 
 
@@ -361,6 +368,8 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
     changes, order = changes_since(base, outgoing(base, local, sticky))
     if collection.keeps_removed:
         changes = [change for change in changes if change["op"] != "delete"]
+    if not collection.ordered:
+        order = None
     url = f"{address}/api/hub/sync/collections/{collection.name}"
     if not changes and order is None and record and not remote_changed:
         return f"{collection.label}: unchanged"
@@ -371,7 +380,7 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
         reply = http.get_json(url, token=token)
     merged = [(str(item["uid"]), dict(item["data"])) for item in reply.get("items", [])]
     view = collection.local_view(merged, local, path) if collection.local_view is not None else local
-    if not holds_all(merged, view, sticky) and not collection.write(path, merged, raw):
+    if not holds_all(merged, view, sticky, ordered=collection.ordered) and not collection.write(path, merged, raw):
         # The app wrote meanwhile. Keep the old base so its edit is still
         # seen as a change on the next round.
         return f"{collection.label}: changed during sync, will retry"

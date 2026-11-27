@@ -312,7 +312,8 @@ def tide_collection(database: Path, code: str | FlatpakRuntime, *, fetch_secret,
                     pass
         return True
 
-    return Collection("tide-sources", "music sources", lambda _env: database, read, write, stable_file=True)
+    return Collection("tide-sources", "music sources", lambda _env: database, read, write, stable_file=True,
+                      ordered=False)
 
 
 # ── Playlists and favourite songs ─────────────────────────────────────────
@@ -429,7 +430,7 @@ def library_collection(database: Path, code: str | FlatpakRuntime) -> Collection
         return True
 
     return Collection("tide-library", "playlists and favourites", lambda _env: database, read, write,
-                      local_view=view, stable_file=True)
+                      local_view=view, stable_file=True, ordered=False)
 
 
 def sync_tide(*, address: str, token: str, http, state: dict, scope: str,

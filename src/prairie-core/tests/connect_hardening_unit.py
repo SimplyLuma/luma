@@ -42,6 +42,8 @@ class Hub2(shared.FakeHub):
     def _identity(self, name, data):
         if name == "leaf-books":
             return data["book"]
+        if name == "tide-sources":
+            return f"{data['kind']}|{data['uri']}"
         if name == "tide-library":
             return f"favorite|{data['track']}" if data["kind"] == "favorite" else f"playlist|{data['name'].lower()}"
         return super()._identity(name, data)
@@ -251,7 +253,7 @@ class PhotosTests(Temp):
             self.sync(phone, state)
         self.assertIn("without going to the Trash", str(refused.exception))
         self.assertEqual(len(self.hub.calls), calls, "nothing was sent")
-        self.assertIn("30 in library", self.sync(phone, dict(state), accept_drop=True).replace("5 in", "30 in"))
+        self.assertIn("5 in library", self.sync(phone, state, accept_drop=True), "--force confirms it once")
 
     def test_photos_moved_to_the_trash_are_the_persons_choice(self):
         phone, state = self.device("phone"), {}
@@ -697,6 +699,27 @@ class TideLibraryTests(Temp):
         db = sqlite3.connect(path)
         self.assertEqual(db.execute("SELECT id FROM sources").fetchall(), [("nav",)], "it comes back here")
         db.close()
+
+    def test_lists_the_app_sorts_never_trade_orders(self):
+        hub = Hub2()
+        desk, phone = self.library("desk", []), self.library("phone", [])
+        for path, uid, name in ((desk, "z", "Zeta"), (phone, "a", "Alpha")):
+            self.edit(path, "INSERT INTO sources VALUES(?,?,'subsonic',?,0,'','online',?,0,0,'')",
+                      uid, name, f"https://{uid}.example", f"secret-service:{uid}")
+        states = {desk: {}, phone: {}}
+
+        def sync(path):
+            collection = connect_tide.tide_collection(path, "", fetch_secret=lambda uid: None, on_pulled=lambda *a: None)
+            return sync_collection(collection, address="https://hub.test", token="t", http=hub, state=states[path],
+                                   scope=str(path), environment={}, remote_changed=True)
+
+        with mock.patch.object(connect_tide, "_model", lambda p, code, request: tide_model(p, request)):
+            for _round in range(2):
+                sync(desk); sync(phone)
+            posts = len([c for c in hub.calls if c[0] == "POST"])
+            for _round in range(3):
+                sync(desk); sync(phone)
+        self.assertEqual(len([c for c in hub.calls if c[0] == "POST"]), posts, "no order is sent back and forth")
 
     def test_reinsert(self):
         self.assertEqual(connect_tide._reinsert(["a", "x", "b", "y", "c"], ["c", "b", "a"], {"a", "b", "c"}),
