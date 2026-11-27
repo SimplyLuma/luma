@@ -30,6 +30,8 @@ log = logging.getLogger("luma-connect-sync")
 CATEGORIES = ("apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "wifi", "passwords", "browser")
 PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES}   # the categories that sync today; Wi-Fi, passwords and the browser follow
 DEFAULT_OFF = {"wallpaper"}
+# A TV's home is drawn over the shared wallpaper (luma-shell !644): it follows the other devices' unless turned off.
+DEFAULT_ON_FOR = {("wallpaper", "tv")}
 
 
 def device_class() -> str:
@@ -120,7 +122,8 @@ class Sync:
     def settings(self) -> dict:
         values = self.local.get("settings", {})
         return {"enabled": values.get("enabled", True),
-                "categories": {name: values.get("categories", {}).get(name, name not in DEFAULT_OFF) for name in CATEGORIES}}
+                "categories": {name: values.get("categories", {}).get(name, name not in DEFAULT_OFF or (name, self.device_class) in DEFAULT_ON_FOR)
+                               for name in CATEGORIES}}
 
     def set_setting(self, *, enabled: bool | None = None, category: str | None = None, on: bool | None = None) -> None:
         values = self.local.get("settings", {})
