@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 Name: luma-fp6-carrier-adapter
 Version: 0.1.0
-Release: 1.luma.13%{?dist}
+Release: 1.luma.14%{?dist}
 Summary: Native Fairphone 6 carrier and SIM session admission
 License: Apache-2.0
 Source0: luma-fp6-carrier-pdc
@@ -178,6 +178,10 @@ done
 %{_userunitdir}/graphical-session.target.wants/luma-fp6-modem-state-notify.service
 
 %changelog
+* Thu Nov 26 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.14
+- carrier-pdc: accept the Luma kernel release 7.2.15-luma1, which keeps the
+  modem ABI and rmtfs policy (modem registered on it on the FP6).
+
 * Fri Nov 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.13
 - carrier-pdc: software configurations of other modem firmware releases no
   longer stop the profile selection. An unknown Inactive configuration is

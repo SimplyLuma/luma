@@ -15,12 +15,12 @@ class KernelAdmission(unittest.TestCase):
         return result.returncode == 0
 
     def test_exact_native_releases(self):
-        for release in ("7.1.2-luma-fp-ims1", "7.1.2-luma-fp-ims1.gmu1", "7.1.2-luma-fp-ims1.gmu2", "7.1.2-luma-fp-ims1.gmu2.selinux1"):
+        for release in ("7.1.2-luma-fp-ims1", "7.1.2-luma-fp-ims1.gmu1", "7.1.2-luma-fp-ims1.gmu2", "7.1.2-luma-fp-ims1.gmu2.selinux1", "7.2.15-luma1"):
             with self.subTest(release=release): self.assertTrue(self.allowed(release))
 
     def test_other_releases_are_rejected(self):
         for release in ("", "7.1.2", "7.1.2-luma-fp-ims1.gmu2.selinux1-extra", "7.1.2-luma-fp-ims1.gmu2.selinux2", "7.1.2-luma-fp-ims1.gmu3", "7.1.2-luma-fp-ims1.gmu2-extra",
-                        "7.1.2-luma-fp-ims10", "7.1.2-luma-fp-ims1.android", "6.6.0-android", "$(id)"):
+                        "7.1.2-luma-fp-ims10", "7.2.15", "7.2.15-luma1-extra", "7.2.15-luma10", "7.1.2-luma-fp-ims1.android", "6.6.0-android", "$(id)"):
             with self.subTest(release=release): self.assertFalse(self.allowed(release))
 
 if __name__ == "__main__": unittest.main()
