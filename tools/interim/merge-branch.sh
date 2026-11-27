@@ -117,7 +117,9 @@ sys.exit(1 if any(pr.toolkit_differences(".", sys.argv[1], {})) else 0)' "$cohor
     fi
   fi
   local flags=(--commit "$cohort" --write config/os/desktop-toolkit-cohort.json)
-  [ $arm_later = 1 ] && flags+=(--partial)
+  # Checks never move main and cannot wait for the Mac: like the merge job (--arm-later), they pin the
+  # x86_64 cohort and leave the aarch64 one owed. A new release commit (and cohort) is made every run.
+  [ $arm_later = 1 ] || [ $checks_only = 1 ] && flags+=(--partial)
   python3 -I "$HERE/ci.py" cohort-pin "${flags[@]}" > "$W/cohort.log" 2>&1 \
     || { cat "$W/cohort.log"; tail -20 "$W/toolkit.log" 2>/dev/null; die "toolkit cohort ${cohort:0:8} not pinnable (aarch64: tools/interim/ci-arm.sh ${cohort:0:12}, or pass --arm-later)"; }
   GIT_AUTHOR_NAME="Luma interim release" GIT_AUTHOR_EMAIL=interim-release@luma-build.invalid \
