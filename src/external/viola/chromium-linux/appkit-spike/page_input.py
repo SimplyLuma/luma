@@ -505,8 +505,9 @@ class PageInput:
 
     def wants_text(self):
         # The input method (and with it a touch shell's keyboard) is the
-        # page's only while it edits text.
-        return getattr(self, 'page_editing', True)
+        # page's only while it edits text, and never over a fullscreen page.
+        return (getattr(self, 'page_editing', True)
+                and not getattr(self, 'ime_suppressed', False))
 
     def apply_text_input(self):
         # GTK's key controller enables its input method on every focus-in by
