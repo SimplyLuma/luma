@@ -213,3 +213,45 @@ class ListedWakeTests(unittest.TestCase):
         s.account.refresh.side_effect = RuntimeError("asked")
         with self.assertRaises(RuntimeError):
             s.cycle(remote_seq=43)
+
+
+class KeptConnectionTests(unittest.TestCase):
+    """Requests on one thread share a connection; one the Hub closed while idle is replaced once, unseen."""
+
+    def test_reuse_and_reconnect(self) -> None:
+        import http.server
+        from luma_connect_sync import hub as hub_module
+        peers: list[tuple] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):  # noqa: N802
+                peers.append(self.client_address)
+                body = b'{"seq": 1}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                if len(peers) == 2:
+                    self.close_connection = True      # the Hub drops it, unannounced, after the second answer
+
+            def log_message(self, *_a):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            h = hub_module.Hub(hub_module.Registration("d", "t" * 43, f"http://127.0.0.1:{server.server_address[1]}", "x"))
+            h.get("account")
+            h.get("account")
+            self.assertEqual(len(peers), 2)
+            self.assertEqual(peers[0], peers[1], "one connection for both")
+            time.sleep(0.2)
+            self.assertEqual(h.get("account"), {"seq": 1}, "sent again on a new connection")
+            self.assertEqual(len(peers), 3)
+            self.assertNotEqual(peers[2], peers[1])
+        finally:
+            server.shutdown()
+            server.server_close()

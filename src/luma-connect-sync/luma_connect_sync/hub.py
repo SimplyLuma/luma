@@ -9,9 +9,11 @@ from __future__ import annotations
 
 from typing import Callable
 
+import http.client
 import json
 import os
 import socket
+import ssl
 import threading
 import time
 from collections import deque
@@ -33,6 +35,10 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 _OPENER: OpenerDirector = build_opener(_NoRedirect, HTTPErrorProcessor)
+# One TLS context for every connection (loading the CA list is the slow part of a handshake in Python).
+_TLS = ssl.create_default_context()
+# A connection the Hub closed while it sat idle fails on its next use before any answer: sent again once, on a new one.
+_STALE = (http.client.RemoteDisconnected, http.client.BadStatusLine, BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TIMEOUT = 30
 USER_AGENT = "luma-connect-sync/1"
@@ -97,6 +103,9 @@ class Hub:
         self.requests = 0
         self._recent: deque[float] = deque()    # monotonic times of this process's requests in the last hour
         self._recent_lock = threading.Lock()
+        # Each thread keeps its connection to the Hub open between requests (the long-poll, the settings pass, the
+        # cycle, D-Bus calls): a request then costs a round trip, not a new TCP + TLS handshake (~150 ms each).
+        self._local = threading.local()
         # The Hub said "too many": every request waits until then (no thread keeps asking), monotonic seconds.
         self.paused_until = 0.0
         # Signs requests that change something with this device's key (set by Account); see crypto.request_message.
@@ -117,35 +126,81 @@ class Hub:
             at = int(time.time())
             headers["X-Luma-Sync-Time"] = str(at)
             headers["X-Luma-Sync-Signature"] = b64(self.signer(request_message(self.device, method, relative, at, data or b"")))
-        request = Request(url, data=data, method=method, headers=headers)
         left = self.paused_until - time.monotonic()
         if left > 0:
             raise HubError(429, paused_message(left), "rate_limited", retry_after=int(left) + 1)
         self.requests += 1
         with self._recent_lock:
             self._recent.append(time.monotonic())
+        status, raw, answer_headers = self._exchange(method, url, data, headers, timeout or self.timeout)
+        if 200 <= status < 300:
+            if len(raw) > MAX_RESPONSE:
+                raise HubError(0, "The Hub's answer was larger than Sync accepts.", "too_large")
+            return status, raw, answer_headers.get("Content-Type", "")
+        # Anything else is an error, a redirect included: the token never follows one (review L3).
         try:
-            with _OPENER.open(request, timeout=timeout or self.timeout) as response:
-                body = response.read(MAX_RESPONSE + 1)
-                if len(body) > MAX_RESPONSE:
-                    raise HubError(0, "The Hub's answer was larger than Sync accepts.", "too_large")
-                return response.status, body, response.headers.get("Content-Type", "")
-        except HTTPError as error:
-            raw = error.read(65536) if error.fp else b""
+            body = json.loads(raw[:65536])
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        if 300 <= status < 400:
+            message = "The Hub answered with a redirect, which Sync doesn't follow."
+        else:
+            message = str(body.get("error") or body.get("message") or f"The Hub answered {status}.")
+        retry = 0
+        if status == 429:
             try:
-                body = json.loads(raw)
-            except ValueError:
-                body = {}
-            message = str(body.get("error") or body.get("message") or f"The Hub answered {error.code}.")
-            retry = int(error.headers.get("Retry-After") or body.get("retry_after") or 0) if error.code == 429 else 0
-            if error.code == 429:
-                # Never "busy": the device used its share for now. Everything here waits until the Hub says.
-                retry = max(retry, 5)
-                self.paused_until = time.monotonic() + retry
-                message = paused_message(retry)
-            raise HubError(error.code, message, str(body.get("code") or ""), body, retry) from None
-        except (URLError, TimeoutError, socket.timeout, ConnectionError, OSError) as error:
-            raise Offline(f"The Hub could not be reached ({getattr(error, 'reason', error)}).") from None
+                retry = int(answer_headers.get("Retry-After") or body.get("retry_after") or 0)
+            except (TypeError, ValueError):
+                retry = 0
+            # Never "busy": the device used its share for now. Everything here waits until the Hub says.
+            retry = max(retry, 5)
+            self.paused_until = time.monotonic() + retry
+            message = paused_message(retry)
+        raise HubError(status, message, str(body.get("code") or ""), body, retry)
+
+    def _connection(self, fresh: bool = False) -> http.client.HTTPConnection:
+        connection = getattr(self._local, "connection", None)
+        if connection is not None and not fresh:
+            return connection
+        if connection is not None:
+            connection.close()
+        parsed = urlparse(self.registration.hub)
+        if parsed.scheme == "https":
+            connection = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=self.timeout, context=_TLS)
+        else:
+            connection = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=self.timeout)
+        self._local.connection = connection
+        return connection
+
+    def _exchange(self, method: str, url: str, data: bytes | None, headers: dict, timeout: float) -> tuple[int, bytes, dict]:
+        """One request on this thread's kept connection: (status, body, headers). Offline when the Hub can't be reached."""
+        parsed = urlparse(url)
+        target = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        for attempt in (0, 1):
+            connection = self._connection(fresh=attempt > 0)
+            reused = connection.sock is not None
+            connection.timeout = timeout
+            try:
+                if connection.sock is not None:
+                    connection.sock.settimeout(timeout)
+                connection.request(method, target, body=data, headers=headers)
+                response = connection.getresponse()
+                raw = response.read(MAX_RESPONSE + 1)
+                answer = {key.title(): value for key, value in response.getheaders()}
+                if response.will_close:
+                    connection.close()
+                return response.status, raw, answer
+            except _STALE as error:
+                connection.close()
+                if reused and attempt == 0:
+                    continue                    # the Hub closed it while idle: once more on a new connection
+                raise Offline(f"The Hub could not be reached ({error}).") from None
+            except (TimeoutError, socket.timeout, ssl.SSLError, http.client.HTTPException, OSError) as error:
+                connection.close()
+                raise Offline(f"The Hub could not be reached ({getattr(error, 'reason', error)}).") from None
+        raise Offline("The Hub could not be reached.")
 
     def last_hour(self) -> int:
         """Requests this process made in the last hour."""
