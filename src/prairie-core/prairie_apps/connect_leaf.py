@@ -13,7 +13,9 @@ removal of each kept. The source of truth applies the same rules
 (sync-collections.mjs, `leaf-books`), so a race between devices still merges.
 
 A record for a book this device does not have waits in `synced_books` and is
-applied when the book arrives, rather than being mistaken for a removal.
+applied when the book arrives, rather than being mistaken for a removal. On a
+device without a Leaf library yet, the records wait in a library file holding
+only `synced_books`; Leaf's own schema adds its tables around it on first run.
 """
 
 from __future__ import annotations
@@ -47,7 +49,8 @@ def _has(connection: sqlite3.Connection, table: str, column: str | None = None) 
 def _records(connection: sqlite3.Connection) -> list[tuple[str, dict]]:
     shelf_at = _has(connection, "books", "shelf_at")
     items: dict[str, dict] = {}
-    for row in connection.execute("SELECT * FROM books ORDER BY id"):
+    rows = connection.execute("SELECT * FROM books ORDER BY id") if _has(connection, "books") else ()
+    for row in rows:
         highlights = [
             {"id": h["id"], "updated": float(h["updated_at"]), "deleted": bool(h["deleted"]), "range": h["range"],
              "colour": h["colour"], "text": h["text"][:4000], "note": h["note"][:8000]}
@@ -77,6 +80,9 @@ def _records(connection: sqlite3.Connection) -> list[tuple[str, dict]]:
     return sorted(items.items())
 
 
+_SYNCED_BOOKS = "CREATE TABLE IF NOT EXISTS synced_books (book_id TEXT PRIMARY KEY, data TEXT NOT NULL)"
+
+
 def _fingerprint(items) -> bytes:
     return hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest().encode()
 
@@ -95,16 +101,26 @@ def read(path: Path):
 
 
 def write(path: Path, items, expected: bytes) -> bool:
-    connection = _connect(path)
-    if connection is None:
-        return not items
+    if not path.exists():
+        if not items:
+            return True
+        # No Leaf library on this device yet: keep the records for when it has one.
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    connection = sqlite3.connect(path, timeout=10)
+    connection.row_factory = sqlite3.Row
     try:
         with connection:
             connection.execute("BEGIN IMMEDIATE")
+            if not _has(connection, "books"):
+                connection.execute(_SYNCED_BOOKS)
             if _fingerprint(_records(connection)) != expected:
                 return False   # Leaf changed something meanwhile: next round
             for book_id, data in items:
                 apply_record(connection, book_id, data)
+            if _has(connection, "synced_books"):
+                # A waiting record the account no longer has is gone, not new.
+                kept = [book_id for book_id, _data in items]
+                connection.execute(f"DELETE FROM synced_books WHERE book_id NOT IN ({','.join('?' * len(kept))})", kept)
         return True
     except sqlite3.Error:
         return False
@@ -124,7 +140,8 @@ def apply_record(connection: sqlite3.Connection, book_id: str, data: dict) -> No
 
 
 def _apply(connection: sqlite3.Connection, book_id: str, data: dict) -> None:
-    row = connection.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+    row = (connection.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+           if _has(connection, "books") else None)
     if row is None:
         if _has(connection, "synced_books"):
             connection.execute("INSERT INTO synced_books (book_id, data) VALUES (?, ?) "
