@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.14%{?dist}
+Release:        1.luma.15%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -91,7 +91,7 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
 %{_datadir}/luma/sync/
 
 %changelog
-* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.15
 - Continuity Camera (ADR-061): a handheld offers its cameras to the
   account's computers in an end-to-end encrypted camera zone; a computer
   asks for one and shows it as a PipeWire camera ("Surface Camera") that
