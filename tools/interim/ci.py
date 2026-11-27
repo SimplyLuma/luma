@@ -188,6 +188,23 @@ def inert(src, base, path):
     return path.startswith(('.github/workflows/', '.github/actions/'))
 
 
+def cohort_record_arches(src, base, changed):
+    """The CPUs a change can affect when all it does is set per-CPU records of the same interim
+    toolkit cohort (the aarch64 pin added once ci-arm.sh built that CPU); None for any other change."""
+    path = 'config/os/desktop-toolkit-cohort.json'
+    if changed != [path]:
+        return None
+    done = subprocess.run(['git', '-C', str(src), 'show', f'{base}:{path}'], text=True, capture_output=True)
+    if done.returncode != 0:
+        return None
+    old, new = json.loads(done.stdout), json.loads((src / path).read_text())
+    old_pin, new_pin = old.pop('interim', None) or {}, new.pop('interim', None) or {}
+    if old != new or not old_pin or old_pin.get('commit') != new_pin.get('commit'):
+        return None
+    before, after = old_pin.get('records', {}), new_pin.get('records', {})
+    return {arch for arch in before.keys() | after.keys() if before.get(arch) != after.get(arch)}
+
+
 def package_jobs(src, base, changed, full=False):
     """The package jobs GitHub would run. By default narrowed for the interim: a change to
     config/desktop/inputs.env makes GitHub rebuild every component on both CPUs; here only
@@ -910,6 +927,11 @@ def cmd_run(args):
             save(out, record)
             print(refusal)
             return 1
+        arches = cohort_record_arches(src, base, changed)
+        if arches is not None:  # builds of the other CPUs cannot change: their cohort record did not
+            jobs = [job for job in jobs if job['arch'] in arches or
+                    (job['kind'] in ('check', 'skip') and not job['name'].startswith('package-check/'))]
+            record['cohort_records_only'] = sorted(arches)
         record['jobs'] = jobs
         record['new_pins'] = new_pins(src, base, commit)
         view = check_view(src, commit, base)
@@ -1072,6 +1094,8 @@ def cmd_record(args):
     result = json.loads(Path(args.result).read_text()) if args.result else {'status': args.status, 'finished': now()}
     if args.status:
         result['status'] = args.status
+    if args.reason:
+        result['reason'] = args.reason
     result['recorded_by'] = args.by
     hit[0]['result'] = result
     if result['status'] == 'pass' and hit[0]['kind'] == 'build':
@@ -1124,7 +1148,8 @@ def main():
     record = sub.add_parser('record')
     record.add_argument('--commit', required=True)
     record.add_argument('--job', required=True)
-    record.add_argument('--status', choices=['pass', 'fail', 'pending'])
+    record.add_argument('--status', choices=['pass', 'fail', 'pending', 'skip'])
+    record.add_argument('--reason')
     record.add_argument('--result', help='result.json written by exec-job')
     record.add_argument('--by', default='ci-arm.sh')
     ex = sub.add_parser('exec-job')
