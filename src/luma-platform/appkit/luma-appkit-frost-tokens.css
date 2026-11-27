@@ -112,6 +112,8 @@
 @define-color luma_well_ring rgba(20, 22, 26, 0.06);
 @define-color luma_well_shade rgba(20, 22, 26, 0.16);
 @define-color luma_well_lip rgba(255, 255, 255, 0.8);
+@define-color luma_well_control_fill #d9d9d9;
+@define-color luma_well_control_fill_hover #d0d0d1;
 @define-color luma_key #33353a;
 @define-color luma_key_end #191b1e;
 @define-color luma_key_ink #ffffff;
@@ -3866,6 +3868,7 @@
 .lumaui-w-700.lumaui-w-700, .lumaui-w-700.lumaui-w-700 label, window.luma-app-window label.lumaui-w-700.lumaui-w-700, window.luma-app-window .lumaui-w-700.lumaui-w-700 label { font-weight: 700; }
 .lumaui-w-750.lumaui-w-750, .lumaui-w-750.lumaui-w-750 label, window.luma-app-window label.lumaui-w-750.lumaui-w-750, window.luma-app-window .lumaui-w-750.lumaui-w-750 label { font-weight: 750; }
 :root {
+  --lumaui-island-title-weight: 600;
   --lumaui-frame-title-weight: 600;
   --lumaui-hover-brightness: 0.98;
   --lumaui-lit-light-opacity: 0.35;

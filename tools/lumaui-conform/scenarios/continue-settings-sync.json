@@ -1,7 +1,7 @@
 {
  "app": "continue-settings-sync",
- "title": "Settings: Luma account › Sync, the Continue group",
- "about": "Continue's group in Luma account › Sync (gnome-control-center 0115 on 0111, feature/continue-sync-group) against design-center 05885a9, mockups/continue/settings.html?page=sync: the Continue group (two switches: offer windows from my other devices; let my other devices continue from this one) between What syncs and App data, drawn from tests/fixtures/settings-connect-sync.json as settings-connect-sync. The reference is the page alone, as there; the phone variant is the page at 400 wide (?posture=phone).",
+ "title": "Settings: Luma account › Sync at phone width",
+ "about": "Luma account › Sync at phone width (gnome-control-center 0111, 0115) against design-center mockups/continue/settings.html?page=sync&posture=phone, drawn from tests/fixtures/settings-connect-sync.json: the whole page unscrolled in a 400×2400 window. The desktop states are settings-connect-sync's. The reference draws LumaUI's phone title island (design-center 97778e9), as Settings does.",
  "spec": {
   "root": "design-center",
   "url": "mockups/continue/settings.html?page=sync",
@@ -14,18 +14,19 @@
   },
   "before": [
    {
-    "eval": "(() => { if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) document.documentElement.dataset.mode = 'light'; const s = document.querySelector('#stage'); const page = s.querySelector('.cfpage'); s.style.boxSizing = 'border-box'; s.style.margin = '0'; s.style.minHeight = '0'; s.style.overflow = 'hidden'; if (document.documentElement.dataset.posture === 'phone') { s.style.width = '400px'; s.style.height = '860px'; s.style.padding = '0'; page.style.boxSizing = 'border-box'; page.style.width = '400px'; page.style.margin = '0'; return; } s.style.width = '1180px'; s.style.height = '1060px'; s.style.padding = '47px 0 0 364px'; page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; const clip = document.createElement('div'); clip.id = 'cs-clip'; clip.style.height = '1013px'; clip.style.overflow = 'hidden'; page.before(clip); clip.append(page); })()",
+    "eval": "(() => { if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) document.documentElement.dataset.mode = 'light'; const s = document.querySelector('#stage'); const page = s.querySelector('.cfpage'); s.style.boxSizing = 'border-box'; s.style.margin = '0'; s.style.minHeight = '0'; s.style.overflow = 'hidden'; if (document.documentElement.dataset.posture === 'phone') { s.style.width = '400px'; s.style.height = '2400px'; s.style.padding = '0'; page.style.boxSizing = 'border-box'; page.style.width = '400px'; page.style.margin = '0'; return; } s.style.width = '1180px'; s.style.height = '1060px'; s.style.padding = '47px 0 0 364px'; page.style.boxSizing = 'border-box'; page.style.width = '680px'; page.style.margin = '0'; const clip = document.createElement('div'); clip.id = 'cs-clip'; clip.style.height = '1013px'; clip.style.overflow = 'hidden'; page.before(clip); clip.append(page); })()",
     "wait": 300
    }
   ],
   "phone_url": "mockups/continue/settings.html?page=sync&posture=phone",
   "phone_viewport": {
    "width": 400,
-   "height": 860
+   "height": 2400
   }
  },
  "gtk": {
   "module": "settings",
+  "monitor": "1920x2600",
   "fixtures": [
    "tests/fixtures/settings-connect-sync.json",
    "assets/icon-theme/Prairie/scalable/apps/luma-v3-documents.svg",
@@ -205,8 +206,8 @@
  },
  "states": [
   {
-   "name": "sync",
-   "about": "Top of the page: header, hero, What syncs, Continue (749 to 969 in the page)",
+   "name": "sync-phone",
+   "about": "Phone, the whole Sync page unscrolled in a tall window: header, hero, What syncs, Continue, App data, Devices, Recovery key (the desktop states are settings-connect-sync’s)",
    "spec": [],
    "gtk": [
     {
@@ -214,48 +215,13 @@
       "LUMA_SETTINGS_PAGE": "sync"
      }
     }
-   ]
-  },
-  {
-   "name": "sync-continue",
-   "about": "Scrolled 500: Continue whole in the middle, then App data",
-   "spec": [
-    {
-     "eval": "(() => { document.querySelector('#stage .cfpage').style.marginTop = '-500px'; })()",
-     "wait": 300
-    }
    ],
-   "gtk": [
-    {
-     "env": {
-      "LUMA_SETTINGS_PAGE": "sync",
-      "LUMA_SETTINGS_SCROLL": "500"
-     }
-    }
-   ]
-  },
-  {
-   "name": "sync-continue-phone",
-   "about": "Phone, scrolled 600: the Continue group (798 to 1085 in the page)",
-   "spec": [
-    {
-     "eval": "(() => { document.querySelector('#stage .cfpage').style.marginTop = '-600px'; })()",
-     "wait": 300
-    }
-   ],
-   "gtk": [
-    {
-     "env": {
-      "LUMA_SETTINGS_PAGE": "sync",
-      "LUMA_SETTINGS_SCROLL": "600"
-     }
-    }
-   ],
-   "phone_only": true
+   "phone_only": true,
+   "size": "400x2400"
   }
  ],
  "phone_states": [
-  "sync-continue-phone"
+  "sync-phone"
  ],
  "groups": [
   {

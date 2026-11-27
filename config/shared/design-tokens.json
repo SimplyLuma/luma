@@ -1690,9 +1690,9 @@
     },
     "appearance_metrics": {
       "_doc": "Numbers that differ by appearance: a raised chip brightens on hover in dark and dims slightly in light (v70 .lstk:hover); sidebar rows and headings on a light frame are 600, 500 on a dark one (v70 light Solid and Frost :is(.si, .sh) 600).",
-      "light": {"frame_title_weight": 600, "hover_brightness": 0.98, "lit_light_opacity": 0.35, "lit_wash_alpha": 0.6},
-      "dark": {"frame_title_weight": 500, "hover_brightness": 1.07, "lit_light_opacity": 0.55, "lit_wash_alpha": 0.35},
-      "high_contrast": {"frame_title_weight": 500, "hover_brightness": 1.0, "lit_light_opacity": 0, "lit_wash_alpha": 0}
+      "light": {"island_title_weight": 600, "frame_title_weight": 600, "hover_brightness": 0.98, "lit_light_opacity": 0.35, "lit_wash_alpha": 0.6},
+      "dark": {"island_title_weight": 650, "frame_title_weight": 500, "hover_brightness": 1.07, "lit_light_opacity": 0.55, "lit_wash_alpha": 0.35},
+      "high_contrast": {"island_title_weight": 600, "frame_title_weight": 500, "hover_brightness": 1.0, "lit_light_opacity": 0, "lit_wash_alpha": 0}
     },
     "colors": {
       "light": {
@@ -1753,6 +1753,8 @@
         "well_ring": "rgba(20, 22, 26, 0.06)",
         "well_shade": "rgba(20, 22, 26, 0.16)",
         "well_lip": "rgba(255, 255, 255, 0.8)",
+        "well_control_fill": "#d9d9d9",
+        "well_control_fill_hover": "#d0d0d1",
         "key": "#33353a",
         "key_end": "#191b1e",
         "key_ink": "#ffffff",
@@ -1892,6 +1894,8 @@
         "well_ring": "rgba(0, 0, 0, 0.42)",
         "well_shade": "rgba(0, 0, 0, 0.35)",
         "well_lip": "rgba(255, 255, 255, 0.05)",
+        "well_control_fill": "@luma_control_fill",
+        "well_control_fill_hover": "@luma_control_fill_hover",
         "key": "#e7e8ea",
         "key_end": "#cecfd2",
         "key_ink": "#151619",
@@ -2009,6 +2013,8 @@
         "well_ring": "@window_fg_color",
         "well_shade": "transparent",
         "well_lip": "transparent",
+        "well_control_fill": "@luma_control_fill",
+        "well_control_fill_hover": "@luma_control_fill_hover",
         "key": "@window_fg_color",
         "key_end": "@window_fg_color",
         "key_ink": "@window_bg_color",
