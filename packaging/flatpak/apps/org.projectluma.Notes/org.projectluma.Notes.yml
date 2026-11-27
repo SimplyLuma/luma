@@ -22,6 +22,8 @@ finish-args:
   - --device=dri
   - --share=network
   - --talk-name=org.projectluma.Connect1
+  # Live co-editing between the person's own devices (luma-coeditd, luma-connect-sync).
+  - --talk-name=org.projectluma.Coedit1
   - --talk-name=org.projectluma.AppData1
   - --env=LUMA_NOTES_STYLE_PATH=/app/share/prairie-core/notes.css
 modules:

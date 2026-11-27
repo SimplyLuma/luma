@@ -108,6 +108,18 @@ class NotesStore:
                 -- other copy, by Notes or by sync: the same version is never
                 -- kept twice, whichever of them sees the conflict.
                 CREATE TABLE IF NOT EXISTS kept_versions (version TEXT PRIMARY KEY, kept_at TEXT NOT NULL);
+                -- A page's Yjs document (notes_crdt.py), once it has one: the
+                -- whole state, its state vector, and the versions saved from it
+                -- (etag -> {sv, device, at}) for sync. The notes row stays the
+                -- page as saved; this is what live editing merges.
+                CREATE TABLE IF NOT EXISTS note_crdt (
+                    note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+                    state BLOB NOT NULL,
+                    sv BLOB NOT NULL,
+                    versions TEXT NOT NULL DEFAULT '{}',
+                    updated_at TEXT NOT NULL,
+                    taken_from TEXT
+                );
                 CREATE TABLE IF NOT EXISTS note_hierarchy (
                     child_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
                     parent_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
@@ -221,8 +233,40 @@ class NotesStore:
         )
         return tuple(_note(row) for row in rows)
 
+    def page_state(self, note_id: str) -> dict | None:
+        """A page's Yjs document, or None when it has none: {state, sv, versions}."""
+        row = self.connection.execute("SELECT state,sv,versions,taken_from FROM note_crdt WHERE note_id=?", (note_id,)).fetchone()
+        if row is None:
+            return None
+        try:
+            versions = json.loads(row["versions"])
+        except json.JSONDecodeError:
+            versions = {}
+        return {"state": bytes(row["state"]), "sv": bytes(row["sv"]), "versions": versions if isinstance(versions, dict) else {},
+                "taken_from": row["taken_from"] or ""}
+
+    def set_page_taken_from(self, note_id: str, device: str) -> None:
+        """Sync took the saved page as this device left it (Notes merges it, or waits for that device's edits)."""
+        with self.connection:
+            self.connection.execute("UPDATE note_crdt SET taken_from=? WHERE note_id=?", (device or None, note_id))
+
+    def put_page_state(self, note_id: str, state: bytes, sv: bytes, versions: dict) -> None:
+        with self.connection:
+            self._put_page_state(note_id, state, sv, versions)
+
+    def _put_page_state(self, note_id: str, state: bytes, sv: bytes, versions: dict) -> None:
+        self.connection.execute(
+            """INSERT INTO note_crdt(note_id,state,sv,versions,updated_at) VALUES (?,?,?,?,?)
+               ON CONFLICT(note_id) DO UPDATE SET state=excluded.state,sv=excluded.sv,
+               versions=excluded.versions,updated_at=excluded.updated_at,taken_from=NULL""",
+            (note_id, sqlite3.Binary(state), sqlite3.Binary(sv), json.dumps(versions, sort_keys=True, separators=(",", ":")), _now()))
+
+    def live_pages(self) -> set[str]:
+        return {row[0] for row in self.connection.execute("SELECT note_id FROM note_crdt")}
+
     def update_note(self, note_id: str, *, title: str, body: str,
-                    runs: tuple[dict[str, object], ...] = (), expected: object = ...) -> Note:
+                    runs: tuple[dict[str, object], ...] = (), expected: object = ...,
+                    page_state: tuple[bytes, bytes, dict] | None = None) -> Note:
         _validate_runs(body, runs)
         if any(run.get("style") == "file" for run in runs):
             self._backup_before_v70_write("files")
@@ -239,6 +283,8 @@ class NotesStore:
                    WHERE id=? AND deleted_at IS NULL""",
                 (_clean_note_title(title), body, json.dumps(runs, separators=(",", ":")), _now(), note_id),
             )
+            if page_state is not None and cursor.rowcount == 1:
+                self._put_page_state(note_id, *page_state)
         if cursor.rowcount != 1:
             raise KeyError(note_id)
         return self.get_note(note_id)

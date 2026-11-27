@@ -70,6 +70,7 @@ from .notes_attachments import (
     referenced_pictures, store_picture, write_sync_status,
 )
 from .notes_backend import Note, NoteChangedError, NotesStore, _clean_note_title
+from .notes_crdt import covers as _covers, unb64 as _unb64
 
 CAPABILITY_TTL_SECONDS = 6 * 3600
 MAX_BATCH_NOTES = 200
@@ -133,6 +134,25 @@ def keep_other_copy(store: NotesStore, note: Note) -> Note | None:
     title = note.title or "Untitled page"
     return store.keep_other_copy(kept_version(note.id, local_etag(note)), title=f"{title}{CONFLICT_SUFFIX}",
                                  body=note.body, runs=note.runs, folder_id=note.folder_id)
+
+
+def held_by_document(store: NotesStore, note_id: str, item: dict) -> bool:
+    """A page this device edits live (it has a Yjs document) never gets an "(other copy)" for a version that
+    the document already holds, or that a device editing it live saved: those edits merge, and the
+    document's version goes up next. A version from a device without documents is still kept as a copy."""
+    page = store.page_state(note_id)
+    if page is None:
+        return False
+    versions = page["versions"]
+    entry = versions.get(str(item.get("etag", "")))
+    if isinstance(entry, dict):
+        try:
+            if _covers(page["sv"], _unb64(str(entry.get("sv", "")))):
+                return True
+        except ValueError:
+            pass
+    origin = item.get("origin_device_id")
+    return bool(origin) and any(isinstance(v, dict) and v.get("device") == origin for v in versions.values())
 
 
 def _sent_hash(item: dict) -> str:
@@ -509,6 +529,9 @@ class NotesDeltaSync:
         self.record["notes"][note_id] = {"etag": etag, **_meta_fields(None, item.get("meta"),
                                                                        lossy=isinstance(item.get("meta"), dict) and not details)}
         self.record["notes"][note_id]["sent"] = self._sent(store, store.get_note(note_id), names)
+        if isinstance(item.get("origin_device_id"), str):
+            # Notes, editing this page live, waits for that device's edits rather than merging its page as one.
+            store.set_page_taken_from(note_id, item["origin_device_id"])
         return True
 
     # ------------------------------------------------------- page details
@@ -802,6 +825,10 @@ class NotesDeltaSync:
                     continue
                 theirs_etag = str(conflict.get("etag", ""))
                 mine = live.get(note_id)
+                if not conflict.get("deleted") and held_by_document(store, note_id, conflict):
+                    _log(f"notes: page {note_id} is edited live here; version {theirs_etag[:12]} merges, no copy")
+                    acked[note_id] = {"etag": theirs_etag, "sent": ""}
+                    continue
                 same = mine is not None and local_etag(mine) == theirs_etag
                 version = kept_version(note_id, theirs_etag)
                 if (not same and not conflict.get("deleted")
