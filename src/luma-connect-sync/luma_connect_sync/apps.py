@@ -19,7 +19,9 @@ quietly and looks again later (no CPU translation).
 """
 from __future__ import annotations
 
+import calendar
 import configparser
+import datetime
 import json
 import os
 import platform
@@ -123,10 +125,15 @@ def flatpak_build(app: str) -> tuple[str, int]:
         if key == "Version":
             version = value.strip()
         elif key == "Date":
+            # "2026-11-17 21:01:00 +0000": read as written, not in this device's timezone (devices in different
+            # zones disagreed by the difference).
             try:
-                date = int(time.mktime(time.strptime(value.strip()[:19], "%Y-%m-%d %H:%M:%S")))
+                date = int(datetime.datetime.strptime(value.strip(), "%Y-%m-%d %H:%M:%S %z").timestamp())
             except ValueError:
-                date = 0
+                try:
+                    date = calendar.timegm(time.strptime(value.strip()[:19], "%Y-%m-%d %H:%M:%S"))
+                except ValueError:
+                    date = 0
     return version, date
 
 

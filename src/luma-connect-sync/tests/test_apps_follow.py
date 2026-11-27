@@ -180,8 +180,20 @@ class SameReleaseTests(unittest.TestCase):
         out = "        ID: org.videolan.VLC\n   Version: 3.0.24\n      Date: 2026-11-17 21:01:00 +0000\n"
         with unittest.mock.patch.object(apps, "_run", lambda *a, **k: SimpleNamespace(stdout=out)):
             version, date = apps.flatpak_build("org.videolan.VLC")
-        self.assertEqual(version, "3.0.24")
-        self.assertGreater(date, 0)
+        self.assertEqual((version, date), ("3.0.24", 1794949260), "UTC as written, whatever this device's timezone")
+
+    def test_the_date_does_not_depend_on_the_timezone(self) -> None:
+        import os
+        import time
+        out = "   Version: 1.3.0\n      Date: 2026-11-18 13:15:09 +0000\n"
+        seen = set()
+        for zone in ("UTC", "America/New_York", "Europe/Berlin"):
+            with unittest.mock.patch.dict(os.environ, {"TZ": zone}):
+                time.tzset()
+                with unittest.mock.patch.object(apps, "_run", lambda *a, **k: SimpleNamespace(stdout=out)):
+                    seen.add(apps.flatpak_build("com.stremio.Stremio")[1])
+        time.tzset()
+        self.assertEqual(seen, {1795007709})
 
 
 if __name__ == "__main__":
