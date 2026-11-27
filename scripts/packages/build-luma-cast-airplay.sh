@@ -1,42 +1,53 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
-# Build the luma-cast-airplay noarch RPM.
-#
-# Assembles a source tarball from src/luma-cast/backends/airplay plus the repo
-# LICENSE.md, then runs rpmbuild. Intended to run inside a Fedora 44 builder
-# (the shared build host) with rpm-build installed. Usage:
-#   scripts/packages/build-luma-cast-airplay.sh [outdir]
+# Build the noarch luma-cast-airplay RPM in the Fedora 44 builder.
+#   scripts/packages/build-luma-cast-airplay.sh   (RPMs in build/packages/luma-cast-airplay)
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BACKEND="$REPO_ROOT/src/luma-cast/backends/airplay"
-SPEC="$REPO_ROOT/packaging/rpm/luma-cast-airplay.spec"
-VERSION="$(awk '/^Version:/ {print $2; exit}' "$SPEC")"
-NAME="luma-cast-airplay"
-OUTDIR="${1:-$REPO_ROOT/build/luma-cast-airplay}"
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+# shellcheck disable=SC1091
+. "$repo_root/config/desktop/inputs.env"
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-SRC="$WORK/${NAME}-${VERSION}"
-mkdir -p "$SRC"
+[ "$(uname -s)" = Linux ] || { printf 'error: build luma-cast-airplay on a Fedora Linux builder\n' >&2; exit 1; }
+architecture=${LUMA_TARGET_ARCHITECTURE:-$(uname -m)}
+case "$architecture" in
+  x86_64) builder_container=$FEDORA_RPM_BUILD_CONTAINER ;;
+  aarch64) builder_container=$FEDORA_RPM_BUILD_CONTAINER_AARCH64 ;;
+  *) printf 'error: unsupported architecture: %s\n' "$architecture" >&2; exit 1 ;;
+esac
+export LUMA_RPM_BUILDER_ARCHITECTURE=$architecture
 
+name=luma-cast-airplay
+spec="$repo_root/packaging/rpm/$name.spec"
+version=$(awk '/^Version:/ {print $2; exit}' "$spec")
+output_dir="$repo_root/build/packages/$name"
+mkdir -p "$(dirname "$output_dir")"
+work_dir=$(mktemp -d "$output_dir.work.XXXXXX")
+trap 'rm -rf "$work_dir"' EXIT INT TERM
+rpmbuild_dir="$work_dir/rpmbuild"
+src="$work_dir/$name-$version"
+mkdir -p "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$src"
 # Payload: the Python package, tools, data, docs, and the license.
-cp -r "$BACKEND/luma_cast_airplay" "$SRC/"
-cp -r "$BACKEND/tools" "$SRC/"
-cp -r "$BACKEND/data" "$SRC/"
-cp "$BACKEND/README.md" "$BACKEND/NOTICE.md" "$SRC/"
-cp "$REPO_ROOT/LICENSE.md" "$SRC/"
-# Never ship caches.
-find "$SRC" -name '__pycache__' -type d -prune -exec rm -rf {} +
+backend="$repo_root/src/luma-cast/backends/airplay"
+cp -R "$backend/luma_cast_airplay" "$backend/tools" "$backend/data" "$src/"
+cp "$backend/README.md" "$backend/NOTICE.md" "$repo_root/LICENSE.md" "$src/"
+find "$src" -type d -name __pycache__ -prune -exec rm -rf {} +
+source_date_epoch=${SOURCE_DATE_EPOCH:-$(git -C "$repo_root" log -1 --format=%ct HEAD)}
+tar -C "$work_dir" --sort=name --mtime="@$source_date_epoch" --owner=0 --group=0 \
+  --numeric-owner -cf - "$name-$version" | gzip -n >"$rpmbuild_dir/SOURCES/$name-$version.tar.gz"
+install -m 0644 "$spec" "$rpmbuild_dir/SPECS/"
 
-mkdir -p "$WORK"/{SOURCES,SPECS,BUILD,RPMS,SRPMS}
-tar -C "$WORK" -czf "$WORK/SOURCES/${NAME}-${VERSION}.tar.gz" "${NAME}-${VERSION}"
-cp "$SPEC" "$WORK/SPECS/"
+"$repo_root/scripts/packages/run-in-rpm-builder.sh" \
+  "$rpmbuild_dir" "$builder_container" "
+    set -euo pipefail
+    dnf5 -q -y install --allowerasing rpm-build dnf5-plugins
+    dnf5 -q -y builddep --allowerasing SPECS/$name.spec
+    rpmbuild -ba --define \"_topdir \$PWD\" SPECS/$name.spec
+  "
 
-rpmbuild --define "_topdir $WORK" -ba "$WORK/SPECS/$(basename "$SPEC")"
-
-mkdir -p "$OUTDIR"
-cp "$WORK"/RPMS/noarch/*.rpm "$WORK"/SRPMS/*.rpm "$OUTDIR"/
-( cd "$OUTDIR" && sha256sum ./*.rpm > SHA256SUMS )
-echo "Built into $OUTDIR:"
-ls -la "$OUTDIR"
+rm -rf "$output_dir"
+install -d -m 0755 "$output_dir/RPMS/noarch" "$output_dir/SRPMS"
+install -m 0644 "$rpmbuild_dir"/RPMS/noarch/*.rpm "$output_dir/RPMS/noarch/"
+install -m 0644 "$rpmbuild_dir"/SRPMS/*.rpm "$output_dir/SRPMS/"
+(cd "$output_dir" && sha256sum RPMS/*/*.rpm SRPMS/*.rpm >SHA256SUMS)
+printf '%s RPMs: %s\n' "$name" "$output_dir/RPMS/noarch"

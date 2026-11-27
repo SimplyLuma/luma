@@ -16,6 +16,8 @@ BuildArch:      noarch
 BuildRequires:  python3-devel
 BuildRequires:  python3-pytest
 BuildRequires:  python3-gobject-base
+# tests/test_dlna.py imports the backend, which loads Gst through GObject introspection
+BuildRequires:  gstreamer1
 BuildRequires:  systemd-rpm-macros
 
 Requires:       luma-cast

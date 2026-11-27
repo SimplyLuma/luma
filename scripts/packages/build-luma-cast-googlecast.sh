@@ -36,14 +36,21 @@ tar -C "$work_dir/src" --sort=name --mtime="@$source_date_epoch" --owner=0 --gro
   --numeric-owner -cf - luma-cast-googlecast | gzip -n >"$rpmbuild_dir/SOURCES/luma-cast-googlecast.tar.gz"
 install -m 0644 "$repo_root/packaging/rpm/luma-cast-googlecast.spec" "$rpmbuild_dir/SPECS/"
 cp -R "$work_dir/sender-src" "$rpmbuild_dir/sender-src"
+# BuildRequires luma-cast-backend-common (%check imports it): the given RPM, the pinned one
+# staged under build/packages/luma-cast-dlna, or one built from this tree.
+common_rpm=${LUMA_CAST_BACKEND_COMMON_RPM:-$repo_root/build/packages/luma-cast-dlna/RPMS/noarch/$LUMA_CAST_BACKEND_COMMON_NEVRA.rpm}
+if [ ! -f "$common_rpm" ]; then
+  bash "$repo_root/scripts/packages/build-luma-cast-dlna.sh"
+  common_rpm=$(ls "$repo_root"/build/packages/luma-cast-dlna/RPMS/noarch/luma-cast-backend-common-*.rpm)
+fi
+mkdir -p "$rpmbuild_dir/deps" && cp "$common_rpm" "$rpmbuild_dir/deps/"
 
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" "$builder_container" "
     set -euo pipefail
     dnf5 -q -y install --allowerasing git curl xz python3 python3-devel python3-gobject python3-zeroconf \
       pkgconf-pkg-config glib2-devel rpm-build systemd-rpm-macros which
-    # BuildRequires: the shared backend helper, from the Luma repository (or LUMA_CAST_BACKEND_COMMON_RPM).
-    dnf5 -q -y install \${LUMA_CAST_BACKEND_COMMON_RPM:-luma-cast-backend-common}
+    dnf5 -q -y install ./deps/*.rpm
     top=\$PWD
     ws=\$(mktemp -d /tmp/openscreen.XXXXXX)
     git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git \"\$ws/depot_tools\"
