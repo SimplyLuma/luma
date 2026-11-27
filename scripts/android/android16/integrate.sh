@@ -46,4 +46,8 @@ if new not in s:
     assert s.count(old) == 2, "ffmpeg libavcodec/Android.mk NEON blocks changed upstream"
     p.write_text(s.replace(old, new))
 PY
+# KeyMint's SetHalInfo needs ro.vendor.build.security_patch in YYYY-MM-DD form; the board leaves it
+# empty. The vendor image is built from this tree, so it carries the platform patch level.
+bc=device/waydroid/waydroid/BoardConfig.mk
+grep -q '^VENDOR_SECURITY_PATCH :=' "$bc" || printf '\n# Luma: vendor is built from this tree\nVENDOR_SECURITY_PATCH := $(PLATFORM_SECURITY_PATCH)\n' >> "$bc"
 echo INTEGRATE-OK
