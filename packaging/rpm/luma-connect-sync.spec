@@ -111,6 +111,23 @@ cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.p
   Connect, device, SSH, GPG, NetworkManager and browser keys never do. Off
   on TVs, which share only their own apps' sign-ins among TVs. A locked
   keyring is never read; a new, empty one takes the account's items again.
+  Streamy stream keys follow between computers; its sign-ins stay.
+- Each device lists the apps it has (presence); an app no current device
+  has is offered as "Previously used" and no longer installs on its own.
+- Data from a newer version of an app waits for this device's app to
+  update, asks Depot to look for the update, and says "Waiting for an
+  update" (or "Held at this version").
+- Native binaries in an app's data folder (ELF) stay with devices of their
+  CPU; each CPU keeps its own build of a plugin at the same path.
+- An app's window sizes and states (its GSettings keyfile and dconf path)
+  stay with each device's screen; the rest of its settings sync.
+- Sticky Notes, Maps and Streamy sync their data folders like Flatpaks.
+  The RPM ships every list in data/sync (the identity deny list was missing).
+- Right after joining, a device asks once whether to use the account's look
+  or keep its own (settings wait up to 10 minutes, then use the account's).
+  A pass that changes something visible shows one notice: Undo, or Keep on
+  this device only. D-Bus: SetJoinChoice, SettingsApplied, UndoSettings,
+  ListDeviceOnlySettings, SetSettingDeviceOnly; luma-sync settings.
 
 * Thu Nov 26 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.14
 - The "new recovery key" notice says why: a key the person asked for reads
