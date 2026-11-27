@@ -122,6 +122,20 @@ class SettingsSyncTests(Base):
         self.assertEqual(self.sa.run(EVERYTHING), {"sent": 0, "applied": 0, "skipped": 0})
         self.assertEqual(self.sb.run(EVERYTHING), {"sent": 0, "applied": 0, "skipped": 0})
 
+    def test_a_hub_wake_reuses_the_waits_listing(self) -> None:
+        """The wait's listing (Sync.list_zones) serves the settings pass: one fetch for the changed zone, nothing else."""
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.put(self.sa, "org.gnome.desktop.interface", "accent-color", "s", "'teal'")
+        self.sa.run(EVERYTHING)
+        self.b.engine.refresh_zones()                       # what the poller lists when the wait answers
+        before = self.b.hub.requests
+        self.assertEqual(self.sb.run(EVERYTHING, listed=True)["applied"], 1)
+        self.assertEqual(self.b.hub.requests - before, 1, "only the changed zone is fetched")
+        before = self.b.hub.requests
+        self.assertEqual(self.sb.run(EVERYTHING, listed=True), {"sent": 0, "applied": 0, "skipped": 0})
+        self.assertEqual(self.b.hub.requests - before, 0, "nothing new in the listing: no request")
+
     def test_newest_change_wins(self) -> None:
         self.sa.run(EVERYTHING)
         self.sb.run(EVERYTHING)

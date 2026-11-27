@@ -140,3 +140,63 @@ class InstantSettingsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PaceTests(unittest.TestCase):
+    """Hub wakes are paced once this device used half its hourly allowance, so a busy hour never reaches the Hub's
+    limit (a wallpaper demo with four devices paused the Dell for half an hour on 2026-11-27)."""
+
+    def test_pace_rises_with_the_hour_and_is_capped(self) -> None:
+        from luma_connect_sync import hub as hub_module
+        h = hub_module.Hub(hub_module.Registration("d", "t" * 43, "https://hub.example", "x"))
+        now = time.monotonic()
+        for used, low, high in ((0, 0, 0), (hub_module.PACE_FROM - 1, 0, 0), (hub_module.PACE_FROM, 1.9, 2.1),
+                                (2400, 20, 40), (3000, 59.9, 60), (3599, 60, 60)):
+            h._recent.clear()
+            h._recent.extend([now] * used)
+            self.assertTrue(low <= h.pace() <= high, (used, h.pace()))
+        h._recent.clear()
+        h._recent.extend([now - 3700] * 3000)
+        self.assertEqual(h.pace(), 0, "requests older than an hour don't count")
+
+
+class ListedWakeTests(unittest.TestCase):
+    """A Hub wake whose listing shows only Continue or settings zones moved costs no account or zone request."""
+
+    def make(self):
+        from unittest import mock
+        from luma_connect_sync import sync as sync_module
+        s = object.__new__(sync_module.Sync)
+        s.hub = mock.Mock(requests=0)
+        s.account = mock.Mock()
+        s.account.activated.return_value = True
+        s.engine = mock.Mock(_zones={"z-settings": {"seq": 9}})
+        s.sessions = mock.Mock()
+        s.sessions.take_arrived.return_value = False
+        s.local = mock.Mock()
+        s.events = []
+        s.last = {"state": "up_to_date"}
+        s.listed_seq = None
+        s._listing = {"z-settings": 8}
+        s.settings = lambda: {"enabled": True, "categories": {}}
+        s.idle = lambda seq: False
+        s.exclusive = mock.MagicMock()
+        s._only_light_zones_changed = lambda: True
+        s._record = lambda state, detail, **extra: {"state": state, **extra}
+        return s
+
+    def test_a_listed_light_wake_asks_nothing_more(self) -> None:
+        s = self.make()
+        s.list_zones(42)
+        s.engine.refresh_zones.reset_mock()
+        self.assertEqual(s.cycle(remote_seq=42)["state"], "up_to_date")
+        s.account.refresh.assert_not_called()
+        s.engine.refresh_zones.assert_not_called()
+        s.sessions.refresh.assert_called_once()
+        s.local.put.assert_any_call("cycle_seq", 42)
+
+    def test_an_unlisted_wake_refreshes_the_account_first(self) -> None:
+        s = self.make()
+        s.account.refresh.side_effect = RuntimeError("asked")
+        with self.assertRaises(RuntimeError):
+            s.cycle(remote_seq=43)

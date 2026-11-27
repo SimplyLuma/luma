@@ -12,7 +12,9 @@ from typing import Callable
 import json
 import os
 import socket
+import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -34,6 +36,10 @@ _OPENER: OpenerDirector = build_opener(_NoRedirect, HTTPErrorProcessor)
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TIMEOUT = 30
 USER_AGENT = "luma-connect-sync/1"
+# The Hub allows 3600 requests an hour per device (a fixed window). Past PACE_FROM in the last hour, wakes from the
+# Hub are paced (service.Service.poller) so a busy hour of changes on other devices never uses the rest up.
+HOURLY_LIMIT = 3600
+PACE_FROM = 1800
 
 
 class HubError(Exception):
@@ -89,6 +95,8 @@ class Hub:
         self.registration = registration
         self.timeout = timeout
         self.requests = 0
+        self._recent: deque[float] = deque()    # monotonic times of this process's requests in the last hour
+        self._recent_lock = threading.Lock()
         # The Hub said "too many": every request waits until then (no thread keeps asking), monotonic seconds.
         self.paused_until = 0.0
         # Signs requests that change something with this device's key (set by Account); see crypto.request_message.
@@ -114,6 +122,8 @@ class Hub:
         if left > 0:
             raise HubError(429, paused_message(left), "rate_limited", retry_after=int(left) + 1)
         self.requests += 1
+        with self._recent_lock:
+            self._recent.append(time.monotonic())
         try:
             with _OPENER.open(request, timeout=timeout or self.timeout) as response:
                 body = response.read(MAX_RESPONSE + 1)
@@ -136,6 +146,22 @@ class Hub:
             raise HubError(error.code, message, str(body.get("code") or ""), body, retry) from None
         except (URLError, TimeoutError, socket.timeout, ConnectionError, OSError) as error:
             raise Offline(f"The Hub could not be reached ({getattr(error, 'reason', error)}).") from None
+
+    def last_hour(self) -> int:
+        """Requests this process made in the last hour."""
+        with self._recent_lock:
+            edge = time.monotonic() - 3600
+            while self._recent and self._recent[0] < edge:
+                self._recent.popleft()
+            return len(self._recent)
+
+    def pace(self) -> float:
+        """Seconds to let Hub wakes gather before acting on the next: 0 under PACE_FROM requests in the last hour,
+        rising to 60 s near the Hub's limit, so the rate falls as the hour fills and never reaches it."""
+        used = self.last_hour()
+        if used < PACE_FROM:
+            return 0.0
+        return min(60.0, 2.0 + 58.0 * (used - PACE_FROM) / (HOURLY_LIMIT - 600 - PACE_FROM))
 
     def call(self, method: str, path: str, value: object | None = None, timeout: float | None = None) -> dict:
         data = None if value is None else json.dumps(value).encode()

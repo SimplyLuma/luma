@@ -98,6 +98,7 @@ class Service:
         self._change_first = 0.0
         self._publish_timer = 0
         self._last_publish = -1e9
+        self._pacing = False
         self._gate_timer = 0
         self._settle_timer = 0
         self._fresh_wanted = False
@@ -133,7 +134,7 @@ class Service:
                 continue
             try:
                 started, requests = time.monotonic(), self.sync.hub.requests
-                counts = self.sync.cycle_settings(names)
+                counts = self.sync.cycle_settings(names, seq=self.seq)
                 if counts and (counts["sent"] or counts["applied"]):
                     log.info("Settings (%s): %d applied, %d sent in %.2f s, %d Hub requests", "here" if names else "Hub",
                              counts["applied"], counts["sent"], time.monotonic() - started, self.sync.hub.requests - requests)
@@ -202,14 +203,34 @@ class Service:
                     first = self.seq == 0
                     self.seq = seq
                     if not first:
+                        # One zone listing for this sequence, shared by the settings pass and the light cycle below.
+                        try:
+                            self.sync.list_zones(seq)
+                        except (Offline, HubError):
+                            pass                        # each pass then lists for itself
                         self._settings_changed(None)    # another device's settings apply before the full cycle runs
                     self.wake.set()
+                    self._pace()
             except Offline:
                 attempt += 1
                 self.stop.wait(backoff(attempt))
             except HubError as error:
                 attempt += 1
                 self.stop.wait(error.retry_after or backoff(attempt))
+
+    def _pace(self) -> None:
+        """Past half the Hub's hourly allowance, changes elsewhere gather for a while before the next wait: a busy
+        hour (a wallpaper demo, four devices moving windows) slows sync down instead of pausing it for the hour."""
+        delay = self.sync.hub.pace()
+        if delay <= 0:
+            return
+        if not self._pacing:
+            log.info("Hub requests: %d in the last hour; changes from other devices are gathered for %.0f s",
+                     self.sync.hub.last_hour(), delay)
+        self._pacing = True
+        self.stop.wait(delay)
+        if self.sync.hub.pace() <= 0:
+            self._pacing = False
 
     def _flush_events(self) -> None:
         events, self.sync.events = self.sync.events, []

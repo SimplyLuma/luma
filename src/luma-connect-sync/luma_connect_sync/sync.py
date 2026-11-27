@@ -89,6 +89,7 @@ class Sync:
         self._sizes: dict[str, tuple[float, int]] = {}
         self._settings_lock = threading.Lock()
         self._listing: dict[str, object] | None = None    # each zone's sequence at the last finished cycle
+        self.listed_seq: int | None = None                  # the Hub sequence the zones were last listed for (list_zones)
         self.last: dict[str, object] = self.local.get("last", {})
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
         if self.apps_api is not None:
@@ -189,6 +190,16 @@ class Sync:
                 return True
         return False
 
+    def list_zones(self, seq: int) -> None:
+        """The Hub answered a wait with ``seq``: list the zones once for it (service.poller). The settings pass and
+        a light cycle for that sequence use this listing instead of each asking again."""
+        if self.account.activated() and self.last.get("state") == "up_to_date":
+            self.engine.refresh_zones()
+            self.listed_seq = seq
+
+    def _listed_for(self, seq: int | None) -> bool:
+        return seq is not None and self.listed_seq == seq
+
     def cycle(self, *, only_app: str | None = None, remote_seq: int | None = None) -> dict:
         settings = self.settings()
         started = time.time()
@@ -199,6 +210,10 @@ class Sync:
             # Off until the person turns it on here: no Hub request, no network at all.
             return self._record("new", "Sync is off on this device.")
         with self.exclusive():
+            if (only_app is None and self._listed_for(remote_seq) and self.last.get("state") == "up_to_date"
+                    and settings["enabled"] and self._only_light_zones_changed()):
+                # The wait's own listing shows only Continue or settings zones moved: no account or zone request.
+                return self._light(listing=self._listed(), seq=remote_seq, started=started, requests_at_start=requests_at_start)
             try:
                 standing = self.account.refresh()
                 seq_at_start = int(self.account.state(fresh=False).get("seq", 0))
@@ -238,18 +253,7 @@ class Sync:
                 # Another device's Continue session or settings moved the sequence (a Continue snapshot goes out on
                 # every window change): bring the sessions in; settings have their own pass. No apps or app data
                 # pass, no per-app requests: that pass ran ~27 Hub requests on every other device's window change.
-                try:
-                    self.sessions.refresh()
-                    if self.sessions.take_arrived():
-                        self.emit("ContinueOfferChanged")
-                except Offline as error:
-                    return self._record("offline", str(error))
-                finally:
-                    self.engine.listing_fresh = False
-                self.local.put("cycle_seq", seq_at_start)
-                self._listing = listing
-                return self._record("up_to_date", "", seconds=round(time.time() - started, 2),
-                                    requests=self.hub.requests - requests_at_start)
+                return self._light(listing=listing, seq=seq_at_start, started=started, requests_at_start=requests_at_start)
             try:
                 self._joins()
                 if settings["categories"]["apps"] and not only_app:
@@ -290,6 +294,25 @@ class Sync:
             if requests > 40:
                 log.info("A full cycle took %d Hub requests in %.1f s", requests, time.time() - started)
             return self._record("up_to_date", "", seconds=round(time.time() - started, 2), requests=requests)
+
+    def _light(self, *, listing: dict, seq: int, started: float, requests_at_start: int) -> dict:
+        self.engine.listing_fresh = True
+        try:
+            self.sessions.refresh()
+            if self.sessions.take_arrived():
+                self.emit("ContinueOfferChanged")
+        except Offline as error:
+            return self._record("offline", str(error))
+        except HubError as error:
+            if error.status == 429:
+                return self._record("syncing", str(error), code="rate_limited")
+            raise
+        finally:
+            self.engine.listing_fresh = False
+        self.local.put("cycle_seq", seq)
+        self._listing = listing
+        return self._record("up_to_date", "", seconds=round(time.time() - started, 2),
+                            requests=self.hub.requests - requests_at_start)
 
     def _only_light_zones_changed(self) -> bool:
         """Every zone with something new since this device last read it is the Continue zone or a settings zone,
@@ -409,7 +432,7 @@ class Sync:
     # The states a full cycle records for a member device with Sync on: settings may then go out between cycles.
     SETTINGS_ALONE = {"up_to_date", "syncing"}
 
-    def cycle_settings(self, names: set[str] | None = None) -> dict | None:
+    def cycle_settings(self, names: set[str] | None = None, seq: int | None = None) -> dict | None:
         """Settings alone, without the apps, app data or sessions: a change made here (``names``, "schema/key") or
         one another device made (None: every category that is on). Runs beside a full cycle, never inside it."""
         if not self.account.activated() or not self.settings()["enabled"] or self.last.get("state") not in self.SETTINGS_ALONE:
@@ -419,12 +442,12 @@ class Sync:
             categories &= self.system_settings.categories_of(names)
         if not categories:
             return None
-        return self.sync_settings(categories)
+        return self.sync_settings(categories, listed=names is None and self._listed_for(seq))
 
-    def sync_settings(self, categories: set[str] | None = None) -> dict | None:
+    def sync_settings(self, categories: set[str] | None = None, listed: bool = False) -> dict | None:
         try:
             with self._settings_lock:
-                counts = self.system_settings.run(categories if categories is not None else self._setting_categories())
+                counts = self.system_settings.run(categories if categories is not None else self._setting_categories(), listed=listed)
         except ImportError as error:            # pragma: no cover - an image without PyGObject
             log.warning("Settings don't sync on this device: %s", error)
             return

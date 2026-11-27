@@ -273,14 +273,15 @@ class SystemSettings:
         return "'" + target.as_uri() + "'"
 
     # -- one pass
-    def run(self, categories: set[str]) -> dict[str, int]:
-        """Send what changed here, take what is newer elsewhere. Returns counts: sent, applied, skipped."""
+    def run(self, categories: set[str], listed: bool = False) -> dict[str, int]:
+        """Send what changed here, take what is newer elsewhere. Returns counts: sent, applied, skipped.
+        ``listed``: the zones were just listed for the Hub's current sequence (Sync.list_zones); no second listing."""
         counts = {"sent": 0, "applied": 0, "skipped": 0}
         entries = self.entries(categories)
         zones = sorted({entry.zone(self.device_class) for entry in entries})
         remote: dict[str, dict] = {}
         known = getattr(self.engine, "known", None)
-        if known is not None:
+        if known is not None and not listed:
             self.engine.refresh_zones()          # one request: every zone with its newest sequence number
         for zone in zones:
             info = known(zone) if known is not None else self.engine.zone(zone, create=False)
