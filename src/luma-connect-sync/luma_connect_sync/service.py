@@ -27,6 +27,7 @@ from .hub import HubError, Offline  # noqa: E402
 from .quiet import Watcher  # noqa: E402
 from .sync import Sync, make_apps  # noqa: E402
 from .apps_api.dbus import AppsPortal  # noqa: E402
+from .overview_dbus import OverviewMethods, register as register_overview  # noqa: E402
 
 BUS_NAME = "org.projectluma.ConnectSync1"
 OBJECT_PATH = "/org/projectluma/ConnectSync1"
@@ -52,7 +53,7 @@ def introspection() -> str:
     raise FileNotFoundError("org.projectluma.ConnectSync1.xml")
 
 
-class Service:
+class Service(OverviewMethods):
     def __init__(self, sync: Sync | None = None) -> None:
         self.apps = (sync.apps_api, sync.apps_cycle) if sync is not None else make_apps()
         try:
@@ -174,6 +175,7 @@ class Service:
         def acquired(connection: Gio.DBusConnection, _name: str) -> None:
             self.connection = connection
             connection.register_object(OBJECT_PATH, node.interfaces[0], self._call, None, None)
+            register_overview(connection, OBJECT_PATH, self._call)
             self.portal.register(connection)
             connection.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications", "ActionInvoked",
                                         "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE, self._offer_answered)

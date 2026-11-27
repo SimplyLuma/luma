@@ -54,6 +54,8 @@ install -D -m 0755 bin/luma-connect-syncd %{buildroot}%{_bindir}/luma-connect-sy
 install -D -m 0644 data/luma-connect-syncd.service %{buildroot}%{_userunitdir}/luma-connect-syncd.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
+%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
+install -D -m 0644 data/org.projectluma.ConnectSync1.Overview.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
 install -D -m 0644 data/org.projectluma.impl.portal.Sync.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
 install -d %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api
 install -m 0644 luma_connect_sync/apps_api/*.py %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api/
