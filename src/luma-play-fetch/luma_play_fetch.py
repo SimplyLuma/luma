@@ -55,6 +55,11 @@ XML_SOURCES = [
     ("product", "/etc/sysconfig/google-hiddenapi-package-whitelist.xml", "product/etc/sysconfig/luma-rcs-hiddenapi.xml"),
     ("product", "/etc/sysconfig/preinstalled-packages-merged-product.xml", "product/etc/sysconfig/luma-rcs-preinstalled.xml"),
 ]
+# Present on newer images only.
+OPTIONAL_XML = {"/etc/sysconfig/preinstalled-packages-merged-product.xml"}
+# Directory names that hold an APK pinned under another name: Android 16 Pixel images keep the Play
+# services APK in PrebuiltGmsCoreVic and its Chimera modules in PrebuiltGmsCore.
+PIN_ALIASES = {"PrebuiltGmsCoreVic": "PrebuiltGmsCore"}
 
 
 def sha256_file(path, chunk=8 << 20):
@@ -147,7 +152,10 @@ def extract_partitions(image_zip, work):
 def gms_from_apex(product_img, work, out):
     apexes = [n for n in debugfs_ls(product_img, "/apex") if n.startswith("com.google.android.gmssystem")]
     if not apexes:
-        # Older images ship Play services as a plain priv-app.
+        # Older images ship Play services as a plain priv-app, on Android 16 split into the APK
+        # (PrebuiltGmsCoreVic) and its Chimera modules (PrebuiltGmsCore).
+        if "PrebuiltGmsCoreVic" in debugfs_ls(product_img, "/priv-app"):
+            debugfs_rdump(product_img, "/priv-app/PrebuiltGmsCoreVic", out / "product/priv-app")
         return debugfs_rdump(product_img, "/priv-app/PrebuiltGmsCore", out / "product/priv-app")
     apex = work / apexes[0]
     debugfs_dump(product_img, f"/apex/{apexes[0]}", apex)
@@ -190,6 +198,8 @@ def bootstrap(args):
             debugfs_rdump(parts[part], src, (out / dest).parent)
         for part, src, dest in XML_SOURCES:
             local = work / "xml" / part / Path(src).name
+            if src in OPTIONAL_XML and Path(src).name not in debugfs_ls(parts[part], str(Path(src).parent)):
+                continue
             debugfs_dump(parts[part], src, local)
             filter_xml(local, out / dest)
     finally:
@@ -200,14 +210,14 @@ def bootstrap(args):
         rel = str(apk.relative_to(out))
         cert = apkcert.signer_sha256(apk)
         sdk = min_sdk(apk)
-        pinned = pins.get(apk.parent.name)
+        pinned = pins.get(PIN_ALIASES.get(apk.parent.name, apk.parent.name))
         if pinned and cert not in pinned:
             problems.append(f"{rel}: signer {cert} is not the pinned Google certificate")
         if sdk > args.sdk:
             problems.append(f"{rel}: needs SDK {sdk}, the instance is {args.sdk}")
         record.append({"file": rel, "sha256": sha256_file(apk), "signer_sha256": cert, "min_sdk": sdk})
-    missing = [name for name in pins if not (out / "product/priv-app" / name).exists()
-               and not (out / "system_ext/priv-app" / name).exists()]
+    pinned_dirs = {PIN_ALIASES.get(r["file"].split("/")[-2], r["file"].split("/")[-2]) for r in record}
+    missing = [name for name in pins if name not in pinned_dirs]
     problems += [f"{name}: not in the image" for name in missing]
     (out / "PROVENANCE.json").write_text(json.dumps({
         "source": args.source or str(image.name),
