@@ -159,14 +159,3 @@ index 424cdf1..8930a7a 100644
    g_autoptr (GPtrArray) apps = apps_sorted (sync);
    if (apps->len)
      {
-diff --git a/shell/luma-settings-system.css b/shell/luma-settings-system.css
-index f908690..49fd1b1 100644
---- a/shell/luma-settings-system.css
-+++ b/shell/luma-settings-system.css
-@@ -179,3 +179,6 @@ button#cs-sign-in image { -gtk-icon-size: 14px; }
- label.cs-note.cs-held { margin: 8px 6px 0; }  /* the reference's 10, less its 18 px line box's lead over the p's */
- .cs-sheet.tv label.cs-q { margin-top: 13.5px; font-size: 19.5px; line-height: 30px; }
- .cs-capture .cs-sheet .cs-ico.cs-spin image { animation: none; }
-+
-+/* Luma Connect › Sync › Continue (ADR-055; design-center mockups/continue cn.css .cn-gnote): the group's note. */
-+label.cs-note.cs-continue-note { margin: 10px 6px 0; }
