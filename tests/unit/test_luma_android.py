@@ -328,6 +328,48 @@ class PolicyTests(unittest.TestCase):
             self.assertIn("MemoryMax=40%", text)
             self.assertIn("TasksMax=1536", text)
 
+    def test_binder_compat_repoints_a_binderfs_era_waydroid(self) -> None:
+        compat = _load_script("luma-waydroid-binder-compat")
+        cfg = ("[waydroid]\narch = arm64\nbinder = anbox-binder\n"
+               "vndbinder = anbox-vndbinder\nhwbinder = anbox-hwbinder\n"
+               "binder_protocol = aidl3\n\n[properties]\nbinder = anbox-binder\n")
+        nodes = "".join(
+            f"lxc.mount.entry = /dev/anbox-{name} dev/{name} none bind,create=file,optional 0 0\n"
+            for name in ("binder", "vndbinder", "hwbinder")
+        ) + "lxc.mount.entry = /dev/ashmem dev/ashmem none bind,create=file,optional 0 0\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state, dev = root / "state", root / "dev"
+            (state / "lxc/waydroid").mkdir(parents=True)
+            dev.mkdir()
+            (state / "waydroid.cfg").write_text(cfg)
+            (state / "lxc/waydroid/config_nodes").write_text(nodes)
+            (state / "waydroid.cfg").chmod(0o644)
+
+            # binderfs nodes still present: nothing changes
+            for name in ("binder", "vndbinder", "hwbinder"):
+                (dev / f"anbox-{name}").touch()
+            self.assertEqual(compat.repoint_waydroid(state, dev), [])
+            self.assertEqual((state / "waydroid.cfg").read_text(), cfg)
+
+            for name in ("binder", "vndbinder", "hwbinder"):
+                (dev / f"anbox-{name}").unlink()
+            changed = compat.repoint_waydroid(state, dev)
+            self.assertEqual(changed, [state / "waydroid.cfg", state / "lxc/waydroid/config_nodes"])
+            text = (state / "waydroid.cfg").read_text()
+            for name in ("binder", "vndbinder", "hwbinder"):
+                self.assertIn(f"\n{name} = {name}\n", text)
+            # only the [waydroid] section, and other keys survive
+            self.assertIn("[properties]\nbinder = anbox-binder\n", text)
+            self.assertIn("binder_protocol = aidl3\n", text)
+            self.assertEqual(stat.S_IMODE((state / "waydroid.cfg").stat().st_mode), 0o644)
+            mounts = (state / "lxc/waydroid/config_nodes").read_text()
+            self.assertNotIn("/dev/anbox-", mounts)
+            self.assertIn("lxc.mount.entry = /dev/binder dev/binder none bind,create=file,optional 0 0\n", mounts)
+            self.assertIn("/dev/ashmem dev/ashmem", mounts)
+            # a second start finds nothing to do
+            self.assertEqual(compat.repoint_waydroid(state, dev), [])
+
     def test_policy_generator_preserves_builtin_binder_without_binderfs(self) -> None:
         generator = REPO_ROOT / "src/luma-android/bin/luma-android-policy-generator"
         with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
