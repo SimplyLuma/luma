@@ -6,7 +6,7 @@ diff --git a/gdm.spec b/gdm.spec
  Epoch:          1
  Version:        50.3
 -Release:        %autorelease
-+Release:        1.luma.1%{?dist}
++Release:        1.luma.2%{?dist}
  Summary:        The GNOME Display Manager
  
  License:        GPL-2.0-or-later

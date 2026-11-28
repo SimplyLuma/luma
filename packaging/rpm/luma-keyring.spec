@@ -2,7 +2,7 @@
 
 Name:           luma-keyring
 Version:        0.3.0
-Release:        1.luma.2%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        Saved passwords that unlock when you log in, or say why they cannot
 License:        MPL-2.0
 URL:            https://projectluma.org/saved-passwords
@@ -143,7 +143,7 @@ fi
 %config(noreplace) %{_sysconfdir}/pam.d/luma-keyring
 
 %changelog
-* Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.3.0-@RELEASE@
+* Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.3.0-1.luma.3
 - A TV never asks for a password: when its device seal no longer opens the
   login keyring (it was re-made under a password), it keeps that keyring
   aside and starts a new login keyring on a new key sealed to the device,
