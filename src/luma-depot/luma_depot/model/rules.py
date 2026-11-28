@@ -8,7 +8,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from .world import Item, World, form
@@ -54,8 +54,10 @@ class BarButton:
     key: str             # open · install · update · update-on · try · install-on · share · uninstall · none
     label: str = ""
     icon: str | None = None
-    variant: str = "fill"   # key · fill · quiet (a label, no action)
+    variant: str = "fill"   # key · fill · quiet (a label, no action) · chip (Install's "Also on")
     tooltip: str = ""
+    on: bool = False        # a chip: ticked
+    enabled: bool = True    # a chip: the device has a build for its CPU
 
 
 @dataclass(frozen=True)
@@ -71,7 +73,7 @@ class BarPlan:
         return next((b for b in self.buttons if b.variant == "key"), None)
 
 
-def bar_for(item: Item, world: World, *, trying: bool = False) -> BarPlan:
+def bar_for(item: Item, world: World, *, trying: bool = False, ticked: set[str] | None = None) -> BarPlan:
     """Main action (the one key), the secondary ones, Install on…, Share, then Uninstall (the mockup's itemActs)."""
     me = world.here
     on = world.on_devices(item)
@@ -93,11 +95,17 @@ def bar_for(item: Item, world: World, *, trying: bool = False) -> BarPlan:
     away = tuple(d for d in pending.devices if d != me) if pending is not None else ()
     update_on = ((BarButton("update-on", f"Update on {len(away)}", "refresh-cw",
                             tooltip=", ".join(world.device(d).name for d in away)),) if away else ())
+    built = world.has_build(item, me)
     if mine:
         word = {"tweak": "Installed", "look": "In use"}.get(item.kind, "Open")
         key = BarButton("open", word, None, "key")
     elif not can_here:
         key = BarButton("none", f"No {form(world.this_device.form).name.lower()} version", variant="quiet")
+    elif not built:
+        # No build for this CPU yet: said quietly; while it is on another device Luma Connect watches for one.
+        watched = world.watched(item)
+        key = BarButton("none", world.not_yet(me), "eye" if watched else None, "quiet",
+                        "Watching: Luma installs it here when one comes out" if watched else "")
     elif item.app is not None and not item.app.installable:
         key = BarButton("none", "Not available yet", variant="quiet")
     else:
@@ -105,7 +113,30 @@ def bar_for(item: Item, world: World, *, trying: bool = False) -> BarPlan:
     tries = ()
     if item.kind == "look" and item.look is not None and (item.look.art or item.look.ink or item.look.kind == "Theme"):
         tries = (BarButton("try", "Try", "eye"),)
-    return BarPlan((key, *tries, *update_on, *install_on, share, *uninstall))
+    chips = also_chips(item, world, ticked) if key.key == "install" and item.kind == "app" else ()
+    if chips:
+        install_on = ()   # the chips say where else it goes; Install on… stays for an app already here
+    elif not built and can_here and install_on:
+        install_on = (replace(install_on[0], label="", tooltip="Install on…"),)   # its glyph alone beside the words
+    return BarPlan((key, *chips, *tries, *update_on, *install_on, share, *uninstall))
+
+
+def also_ticked(item: Item, world: World) -> set[str]:
+    """The chips ticked before the person touches any (World.also_default)."""
+    return {d.id for d in world.also_devices(item) if world.also_default(item, d)}
+
+
+def also_chips(item: Item, world: World, ticked: set[str] | None = None) -> tuple[BarButton, ...]:
+    """Install's "Also on" chips: one per other device that can run the app, the first one worded in full."""
+    ticked = also_ticked(item, world) if ticked is None else ticked
+    out = []
+    for index, device in enumerate(world.also_devices(item)):
+        ok = world.has_build(item, device.id)
+        on = ok and device.id in ticked
+        words = (f"Also on {device.name}" if index == 0 else device.name) if ok else f"{device.name} · {world.not_yet(device.id)}"
+        out.append(BarButton(f"also:{device.id}", words, "check" if on else device.icon, "chip",
+                             f"Also on {device.name}" if ok else f"{device.name}: {world.not_yet(device.id)}", on, ok))
+    return tuple(out)
 
 
 def row_action(item: Item, world: World) -> tuple[str, str]:

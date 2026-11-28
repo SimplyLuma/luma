@@ -114,6 +114,7 @@ class App:
     # ADR-028 schema 4. Empty when the catalogue does not say.
     slug: str = ""              # the catalogue id: web page and reviews
     flatpak_id: str = ""        # the application id links and events use
+    arches: tuple[str, ...] = ()  # the CPUs it has builds for (x86_64, aarch64); empty when nobody said
     tier: str = ""              # luma | verified | listed
     developer_verified: str = ""  # organization | individual | ""
     sign_in: str = ""           # none | luma | third-party | required-third-party

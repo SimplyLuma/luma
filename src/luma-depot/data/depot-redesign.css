@@ -459,3 +459,31 @@ window.dq button.dq-portal { margin: 4px 0; min-height: 34px; padding: 0 10px; b
 window.dq button.dq-portal:hover { background: @luma_hover; color: @luma_ink; }
 window.dq button.dq-portal box { border-spacing: 10px; }
 window.dq button.dq-portal image { -gtk-icon-size: 17px; }
+
+/* Apps follow you (mockup 4c33923): Install's "Also on" chips (ticked = chosen), "No ARM version yet" with its watch
+   (the bar's words, an Installed on row's eye) and Library's "On your other devices" on phones and tablets. */
+window.dq button.lumaui-text-button.dq-also image { -gtk-icon-size: 16px; }
+window.dq button.lumaui-icon-only.dq-also { min-width: 36px; min-height: 36px; padding: 0; border-radius: 12px; background: @luma_control_fill; }
+window.dq button.lumaui-icon-only.dq-also image, window.dq button.lumaui-icon-only.dq-bar-glyph image { color: @luma_ink; }
+window.dq button.lumaui-icon-only.dq-bar-glyph { min-width: 36px; min-height: 36px; padding: 0; border-radius: 12px; background: @luma_control_fill; }
+/* a chip for a device with no build: the mockup's 0.45 over the ink, not the kit's dimmer disabled words */
+window.dq button.dq-also:disabled { opacity: 0.45; }
+window.dq button.dq-also:disabled label, window.dq button.dq-also:disabled image { color: @luma_ink; }
+/* .dq-libgrid's 26 after Library's shelf */
+window.dq box.dq-sec + .dq-tiles { margin-top: 26px; }
+window.dq button.lumaui-icon-only.dq-also.on { background: @luma_chip; box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow; }
+window.dq box.dq-bar-none-line { margin: 0 8px; border-spacing: 6px; color: @luma_muted; }
+window.dq box.dq-bar-none-line image { -gtk-icon-size: 15px; }
+window.dq box.dq-bar-none-line label.dq-bar-none { margin: 0; }
+window.dq image.dq-md-watch { min-width: 28px; min-height: 28px; -gtk-icon-size: 15px; color: @luma_muted; }
+window.dq box.dq-watching { padding: 0 4px; border-spacing: 6px; color: @luma_muted; }
+window.dq box.dq-watching image { -gtk-icon-size: 15px; }
+window.dq box.dq-watching label { font-size: 12.5px; font-weight: 600; line-height: 15px; }
+window.dq box.dq-orow { padding: 10px 12px; border-radius: 14px; border-spacing: 12px; }
+window.dq box.dq-orow:hover, window.dq box.dq-orow:focus-visible { background: @luma_hover; }
+window.dq box.dq-orow:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
+window.dq label.dq-orow-line { margin-top: 1px; font-size: 12.5px; line-height: 15px; letter-spacing: -0.078px; color: @luma_ink_secondary; }
+/* .dq-mdadd: Installed on's Install is the key's colours, 28 high, 0 10, 12/700 with a 13 glyph 5 before it */
+window.dq box.dq-md button.dq-md-act.lumaui-text-button { padding: 0 10px; font-size: 12px; font-weight: 700; }
+window.dq box.dq-md button.dq-md-act.lumaui-text-button box { border-spacing: 5px; }
+window.dq box.dq-md button.dq-md-act.lumaui-text-button image { -gtk-icon-size: 13px; }

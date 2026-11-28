@@ -17,7 +17,7 @@ from ..model.world import CategoryInfo, Item, World
 from ..pages.base import label
 from .face import face, load_picture
 
-__all__ = ["action_button", "category_tile", "look_tile", "rank_row", "tweak_card"]
+__all__ = ["action_button", "category_tile", "look_tile", "offer_row", "rank_row", "tweak_card"]
 
 
 def _activatable(widget: Gtk.Widget, on_open: Callable[[], None], name: str, about: str = "") -> Gtk.Widget:
@@ -114,6 +114,33 @@ def rank_row(world: World, item: Item, second: str, *, rank: int | None, on_open
     row.append(words)
     row.append(action_button(world, item, on_install, on_open))
     return _activatable(row, on_open, item.name, second)
+
+
+def offer_row(world: World, item: Item | None, second: str, action: Gtk.Widget, *, on_open=None, name: str = "",
+              glyph: str = "package") -> Gtk.Widget:
+    """A row of Library's "On your other devices": Depot's row (rank_row) with its own action (Install, Watching).
+    An app that isn't in Depot has no page and shows its kind's glyph."""
+    row = Gtk.Box()
+    row.add_css_class("dq-orow")   # the mockup's .dq-row (search's rows): 44 face, 10 12 padding
+    if item is not None:
+        row.append(face(world, item, "sm"))
+    else:
+        tile = Gtk.Box(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
+        tile.add_css_class("dq-face")
+        tile.add_css_class("sm")
+        tile.add_css_class("glyph")
+        mark = icons.image(glyph)
+        mark.set_hexpand(True)
+        tile.append(mark)
+        row.append(tile)
+    words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+    title = item.name if item is not None else name
+    words.append(label(title, "dq-rt-name", ellipsize=True))
+    words.append(label(second, "dq-orow-line", ellipsize=True))
+    row.append(words)
+    action.set_valign(Gtk.Align.CENTER)
+    row.append(action)
+    return _activatable(row, on_open, title, second) if on_open is not None else row
 
 
 def category_tile(world: World, category: CategoryInfo, *, on_open) -> Gtk.Widget:

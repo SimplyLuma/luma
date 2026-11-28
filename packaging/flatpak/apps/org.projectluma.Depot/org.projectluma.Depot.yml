@@ -19,6 +19,7 @@ finish-args:
   - --env=LUMA_DEPOT_STYLE_PATH=/app/share/luma/depot/depot.css
   - --talk-name=org.projectluma.DepotHost1
   - --talk-name=org.projectluma.AppData1
+  - --talk-name=org.projectluma.ConnectSync1
   - --talk-name=org.gnome.SessionManager
   - --system-talk-name=org.projectluma.Update1
   - --system-talk-name=org.freedesktop.UPower

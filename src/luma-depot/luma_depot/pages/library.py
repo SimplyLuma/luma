@@ -11,7 +11,8 @@ from luma_appkit import BarWidget, Button, Tooltip, icons
 
 from ..parts.face import face
 from ..parts.grid import Grid
-from .base import Page, intro, label
+from ..parts.rows import offer_row
+from .base import Page, intro, label, section
 from .common import empty, install_here, opener
 from .menus import choice_button
 
@@ -88,6 +89,16 @@ class _Spill(Gtk.Widget):
             self.child = None
 
 
+def _watching() -> Gtk.Widget:
+    """Watching: no build for this CPU yet; Luma Connect installs it here when one comes out."""
+    line = Gtk.Box(valign=Gtk.Align.CENTER)
+    line.add_css_class("dq-watching")
+    line.append(icons.image("eye"))
+    line.append(Gtk.Label(label="Watching"))
+    Tooltip.attach(line, "Luma installs it here when one comes out", label=False)
+    return line
+
+
 class LibraryPage(Page):
     place = "library"
 
@@ -123,6 +134,10 @@ class LibraryPage(Page):
         me = world.here
         mine = sorted((it for it in world.items("app") if not it.is_system and world.on_devices(it)
                        and (it.seal != "luma" or it.id in world.kept)), key=lambda it: it.name.casefold())
+        shelf = self._shelf() if self.shelf_here() else None
+        if shelf is not None:   # the shelf's apps aren't in the grid as well
+            gone = {it.id for it in self.away_apps()}
+            mine = [it for it in mine if it.id not in gone]
         shown = [it for it in mine if not self.show or (self.show == "here") == (me in world.on_devices(it))]
         # .dq-tiles: as many 112-wide columns as fit, 10 apart, rows 16 apart (84 and 4 by 8 when compact)
         compact = shell.is_compact()
@@ -130,8 +145,61 @@ class LibraryPage(Page):
                     column_gap=4 if compact else 10, row_gap=8 if compact else 16, css="dq-tiles")
         for item in shown:
             grid.append(self._tile(item))
+        if shelf is not None:
+            page.append(shelf)
         page.append(grid if shown else empty())
         return page
+
+    # ── apps follow you: on a phone or a tablet, what the other devices have and this one doesn't ──
+
+    def shelf_here(self) -> bool:
+        return not self.show and self.world.this_device.form in ("phone", "tablet")
+
+    def away_apps(self) -> list:
+        world = self.world
+        me, form = world.here, world.this_device.form
+        return sorted((it for it in world.items("app") if not it.is_system and it.seal != "luma" and world.on_devices(it)
+                       and me not in world.on_devices(it) and form in it.runs), key=lambda it: it.name.casefold())
+
+    def _shelf(self) -> Gtk.Widget | None:
+        """On your other devices: Depot's rows; one tap installs it here; no build for this CPU yet says so, watched."""
+        world, shell = self.world, self.shell
+        away, loose = self.away_apps(), list(world.loose_offers)
+        if not away and not loose:
+            return None
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        rows.add_css_class("dq-rows")
+        me = world.here
+        for item in away:
+            source = next(d for d in world.on_devices(item) if d != me)
+            built = world.has_build(item, me)
+            second = f"On {world.device(source).name}" if built else world.not_yet(me)
+            action = (Button("Install", variant=Button.FILL, size=Button.SM,
+                             on_click=lambda i=item: shell.store.take_offer(i, shell.done)) if built else _watching())
+            if built:
+                action.update_property([Gtk.AccessibleProperty.LABEL], [f"Install {item.name} here"])
+            rows.append(offer_row(world, item, second, action, on_open=opener(shell, "app", item.id)))
+        for row in loose:
+            rows.append(self._loose_row(row))
+        return section("On your other devices", rows)
+
+    def _loose_row(self, row: dict) -> Gtk.Widget:
+        """An app that isn't in Depot (an Android app, a package added in the terminal): what one tap does is Luma
+        Connect's (it installs it, or Android's store shows it)."""
+        world, shell = self.world, self.shell
+        names = {d.id: d.name for d in world.devices}
+        watching = row.get("watching")
+        offer = (row.get("offer") or {}).get("via")
+        second = str(row.get("reason") or "") if watching or offer == "none" else f"On {names.get(row.get('from'), 'another device')}"
+        if watching:
+            action = _watching()
+        elif offer == "none":
+            action = label("", "dq-act-none")
+        else:
+            action = Button("Get" if offer == "android" else "Install", variant=Button.FILL, size=Button.SM,
+                            on_click=lambda: shell.store.take_offer_row(row, shell.done))
+        return offer_row(world, None, second, action, name=str(row.get("name") or row.get("app")),
+                         glyph="smartphone" if row.get("source") == "android" else "package")
 
     def _tile(self, item) -> Gtk.Widget:
         """The icon, the name and one line of state: Installed, Update ready, or Install (10)."""

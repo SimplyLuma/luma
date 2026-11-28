@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "_source": "Design Center mockups/apps/depot catalogue.js + world.js (d6ff399), the approved Depot redesign of 7 Nov 2026",
+ "_source": "Design Center mockups/apps/depot catalogue.js + world.js (d6ff399; devices, arches and Zoom on the X1 from 4c33923), the approved Depot redesign of 7 Nov 2026",
  "cats": {
   "create": {
    "name": "Create",
@@ -2903,31 +2903,46 @@
    "id": "xps",
    "name": "XPS 14",
    "form": "desktop",
-   "note": "Desktop"
+   "note": "Desktop",
+   "cls": "computer",
+   "arch": "x86_64",
+   "follow": "on"
   },
   {
    "id": "x1",
    "name": "ThinkPad X1",
    "form": "tablet",
-   "note": "Tablet"
+   "note": "Tablet",
+   "cls": "computer",
+   "arch": "x86_64",
+   "follow": "on"
   },
   {
    "id": "fp6",
    "name": "Fairphone 6",
    "form": "phone",
-   "note": "Phone"
+   "note": "Phone",
+   "cls": "handheld",
+   "arch": "aarch64",
+   "follow": "on"
   },
   {
    "id": "tv",
    "name": "Living room",
    "form": "tv",
-   "note": "TV · off, installs when it wakes"
+   "note": "TV · off, installs when it wakes",
+   "cls": "tv",
+   "arch": "aarch64",
+   "follow": "on"
   },
   {
    "id": "home",
    "name": "Kitchen",
    "form": "home",
-   "note": "Home display"
+   "note": "Home display",
+   "cls": "tv",
+   "arch": "aarch64",
+   "follow": "on"
   }
  ],
  "installed": {
@@ -2940,7 +2955,8 @@
    "spotify",
    "obsidian",
    "signal",
-   "krita"
+   "krita",
+   "zoom"
   ],
   "fp6": [
    "spotify",
@@ -3716,5 +3732,16 @@
     "bitwarden"
    ]
   ]
- ]
+ ],
+ "arches": {
+  "steam": [
+   "x86_64"
+  ],
+  "obs": [
+   "x86_64"
+  ],
+  "zoom": [
+   "x86_64"
+  ]
+ }
 }

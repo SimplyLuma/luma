@@ -51,6 +51,11 @@ class Device:
     form: str
     #: What the device row says when it is neither installed nor unable: "TV · off, installs when it wakes".
     note: str = ""
+    #: Luma Connect's kind of device (computer · handheld · tv), its CPU (x86_64 · aarch64) and its Apps follow me
+    #: (on · ask · off). Empty when nobody said.
+    cls: str = ""
+    arch: str = ""
+    follow: str = "on"
 
     @property
     def form_name(self) -> str:
@@ -241,6 +246,12 @@ class World:
     media: object = None
     #: Names people know that aren't on Luma, and the apps that do the same job (search, 12).
     switching: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    #: Apps with builds for only some CPUs: app id -> the CPUs it has builds for (absent: every CPU).
+    arches: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: Apps follow you: what Luma Connect offers here from the other devices (GetOffers rows by app id).
+    offers: dict[str, dict] = field(default_factory=dict)
+    #: Offers for apps that aren't Depot apps (an Android app, a package added in the terminal): GetOffers rows.
+    loose_offers: tuple[dict, ...] = ()
 
     # ── lookups ───────────────────────────────────────────────────────────
 
@@ -306,6 +317,31 @@ class World:
 
     def can_run(self, item: Item, device_id: str) -> bool:
         return self.device(device_id).form in item.runs
+
+    # ── apps follow you ───────────────────────────────────────────────────
+
+    def has_build(self, item: Item, device_id: str) -> bool:
+        """Whether the app has a build for that device's CPU (an app without one says so, quietly)."""
+        arches = self.arches.get(item.id) if item.kind == "app" else None
+        arch = self.device(device_id).arch
+        return not arches or not arch or arch in arches
+
+    def not_yet(self, device_id: str) -> str:
+        word = {"x86_64": "x86", "aarch64": "ARM"}.get(self.device(device_id).arch)
+        return f"No {word} version yet" if word else "No version for it yet"
+
+    def watched(self, item: Item) -> bool:
+        """An app on another device is watched: Luma Connect installs it once a build appears."""
+        return bool(self.on_devices(item))
+
+    def also_devices(self, item: Item) -> tuple[Device, ...]:
+        """Install's chips: every other device that can run it and doesn't have it."""
+        on = self.on_devices(item)
+        return tuple(d for d in self.devices if d.id != self.here and d.form in item.runs and d.id not in on)
+
+    def also_default(self, item: Item, device: Device) -> bool:
+        """A chip is ticked when the device is the same kind as this one, has a build and has Apps follow me on."""
+        return device.cls == self.this_device.cls and self.has_build(item, device.id) and device.follow == "on"
 
     def pending_for(self, app_id: str) -> PendingUpdate | None:
         return next((p for p in self.pending if p.app == app_id and p.devices), None)
@@ -415,7 +451,8 @@ def load_fixture(path: str | Path, *, here: str = "xps") -> World:
                          runs=tuple(x.get("runs", ())), users=int(x.get("n", 0)), hue=int(x.get("hue", 0)),
                          on=tuple(x.get("on", ())))
                    for x in data.get("tweaks", ()))
-    devices = tuple(Device(d["id"], d["name"], d["form"], d.get("note", "")) for d in data["devices"])
+    devices = tuple(Device(d["id"], d["name"], d["form"], d.get("note", ""), d.get("cls", ""), d.get("arch", ""),
+                           d.get("follow", "on")) for d in data["devices"])
     pending = tuple(PendingUpdate(p["app"], tuple(p["devs"]), p.get("from", ""), p.get("to", ""), p.get("size", ""),
                                   tuple(p.get("notes", ()))) for p in data.get("pending", ()))
     done = tuple(Done(*row[:4]) for row in data.get("done", ()))
@@ -436,4 +473,5 @@ def load_fixture(path: str | Path, *, here: str = "xps") -> World:
                  matched=tuple(data.get("matched", ())), pending=pending, done=done, auto=dict(data.get("auto", {})),
                  system=system, story=story, looks_in_use=in_use, assets=path.parent,
                  switching=tuple((name, tuple(ids)) for name, ids in data.get("switching", ())),
+                 arches={k: tuple(v) for k, v in data.get("arches", {}).items()},
                  kept=tuple(data.get("kept", ("tide", "photos", "messages", "write", "notes"))))

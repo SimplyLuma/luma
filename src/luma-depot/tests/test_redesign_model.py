@@ -49,7 +49,11 @@ class BarStates(unittest.TestCase):
         self.assertEqual(plan.buttons[1].tooltip, "ThinkPad X1, Fairphone 6")
 
     def test_not_installed_can_run_here(self) -> None:
-        self.assertEqual(self.keys("app", "steam"), ("install", "install-on", "share"))
+        # Install's chips stand in for Install on…: Steam has no ARM build, so the TV's chip can't be ticked.
+        plan = rules.bar_for(self.world.item("app", "steam"), self.world)
+        self.assertEqual(plan.keys, ("install", "also:tv", "share"))
+        chip = plan.buttons[1]
+        self.assertEqual((chip.variant, chip.label, chip.on, chip.enabled), ("chip", "Living room · No ARM version yet", False, False))
 
     def test_not_installed_update_waiting_elsewhere(self) -> None:
         self.assertEqual(self.keys("app", "krita"), ("install", "update-on", "install-on", "share"))
@@ -268,6 +272,51 @@ class World(unittest.TestCase):
 
     def test_counts(self) -> None:
         self.assertEqual([rules.fmt_count(n) for n in (940, 1200, 18000, 48200)], ["940", "1.2k", "18k", "48k"])
+
+
+class AppsFollowYou(unittest.TestCase):
+    """Install's "Also on" chips, "No ARM version yet" and Library's shelf (mockup 4c33923)."""
+
+    def setUp(self) -> None:
+        self.world = load_fixture(FIXTURE)
+
+    def test_a_computer_ticks_the_other_computer(self) -> None:
+        plan = rules.bar_for(self.world.item("app", "bitwarden"), self.world)
+        self.assertEqual(plan.keys, ("install", "also:x1", "share"))
+        self.assertEqual((plan.buttons[1].label, plan.buttons[1].on, plan.buttons[1].icon), ("Also on ThinkPad X1", True, "check"))
+
+    def test_another_kind_of_device_is_offered_unticked(self) -> None:
+        world = load_fixture(FIXTURE, here="fp6")
+        chip = rules.bar_for(world.item("app", "firefox"), world).buttons[1]
+        self.assertEqual((chip.key, chip.on, chip.icon), ("also:x1", False, "tablet"))
+
+    def test_ask_or_off_is_never_ticked(self) -> None:
+        devices = tuple(replace(d, follow="ask") if d.id == "x1" else d for d in self.world.devices)
+        world = replace(self.world, devices=devices)
+        self.assertFalse(rules.bar_for(world.item("app", "bitwarden"), world).buttons[1].on)
+
+    def test_chips_as_left_by_the_person(self) -> None:
+        plan = rules.bar_for(self.world.item("app", "bitwarden"), self.world, ticked=set())
+        self.assertFalse(plan.buttons[1].on)
+
+    def test_no_build_here_is_said_quietly_and_watched(self) -> None:
+        world = load_fixture(FIXTURE, here="fp6")
+        plan = rules.bar_for(world.item("app", "zoom"), world)
+        self.assertEqual((plan.buttons[0].key, plan.buttons[0].label, plan.buttons[0].icon), ("none", "No ARM version yet", "eye"))
+        self.assertEqual(plan.keys, ("none", "install-on", "share"))
+        self.assertEqual(plan.buttons[1].label, "", "Install on… is its glyph beside the words")
+
+    def test_not_watched_when_no_device_has_it(self) -> None:
+        world = load_fixture(FIXTURE, here="fp6").with_installed("x1", "zoom", False)
+        self.assertIsNone(rules.bar_for(world.item("app", "zoom"), world).buttons[0].icon)
+
+    def test_a_device_with_no_build_is_not_yet(self) -> None:
+        world = self.world
+        steam = world.item("app", "steam")
+        self.assertFalse(world.has_build(steam, "tv"))
+        self.assertTrue(world.has_build(steam, "xps"))
+        self.assertEqual(world.not_yet("tv"), "No ARM version yet")
+        self.assertEqual(world.not_yet("xps"), "No x86 version yet")
 
 
 if __name__ == "__main__":

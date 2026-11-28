@@ -26,8 +26,18 @@ class Store:
     def __init__(self, world: World) -> None:
         self.world = world
 
-    def install(self, item: Item, devices: list[str], done: Done, *, keep_matched: bool | None = None) -> None:
+    def install(self, item: Item, devices: list[str], done: Done, *, keep_matched: bool | None = None,
+                also: dict[str, bool] | None = None) -> None:
+        """Install on `devices`. `also`: Install's chips as left ({device: ticked}), for Luma Connect."""
         raise NotImplementedError
+
+    def take_offer(self, item: Item, done: Done) -> None:
+        """One tap on an app from another device (Library's "On your other devices")."""
+        self.install(item, [self.world.here], done)
+
+    def take_offer_row(self, row: dict, done: Done) -> None:
+        """One tap on an app from another device that isn't a Depot app (LiveStore asks Luma Connect)."""
+        done(self.world, f"{row.get('name') or row.get('app')} is being installed")
 
     def uninstall(self, item: Item, device: str, done: Done) -> None:
         raise NotImplementedError
@@ -98,14 +108,18 @@ class SampleStore(Store):
         self.world = world
         done(world, words)
 
-    def install(self, item: Item, devices: list[str], done: Done, *, keep_matched: bool | None = None) -> None:
+    def install(self, item: Item, devices: list[str], done: Done, *, keep_matched: bool | None = None,
+                also: dict[str, bool] | None = None) -> None:
         world = self.world
         for device in devices:
             world = world.with_on(item, device, True)
         if keep_matched is not None:
             world = world.with_matched(item.id, keep_matched)
-        if devices == [self.world.here]:
+        here, away = self.world.here, [d for d in devices if d != self.world.here]
+        if devices == [here]:
             words = f"{item.name} was installed on {self.world.this_device.name}"
+        elif devices[:1] == [here]:
+            words = f"{item.name}: installing here · also on {_names(self.world, away)}"
         else:
             words = f"{item.name}: sent to {_names(self.world, devices)}"
         self._set(world, done, words)

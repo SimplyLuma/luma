@@ -13,7 +13,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
-from luma_appkit import BarWidget, Button, Changelog, IconOnlyButton, Tooltip
+from luma_appkit import BarWidget, Button, Changelog, IconOnlyButton, Tooltip, icons
 
 from ..model import rules
 from ..model.world import World
@@ -44,6 +44,7 @@ class ItemPage(Page):
         self._lightbox: Lightbox | None = None
 
     def reset(self) -> None:
+        self.also: tuple[str, set[str]] | None = None   # Install's chips on this page: (app id, ticked devices)
         self.tech_open = False
         self.picture = 0
         if getattr(self, "trying", False):
@@ -194,13 +195,25 @@ class ItemPage(Page):
                    "update-on": self.update_elsewhere, "try": self.try_it, "install-on": self.grow_install_on,
                    "share": self.share, "uninstall": lambda: self.ask_uninstall(self.world.here)}
         self.bar_buttons = {}
-        for button in rules.bar_for(self.item, self.world, trying=self.trying).buttons:
+        for button in rules.bar_for(self.item, self.world, trying=self.trying, ticked=self.ticked()).buttons:
             if button.variant == "quiet":
                 words = label(button.label, "dq-bar-none")
+                if button.icon:   # No ARM version yet, watched: the eye before the words
+                    line = Gtk.Box()
+                    line.add_css_class("dq-bar-none-line")
+                    line.append(icons.image(button.icon))
+                    line.append(words)
+                    Tooltip.attach(line, button.tooltip, label=False)
+                    words = line
                 items.append(BarWidget(words))
+                continue
+            if button.variant == "chip":
+                items.append(BarWidget(self._chip(button)))
                 continue
             if not button.label:
                 widget = IconOnlyButton(button.icon, button.tooltip, on_click=actions[button.key])
+                if button.key == "install-on":
+                    widget.add_css_class("dq-bar-glyph")   # Install on… as its glyph: still the bar's filled button
                 Tooltip.attach(widget, button.tooltip.split(" on ")[0] if button.key == "uninstall" else button.tooltip,
                                label=False)
             else:
@@ -216,6 +229,38 @@ class ItemPage(Page):
             items.append(BarWidget(widget))
         return items
 
+    def ticked(self) -> set[str]:
+        """Install's chips as the person left them on this page (the defaults until touched)."""
+        if self.item is None or self.item.kind != "app":
+            return set()
+        if self.also is None or self.also[0] != self.item.id:
+            self.also = (self.item.id, rules.also_ticked(self.item, self.world))
+        return self.also[1]
+
+    def _chip(self, button) -> Gtk.Widget:
+        """An "Also on" chip: raised (chosen) when ticked; a device with no build for its CPU can't be ticked. On a
+        phone it is the device's glyph alone, its words the label."""
+        device = button.key.split(":", 1)[1]
+        toggle = lambda: self.toggle_also(device)  # noqa: E731
+        if self.shell.is_compact():
+            widget = IconOnlyButton(button.icon, button.tooltip, on_click=toggle, sensitive=button.enabled)
+            widget.add_css_class("dq-also")
+            widget.set_active(button.on)
+        else:
+            widget = Button(button.label, variant=Button.FILL, icon=button.icon, on_click=toggle, sensitive=button.enabled)
+            widget.add_css_class("dq-also")
+            widget.set_chosen(button.on)
+            widget.update_property([Gtk.AccessibleProperty.LABEL], [button.tooltip])
+            widget.update_state([Gtk.AccessibleState.PRESSED],
+                                [int(Gtk.AccessibleTristate.TRUE if button.on else Gtk.AccessibleTristate.FALSE)])
+        self.bar_buttons[button.key] = widget
+        return widget
+
+    def toggle_also(self, device: str) -> None:
+        ticked = self.ticked()
+        ticked.symmetric_difference_update({device})
+        self.shell.refresh_bar()
+
     def open_it(self) -> None:
         """Open launches the app (a Look in use or an installed Tweak has nothing more to do)."""
         item = self.item
@@ -230,7 +275,16 @@ class ItemPage(Page):
             info.launch([], None)
 
     def install_here(self) -> None:
-        self.shell.store.install(self.item, [self.world.here], self.shell.done)
+        # Install takes the ticked chips along: here, and each device ticked (Luma Connect sends it there).
+        also = [d.id for d in self.world.also_devices(self.item) if d.id in self.ticked()] if self.item.kind == "app" else []
+        self.shell.store.install(self.item, [self.world.here, *also], self.shell.done, also=self.chip_choices())
+
+    def chip_choices(self) -> dict[str, bool]:
+        """Every chip's final state, for Luma Connect: a device left unticked doesn't take the app on its own."""
+        if self.item is None or self.item.kind != "app":
+            return {}
+        ticked = self.ticked()
+        return {d.id: d.id in ticked for d in self.world.also_devices(self.item) if self.world.has_build(self.item, d.id)}
 
     def install_on_device(self, device_id: str) -> None:
         self.shell.store.install(self.item, [device_id], self.shell.done)

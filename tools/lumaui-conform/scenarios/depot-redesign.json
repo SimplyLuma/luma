@@ -236,6 +236,48 @@
           }
         }
       ]
+    },
+    {
+      "name": "item-zoom",
+      "about": "Apps follow you: on a phone with no ARM build, the bar's watched No ARM version yet and Install on… as its glyph (mockup 4c33923)",
+      "spec": [
+        {
+          "click": "[data-dq-place=\"library\"]"
+        },
+        {
+          "click": "[data-dq-item=\"app:zoom\"]"
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_DEPOT_STATE": "place:library;item:app:zoom"
+          }
+        }
+      ],
+      "phone_only": true
+    },
+    {
+      "name": "item-telegram",
+      "about": "Apps follow you: Install's Also on chips; a computer ticks the other computer, a phone's chip is the device's glyph (mockup 4c33923)",
+      "spec": [
+        {
+          "click": "[data-dq-place=\"apps\"]"
+        },
+        {
+          "click": "[data-dq-chip=\"work\"]"
+        },
+        {
+          "click": "[data-dq-item=\"app:telegram\"]"
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_DEPOT_STATE": "place:apps;item:app:telegram"
+          }
+        }
+      ]
     }
   ],
   "phone_states": [
@@ -243,7 +285,9 @@
     "apps",
     "updates",
     "library",
-    "item-tide"
+    "item-tide",
+    "item-zoom",
+    "item-telegram"
   ],
   "groups": [
     {

@@ -155,8 +155,40 @@ def _merge(provider: App, listing: App) -> App:
     return replace(listing, **keep)
 
 
+def _account_world(here: Device, apps: list, account) -> tuple:
+    """Luma Connect's devices and what they have (apps follow you): (devices, installed elsewhere, offers by world
+    app id, offers that are no Depot app). Without an account: this device alone."""
+    from . import connect
+    if account is None or not account.devices:
+        return (here,), {}, {}, ()
+    rows = connect.device_rows(account)
+    mine = next((r for r in rows if r["here"]), None)
+    if mine is not None:
+        here = replace(here, cls=mine["cls"], arch=mine["arch"], follow=mine["follow"])
+    devices = (here,) + tuple(Device(r["id"], r["name"], r["form"], "", r["cls"], r["arch"], r["follow"])
+                              for r in rows if not r["here"])
+    ids = {}
+    for app in apps:
+        for key in (app.app_id, app.flatpak_id, app.app_id.removeprefix("catalog:")):
+            if key:
+                ids.setdefault(key.casefold(), app.app_id)
+    elsewhere: dict[str, tuple[str, ...]] = {}
+    offers, loose = {}, []
+    known = {d.id for d in devices}
+    for row in account.offers:
+        app = ids.get(str(row.get("app") or "").casefold())
+        source = str(row.get("from") or "")
+        if app is None:
+            loose.append(row)
+            continue
+        offers[app] = row
+        if source in known and row.get("state") != "removed":
+            elsewhere[source] = elsewhere.get(source, ()) + (app,)
+    return devices, elsewhere, offers, tuple(loose)
+
+
 def world_from(catalogue: Catalogue | None, installed: dict[str, InstalledApp], system_state=None,
-               listings=None, media=None, curated: tuple[str, ...] = ()) -> World:
+               listings=None, media=None, curated: tuple[str, ...] = (), account=None) -> World:
     """The world from the installer's catalogue (its listings and every app installed here, Android and
     other local packages included) and the signed v1 listings. Store lists read only Depot listings
     (`World.store`): the v1 listings once they are here (the Hub is their source), until then the
@@ -201,9 +233,12 @@ def world_from(catalogue: Catalogue | None, installed: dict[str, InstalledApp], 
     if _story and _story.get("app") and any(a.app_id == _story["app"] for a in apps):
         story = Story(_story.get("kick", ""), _story.get("title", ""), _story.get("blurb", ""), _story["app"],
                       _story.get("art", ""), int(_story.get("hue", 0) or 0))
-    return World(forms=FORMS, devices=(here,), here="here", categories=CATEGORIES, apps=tuple(apps),
+    devices, elsewhere, offers, loose = _account_world(here, apps, account)
+    return World(forms=FORMS, devices=devices, here="here", categories=CATEGORIES, apps=tuple(apps),
                  looks=tuple(v1_looks), tweaks=tuple(v1_tweaks), media=media, story=story,
-                 popular=popular, popular_measured=measured, store=store, installed={"here": tuple(installed)}, pending=pending, done=tuple(rollback),
+                 popular=popular, popular_measured=measured, store=store,
+                 installed={"here": tuple(installed), **elsewhere}, pending=pending, done=tuple(rollback),
+                 arches={a.app_id: a.arches for a in apps if a.arches}, offers=offers, loose_offers=loose,
                  auto={"apps": True, "luma": bool(getattr(system_state, "automatic_download", True)), "matched": False},
                  system=_system(system_state), kept=tuple(a.app_id for a in apps if a.app_id in installed))
 
@@ -220,6 +255,7 @@ class LiveStore(Store):
         self.busy: set[str] = set()
         self.listings = None
         self.curated: tuple[str, ...] = ()
+        self.account = None
         from .catalogue_v1 import MediaCache
         self.media = MediaCache(on_ready=self.rebuild)
         self._load_listings()
@@ -236,6 +272,12 @@ class LiveStore(Store):
     def reload(self) -> None:
         self.catalogue_provider.load_catalogue(self._catalogue)
         self.installer.installed(self._installed)
+        from . import connect
+        connect.read_async(self._account)
+
+    def _account(self, account) -> None:
+        self.account = account if account.devices else None
+        self.rebuild()
 
     def _catalogue(self, result: Result) -> None:
         if result.ok:
@@ -273,7 +315,8 @@ class LiveStore(Store):
     def rebuild(self) -> None:
         """Draw the world again from what is held (the device it is drawn for may have changed: a TV)."""
         self.world = world_from(self.catalogue, self.installed, self.system.state if self.system else None,
-                                listings=self.listings, media=self.media.path, curated=self.curated)
+                                listings=self.listings, media=self.media.path, curated=self.curated,
+                                account=self.account)
         self.on_world(self.world)
 
     # ── apps ──────────────────────────────────────────────────────────────
@@ -295,14 +338,44 @@ class LiveStore(Store):
                 done(self.world, failed or "That didn't work. Try again")
         return finished
 
-    def install(self, item: Item, devices: list[str], done: Done, *, keep_matched: bool | None = None) -> None:
+    def install(self, item: Item, devices: list[str], done: Done, *, keep_matched: bool | None = None,
+                also: dict[str, bool] | None = None) -> None:
         if item.app is None:
             return
+        # The other devices go through Luma Connect: ticked ones take it, unticked ones of the same kind don't.
+        here = self.world.here
+        choices = dict(also or {})
+        choices.update({d: True for d in devices if d != here})
+        if choices:
+            from . import connect
+            connect.set_targets(item.app.flatpak_id or item.app.app_id.removeprefix("catalog:"), choices)
+        if here not in devices:
+            names = ", ".join(self.world.device(d).name for d in devices)
+            done(self.world, f"{item.name}: sent to {names}")
+            return
+        away = [self.world.device(d).name for d in devices if d != here]
         self.busy.add(item.id)
         done(self.world, "")  # the key reads Installing… while it runs (17.2)
+        words = f"{item.name} was installed on {self.world.this_device.name}" + (f" · also on {', '.join(away)}" if away else "")
         self.installer.install(item.app, lambda _p: None,
-                               self._finished(done, f"{item.name} was installed on {self.world.this_device.name}", item,
-                                              f"Couldn't install {item.name}. Try again", "install"))
+                               self._finished(done, words, item, f"Couldn't install {item.name}. Try again", "install"))
+
+    def take_offer_row(self, row: dict, done: Done) -> None:
+        """One tap on an app from another device that isn't a Depot app (an Android app, a terminal package)."""
+        from . import connect
+        name = str(row.get("name") or row.get("app"))
+
+        def answered(result) -> None:
+            if isinstance(result, Exception):
+                done(self.world, f"Couldn't get {name}. Try again")
+                return
+            word = {"queued": f"{name} is being installed", "store": f"{name}: opened in Android's store",
+                    "page": f"{name}: its page is open"}.get(str((result or {}).get("result")), f"{name} is being installed")
+            done(self.world, word)
+            from . import connect as again
+            again.read_async(self._account)
+
+        connect.install_offer(str(row.get("app")), answered)
 
     def uninstall(self, item: Item, device: str, done: Done) -> None:
         self.busy.add(item.id)

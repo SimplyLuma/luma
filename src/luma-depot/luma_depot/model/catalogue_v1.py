@@ -222,6 +222,7 @@ def _app(entry: dict) -> App:
                           notes=tuple(n for n in notes if n)),) if version else (),
         homepage=_text(_get(developer if isinstance(developer, dict) else {}, "site", default="") or entry.get("site", "")),
         flatpak_id=_text(entry["id"]), slug=_text(entry.get("slug")) or _text(entry["id"]),
+        arches=tuple(a for a in entry.get("arches") or () if a in ("x86_64", "aarch64")),
         featured=entry.get("featured") is True,
         tier="luma" if entry.get("first_party") or _text(developer.get("name") if isinstance(developer, dict) else entry.get("dev")) == "Luma" else "listed",
         runs=tuple(entry.get("runs") or ()), mark=_media(mark.get("file") if isinstance(mark, dict) else ""),

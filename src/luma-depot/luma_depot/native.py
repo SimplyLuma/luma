@@ -397,6 +397,7 @@ class NativeCatalogue:
                 releases = (Release(release.version, release.date, release.notes),)
             apps.append(App(
                 identity, entry.name, summary,
+                arches=tuple(a for a in entry.architectures if a in ('x86_64', 'aarch64')),
                 description=description,
                 developer=developer,
                 licence=entry.license or details.get('licence', ''),
