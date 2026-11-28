@@ -178,6 +178,8 @@ install -D -m 0644 data/org.projectluma.Weather-tv.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Weather-tv.svg
 install -D -m 0644 data/org.projectluma.Photos-tv.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Photos-tv.svg
+install -D -m 0644 data/org.projectluma.Clock-tv.svg \
+  %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Clock-tv.svg
 # Notes' folder glyph. It goes into the system icon theme the way the kit's
 # own symbolics do, so a packaged Notes finds it without a search path.
 for glyph in folder pin; do
@@ -678,6 +680,7 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Notes.svg
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Weather-tv.svg
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Photos-tv.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Clock-tv.svg
 %{_datadir}/icons/hicolor/scalable/actions/luma-folder-symbolic.svg
 %{_datadir}/icons/hicolor/scalable/actions/luma-pin-symbolic.svg
 %{_datadir}/icons/hicolor/scalable/actions/luma-clock-world-symbolic.svg

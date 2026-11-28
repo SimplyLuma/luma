@@ -237,6 +237,7 @@ class ClockWindow(AppWindow):
         self._alarm_form: AlarmForm | None = None
         self._find_gen = 0
         self._find_timer = 0
+        self.tv_view = None
         super().__init__(
             application=application, app_id=APP_ID, title="Clock", icon_name=APP_ID,
             commands=self._commands(), default_width=1180, default_height=740,
@@ -299,6 +300,33 @@ class ClockWindow(AppWindow):
             self.alarms.connect_background(self._background_changed)
             self.connect("map", lambda *_: self._background_changed(self.alarms.background))
         self.set_mode("world")
+        # TV posture shows Clock's TV presentation (clock_tv) in place of the body: the
+        # same store, stopwatch and countdown. Built the first time TV is on.
+        self.connect("notify::tv-posture", lambda *_a: self._apply_tv())
+        self._apply_tv()
+
+    def _apply_tv(self) -> None:
+        tv = bool(self.tv_posture)
+        if tv and self.tv_view is None:
+            from .clock_tv import ClockTV
+            self.tv_view = ClockTV(self)
+            self.tv_view.set_hexpand(True)
+            self.tv_view.set_vexpand(True)
+            self.host.get_parent().append(self.tv_view)
+        if self.tv_view is None:
+            return
+        self.tv_view.set_visible(tv)
+        self.host.set_visible(not tv)
+        self._retick()
+
+    def _tv(self):
+        return self.tv_view if self.tv_view is not None and self.tv_view.get_visible() else None
+
+    def _say(self, message: str, kind: str, *, lead: str = "circle-alert") -> None:
+        if self._tv() is not None:
+            self.tv_view.toast(message, lead=lead)
+        else:
+            Toast.show(self.host, message, kind=kind)
 
     def _commands(self) -> CommandRegistry:
         return CommandRegistry((CommandGroup("", (
@@ -1245,17 +1273,17 @@ class ClockWindow(AppWindow):
         if not self.get_mapped():
             return
         self._background_notice_shown = True
-        Toast.show(self.host, "Alarms and timers can ring only while Clock is open", kind="warning")
+        self._say("Alarms and timers can ring only while Clock is open", "warning")
 
     def _problem(self, message: str) -> None:
-        Toast.show(self.host, message, kind="error")
+        self._say(message, "error")
 
     def _retick(self) -> None:
         if self._tick_source:
             GLib.source_remove(self._tick_source)
             self._tick_source = 0
-        if not self.get_mapped():
-            return
+        if not self.get_mapped() or self._tv() is not None:
+            return  # on a TV, ClockTV keeps its own time
         interval = (31 if self._mode == "stopwatch" and self.stopwatch.running else
                     200 if self._mode == "timer" and self.countdown.running else 1000)
         self._tick_source = GLib.timeout_add(interval, self._tick)

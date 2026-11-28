@@ -38,6 +38,7 @@
         "install -d /app/share/dbus-1/services",
         "sed 's|@bindir@|/app/bin|g' src/prairie-core/data/org.projectluma.Clock.service.in > /app/share/dbus-1/services/org.projectluma.Clock.service",
         "install -Dm644 depot-icon.svg /app/share/icons/hicolor/scalable/apps/org.projectluma.Clock.svg",
+        "install -Dm644 src/prairie-core/data/org.projectluma.Clock-tv.svg /app/share/luma-tv/org.projectluma.Clock-tv.svg",
         "cp -a --no-preserve=ownership src/prairie-core/style/. /app/share/prairie-core/",
         "install -Dm644 depot.metainfo.xml /app/share/metainfo/org.projectluma.Clock.metainfo.xml",
         "install -Dm644 depot-media/70b1cdb41fcf7de849c9e52375081477e135cc1b4aa17449b2f87c7b1e1bab49.png /app/share/luma-app-media/70b1cdb41fcf7de849c9e52375081477e135cc1b4aa17449b2f87c7b1e1bab49.png",

@@ -64,6 +64,14 @@ class ShippedApps(unittest.TestCase):
         self.assertIn("X-Luma-TV-Tile=org.projectluma.Weather-tv\n", text)
         self.assertTrue((REPO_ROOT / "src/prairie-core/data/org.projectluma.Weather-tv.svg").is_file())
 
+    def test_clock_desktop_entry_opts_in(self):
+        text = (REPO_ROOT / "src/prairie-core/data/org.projectluma.Clock.desktop").read_text()
+        for line in ("X-Luma-TV=true", "X-Luma-TV-Tile=org.projectluma.Clock-tv", "X-Luma-TV-Presentation=tv"):
+            self.assertIn(line + "\n", text)
+        self.assertTrue((REPO_ROOT / "src/prairie-core/data/org.projectluma.Clock-tv.svg").is_file())
+        flatpak = (REPO_ROOT / "packaging/flatpak/apps/org.projectluma.Clock/org.projectluma.Clock.yml").read_text()
+        self.assertIn("/app/share/luma-tv/org.projectluma.Clock-tv.svg", flatpak)
+
 
 if __name__ == "__main__":
     unittest.main()
