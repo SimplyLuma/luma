@@ -65,6 +65,8 @@ CATEGORIES = [
     row("setup", "appearance", "Appearance", "connect-sync", ["ok"] * 4),
     row("setup", "wallpaper", "Wallpaper", "connect-sync", ["ok", "own", "ok", "ok"]),
     row("setup", "keyboard", "Keyboard", "connect-sync", ["ok", "ok", "ok", "na"]),
+    {**row("setup", "dock", "Dock", "connect-sync", ["ok", "ok", "na", "na"]), "label": "Use the same dock as your other computers",
+     "dock_group": "computer"},
     row("setup", "wifi", "Wi-Fi networks", "connect-sync", ["soon"] * 4, state="soon", enabled=False),
     row("setup", "passwords", "Passwords", "connect-sync", ["soon"] * 3 + ["na"], state="soon", enabled=False),
     row("between", "continue", "Continue", "connect-sync", ["ok"] * 4),
