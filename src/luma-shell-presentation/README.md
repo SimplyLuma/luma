@@ -14,9 +14,12 @@ the snapshot's `posture.effective` is `tv` (`luma-shell-statectl set posture
 tv`) and the handheld machinery stays on Desktop underneath. While active it
 owns the screen:
 
-- the TV home: the pre-blurred prism backdrop (`tv-backdrop.jpg`, made by
-  `scripts/developer/render-tv-backdrop.sh`; never a live blur, so Reduce
-  Transparency costs nothing and makes the materials opaque), the shared top
+- the TV home: the desktop wallpaper through the Shell's own
+  `BackgroundManager` (ui/background.js), so a new or synced wallpaper
+  crossfades in exactly as on the desktop and phone, blurred by one
+  `Shell.BlurEffect` (cached; redrawn only while the wallpaper changes) and
+  dimmed with `scripts/developer/render-tv-backdrop.sh`'s recipe (Reduce
+  Transparency makes the materials opaque), the shared top
   bar (Home · Apps · Search in a recessed track, weather | time on the right,
   96 in, 56 down, 74 tall), the greeting on Home, the Apps grid and Search;
 - the Apps grid lists applications whose desktop entry says `X-Luma-TV=true`,

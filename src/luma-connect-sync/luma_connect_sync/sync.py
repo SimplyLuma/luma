@@ -42,25 +42,57 @@ TARGET = "target:"
 NOT_APPS = (TARGET, "presence:")
 
 
+DMI_CHASSIS = Path("/sys/class/dmi/id/chassis_type")
+DEVICE_TREE_CHASSIS = Path("/sys/firmware/devicetree/base/chassis-type")
+MACHINE_INFO = Path("/etc/machine-info")
+# What the image or the boot says the device is (luma-shell-state reads the same two for its TV posture).
+DECLARED = (Path("/etc/luma-device-class"), Path("/run/luma/experience"))
+DECLARED_CLASSES = {"tv": "tv", "television": "tv", "phone": "handheld", "handset": "handheld", "handheld": "handheld",
+                    "tablet": "handheld", "mobile": "handheld", "computer": "computer", "desktop": "computer",
+                    "laptop": "computer"}
+# App data (folder snapshots) syncs between computers only (ADR-054 §3: handhelds in Phase 3, never on a TV).
+APP_DATA_CLASSES = {"computer"}
+
+
 def device_class() -> str:
-    """Computer, Handheld or TV (ADR-054 §3), from the machine's chassis."""
+    """Computer, Handheld or TV (ADR-054 §3): LUMA_DEVICE_CLASS, else what the image declares (/etc/luma-device-class,
+    /run/luma/experience), else machine-info's CHASSIS, else the machine's.
+
+    A Raspberry Pi set up as a TV has no DMI and no chassis-type: only the declaration says it is a TV. Phones have no
+    DMI either; their device tree's chassis-type says "handset".
+    """
     configured = os.environ.get("LUMA_DEVICE_CLASS", "")
     if configured in {"computer", "handheld", "tv"}:
         return configured
+    for path in DECLARED:
+        try:
+            declared = path.read_text().split()[:1]
+        except OSError:
+            continue
+        if declared and declared[0].strip().lower() in DECLARED_CLASSES:
+            return DECLARED_CLASSES[declared[0].strip().lower()]
+    chassis = ""
     try:
-        chassis = Path("/sys/class/dmi/id/chassis_type").read_text().strip()
-    except OSError:
-        chassis = ""
-    if chassis == "30":                       # a tablet; convertibles (31) and detachables (32) are computers
-        return "handheld"
-    try:
-        hostnamectl = Path("/etc/machine-info").read_text()
-        if "CHASSIS=handset" in hostnamectl or "CHASSIS=tablet" in hostnamectl:
-            return "handheld"
-        if "CHASSIS=tv" in hostnamectl:
-            return "tv"
+        for line in MACHINE_INFO.read_text().splitlines():
+            if line.startswith("CHASSIS="):
+                chassis = line.partition("=")[2].strip().strip("\"'").lower()
     except OSError:
         pass
+    if not chassis:
+        try:
+            dmi = DMI_CHASSIS.read_text().strip()
+        except OSError:
+            dmi = None
+        if dmi is not None:
+            return "handheld" if dmi == "30" else "computer"    # a tablet; convertibles (31) and detachables (32) are computers
+        try:
+            chassis = DEVICE_TREE_CHASSIS.read_bytes().split(b"\0", 1)[0].decode("ascii", "replace").strip().lower()
+        except OSError:
+            chassis = ""
+    if chassis in {"handset", "tablet", "watch"}:
+        return "handheld"
+    if chassis == "tv":
+        return "tv"
     return "computer"
 
 
@@ -133,6 +165,8 @@ class Sync:
         values = self.local.get("settings", {})
         categories = {name: values.get("categories", {}).get(name, name not in DEFAULT_OFF or (name, self.device_class) in DEFAULT_ON_FOR)
                       for name in CATEGORIES}
+        if getattr(self, "device_class", "computer") not in APP_DATA_CLASSES:
+            categories["app_data"] = False      # not on this kind of device, whatever was stored
         follow = values.get("apps_follow") if values.get("apps_follow") in {"on", "ask"} else "on"
         return {"enabled": values.get("enabled", True), "categories": categories,
                 "apps_follow": follow if categories["apps"] else "off"}
@@ -740,7 +774,7 @@ class Sync:
             attention = {"reason": last["code"], "detail": last.get("detail", "")}
         elif last.get("code") == "quota":
             attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}
-        conflicts = [c for c in self.local.get("conflicts", []) if time.time() - c["at"] < 86400]
+        conflicts = Sync.recent_conflicts(self)
         if conflicts and not attention:
             attention = {"reason": "conflict", "detail": f"{conflicts[-1]['name']} changed on two devices",
                          "app": conflicts[-1]["app"], "from": conflicts[-1]["from"], "at": conflicts[-1]["at"]}
@@ -759,6 +793,13 @@ class Sync:
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
                 "join_requests_held": self.local.get("join_requests_held", 0)}
+
+    def recent_conflicts(self) -> list[dict]:
+        """App data conflicts of the last day, for the card. None on a device where app data doesn't sync (a card
+        recorded before app data was kept to computers no longer shows: both copies are kept either way)."""
+        if not self.settings()["categories"].get("app_data", True):
+            return []
+        return [c for c in self.local.get("conflicts", []) if time.time() - c.get("at", 0) < 86400]
 
     def devices(self, fresh: bool = True) -> list[dict]:
         if not self.account.activated():

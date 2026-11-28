@@ -16,6 +16,7 @@ import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {getNotificationTray} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
 import {tv as TOKENS} from './tvTokens.js';
@@ -33,9 +34,12 @@ import {edgeColour, flatpakTile, flatpakTv, greetingPart, nearest, remoteAction,
     weatherGlyph} from './tvModel.js';
 import {gettext as _} from 'gettext';
 
-// The prism wallpaper, blurred right out ahead of time
-// (scripts/developer/render-tv-backdrop.py): a still image, never a live blur.
-const BACKDROP = 'resource:///org/gnome/shell/ui/lumaPresentation/tv-backdrop.jpg';
+// The home's backdrop is the desktop wallpaper blurred and dimmed as
+// render-tv-backdrop.sh renders the prism: blur sigma 3.7% of the width,
+// brightness 0.62, black 0.18 at the top fading out by 30% and black 0.35 at
+// the bottom from 55%.
+const BACKDROP_SIGMA = 0.037;
+const BACKDROP_BRIGHTNESS = 0.62;
 const PAGES = ['home', 'apps', 'search'];
 // Presses closer than this to the last one belong to the same held OK.
 const OK_QUIET_MS = 300;
@@ -289,6 +293,9 @@ export class TvPresentation {
         if (this._homeCheck) GLib.source_remove(this._homeCheck);
         this._homeCheck = 0;
         if (this._home) {
+            this._wallpaper?.destroy();
+            this._wallpaper = null;
+            this._wallpaperMonitor = null;
             this._home.destroy();
             this._home = null;
         }
@@ -378,7 +385,20 @@ export class TvPresentation {
         this._home = new St.Widget({name: 'lumaTvHome', reactive: true, can_focus: true,
             layout_manager: new Clutter.FixedLayout(), accessible_name: _('TV home')});
         Main.layoutManager.addChrome(this._home, {affectsStruts: false, trackFullscreen: false});
-        this._backdrop = new St.Widget({style: `background-image: url("${BACKDROP}"); background-size: cover;`});
+        // The desktop's own wallpaper actors (ui/background.js
+        // BackgroundManager, as layoutManager, the overview and the lock
+        // screen use), so a new wallpaper, set here or synced, crossfades in
+        // exactly as on the desktop and phone. The blur is cached by the
+        // effect and redrawn only while the wallpaper changes.
+        this._backdrop = new St.Widget({layout_manager: new Clutter.FixedLayout(), clip_to_allocation: true});
+        this._wallpaperGroup = new Meta.BackgroundGroup();
+        this._wallpaperBlur = new Shell.BlurEffect({mode: Shell.BlurMode.ACTOR, brightness: BACKDROP_BRIGHTNESS});
+        this._wallpaperGroup.add_effect(this._wallpaperBlur);
+        this._backdrop.add_child(this._wallpaperGroup);
+        this._shadeTop = new St.Widget({style: 'background-gradient-direction: vertical; background-gradient-start: rgba(0,0,0,0.18); background-gradient-end: rgba(0,0,0,0);'});
+        this._shadeBottom = new St.Widget({style: 'background-gradient-direction: vertical; background-gradient-start: rgba(0,0,0,0); background-gradient-end: rgba(0,0,0,0.35);'});
+        this._backdrop.add_child(this._shadeTop);
+        this._backdrop.add_child(this._shadeBottom);
         this._home.add_child(this._backdrop);
 
         // The bar: Home · Apps · Search in a recessed track; weather | time.
@@ -515,6 +535,20 @@ export class TvPresentation {
         this._home.set_position(monitor.x, monitor.y);
         this._home.set_size(monitor.width, monitor.height);
         this._backdrop.set_size(monitor.width, monitor.height);
+        if (this._wallpaperMonitor !== Main.layoutManager.primaryIndex) {
+            this._wallpaper?.destroy();
+            this._wallpaperMonitor = Main.layoutManager.primaryIndex;
+            // controlPosition puts each new wallpaper under the old one,
+            // which the manager then fades out; it places them in stage
+            // coordinates, so the group sits at the stage origin.
+            this._wallpaper = new Background.BackgroundManager({container: this._wallpaperGroup,
+                monitorIndex: this._wallpaperMonitor});
+        }
+        this._wallpaperGroup.set_position(-monitor.x, -monitor.y);
+        this._wallpaperBlur.radius = Math.round(2 * BACKDROP_SIGMA * monitor.width);
+        this._shadeTop.set_size(monitor.width, Math.round(0.3 * monitor.height));
+        this._shadeBottom.set_size(monitor.width, Math.round(0.45 * monitor.height));
+        this._shadeBottom.set_position(0, monitor.height - this._shadeBottom.height);
         this._hero.backdrop.set_size(monitor.width, monitor.height);
         for (const page of PAGES) this._pages[page].set_size(monitor.width, monitor.height);
         this._track.set_position(layout.safe_x * u, bar.top * u);
