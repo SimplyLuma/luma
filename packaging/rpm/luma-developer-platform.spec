@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.159%{?dist}
+Release:        1.luma.160%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -387,7 +387,7 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
-* Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.160
 - LumaContext and the appkit session read the presentation from the Settings
   portal's org.projectluma.presentation namespace first, then ShellState1,
   then the environment, so sandboxed apps get Tablet and Mobile without a

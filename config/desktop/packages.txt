@@ -97,8 +97,8 @@ luma-cast-backend-common-0.1.0-1.luma.1.fc44.noarch
 luma-cast-dlna-0.1.0-1.luma.1.fc44.noarch
 luma-cast-googlecast-0.1.0-1.luma.2.fc44.x86_64
 luma-cast-miracast-0.1.0-1.luma.1.fc44.x86_64
-luma-developer-platform-0.1.0-1.luma.159.fc44.x86_64
-luma-developer-platform-sdk-0.1.0-1.luma.159.fc44.noarch
+luma-developer-platform-0.1.0-1.luma.160.fc44.x86_64
+luma-developer-platform-sdk-0.1.0-1.luma.160.fc44.noarch
 luma-mods-0.1.0-1.luma.25.fc44.noarch
 luma-monitor-0.1.0-1.luma.22.fc44.noarch
 luma-notification-policy-0.1.0-1.luma.1~preview.20260905.1.fc44.noarch
@@ -121,7 +121,7 @@ luma-continuity-0.1.0-0.69.experiment.fc44.noarch
 # Connect Sync (ADR-054): off until the person turns it on; no Hub contact before that.
 luma-connect-sync-0.2.1-1.luma.19.fc44.noarch
 luma-media-bridge-0.1.0-1.luma.2.fc44.noarch
-luma-portal-0.1.0-1.luma.13.fc44.noarch
+luma-portal-0.1.0-1.luma.14.fc44.noarch
 luma-wifi-guard-0.1.0-1.luma.1.fc44.noarch
 python3-authlib-1.7.2-0.1.luma.experiment.fc44.noarch
 python3-joserfc-1.7.5-0.1.luma.experiment.fc44.noarch
