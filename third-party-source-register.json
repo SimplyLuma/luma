@@ -4261,6 +4261,9 @@
     "src/prairie-core/prairie_apps/connect_tide.py": [
       "Apache-2.0"
     ],
+    "src/prairie-core/prairie_apps/connect_tasks.py": [
+      "Apache-2.0"
+    ],
     "src/prairie-core/prairie_apps/contacts.py": [
       "Apache-2.0"
     ],
@@ -4883,6 +4886,9 @@
       "Apache-2.0"
     ],
     "src/prairie-core/tests/connect_tide_unit.py": [
+      "Apache-2.0"
+    ],
+    "src/prairie-core/tests/connect_tasks_unit.py": [
       "Apache-2.0"
     ],
     "src/prairie-core/tests/connect_watch_unit.py": [

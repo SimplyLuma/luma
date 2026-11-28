@@ -280,6 +280,7 @@ class NotesWindow(AppWindow):
         # How many times a change written elsewhere was taken into this window.
         self.external_refreshes = 0
         self.account_controller = application
+        self.live = None
         commands = self._application_commands()
         super().__init__(
             application=application,
@@ -303,6 +304,9 @@ class NotesWindow(AppWindow):
         sidebar.set_margin_end(PRIMARY_ISLAND_GAP)
         self._build_layout(sidebar, self._build_editor())
         self._install_keys()
+        if not self.fixture and os.environ.get("LUMA_NOTES_LIVE", "1") != "0":
+            from . import notes_live
+            self.live = notes_live.LiveNotes.start(self)
         self._reload_sidebar()
         first = (self.store.get_note(os.environ.get("LUMA_NOTES_SELECTED", self.store.selected))
                  if self.fixture else next(iter(self.store.list_notes()), None))
@@ -548,6 +552,9 @@ class NotesWindow(AppWindow):
     # --------------------------------------------------------- sidebar
 
     def _show_empty(self) -> None:
+        if getattr(self, "live", None) is not None:
+            self.live.close_page()
+            self.page.live_caret = None
         self.current = None
         self.current_folder = None
         self.format_toolbar.set_visible(False)
@@ -697,6 +704,11 @@ class NotesWindow(AppWindow):
         self.split.set_show_content(True)
         self._select_row_for(note.id)
         self._refresh_format_buttons()
+        if self.live is not None:
+            self.page.live_caret = None
+            if hasattr(self.buffer, "set_enable_undo"):
+                self.buffer.set_enable_undo(True)
+            self.live.open(self.current)
 
     def create_note(self) -> None:
         self._flush_save()
@@ -1008,6 +1020,8 @@ class NotesWindow(AppWindow):
     def _content_changed(self, *_args) -> None:
         if self.loading or self.current is None:
             return
+        if self.live is not None and self.live.page is not None:
+            self.live.page.local_changed()
         self.save_status.pending()
         now = GLib.get_monotonic_time()
         if not self._dirty_since:
@@ -1034,9 +1048,19 @@ class NotesWindow(AppWindow):
             self.save_status.saved()
             return GLib.SOURCE_REMOVE
         title, body, runs = state
+        live = self.live.active() if self.live is not None else None
         try:
-            self._keep_version_from_elsewhere(state)
-            self.current = self.store.update_note(self.current.id, title=title, body=body, runs=runs)
+            page_state = None
+            if live is not None and live.note_id == self.current.id:
+                # A live page merges what changed elsewhere; there is no other copy to keep.
+                from dataclasses import replace
+                from .connect_notes import local_etag
+                saved = replace(self.current, title=_clean_note_title(title), body=body, runs=tuple(runs))
+                page_state = live.saving(title, body, runs, local_etag(saved))
+            else:
+                self._keep_version_from_elsewhere(state)
+            self.current = self.store.update_note(self.current.id, title=title, body=body, runs=runs,
+                                                  page_state=page_state)
         except (OSError, sqlite3.Error) as error:
             self.save_status.failed(str(error))
             self.save_source = GLib.timeout_add(1500, self._save)
@@ -1098,6 +1122,51 @@ class NotesWindow(AppWindow):
             title=f"This page also changed on another device. That version is kept as “{copy.title}”.",
             timeout=6))
         self._reload_sidebar_soon(select_id=base.id)
+
+    # ------------------------------------------------ live co-editing
+
+    def live_bound(self, live) -> None:
+        """The open page is live: undo goes through its document from here on."""
+        if hasattr(self.buffer, "set_enable_undo"):
+            self.buffer.set_enable_undo(False)
+        self.page.live_caret = live.caret_moved
+        self.live_peers(live)
+
+    def live_show(self, title: str, body: str, runs) -> None:
+        """The document is newer than the page as saved here: show it where the old one was, then save it."""
+        adjustment = self.body_scroll.get_vadjustment()
+        scrolled = adjustment.get_value()
+        caret = self.buffer.get_iter_at_mark(self.buffer.get_insert()).get_offset()
+        self.loading = True
+        try:
+            self.title_entry.set_text("" if title == UNTITLED else title)
+            self.page.load(body, runs)
+            self._sync_editor_tag_colors()
+            self.buffer.place_cursor(self.buffer.get_iter_at_offset(min(caret, self.buffer.get_char_count())))
+        finally:
+            self.loading = False
+        adjustment.set_value(scrolled)
+        self._content_changed()
+
+    def live_title(self, title: str) -> None:
+        position = self.title_entry.get_position()
+        self.loading = True
+        try:
+            self.title_entry.set_text("" if title == UNTITLED else title)
+            self.title_entry.set_position(min(position, len(self.title_entry.get_text())))
+        finally:
+            self.loading = False
+        self._content_changed()
+
+    def live_changed_here(self) -> None:
+        """Another device's change is in the editor: save it like any other (a write, not an undo step)."""
+        self._content_changed()
+
+    def live_peers(self, live) -> None:
+        """Who else has the page open changed (the LumaUI window shows them)."""
+
+    def live_channel(self, status: dict) -> None:
+        """The live channel came or went; edits keep merging either way."""
 
     # ------------------------------------------- changes made elsewhere
 
@@ -1168,12 +1237,18 @@ class NotesWindow(AppWindow):
         """The list as the library now has it, and the open page too unless
         the person has changed it here since it was last saved."""
         current, gone = self.current, False
+        live = self.live.active() if self.live is not None else None
         if current is not None:
             try:
                 stored = self.store.get_note(current.id)
             except KeyError:
                 stored = None
-            if _content(stored) == _content(current):
+            if live is not None and live.note_id == current.id and stored is not None and stored.deleted_at is None:
+                # A live page: the document is what is shown; a version saved elsewhere merges into it.
+                self.current = stored
+                self.current_folder = stored.folder_id
+                live.row_changed(stored)
+            elif _content(stored) == _content(current):
                 self.current = stored
                 self.current_folder = stored.folder_id
             elif self._has_local_edits():
@@ -1185,6 +1260,8 @@ class NotesWindow(AppWindow):
                 self._reload_open_note(stored)
         self._refresh_sidebar_in_place()
         if gone:
+            if self.live is not None:
+                self.live.close_page()
             first = next(iter(self.store.list_notes()), None)
             if first is not None:
                 self._open_note(first)
@@ -1756,6 +1833,11 @@ class NotesWindow(AppWindow):
         if self._in_body():
             if control and key.lower() in {"z", "y", "b", "i", "u", "k"} and not self.editor.get_editable():
                 return True
+            live = self.live.active() if self.live is not None else None
+            if control and key.lower() == "z" and live is not None:
+                # Undo on a live page undoes what was typed here, never another device's typing.
+                live.undo_step(redo=shift)
+                return True
             if control and key.lower() == "z" and hasattr(self.buffer, "undo"):
                 if shift:
                     if self.buffer.get_can_redo(): self.buffer.redo()
@@ -1782,6 +1864,9 @@ class NotesWindow(AppWindow):
         self._closed = True
         # Nothing scheduled may reach the library once it is closed.
         self.cancel_folder_toggle()
+        if self.live is not None:
+            self.live.close()
+            self.live = None
         self.page.stop_watching_sync_status()
         if self._store_monitor is not None:
             self._store_monitor.cancel()
@@ -1800,6 +1885,16 @@ class NotesWindow(AppWindow):
         return False
 
 
+def _restore_kit():
+    """luma_appkit.restore (LumaUI API level 15), or None on an older Luma
+    Platform runtime: Notes then opens a fresh window instead of failing."""
+    try:
+        from luma_appkit import restore
+    except ImportError:
+        return None
+    return restore
+
+
 class NotesApplication(Adw.Application):
     def __init__(self) -> None:
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_OPEN)
@@ -1810,9 +1905,10 @@ class NotesApplication(Adw.Application):
         install_appkit()
         _install_notes_style()
         # The note shown and the files open come back after a restart and on
-        # other devices (ADR-055).
-        from luma_appkit import restore
-        restore.enable(self, self._restore_window)
+        # other devices (ADR-055), where the Platform has luma_appkit.restore.
+        restore = _restore_kit()
+        if restore is not None:
+            restore.enable(self, self._restore_window)
 
     def _restore_window(self, key: str, state: dict) -> None:
         if key.startswith("file:"):
@@ -1828,8 +1924,8 @@ class NotesApplication(Adw.Application):
         window.present()
 
     def do_activate(self) -> None:
-        from luma_appkit import restore
-        if not self.get_windows() and restore.restore(self):
+        restore = _restore_kit()
+        if not self.get_windows() and restore is not None and restore.restore(self):
             return
         from .notes_lumaui import NotesLumaWindow
         window = next((window for window in self.get_windows() if isinstance(window, NotesWindow)), None)

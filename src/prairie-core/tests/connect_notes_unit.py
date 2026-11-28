@@ -18,7 +18,7 @@ import time
 import unittest
 from unittest import mock
 
-from prairie_apps import connect_notes, connect_sync
+from prairie_apps import connect_notes, connect_sync, notes_crdt
 from prairie_apps.connect_notes import CONFLICT_SUFFIX, NotesDeltaSync, local_etag, note_etag
 from prairie_apps.connect_sync import HubResponseError
 from prairie_apps.notes_attachments import attachments_directory, store_picture
@@ -40,6 +40,8 @@ class FakeHost:
         # Picture storage, as the Hub counts it for the account.
         self.quota = 10 ** 9
         self.refuse_blob: HubResponseError | None = None
+        # A host from before pictures: it takes pages and never names a missing picture.
+        self.names_missing = True
 
     def _etag(self, item: dict) -> str:
         return note_etag(item["title"], item["body"], item.get("folder_id"), item.get("favorite", False),
@@ -78,7 +80,8 @@ class FakeHost:
                 changed = changed or current is None or current["etag"] != etag or bool(current.get("deleted"))
                 self.notes[item["id"]] = dict(item, etag=etag, device=payload["device_id"], deleted=False)
                 accepted.append({"id": item["id"], "etag": etag})
-                missing.extend(sha for sha in item.get("attachments", []) if sha not in self.blobs)
+                if self.names_missing:
+                    missing.extend(sha for sha in item.get("attachments", []) if sha not in self.blobs)
             else:
                 conflicts.append({key: current[key] for key in ("id", "etag", "title", "body", "folder_id",
                                                                  "favorite", "deleted")})
@@ -110,6 +113,10 @@ class FakeHost:
                                    code="note_storage_full")
         self.blobs[sha] = data
         return {"stored": True}
+
+    def exists(self, url: str, *, token: str = "") -> bool:
+        self.requests.append(("HEAD", url))
+        return url.rsplit("/", 1)[1] in self.blobs
 
     @property
     def used(self) -> int:
@@ -351,6 +358,41 @@ class PictureSyncTests(DeltaCase):
         self.assertEqual(len([1 for method, _ in self.host.requests if method == "PUT"]), 1,
                          "an edit to a page with a picture does not send the picture again")
         self.assertEqual(self.host.notes[first.id]["attachments"], [hashlib.sha256(PNG).hexdigest()])
+
+
+class HostPictureCheckTests(DeltaCase):
+    def heads(self) -> int:
+        return sum(1 for method, _url in self.host.requests if method == "HEAD")
+
+    def test_a_picture_the_host_was_never_asked_for_goes_up(self) -> None:
+        self.host.names_missing = False
+        note, names = self.page_with(PNG)
+        sha = names[0].split(".")[0]
+        self.assertIn("uploaded 1 picture", self.sync())
+        self.assertEqual(self.host.blobs[sha], PNG)
+        self.assertEqual(self.host.notes[note.id]["attachments"], [sha])
+        heads = self.heads()
+        self.assertEqual(self.sync(), "notes: unchanged")
+        self.assertEqual(self.heads(), heads, "a picture the host holds is not checked again the same day")
+
+    def test_a_picture_the_host_lost_goes_up_at_the_daily_check(self) -> None:
+        _note, names = self.page_with(PNG)
+        sha = names[0].split(".")[0]
+        self.sync()
+        self.host.blobs.clear()
+        self.assertEqual(self.sync(), "notes: unchanged")
+        self.now += connect_notes.BLOB_RECHECK_SECONDS + 1
+        self.assertIn("uploaded 1 picture", self.sync())
+        self.assertIn(sha, self.host.blobs)
+
+    def test_checks_are_bounded_per_pass(self) -> None:
+        self.page_with(*(picture(index) for index in range(connect_notes.MAX_BLOB_CHECKS + 5)))
+        self.host.names_missing = False
+        self.sync()
+        self.assertEqual(self.heads(), connect_notes.MAX_BLOB_CHECKS)
+        self.sync()
+        self.assertEqual(self.heads(), connect_notes.MAX_BLOB_CHECKS + 5)
+        self.assertEqual(len(self.host.blobs), connect_notes.MAX_BLOB_CHECKS + 5)
 
 
 class FallbackAndPacingTests(DeltaCase):
@@ -668,6 +710,51 @@ class PullTests(unittest.TestCase):
             self.assertEqual(device.copies(), [f"Plan{CONFLICT_SUFFIX}"], f"one copy on the {device.name}")
         self.assertEqual(sum(1 for row in self.hub.notes.values() if not row["deleted"]), 2)
 
+    def live_write(self, device, note_id: str, title: str, body: str, doc):
+        """A save from Notes on a live page: the page and its document, one version recorded."""
+        from dataclasses import replace
+        doc.set_content(title, body, ())
+        current = device.store.get_note(note_id)
+        doc.record_version(local_etag(replace(current, title=title, body=body, runs=())), device.name)
+        return device.store.update_note(note_id, title=title, body=body,
+                                        page_state=(doc.state(), doc.state_vector(), doc.version_index()))
+
+    @unittest.skipUnless(notes_crdt.available(), "pycrdt is not installed")
+    def test_live_pages_merge_and_never_make_copies(self) -> None:
+        """Both devices typed into a live page at once: the documents merged (the live channel), each saved
+        its own moment of it, and sync, seeing a version the document holds, keeps no copy."""
+        note = self.laptop.write("Plan", "original")
+        self.laptop.sync()
+        self.phone.sync()
+        laptop_doc = notes_crdt.PageDoc.genesis(note.id, "Plan", "original", ())
+        phone_doc = notes_crdt.PageDoc(laptop_doc.state())
+        self.live_write(self.phone, note.id, "Plan", "original, phone", phone_doc)
+        self.phone.sync()
+        laptop_doc.apply_update(phone_doc.update_since(laptop_doc.state_vector()))
+        self.live_write(self.laptop, note.id, "Plan", "laptop: original, phone", laptop_doc)
+        self.laptop.sync()
+        self.phone.sync()
+        phone_doc.apply_update(laptop_doc.update_since(phone_doc.state_vector()))
+        self.live_write(self.phone, note.id, "Plan", phone_doc.materialize()[1], phone_doc)
+        for _ in range(3):
+            self.phone.sync()
+            self.laptop.sync()
+        for device in (self.laptop, self.phone):
+            self.assertEqual(device.copies(), [], device.name)
+            self.assertEqual(device.pages(), {"Plan": "laptop: original, phone"}, device.name)
+
+    @unittest.skipUnless(notes_crdt.available(), "pycrdt is not installed")
+    def test_a_live_page_still_keeps_a_copy_of_a_version_from_a_device_without_documents(self) -> None:
+        note = self.laptop.write("Plan", "original")
+        self.laptop.sync()
+        self.phone.sync()
+        self.phone.write("Plan", "edited on an older phone", note.id)      # no document there
+        self.phone.sync()
+        doc = notes_crdt.PageDoc.genesis(note.id, "Plan", "original", ())
+        self.live_write(self.laptop, note.id, "Plan", "edited live on the laptop", doc)
+        self.assertIn("kept 1 other copy", self.laptop.sync())
+        self.assertEqual(self.laptop.copies(), [f"Plan{CONFLICT_SUFFIX}"])
+
     def test_a_page_deleted_elsewhere_and_unchanged_here_is_removed_here(self) -> None:
         note = self.laptop.write("Old list", "done")
         self.laptop.sync()
@@ -772,6 +859,34 @@ class PullTests(unittest.TestCase):
         for device in (self.laptop, self.phone):
             self.assertEqual(device.pages(), {"Shared": "laptop\ufffc", f"Shared{CONFLICT_SUFFIX}": "phone\ufffc",
                                               "New": "from the phone"}, device.name)
+
+    def test_a_picture_the_hub_lacks_never_keeps_the_page_out(self) -> None:
+        from prairie_apps.notes_attachments import picture_path
+        note = self.phone.write("Trip", "map ", picture=PNG)
+        sha = hashlib.sha256(PNG).hexdigest()
+        self.phone.sync()
+        self.hub.blobs.clear()                           # the Hub never got it
+        self.assertIn("received 1", self.laptop.sync())
+        here = self.laptop.store.get_note(note.id)
+        self.assertEqual(here.body, "map \ufffc", "the page is here now")
+        self.assertEqual(local_etag(here), self.hub.notes[note.id]["etag"], "as the host's version")
+        self.assertEqual([run["src"] for run in here.runs if run["style"] == "image"], [f"{sha}.png"])
+        lists = self.hub.lists()
+        self.assertEqual(self.laptop.sync(), "notes: unchanged")
+        self.assertEqual(self.hub.lists(), lists, "a page taken without its picture is not read again every pass")
+        with mock.patch.object(connect_notes, "BLOB_RECHECK_SECONDS", 0):
+            self.assertIn("uploaded 1 picture", self.phone.sync(), "the device that has it sends it")
+        with mock.patch.object(connect_notes, "ABSENT_RECHECK_SECONDS", 0):
+            self.laptop.sync()
+        self.assertEqual(picture_path(f"{sha}.png", self.laptop.attachments).read_bytes(), PNG)
+        self.assertEqual(self.laptop.state["hub|laptop|notes-delta"]["absent"], {})
+
+    def test_a_picture_found_by_content_address_whatever_its_type(self) -> None:
+        from prairie_apps.notes_attachments import picture_path
+        jpeg = b"\xff\xd8\xff" + b"jpeg" * 10
+        name = store_picture(jpeg, self.laptop.attachments)
+        sha = name.split(".")[0]
+        self.assertEqual(picture_path(f"{sha}.png", self.laptop.attachments).read_bytes(), jpeg)
 
 
 if __name__ == "__main__":
