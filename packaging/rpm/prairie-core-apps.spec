@@ -631,17 +631,15 @@ python3 tests/connect_native_session.py -- python3 tests/calls_connect_runtime_s
 %post
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
+# The preset is only read when it is applied: without this, images and fresh
+# installs never start Connect sync for Notes, Photos, Contacts and the rest.
+%systemd_user_post luma-connect-sync.timer luma-connect-sync.path luma-connect-sync-watch.service
 
 %posttrans
 systemctl --global enable prairie-messages-daemon.service >/dev/null 2>&1 || :
-# The preset is only read when it is applied: without this, images and fresh
-# installs never start Connect sync for Notes, Photos, Contacts and the rest.
-systemctl --no-reload --global preset luma-connect-sync.timer luma-connect-sync.path luma-connect-sync-watch.service >/dev/null 2>&1 || :
 
 %preun
-if [ $1 -eq 0 ]; then
-  systemctl --no-reload --global disable luma-connect-sync.timer luma-connect-sync.path luma-connect-sync-watch.service >/dev/null 2>&1 || :
-fi
+%systemd_user_preun luma-connect-sync.timer luma-connect-sync.path luma-connect-sync-watch.service
 
 %postun
 %systemd_user_postun_with_restart luma-app-host.service
@@ -739,10 +737,13 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
   the path, watch and timer units are enabled in images too.
 - Connect: Notes pictures are read and kept beside the Notes library in use
   (the Flatpak's), so pictures added on one device reach the others.
-- Connect: one edit goes out about 2 s after the sources go quiet (was a
-  fixed 20 s), passes stay 15 s apart while edits continue, and a change the
-  hub names as Notes or Photos only fetches that service.
-- Connect: new photos in ~/Photos and ~/Photos/Screenshots start a sync.
+- Connect: edits go out about 2 s after the sources go quiet (was a fixed
+  20 s), from the watch service, which watches exactly the folders sync reads
+  (the path unit lost changes beside folders that do not exist); passes stay
+  within a small budget while edits continue, and only send.
+- Connect: a change the hub names as Notes or Photos fetches only that
+  service; capped photo download rounds follow one another at once.
+- Connect: contacts refresh no longer waits 30 s for the address book.
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.139
 - Photos: the photo is the edit bar's target (ActionEditor target=, this
   platform release), so dragging the crop frame works and keeps the editor open.
