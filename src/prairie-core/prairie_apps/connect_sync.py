@@ -86,6 +86,10 @@ MAX_SETTLE_ROUNDS = 5
 WATCH_COALESCE_SECONDS = 0.25
 # --debounce never holds edits back longer than this, however busy the sources.
 DEBOUNCE_LONGEST_SECONDS = 20.0
+# --spacing is a budget, not a fixed gap: this many passes may go at once
+# (an edit, the pass that follows a received change, another edit), then
+# one per --spacing seconds while edits continue.
+PASS_BURST = 3
 # Services the hub may name in a change event that a pass can fetch on their
 # own. Any other name, or none, means a whole pass.
 TARGETED_SERVICES = frozenset({"notes", "notes-layout", "photos"})
@@ -597,7 +601,7 @@ def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | 
     reading. ``debounce`` instead waits until the sources have been quiet that
     long (at most DEBOUNCE_LONGEST_SECONDS), and ``spacing`` keeps passes that
     far apart, so one edit goes out in seconds while steady typing costs a
-    pass every ``spacing`` seconds. If the sources are written again while a
+    pass every ``spacing`` seconds after a short burst. If the sources are written again while a
     push is under way, the push repeats (a bounded number of times) so the
     last edit is never left behind until the next timer. ``only`` limits the
     pass to the services the hub said moved (TARGETED_SERVICES). Prints
@@ -619,8 +623,8 @@ def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | 
             _debounce(stamp, debounce, spacing, sleep, clock, environment)
         before = stamp()
         with _sync_lock(environment):
-            if not dry_run:
-                _mark_pass(environment)
+            if debounce > 0 and spacing > 0 and not dry_run:
+                _pass_budget(environment, clock, spacing, take=True)
             _push_once(hub=hub, dry_run=dry_run, environment=environment, transport=transport,
                        contacts_loader=contacts_loader, notes_path=notes_path, out=out, force=force,
                        http=http, observed_revision=observed_revision,
@@ -630,32 +634,36 @@ def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | 
     return 0
 
 
-def _pass_marker(environment: dict[str, str] | None) -> Path:
-    return connect_data_directory(environment) / "pass-started"
-
-
-def _mark_pass(environment: dict[str, str] | None) -> None:
-    """When the last pass began, for --spacing. Not a source: never retriggers."""
-    marker = _pass_marker(environment)
+def _pass_budget(environment: dict[str, str] | None, clock, spacing: float, take: bool = False) -> float:
+    """Passes this device may start now (--spacing), refilled one per
+    ``spacing`` seconds up to PASS_BURST. Kept beside the sync state; not a
+    source, so it never retriggers a sync."""
+    path = connect_data_directory(environment) / "pass-budget"
+    now = clock()
     try:
-        marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        marker.touch(mode=0o600)
-    except OSError:
-        pass
+        tokens, updated = (float(value) for value in path.read_text().split())
+    except (OSError, ValueError):
+        tokens, updated = float(PASS_BURST), now
+    tokens = min(float(PASS_BURST), tokens + max(0.0, now - updated) / spacing)
+    if take:
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path.write_text(f"{max(0.0, tokens - 1)} {now}\n")
+        except OSError:
+            pass
+    return tokens
 
 
 def _debounce(stamp, quiet: float, spacing: float, sleep, clock, environment) -> None:
     """Wait until the sources stop changing for ``quiet`` seconds, and until
-    ``spacing`` seconds have passed since the previous pass began."""
+    the --spacing budget allows another pass."""
     waited = 0.0
-    try:
-        gap = spacing - (clock() - _pass_marker(environment).stat().st_mtime)
-    except OSError:
-        gap = 0.0
-    if gap > 0:
-        gap = min(gap, spacing)
-        sleep(gap)
-        waited += gap
+    if spacing > 0:
+        tokens = _pass_budget(environment, clock, spacing)
+        if tokens < 1:
+            gap = (1 - tokens) * spacing
+            sleep(gap)
+            waited += gap
     previous = stamp()
     while waited < DEBOUNCE_LONGEST_SECONDS:
         sleep(quiet)
