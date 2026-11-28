@@ -143,6 +143,12 @@ fi
 %config(noreplace) %{_sysconfdir}/pam.d/luma-keyring
 
 %changelog
+* Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.3.0-@RELEASE@
+- A TV never asks for a password: when its device seal no longer opens the
+  login keyring (it was re-made under a password), it keeps that keyring
+  aside and starts a new login keyring on a new key sealed to the device,
+  says so once, and never puts a password sheet in front of a remote.
+
 * Wed Nov 04 2026 Project Luma <maintainers@projectluma.org> - 0.3.0-1.luma.2
 - First-unlock sheet in TV and phone layouts; a second step for an older
   keyring password, checked through a scoped sign-in password helper.

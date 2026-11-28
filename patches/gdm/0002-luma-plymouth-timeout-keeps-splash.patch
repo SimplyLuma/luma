@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 27 Nov 2026 12:00:00 -0600
+Subject: [PATCH] manager: keep the splash when the display registers late
+
+The register-display timeout quit plymouth without the transition. On a
+Raspberry Pi 5 the Shell can take longer than the timeout between
+RegisterSession and RegisterDisplay; plymouth then gave the console back
+on the initial VT and the local display factory started a login screen
+there over the autologin session that was about to appear. Quit with
+--retain-splash instead: the session's first frame replaces the splash.
+---
+--- a/daemon/gdm-manager.c
++++ b/daemon/gdm-manager.c
+@@ -201,8 +201,15 @@
+ 
+         manager->plymouth_quit_timeout_id = 0;
+ 
++        /* Luma: the session registered and its display is still coming up (a
++         * Raspberry Pi's Shell can take longer than the timeout to register
++         * its display). Quitting plymouth without the transition gives the
++         * console back on the initial VT, and the local display factory then
++         * starts a login screen there over the session that is about to
++         * appear (a TV shows the desktop's login screen). Keep the splash
++         * instead; the session's own first frame replaces it. */
+         if (manager->plymouth_is_running) {
+-                plymouth_quit_without_transition ();
++                plymouth_quit_with_transition ();
+                 manager->plymouth_is_running = FALSE;
+         }
+ }

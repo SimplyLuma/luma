@@ -276,13 +276,45 @@ class KeyringService(Adw.Application):
         if self._window is None:
             self._done()
 
+    # -- a TV that started its saved passwords afresh (autounlock.start_fresh_on_device)
+    def _say_started_fresh(self) -> None:
+        marker = autounlock.started_fresh_marker()
+        if not marker.exists():
+            return
+        try:
+            marker.unlink()
+        except OSError:
+            return
+        notification = Gio.Notification.new("Saved passwords started fresh")
+        notification.set_body(
+            "The old ones were locked with a password this TV can't ask for, so it "
+            "started a new set that opens by itself. The old set is kept on this TV.")
+        notification.set_priority(Gio.NotificationPriority.NORMAL)
+        self.send_notification("login-keyring-started-fresh", notification)
+
     # -- the check --------------------------------------------------------
     def _check(self) -> bool:
         self._checked = True
         reading = read(self._keyring)
         log.info("login keyring: %s", reading.sentence)
         autologin = autounlock.is_autologin()
+        if autologin and reading.state is State.LOCKED and autounlock.tv():
+            # A TV never asks for a password (a remote cannot type one): the device seal
+            # opens the keyring, or the TV starts a fresh one sealed to it.
+            log.info("login keyring on a TV: %s", autounlock.ensure(self._keyring))
+            reading = read(self._keyring)
+        self._say_started_fresh()
         sealed = autounlock.credential_path().exists()
+        if autounlock.tv() and reading.state is State.LOCKED:
+            # Nothing could open or replace it (no seal possible). A remote cannot type a
+            # password, so no keyboard dialog may appear: hold the system prompter for the
+            # session and decline its prompts (apps read that as "locked", never "signed out").
+            log.warning("login keyring on a TV: still locked; keyring prompts are declined for this session")
+            from .prompt_gate import PromptGate
+            self._tv_gate = PromptGate()
+            if not self._tv_gate.take():
+                self._done()
+            return False
 
         from .window import Mode
         if autologin and (reading.state in (State.LOCKED, State.NO_KEYRING) or
