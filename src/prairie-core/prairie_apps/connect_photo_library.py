@@ -899,6 +899,12 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: b
             base_photos.pop(sha, None)
     record.update({"photos": base_photos, "albums": base_albums, "catalog": catalog_identity,
                    "known": {copy: sha for copy, sha in library.known.items() if sha in library.photos}})
+    # Emptied (here or elsewhere) and agreed: the catalog forgets the copies whose files are gone.
+    for sha in list(library.photos):
+        if library.status(sha) == "emptied" and base_photos.get(sha, {}).get("x") and library.catalog:
+            library.backup()
+            if not library._empty(sha, library._catalog()):
+                changed_here = True
     if json.dumps(record, sort_keys=True) != kept:
         zone.put("library", record)
     # What sync_photos must not download, and what it may take again after a restore.

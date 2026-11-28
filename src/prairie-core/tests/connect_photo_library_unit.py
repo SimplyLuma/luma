@@ -204,6 +204,9 @@ class PhotoLibrarySyncTest(unittest.TestCase):
         with closing(sqlite3.connect(self.b.catalog.database)) as connection:
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM assets WHERE display_name='photo-2.png'").fetchone()[0], 0)
         self.assertFalse(any((Path(self.b.env["XDG_DATA_HOME"]) / "Trash/files").glob("photo-2*")))
+        with closing(sqlite3.connect(self.a.catalog.database)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM assets WHERE display_name='photo-2.png'").fetchone()[0], 0,
+                             "the device that emptied its Trash forgets the copy too")
         del sha
 
     def test_a_late_device_never_brings_a_deleted_photo_back(self):
