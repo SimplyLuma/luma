@@ -197,6 +197,18 @@ class WatchTests(unittest.TestCase):
             sync._debounce(lambda: next(busy), 2, 0, naps.append, lambda: 2000.0, self.env)
             self.assertEqual(sum(naps), sync.DEBOUNCE_LONGEST_SECONDS, 'busy sources still go out')
 
+    def test_a_send_only_pass_leaves_other_devices_changes_to_the_watch(self):
+        cal = self.seams(calendar=lambda **kw: 'calendar: connected')
+        seen = []
+        cal.side_effect = lambda **kw: seen.append(kw['remote_changed']) or 'calendar: connected'
+        http = self.client(iter([{'revision': 5}, {'revision': 9}]))
+        sync.push(environment=self.env, http=http, out=io.StringIO())
+        self.assertEqual(sync._load_state(self.env)[self.scope + '|revision'], 5)
+        sync.push(environment=self.env, http=http, out=io.StringIO(), pull=False)
+        self.assertEqual(seen, [True, False], 'a send-only pass fetches nothing for other devices')
+        self.assertEqual(sync._load_state(self.env)[self.scope + '|revision'], 5,
+                         'and does not claim revision 9 was fetched')
+
     def test_capped_photo_rounds_follow_at_once(self):
         cal = self.seams(calendar=lambda **kw: 'calendar: connected')
         rounds = []
@@ -260,8 +272,8 @@ class WatchTests(unittest.TestCase):
                 mock.patch.object(stop, 'wait', return_value=False), contextlib.redirect_stderr(io.StringIO()):
             sync._local_pushes(self.env, io.StringIO(), stop, monitor=Monitor(), stamp=lambda: next(stamps))
         self.assertEqual(len(calls), 3, 'one push per change; a failed one is retried')
-        self.assertEqual((calls[0]['debounce'], calls[0]['spacing']),
-                         (sync.LOCAL_DEBOUNCE_SECONDS, sync.LOCAL_SPACING_SECONDS))
+        self.assertEqual((calls[0]['debounce'], calls[0]['spacing'], calls[0]['pull']),
+                         (sync.LOCAL_DEBOUNCE_SECONDS, sync.LOCAL_SPACING_SECONDS, False))
         events = iter([True, True])
         stop.clear()
         calls.clear()
