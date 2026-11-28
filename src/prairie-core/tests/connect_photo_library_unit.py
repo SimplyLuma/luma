@@ -233,6 +233,14 @@ class PhotoLibrarySyncTest(unittest.TestCase):
         self.a.sync()
         self.b.sync()
         self.assertTrue(self.b.trashed(3))
+        # Emptied in Files on A: gone from B's Trash, and from both catalogs.
+        shutil.rmtree(trash)
+        self.a.sync()
+        self.b.sync()
+        self.a.sync()
+        for device in (self.a, self.b):
+            with closing(sqlite3.connect(device.catalog.database)) as connection:
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM assets WHERE display_name='photo-3.png'").fetchone()[0], 0)
 
     def test_a_new_or_empty_catalog_deletes_nothing(self):
         album = self.a.catalog.create_album("Keep")
