@@ -47,6 +47,15 @@ class OverviewWords(unittest.TestCase):
                          "Not syncing yet")
         self.assertEqual(V.keep_own_label(DEVICES[1]), "Keep this computer’s own")
 
+    def test_dock_switch(self):
+        dock = {"id": "dock", "name": "Dock", "engine": "connect-sync", "state": "ok", "label": "Use the same dock as your other computers",
+                "devices": {ME: "ok", OTHER: "ok", "pi": "na"}}
+        devices = DEVICES + [{"device": "pi", "name": "living-room", "class": "tv", "this_device": False}]
+        self.assertEqual(V.dock_switch(dock, devices),
+                         ("Use the same dock as your other computers", "Same apps, position and look as laptop-two"))
+        self.assertEqual(V.dock_switch({**dock, "state": "own"}, devices)[1], "This computer keeps its own dock")
+        self.assertEqual(V.dock_question({"group": "phone"}), "Your other phones have a different dock")
+
     def test_storage(self):
         line = V.storage_line({"used": 1618461597, "quota": 10737418240, "kinds": [{"kind": "app_data", "bytes": 545259520}]})
         self.assertEqual((line["used"], line["quota"], line["kinds"][0][:2]), ("1.5 GB", "10 GB", ("App data", "520 MB")))
