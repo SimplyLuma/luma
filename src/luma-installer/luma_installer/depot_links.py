@@ -14,7 +14,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 SCHEMES = ('luma-depot', 'appstream')
-ACTIONS = ('app', 'install', 'collection')
+ACTIONS = ('app', 'install', 'collection', 'app-data')
 MAX_LENGTH = 512
 
 _APPLICATION = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,254}\Z')
@@ -23,7 +23,7 @@ _COLLECTION = re.compile(r'[a-z][a-z0-9-]{0,63}\Z')
 
 @dataclass(frozen=True)
 class Link:
-    action: str   # app | install | collection
+    action: str   # app | install | collection | app-data (review both copies of its data)
     target: str
 
 

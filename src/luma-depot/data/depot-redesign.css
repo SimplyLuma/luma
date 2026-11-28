@@ -158,6 +158,11 @@ window.dq label.dq-gunin-title { font-size: 14px; font-weight: 650; }
 window.dq label.dq-gunin-body { font-size: 13px; color: @luma_ink_secondary; }
 window.dq box.dq-gunin-buttons { margin-top: 12px; border-spacing: 8px; }
 window.dq box.dq-gunin-buttons button { border-radius: 14px; }
+window.dq box.dq-gdata-sides { margin-top: 12px; border-spacing: 8px; }
+window.dq box.dq-gdata-side { padding: 10px 12px; border-radius: 12px; background: @luma_control_fill; border-spacing: 2px; }
+window.dq label.dq-gdata-side-title { font-size: 12px; font-weight: 650; color: @luma_ink_secondary; }
+window.dq label.dq-gdata-count { font-size: 14px; font-weight: 650; }
+window.dq label.dq-gdata-entries { font-size: 13px; color: @luma_ink_secondary; }
 
 /* the lightbox (8.3) */
 window.dq box.dq-lightbox { background: alpha(black, 0.62); padding: 28px; }
