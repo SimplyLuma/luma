@@ -43,6 +43,9 @@ Requires:       flatpak
 Requires:       gtk4
 Requires:       libadwaita
 Requires:       luma-developer-platform >= 0.1.0-1.luma.125
+# Podman capsules are named with the portal kind luma-host-files (app_identity),
+# which older portals refuse.
+Requires:       xdg-desktop-portal >= 1.22.1-1.luma.8
 Requires:       container-selinux
 Requires:       policycoreutils
 Requires:       podman

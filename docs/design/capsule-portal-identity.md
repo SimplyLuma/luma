@@ -1,7 +1,6 @@
 # Capsule portal identity (design note)
 
-Status: proposed. Needs an xdg-desktop-portal patch change; nothing is
-implemented in the installer yet.
+Status: implemented (portal patch 0005, `app_identity`, `launcher._launch_deb`).
 
 ## Problem
 

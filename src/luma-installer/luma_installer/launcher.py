@@ -303,6 +303,12 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{uid}"))
     capsule_runtime = Path(f"/run/user/{uid}")
     data = _private_home(record)
+    # The bus proxy is the capsule's caller of every portal request: in the
+    # application's own scope, the portal names it (kind luma-host-files) and
+    # keeps its camera and other answers apart from the host's and other apps'.
+    if record.get("application_id"):
+        from .closure_launcher import enter_scope
+        enter_scope(str(record["application_id"]))
     proxy, bus_socket = _start_bus_proxy(runtime, str(record["sha256"]), runtime_policy.own_bus_arguments(record),
                                          record)
     zone = host_time_zone()
