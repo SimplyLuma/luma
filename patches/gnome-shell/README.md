@@ -1093,3 +1093,13 @@ the TV keyboard with a Sign In action key, gives the greeter's dialogs the TV
 sheet (`TvDialogs`) and hides the pointer while the remote is in use
 (`TvPointer`). Desktops and handhelds are unchanged
 (docs/developer-platform/tv-mode.md, "The login screen").
+
+`0412-tv-bar-status-cells.patch`: on a TV, Connect Sync's status cell and the
+overlay cell are placed on the bar through `TvPresentation.addStatus()`
+(`lumaPresentation/tv.js`) instead of being inserted into the weather | time
+cluster at their desktop size (a 16 px glyph, about 12 px of ink at 4K). Their
+glyphs take the weather glyph's size, each is a stop for the remote and OK
+opens its TV page. `OverlayCell.setTvGlyph(px)` redraws its ringed icons at
+that size; the TV's 16 px glyph and margin rules are gone
+(docs/developer-platform/tv-mode.md, "Status on the bar";
+tests/gnome-shell/tv-bar-status).
