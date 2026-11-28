@@ -57,7 +57,7 @@ CATEGORIES = [
     row("things", "books", "Books", "prairie", ["ok", "ok", "ok", "na"], owner="org.projectluma.Leaf", count=42),
     row("things", "music", "Music", "prairie", ["ok"] * 4, owner="org.projectluma.Tide", count=1),
     row("things", "messages", "Messages and calls", "prairie", ["ok", "ok", "ok", "na"], owner="org.projectluma.Messages"),
-    row("apps", "apps", "Apps installed", "connect-sync", ["ok"] * 4, count=64),
+    {**row("apps", "apps", "Apps follow me", "connect-sync", ["ok"] * 4, count=64), "follow": "on", "offered_count": 3},
     row("apps", "app_data", "App data", "connect-sync", ["bad", "bad", "ok", "na"], count=12, state="bad",
         problem={"reason": "conflict", "detail": "VLC changed on two devices", "app": "org.videolan.VLC", "from": "surface",
                  "from_name": "Surface Pro 11"}),

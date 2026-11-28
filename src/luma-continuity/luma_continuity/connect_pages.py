@@ -95,6 +95,10 @@ window.cn switch.cn-dis { opacity: 0.4; }
 /* the bar's word-alone key is v73 .bt.pri (0 14), the kit's word button 12 a side */
 window.cn .lumaui-action-center button.primary.text-button { padding-left: 14px; padding-right: 14px; }
 window.cn button.cn-key-sm { font-size: 12px; letter-spacing: -0.12px; }
+/* Apps follow me's menu button (mockup .cn-follow): 0 8 0 12, the chevron 14 in ink-3, 4 after the word */
+window.cn button.cn-follow { padding-left: 12px; padding-right: 8px; }
+window.cn box.cn-follow-line { border-spacing: 4px; }
+window.cn box.cn-follow-line image { color: @luma_muted; }
 window.cn image.cn-dim { color: @luma_muted; }
 window.cn label.cn-red { color: @cn_bad; }
 
@@ -576,6 +580,41 @@ class OverviewMixin:
             grid.attach(Gtk.Box(hexpand=True), index, 0, 1, 1)      # cards keep their width with fewer than a line
         return grid
 
+    # Apps follow me: three ways (on · ask · off), so a menu button where the other rows have a switch.
+    FOLLOW = (("on", "On", "Apps from Depot arrive by themselves"), ("ask", "Ask", "They wait in Depot for one tap"),
+              ("off", "Off", None))
+
+    def _ov_follow(self, row: dict) -> Gtk.Widget:
+        from luma_appkit import RadioMenuItem, TextButton
+        from luma_appkit.menus import bar_menu
+        current = row.get("follow") or "on"
+        words = dict((k, n) for k, n, _d in self.FOLLOW)[current]
+        button = TextButton(words, style="fill", small=True)
+        button.set_valign(Gtk.Align.CENTER)
+        button.add_css_class("cn-follow")
+        line = Gtk.Box()
+        line.add_css_class("cn-follow-line")
+        line.append(Gtk.Label(label=words))
+        line.append(glyph("chevron-down", 14))
+        button.set_child(line)
+        button.update_property([Gtk.AccessibleProperty.LABEL], [f"{row['name']}: {words}"])
+        button.update_property([Gtk.AccessibleProperty.HAS_POPUP], [True])
+        button.set_sensitive(not self.ov_busy)
+        noun = V.noun(self._ov_me())
+
+        def pick(mode: str) -> None:
+            if mode != current:
+                self._ov_call("SetAppsFollow", "(s)", (mode,))
+
+        def open_menu(_button) -> None:
+            bar_menu(button, ["Apps follow me"] + [
+                RadioMenuItem(name, group="cn-follow", checked=key == current, on_activate=lambda k=key: pick(k),
+                              subtitle=about or f"Apps don’t follow this {noun}")
+                for key, name, about in self.FOLLOW], label="Apps follow me")
+
+        button.connect("clicked", open_menu)
+        return button
+
     def _ov_category_row(self, card: Gtk.Box, row: dict) -> None:
         devices = self.ov["devices"]
         words, tone = (row["line"], "") if "line" in row else V.category_line(row, devices)
@@ -583,7 +622,8 @@ class OverviewMixin:
         dots.add_css_class("cn-dots")
         for device, kind in zip(devices, V.marks(row, devices)):
             dots.append(mark(kind, device["name"]))
-        switch = self._ov_switch(row, row["enabled"] and row["state"] not in {"own", "soon"}, sensitive=V.switchable(row))
+        switch = self._ov_follow(row) if "follow" in row else \
+            self._ov_switch(row, row["enabled"] and row["state"] not in {"own", "soon"}, sensitive=V.switchable(row))
         css = ["cat"] + (["soon"] if row["state"] == "soon" else []) + (["sel"] if self.ov_selected == row["id"] else [])
         box = self._ov_row(card, self._ov_lead(row), row["name"], words, tone=tone, trail=[dots, switch], css=tuple(css))
         box.set_focusable(True)
@@ -676,7 +716,8 @@ class OverviewMixin:
             card = self._ov_card(self._ov_group(box, group_name))
             for row, (kind, said) in shown:
                 if device.get("this_device"):
-                    trail = self._ov_switch(row, kind not in {"own", "soon", None}, sensitive=V.switchable(row))
+                    trail = self._ov_follow(row) if "follow" in row else \
+                        self._ov_switch(row, kind not in {"own", "soon", None}, sensitive=V.switchable(row))
                 else:
                     trail = mark(kind, device["name"])
                 self._ov_row(card, self._ov_lead(row), row["name"], said, tone=kind if kind in {"wait", "bad"} else "",
