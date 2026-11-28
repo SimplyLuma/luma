@@ -715,7 +715,8 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
   store made after the last push is a new device and takes the account's
   list. Shared lists start over when emptied, replaced or mostly lost.
 - Connect: photos stay off on TVs by default, and Tide passwords never reach
-  or leave a TV. Device class follows luma-connect-sync's order.
+  or leave a TV. Device class follows luma-connect-sync's order, with a
+  device declared a TV (/etc/luma-device-class, /run/luma/experience) a TV.
 - Connect: fields a device cannot hold or does not know are kept as the
   account has them (shared lists, Leaf titles and shelves, Notes folders), so
   nothing is stripped, echoed or traded between devices.

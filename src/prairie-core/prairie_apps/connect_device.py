@@ -3,10 +3,12 @@
 """What kind of device this is, as Luma Connect Sync decides it (ADR-054 §3).
 
 The order is the one in luma_connect_sync.sync.device_class(), so prairie and
-the settings engine never disagree: LUMA_DEVICE_CLASS, then machine-info's
-CHASSIS, then the DMI chassis type, then the device tree's chassis-type. The
-device tree is read only when there is no DMI (phones), so a Surface whose
-device tree says "tablet" but whose firmware says laptop stays a computer.
+the settings engine never disagree: LUMA_DEVICE_CLASS, then what the image or
+the boot declares (/etc/luma-device-class, /run/luma/experience: a Raspberry Pi
+set up as a TV has nothing else that says so), then machine-info's CHASSIS,
+then the DMI chassis type, then the device tree's chassis-type. The device tree
+is read only when there is no DMI (phones), so a Surface whose device tree says
+"tablet" but whose firmware says laptop stays a computer.
 """
 
 from __future__ import annotations
@@ -15,6 +17,10 @@ import os
 from pathlib import Path
 
 DEVICE_CLASSES = ("computer", "handheld", "tv")
+DECLARED = ("etc/luma-device-class", "run/luma/experience")
+DECLARED_CLASSES = {"tv": "tv", "television": "tv", "phone": "handheld", "handset": "handheld", "handheld": "handheld",
+                    "tablet": "handheld", "mobile": "handheld", "computer": "computer", "desktop": "computer",
+                    "laptop": "computer"}
 
 
 def device_class(environment: dict[str, str] | None = None, *, root: Path = Path("/")) -> str:
@@ -22,6 +28,13 @@ def device_class(environment: dict[str, str] | None = None, *, root: Path = Path
     configured = env.get("LUMA_DEVICE_CLASS", "")
     if configured in DEVICE_CLASSES:
         return configured
+    for name in DECLARED:
+        try:
+            declared = (root / name).read_text().split()[:1]
+        except OSError:
+            continue
+        if declared and declared[0].strip().lower() in DECLARED_CLASSES:
+            return DECLARED_CLASSES[declared[0].strip().lower()]
     chassis = ""
     try:
         for line in (root / "etc/machine-info").read_text().splitlines():
