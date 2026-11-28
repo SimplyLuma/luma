@@ -1162,3 +1162,15 @@ and TV: push, pop, picker, arrows, Esc, moving away, connecting, crossing
 (away), coming home, pushing straight through the armed edge, Stop, and the
 controlled pill, tab and TV pill when the peer pushes in; each state
 captured against the reference.
+
+`0414-access-dialog-for-apps-without-focus.patch`: the system access dialog
+(`org.freedesktop.impl.portal.Access`, used by the camera and microphone asks)
+no longer requires the asking app to have focus. Stock Shell compared the app
+ID with `WindowTracker.focus_app.id`, which threw a `TypeError` when nothing
+was focused and refused any app in the background, so a windowless app never
+got the ask. The host (empty ID) and the focused app ask as before; any other
+ID must resolve to an installed app (`AppSystem` lookup of `<id>.desktop`),
+and the dialog adds that app's name above the description when the portal's
+text does not already contain it. An ID that does not resolve gets
+`ACCESS_DENIED`. The sender is still limited to the portal backends, the
+portal stores each answer, and one dialog shows at a time.
