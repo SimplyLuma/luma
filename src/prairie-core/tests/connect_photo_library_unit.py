@@ -35,47 +35,37 @@ def png(seed: int) -> bytes:
 
 
 class FakeHub:
+    """luma-connect-syncd's records interface for one zone: versions, conflicts, a change feed (the Hub's semantics)."""
+
     def __init__(self):
-        self.records: dict[str, tuple[int, object]] = {}
+        self.records: dict[str, tuple[int, object, int]] = {}    # name -> (version, value or None, seq)
+        self.seq = 0
         self.writes = 0
+        self.state = "available"
 
+    def status(self, zone):
+        return {"zone": zone, "app": "org.projectluma.Photos", "state": self.state}
 
-class FakeZone:
-    """Zone with the engine's semantics: a mirror of the last version seen, saves over it, conflicts return the current."""
+    def fetch_changes(self, zone, token):
+        rows = sorted((seq, name, version, value) for name, (version, value, seq) in self.records.items() if seq > token)
+        return {"records": [{"name": name, "version": version, "value": value, "deleted": value is None, "writer": "d",
+                             "updated": 0} for _seq, name, version, value in rows[:3]],
+                "token": rows[:3][-1][0] if rows else token, "more": len(rows) > 3}
 
-    def __init__(self, hub: FakeHub):
-        self.hub, self.mirror, self.kv = hub, {}, {}
-
-    def fetch(self):
-        changed = [name for name, (version, _v) in self.hub.records.items() if self.mirror.get(name, (0, None))[0] != version]
-        for name in changed:
-            self.mirror[name] = self.hub.records[name]
-        return len(changed)
-
-    def value(self, name):
-        return self.mirror.get(name, (0, None))[1]
-
-    def names(self):
-        return {name: value for name, (_version, value) in self.mirror.items() if value is not None}
-
-    def save(self, name, value):
-        base = self.mirror.get(name, (0, None))[0]
-        current = self.hub.records.get(name, (0, None))
-        if current[0] != base:
-            self.mirror[name] = current
-            return False, current[1]
-        self.hub.records[name] = self.mirror[name] = (base + 1, value)
-        self.hub.writes += 1
-        return True, value
-
-    def save_many(self, values):
-        return {name: self.save(name, value) for name, value in values.items()}
-
-    def get(self, key, default=None):
-        return self.kv.get(key, default)
-
-    def put(self, key, value):
-        self.kv[key] = value
+    def put(self, zone, records):
+        assert len(records) <= 200
+        answer = {"saved": [], "conflicts": []}
+        for record in records:
+            version, value, _seq = self.records.get(record["name"], (0, None, 0))
+            if version != record["base"]:
+                answer["conflicts"].append({"name": record["name"], "version": version, "value": value,
+                                            "deleted": value is None, "writer": "d", "updated": 0})
+                continue
+            self.seq += 1
+            self.records[record["name"]] = (version + 1, record["value"], self.seq)
+            self.writes += 1
+            answer["saved"].append({"name": record["name"], "version": version + 1})
+        return answer
 
 
 class Device:
@@ -87,7 +77,7 @@ class Device:
                     "XDG_PICTURES_DIR": str(self.pictures), "XDG_CONFIG_HOME": str(self.home / ".config")}
         for seed in seeds:
             (self.pictures / f"photo-{seed}.png").write_bytes(png(seed))
-        self.zone = FakeZone(hub)
+        self.zone = cpl.Zone(self.env, client=hub)
         self.state: dict = {}
         self.scope = f"hub|{name}"
         self.catalog = PhotoLibrary(cpl.catalog_path(self.env))
@@ -307,6 +297,78 @@ class PhotoLibrarySyncTest(unittest.TestCase):
         # Opening the catalog writes it, a local change that would start the next pass.
         with mock.patch.object(PhotoLibrary, "_initialize", side_effect=AssertionError("catalog opened")):
             cpl.sync_photo_library(environment=self.a.env, state=self.a.state, scope=self.a.scope, zone=self.a.zone)
+
+    def test_photos_own_empty_reaches_every_device(self):
+        self.both()
+        AdjustmentStore(self.a.catalog.database).update(self.a.asset(2), {"e": 30})
+        self.a.catalog.set_favorite(self.a.asset(2), True)
+        self.both()
+        asset = self.a.asset(2)
+        self.a.catalog.trash_copy(self.a.copy_of(2), Path(self.a.env["XDG_DATA_HOME"]))
+        self.both()
+        self.assertTrue(self.b.trashed(2))
+        # Empty Recently Deleted in Photos: its own permanent delete, not a Trash folder emptied.
+        result = self.a.catalog.empty_trash()
+        self.assertEqual(len(result.completed), 1)
+        with closing(sqlite3.connect(self.a.catalog.database)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM metadata WHERE key=?",
+                                                (f"photos.adjustments.{asset}",)).fetchone()[0], 0, "its edits went with it")
+        self.a.sync()
+        self.b.sync()
+        with closing(sqlite3.connect(self.b.catalog.database)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM assets WHERE display_name='photo-2.png'").fetchone()[0], 0)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM metadata WHERE key LIKE 'photos.adjustments.%'").fetchone()[0], 0)
+        self.assertFalse(any((Path(self.b.env["XDG_DATA_HOME"]) / "Trash/files").glob("photo-2*")))
+        states = [st for value in self.a.zone.names().values() if isinstance(value, dict)
+                  for sha, st in value.items() if len(sha) == 64 and st.get("x")]
+        self.assertEqual(len(states), 1)
+        self.assertEqual(set(states[0]), {"t", "x"}, "only the tombstone stays: no favourite, no edit")
+        self.assertEqual([copy for copy in self.a.zone.get("library")["known"] if not copy.startswith("path:")], [],
+                         "the destroyed copy is forgotten once agreed")
+
+    def test_a_catalog_made_again_empties_nothing(self):
+        self.both()
+        self.a.catalog.trash_copy(self.a.copy_of(4), Path(self.a.env["XDG_DATA_HOME"]))
+        self.both()
+        for suffix in ("", "-wal", "-shm"):
+            Path(str(self.a.catalog.database) + suffix).unlink(missing_ok=True)
+        self.a.catalog = PhotoLibrary(cpl.catalog_path(self.a.env))
+        self.a.source = self.a.catalog.add_source(self.a.pictures)
+        self.a.sync()
+        self.b.sync()
+        self.assertTrue(self.b.trashed(4), "rows missing from a new catalog are no permanent delete")
+
+    def test_sync_off_or_no_records_interface(self):
+        self.hub.state = "off"
+        with mock.patch.object(cpl, "RecordsClient", return_value=self.hub):
+            line = cpl.sync_photo_library(environment=self.a.env, state=self.a.state, scope=self.a.scope)
+        self.assertIn("not synced (Sync is turned off on this device)", line)
+
+        class NoService:
+            def status(self, zone):
+                raise cpl.ZoneUnavailable("this Luma Connect Sync has no records interface yet")
+        with self.assertRaises(cpl.ZoneUnavailable):
+            cpl.Zone(self.a.env, client=NoService())
+
+    def test_the_engine_era_copy_is_read_again(self):
+        path = Path(self.a.env["XDG_DATA_HOME"]) / "luma/connect/photos-library.sqlite"
+        path.unlink(missing_ok=True)
+        with closing(sqlite3.connect(path)) as connection:
+            connection.executescript("""
+                CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE tokens(zone TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+                CREATE TABLE mirror(zone TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL,
+                    deleted INTEGER NOT NULL, value TEXT, writer TEXT, updated_at INTEGER, PRIMARY KEY(zone, name));
+                INSERT INTO kv VALUES('library','{"photos": {}}'), ('zone_floor','{"z": 2}');
+                INSERT INTO tokens VALUES('zhash', 99);
+                INSERT INTO mirror VALUES('zhash','p:00',4,0,'{}','d',0);
+            """)
+            connection.commit()
+        mirror = cpl.Mirror(path)
+        self.assertEqual(mirror.records(), {})
+        self.assertEqual(mirror.token(), 0)
+        self.assertEqual(mirror.get("library"), {"photos": {}}, "the merge base is kept")
+        self.assertIsNone(mirror.get("zone_floor"), "no key state stays here")
 
     def test_merge_rules(self):
         base = {"f": 1, "al": {"x": 1}}

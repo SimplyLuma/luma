@@ -4,7 +4,7 @@
 
 connect_photos.py moves the files. This moves what the person did with them,
 end-to-end encrypted, in the Luma Connect Sync zone ``photos-library``
-(ADR-054 records: sealed under the zone key, written over a known version).
+(sealed by luma-connect-syncd under the zone key, written over a known version).
 
 A photo is named by its SHA-256, the same on every device. Records:
 
@@ -35,10 +35,9 @@ Safety rules:
   account's albums and states and sends nothing it lacks.
 - More than half of the library going to the Trash at once (and at least 20)
   is refused in either direction until ``push --force``.
-- The account key is used, never changed: this process reads the keys
-  luma-connect-syncd keeps, never makes, migrates or replaces one, follows
-  the generation floor syncd set at the last key change, and does nothing
-  while Sync is off or this device has not joined.
+- No key ever reaches this process: luma-connect-syncd seals and opens the
+  records (its records interface, ADR-057 Amendment 1). Nothing syncs while
+  Sync is off or this device has not joined.
 """
 
 from __future__ import annotations
@@ -80,111 +79,173 @@ def _data_home(environment: dict[str, str] | None) -> Path:
     return Path(env.get("XDG_DATA_HOME") or Path(env.get("HOME", str(Path.home()))) / ".local" / "share")
 
 
-def _state_home(environment: dict[str, str] | None) -> Path:
-    env = os.environ if environment is None else environment
-    return Path(env.get("XDG_STATE_HOME") or Path(env.get("HOME", str(Path.home()))) / ".local" / "state")
+BUS_NAME = "org.projectluma.ConnectSync1"
+OBJECT_PATH = "/org/projectluma/ConnectSync1"
+RECORDS = "org.projectluma.ConnectSync1.Records"
+ERROR = "org.projectluma.ConnectSync1.Error."
+# Why Sync can't carry the zone now (wait and try again later), as luma-connect-syncd names it.
+UNAVAILABLE = {"Off": "Sync is turned off on this device", "NotMember": "this device has not joined Sync yet",
+               "SignedOut": "this device is not signed in to Luma Connect",
+               "UnknownZone": "this Luma Connect Sync has no photo library records yet"}
+CALL_TIMEOUT_MS = 120_000
 
 
-_OPEN: dict[tuple, tuple] = {}
+class RecordsClient:
+    """luma-connect-syncd's records interface (org.projectluma.ConnectSync1.Records) on the session bus."""
+
+    def __init__(self, connection=None) -> None:
+        self.connection = connection
+
+    def call(self, method: str, signature: str, *args):
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio, GLib
+        try:
+            if self.connection is None:
+                self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            reply = self.connection.call_sync(BUS_NAME, OBJECT_PATH, RECORDS, method, GLib.Variant(signature, args),
+                                              GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None)
+        except GLib.Error as error:
+            remote = Gio.DBusError.get_remote_error(error) or ""
+            code = remote[len(ERROR):] if remote.startswith(ERROR) else ""
+            if code in UNAVAILABLE:
+                raise ZoneUnavailable(UNAVAILABLE[code]) from None
+            if remote in ("org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.UnknownInterface",
+                          "org.freedesktop.DBus.Error.UnknownMethod") or code == "UnknownMethod":
+                raise ZoneUnavailable("this Luma Connect Sync has no records interface yet") from None
+            raise PhotoLibrarySyncError(f"Luma Connect Sync: {Gio.DBusError.strip_remote_error(error) or error.message}") from None
+        return json.loads(reply.unpack()[0])
+
+    def status(self, zone: str) -> dict:
+        return self.call("GetZone", "(s)", zone)
+
+    def fetch_changes(self, zone: str, token: int) -> dict:
+        return self.call("FetchChanges", "(st)", zone, int(token))
+
+    def put(self, zone: str, records: list[dict]) -> dict:
+        return self.call("Put", "(ss)", zone, json.dumps(records))
+
+
+class Mirror:
+    """This process's copy of the zone (the base of every write) and its own small values, in
+    photos-library.sqlite. Never a key: records are sealed and opened in luma-connect-syncd."""
+
+    def __init__(self, path: Path) -> None:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=20)
+        os.chmod(path, 0o600)
+        self.db.executescript("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS tokens(zone TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS mirror(zone TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL,
+                deleted INTEGER NOT NULL, value TEXT, writer TEXT, updated_at INTEGER, PRIMARY KEY(zone, name));
+        """)
+        if self.get("records_api") != 1:
+            # Made by the in-process engine before (rows keyed by the Hub's zone id, its key generations):
+            # forget them, keep the merge base and the write budget; the first fetch reads the zone whole.
+            self.db.execute("DELETE FROM mirror")
+            self.db.execute("DELETE FROM tokens")
+            self.db.execute("DELETE FROM kv WHERE key IN ('zone_floor','zone_generations')")
+            self.put("records_api", 1)
+
+    def get(self, key: str, default=None):
+        row = self.db.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def put(self, key: str, value) -> None:
+        self.db.execute("INSERT INTO kv VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
+
+    def token(self) -> int:
+        row = self.db.execute("SELECT seq FROM tokens WHERE zone=?", (ZONE,)).fetchone()
+        return row[0] if row else 0
+
+    def set_token(self, seq: int) -> None:
+        self.db.execute("INSERT INTO tokens VALUES(?,?) ON CONFLICT(zone) DO UPDATE SET seq=excluded.seq", (ZONE, int(seq)))
+
+    def record(self, name: str) -> tuple[int, object | None]:
+        row = self.db.execute("SELECT version,deleted,value FROM mirror WHERE zone=? AND name=?", (ZONE, name)).fetchone()
+        if not row:
+            return 0, None
+        return row[0], (None if row[1] else json.loads(row[2]))
+
+    def records(self) -> dict[str, object]:
+        rows = self.db.execute("SELECT name,value FROM mirror WHERE zone=? AND deleted=0", (ZONE,)).fetchall()
+        return {name: json.loads(value) for name, value in rows}
+
+    def set_record(self, name: str, version: int, value, writer: str = "", updated: int = 0) -> None:
+        self.db.execute("INSERT INTO mirror VALUES(?,?,?,?,?,?,?) ON CONFLICT(zone,name) DO UPDATE SET version=excluded.version,"
+                        "deleted=excluded.deleted,value=excluded.value,writer=excluded.writer,updated_at=excluded.updated_at",
+                        (ZONE, name, int(version), 1 if value is None else 0, None if value is None else json.dumps(value),
+                         writer, int(updated or 0)))
 
 
 class Zone:
-    """The photos-library zone through luma_connect_sync's engine, in this process.
+    """The photos-library zone through luma-connect-syncd's records interface (ADR-057 Amendment 1).
 
-    Host programs can't use the Sync API (ADR-057 §1: host callers are
-    refused), and syncd has no host record API. The engine is a library: it
-    runs here with syncd's keys, read-only, and a mirror of its own.
+    The service seals and opens every record with the zone key; this process never reads a key or Sync's
+    state. It keeps its own copy of the zone, whose versions are the base of the next write, and its change
+    token. A stale write comes back with the account's record, which the next round merges.
     """
 
-    def __init__(self, environment: dict[str, str] | None = None, *, engine=None, local=None) -> None:
-        if engine is not None:
-            self.engine, self.local = engine, local
-            return
-        try:
-            from luma_connect_sync import account as account_module
-            from luma_connect_sync import engine as engine_module
-            from luma_connect_sync import hub as hub_module
-            from luma_connect_sync import keystore as keystore_module
-        except ImportError as error:
-            raise ZoneUnavailable("Luma Connect Sync is not installed") from error
-        registration = hub_module.load_registration(_data_home(environment) / "luma" / "connect" / "device.json")
-        if registration is None:
-            raise ZoneUnavailable("this device is not signed in to Luma Connect")
-        device = registration.device
-        service = engine_module.state_directory(device) / "state.sqlite"
-        settings = _service_value(service, "settings") or {}
-        if settings.get("enabled", True) is False:
-            raise ZoneUnavailable("Sync is turned off on this device")
-        store = keystore_module.open_keystore()
-        stamps = []
-        for kind in ("device-keys", "bundle"):
-            # Never make or migrate a key: syncd owns them. A key it doesn't
-            # keep means this device hasn't joined Sync.
-            path = getattr(store, "_path", None)
-            if path is not None:
-                try:
-                    info = path(device, kind).stat()
-                except OSError:
-                    raise ZoneUnavailable("this device has not joined Sync yet") from None
-                stamps.append((info.st_ino, info.st_mtime_ns, info.st_size))
-        key = (str(_data_home(environment)), device, registration.token, registration.hub, tuple(stamps))
-        cached = _OPEN.get(key)
-        if cached is None:
-            local = engine_module.LocalState(_data_home(environment) / "luma" / "connect" / "photos-library.sqlite")
-            hub = hub_module.Hub(registration)
-            account = account_module.Account(hub, store, local)
-            # Opening the keys can take a second (TPM-sealed credentials): once per process,
-            # again only when syncd replaces them (a new account key after a device was removed).
-            if account.bundle() is None:
-                raise ZoneUnavailable("this device has not joined Sync yet")
-            account.keys()
-            cached = _OPEN[key] = (engine_module.Engine(hub, account, local), local)
-        self.engine, self.local = cached
-        # The floor syncd set at the last account key change: never write with
-        # an older zone key generation than it would (review H2.4).
-        for name in ("zone_floor", "zone_generations"):
-            theirs = _service_value(service, name) or {}
-            mine = self.local.get(name, {})
-            merged = {zone: max(int(value), int(mine.get(zone, 0))) for zone, value in theirs.items()
-                      if isinstance(value, int)}
-            if merged and merged != {zone: mine.get(zone) for zone in merged}:
-                self.local.put(name, {**mine, **merged})
+    def __init__(self, environment: dict[str, str] | None = None, *, client=None, local=None) -> None:
+        self.client = client or RecordsClient()
+        status = self.client.status(ZONE)
+        state = status.get("state")
+        if state != "available":
+            raise ZoneUnavailable({"off": UNAVAILABLE["Off"], "not-member": UNAVAILABLE["NotMember"],
+                                   "unknown-zone": UNAVAILABLE["UnknownZone"]}.get(state, f"Sync says {state}"))
+        self.local = local or Mirror(_data_home(environment) / "luma" / "connect" / "photos-library.sqlite")
 
     def fetch(self) -> int:
-        return len(self.engine.fetch(ZONE))
+        """Records changed since the last fetch, into the copy; how many changed."""
+        changed = 0
+        while True:
+            page = self.client.fetch_changes(ZONE, self.local.token())
+            for row in page.get("records", []):
+                self.local.set_record(row["name"], row["version"], None if row.get("deleted") else row.get("value"),
+                                      row.get("writer", ""), row.get("updated", 0))
+                changed += 1
+            # Kept only once the page is applied: a crash re-reads it, never skips it.
+            self.local.set_token(page.get("token", 0))
+            if not page.get("more"):
+                return changed
 
     def value(self, name: str):
-        return self.engine.get(ZONE, name)[1]
+        return self.local.record(name)[1]
 
     def names(self) -> dict[str, object]:
-        return {name: value for name, (_version, value, _writer) in self.engine.all(ZONE).items()}
+        return self.local.records()
 
     def save(self, name: str, value) -> tuple[bool, object]:
-        return self.engine.save(ZONE, name, value)
+        return self.save_many({name: value})[name]
 
     def save_many(self, values: dict[str, object]) -> dict[str, tuple[bool, object]]:
-        return self.engine.save_many(ZONE, values)
+        """Write each record over the version last seen, 200 to a call: name -> (saved, the value now)."""
+        out: dict[str, tuple[bool, object]] = {}
+        names = list(values)
+        for start in range(0, len(names), 200):
+            chunk = names[start:start + 200]
+            answer = self.client.put(ZONE, [{"name": name, "value": values[name], "base": self.local.record(name)[0]}
+                                            for name in chunk])
+            for row in answer.get("saved", []):
+                if row.get("name") in values:
+                    self.local.set_record(row["name"], row["version"], values[row["name"]], "", int(time.time() * 1000))
+                    out[row["name"]] = (True, values[row["name"]])
+            for row in answer.get("conflicts", []):
+                if row.get("name") in values:
+                    now = None if row.get("deleted") else row.get("value")
+                    self.local.set_record(row["name"], row["version"], now, row.get("writer", ""), row.get("updated", 0))
+                    out[row["name"]] = (False, now)
+            for name in chunk:
+                out.setdefault(name, (False, self.value(name)))
+        return out
 
     def get(self, key: str, default=None):
         return self.local.get(key, default)
 
     def put(self, key: str, value) -> None:
         self.local.put(key, value)
-
-
-def _service_value(path: Path, key: str):
-    """One value from syncd's own state, read-only; None when it isn't there."""
-    if not path.is_file():
-        return None
-    try:
-        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
-        try:
-            row = connection.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
-        finally:
-            connection.close()
-        return json.loads(row[0]) if row else None
-    except (sqlite3.Error, ValueError):
-        return None
 
 
 # ── This device's library ──────────────────────────────────────────────────
@@ -279,8 +340,12 @@ class Library:
     """What this device holds: the Photos catalog (when Photos has made one) and the library files."""
 
     def __init__(self, environment: dict[str, str] | None, root: Path, cache: dict[str, list],
-                 known: dict[str, str]) -> None:
+                 known: dict[str, str], same_catalog: bool = False) -> None:
         self.environment = environment
+        # The catalog this device last agreed with: a Recently Deleted copy whose row is gone from it
+        # was destroyed in Photos (its own permanent delete), never lost with a catalog made again.
+        self.same_catalog = same_catalog
+        self.gone: set[str] = set()
         self.root = Path(os.path.realpath(root))
         self.database = catalog_path(environment)
         self.catalog = self.database.is_file()
@@ -314,6 +379,14 @@ class Library:
                     "SELECT key,value FROM metadata WHERE key LIKE 'photos.adjustments.%'")}
             finally:
                 connection.close()
+            if self.same_catalog:
+                rows = {copy["id"] for copy in copies}
+                for copy_id, sha in list(self.known.items()):
+                    if copy_id.startswith("path:") or copy_id in rows:
+                        continue
+                    self.gone.add(copy_id)
+                    self._view(sha, None)["copies"].append({"id": copy_id, "trashed": True, "present": False,
+                                                            "path": None, "gone": True})
             for album in albums:
                 self.albums[album["id"]] = {"n": album["name"], "c": album["created_at"]}
                 self.album_names[album["name"].casefold()] = album["id"]
@@ -555,6 +628,8 @@ class Library:
         failed = []
         asset = self.photos[sha]["asset"]
         for copy in self.photos[sha]["copies"]:
+            if copy.get("gone"):
+                continue                        # destroyed in Photos already
             try:
                 if copy.get("binned"):          # deleted in Files: in the person's Trash
                     info, file, _when = copy["binned"]
@@ -752,9 +827,10 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: b
     photos = state.get(f"{scope}|photos", {})
     record = zone.get("library", {})
     kept = json.dumps(record, sort_keys=True)
-    library = Library(environment, root, photos.get("cache", {}), record.get("known", {}))
+    catalog_identity = file_identity(catalog_path(environment))
+    same_catalog = bool(record.get("catalog")) and catalog_identity == record.get("catalog")
+    library = Library(environment, root, photos.get("cache", {}), record.get("known", {}), same_catalog)
     out = {"applied": 0, "sent": 0, "catalogued": 0, "conflicts": 0, "failed": [], "note": ""}
-    catalog_identity = file_identity(library.database)
     base_photos: dict[str, dict] = record.get("photos", {})
     base_albums: dict[str, dict] = record.get("albums", {})
     if record.get("catalog") and catalog_identity != record.get("catalog"):
@@ -766,7 +842,7 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: b
     tried = set(record.get("tried", []))
     if library.uncatalogued() - tried:
         out["catalogued"] = library.index(tried)
-        library = Library(environment, root, photos.get("cache", {}), library.known)
+        library = Library(environment, root, photos.get("cache", {}), library.known, same_catalog)
         record["tried"] = sorted(library.uncatalogued())
     remote_photos: dict[str, dict] = {}
     remote_albums: dict[str, dict] = {}
@@ -895,7 +971,7 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: b
                 value.pop(sha, None)
         batch[name] = value or None
     if batch:
-        # 200 records to a request (engine.save_many); each is still written over the version last seen.
+        # 200 records to a call (Zone.save_many); each is still written over the version last seen.
         results = zone.save_many(batch)
         spent += len(batch)
         for name in batch:
@@ -917,7 +993,8 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: b
         else:
             base_photos.pop(sha, None)
     record.update({"photos": base_photos, "albums": base_albums, "catalog": catalog_identity,
-                   "known": {copy: sha for copy, sha in library.known.items() if sha in library.photos}})
+                   "known": {copy: sha for copy, sha in library.known.items() if sha in library.photos
+                             and not (copy in library.gone and base_photos.get(sha, {}).get("x"))}})
     # Emptied (here or elsewhere) and agreed: the catalog forgets the copies whose files are gone.
     for sha in list(library.photos):
         if library.status(sha) in ("emptied", "unknown") and base_photos.get(sha, {}).get("x") and library.catalog:
