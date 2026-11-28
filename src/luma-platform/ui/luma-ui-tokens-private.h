@@ -2348,11 +2348,12 @@
 #define LUMA_UI_TV_MOTION_TOAST_LONG_MS 5200
 #define LUMA_UI_TV_MOTION_IDLE_FADE_MS 900
 #define LUMA_UI_TV_MOTION_IDLE_IN_MS 1200
-#define LUMA_UI_TV_FOCUS__DOC "Spatial focus (luma_appkit.tv_focus): the nearest focusable in the pressed direction, scored as the distance along the direction plus cross_weight times the distance across it. One visible focus; covers lift and ring only the art."
+#define LUMA_UI_TV_FOCUS__DOC "Spatial focus (luma_appkit.tv_focus): the nearest focusable in the pressed direction, scored as the distance along the direction plus cross_weight times the distance across it. One visible focus; covers lift and ring only the art. hold_ms opens an item's menu; confirm_ms is how long OK is held to confirm the one write that cannot be taken back (Delete), the item filling as it goes."
 #define LUMA_UI_TV_FOCUS_CROSS_WEIGHT 2.0
 #define LUMA_UI_TV_FOCUS_RING 4
 #define LUMA_UI_TV_FOCUS_RING_OFFSET 6
 #define LUMA_UI_TV_FOCUS_HOLD_MS 500
+#define LUMA_UI_TV_FOCUS_CONFIRM_MS 1100
 #define LUMA_UI_TV_MENU__DOC "An item's menu on TV (TvFocus menu=, opened by holding OK or the Menu key): the item's own command model as a floating panel anchored under it (above when there is no room), focusable rows, Back closes."
 #define LUMA_UI_TV_MENU_GAP 12
 #define LUMA_UI_TV_MENU_MIN_WIDTH 360
@@ -2513,6 +2514,102 @@
 #define LUMA_UI_TV_PHOTOS_OFF "#ff6f6b"
 #define LUMA_UI_TV_PHOTOS_STAR "#ffd34d"
 #define LUMA_UI_TV_PHOTOS_PICK "#ff7a2e"
+#define LUMA_UI_TV_CLOCK__DOC "Clock on a TV (prairie_apps/clock_tv.py; Design Center mockups/luma-tv-clock.html): the desktop's four places as the bar's tabs. A big time is figure, then seconds or hundredths (sub), then AM/PM (ap), on one baseline. World: the time from hero_top, the other cities as city_height cards along the foot (city_gap apart, Add a city last). Alarms: the next alarm as the hero, the alarms as rows of alarm_row in a card from alarms_left. Stopwatch: the time from stopwatch_top, the last laps_shown laps from laps_top in a column laps_width wide. Timer: a ring of ring_size with a ring_stroke track from ring_top, the quick timers from presets_top while nothing runs. The idle view (after idle_seconds) is the clock itself, bottom left, or the running timer."
+#define LUMA_UI_TV_CLOCK_IDLE_SECONDS 20
+#define LUMA_UI_TV_CLOCK_HERO_TOP 196
+#define LUMA_UI_TV_CLOCK_BIG_0 220
+#define LUMA_UI_TV_CLOCK_BIG_1 300
+#define LUMA_UI_TV_CLOCK_BIG_LEN 2
+#define LUMA_UI_TV_CLOCK_BIG_SUB_0 84
+#define LUMA_UI_TV_CLOCK_BIG_SUB_1 400
+#define LUMA_UI_TV_CLOCK_BIG_SUB_LEN 2
+#define LUMA_UI_TV_CLOCK_BIG_AP_0 64
+#define LUMA_UI_TV_CLOCK_BIG_AP_1 500
+#define LUMA_UI_TV_CLOCK_BIG_AP_LEN 2
+#define LUMA_UI_TV_CLOCK_LINE_0 32
+#define LUMA_UI_TV_CLOCK_LINE_1 600
+#define LUMA_UI_TV_CLOCK_LINE_LEN 2
+#define LUMA_UI_TV_CLOCK_CITY_HEIGHT 210
+#define LUMA_UI_TV_CLOCK_CITY_GAP 12
+#define LUMA_UI_TV_CLOCK_CITY_RADIUS 30
+#define LUMA_UI_TV_CLOCK_CITY_PADDING_0 24
+#define LUMA_UI_TV_CLOCK_CITY_PADDING_1 26
+#define LUMA_UI_TV_CLOCK_CITY_PADDING_2 22
+#define LUMA_UI_TV_CLOCK_CITY_PADDING_LEN 3
+#define LUMA_UI_TV_CLOCK_CITY_NAME_0 28
+#define LUMA_UI_TV_CLOCK_CITY_NAME_1 700
+#define LUMA_UI_TV_CLOCK_CITY_NAME_LEN 2
+#define LUMA_UI_TV_CLOCK_CITY_ICON 32
+#define LUMA_UI_TV_CLOCK_CITY_TIME_0 64
+#define LUMA_UI_TV_CLOCK_CITY_TIME_1 600
+#define LUMA_UI_TV_CLOCK_CITY_TIME_LEN 2
+#define LUMA_UI_TV_CLOCK_CITY_AP_0 26
+#define LUMA_UI_TV_CLOCK_CITY_AP_1 650
+#define LUMA_UI_TV_CLOCK_CITY_AP_LEN 2
+#define LUMA_UI_TV_CLOCK_CITY_META_0 21
+#define LUMA_UI_TV_CLOCK_CITY_META_1 600
+#define LUMA_UI_TV_CLOCK_CITY_META_LEN 2
+#define LUMA_UI_TV_CLOCK_ALARMS_LEFT 1040
+#define LUMA_UI_TV_CLOCK_ALARM_ROW 108
+#define LUMA_UI_TV_CLOCK_ALARM_TITLE_0 28
+#define LUMA_UI_TV_CLOCK_ALARM_TITLE_1 650
+#define LUMA_UI_TV_CLOCK_ALARM_TITLE_LEN 2
+#define LUMA_UI_TV_CLOCK_ALARM_DAYS 21
+#define LUMA_UI_TV_CLOCK_ALARM_TIME_0 44
+#define LUMA_UI_TV_CLOCK_ALARM_TIME_1 600
+#define LUMA_UI_TV_CLOCK_ALARM_TIME_LEN 2
+#define LUMA_UI_TV_CLOCK_ALARM_AP_0 22
+#define LUMA_UI_TV_CLOCK_ALARM_AP_1 650
+#define LUMA_UI_TV_CLOCK_ALARM_AP_LEN 2
+#define LUMA_UI_TV_CLOCK_WHEEL_0 168
+#define LUMA_UI_TV_CLOCK_WHEEL_1 148
+#define LUMA_UI_TV_CLOCK_WHEEL_LEN 2
+#define LUMA_UI_TV_CLOCK_WHEEL_AP_WIDTH 140
+#define LUMA_UI_TV_CLOCK_WHEEL_RADIUS 30
+#define LUMA_UI_TV_CLOCK_WHEEL_SIZE_0 92
+#define LUMA_UI_TV_CLOCK_WHEEL_SIZE_1 300
+#define LUMA_UI_TV_CLOCK_WHEEL_SIZE_LEN 2
+#define LUMA_UI_TV_CLOCK_WHEEL_AP_SIZE_0 48
+#define LUMA_UI_TV_CLOCK_WHEEL_AP_SIZE_1 600
+#define LUMA_UI_TV_CLOCK_WHEEL_AP_SIZE_LEN 2
+#define LUMA_UI_TV_CLOCK_DAY_KEY 72
+#define LUMA_UI_TV_CLOCK_STOPWATCH_TOP 236
+#define LUMA_UI_TV_CLOCK_LAPS_TOP 512
+#define LUMA_UI_TV_CLOCK_LAPS_WIDTH 960
+#define LUMA_UI_TV_CLOCK_LAPS_SHOWN 5
+#define LUMA_UI_TV_CLOCK_LAP_ROW 68
+#define LUMA_UI_TV_CLOCK_LAP_HEAD 40
+#define LUMA_UI_TV_CLOCK_LAP_COLUMN 220
+#define LUMA_UI_TV_CLOCK_RING_TOP 190
+#define LUMA_UI_TV_CLOCK_RING_SIZE 560
+#define LUMA_UI_TV_CLOCK_RING_STROKE 18
+#define LUMA_UI_TV_CLOCK_TIMER_SIZE_0 150
+#define LUMA_UI_TV_CLOCK_TIMER_SIZE_1 300
+#define LUMA_UI_TV_CLOCK_TIMER_SIZE_LEN 2
+#define LUMA_UI_TV_CLOCK_PRESETS_TOP 800
+#define LUMA_UI_TV_CLOCK_PRESET_HEIGHT 62
+#define LUMA_UI_TV_CLOCK_PRESET_RADIUS 20
+#define LUMA_UI_TV_CLOCK_CALM_BIG_0 320
+#define LUMA_UI_TV_CLOCK_CALM_BIG_1 300
+#define LUMA_UI_TV_CLOCK_CALM_BIG_LEN 2
+#define LUMA_UI_TV_CLOCK_CALM_AP_0 90
+#define LUMA_UI_TV_CLOCK_CALM_AP_1 500
+#define LUMA_UI_TV_CLOCK_CALM_AP_LEN 2
+#define LUMA_UI_TV_CLOCK_CALM_LINE_0 40
+#define LUMA_UI_TV_CLOCK_CALM_LINE_1 600
+#define LUMA_UI_TV_CLOCK_CALM_LINE_LEN 2
+#define LUMA_UI_TV_CLOCK_CALM_WALL_0 30
+#define LUMA_UI_TV_CLOCK_CALM_WALL_1 600
+#define LUMA_UI_TV_CLOCK_CALM_WALL_LEN 2
+#define LUMA_UI_TV_CLOCK_RING "rgba(246, 127, 47, 1)"
+#define LUMA_UI_TV_CLOCK_RING_TRACK "rgba(4, 6, 9, 0.55)"
+#define LUMA_UI_TV_CLOCK_GLOW "rgba(250, 110, 29, 0.16)"
+#define LUMA_UI_TV_CLOCK_FAST "rgba(110, 216, 137, 1)"
+#define LUMA_UI_TV_CLOCK_SLOW "rgba(255, 142, 134, 1)"
+#define LUMA_UI_TV_CLOCK_DAY_ON "rgba(128, 195, 255, 1)"
+#define LUMA_UI_TV_CLOCK_RUNNING "rgba(255, 161, 103, 1)"
+#define LUMA_UI_TV_CLOCK_RUNNING_ON_KEY "rgba(168, 58, 0, 1)"
+#define LUMA_UI_TV_CLOCK_HOLD "rgba(247, 93, 89, 0.5)"
 #define LUMA_UI_TV_SHEET_RADIUS 44
 #define LUMA_UI_TV_SHEET_PADDING 40
 #define LUMA_UI_TV_SHEET_GAP 22
