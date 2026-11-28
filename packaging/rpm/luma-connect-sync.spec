@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.28%{?dist}
+Release:        1.luma.29%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -110,7 +110,7 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_datadir}/luma/sync/
 
 %changelog
-* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.29
 - An app removed on a device stays removed there; a list that can't be read,
   or every app gone at once, is not taken as removals.
 - The receiver's never-sync list wins over an older sender's manifest.
