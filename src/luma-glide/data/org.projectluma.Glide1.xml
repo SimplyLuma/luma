@@ -1,0 +1,24 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- luma-glide (ADR-063): keyboard and mouse across the account's own devices. Callers: the Shell, Settings, luma-glide. -->
+<node>
+  <interface name="org.projectluma.Glide1">
+    <!-- Arm EDGE (left|right|top|bottom) of this device to lead to DEVICE (from Peers); returns when the encrypted link
+         and the capture barrier are ready. The Shell then warps the pointer onto the edge and pushes 1 px into it. -->
+    <method name="Start"><arg name="device" type="s" direction="in"/><arg name="edge" type="s" direction="in"/></method>
+    <!-- End this device's sessions: the one it controls and the one controlling it. The pointer comes home. -->
+    <method name="Stop"/>
+    <!-- {"state": "idle"|"armed"|"away"|"controlled", "device", "name", "edge"} -->
+    <method name="Status"><arg name="json" type="s" direction="out"/></method>
+    <!-- The account's devices Glide can reach now: (device, name, class: computer|handheld|tv). -->
+    <method name="Peers"><arg name="peers" type="a(sss)" direction="out"/></method>
+    <!-- {"use_others": bool, "allow_control": bool}: Settings › Luma account › Sync › Keyboard and mouse. -->
+    <method name="GetOptions"><arg name="json" type="s" direction="out"/></method>
+    <method name="SetOptions"><arg name="use_others" type="b" direction="in"/><arg name="allow_control" type="b" direction="in"/></method>
+    <!-- Latency report of the current or last session (text). -->
+    <method name="Stats"><arg name="report" type="s" direction="out"/></method>
+    <method name="Bench"><arg name="device" type="s" direction="in"/><arg name="seconds" type="u" direction="in"/><arg name="rate" type="u" direction="in"/><arg name="report" type="s" direction="out"/></method>
+    <signal name="StateChanged"><arg name="state" type="s"/><arg name="device" type="s"/><arg name="name" type="s"/><arg name="edge" type="s"/></signal>
+    <!-- kind "in": the pointer arrived on this device at (x, y); "home": it came back here at (x, y). -->
+    <signal name="Crossed"><arg name="kind" type="s"/><arg name="x" type="d"/><arg name="y" type="d"/></signal>
+  </interface>
+</node>
