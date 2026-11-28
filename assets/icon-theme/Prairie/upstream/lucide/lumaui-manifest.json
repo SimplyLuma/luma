@@ -893,6 +893,15 @@
       "gtk_symbolic_sha256": "29f55816ebeaf8224c28a3b963f357f7ddcb6d9c7827a8be4da87ad03ab4565c"
     },
     {
+      "lucide": "external-link",
+      "icon": "lumaui-external-link-symbolic",
+      "source": "upstream/lucide/lumaui/external-link.svg",
+      "sha256": "c8a40e6ba009b85c1e99138ea1841769cd0a2930d614d0e2b0dd4c2e379ccec0",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "51d77e94918b958eb2f62669af0db40b72841166078442640585e79edae223e5",
+      "source_origin": "https://unpkg.com/lucide-static@1.48.0/icons/external-link.svg"
+    },
+    {
       "lucide": "eye",
       "icon": "lumaui-eye-symbolic",
       "source": "upstream/lucide/lumaui/eye.svg",
