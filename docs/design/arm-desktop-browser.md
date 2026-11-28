@@ -6,8 +6,8 @@ needed to change the host UI.
 
 | CPU | Retained engine | Archive SHA-256 |
 | --- | --- | --- |
-| x86_64 | native56 | `a7c96776e5d9944b5a763cb36258bd82a8baefcd5f4585a9b81332c88144fcb6` |
-| aarch64 | native57 | `d47805d645e3e3f87f1bd96948038565be435ef13a3bdc02a9bd0657755b94ba` |
+| x86_64 | native58 | `870d888cbf29a3bda00f14879c0fa6de2777f964a43a227158b8de273d394aef` |
+| aarch64 | native59 | `f06e5767e491b903ce82a9b2642e4761ba85592fab0ff3711ffd5ae9a81c1f8f` |
 
 The ARM desktop preview requires native32 or later. Its source-built engine
 includes the native shared-memory frame transport used by the installed
@@ -23,13 +23,14 @@ only `chrome` differs. native50 is native44 with engine patch 0010 (the overlay'
 find channels in the bridge's contract); only `resources.pak` differs. native53 is
 native50 with engine patch 0011 (the active match's rect in find:result). native57
 is native53 with engine patch 0012 (the wake lock through the portal's Inhibit
-inside a Flatpak); only `chrome` differs.
+inside a Flatpak); only `chrome` differs. native59 is native57 with engine patch
+0013 (the Luma Connect tab sync bridge); `chrome` and `resources.pak` differ.
 The ARM64 executable has SHA-256
-`94e804d9cf1556f9aea27dbad08eb76ef326b0d4ee2576d9354a30f2a4282625`. On x86,
+`a82cefd43d800781babbe848168dd2994679114451508af92f4b7d0b94662fd6`. On x86,
 native37 is native35 with engine patch 0006, native39 is native37 with 0007,
 native41 is native39 with 0008, native43 is native41 with 0009, and native49 is
-native43 with 0010 (`resources.pak` only), native52 is native49 with 0011, and native56 is native52
-with 0012.
+native43 with 0010 (`resources.pak` only), native52 is native49 with 0011, native56 is native52
+with 0012, and native58 is native56 with 0013.
 The earlier mobile native31 input remains historical provenance; it cannot
 substitute for the desktop preview's current engine. Upstream notices and license
 files remain inside the admitted archive.

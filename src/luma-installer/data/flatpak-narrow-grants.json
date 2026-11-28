@@ -132,10 +132,15 @@
     "talk_scoped_to_caller": {
       "names": {
         "org.projectluma.AppData1": "Luma's first-launch data hand-off. It takes no arguments: it verifies the caller's Flatpak instance against its installed signed deployment and refuses any app not on its own list; for a listed app it moves only that app's mapped native store into that app's own ~/.var/app/ID. It reads no other app's data and runs nothing the caller chooses.",
+        "org.projectluma.Coedit1": "Luma's live channel between the person's own devices (luma-coeditd). It reads the caller's app id from its sandbox's .flatpak-info and refuses every app not on its own list (Notes, Viola); a listed app opens only rooms derived from its own app id, so it reaches only its own documents. Frames are sealed and opened in the service; the app never holds a key or the device's token, and the service runs nothing the caller chooses. Narrow only where the installed luma-connect-sync carries luma-coeditd (requires); an older one has no such name.",
         "org.project_luma.ShellState1": "Luma's shell state. Every setter (favourites, home apps, wallpaper, appearance, idle delay, presentation, posture, home layout, input capabilities) answers only the shell, Settings and statectl and refuses every sandboxed caller; an application reads only the appearance, presentation, posture, input capabilities and the weather without the place name, and Changed goes to the shells alone. Narrow only where the installed luma-shell-state has that check (requires): 0.2.0-1.luma.42 as merged into main at 7bd52761, the whole line through 904ca971 (setters' caller check and the reduced reads); no published .42 build lacks them."
       },
       "why": "Luma services that verify the caller's identity themselves and act only on the caller's own data. Not here: org.projectluma.ApplicationDirectory1 (Launch starts any installed application, host ones included, with documents the caller picks), org.projectluma.Shell.Remote (ShowQuickPanel is answered for any caller at any time). A name with a requirement (requires) counts only where the installed package is at least that version; an older image keeps it as full control.",
       "requires": {
+        "org.projectluma.Coedit1": {
+          "package": "luma-connect-sync",
+          "version": "0.2.1-1.luma.22"
+        },
         "org.project_luma.ShellState1": {
           "package": "luma-shell-state",
           "version": "0.2.0-1.luma.42"

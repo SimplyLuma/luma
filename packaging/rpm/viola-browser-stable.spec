@@ -9,17 +9,17 @@
 
 %global viola_version 0.2.10
 %global viola_build 8210
-%global native_release 55
+%global native_release 56
 # The native host is shared. Both CPUs use source-built engines from the same
-# tree (engine patches 0001-0012); each has its own release number.
+# tree (engine patches 0001-0013); each has its own release number.
 %ifarch aarch64
-%global engine_release 57
-%global approved_release 20261127-native57-arm-desktop
-%global engine_sha256 94e804d9cf1556f9aea27dbad08eb76ef326b0d4ee2576d9354a30f2a4282625
+%global engine_release 59
+%global approved_release 20261128-native59-arm-desktop
+%global engine_sha256 a82cefd43d800781babbe848168dd2994679114451508af92f4b7d0b94662fd6
 %else
-%global engine_release 56
-%global approved_release 20261127-native56-x86-desktop
-%global engine_sha256 1cc726d12fe43e47ab9cad681ac1aa47765d3ac8c9c922c43a2033cd8b9e0aed
+%global engine_release 58
+%global approved_release 20261128-native58-x86-desktop
+%global engine_sha256 95d3061556c2e53d02b5a126e9d9c1620f4b315288cebbd45bfc8fd05801f122
 %endif
 
 # Prebuilt Chromium engine: no debuginfo split and no automatic stripping (the
@@ -35,7 +35,7 @@
 
 Name:           viola-browser-stable
 Version:        151.0.7922.72
-Release:        15.viola%{viola_build}.native%{native_release}.creator20261127.2%{?dist}
+Release:        15.viola%{viola_build}.native%{native_release}.creator20261128.1%{?dist}
 Summary:        Viola web browser
 License:        GPL-3.0-only AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND IJG AND MIT AND GPL-2.0-or-later AND ISC AND OpenSSL AND (MPL-1.1 OR GPL-2.0-only OR LGPL-2.0-only)
 URL:            https://github.com/nmcmil/Viola
@@ -284,6 +284,12 @@ python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["engine_pa
 %{_mandir}/man1/viola-browser-stable.1*
 
 %changelog
+* Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native56.creator20261128.1
+- Open tabs sync live with the person's other devices signed in to Luma Connect (luma-coeditd's live channel,
+  durable copy in the account); private windows and local pages never sync. Host release native56.
+- Engines native58 (x86) and native59 (ARM): native56 and native57 with engine patch 0013 (sync:export, sync:apply,
+  organizationRevision); chrome and resources.pak differ.
+
 * Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native55.creator20261127.2
 - In the Flatpak, the wake lock goes through the desktop portal's Inhibit (engine patch 0012); the app needs no session manager access.
 - Engines native56 (x86) and native57 (ARM): native52 and native53 with 0012; only chrome differs.
