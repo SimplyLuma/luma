@@ -85,6 +85,9 @@ def _state_home(environment: dict[str, str] | None) -> Path:
     return Path(env.get("XDG_STATE_HOME") or Path(env.get("HOME", str(Path.home()))) / ".local" / "state")
 
 
+_OPEN: dict[tuple, tuple] = {}
+
+
 class Zone:
     """The photos-library zone through luma_connect_sync's engine, in this process.
 
@@ -113,28 +116,39 @@ class Zone:
         if settings.get("enabled", True) is False:
             raise ZoneUnavailable("Sync is turned off on this device")
         store = keystore_module.open_keystore()
+        stamps = []
         for kind in ("device-keys", "bundle"):
             # Never make or migrate a key: syncd owns them. A key it doesn't
             # keep means this device hasn't joined Sync.
             path = getattr(store, "_path", None)
-            if path is not None and not path(device, kind).is_file():
+            if path is not None:
+                try:
+                    info = path(device, kind).stat()
+                except OSError:
+                    raise ZoneUnavailable("this device has not joined Sync yet") from None
+                stamps.append((info.st_ino, info.st_mtime_ns, info.st_size))
+        key = (str(_data_home(environment)), device, registration.token, registration.hub, tuple(stamps))
+        cached = _OPEN.get(key)
+        if cached is None:
+            local = engine_module.LocalState(_data_home(environment) / "luma" / "connect" / "photos-library.sqlite")
+            hub = hub_module.Hub(registration)
+            account = account_module.Account(hub, store, local)
+            # Opening the keys can take a second (TPM-sealed credentials): once per process,
+            # again only when syncd replaces them (a new account key after a device was removed).
+            if account.bundle() is None:
                 raise ZoneUnavailable("this device has not joined Sync yet")
-        local = engine_module.LocalState(_data_home(environment) / "luma" / "connect" / "photos-library.sqlite")
+            account.keys()
+            cached = _OPEN[key] = (engine_module.Engine(hub, account, local), local)
+        self.engine, self.local = cached
         # The floor syncd set at the last account key change: never write with
         # an older zone key generation than it would (review H2.4).
-        for key in ("zone_floor", "zone_generations"):
-            theirs = _service_value(service, key) or {}
-            mine = local.get(key, {})
+        for name in ("zone_floor", "zone_generations"):
+            theirs = _service_value(service, name) or {}
+            mine = self.local.get(name, {})
             merged = {zone: max(int(value), int(mine.get(zone, 0))) for zone, value in theirs.items()
                       if isinstance(value, int)}
             if merged and merged != {zone: mine.get(zone) for zone in merged}:
-                local.put(key, {**mine, **merged})
-        hub = hub_module.Hub(registration)
-        account = account_module.Account(hub, store, local)
-        if account.bundle() is None:
-            raise ZoneUnavailable("this device has not joined Sync yet")
-        self.engine = engine_module.Engine(hub, account, local)
-        self.local = local
+                self.local.put(name, {**mine, **merged})
 
     def fetch(self) -> int:
         return len(self.engine.fetch(ZONE))
@@ -147,6 +161,9 @@ class Zone:
 
     def save(self, name: str, value) -> tuple[bool, object]:
         return self.engine.save(ZONE, name, value)
+
+    def save_many(self, values: dict[str, object]) -> dict[str, tuple[bool, object]]:
+        return self.engine.save_many(ZONE, values)
 
     def get(self, key: str, default=None):
         return self.local.get(key, default)
@@ -709,6 +726,7 @@ def _three_way(local, base, remote):
 def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: bool) -> dict:
     photos = state.get(f"{scope}|photos", {})
     record = zone.get("library", {})
+    kept = json.dumps(record, sort_keys=True)
     library = Library(environment, root, photos.get("cache", {}), record.get("known", {}))
     out = {"applied": 0, "sent": 0, "catalogued": 0, "conflicts": 0, "failed": [], "note": ""}
     catalog_identity = file_identity(library.database)
@@ -836,8 +854,9 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: b
     for sha in agreed:
         if plans[sha][2] != remote_photos.get(sha, {}):
             dirty.setdefault(shard(sha), set()).add(sha)
+    batch: dict[str, dict | None] = {}
     for name in sorted(dirty):
-        if budget - spent < 1:
+        if budget - spent - len(batch) < 1:
             out["note"] += ", more to send next pass"
             agreed -= dirty[name]
             continue
@@ -847,8 +866,17 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: b
                 value[sha] = plans[sha][2]
             else:
                 value.pop(sha, None)
-        if not send(name, value or None):
-            agreed -= dirty[name]
+        batch[name] = value or None
+    if batch:
+        # 200 records to a request (engine.save_many); each is still written over the version last seen.
+        results = zone.save_many(batch)
+        spent += len(batch)
+        for name in batch:
+            if results.get(name, (False, None))[0]:
+                out["sent"] += 1
+            else:
+                out["conflicts"] += 1
+                agreed -= dirty[name]
     _spend(zone, spent)
     for sha in agreed:
         merged = plans[sha][2]
@@ -863,7 +891,8 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: b
             base_photos.pop(sha, None)
     record.update({"photos": base_photos, "albums": base_albums, "catalog": catalog_identity,
                    "known": {copy: sha for copy, sha in library.known.items() if sha in library.photos}})
-    zone.put("library", record)
+    if json.dumps(record, sort_keys=True) != kept:
+        zone.put("library", record)
     # What sync_photos must not download, and what it may take again after a restore.
     skip = sorted(sha for sha in set(remote_photos) | set(base_photos)
                   if (remote_photos.get(sha) or base_photos.get(sha) or {}).get("t"))

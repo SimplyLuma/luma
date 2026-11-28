@@ -1062,7 +1062,13 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     complete = pull and revision is not None and not problems
     from .connect_services import SERVICE_OF, enabled_services
     enabled = enabled_services(connect_data_directory(environment))
-    tasks = [(collection.name, lambda c=collection: sync_collection(
+    # Deletions, albums, edits and favourites (end-to-end encrypted, connect_photo_library.py):
+    # first, so an edit in Photos goes out before the slower services, and before the files, so
+    # nothing deleted elsewhere is downloaded; again after the files, for what just arrived.
+    from .connect_photo_library import PhotoLibrarySyncError, sync_photo_library
+    tasks = [("photo-library", lambda: sync_photo_library(
+        environment=environment, state=state, scope=scope, fetch=pull, accept_drop=force))]
+    tasks += [(collection.name, lambda c=collection: sync_collection(
         c, address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed)) for collection in active_collections(environment)]
     from .connect_calendar import CalendarSyncError, sync_calendar
@@ -1099,11 +1105,6 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     tasks.append(("tide-sources", lambda: sync_tide(
         address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed)))
-    # Deletions, albums, edits and favourites (end-to-end encrypted, connect_photo_library.py):
-    # before the files, so nothing deleted elsewhere is downloaded; after, for what just arrived.
-    from .connect_photo_library import PhotoLibrarySyncError, sync_photo_library
-    tasks.append(("photo-library", lambda: sync_photo_library(
-        environment=environment, state=state, scope=scope, fetch=pull, accept_drop=force)))
     tasks.append(("photos", lambda: sync_photos(
         address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
         scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force)))
