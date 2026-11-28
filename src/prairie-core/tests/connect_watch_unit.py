@@ -199,9 +199,9 @@ class WatchTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'inotify')
     def test_local_changes_see_edits_in_the_folders_push_reads_only(self):
-        notes = Path(self.env['XDG_DATA_HOME']) / 'luma' / 'notes'
-        notes.mkdir(parents=True)
         with mock.patch.dict(os.environ, self.env):
+            notes = sync.notes_store_path(self.env).parent  # the install in use (host or Flatpak)
+            notes.mkdir(parents=True)
             monitor = sync.LocalChanges(self.env)
             self.addCleanup(monitor.close)
             monitor.refresh()
