@@ -235,12 +235,19 @@ class WatchTests(unittest.TestCase):
             calls.append(kw)
             if len(calls) == 2:
                 raise sync.ConnectError('offline')
+        stamps = iter([0, 1, 1, 2, 2, 2, 3, 3])
         with mock.patch.object(sync, 'push', side_effect=fake_push), \
                 mock.patch.object(stop, 'wait', return_value=False), contextlib.redirect_stderr(io.StringIO()):
-            sync._local_pushes(self.env, io.StringIO(), stop, monitor=Monitor())
+            sync._local_pushes(self.env, io.StringIO(), stop, monitor=Monitor(), stamp=lambda: next(stamps))
         self.assertEqual(len(calls), 3, 'one push per change; a failed one is retried')
         self.assertEqual((calls[0]['debounce'], calls[0]['spacing']),
                          (sync.LOCAL_DEBOUNCE_SECONDS, sync.LOCAL_SPACING_SECONDS))
+        events = iter([True, True])
+        stop.clear()
+        calls.clear()
+        with mock.patch.object(sync, 'push', side_effect=fake_push), contextlib.redirect_stderr(io.StringIO()):
+            sync._local_pushes(self.env, io.StringIO(), stop, monitor=Monitor(), stamp=lambda: 7)
+        self.assertEqual(calls, [], 'events that change no source (a sync opening the store) push nothing')
 
     def test_invalid_cursor_never_overwrites_a_checkpoint(self):
         for value in (-1, True, '7', None):
