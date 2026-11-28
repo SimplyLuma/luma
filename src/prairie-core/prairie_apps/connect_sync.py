@@ -93,6 +93,9 @@ PASS_BURST = 3
 # Services the hub may name in a change event that a pass can fetch on their
 # own. Any other name, or none, means a whole pass.
 TARGETED_SERVICES = frozenset({"notes", "notes-layout", "photos"})
+# The watch process sends local edits itself (LocalChanges).
+LOCAL_DEBOUNCE_SECONDS = 2.0
+LOCAL_SPACING_SECONDS = 15.0
 
 
 class HubResponseError(ConnectError):
@@ -1116,6 +1119,117 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
         _save_state(state, environment)
 
 
+class LocalChanges:
+    """inotify on exactly the folders push reads (the installs in use, the
+    Photos library and its Screenshots folder, Tide's sources marker).
+
+    Replaces the path unit's static list as the live trigger: systemd watches
+    the parent of every listed path that does not exist and, on any event
+    there, closes and re-adds all of the unit's watches, so a change in a real
+    folder at that moment was lost (measured: 3 of 6 photos added on the
+    Surface never triggered). Folders that appear later are picked up on the
+    next refresh.
+    """
+
+    _IN_NONBLOCK, _IN_CLOEXEC = 0o4000, 0o2000000
+    _MASK = (0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x200)  # modify attrib close_write moved create delete
+
+    def __init__(self, environment: dict[str, str] | None = None) -> None:
+        import ctypes
+        import ctypes.util
+        self.environment = environment
+        self.libc = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
+        self.fd = self.libc.inotify_init1(self._IN_NONBLOCK | self._IN_CLOEXEC)
+        if self.fd < 0:
+            raise OSError(ctypes.get_errno(), "inotify is not available")
+        self.watched: dict[int, tuple[Path, str | None]] = {}
+
+    def wanted(self) -> list[tuple[Path, str | None]]:
+        """(folder, only this name or None for any) for every source."""
+        from .connect_photos import library_directory
+        from .connect_tide import source_marker
+        found = [(directory, None) for directory in source_directories(self.environment)]
+        found.append((library_directory(self.environment) / "Screenshots", None))
+        try:
+            marker = source_marker(self.environment)
+            found.append((marker.parent, marker.name))
+        except Exception:  # Tide's library could not be resolved: nothing to watch
+            pass
+        return found
+
+    def refresh(self) -> None:
+        known = {(str(folder), name) for folder, name in self.watched.values()}
+        for folder, name in self.wanted():
+            if (str(folder), name) in known or not folder.is_dir():
+                continue
+            descriptor = self.libc.inotify_add_watch(self.fd, os.fsencode(folder), self._MASK)
+            if descriptor >= 0:
+                self.watched[descriptor] = (folder, name)
+
+    def wait(self, timeout: float) -> bool:
+        """True once a source changed; False after ``timeout`` with none."""
+        import select
+        import struct
+        ready, _, _ = select.select([self.fd], [], [], timeout)
+        if not ready:
+            return False
+        changed = False
+        while True:
+            try:
+                data = os.read(self.fd, 64 * 1024)
+            except BlockingIOError:
+                break
+            offset = 0
+            while offset + 16 <= len(data):
+                descriptor, mask, _cookie, length = struct.unpack_from("iIII", data, offset)
+                name = data[offset + 16:offset + 16 + length].split(b"\0", 1)[0].decode(errors="replace")
+                offset += 16 + length
+                if mask & 0x8000:  # IN_IGNORED: the folder went away
+                    self.watched.pop(descriptor, None)
+                    continue
+                wanted = self.watched.get(descriptor, (None, None))[1]
+                if wanted is None or name == wanted:
+                    changed = True
+        return changed
+
+    def close(self) -> None:
+        os.close(self.fd)
+
+
+def _local_pushes(environment: dict[str, str] | None, stream, stop, monitor=None,
+                  refresh_seconds: float = 30.0) -> None:
+    """Push local edits from inside the watch process: --debounce 2 and the
+    --spacing 15 budget, as the push service does."""
+    try:
+        monitor = monitor or LocalChanges(environment)
+    except OSError as error:
+        print(f"luma-connect-sync: local changes are left to the timer ({error})", file=sys.stderr)
+        return
+    delay = 60.0
+    pending = False
+    while not stop.is_set():
+        monitor.refresh()
+        pending = monitor.wait(refresh_seconds) or pending
+        if not pending or stop.is_set():
+            continue
+        try:
+            push(environment=environment, out=stream, debounce=LOCAL_DEBOUNCE_SECONDS,
+                 spacing=LOCAL_SPACING_SECONDS)
+            pending, delay = False, 60.0
+        except AuthorisationError as error:
+            print(f"luma-connect-sync: {error}", file=sys.stderr)
+            return
+        except PartialSyncError as error:
+            # The rest went; the service that failed is retried by the timer.
+            print(f"luma-connect-sync: {error}", file=sys.stderr)
+            pending, delay = False, 60.0
+        except ConnectError as error:
+            # Offline, rate-limited or hub trouble: the edit waits on disk.
+            print(f"luma-connect-sync: {error}; local changes retry in {int(delay)}s", file=sys.stderr)
+            stop.wait(delay)
+            delay = min(delay * 2, 1800.0)
+
+
 def _targeted(services, state: dict, scope: str) -> frozenset | None:
     """The services a pass fetches when the hub named only these, or None
     for a whole pass. The quarter-hourly full pull still happens."""
@@ -1144,13 +1258,19 @@ def wake_aware_sleep(seconds: float, *, clock=time.time, monotonic=time.monotoni
 
 
 def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sleep=wake_aware_sleep,
-          rounds: int | None = None) -> int:
-    """Wait on the hub for account changes and sync as soon as one lands."""
+          rounds: int | None = None, local_changes: bool = False) -> int:
+    """Wait on the hub for account changes and sync as soon as one lands.
+    With ``local_changes``, also send this device's edits as they happen."""
     stream = sys.stdout if out is None else out
     http = http or HubClient()
     identity = load_identity(environment)
     if identity is None:
         raise ConnectError("This device is not enrolled with a Connect hub.")
+    if local_changes:
+        import threading
+        stop = threading.Event()
+        threading.Thread(target=_local_pushes, args=(environment, stream, stop),
+                         name="local-changes", daemon=True).start()
     address = hub_url(identity.hub)
     scope = f"{address}|{identity.device_id}"
     after = -1
@@ -1525,7 +1645,7 @@ def main(argv: list[str] | None = None) -> int:
                   force=arguments.force)
             return 0
         if arguments.command == "watch":
-            return watch()
+            return watch(local_changes=True)
         if arguments.command == "status":
             report = status()
             if arguments.json:

@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import unittest
@@ -195,6 +196,51 @@ class WatchTests(unittest.TestCase):
             busy = iter(range(100))
             sync._debounce(lambda: next(busy), 2, 0, naps.append, lambda: 2000.0, self.env)
             self.assertEqual(sum(naps), sync.DEBOUNCE_LONGEST_SECONDS, 'busy sources still go out')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'inotify')
+    def test_local_changes_see_edits_in_the_folders_push_reads_only(self):
+        notes = Path(self.env['XDG_DATA_HOME']) / 'luma' / 'notes'
+        notes.mkdir(parents=True)
+        with mock.patch.dict(os.environ, self.env):
+            monitor = sync.LocalChanges(self.env)
+            self.addCleanup(monitor.close)
+            monitor.refresh()
+            self.assertFalse(monitor.wait(0.2))
+            (Path(self.tmp.name) / 'elsewhere.txt').write_text('x')
+            self.assertFalse(monitor.wait(0.2), 'a change outside the sources is ignored')
+            (notes / 'notes.sqlite3').write_text('x')
+            self.assertTrue(monitor.wait(1))
+            photos = Path(self.tmp.name) / 'Photos'
+            photos.mkdir()
+            with mock.patch('prairie_apps.connect_photos.library_directory', return_value=photos):
+                monitor.refresh()
+                (photos / 'a.png').write_bytes(b'x')
+                self.assertTrue(monitor.wait(1), 'a folder made later is watched after a refresh')
+
+    def test_local_edits_are_pushed_from_the_watch_process_and_retried(self):
+        import threading
+        stop = threading.Event()
+        events = iter([True, False, True, True])
+        class Monitor:
+            def refresh(self):
+                pass
+            def wait(self, timeout):
+                try:
+                    return next(events)
+                except StopIteration:
+                    stop.set()
+                    return False
+        calls = []
+        def fake_push(**kw):
+            calls.append(kw)
+            if len(calls) == 2:
+                raise sync.ConnectError('offline')
+        with mock.patch.object(sync, 'push', side_effect=fake_push), \
+                mock.patch.object(stop, 'wait', return_value=False), contextlib.redirect_stderr(io.StringIO()):
+            sync._local_pushes(self.env, io.StringIO(), stop, monitor=Monitor())
+        self.assertEqual(len(calls), 3, 'one push per change; a failed one is retried')
+        self.assertEqual((calls[0]['debounce'], calls[0]['spacing']),
+                         (sync.LOCAL_DEBOUNCE_SECONDS, sync.LOCAL_SPACING_SECONDS))
 
     def test_invalid_cursor_never_overwrites_a_checkpoint(self):
         for value in (-1, True, '7', None):
