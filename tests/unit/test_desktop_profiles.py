@@ -28,8 +28,10 @@ class DesktopProfiles(unittest.TestCase):
         names = {t.package_name(p) for p in preview}
         self.assertTrue({'luma-relay', 'luma-application-installer', 'luma-apk-metadata', 'prairie-core-apps'}.issubset(names))
         self.assertTrue({'luma-android-runtime', 'luma-android-images'}.issubset(names))
-        for name in ['wine-luma-relay-explorer', 'luma-cast', 'luma-cast-googlecast', 'luma-cast-backend-common', 'luma-cast-dlna', 'luma-cast-miracast']:
-            self.assertNotIn(name, names)
+        self.assertNotIn('wine-luma-relay-explorer', names)
+        # Casting is a preview capability on ARM too: every Luma Cast backend is selected.
+        self.assertTrue({'luma-cast', 'luma-cast-googlecast', 'luma-cast-backend-common', 'luma-cast-dlna',
+                         'luma-cast-miracast'}.issubset(names))
 
     def test_preview_filters_fedora_packages_and_shared_roles(self):
         fedora = t.packages(ROOT, 'aarch64', fedora=True, profile_name='arm-preview')
@@ -67,7 +69,7 @@ class DesktopProfiles(unittest.TestCase):
 
     def test_capabilities_describe_preview_honestly(self):
         self.assertEqual(t.capabilities(ROOT, 'aarch64', 'arm-preview')['capabilities'],
-                         dict(desktop=True, android_apps=True, windows_apps=False, casting=False, phone=True))
+                         dict(desktop=True, android_apps=True, windows_apps=False, casting=True, phone=True))
 
     def test_shell_environment_passes_profile_and_rejects_x86(self):
         env = {**os.environ, 'LUMA_TARGET_ARCHITECTURE': 'aarch64', 'LUMA_OS_PROFILE': 'arm-preview'}
