@@ -147,7 +147,7 @@ def graded_pictures(root: Path) -> None:
         if texture is None:
             texture = sources[photo["image"]] = Gdk.Texture.new_from_filename(str(PICTURES / f"{photo['image']}.webp"))
         w, h = texture.get_width(), texture.get_height()
-        scale = min(1.0, 1280 / w)   # enough for a 1080 screen's colours; quick to make
+        scale = min(1.0, 640 / w)   # covers are 400 wide (432 lifted); the full-screen pictures are not measured
         w, h = round(w * scale), round(h * scale)
         snapshot = Gtk.Snapshot()
         snapshot.push_color_matrix(*_look_matrix(*look(photo["id"])))

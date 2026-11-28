@@ -252,7 +252,7 @@ The TV Photos mockup draws its covers, source cards and transport items as divs 
 
 ## TV transport glyphs (tv-transport-lucide-glyphs)
 
-The TV mockups draw their own filled play, pause, previous and next shapes. LumaUI's transport draws Lucide's (`play-filled`, `pause-filled`, `skip-back`, `skip-forward`, through `MediaGlyph`), whose ink is a little larger at the same size. Only those glyphs' size, on tv-photos.
+The TV mockups draw their own filled play, pause, previous and next shapes. LumaUI's transport draws Lucide's (`play-filled`, `pause-filled`, `skip-back`, `skip-forward`, through `MediaGlyph`), whose ink is a little larger at the same size, and so changes the ground a filled glyph's colour is read against. Only those glyphs' size and sampled colour, on tv-photos.
 
 ## TV Photos over the room (tv-photos-room-material)
 

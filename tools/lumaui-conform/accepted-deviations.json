@@ -1072,10 +1072,10 @@
     {
       "id": "tv-transport-lucide-glyphs",
       "doc": "lumaui-deviations.md: TV transport glyphs (tv-transport-lucide-glyphs)",
-      "reason": "The mockup draws its own filled play, pause, previous and next shapes; LumaUI draws Lucide's (play-filled, pause-filled, skip-back, skip-forward), whose ink is a little larger at the same size.",
+      "reason": "The mockup draws its own filled play, pause, previous and next shapes; LumaUI draws Lucide's (play-filled, pause-filled, skip-back, skip-forward), whose ink is a little larger at the same size; a filled glyph's larger ink also changes the ground its colour is read against.",
       "apps": ["tv-photos"],
       "subject": "^icon (play|pause|skip-back|skip-forward)$",
-      "prop": "^size$"
+      "prop": "^(size|colour)$"
     },
     {
       "id": "tv-photos-room-material",
