@@ -640,6 +640,20 @@ it closes; outside TV posture dialogs are exactly as on the desktop.
 Nothing here is per dialog: a new `ModalDialog` with buttons gets all of it.
 A dialog without buttons (Luma Search) keeps its own presentation.
 
+### Status on the bar
+
+A Shell status cell that appears while something wants attention — Connect
+Sync's cloud (Needs a look), the cell for apps drawing over other apps —
+sits on the TV bar left of the weather | time cluster, placed through
+`TvPresentation.addStatus()` (`tv.js`, gnome-shell `0412`). Its glyph is the
+weather glyph's size (30 units, 60 px at 4K), on a key of the cluster's
+height that lights while the remote is on it. Right past the last tab
+reaches the cells, then the cluster; Left from the cluster comes back. OK
+presses the cell, which opens its own TV page. A cell with `setTvGlyph(px)`
+redraws itself at that size (the overlay cell's ringed icons); otherwise
+every icon in it takes it as `icon_size`. The privacy indicators (camera,
+microphone, sharing) live in the desktop panel, which a TV hides.
+
 ### The login screen
 
 A TV signs in on its own (autologin), so the login screen shows only after a
