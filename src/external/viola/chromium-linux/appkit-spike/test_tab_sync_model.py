@@ -319,6 +319,24 @@ class TabSyncModelTest(unittest.TestCase):
         self.a.edit(loaded)
         self.assertEqual(next(iter(self.a.outbox[-1]['t'].values()))['title'][0], 'Luma')
 
+    def test_local_pages_stay_local(self):
+        self.a.edit(lambda org: space_of(org, 'personal')['today'].append(tab('f1', 'file:///home/me/secret.html')))
+        self.assertEqual(self.a.outbox, [])
+        exchange(self.a, self.b)
+        self.assertNotIn('f1', self.b.section())
+        self.assertIn('f1', self.a.section())          # kept here by the projection
+
+        def middle(org):
+            today = space_of(org, 'personal')['today']
+            local = next(t for t in today if t['id'] == 'f1')
+            today.remove(local)
+            today.insert(1, local)
+        self.a.edit(middle)
+        place = self.a.section().index('f1')
+        self.b.edit(lambda org: space_of(org, 'personal')['today'].append(tab('b2')))
+        exchange(self.a, self.b)
+        self.assertEqual(self.a.section().index('f1'), place)      # a remote change doesn't move it
+
     def test_between(self):
         keys = [between(None, None)]
         for _ in range(200):

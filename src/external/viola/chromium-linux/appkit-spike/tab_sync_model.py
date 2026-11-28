@@ -61,6 +61,11 @@ def _bounded(field, value):
     return value
 
 
+def syncable_url(url):
+    """Web pages travel; a file, data or extension page on this device means nothing (or too much) elsewhere."""
+    return url == 'about:blank' or url.startswith(('https://', 'http://'))
+
+
 def placeholder_title(title, url):
     """The engine shows the address as the title until the page names itself: not worth sending."""
     if not title:
@@ -236,6 +241,8 @@ class Model:
             for key, values in current[kind].items():
                 before = shadow[kind].get(key)
                 exists = key in self.state[kind]
+                if kind == 't' and not syncable_url(values['url']):
+                    continue        # stays on this device; a synced tab keeps its last web address elsewhere
                 if not exists or (not self.alive(kind, key) and before is None):
                     # New here, or reopened here (a closed tab restored with its identity).
                     for field in fields:
@@ -261,7 +268,13 @@ class Model:
                             continue    # gone without being closed (a sanitized or lost row): not a close
                     self._set(kind, key, 'alive', False, stamp(), changed)
         for name, sequence in current['seq'].items():
-            if sequence != shadow['seq'].get(name) or any(
+            if name not in ('spaces', 'profiles'):
+                # Tabs that stay on this device (local pages) neither take nor move a key.
+                sequence = [key for key in sequence if key in self.state['t']]
+                before = [key for key in shadow['seq'].get(name) or [] if key in self.state['t']]
+            else:
+                before = shadow['seq'].get(name)
+            if sequence != before or any(
                     key not in shadow['t'] and key not in shadow['s'] and key not in shadow['p'] for key in sequence):
                 kind = 's' if name == 'spaces' else 'p' if name == 'profiles' else 't'
                 self._reorder(kind, name, sequence, stamp, changed)
@@ -316,10 +329,16 @@ class Model:
         local = extract(organization)
         now = int(self.now())
 
-        def ordered(kind, keys, local_positions):
+        def ordered(kind, keys, local_positions, after=None):
+            # Keyed entries by key; one without a key (a page that stays on this device) right after the keyed
+            # entry it follows here, so it keeps its place.
             def sort_key(key):
                 order = self.get(kind, key, 'order')
-                return (0, order, key) if order else (1, local_positions.get(key, 1 << 30), key)
+                if order:
+                    return (order, 0, 0, key)
+                if after is not None:
+                    return (after.get(key, ''), 1, local_positions.get(key, 1 << 30), key)
+                return ('~', 1, local_positions.get(key, 1 << 30), key)
             return sorted(keys, key=sort_key)
 
         # Profiles.
@@ -375,9 +394,16 @@ class Model:
                     local_tabs.setdefault(tab.get('id'), tab)
         containers = {}
         positions = {}
+        follows = {}
         for name, sequence in local['seq'].items():
+            previous = ''
             for index, key in enumerate(sequence):
                 positions[key] = index
+                order = self.get('t', key, 'order') if key in self.state['t'] else None
+                if order and self.alive('t', key):
+                    previous = order
+                elif key not in self.state['t']:
+                    follows[key] = previous
         def place(home, section):
             home = home if isinstance(home, str) else ''
             kind, _, owner = home.partition(':')
@@ -402,7 +428,7 @@ class Model:
         for (home, section), keys in containers.items():
             kind, _, owner = home.partition(':')
             target = profiles_by_id[owner]['favorites'] if kind == 'p' else spaces_by_id[owner][section]
-            for key in ordered('t', keys, positions):
+            for key in ordered('t', keys, positions, follows):
                 tab = copy.deepcopy(local_tabs.get(key)) or {
                     'id': key, 'createdAt': float(now), 'lastAccessed': 0.0, 'keepActive': False,
                     'miniPlayerExcluded': False, 'muted': False, 'openerTabId': None}
