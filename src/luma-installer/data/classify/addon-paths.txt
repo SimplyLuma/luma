@@ -164,6 +164,9 @@
 /usr/lib/*/nemo/extensions-* nemo
 /usr/lib*/qt*/plugins/dolphin/* dolphin
 /usr/lib/*/qt*/plugins/dolphin/* dolphin
+/usr/lib*/vlc/plugins/* vlc
+/usr/lib/*/vlc/plugins/* vlc
+/usr/share/vlc/* vlc
 /usr/lib*/qt*/plugins/kf*/kfileitemaction/* dolphin
 /usr/lib/*/qt*/plugins/kf*/kfileitemaction/* dolphin
 
@@ -179,6 +182,9 @@
 /etc/httpd/conf.modules.d/*
 /usr/lib/*/samba/vfs/*
 /usr/lib*/samba/vfs/*
+# Galera's wsrep provider, loaded by the MariaDB and MySQL servers
+/usr/lib/galera/*
+/usr/lib*/galera/*
 /usr/lib/*/samba/ldb/*
 /usr/lib*/samba/ldb/*
 /usr/lib*/libvirt/connection-driver/*
@@ -217,6 +223,7 @@
 /etc/apache2/sites-available/*
 /etc/httpd/conf.d/*
 /etc/nginx/conf.d/*
+/etc/nginx/default.d/*
 /etc/nginx/sites-available/*
 /etc/lighttpd/conf-available/*
 /etc/*/apache.conf
@@ -253,3 +260,8 @@ org.freedesktop.*notifications*.service
 /usr/lib/*/emerald/*.so
 /usr/lib*/qt*/plugins/org.kde.kdecoration*/*
 /usr/lib/*/qt*/plugins/org.kde.kdecoration*/*
+# KWin's effects, scripts, decorations and their settings
+/usr/lib*/qt*/plugins/kwin/*
+/usr/lib/*/qt*/plugins/kwin/*
+/usr/lib*/qt*/plugins/kpackage/packagestructure/kwin_*
+/usr/lib/*/qt*/plugins/kpackage/packagestructure/kwin_*

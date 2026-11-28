@@ -1227,8 +1227,13 @@ class BlindAuditRules(unittest.TestCase):
                          "/etc/lighttpd/conf-available/90-javascript-alias.conf",
                          "/usr/share/lintian/overrides/javascript-common")
         self.assertEqual(run(common).kind, c.WORKSPACE)
+        # a web application's own code configured into the server goes with the server (ADR rule 1)
         web = package("phpmyadmin", "/etc/phpmyadmin/apache.conf", "/usr/share/phpmyadmin/index.php")
-        self.assertNotIn(c.SYSTEM_MODULE, (run(web).kind,) + run(web).choices)
+        self.assertEqual(run(web).kind, c.SYSTEM_MODULE)
+        roundcube = package("roundcubemail", "/etc/httpd/conf.d/roundcubemail.conf",
+                            "/etc/nginx/default.d/roundcubemail.conf", "/usr/share/roundcubemail/index.php",
+                            "/usr/share/roundcubemail/program/js/app.js", family="rpm")
+        self.assertEqual(run(roundcube).kind, c.SYSTEM_MODULE)
 
     def test_initramfs_tools_helpers_are_not_hooks(self):
         helpers = package("initramfs-tools-bin", "/usr/lib/initramfs-tools/bin/gcc_s1-stub",
@@ -1261,6 +1266,77 @@ class BlindAuditRules(unittest.TestCase):
         # nothing to ask: a plain command-line tool, and packages the image provides
         self.assertFalse(run(package("jq", "/usr/bin/jq")).ask)
         self.assertFalse(run(package("python3-plain", "/usr/lib/python3/dist-packages/plain.py")).ask)
+
+
+
+class AuditRoundSeven(unittest.TestCase):
+    """Rules from the round-7 blind audit (one rule each, no per-package overrides)."""
+
+    def test_system_wide_configuration_only(self):
+        policy = package("selinux-policy-targeted", "/etc/selinux/targeted/seusers", "/etc/dnf/protected.d/x.conf",
+                         "/usr/share/selinux/targeted/base.lst", "/var/lib/selinux/targeted/active/commit_num",
+                         depends=("selinux-policy",), family="rpm")
+        self.assertEqual(run(policy).kind, c.SYSTEM_MODULE)
+        setup = package("setup", "/etc/passwd", "/etc/group", "/etc/profile", "/etc/services", "/run/motd",
+                        "/usr/lib/motd", "/usr/lib/sysusers.d/setup.conf", "/usr/lib/tmpfiles.d/setup.conf",
+                        "/usr/share/licenses/setup/COPYING", family="rpm")
+        self.assertEqual(run(setup).kind, c.SYSTEM_MODULE)
+        root = package("rootfiles", "/root/.bashrc", "/root/.bash_profile", "/usr/lib/tmpfiles.d/rootfiles.conf",
+                       "/usr/share/rootfiles/.bashrc", family="rpm")
+        self.assertEqual(run(root).kind, c.SYSTEM_MODULE)
+
+    def test_initramfs_configuration_and_installer_are_boot_chain(self):
+        config = package("dracut-config-generic", "/usr/lib/dracut/dracut.conf.d/02-generic-image.conf",
+                         depends=("dracut",), family="rpm")
+        self.assertEqual(run(config).kind, c.SYSTEM_MODULE)
+        self.assertEqual(run(package("dracut-install", "/usr/lib/dracut/dracut-install")).kind, c.SYSTEM_MODULE)
+
+    def test_window_manager_plugins_with_libraries_are_a_choice(self):
+        common = package("kwin-common", "/usr/lib/x86_64-linux-gnu/libkwin.so.5",
+                         "/usr/lib/x86_64-linux-gnu/qt5/plugins/kwin/effects/configs/kwin_blur_config.so",
+                         "/usr/lib/x86_64-linux-gnu/qt5/plugins/kwin/effects/plugins/blur.so")
+        result = run(common)
+        self.assertEqual(result.kind, c.CHOICE)
+        self.assertIn(c.SYSTEM_MODULE, result.choices)
+
+    def test_package_manager_plugins_take_its_choice(self):
+        plugins = package("dnf5-plugins", "/usr/lib64/dnf5/plugins/builddep_cmd_plugin.so",
+                          "/usr/lib64/dnf5/plugins/copr_cmd_plugin.so", "/usr/share/man/man8/dnf5-copr.8.gz",
+                          depends=("dnf5", "libdnf5"), family="rpm")
+        result = run(plugins)
+        self.assertEqual(result.kind, c.CHOICE)
+        self.assertEqual(set(result.choices), {c.WORKSPACE, c.SYSTEM_TOOL})
+
+    def test_lock_screen_greeter_is_a_marker(self):
+        locker = package("kscreenlocker", "/usr/lib64/libKScreenLocker.so.6", "/usr/libexec/kscreenlocker_greet",
+                         family="rpm")
+        result = run(locker)
+        self.assertIn(c.SYSTEM_MODULE, (result.kind,) + result.choices)
+
+    def test_galera_provider_goes_with_the_database_server(self):
+        galera = package("galera-4", "/usr/lib/galera/libgalera_smm.so", "/usr/lib/libgalera_smm.so")
+        result = run(galera)
+        self.assertIn(c.SYSTEM_MODULE, (result.kind,) + result.choices)
+
+    def test_fedora_libnl_commands_are_a_choice(self):
+        tools = package("wpan-tools", "/usr/bin/iwpan", "/usr/bin/wpan-ping", depends=("libnl3", "glibc"), family="rpm")
+        result = run(tools)
+        self.assertEqual(result.kind, c.CHOICE)
+        self.assertIn(c.SYSTEM_TOOL, result.choices)
+
+    def test_vlc_interface_plugins_are_vlc_add_ons(self):
+        core = package("libvlccore9", "/usr/lib/x86_64-linux-gnu/libvlccore.so.9", fields={"Source": "vlc"})
+        skins = package("vlc-plugin-skins2", "/usr/bin/svlc", "/usr/lib/x86_64-linux-gnu/vlc/plugins/gui/libskins2_plugin.so",
+                        "/usr/share/vlc/skins2/default.vlt", "/usr/share/vlc/skins2/winamp2.xml",
+                        depends=("libvlccore9",), fields={"Source": "vlc"})
+        result = run(skins, core)
+        self.assertEqual((result.kind, result.add_on_of), (c.APPLICATION, "vlc"))
+        qt = package("vlc-plugin-qt", "/usr/bin/qvlc", "/usr/lib/x86_64-linux-gnu/vlc/plugins/gui/libqt_plugin.so",
+                     depends=("libvlccore9",), fields={"Source": "vlc"})
+        result = run(qt, core)
+        self.assertEqual((result.kind, result.add_on_of), (c.APPLICATION, "vlc"))
+        self.assertIsNone(c._application_served(c.Request(package("vlc-bin", "/usr/bin/vlc", fields={"Source": "vlc"})),
+                                                ["/usr/bin/vlc"]))
 
 
 if __name__ == "__main__":

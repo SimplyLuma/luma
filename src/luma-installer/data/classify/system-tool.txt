@@ -95,6 +95,8 @@ libext2fs*
 libe2p*
 libbtrfs*
 libnl-*
+libnl3
+libnl3-*
 libmnl*
 libnftnl*
 libnftables*

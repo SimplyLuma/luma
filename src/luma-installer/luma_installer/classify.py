@@ -54,7 +54,7 @@ KINDS = (APPLICATION, CONSOLE_APPLICATION, WORKSPACE, SYSTEM_MODULE, SYSTEM_TOOL
          DEVICE_REQUEST, SOURCE, CHOICE)
 
 # The rules' version: recorded in curated lists, reports and records.
-CLASSIFIER_VERSION = "2026.11.25.4"
+CLASSIFIER_VERSION = "2026.11.28.1"
 
 # How the request arrived (section 2, rule 7).
 COMMAND = "command"            # apt/dnf typed or run by the person's own script
@@ -273,7 +273,8 @@ SYSTEM_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
                           "/usr/lib/systemd/system-sleep/*", "/lib/systemd/system-sleep/*",
                           "/usr/share/plymouth/*", "/usr/lib/plymouth/*")),
     ("boot chain files", ("/boot/*", "/usr/lib/grub/*", "/usr/share/grub/*", "/usr/lib/efi/*", "/usr/lib/shim/*",
-                          "/usr/lib/EXTLINUX/*", "/usr/lib/systemd/boot/*")),
+                          "/usr/lib/EXTLINUX/*", "/usr/lib/systemd/boot/*", "/usr/lib/dracut/dracut.conf.d/*",
+                          "/etc/dracut.conf.d/*", "/usr/lib/dracut/dracut-install", "/usr/lib/dracut/dracut-*.sh")),
     ("a display manager's greeter or theme", ("/usr/share/xgreeters/*", "/usr/share/lightdm/lightdm.conf.d/*",
                                               "/etc/lightdm/*", "/usr/share/sddm/themes/*", "/etc/sddm.conf.d/*",
                                               "/usr/lib/sddm/sddm.conf.d/*")),
@@ -295,11 +296,18 @@ STRONG_MARKERS = ("system service", "kernel modules", "DKMS", "firmware", "boot 
 # System-wide configuration a package may consist of alone (ADR rule 1): a system module.
 SYSTEM_CONFIGURATION = ("/etc/krb5.conf", "/etc/krb5.conf.d/*", "/etc/security/*", "/etc/ssh/*",
                         "/etc/issue.d/*", "/etc/motd.d/*", "/usr/lib/motd.d/*",
-                        "/etc/environment.d/*", "/usr/lib/environment.d/*", "/etc/ld.so.conf.d/*", "/etc/login.defs")
+                        "/etc/environment.d/*", "/usr/lib/environment.d/*", "/etc/ld.so.conf.d/*", "/etc/login.defs",
+                        "/etc/selinux/*", "/usr/share/selinux/*", "/var/lib/selinux/*",
+                        "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/gshadow", "/etc/subuid", "/etc/subgid",
+                        "/etc/shells", "/etc/services", "/etc/protocols", "/etc/profile", "/etc/bashrc",
+                        "/usr/lib/sysusers.d/*", "/usr/lib/motd", "/root/*")
 # Login-shell snippets: every shell reads them, the workspace's too. Alone (a prompt, completion
 # loading, a default editor) they configure the person's shell; beside system state (tmpfiles.d)
 # or other system-wide configuration they are part of it.
 SHELL_CONFIGURATION = ("/etc/profile.d/*",)
+WEB_CODE = (".php", ".py", ".pl", ".cgi", ".rb")
+# Plugin folders of the package managers: a plugin takes its manager's choice (ADR rule 2).
+PACKAGE_MANAGER_PLUGINS = re.compile(r"^/usr/lib(64)?/(lib)?(dnf5?|zypp|apt)/plugins?/|/dnf-plugins/")
 # Files that never change what a package is: documentation and licences.
 DOCUMENTATION = ("/usr/share/doc/*", "/usr/share/doc-base/*", "/usr/share/man/*", "/usr/share/info/*",
                  "/usr/share/locale/*", "/usr/share/lintian/*", "/usr/share/bug/*", "/usr/share/licenses/*")
@@ -638,14 +646,17 @@ def _system_markers(package: PackageInfo, facts: "_Facts | None" = None, owner: 
         found.append(f"package manager configuration: {payload[0]} ({package.name})")
     plugins = [path for path in payload if _system_plugin(path, web=False)]
     web = [path for path in payload if _matches(path, data_sections("addon-paths.txt").get("web-server", ()))]
-    if plugins or (web and units):  # a web-server snippet counts only beside the server's own module or a service
+    # a web application's own code (phpmyadmin, roundcubemail: /usr/share/<name>/*.php) configured into the server
+    web_code = [path for path in payload if f"/{package.name}/" in path and path.endswith(WEB_CODE)]
+    if plugins or (web and (units or web_code)):  # a web-server snippet beside data alone (javascript-common) does not
         found.append(f"a plugin or configuration of a system daemon: {(plugins or web)[0]} ({package.name})")
     config = [path for path in package.files if not _matches(path, DOCUMENTATION)]
     system = [path for path in config if _matches(path, SYSTEM_CONFIGURATION)]
     shell = [path for path in config if _matches(path, SHELL_CONFIGURATION)]
     state = [path for path in config if path.startswith("/usr/lib/tmpfiles.d/")]
     if (system or (shell and state)) and \
-            all(path.startswith(("/etc/", "/usr/lib/tmpfiles.d/")) or _matches(path, SYSTEM_CONFIGURATION)
+            all(path.startswith(("/etc/", "/run/", "/usr/lib/tmpfiles.d/")) or _matches(path, SYSTEM_CONFIGURATION)
+                or _matches(path, PACKAGE_MANAGER_CONFIG) or Path(path).name.startswith(".")
                 or (path.startswith("/usr/share/") and path.endswith(".sh")) for path in config):
         first = (system or shell)[0]
         found.append(f"system-wide configuration only: {first} ({package.name})")
@@ -998,7 +1009,8 @@ def _with_defaults(result: Classification) -> Classification:
     return dataclasses.replace(result, default=default, ask=ask, notice=notice)
 
 
-GREETER_FILES = ("/usr/share/xgreeters/*", "/usr/share/xsessions/*", "/usr/share/wayland-sessions/*")
+GREETER_FILES = ("/usr/share/xgreeters/*", "/usr/share/xsessions/*", "/usr/share/wayland-sessions/*",
+                 "/usr/libexec/kscreenlocker_greet", "/usr/lib/*/libexec/kscreenlocker_greet")
 
 
 def _ask_for_markers(request: Request, result: Classification) -> Classification:
@@ -1383,21 +1395,26 @@ def _classify(request: Request) -> Classification:
     manager = _any(own_payload, data_sections("addon-paths.txt").get("window-managers", ()))
     if manager and not any(path.startswith(BIN_DIRECTORIES) and not _matches(path, data_sections(
             "addon-paths.txt").get("window-managers", ())) and Path(path).name not in {Path(program).name for program, _ in programs}
-                           for path in own_payload) and (any(path.startswith(BIN_DIRECTORIES) for path in manager) or
-                                                         not any(SHARED_LIBRARY.match(path) for path in own_payload)):
+                           for path in own_payload):
         facts.flag(DESKTOP_COMPONENT)
         facts.because(f"a window manager or its decorator or plugin ({manager[0]}): a desktop component")
         if application:
             return result(CHOICE, choices=(SYSTEM_MODULE, APPLICATION))
+        if not any(path.startswith(BIN_DIRECTORIES) for path in manager) and \
+                any(SHARED_LIBRARY.match(path) for path in own_payload):
+            return result(CHOICE, choices=(WORKSPACE, SYSTEM_MODULE))  # with libraries a person may link (kwin-common)
         return result(SYSTEM_MODULE, fallback="layering, labelled and asked")
 
     # An application's data or plugin package: no programs of its own, made for one
     # application (added to its tree), one desktop component, or one system module.
     native_scope = bool(_add_on_scope(top.files)[0])  # a device add-on by its paths stays one (themes, Files extensions)
     own_signals = markers.get(top.name) or _session_daemon([top], []) or _any(top.files, UNIT_FILES)
-    host_app = None if application or native_scope or own_signals else _application_served(request, own_payload)
+    borrowed = application and not any(entry.no_display is not True and not entry.terminal for entry in top.desktop)
+    host_app = None if (application and not borrowed) or native_scope or own_signals else \
+        _application_served(request, own_payload)
     if host_app is not None and host_app[0] in (top.name, _source(top)) and not ADD_ON_NAME.match(top.name) and \
-            (host_app[0] == top.name or (host_app[1] != "system" and not _window_of(request, host_app[0]))):
+            (host_app[0] == top.name or (host_app[1] != "system" and not _window_of(request, host_app[0]) and
+                                         host_app[0] not in _known_hosts())):
         host_app = None  # a package is not its own add-on (tumbler and its tumbler-common)
     if host_app is not None:
         name, kind = host_app
@@ -1719,6 +1736,11 @@ def _member_names(request: Request) -> set[str]:
     return names
 
 
+def _known_hosts() -> set[str]:
+    """Applications with a window whose plugin folders addon-paths.txt [application] names."""
+    return {line.rpartition(" ")[2].strip() for line in data_sections("addon-paths.txt").get("application", ())}
+
+
 def _application_served(request: Request, payload: list[str]) -> tuple[str, str] | None:
     """(owner, 'application'|'desktop'|'system') when the top-level package is data or plugins
     made for one owner and has no programs or libraries of its own to link:
@@ -1736,6 +1758,10 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
         return affix.group(1), "application"  # translations only (locale files): the application's
     if affix and not payload and _window_of(request, affix.group(1)):
         return affix.group(1), "application"  # only schemas and metadata of an application with a window
+    if payload:  # an interface plugin's start command named after its host (vlc's qvlc, svlc) is the host's
+        hosts = _known_hosts()
+        payload = [path for path in payload if not (path.startswith(BIN_DIRECTORIES) and any(
+            Path(path).name != host and Path(path).name.endswith(host) for host in hosts if len(host) > 2))]
     if not payload or any(path.startswith(BIN_DIRECTORIES) for path in payload):
         return None
     if any(SHARED_LIBRARY.match(path) for path in payload):
@@ -1808,6 +1834,11 @@ def _front_end_part(request: Request, own: list[PackageInfo]) -> tuple[str, str]
     package-manager front end of its source (or a hook on the package-manager service)."""
     top = request.package
     managers = data_sections("system-tool.txt").get("package-managers", ())
+    payload = [path for path in _payload(top) if "/.build-id/" not in path]
+    plugins = [path for path in payload if PACKAGE_MANAGER_PLUGINS.search(path)]
+    manager = next((name for name in top.depends if _matches(name, managers)), "")
+    if manager and plugins and 2 * len(plugins) >= len(payload):
+        return "command", manager  # dnf5-plugins: plugins loaded by the package manager itself
     if _matches(top.name, managers) or any(_matches(name, managers) for name in top.depends
                                            if not _matches(name, ("PackageKit*", "packagekit*", "libpackagekit*"))) or \
             any(SHARED_LIBRARY.match(path) for path in top.files) or host_provided(top.name, top.family) or \
