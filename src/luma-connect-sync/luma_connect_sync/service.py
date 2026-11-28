@@ -167,6 +167,7 @@ class Service(OverviewMethods):
 
     def worker(self) -> None:
         self._rate_at, self._rate_count = 0.0, 0
+        offline = 0                         # cycles in a row that couldn't reach the Hub
         while not self.stop.is_set():
             self._log_rate()
             try:
@@ -181,7 +182,10 @@ class Service(OverviewMethods):
             self.portal.flush()
             # Woken by the Hub (another device changed something), an app closing,
             # an install or removal here, or a D-Bus call; otherwise a local look every 5 minutes.
-            woke = self.wake.wait(300)
+            # Couldn't reach the Hub: try again soon, further apart each time (10 s, 20 s ... 5 min, with jitter),
+            # not only at the next 5-minute look; a poor link otherwise looked like a service doing nothing.
+            offline = offline + 1 if self.sync is not None and self.sync.last.get("state") == "offline" else 0
+            woke = self.wake.wait(min(300.0, 10.0 * 2 ** min(offline - 1, 5)) * random.uniform(0.8, 1.2) if offline else 300)
             self.wake.clear()
             if woke:
                 deadline = time.monotonic() + BURST_MAX

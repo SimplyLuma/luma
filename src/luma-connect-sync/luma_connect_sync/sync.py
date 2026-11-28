@@ -23,7 +23,7 @@ from . import apps, appdata, camera, portal_secrets, profile, sessions, settings
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
-from .hub import Hub, HubError, Offline, load_registration
+from .hub import OFFLINE, Hub, HubError, Offline, load_registration
 from .keystore import KeystoreError, open_keystore
 
 log = logging.getLogger("luma-connect-sync")
@@ -260,7 +260,7 @@ class Sync:
                     self.engine.refresh_zones()
                     self.listed_seq = seq_at_start
             except Offline as error:
-                return self._record("offline", str(error))
+                return self._offline(error)
             except HubError as error:
                 if error.status == 401:
                     return self._record("revoked", "This device was removed from Luma Connect.")
@@ -311,7 +311,7 @@ class Sync:
                     self._remember_devices()
                     self.apps_cycle.run()
             except Offline as error:
-                return self._record("offline", str(error))
+                return self._offline(error)
             except HubError as error:
                 if error.code == "quota":
                     return self._record("attention", "New changes stay on this device until there's room.", code="quota")
@@ -342,7 +342,7 @@ class Sync:
             if self.sessions.take_arrived():
                 self.emit("ContinueOfferChanged")
         except Offline as error:
-            return self._record("offline", str(error))
+            return self._offline(error)
         except HubError as error:
             if error.status == 429:
                 return self._record("syncing", str(error), code="rate_limited")
@@ -386,6 +386,10 @@ class Sync:
             raise
         except Exception:  # noqa: BLE001
             log.exception("camera: the cycle failed")
+
+    def _offline(self, error: Exception) -> dict:
+        """The Hub couldn't be reached: said so in the status ("Paused" with this line in Settings), never silence."""
+        return self._record("offline", OFFLINE + " Sync tries again on its own.", reason=str(error))
 
     def _record(self, state: str, detail: str, **extra) -> dict:
         prev = self.local.get("last", {})
@@ -579,10 +583,20 @@ class Sync:
         last = dict(self.local.get("last", {}))
         settings = self.settings()
         try:
-            hub = {} if not self.account.activated() else \
-                self.account.state(fresh=False) if self.account._state else self.account.state()
+            if not self.account.activated():
+                hub = {}
+            elif self.account._state or last.get("state") == "offline":
+                # Offline: what was last known (a fetch here would hold Settings for the length of a timeout).
+                hub = self.account._state or self.local.get("account_seen", {})
+            else:
+                hub = self.account.state()
         except (Offline, HubError):
-            hub = {}
+            hub = self.local.get("account_seen", {})
+        if hub and hub is not self.local.get("account_seen"):
+            seen = {"epoch": hub.get("epoch"), "usage": hub.get("usage") or {},
+                    "devices": [{"device": d.get("device"), "state": d.get("state")} for d in hub.get("devices", [])]}
+            if seen != self.local.get("account_seen"):
+                self.local.put("account_seen", seen)
         usage = hub.get("usage") or {}
         state = last.get("state", "syncing")
         attention = None
