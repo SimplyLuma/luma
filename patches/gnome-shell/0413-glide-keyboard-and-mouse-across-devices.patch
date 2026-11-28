@@ -7,7 +7,7 @@ Subject: [PATCH] Glide: the edge picker and session pills for keyboard and
 luma-glide (org.projectluma.Glide1, ADR-063) carries keyboard and mouse
 to the person's other Luma devices. This draws its part in the Shell:
 pressure barriers on the outer edges of the monitor layout while it has
-a device to offer, a lens on the edge that grows with the push, and at
+a device to offer, a glow on the edge that grows with the push, and at
 the threshold "What are we connecting to?" (a card on the edge, a bottom
 drawer on a phone or tablet, a list on a TV). A pick arms that edge
 through Start(), folds the card into it, warps the pointer onto the edge
@@ -24,10 +24,10 @@ Shell watches the name and starts when it appears.
  data/gnome-shell-theme.gresource.xml |    1 +
  data/theme/luma-glide.css            |  130 +++
  js/js-resources.gresource.xml        |    1 +
- js/ui/lumaGlide.js                   | 1496 ++++++++++++++++++++++++++
+ js/ui/lumaGlide.js                   | 1462 ++++++++++++++++++++++++++
  js/ui/lumaNotificationBeacon.js      |   33 +-
  js/ui/main.js                        |   13 +
- 6 files changed, 1669 insertions(+), 5 deletions(-)
+ 6 files changed, 1635 insertions(+), 5 deletions(-)
  create mode 100644 data/theme/luma-glide.css
  create mode 100644 js/ui/lumaGlide.js
 
@@ -193,10 +193,10 @@ index a189aa1..9b9cc82 100644
      <file>ui/lumaConnectSyncRestore.js</file>
 diff --git a/js/ui/lumaGlide.js b/js/ui/lumaGlide.js
 new file mode 100644
-index 0000000..28ee130
+index 0000000..705a84c
 --- /dev/null
 +++ b/js/ui/lumaGlide.js
-@@ -0,0 +1,1496 @@
+@@ -0,0 +1,1462 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Glide (ADR-063): keyboard and mouse across the person's own Luma devices.
 +//
@@ -205,8 +205,8 @@ index 0000000..28ee130
 +//
 +// - Pressure barriers on the outer edges of the monitor layout, while Glide
 +//   has a device to offer and the session is open. A push into one grows a
-+//   lens on the edge (the bulge) at the pointer.
-+// - At the threshold the lens pops into the picker, "What are we connecting
++//   glow on the edge (the bulge) at the pointer.
++// - At the threshold the glow pops into the picker, "What are we connecting
 +//   to?": a card on that edge (a bottom drawer on a phone or tablet, a TV
 +//   list on a TV). The pick asks luma-glide to arm that edge, the card folds
 +//   into it, and the pointer is warped onto the edge and nudged into Mutter's
@@ -314,10 +314,8 @@ index 0000000..28ee130
 +const NUDGE_TRIES = 3;
 +const NUDGE_WAIT_MS = 200;
 +
-+// The accent (the shell's --acc) and the bulge's thinned lip material.
++// The accent (the shell's --acc).
 +const ACCENT = {dark: [115, 176, 238], light: [43, 126, 201]};
-+const LENS_FILL = {dark: [32, 33, 36, 0.43], light: [236, 238, 241, 0.8]};
-+const LENS_RIM = {dark: [255, 255, 255, 0.16], light: [255, 255, 255, 0.9]};
 +
 +// Glyphs: Lucide in Prairie (lumaui-*), with the Shell's own copies as the
 +// fallback where Prairie has none (luma-sync-* ship with the Shell).
@@ -531,33 +529,12 @@ index 0000000..28ee130
 +    cr.restore();
 +}
 +
-+// A radial gradient on the current path, in an ellipse of rx by ry.
-+function radialFill(cr, rx, ry, stops) {
-+    const gradient = new Cairo.RadialGradient(0, 0, 0, 0, 0, 1);
-+    for (const [offset, [r, g, b], a] of stops)
-+        gradient.addColorStopRGBA(offset, r / 255, g / 255, b / 255, a);
-+    cr.save();
-+    cr.scale(rx, ry);
-+    cr.setSource(gradient);
-+    cr.fillPreserve();
-+    cr.restore();
-+}
-+
-+function halfEllipse(cr, rx, ry) {
-+    cr.newPath();
-+    cr.save();
-+    cr.scale(rx, ry);
-+    cr.arc(0, 0, 1, -Math.PI / 2, Math.PI / 2);
-+    cr.restore();
-+    cr.closePath();
-+}
-+
 +// ── The bulge ──────────────────────────────────────────────────────────────
 +
-+// A lens on the edge, centred on the pointer: depth D = 6 + 24e, length
-+// L = 80 + 120e, e = 1 − (1 − p)³; its inner corners are a half ellipse. The
-+// thinned lip material, lit from the edge by the accent and a white core,
-+// over a spill of the accent.
++// A glow on the edge, centred on the pointer: depth D = 6 + 24e, length
++// L = 80 + 120e, e = 1 − (1 − p)³. Gradients only, no outline and no hard
++// edge: a spill of the accent, its glow, and a soft accent and white core
++// that fade out towards a half ellipse of D by L / 2.
 +const Bulge = GObject.registerClass(
 +class GlideBulge extends St.DrawingArea {
 +    _init() {
@@ -600,24 +577,13 @@ index 0000000..28ee130
 +        const mode = this._light ? 'light' : 'dark';
 +        const accent = ACCENT[mode];
 +        edgeFrame(cr, this._side, across, along);
-+        // The spill, then the lens's own glow (box-shadow 14 + 26p, spread 2 + 6p).
++        // The spill, then the glow (box-shadow 14 + 26p, spread 2 + 6p).
 +        softEllipse(cr, 2.2 * D, 0.6 * L, 14, accent, 0.3 + 0.5 * p);
 +        const spread = 2 + 6 * p;
 +        softEllipse(cr, D + spread, L / 2 + spread, (14 + 26 * p) / 2, accent, 0.25 + 0.45 * p);
-+        // The lens.
-+        halfEllipse(cr, D, L / 2);
-+        const [fr, fg, fb, fa] = LENS_FILL[mode];
-+        cr.setSourceRGBA(fr / 255, fg / 255, fb / 255, fa);
-+        cr.fillPreserve();
-+        radialFill(cr, 1.4 * D, 0.7 * L, [[0, accent, 0.35 + 0.55 * p], [1, accent, 0]]);
-+        radialFill(cr, 1.2 * D, 0.55 * L, [[0, [255, 255, 255], 0.1 + 0.45 * p], [0.7, [255, 255, 255], 0]]);
-+        cr.newPath();
-+        // The inner rim.
-+        halfEllipse(cr, Math.max(0.5, D - 0.5), L / 2 - 0.5);
-+        const [rr, rg, rb, ra] = LENS_RIM[mode];
-+        cr.setSourceRGBA(rr / 255, rg / 255, rb / 255, ra);
-+        cr.setLineWidth(1);
-+        cr.stroke();
++        // The core: accent, then white, each blurred over most of its depth.
++        softEllipse(cr, D, L / 2, 4 + 0.6 * D, accent, 0.3 + 0.5 * p);
++        softEllipse(cr, 0.7 * D, 0.35 * L, 3 + 0.5 * D, [255, 255, 255], 0.06 + 0.3 * p);
 +        cr.$dispose();
 +    }
 +});
