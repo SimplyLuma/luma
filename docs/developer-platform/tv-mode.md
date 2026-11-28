@@ -718,7 +718,11 @@ is no second app model: the apps are `Shell.AppSystem`'s (with
   when the app is gone its card leaves, and the last one closes the switcher.
   An app still running after `force_after_ms` (3 s) says "Not responding" and
   its menu offers Force Close (each window's `kill()`, the desktop's Force
-  Quit) and Wait.
+  Quit) and Wait. An app whose windows stop answering Mutter's ping after
+  Close (`Meta.Window` `is-alive`; its main loop hangs) is ended without that
+  menu or the desktop's dialog: SIGTERM 2 s after Close, each window's
+  `kill()` 2 s later (`closeEscalation`, `TERMINATE_AFTER_MS`, `KILL_AFTER_MS`). An app that answers keeps its own save prompt. Close on
+  a running tile does the same.
 - **The TV home's tiles.** A running app's tile carries its running light: a
   short soft line under its centred name (`app_switcher.running_light_*`) that
   fades in while the app has a window and widens and brightens on the focused
