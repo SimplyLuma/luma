@@ -5,11 +5,11 @@
  Name:           gnome-settings-daemon
  Version:        50.1
 -Release:        %autorelease
-+Release:        1.luma.4%{?dist}
++Release:        1.luma.5%{?dist}
  Summary:        The daemon sharing settings from GNOME to GTK+/KDE applications
  
  License:        GPL-2.0-or-later AND LGPL-2.1-or-later
-@@ -36,6 +36,15 @@
+@@ -36,6 +36,17 @@
  
  # gsetting overrides for the "Server with GUI" installation
  Source100:    	org.gnome.settings-daemon.plugins.power.gschema.override
@@ -22,10 +22,12 @@
 +Patch1003:      0003-luma-remove-donation-reminder.patch
 +# Handheld: a resume (Wi-Fi packet, timer) leaves the screen off when asked.
 +Patch1004:      0004-luma-power-display-on-resume.patch
++# Handheld: after such a resume, sleep again in seconds, not the idle timeout.
++Patch1005:      0005-luma-power-dark-resume-sleep-again.patch
  
  BuildRequires:  gcc
  BuildRequires:  gettext
-@@ -126,6 +133,12 @@
+@@ -126,6 +135,12 @@
  
  %find_lang %{name} --with-gnome
  
