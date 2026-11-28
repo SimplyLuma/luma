@@ -20,6 +20,8 @@ Safety rules:
   MAX_DOWNLOAD_BYTES_PER_ROUND bytes; the rest follows.
 - A photo keeps the time it was taken: the account's time for one that
   arrived (its file gets that time), else EXIF, else the file's time.
+- A photo another device deleted (connect_photo_library.py) is not
+  downloaded; deletions, albums, edits and favourites travel there.
 """
 
 from __future__ import annotations
@@ -259,8 +261,11 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
         note = ", a new Pictures library: taking the account's photos"
     elif held - local:
         gone = held - local
-        trashed = trashed_paths(environment)
-        explained = {entry[2] for path, entry in previous.items() if entry[2] in gone and path in trashed}
+        trashed = {os.path.realpath(path) for path in trashed_paths(environment)}
+        explained = {entry[2] for path, entry in previous.items()
+                     if entry[2] in gone and os.path.realpath(path) in trashed}
+        # In Photos' Recently Deleted (its own Trash), as connect_photo_library.py read it.
+        explained |= gone & set(record.get("skip", []))
         unexplained = len(gone - explained)
         if mass_drop(len(held), len(held) - unexplained) and not accept_drop:
             raise PhotoSyncError(refusal("photos", unexplained, len(held), "without going to the Trash"))
@@ -290,12 +295,14 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
     # Everything this device has ever held, not only what it downloaded.
     downloaded_before |= local
     more = False
+    # Deleted on another device (connect_photo_library.py): never brought here.
+    deleted = set(record.get("skip", []))
     if listing is not None:
         folder = root / LIBRARY_FOLDER
         budget = MAX_DOWNLOAD_BYTES_PER_ROUND
         for item in listing:
             sha = str(item.get("sha256", ""))
-            if sha in local or sha in downloaded_before or len(sha) != 64:
+            if sha in local or sha in downloaded_before or sha in deleted or len(sha) != 64:
                 continue
             size = int(item.get("size", 0) or 0)
             if downloaded >= MAX_DOWNLOADS_PER_ROUND or (downloaded and size > budget):

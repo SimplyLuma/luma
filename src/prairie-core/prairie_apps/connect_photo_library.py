@@ -1,0 +1,888 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""Photos library sync: deletions, albums, edits, favourites and captions.
+
+connect_photos.py moves the files. This moves what the person did with them,
+end-to-end encrypted, in the Luma Connect Sync zone ``photos-library``
+(ADR-054 records: sealed under the zone key, written over a known version).
+
+A photo is named by its SHA-256, the same on every device. Records:
+
+- ``p:<first two hex digits>``: the state of every photo whose fingerprint
+  starts with them, ``{sha: {...}}``; a photo with no state is left out.
+  ``f`` favourite, ``c`` caption, ``pl`` place, ``e`` Photos' reversible
+  adjustments (photos_adjustments.py; no file is rendered), ``t`` in
+  Recently Deleted since (ms), ``x`` emptied from the Trash (ms; kept, so a
+  device that comes back later never brings the photo back), ``al``
+  ``{album id: position}``.
+- ``a:<album id>``: ``{"n": name, "c": created}``; a deleted album is the
+  record's tombstone.
+
+Each pass is a three-way merge per photo and field: what this device has now,
+what it last agreed with the account (the base), and the account's record.
+A side that did not move takes the other's value; when both moved, the
+account's record wins.
+
+Safety rules:
+- A deletion is only ever read from the Trash: Photos' Recently Deleted, or
+  a library file in the freedesktop Trash. A missing file, an empty or a new
+  catalog is never a deletion. Emptying is read only from a photo that was in
+  the Trash and is gone from it.
+- A deleted photo goes to this device's Trash; one emptied elsewhere is
+  removed only from this device's Trash. A photo still in this library when
+  it was emptied elsewhere goes to the Trash, so it can still be restored.
+- A new catalog (made again, another disk) agrees nothing: it takes the
+  account's albums and states and sends nothing it lacks.
+- More than half of the library going to the Trash at once (and at least 20)
+  is refused in either direction until ``push --force``.
+- The account key is used, never changed: this process reads the keys
+  luma-connect-syncd keeps, never makes, migrates or replaces one, follows
+  the generation floor syncd set at the last key change, and does nothing
+  while Sync is off or this device has not joined.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import time
+from urllib.parse import quote, unquote, urlparse
+
+from .connect_guard import file_identity, mass_drop
+
+ZONE = "photos-library"
+FIELDS = ("f", "c", "pl", "e")
+# Writes are shared with luma-connect-syncd (600 an hour per device on the
+# Hub); this pass keeps to half and a burst, the rest waits for the next pass.
+WRITES_PER_HOUR = 300
+WRITE_BURST = 300
+CONFLICT_ROUNDS = 3
+_CHUNK = 1024 * 1024
+
+
+class PhotoLibrarySyncError(RuntimeError):
+    pass
+
+
+class ZoneUnavailable(PhotoLibrarySyncError):
+    """Sync can't carry the library on this device now (not set up, off, waiting for a key)."""
+
+
+# ── The zone ───────────────────────────────────────────────────────────────
+
+def _data_home(environment: dict[str, str] | None) -> Path:
+    env = os.environ if environment is None else environment
+    return Path(env.get("XDG_DATA_HOME") or Path(env.get("HOME", str(Path.home()))) / ".local" / "share")
+
+
+def _state_home(environment: dict[str, str] | None) -> Path:
+    env = os.environ if environment is None else environment
+    return Path(env.get("XDG_STATE_HOME") or Path(env.get("HOME", str(Path.home()))) / ".local" / "state")
+
+
+class Zone:
+    """The photos-library zone through luma_connect_sync's engine, in this process.
+
+    Host programs can't use the Sync API (ADR-057 §1: host callers are
+    refused), and syncd has no host record API. The engine is a library: it
+    runs here with syncd's keys, read-only, and a mirror of its own.
+    """
+
+    def __init__(self, environment: dict[str, str] | None = None, *, engine=None, local=None) -> None:
+        if engine is not None:
+            self.engine, self.local = engine, local
+            return
+        try:
+            from luma_connect_sync import account as account_module
+            from luma_connect_sync import engine as engine_module
+            from luma_connect_sync import hub as hub_module
+            from luma_connect_sync import keystore as keystore_module
+        except ImportError as error:
+            raise ZoneUnavailable("Luma Connect Sync is not installed") from error
+        registration = hub_module.load_registration(_data_home(environment) / "luma" / "connect" / "device.json")
+        if registration is None:
+            raise ZoneUnavailable("this device is not signed in to Luma Connect")
+        device = registration.device
+        service = engine_module.state_directory(device) / "state.sqlite"
+        settings = _service_value(service, "settings") or {}
+        if settings.get("enabled", True) is False:
+            raise ZoneUnavailable("Sync is turned off on this device")
+        store = keystore_module.open_keystore()
+        for kind in ("device-keys", "bundle"):
+            # Never make or migrate a key: syncd owns them. A key it doesn't
+            # keep means this device hasn't joined Sync.
+            path = getattr(store, "_path", None)
+            if path is not None and not path(device, kind).is_file():
+                raise ZoneUnavailable("this device has not joined Sync yet")
+        local = engine_module.LocalState(_data_home(environment) / "luma" / "connect" / "photos-library.sqlite")
+        # The floor syncd set at the last account key change: never write with
+        # an older zone key generation than it would (review H2.4).
+        for key in ("zone_floor", "zone_generations"):
+            theirs = _service_value(service, key) or {}
+            mine = local.get(key, {})
+            merged = {zone: max(int(value), int(mine.get(zone, 0))) for zone, value in theirs.items()
+                      if isinstance(value, int)}
+            if merged and merged != {zone: mine.get(zone) for zone in merged}:
+                local.put(key, {**mine, **merged})
+        hub = hub_module.Hub(registration)
+        account = account_module.Account(hub, store, local)
+        if account.bundle() is None:
+            raise ZoneUnavailable("this device has not joined Sync yet")
+        self.engine = engine_module.Engine(hub, account, local)
+        self.local = local
+
+    def fetch(self) -> int:
+        return len(self.engine.fetch(ZONE))
+
+    def value(self, name: str):
+        return self.engine.get(ZONE, name)[1]
+
+    def names(self) -> dict[str, object]:
+        return {name: value for name, (_version, value, _writer) in self.engine.all(ZONE).items()}
+
+    def save(self, name: str, value) -> tuple[bool, object]:
+        return self.engine.save(ZONE, name, value)
+
+    def get(self, key: str, default=None):
+        return self.local.get(key, default)
+
+    def put(self, key: str, value) -> None:
+        self.local.put(key, value)
+
+
+def _service_value(path: Path, key: str):
+    """One value from syncd's own state, read-only; None when it isn't there."""
+    if not path.is_file():
+        return None
+    try:
+        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+        try:
+            row = connection.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        finally:
+            connection.close()
+        return json.loads(row[0]) if row else None
+    except (sqlite3.Error, ValueError):
+        return None
+
+
+# ── This device's library ──────────────────────────────────────────────────
+
+def catalog_path(environment: dict[str, str] | None = None) -> Path:
+    return _data_home(environment) / "luma-photos" / "library.sqlite3"
+
+
+def _path(uri: str | None) -> Path | None:
+    if not uri:
+        return None
+    parsed = urlparse(uri)
+    return Path(unquote(parsed.path)) if parsed.scheme == "file" else None
+
+
+def _ms(value) -> int:
+    from datetime import datetime, timezone
+    if isinstance(value, (int, float)):
+        return int(value)
+    try:
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return int(time.time() * 1000)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return int(when.timestamp() * 1000)
+
+
+def _media(path: Path) -> bool:
+    """A photo or video connect_photos would sync, by name and by its first bytes."""
+    from .connect_photos import MEDIA_SUFFIXES, sniff
+    if path.suffix.casefold() not in MEDIA_SUFFIXES or not path.is_file():
+        return False
+    try:
+        with path.open("rb") as stream:
+            return sniff(stream.read(64)) is not None
+    except OSError:
+        return False
+
+
+def _hash(path: Path) -> str | None:
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(_CHUNK), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def trash_entries(environment: dict[str, str] | None = None) -> dict[str, tuple[Path, Path, int]]:
+    """Real original path -> (trashinfo, trashed file, deleted ms) for the freedesktop Trash."""
+    from datetime import datetime
+    home = _data_home(environment) / "Trash"
+    found: dict[str, tuple[Path, Path, int]] = {}
+    try:
+        entries = list((home / "info").glob("*.trashinfo"))
+    except OSError:
+        return found
+    env = os.environ if environment is None else environment
+    for entry in entries:
+        original, when = "", 0
+        try:
+            for line in entry.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("Path="):
+                    original = unquote(line[5:].strip())
+                    if not original.startswith("/"):
+                        original = str(Path(env.get("HOME", "/")) / original)
+                elif line.startswith("DeletionDate="):
+                    try:
+                        when = int(datetime.fromisoformat(line[13:].strip()).timestamp() * 1000)
+                    except ValueError:
+                        when = 0
+        except OSError:
+            continue
+        if original:
+            found[os.path.realpath(original)] = (entry, home / "files" / entry.name[:-len(".trashinfo")],
+                                                 when or int(time.time() * 1000))
+    return found
+
+
+class Library:
+    """What this device holds: the Photos catalog (when Photos has made one) and the library files."""
+
+    def __init__(self, environment: dict[str, str] | None, root: Path, cache: dict[str, list],
+                 known: dict[str, str]) -> None:
+        self.environment = environment
+        self.root = Path(os.path.realpath(root))
+        self.database = catalog_path(environment)
+        self.catalog = self.database.is_file()
+        self.known = dict(known)               # copy id -> sha, for copies in the Trash
+        unresolved = str(root)
+        self.by_path: dict[str, list] = {}
+        for key, entry in cache.items():
+            real = str(self.root) + key[len(unresolved):] if key.startswith(unresolved + os.sep) else os.path.realpath(key)
+            self.by_path[real] = entry
+        self.trash = trash_entries(environment)
+        self.photos: dict[str, dict] = {}      # sha -> view
+        self.albums: dict[str, dict] = {}      # album id -> {"n", "c"}
+        self.album_names: dict[str, str] = {}  # name.casefold() -> album id
+        self.asset_sha: dict[str, str] = {}
+        self._read()
+
+    def _inside(self, path: Path | None) -> bool:
+        return path is not None and str(path).startswith(str(self.root) + os.sep)
+
+    def _read(self) -> None:
+        seen_paths: set[str] = set()
+        if self.catalog:
+            connection = sqlite3.connect(self.database.resolve().as_uri() + "?mode=ro", uri=True, timeout=20)
+            connection.row_factory = sqlite3.Row
+            try:
+                assets = {row["id"]: row for row in connection.execute("SELECT id,favorite,caption,place FROM assets")}
+                copies = connection.execute("SELECT id,asset_id,uri,bytes,trashed,original_uri,deleted_at FROM copies").fetchall()
+                albums = connection.execute("SELECT id,name,created_at FROM albums").fetchall()
+                members = connection.execute("SELECT album_id,asset_id,position FROM album_assets").fetchall()
+                edits = {row["key"][len("photos.adjustments."):]: row["value"] for row in connection.execute(
+                    "SELECT key,value FROM metadata WHERE key LIKE 'photos.adjustments.%'")}
+            finally:
+                connection.close()
+            for album in albums:
+                self.albums[album["id"]] = {"n": album["name"], "c": album["created_at"]}
+                self.album_names[album["name"].casefold()] = album["id"]
+            for copy in copies:
+                path = _path(copy["uri"])
+                original = _path(copy["original_uri"])
+                if copy["trashed"]:
+                    if not self._inside(Path(os.path.realpath(original)) if original else None):
+                        continue
+                    sha = self.known.get(copy["id"])
+                    if sha is None:
+                        entry = self.by_path.get(os.path.realpath(original))
+                        sha = entry[2] if entry and entry[0] == copy["bytes"] else (_hash(path) if path else None)
+                    if sha is None:
+                        continue
+                    self.known[copy["id"]] = sha
+                    present = bool(path and path.is_file())
+                    view = self._view(sha, copy["asset_id"])
+                    view["copies"].append({"id": copy["id"], "trashed": True, "present": present, "path": path})
+                    if present:
+                        view["trashed_at"] = max(view.get("trashed_at", 0), _ms(copy["deleted_at"]))
+                    continue
+                real = Path(os.path.realpath(path)) if path else None
+                if not self._inside(real):
+                    continue
+                present = real.is_file()
+                binned = self.trash.get(str(real)) if not present else None
+                entry = self.by_path.get(str(real))
+                if entry and entry[0] == copy["bytes"]:
+                    sha = entry[2]
+                elif binned:
+                    sha = self.known.get(copy["id"]) or _hash(binned[1])   # deleted in Files since the last scan
+                else:
+                    sha = self.known.get(copy["id"]) if not present else None
+                if sha is None:
+                    continue  # not hashed yet: the next pass, after connect_photos scanned it
+                if binned or not present:
+                    self.known[copy["id"]] = sha
+                seen_paths.add(str(real))
+                view = self._view(sha, copy["asset_id"])
+                view["copies"].append({"id": copy["id"], "trashed": False, "present": present, "path": real,
+                                       "binned": binned})
+                if binned and binned[1].exists():
+                    view["trashed_at"] = max(view.get("trashed_at", 0), binned[2])
+            for sha, view in self.photos.items():
+                asset = assets.get(view["asset"])
+                if asset is None:
+                    continue
+                state: dict = {}
+                if asset["favorite"]:
+                    state["f"] = 1
+                if asset["caption"]:
+                    state["c"] = asset["caption"]
+                if asset["place"]:
+                    state["pl"] = asset["place"]
+                try:
+                    adjustments = json.loads(edits.get(view["asset"], "{}"))
+                except ValueError:
+                    adjustments = {}
+                if isinstance(adjustments, dict) and adjustments:
+                    state["e"] = adjustments
+                view["state"] = state
+            by_asset: dict[str, str] = {view["asset"]: sha for sha, view in self.photos.items()}
+            self.asset_sha = by_asset
+            for member in members:
+                sha = by_asset.get(member["asset_id"])
+                if sha is not None and member["album_id"] in self.albums:
+                    self.photos[sha]["state"].setdefault("al", {})[member["album_id"]] = member["position"]
+        # Library files Photos hasn't catalogued (or no catalog at all): files only. A library file
+        # deleted in Files since the last scan is in the Trash, not in the scan: hashed there, once.
+        files = {real: entry[2] for real, entry in self.by_path.items()}
+        for real, (_info, trashed, _when) in self.trash.items():
+            if real not in files and real not in seen_paths and self._inside(Path(real)) and _media(trashed):
+                sha = self.known.get(f"path:{real}") or _hash(trashed)
+                if sha:
+                    files[real] = self.known[f"path:{real}"] = sha
+        for real, sha in files.items():
+            if real in seen_paths or sha in self.photos:
+                continue
+            present = os.path.isfile(real)
+            binned = self.trash.get(real) if not present else None
+            view = self._view(sha, None)
+            view["copies"].append({"id": None, "trashed": False, "present": present, "path": Path(real),
+                                   "binned": binned})
+            view["files_only"] = True
+            if binned and binned[1].exists():
+                view["trashed_at"] = max(view.get("trashed_at", 0), binned[2])
+
+    def _view(self, sha: str, asset: str | None) -> dict:
+        view = self.photos.get(sha)
+        if view is None:
+            view = self.photos[sha] = {"asset": asset, "copies": [], "state": {}}
+        elif view["asset"] is None and asset is not None:
+            view["asset"] = asset
+        return view
+
+    def status(self, sha: str) -> str:
+        """live, trashed, emptied (was in the Trash, gone from it) or unknown (files missing, not in the Trash)."""
+        view = self.photos.get(sha)
+        if view is None:
+            return "absent"
+        copies = view["copies"]
+        if any(copy["present"] and not copy["trashed"] for copy in copies):
+            return "live"
+        if any(copy["trashed"] and copy["present"] for copy in copies) or \
+                any(copy.get("binned") and copy["binned"][1].exists() for copy in copies):
+            return "trashed"
+        if any(copy["trashed"] for copy in copies):
+            return "emptied"
+        return "unknown"
+
+    def local_state(self, sha: str, base: dict) -> dict | None:
+        """This device's state for a photo, or None when it holds nothing of it."""
+        status = self.status(sha)
+        if status == "absent":
+            return None
+        view = self.photos[sha]
+        state = {key: value for key, value in view["state"].items()}
+        if view.get("files_only"):
+            # No catalog row: favourites, albums and edits are the base's.
+            state = {key: value for key, value in base.items() if key not in ("t", "x")}
+        if status == "trashed":
+            state["t"] = base.get("t") or view.get("trashed_at") or int(time.time() * 1000)
+            if base.get("x"):
+                state["x"] = base["x"]
+        elif status == "emptied" or (status == "unknown" and (base.get("t") or base.get("x"))):
+            # In the Trash before, in neither the library nor the Trash now: emptied.
+            if base.get("t") or base.get("x"):
+                state["t"] = base.get("t") or view.get("trashed_at") or int(time.time() * 1000)
+                state["x"] = base.get("x") or int(time.time() * 1000)
+            else:
+                return None   # never agreed it was deleted: no opinion
+        elif status == "unknown":
+            for key in ("t", "x"):
+                if key in base:
+                    state[key] = base[key]
+        elif base.get("x"):
+            state["x"] = base["x"]   # emptied elsewhere and still here: the Trash will take it
+        return state
+
+    # ── applying the account's state ────────────────────────────────────
+    def _catalog(self):
+        from .photos_backend import PhotoLibrary
+        return PhotoLibrary(self.database)
+
+    def backup(self) -> None:
+        """One copy of the catalog before the first change sync makes to it."""
+        if not self.catalog:
+            return
+        target = self.database.with_name("library-before-connect-sync.sqlite3")
+        if target.exists():
+            return
+        temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        source = sqlite3.connect(self.database.resolve().as_uri() + "?mode=ro", uri=True, timeout=20)
+        try:
+            copy = sqlite3.connect(temporary)
+            try:
+                source.backup(copy)
+            finally:
+                copy.close()
+            os.replace(temporary, target)
+        finally:
+            source.close()
+            temporary.unlink(missing_ok=True)
+
+    def apply(self, sha: str, before: dict, after: dict) -> list[str]:
+        """Bring this device to ``after``. Returns what could not be done (empty when all was)."""
+        view = self.photos[sha]
+        failed: list[str] = []
+        catalog = self._catalog() if self.catalog and view["asset"] else None
+        status = self.status(sha)
+        if catalog is not None:
+            asset = view["asset"]
+            if bool(after.get("f")) != bool(before.get("f")):
+                catalog.set_favorite(asset, bool(after.get("f")))
+            if after.get("c", "") != before.get("c", "") or after.get("pl", "") != before.get("pl", ""):
+                catalog.set_metadata(asset, caption=after.get("c", ""), place=after.get("pl", ""))
+            if after.get("e", {}) != before.get("e", {}):
+                from .photos_adjustments import AdjustmentStore, changed_settings
+                try:
+                    AdjustmentStore(self.database).update(asset, changed_settings(before.get("e", {}), after.get("e", {})))
+                except (ValueError, KeyError) as error:
+                    failed.append(f"edit ({error})")
+            albums_before, albums_after = before.get("al", {}), after.get("al", {})
+            if albums_after != albums_before:
+                with _writing(self.database) as connection:
+                    for album, position in albums_after.items():
+                        if album not in self.albums:
+                            continue  # deleted, or not made here yet: the next pass
+                        connection.execute("INSERT INTO album_assets(album_id,asset_id,position) VALUES(?,?,?) "
+                                           "ON CONFLICT(album_id,asset_id) DO UPDATE SET position=excluded.position",
+                                           (album, asset, position))
+                    for album in set(albums_before) - set(albums_after):
+                        connection.execute("DELETE FROM album_assets WHERE album_id=? AND asset_id=?", (album, asset))
+        # The Trash.
+        if after.get("x") and status in ("live", "trashed"):
+            if status == "live":
+                failed += self._to_trash(sha, catalog)
+            else:
+                failed += self._empty(sha, catalog)
+        elif after.get("t") and not before.get("t") and status == "live":
+            failed += self._to_trash(sha, catalog)
+        elif before.get("t") and not after.get("t") and not after.get("x") and status == "trashed":
+            failed += self._restore(sha, catalog)
+        return failed
+
+    def _to_trash(self, sha: str, catalog) -> list[str]:
+        failed = []
+        for copy in self.photos[sha]["copies"]:
+            if copy["trashed"] or not copy["present"]:
+                continue
+            try:
+                if copy["id"] and catalog is not None:
+                    catalog.trash_copy(copy["id"], _data_home(self.environment))
+                else:
+                    _trash_file(copy["path"], self.environment)
+            except (OSError, ValueError, KeyError) as error:
+                failed.append(f"trash ({error})")
+        return failed
+
+    def _restore(self, sha: str, catalog) -> list[str]:
+        failed = []
+        for copy in self.photos[sha]["copies"]:
+            try:
+                if copy["trashed"] and copy["present"] and copy["id"] and catalog is not None:
+                    catalog.restore_copy(copy["id"])
+                elif copy.get("binned") and copy["binned"][1].exists():
+                    info, file, _when = copy["binned"]
+                    copy["path"].parent.mkdir(parents=True, exist_ok=True)
+                    if copy["path"].exists():
+                        raise FileExistsError(str(copy["path"]))
+                    shutil.move(file, copy["path"])
+                    info.unlink(missing_ok=True)
+            except (OSError, ValueError, KeyError) as error:
+                failed.append(f"restore ({error})")
+        return failed
+
+    def _empty(self, sha: str, catalog) -> list[str]:
+        failed = []
+        for copy in self.photos[sha]["copies"]:
+            try:
+                if copy["trashed"] and copy["id"] and catalog is not None:
+                    catalog.delete_copy_permanently(copy["id"])
+                elif copy.get("binned"):
+                    info, file, _when = copy["binned"]
+                    file.unlink(missing_ok=True)
+                    info.unlink(missing_ok=True)
+            except (OSError, ValueError, KeyError) as error:
+                failed.append(f"empty ({error})")
+        return failed
+
+    def index(self) -> int:
+        """Catalogue library files Photos hasn't seen yet, as Photos does when it opens. Never makes a catalog."""
+        if not self.catalog or not any(view.get("files_only") for view in self.photos.values()):
+            return 0
+        self.backup()
+        catalog = self._catalog()
+        for source in catalog.sources():
+            if Path(os.path.realpath(source.root)) == self.root:
+                return catalog.scan_source(source.id).added
+        return 0
+
+    def create_album(self, album: str, value: dict) -> None:
+        with _writing(self.database) as connection:
+            connection.execute("INSERT INTO albums(id,name,created_at) VALUES(?,?,?)",
+                               (album, value["n"], value.get("c") or ""))
+        self.albums[album] = dict(value)
+        self.album_names[value["n"].casefold()] = album
+
+    def rename_album(self, album: str, name: str) -> None:
+        with _writing(self.database) as connection:
+            connection.execute("UPDATE albums SET name=? WHERE id=?", (name, album))
+        self.album_names.pop(self.albums[album]["n"].casefold(), None)
+        self.albums[album]["n"] = name
+        self.album_names[name.casefold()] = album
+
+    def delete_album(self, album: str) -> None:
+        with _writing(self.database) as connection:
+            connection.execute("DELETE FROM album_assets WHERE album_id=?", (album,))
+            connection.execute("DELETE FROM albums WHERE id=?", (album,))
+        name = self.albums.pop(album, {}).get("n", "")
+        self.album_names.pop(name.casefold(), None)
+        for view in self.photos.values():
+            view["state"].get("al", {}).pop(album, None)
+
+    def merge_album(self, loser: str, winner: str) -> None:
+        """Two albums of one name (made on two devices before either synced): one album."""
+        with _writing(self.database) as connection:
+            connection.execute("INSERT OR IGNORE INTO album_assets(album_id,asset_id,position) "
+                               "SELECT ?,asset_id,position FROM album_assets WHERE album_id=?", (winner, loser))
+        for view in self.photos.values():
+            albums = view["state"].get("al", {})
+            if loser in albums:
+                albums.setdefault(winner, albums[loser])
+        self.delete_album(loser)
+
+
+@contextmanager
+def _writing(database: Path):
+    """One transaction on the Photos catalog, as photos_backend opens it."""
+    connection = sqlite3.connect(database, timeout=20)
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 20000")
+        yield connection
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def _trash_file(path: Path, environment: dict[str, str] | None) -> None:
+    """A library file into the freedesktop Trash (no catalog on this device)."""
+    from datetime import datetime
+    import uuid
+    home = _data_home(environment) / "Trash"
+    (home / "files").mkdir(mode=0o700, parents=True, exist_ok=True)
+    (home / "info").mkdir(mode=0o700, parents=True, exist_ok=True)
+    name = path.name
+    while (home / "files" / name).exists() or (home / "info" / f"{name}.trashinfo").exists():
+        name = f"{path.stem}-{uuid.uuid4().hex[:8]}{path.suffix}"
+    info = home / "info" / f"{name}.trashinfo"
+    info.write_text(f"[Trash Info]\nPath={quote(str(path))}\nDeletionDate={datetime.now().strftime('%Y-%m-%dT%H:%M:%S')}\n")
+    try:
+        shutil.move(path, home / "files" / name)
+    except BaseException:
+        info.unlink(missing_ok=True)
+        raise
+
+
+# ── The merge ──────────────────────────────────────────────────────────────
+
+def merge_state(local: dict | None, base: dict, remote: dict) -> dict:
+    """One photo's agreed state. A side that didn't move from the base takes the other's; else the account's."""
+    if local is None:
+        return dict(remote)
+    merged: dict = {}
+
+    def pick(key):
+        lv, bv, rv = local.get(key), base.get(key), remote.get(key)
+        return rv if lv == bv or lv == rv else (lv if rv == bv else rv)
+
+    for key in FIELDS:
+        value = pick(key)
+        if value not in (None, "", {}, 0):
+            merged[key] = value
+    albums: dict = {}
+    la, ba, ra = local.get("al", {}), base.get("al", {}), remote.get("al", {})
+    for album in set(la) | set(ba) | set(ra):
+        lv, bv, rv = la.get(album), ba.get(album), ra.get(album)
+        value = rv if lv == bv or lv == rv else (lv if rv == bv else rv)
+        if value is not None:
+            albums[album] = value
+    if albums:
+        merged["al"] = albums
+    # Emptying is final; Recently Deleted follows the three-way rule.
+    gone = local.get("x") or remote.get("x") or base.get("x")
+    trashed = pick("t")
+    if gone:
+        merged["x"] = gone
+        trashed = trashed or local.get("t") or remote.get("t") or base.get("t") or gone
+    if trashed:
+        merged["t"] = trashed
+    return merged
+
+
+def shard(sha: str) -> str:
+    return f"p:{sha[:2]}"
+
+
+def sync_photo_library(*, environment: dict[str, str] | None, state: dict, scope: str, fetch: bool = True,
+                       accept_drop: bool = False, zone=None) -> str:
+    """One pass: fetch (unless ``fetch`` is False), merge, apply here, send what moved here."""
+    from .connect_photos import library_directory
+    root = library_directory(environment)
+    if not root.is_dir():
+        return "photo library: no Pictures library, skipped"
+    try:
+        zone = zone or Zone(environment)
+    except ZoneUnavailable as error:
+        return f"photo library: not synced ({error})"
+    fetched = zone.fetch() if fetch else 0
+    totals = {"applied": 0, "sent": 0, "catalogued": 0}
+    for _round in range(CONFLICT_ROUNDS):
+        # A record another device changed meanwhile came back in the mirror: merge again, no fetch.
+        result = _pass(environment, state, scope, root, zone, accept_drop)
+        for key in totals:
+            totals[key] += result[key]
+        if not result["conflicts"]:
+            break
+    line = (f"photo library: {result['albums']} albums, {result['stated']} photos with state; fetched {fetched}, "
+            f"applied {totals['applied']}, sent {totals['sent']}") + result["note"]
+    if totals["catalogued"]:
+        line += f", catalogued {totals['catalogued']}"
+    if result["conflicts"]:
+        line += ", records still moving on another device: next pass"
+    if result["failed"]:
+        raise PhotoLibrarySyncError(line + "; " + "; ".join(result["failed"][:5]))
+    return line
+
+
+def _album(value) -> dict | None:
+    if isinstance(value, dict) and isinstance(value.get("n"), str) and value["n"].strip():
+        return {"n": value["n"].strip()[:400], "c": str(value.get("c") or "")}
+    return None
+
+
+def _three_way(local, base, remote):
+    if local == base:
+        return remote
+    if remote == base or remote == local:
+        return local
+    return remote
+
+
+def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: bool) -> dict:
+    photos = state.get(f"{scope}|photos", {})
+    record = zone.get("library", {})
+    library = Library(environment, root, photos.get("cache", {}), record.get("known", {}))
+    out = {"applied": 0, "sent": 0, "catalogued": 0, "conflicts": 0, "failed": [], "note": ""}
+    catalog_identity = file_identity(library.database)
+    base_photos: dict[str, dict] = record.get("photos", {})
+    base_albums: dict[str, dict] = record.get("albums", {})
+    if record.get("catalog") and catalog_identity != record.get("catalog"):
+        # A new catalog agrees nothing (its albums and states are not deletions): it takes the account's.
+        base_photos = {sha: {key: value for key, value in st.items() if key in ("t", "x")}
+                       for sha, st in base_photos.items()}
+        base_albums = {}
+        out["note"] = ", a new Photos catalog: taking the account's albums and states"
+    out["catalogued"] = library.index()
+    if out["catalogued"]:
+        library = Library(environment, root, photos.get("cache", {}), library.known)
+    remote_photos: dict[str, dict] = {}
+    remote_albums: dict[str, dict] = {}
+    for name, value in zone.names().items():
+        if name.startswith("p:") and isinstance(value, dict):
+            remote_photos.update({sha: st for sha, st in value.items() if isinstance(st, dict) and len(sha) == 64})
+        elif name.startswith("a:") and _album(value):
+            remote_albums[name[2:]] = _album(value)
+    changed_here = False
+    budget = _write_budget(zone)
+    spent = 0
+
+    def send(name: str, value) -> bool:
+        nonlocal spent
+        saved, _now = zone.save(name, value)
+        spent += 1
+        if saved:
+            out["sent"] += 1
+        else:
+            out["conflicts"] += 1
+        return saved
+
+    # Albums first: photos name them.
+    if library.catalog:
+        gone: set[str] = set()
+        for album in sorted(set(library.albums) | set(base_albums) | set(remote_albums)):
+            local, base, remote = library.albums.get(album), base_albums.get(album), remote_albums.get(album)
+            local = _album(local)
+            merged = None if album in gone else _three_way(local, base, remote)
+            if merged != local:
+                library.backup()
+                changed_here = True
+                if merged is None:
+                    if local is not None:
+                        library.delete_album(album)
+                else:
+                    other = library.album_names.get(merged["n"].casefold())
+                    if other is not None and other != album:
+                        # One name, two albums (made on two devices before either synced): the
+                        # lower id is the album on every device; the other's photos move into it.
+                        if other < album:
+                            if local is not None:
+                                library.merge_album(album, other)
+                            gone.add(album)
+                            merged = None
+                        else:
+                            if local is None:
+                                library.create_album(album, {"n": f"{merged['n']} ({album[:8]})", "c": merged["c"]})
+                            library.merge_album(other, album)
+                            library.rename_album(album, merged["n"])
+                            gone.add(other)
+                    elif local is None:
+                        library.create_album(album, merged)
+                    elif local["n"] != merged["n"]:
+                        library.rename_album(album, merged["n"])
+                out["applied"] += 1
+            if merged != remote:
+                if budget - spent < 1 or not send(f"a:{album}", merged):
+                    continue
+            if merged is None:
+                base_albums.pop(album, None)
+            else:
+                base_albums[album] = merged
+    # Photos. An album this device agreed on before and no longer has was deleted: photos leave it.
+    # One it never had is still on its way (its record comes in a later pass): those photos wait.
+    albums_here = set(library.albums)
+    dead = set(record.get("albums", {})) - albums_here - set(remote_albums)
+    plans: dict[str, tuple[dict, dict, dict]] = {}
+    waiting: set[str] = set()
+    for sha in set(library.photos) | set(base_photos) | set(remote_photos):
+        base = base_photos.get(sha, {})
+        local = library.local_state(sha, base)
+        if local is None:
+            continue   # nothing of it here: the base stays what this device last agreed
+        remote = remote_photos.get(sha, {})
+        merged = merge_state(local, base, remote)
+        if library.catalog and merged.get("al"):
+            merged["al"] = {album: at for album, at in merged["al"].items() if album not in dead}
+            if not merged["al"]:
+                merged.pop("al")
+            elif set(merged["al"]) - albums_here and not library.photos[sha].get("files_only"):
+                waiting.add(sha)
+        if not (local == merged == remote == base):
+            plans[sha] = (local, base, merged)
+    live = sum(1 for sha in library.photos if library.status(sha) == "live")
+    leaving = [sha for sha, (local, _b, merged) in plans.items() if merged.get("t") and not local.get("t")]
+    sending = [sha for sha, (local, base, _m) in plans.items() if local.get("t") and not base.get("t")]
+    held: set[str] = set()
+    if not accept_drop and mass_drop(live, live - len(leaving)):
+        held = set(leaving)
+        out["failed"].append(f"{len(leaving)} of {live} photos would go to the Trash because another device deleted "
+                             "them; held back (luma-connect-sync push --force applies them)")
+    if not accept_drop and mass_drop(live + len(sending), live):
+        raise PhotoLibrarySyncError(
+            f"Refusing to sync photo deletions: {len(sending)} photos went to the Trash at once. Nothing was sent. "
+            "If you deleted them on purpose, run: luma-connect-sync push --force")
+    agreed: set[str] = set()
+    for sha, (local, base, merged) in plans.items():
+        if sha in held or sha in waiting:
+            continue
+        if merged != local:
+            library.backup()
+            changed_here = True
+            failed = library.apply(sha, local, merged)
+            if failed:
+                out["failed"].append(f"{sha[:12]}: {', '.join(failed)}")
+                continue
+            out["applied"] += 1
+        agreed.add(sha)
+    # Send what the account doesn't have yet, a shard at a time, over the version this device last saw.
+    dirty: dict[str, set[str]] = {}
+    for sha in agreed:
+        if plans[sha][2] != remote_photos.get(sha, {}):
+            dirty.setdefault(shard(sha), set()).add(sha)
+    for name in sorted(dirty):
+        if budget - spent < 1:
+            out["note"] += ", more to send next pass"
+            agreed -= dirty[name]
+            continue
+        value = {sha: st for sha, st in (zone.value(name) or {}).items() if isinstance(st, dict)}
+        for sha in dirty[name]:
+            if plans[sha][2]:
+                value[sha] = plans[sha][2]
+            else:
+                value.pop(sha, None)
+        if not send(name, value or None):
+            agreed -= dirty[name]
+    _spend(zone, spent)
+    for sha in agreed:
+        merged = plans[sha][2]
+        if library.photos.get(sha, {}).get("files_only"):
+            # Not in the catalog yet: only the Trash was applied; the rest waits for its row.
+            base = plans[sha][1]
+            merged = {**{k: v for k, v in base.items() if k not in ("t", "x")},
+                      **{k: merged[k] for k in ("t", "x") if k in merged}}
+        if merged:
+            base_photos[sha] = merged
+        else:
+            base_photos.pop(sha, None)
+    record.update({"photos": base_photos, "albums": base_albums, "catalog": catalog_identity,
+                   "known": {copy: sha for copy, sha in library.known.items() if sha in library.photos}})
+    zone.put("library", record)
+    # What sync_photos must not download, and what it may take again after a restore.
+    skip = sorted(sha for sha in set(remote_photos) | set(base_photos)
+                  if (remote_photos.get(sha) or base_photos.get(sha) or {}).get("t"))
+    photos_record = state.setdefault(f"{scope}|photos", photos)
+    restored = set(photos_record.get("skip", [])) - set(skip)
+    if restored:
+        photos_record["downloaded"] = sorted(set(photos_record.get("downloaded", [])) - restored)
+    photos_record["skip"] = skip
+    if changed_here:
+        photos_record["manifest"] = ""   # files may have moved: the next photos round resends the library
+    out["albums"] = len(base_albums)
+    out["stated"] = len(base_photos)
+    return out
+
+
+def _write_budget(zone) -> float:
+    tokens, at = zone.get("write_budget", [WRITE_BURST, time.time()])
+    return min(float(WRITE_BURST), float(tokens) + max(0.0, time.time() - float(at)) * WRITES_PER_HOUR / 3600)
+
+
+def _spend(zone, count: float) -> None:
+    zone.put("write_budget", [max(0.0, _write_budget(zone) - count), time.time()])

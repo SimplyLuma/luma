@@ -589,6 +589,15 @@ def source_stamp(environment: dict[str, str] | None = None) -> int:
         newest = max(newest, source_marker(environment).stat().st_mtime_ns)
     except OSError:
         pass
+    # The Photos catalog (albums, favourites, edits, Recently Deleted): its database and WAL,
+    # never -shm, which every reader writes.
+    from .connect_photo_library import catalog_path
+    catalog = catalog_path(environment)
+    for path in (catalog, catalog.with_name(catalog.name + "-wal")):
+        try:
+            newest = max(newest, path.stat().st_mtime_ns)
+        except OSError:
+            continue
     return newest
 
 
@@ -1090,11 +1099,18 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     tasks.append(("tide-sources", lambda: sync_tide(
         address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed)))
+    # Deletions, albums, edits and favourites (end-to-end encrypted, connect_photo_library.py):
+    # before the files, so nothing deleted elsewhere is downloaded; after, for what just arrived.
+    from .connect_photo_library import PhotoLibrarySyncError, sync_photo_library
+    tasks.append(("photo-library", lambda: sync_photo_library(
+        environment=environment, state=state, scope=scope, fetch=pull, accept_drop=force)))
     tasks.append(("photos", lambda: sync_photos(
         address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
         scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force)))
+    tasks.append(("photo-library", lambda: sync_photo_library(
+        environment=environment, state=state, scope=scope, fetch=False, accept_drop=force)))
     for label, task in tasks:
-        if only is not None and label not in only:
+        if only is not None and label not in only and not (label == "photo-library" and "photos" in only):
             continue
         if not enabled.get(SERVICE_OF.get(label, label), True):
             continue
@@ -1106,7 +1122,8 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
             _note_backoff(state, scope, error, environment)
             complete = False
             problems.append(ConnectError(f"The hub refused {label}: {error}"))
-        except (ConnectError, PhotoSyncError, CalendarSyncError, ContactsSyncError, TideSyncError, OSError) as error:
+        except (ConnectError, PhotoSyncError, PhotoLibrarySyncError, CalendarSyncError, ContactsSyncError,
+                TideSyncError, OSError) as error:
             complete = False
             problems.append(ConnectError(f"{label}: {error}"))
         except Exception as error:  # one service failing must not stop the others
@@ -1147,12 +1164,15 @@ class LocalChanges:
             raise OSError(ctypes.get_errno(), "inotify is not available")
         self.watched: dict[int, tuple[Path, str | None]] = {}
 
-    def wanted(self) -> list[tuple[Path, str | None]]:
-        """(folder, only this name or None for any) for every source."""
+    def wanted(self) -> list[tuple[Path, str | frozenset | None]]:
+        """(folder, only this name (or these) or None for any) for every source."""
         from .connect_photos import library_directory
         from .connect_tide import source_marker
         found = [(directory, None) for directory in source_directories(self.environment)]
         found.append((library_directory(self.environment) / "Screenshots", None))
+        from .connect_photo_library import catalog_path
+        catalog = catalog_path(self.environment)
+        found.append((catalog.parent, frozenset({catalog.name, catalog.name + "-wal"})))
         try:
             marker = source_marker(self.environment)
             found.append((marker.parent, marker.name))
@@ -1191,7 +1211,7 @@ class LocalChanges:
                     self.watched.pop(descriptor, None)
                     continue
                 wanted = self.watched.get(descriptor, (None, None))[1]
-                if wanted is None or name == wanted:
+                if wanted is None or name == wanted or (isinstance(wanted, frozenset) and name in wanted):
                     changed = True
         return changed
 
@@ -1240,6 +1260,55 @@ def _local_pushes(environment: dict[str, str] | None, stream, stop, monitor=None
             delay = min(delay * 2, 1800.0)
 
 
+def _zone_wakes(environment: dict[str, str] | None, scope: str, stream, stop, wait_seconds: int = 290) -> None:
+    """Fetch the photos-library zone as soon as Sync's Hub says the account moved.
+
+    Its records are Connect Sync's (end-to-end encrypted), so the prairie
+    event stream never names them; this waits on Sync's own long-poll. A wake
+    costs one request; the library is read only when the zone changed.
+    """
+    from .connect_photo_library import PhotoLibrarySyncError, ZoneUnavailable, Zone, sync_photo_library
+    zone, after, delay = None, None, 60.0
+    while not stop.is_set():
+        try:
+            if zone is None:
+                zone = Zone(environment)
+                after = None
+            hub = zone.engine.hub
+            if after is None:
+                after = hub.wait(0, 0)
+            seq = hub.wait(after, wait_seconds)
+            if seq == after:
+                continue
+            after = seq
+            stop.wait(WATCH_COALESCE_SECONDS)
+            from .connect_services import enabled_services
+            if not enabled_services(connect_data_directory(environment)).get("photos", True):
+                continue
+            with _sync_lock(environment):
+                if not zone.fetch():
+                    continue
+                state = _load_state(environment)
+                line = sync_photo_library(environment=environment, state=state, scope=scope, fetch=False, zone=zone)
+                _save_state(state, environment)
+            print(line, file=stream)
+            delay = 60.0
+        except ZoneUnavailable as error:
+            print(f"luma-connect-sync: photo library not synced ({error}); trying again in 10 min", file=sys.stderr)
+            zone = None
+            stop.wait(600)
+        except PhotoLibrarySyncError as error:
+            print(f"luma-connect-sync: {error}", file=sys.stderr)
+            stop.wait(delay)
+            delay = min(delay * 2, 1800.0)
+        except Exception as error:  # offline, rate-limited, Sync busy with a key change: wait and start over
+            print(f"luma-connect-sync: photo library wake: {type(error).__name__}: {error}; "
+                  f"retrying in {int(delay)}s", file=sys.stderr)
+            zone = None
+            stop.wait(max(delay, float(getattr(error, "retry_after", 0) or 0)))
+            delay = min(delay * 2, 1800.0)
+
+
 def _targeted(services, state: dict, scope: str) -> frozenset | None:
     """The services a pass fetches when the hub named only these, or None
     for a whole pass. The quarter-hourly full pull still happens."""
@@ -1283,6 +1352,10 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
                          name="local-changes", daemon=True).start()
     address = hub_url(identity.hub)
     scope = f"{address}|{identity.device_id}"
+    if rounds is None:
+        import threading
+        threading.Thread(target=_zone_wakes, args=(environment, scope, stream, threading.Event()),
+                         name="photo-library", daemon=True).start()
     after = -1
     delay = 5.0
     retry_pending = False
