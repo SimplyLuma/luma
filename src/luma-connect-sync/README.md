@@ -36,7 +36,8 @@ Not in Phase 1: settings, appearance, keyboard, Wi-Fi, passwords, browser
 
 `luma-coeditd` (org.projectluma.Coedit1, D-Bus activated, gone a minute after
 the last document closes) carries live edits of a document open on two of the
-account's devices: Notes pages today (`coedit.py`, `coedit_service.py`). It
+account's devices: Notes pages and Viola's open tabs (`coedit.py`,
+`coedit_service.py`). It
 holds one WebSocket to the Hub's relay (`GET /api/sync/v1/live`, website repo
 `deploy/hub/connect-sync/sync/live.mjs`): one request per connection, none per
 frame. Rooms are HMACs under the naming key; frames are XChaCha20-Poly1305
@@ -44,8 +45,10 @@ under HKDF(ASK, app, document) with account, room, epoch, kind and sending
 device in the associated data. Apps batch their Yjs updates (100 ms, one in
 flight); presence goes out at most five times a second and is never stored.
 A durable copy of each document is a record of the zone `coedit:<app id>`.
-Callers: Notes in its Flatpak sandbox (app id from `.flatpak-info`); rooms are
-per app id.
+Callers: Notes and Viola in their Flatpak sandboxes (app id from
+`.flatpak-info`); rooms are per app id. Viola sends its own state CRDT deltas
+(not Yjs) in room `tabs`, and commits the durable copy a few seconds after the
+last change.
 
 ## Keys
 

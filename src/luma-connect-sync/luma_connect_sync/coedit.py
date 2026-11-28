@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from . import crypto
 from .crypto import CryptoError
 
-APPS = {"org.projectluma.Notes"}          # who may open rooms, by Flatpak app id
+APPS = {"org.projectluma.Notes", "com.rhyme.viola"}   # who may open rooms, by Flatpak app id (Viola: its open tabs)
 DOC_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 KINDS = {"u": "update", "p": "presence"}
 MAX_FRAME = 48 * 1024                     # sealed payload, base64url, under the relay's 64 KiB frame

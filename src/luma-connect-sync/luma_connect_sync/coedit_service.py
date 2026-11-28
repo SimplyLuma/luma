@@ -19,8 +19,8 @@ Signals, to the app that joined only:
   Message(s doc, ay message, s device)   Presence(s doc, ay presence, s device)
   Peers(s doc, s json)                    Channel(s json)
 
-Who may call: Notes in its Flatpak sandbox (the app id from the caller's
-``.flatpak-info``, as portals read it) or Notes run from the host
+Who may call: Notes and Viola in their Flatpak sandboxes (the app id from the
+caller's ``.flatpak-info``, as portals read it) or one of them run from the host
 (``LUMA_COEDIT_HOST_APP``, a preview). Rooms are per app id.
 """
 from __future__ import annotations
