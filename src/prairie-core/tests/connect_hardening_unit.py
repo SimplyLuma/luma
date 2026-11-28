@@ -58,10 +58,16 @@ class Temp(unittest.TestCase):
 # ── Device class ─────────────────────────────────────────────────────────────
 
 class DeviceClassTests(Temp):
-    def chassis(self, *, info=None, dmi=None, tree=None):
+    def chassis(self, *, info=None, dmi=None, tree=None, declared=None, experience=None):
         root = self.root / f"c{len(list(self.root.iterdir()))}"
+        if declared is not None:
+            (root / "etc").mkdir(parents=True, exist_ok=True)
+            (root / "etc/luma-device-class").write_text(declared)
+        if experience is not None:
+            (root / "run/luma").mkdir(parents=True)
+            (root / "run/luma/experience").write_text(experience)
         if info is not None:
-            (root / "etc").mkdir(parents=True)
+            (root / "etc").mkdir(parents=True, exist_ok=True)
             (root / "etc/machine-info").write_text(info)
         if dmi is not None:
             (root / "sys/class/dmi/id").mkdir(parents=True)
@@ -82,6 +88,12 @@ class DeviceClassTests(Temp):
         self.assertEqual(device_class({}, root=self.chassis(tree="handset")), "handheld", "a phone has no DMI")
         self.assertEqual(device_class({}, root=self.chassis(tree="watch")), "handheld")
         self.assertEqual(device_class({}, root=self.chassis()), "computer")
+
+    def test_a_declared_tv_is_a_tv(self):
+        self.assertEqual(device_class({}, root=self.chassis(declared="tv\n")), "tv", "a Pi TV has no DMI or chassis-type")
+        self.assertEqual(device_class({}, root=self.chassis(experience="tv")), "tv")
+        self.assertEqual(device_class({}, root=self.chassis(declared="phone", dmi="10")), "handheld", "declared beats DMI")
+        self.assertEqual(device_class({}, root=self.chassis(declared="unknown", dmi="30")), "handheld")
 
 
 # ── Messages and calls ───────────────────────────────────────────────────────
