@@ -100,6 +100,17 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_datadir}/luma/sync/
 
 %changelog
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- App data (app folders) syncs between computers only: never on a TV, on
+  handhelds from Phase 3. A conflict card recorded before on such a device
+  no longer shows; both copies stay kept.
+- A device declared a TV or a phone (/etc/luma-device-class,
+  /run/luma/experience) is that class; a phone's device tree chassis-type
+  makes it a handheld.
+- A conflict card needs the app opened on both devices: a device that never
+  ran the app (never synced is not "opened") just takes the newest copy.
+- SQLite's -shm index never syncs.
+
 * Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.16
 - Settings are instant: the service starts with the session, and a synced
   setting changed here goes out 300 ms after the person stops (2 s at
