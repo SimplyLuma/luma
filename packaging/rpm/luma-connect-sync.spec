@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.20%{?dist}
+Release:        1.luma.21%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -100,7 +100,7 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_datadir}/luma/sync/
 
 %changelog
-* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.21
 - Sync over a poor link: a new connection gets 45 s, a GET or PUT lost on
   the way is sent again, and a cycle that can't reach the Hub retries after
   10 s (doubling to 5 min) instead of waiting 5 minutes. Hub failures are
