@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, apps_used, appdata, camera, glide, portal_secrets, profile, sessions, settings_sync
+from . import apps, apps_used, appdata, camera, clipboard, glide, portal_secrets, profile, sessions, settings_sync
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -27,8 +27,8 @@ from .hub import OFFLINE, Hub, HubError, Offline, load_registration
 from .keystore import KeystoreError, open_keystore
 
 log = logging.getLogger("luma-connect-sync")
-CATEGORIES = ("apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "wifi", "passwords", "browser")
-PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES}   # the categories that sync today; Wi-Fi, passwords and the browser follow
+CATEGORIES = ("apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "wifi", "passwords", "browser", "clipboard")
+PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES, "clipboard"}   # the categories that sync today; Wi-Fi, passwords and the browser follow
 DEFAULT_OFF = {"wallpaper"}
 # A TV's home is drawn over the shared wallpaper (luma-shell !644): it follows the other devices' unless turned off.
 DEFAULT_ON_FOR = {("wallpaper", "tv")}
@@ -123,6 +123,8 @@ class Sync:
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
         self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device,
                                            lambda: self.devices(fresh=False))   # as of the last cycle: no request per publish
+        self.clipboard = clipboard.Clipboard(self.engine, self.account, self.local, registration.device, self.devices,
+                                             enabled=self.clipboard_on)
         self.cameras = camera.Cameras(self.engine, self.account, self.local, registration.device, self.devices, self.keystore)
         self.glide = glide.Glide(self.engine, self.account, registration.device, self.devices)
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
@@ -136,6 +138,10 @@ class Sync:
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
         if self.apps_api is not None:
             self.apps_api.attach(self)
+
+    def clipboard_on(self) -> bool:
+        settings = self.settings()
+        return bool(settings["enabled"] and settings["categories"]["clipboard"] and self.account.activated())
 
     def device_map(self) -> dict:
         """Devices of the account as the apps API shows them, from the last cycle (no Hub request)."""
@@ -323,6 +329,8 @@ class Sync:
                     self.sessions.publish()
                     if self.sessions.take_arrived():
                         self.emit("ContinueOfferChanged")
+                    if self.clipboard_on():
+                        self.clipboard.tidy()
                     self._publish_profile()
                 if self.apps_cycle is not None and not only_app:
                     self._remember_devices()

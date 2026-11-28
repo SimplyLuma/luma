@@ -130,6 +130,26 @@
     <method name="PublishContinue"><arg name="json" type="s" direction="out"/></method>
     <method name="ClearContinue"/>
 
+    <!-- Universal Clipboard (ADR-062): the newest copy of the account's other computers and handhelds, for two
+         minutes, end-to-end encrypted. Only the shell. PublishClipboard: this device's copy, {mime: bytes} as the
+         shell read it, every mimetype it offered (secret hints are checked again), the app it came from, the time
+         (unix ms); answers {"result": published|kept|too_large|no_readers|off}. CopiedHere: a copy that isn't shared
+         (a secret) was made at that time; older copies of other devices stop applying here.
+         ClipboardChanged / GetClipboard: {id, device, name, copied, expires, size} of a copy newer than this
+         device's own last copy, or null. TakeClipboard: its content, files saved here and named by URI. -->
+    <method name="PublishClipboard">
+      <arg name="items" type="a{say}" direction="in"/><arg name="mimetypes" type="as" direction="in"/>
+      <arg name="app" type="s" direction="in"/><arg name="copied" type="x" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <method name="CopiedHere"><arg name="copied" type="x" direction="in"/></method>
+    <method name="GetClipboard"><arg name="json" type="s" direction="out"/></method>
+    <method name="TakeClipboard">
+      <arg name="offer" type="s" direction="in"/>
+      <arg name="items" type="a{say}" direction="out"/><arg name="json" type="s" direction="out"/>
+    </method>
+    <signal name="ClipboardChanged"><arg name="json" type="s"/></signal>
+
     <!-- Sync for apps (ADR-057 §4, §9, §10): every app in the app directory and on this device.
          [{owner, app, name, luma_state: approved|suspended|revoked|not-approved, off, here, usage: null | {record_bytes,
            asset_bytes, records, assets, zones, held, outbox_bytes}, on_devices, purged, bin: [{label, epoch, at}]}]

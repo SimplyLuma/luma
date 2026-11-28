@@ -111,6 +111,12 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_datadir}/luma/sync/
 
 %changelog
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- Universal Clipboard (ADR-062): the shell's newest copy reaches the account's
+  other computers and handhelds end-to-end encrypted for two minutes, in a
+  "clipboard" zone; a Hub wake reads it at once. Secrets and copies from
+  password apps never leave the device. A Clipboard category, on by default.
+
 * Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.21
 - Sync over a poor link: a new connection gets 45 s, a GET or PUT lost on
   the way is sent again, and a cycle that can't reach the Hub retries after
