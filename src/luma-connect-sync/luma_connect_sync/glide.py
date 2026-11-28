@@ -6,21 +6,25 @@ member's X25519 key from the signed member list (as camera.py's offers are) and 
 identity key:
 
     offer.<device>    the device runs luma-glide: its UDP port, LAN addresses, its Glide public key (X25519,
-                      made when luma-glide started) and its class. Readers: every other member, TVs included
-                      (a TV is controlled; the clipboard still never reaches a TV, ADR-062). Lifetime ten
-                      minutes; luma-glide renews it every five while it runs, and withdraws it when it stops.
+                      made when luma-glide started), its class and display name. Readers: every other member, TVs
+                      included (a TV is controlled; the clipboard still never reaches a TV, ADR-062). Lifetime ten
+                      minutes; luma-glide renews it every five while it runs, offers it again within seconds when
+                      this device's addresses change, and withdraws it when it stops.
 
 luma-glide accepts a Noise IK handshake only from a static key that is in a verified, unexpired offer here, so
 only the account's current devices can control one another. The Hub sees an opaque zone change every five
-minutes: never who controls whom, an address or a key.
+minutes (and when a device changes networks): never who controls whom, an address or a key.
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
+import re
+import socket
 import threading
 import time
+from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
 
@@ -32,6 +36,57 @@ log = logging.getLogger("luma-connect-sync")
 ZONE = "glide"
 OFFER_TTL = 10 * 60
 CLASSES = {"computer", "handheld", "tv"}
+MAX_ADDRESSES = 6
+# A name nobody chose: the image's or GNOME's default host name ("Luma's Computer" -> lumas-computer), the Hub's
+# copy of it from sign-in, or none. Such a device is offered under its model's name instead.
+DEFAULT_NAMES = re.compile(r"^(|localhost|luma|fedora|.*s[- ]computer)$", re.IGNORECASE)
+DEVICE_TREE_MODEL = Path("/sys/firmware/devicetree/base/model")
+DMI = Path("/sys/class/dmi/id")
+DMI_JUNK = re.compile(r"^(|default string|to be filled.*|system product name|system version|not applicable|none|"
+                      r"o\.?e\.?m\.?.*|123456789|x\.x|type1\w*)$", re.IGNORECASE)
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(errors="replace").replace("\x00", "").strip()
+    except OSError:
+        return ""
+
+
+def model_name(tree: Path = DEVICE_TREE_MODEL, dmi: Path = DMI) -> str:
+    """The device's model from its firmware: the device tree on phones, tablets and boards ("The Fairphone (Gen. 6)"
+    -> "Fairphone (Gen. 6)", "Raspberry Pi 5 Model B Rev 1.0" -> "Raspberry Pi 5 Model B"), else DMI on PCs
+    ("Dell Inc." "XPS 14 9440" -> "Dell XPS 14 9440"; Lenovo keeps the marketing name in product_version)."""
+    model = _read(tree)
+    if model:
+        model = re.sub(r"\s+Rev\s+[\w.]+$", "", re.sub(r"^The\s+", "", model))
+        return model
+    vendor, product, version = (_read(dmi / f) for f in ("sys_vendor", "product_name", "product_version"))
+    if vendor.lower().startswith("lenovo") and not DMI_JUNK.match(version):
+        product = version
+    if DMI_JUNK.match(product):
+        return ""
+    brand = re.sub(r"[,.]?\s+(inc|corporation|corp|co|ltd|limited|gmbh|computer|international)\b.*$", "", vendor, flags=re.IGNORECASE)
+    if brand and not DMI_JUNK.match(brand) and brand.split()[0].lower() not in product.lower():
+        product = f"{brand.split()[0].capitalize() if brand.isupper() else brand.split()[0]} {product}"
+    return product
+
+
+def pretty_hostname(path: Path = Path("/etc/machine-info")) -> str:
+    for line in _read(path).splitlines():
+        if line.startswith("PRETTY_HOSTNAME="):
+            return line.partition("=")[2].strip().strip("\"'")
+    return ""
+
+
+def display_name(connect_name: str, *, hostname: str | None = None, model=model_name, pretty=pretty_hostname) -> str:
+    """The name this device is offered under: its Luma Connect name, unless that is only a default host name; then
+    the pretty host name if someone chose one, else the model, else the host name."""
+    for name in (connect_name, pretty()):
+        name = (name or "").strip()
+        if name and not DEFAULT_NAMES.match(name):
+            return name
+    return model() or connect_name or hostname or socket.gethostname()
 
 
 def offer_name(device: str) -> str:
@@ -95,13 +150,15 @@ def unseal(record, name: str, *, account: str, reader: str, private, members: di
 
 
 class Glide:
-    def __init__(self, engine, account, device: str, devices, *, addresses=camera.local_addresses) -> None:
+    def __init__(self, engine, account, device: str, devices, *, networks=camera.local_networks, name=display_name) -> None:
         self.engine = engine
         self.account = account
         self.device = device
         self.devices = devices              # callable: the Hub's device list (device, name, class, state)
-        self.addresses = addresses
+        self.networks = networks            # callable: this device's LAN addresses with prefixes (camera.local_networks)
+        self.name = name
         self.lock = threading.RLock()
+        self._offered: tuple | None = None  # (what the last offer said, when it expires)
 
     def _listed(self) -> dict[str, dict]:
         return {d["device"]: d for d in self.devices() if d.get("state") == "member"}
@@ -120,24 +177,35 @@ class Glide:
             if not readers:
                 return "no_readers"
             mine = self._listed().get(self.device, {})
-            payload = {"device": self.device, "name": str(mine.get("name") or ""), "class": mine.get("class", "computer"),
-                       "addresses": self.addresses(), "port": int(port), "key": b64(key)}
+            connect_name = str(mine.get("name") or "")
+            payload = {"device": self.device, "name": self.name(connect_name), "connect_name": connect_name,
+                       "class": mine.get("class", "computer"),
+                       "addresses": [str(n.ip) for n in self.networks()][:MAX_ADDRESSES], "port": int(port), "key": b64(key)}
+            # luma-glide asks again whenever this device's addresses change: the same offer with more than half its
+            # lifetime left is not written again (no Hub write, no wake on every other device).
+            what = (tuple(sorted(readers)), json.dumps(payload, sort_keys=True))
+            if self._offered and self._offered[0] == what and self._offered[1] - time.time() > OFFER_TTL / 2 + 30:
+                return "unchanged"
             record = seal(payload, name=offer_name(self.device), account=self.account.account, writer=self.device,
                           readers=readers, sign=self.account.keys().sign)
             saved, _now = self.engine.save(ZONE, offer_name(self.device), record)
             if not saved:
                 self.engine.save(ZONE, offer_name(self.device), record)
+            self._offered = (what, record["expires"])
             return "published"
 
     def withdraw(self) -> None:
         with self.lock:
+            self._offered = None
             _version, current = self.engine.get(ZONE, offer_name(self.device))
             if current:
                 self.engine.save(ZONE, offer_name(self.device), None)
 
     def peers(self, fetch: bool = True) -> list[dict]:
-        """The other devices with a current offer: device, name, class, addresses, port, key (base64)."""
+        """The other devices with a current offer: device, name, class, addresses, port, key (base64), expires, and
+        same_network: one of its addresses is in one of this device's subnets (it is on this LAN, so reachable)."""
         with self.lock:
+            networks = self.networks()
             if fetch:
                 self.engine.fetch(ZONE)
             listed = self._listed()
@@ -157,8 +225,15 @@ class Glide:
                 if payload.get("device") != device or len(unb64(payload.get("key", ""))) != 32:
                     continue
                 cls = listed[device].get("class", payload.get("class", "computer"))
-                out.append({"device": device, "name": listed[device].get("name") or payload.get("name") or device,
-                            "class": cls if cls in CLASSES else "computer", "addresses": payload.get("addresses", [])[:6],
-                            "port": int(payload.get("port", 0)), "key": payload["key"], "expires": int(record["expires"])})
+                # The Hub's name is current (a rename shows at once), unless it is still the one the offer replaced
+                # with a better name (a default host name: the offer says which).
+                hub_name = listed[device].get("name") or ""
+                offered = str(payload.get("name") or "")
+                name = offered if offered and (not hub_name or hub_name == payload.get("connect_name")) else hub_name
+                addresses = [str(a) for a in payload.get("addresses", [])][:MAX_ADDRESSES]
+                out.append({"device": device, "name": name or device,
+                            "class": cls if cls in CLASSES else "computer", "addresses": addresses,
+                            "port": int(payload.get("port", 0)), "key": payload["key"], "expires": int(record["expires"]),
+                            "same_network": camera.on_my_networks(addresses, networks)})
             now = time.time()
             return sorted((p for p in out if p["expires"] > now), key=lambda p: p["name"].lower())

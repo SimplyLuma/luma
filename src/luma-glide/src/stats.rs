@@ -16,6 +16,8 @@ pub struct Stats {
     pub rtt: Vec<u64>,
     /// Motion sent -> its acknowledgement back.
     pub ack_rtt: Vec<u64>,
+    /// While the pointer is away: silences from the target longer than 50 ms (Wi-Fi power save, retries).
+    pub gap_us: Vec<u64>,
     pub sent: HashMap<u32, (u64, u64)>,
 }
 
@@ -29,7 +31,8 @@ fn pct(v: &[u64]) -> String {
 
 impl Stats {
     pub fn report(&self) -> String {
-        format!("capture->send   {}\none-way network {}\ntarget inject   {}\nend-to-end      {}\nping rtt        {}\nmotion ack rtt  {}\n",
-            pct(&self.capture_us), pct(&self.oneway_us), pct(&self.target_us), pct(&self.e2e_us), pct(&self.rtt), pct(&self.ack_rtt))
+        format!("capture->send   {}\none-way network {}\ntarget inject   {}\nend-to-end      {}\nping rtt        {}\nmotion ack rtt  {}\ngaps >50ms away {}\n",
+            pct(&self.capture_us), pct(&self.oneway_us), pct(&self.target_us), pct(&self.e2e_us), pct(&self.rtt), pct(&self.ack_rtt),
+            pct(&self.gap_us))
     }
 }

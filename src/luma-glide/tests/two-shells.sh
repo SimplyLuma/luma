@@ -36,4 +36,5 @@ crossed() { podman exec glide-$1 sh -c "grep -A1 'member=Crossed' /tmp/crossed.l
 ca=$(crossed a); cb=$(crossed b)
 echo "Crossed A: $ca / B: $cb"
 [ "$ca" = "out home" ] && [ "$cb" = "in out" ] && echo CROSSED-OK || echo CROSSED-FAIL
+podman exec glide-a grep -q "target silent" /tmp/glide.log && echo SILENCE-FAIL || echo SILENCE-OK
 [ -n "${KEEP:-}" ] || for n in a b; do podman rm -f glide-$n >/dev/null; done

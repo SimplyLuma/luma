@@ -2,15 +2,17 @@
 //! luma-glide: keyboard and mouse across a person's own Luma devices (ADR-063).
 //!
 //!   luma-glide daemon                      the session service (org.projectluma.Glide1)
-//!   luma-glide peers | status | stats      ask the running service
+//!   luma-glide peers | status | stats      ask the running service (peers: device, name, class, same-network|other-network)
 //!   luma-glide start DEVICE EDGE           arm EDGE (left|right|top|bottom) to lead to DEVICE
 //!   luma-glide stop                        end every session
 //!   luma-glide bench DEVICE [SECS] [HZ]    synthetic motion to DEVICE, then the latency report
 //!   luma-glide pubkey                      this device's Glide key (development peers.json)
 mod daemon;
 mod mutter;
+mod netwatch;
 mod options;
 mod peers;
+mod power;
 mod stats;
 mod wire;
 
@@ -54,6 +56,13 @@ impl Service {
     async fn peers(&self) -> Vec<(String, String, String)> {
         self.dir.list().into_iter().map(|p| (p.device, p.name, p.class)).collect()
     }
+    /// (device, name, class, same_network) of every device with a current offer; same_network: it has an address in
+    /// one of this device's subnets (on this LAN, so reachable). PeersChanged says when to ask again.
+    async fn list_peers(&self) -> Vec<(String, String, String, bool)> {
+        self.dir.list().into_iter().map(|p| (p.device, p.name, p.class, p.same_network)).collect()
+    }
+    #[zbus(signal)]
+    async fn peers_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
     async fn stats(&self) -> zbus::fdo::Result<String> {
         let (reply, rx) = oneshot::channel();
         self.tx.send(Command::Stats { reply }).await.map_err(failed)?;
@@ -118,39 +127,75 @@ trait ConnectSync {
     fn glide_peers_changed(&self) -> zbus::Result<()>;
 }
 
-/// Keep this device's offer in Connect Sync's glide zone and the list of devices it may reach.
+/// After an address change, wait this long for the burst to settle (DHCP, IPv6 DAD and temporary addresses).
+const ADDRESS_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+
+enum Wake { Renew, Read, Addresses, Settled, WatchFailed }
+
+/// Keep this device's offer in Connect Sync's glide zone and the list of devices it may reach. The offer is renewed
+/// every five minutes and offered again ADDRESS_SETTLE after this device's addresses change, so the other devices
+/// dial where it is now (Connect Sync writes it only when it says something new).
 async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, public: Vec<u8>, mut wake: mpsc::Receiver<()>) {
     use futures_util::StreamExt;
     let proxy = loop {
         match ConnectSyncProxy::new(&bus).await { Ok(p) => break p, Err(_) => tokio::time::sleep(std::time::Duration::from_secs(10)).await }
     };
     let mut changed = proxy.receive_glide_peers_changed().await.ok();
+    let mut watch = match netwatch::AddrWatch::new() {
+        Ok(w) => Some(w),
+        Err(e) => { daemon::log(&format!("cannot watch addresses ({e}): offering every five minutes only")); None }
+    };
+    let mut settle: Option<tokio::time::Instant> = None;
     let mut renew = tokio::time::interval(std::time::Duration::from_secs(300));
     let mut reread = tokio::time::interval(std::time::Duration::from_secs(60));
     let mut offered = String::new();
     loop {
-        let read = tokio::select! {
-            _ = renew.tick() => {
-                let r = if options::get().allow_control { proxy.publish_glide_offer(port as u32, &public).await }
-                        else { proxy.withdraw_glide_offer().await.map(|_| "withdrawn".to_string()) };
-                let now = match &r { Ok(s) => s.clone(), Err(e) => e.to_string() };
-                if now != offered { daemon::log(&format!("offer: {now}")); offered = now; }
-                false
-            }
-            _ = reread.tick() => true,
+        let w = tokio::select! {
+            _ = renew.tick() => Wake::Renew,
+            _ = reread.tick() => Wake::Read,
             Some(_) = wake.recv() => {
                 if !options::get().allow_control { let _ = proxy.withdraw_glide_offer().await; }
-                true
+                Wake::Read
             }
-            Some(_) = async { match changed.as_mut() { Some(c) => c.next().await, None => std::future::pending().await } } => true,
+            Some(_) = async { match changed.as_mut() { Some(c) => c.next().await, None => std::future::pending().await } } => Wake::Read,
+            r = async { match watch.as_ref() { Some(w) => w.changed().await, None => std::future::pending().await } } =>
+                if r.is_ok() { Wake::Addresses } else { Wake::WatchFailed },
+            _ = async { match settle { Some(t) => tokio::time::sleep_until(t).await, None => std::future::pending().await } } => Wake::Settled,
         };
+        let (publish, read) = match w {
+            Wake::Renew => (true, false),
+            Wake::Read => (false, true),
+            Wake::Addresses => {
+                if settle.is_none() { daemon::debug("addresses changing"); }
+                settle = Some(tokio::time::Instant::now() + ADDRESS_SETTLE);
+                (false, false)
+            }
+            Wake::WatchFailed => { daemon::log("address watch failed: offering every five minutes only"); watch = None; (false, false) }
+            // My subnets changed too: read again for the same-network flags.
+            Wake::Settled => { settle = None; (true, true) }
+        };
+        if publish {
+            let t = std::time::Instant::now();
+            let r = if options::get().allow_control { proxy.publish_glide_offer(port as u32, &public).await }
+                    else { proxy.withdraw_glide_offer().await.map(|_| "withdrawn".to_string()) };
+            let raw = match r { Ok(s) => s, Err(e) => e.to_string() };
+            if matches!(w, Wake::Settled) { daemon::log(&format!("addresses changed: offer {raw} ({} ms)", t.elapsed().as_millis())); }
+            let now = if raw == "unchanged" { offered.clone() } else { raw };
+            if now != offered { daemon::log(&format!("offer: {now}")); offered = now; }
+        }
         if read {
             match proxy.glide_peers().await {
                 Ok(json) => {
                     let list = peers::from_connect(&json);
                     if list != dir.list() {
-                        daemon::log(&format!("devices: {}", list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")));
+                        daemon::log(&format!("devices: {}", list.iter().map(|p| {
+                            let ips: Vec<String> = p.addrs.iter().map(|a| a.ip().to_string()).collect();
+                            format!("{} [{}]{}", p.name, ips.join(" "), if p.same_network { "" } else { " (other network)" })
+                        }).collect::<Vec<_>>().join(", ")));
                         dir.set(list);
+                        if let Ok(iface) = bus.object_server().interface::<_, Service>(PATH).await {
+                            let _ = Service::peers_changed(iface.signal_emitter()).await;
+                        }
                     }
                 }
                 Err(e) => daemon::debug(&format!("GlidePeers: {e}")),
@@ -216,7 +261,7 @@ trait Glide {
     fn start(&self, device: &str, edge: &str) -> zbus::Result<()>;
     fn stop(&self) -> zbus::Result<()>;
     fn status(&self) -> zbus::Result<String>;
-    fn peers(&self) -> zbus::Result<Vec<(String, String, String)>>;
+    fn list_peers(&self) -> zbus::Result<Vec<(String, String, String, bool)>>;
     fn stats(&self) -> zbus::Result<String>;
     fn bench(&self, device: &str, seconds: u32, rate: u32) -> zbus::Result<String>;
 }
@@ -229,7 +274,9 @@ async fn client(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         Some("stop") => g.stop().await?,
         Some("status") => println!("{}", g.status().await?),
         Some("stats") => print!("{}", g.stats().await?),
-        Some("peers") => for (d, n, c) in g.peers().await? { println!("{d}\t{n}\t{c}") },
+        Some("peers") => for (d, n, c, lan) in g.list_peers().await? {
+            println!("{d}\t{n}\t{c}\t{}", if lan { "same-network" } else { "other-network" })
+        },
         Some("bench") if args.len() >= 2 => {
             let secs = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(10);
             let hz = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(500);
