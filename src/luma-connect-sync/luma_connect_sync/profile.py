@@ -119,6 +119,8 @@ def category_states(sync) -> dict[str, str]:
             states = {entry.get("state") for entry in installs.values()}
             out[name] = "bad" if "failed" in states else "wait" if states & {"installing", "restoring"} else \
                 "ok" if last.get("last_sync") else "new"
+        elif name in {"wifi", "passwords"}:
+            out[name] = "ok" if sync.local.get(f"{name}_last") else "new"
         else:
             out[name] = "ok" if settings_last else "new"
     return out
