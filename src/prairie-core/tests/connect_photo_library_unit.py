@@ -67,6 +67,9 @@ class FakeZone:
         self.hub.writes += 1
         return True, value
 
+    def save_many(self, values):
+        return {name: self.save(name, value) for name, value in values.items()}
+
     def get(self, key, default=None):
         return self.kv.get(key, default)
 
