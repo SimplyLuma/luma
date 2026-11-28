@@ -1263,24 +1263,30 @@ def _local_pushes(environment: dict[str, str] | None, stream, stop, monitor=None
             delay = min(delay * 2, 1800.0)
 
 
-def _zone_wakes(environment: dict[str, str] | None, scope: str, stream, stop, wait_seconds: int = 290) -> None:
+def _zone_wakes(environment: dict[str, str] | None, scope: str, stream, stop, *, http, address: str, token: str,
+                wait_seconds: int = 290) -> None:
     """Fetch the photos-library zone as soon as Sync's Hub says the account moved.
 
-    Its records are Connect Sync's (end-to-end encrypted), so the prairie
-    event stream never names them; this waits on Sync's own long-poll. A wake
+    Its records are Connect Sync's (end-to-end encrypted, read through
+    luma-connect-syncd), so the prairie event stream never names them; this
+    waits on Sync's long-poll (a read: the device token, no key). A wake
     costs one request; the library is read only when the zone changed.
     """
     from .connect_photo_library import PhotoLibrarySyncError, ZoneUnavailable, Zone, sync_photo_library
+
+    def wait(after: int, seconds: int) -> int:
+        return int(http.get_json(f"{address}/api/sync/v1/wait?after={after}&timeout={seconds}",
+                                 token=token, timeout=seconds + 30)["seq"])
+
     zone, after, delay = None, None, 60.0
     while not stop.is_set():
         try:
             if zone is None:
                 zone = Zone(environment)
                 after = None
-            hub = zone.engine.hub
             if after is None:
-                after = hub.wait(0, 0)
-            seq = hub.wait(after, wait_seconds)
+                after = wait(0, 0)
+            seq = wait(after, wait_seconds)
             if seq == after:
                 continue
             after = seq
@@ -1304,7 +1310,7 @@ def _zone_wakes(environment: dict[str, str] | None, scope: str, stream, stop, wa
             print(f"luma-connect-sync: {error}", file=sys.stderr)
             stop.wait(delay)
             delay = min(delay * 2, 1800.0)
-        except Exception as error:  # offline, rate-limited, Sync busy with a key change: wait and start over
+        except Exception as error:  # offline, rate-limited: wait and start over
             print(f"luma-connect-sync: photo library wake: {type(error).__name__}: {error}; "
                   f"retrying in {int(delay)}s", file=sys.stderr)
             zone = None
@@ -1358,6 +1364,7 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
     if rounds is None:
         import threading
         threading.Thread(target=_zone_wakes, args=(environment, scope, stream, threading.Event()),
+                         kwargs={"http": http, "address": address, "token": identity.token},
                          name="photo-library", daemon=True).start()
     after = -1
     delay = 5.0
