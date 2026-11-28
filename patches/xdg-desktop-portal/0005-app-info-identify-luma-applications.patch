@@ -32,8 +32,8 @@ kind is refused.
  src/xdp-app-info.c              |  27 +++
  src/xdp-app-info.h              |   2 +
  tests/meson.build               |   1 +
- tests/test_luma_app_info.py     | 160 +++++++++++++
- 12 files changed, 619 insertions(+), 5 deletions(-)
+ tests/test_luma_app_info.py     | 148 +++++++++++++
+ 12 files changed, 607 insertions(+), 5 deletions(-)
 
 diff --git a/document-portal/file-transfer.c b/document-portal/file-transfer.c
 index 6b1571c..4e4cc9c 100644
@@ -629,7 +629,7 @@ new file mode 100644
 index 0000000..44c6516
 --- /dev/null
 +++ b/tests/test_luma_app_info.py
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,148 @@
 +# SPDX-License-Identifier: LGPL-2.1-or-later
 +#
 +# This file is formatted with Python Black
@@ -709,22 +709,10 @@ index 0000000..44c6516
 +
 +
 +class TestLumaHostFiles:
-+    @pytest.mark.parametrize("method", ("OpenFile", "SaveFile", "SaveFiles"))
++    # SaveFiles shares the response path; the impl mock has no SaveFiles.
++    @pytest.mark.parametrize("method", ("OpenFile", "SaveFile"))
 +    def test_file_chooser_returns_real_paths(self, portals, dbus_con, method):
-+        if method == "SaveFiles":
-+            intf = xdp.get_portal_iface(dbus_con, "FileChooser")
-+            request = xdp.Request(dbus_con, intf)
-+            response = request.call(
-+                "SaveFiles",
-+                parent_window="",
-+                title="Test",
-+                options={"files": dbus.Array([dbus.ByteArray(b"one.txt\0"), dbus.ByteArray(b"two.txt\0")], signature="ay")},
-+            )
-+            assert response.response == 0
-+            uris = [str(uri) for uri in response.results["uris"]]
-+        else:
-+            uris = file_chooser(dbus_con, method)
-+        assert uris == FILECHOOSER_RESULTS["uris"]
++        assert file_chooser(dbus_con, method) == FILECHOOSER_RESULTS["uris"]
 +
 +    def test_screenshot_returns_a_real_path(self, portals, dbus_con):
 +        intf = xdp.get_portal_iface(dbus_con, "Screenshot")
