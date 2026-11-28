@@ -1484,7 +1484,8 @@ class PhotosTV:
             listing = [p for p in lib.photos if lib.reachable(p)]
         if not listing:
             return
-        self.calm = {"list": listing, "i": 0, "flip": 0, "source": 0}
+        self.calm = {"list": listing, "i": 0, "flip": 0, "source": 0, "since": 0, "still": None,
+                     "tick": GLib.timeout_add(33, self._calm_tick)}
         self._calm_show()
         self.calm_layer.set_opacity(0.0)
         self.calm_layer.set_visible(True)
@@ -1505,10 +1506,21 @@ class PhotosTV:
         self.calm_room.set_artwork(path)
         on.show_path(path)
         on.set_scale(0.955)
+        c["still"], c["since"] = on, GLib.get_monotonic_time()
         tv_fade(on, 1.0, 1600)
         tv_fade(off, 0.0, 1600)
         self.calm_title.set_label(lib.place(items) or photo.place)
         self.calm_meta.set_label(day_title(moment))
+
+    def _calm_tick(self) -> bool:
+        """The photograph drifts inside its frame (scale .955 to 1 over its time): never a crop."""
+        c = self.calm
+        if c is None:
+            return GLib.SOURCE_REMOVE
+        if c["still"] is not None:
+            t = min(1.0, (GLib.get_monotonic_time() - c["since"]) / 1e6 / CALM_SECONDS)
+            c["still"].set_scale(0.955 + 0.045 * t)
+        return GLib.SOURCE_CONTINUE
 
     def _calm_next(self) -> bool:
         c = self.calm
@@ -1523,8 +1535,9 @@ class PhotosTV:
         if c is None:
             return
         self.calm = None
-        if c["source"]:
-            GLib.source_remove(c["source"])
+        for source in (c["source"], c["tick"]):
+            if source:
+                GLib.source_remove(source)
         tv_fade(self.calm_layer, 0.0, TV["motion"]["idle_fade_ms"], done=lambda: self.calm_layer.set_visible(False))
         tv_fade(self.calm_bar, 0.0, TV["motion"]["idle_fade_ms"], done=lambda: self.calm_bar.set_visible(False))
 
