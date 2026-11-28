@@ -1125,7 +1125,8 @@ luma-glide can arm), except the side it has armed (`StateChanged` armed or
 away: its InputCapture barrier is there). Hits accumulate as the reference
 says (px pushed within 700 ms ÷ 140, back to 0 over 180 ms once the push
 stops) and draw the bulge in Cairo at the pointer: a glow of soft gradients,
-no fill and no outline. At p = 1 the picker opens,
+no fill and no outline, repainted at most once a frame (hits only update p).
+At p = 1 the picker opens,
 modal: the card on that edge on a desktop (spring 420 ms, words after
 140 ms), Continue's bottom drawer on a phone or tablet, the TV list in TV
 posture; one row per peer with its class glyph (Prairie `lumaui-*`, the
