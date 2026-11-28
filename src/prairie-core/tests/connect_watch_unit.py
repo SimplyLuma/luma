@@ -197,6 +197,26 @@ class WatchTests(unittest.TestCase):
             sync._debounce(lambda: next(busy), 2, 0, naps.append, lambda: 2000.0, self.env)
             self.assertEqual(sum(naps), sync.DEBOUNCE_LONGEST_SECONDS, 'busy sources still go out')
 
+    def test_capped_photo_rounds_follow_at_once(self):
+        cal = self.seams(calendar=lambda **kw: 'calendar: connected')
+        rounds = []
+        def photos(**kw):
+            rounds.append(kw['remote_changed'])
+            state = kw['state']
+            state[f"{kw['scope']}|photos"] = {'more': len(rounds) < 3}
+            return 'photos: some'
+        with mock.patch('prairie_apps.connect_photos.sync_photos', side_effect=photos), \
+                mock.patch('prairie_apps.connect_services.enabled_services',
+                           return_value={'notes': True, 'calendar': True, 'contacts': False, 'photos': True,
+                                         'world-clocks': False, 'weather-places': False, 'messages': False,
+                                         'calls': False, 'tide-sources': False, 'leaf-books': False}):
+            self.run_watch(self.client(iter([{'revision': 5}, {'revision': 5}, {'revision': 5},
+                                             {'revision': 5, 'services': []}])), 4)
+        self.assertEqual(len(rounds), 3, 'rounds continue while the account has more')
+        self.assertEqual(cal.call_count, 1, 'follow-up rounds fetch photos only')
+        self.assertTrue(self.events[1].endswith('after=5&wait=0'), 'no long wait while photos are owed')
+        self.assertTrue(self.events[-1].endswith('after=5'), 'then the watch waits again')
+
     @unittest.skipUnless(sys.platform.startswith('linux'), 'inotify')
     def test_local_changes_see_edits_in_the_folders_push_reads_only(self):
         with mock.patch.dict(os.environ, self.env):

@@ -1288,17 +1288,27 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
             rounds -= 1
         try:
             services = None
+            # Photos download in capped rounds; the next round follows at once
+            # instead of after the next change or the quarter-hourly timer.
+            more_photos = (after >= 0 and not retry_pending and
+                           bool(_load_state(environment).get(f"{scope}|photos", {}).get("more")))
             if after < 0:
                 revision = -2
                 collaboration_only = False
             else:
-                event = http.get_json(f"{address}/api/hub/sync/events?after={after}",
+                event = http.get_json(f"{address}/api/hub/sync/events?after={after}"
+                                      + ("&wait=0" if more_photos else ""),
                                       token=identity.token, timeout=80)
                 revision = _event_revision(event)
                 # Existing Hub protocol identifies cross-account document
                 # changes. They do not need a personal-library or DAV pass.
                 collaboration_only = event.get('services') == ['collaboration']
                 services = event.get('services') if isinstance(event.get('services'), list) else None
+                if more_photos and revision == after:
+                    push(environment=environment, http=http, out=stream, observed_revision=revision,
+                         only=frozenset({"photos"}))
+                    delay = 5.0
+                    continue
             if revision != after or retry_pending:
                 if after >= 0:
                     # Changes come in bursts (another device typing, or this
