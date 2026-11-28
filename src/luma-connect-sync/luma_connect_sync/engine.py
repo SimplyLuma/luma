@@ -288,36 +288,60 @@ class Engine:
         item is ("", None, seq, "", 0): the sequence to ask from next time.
         """
         while True:
-            page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=200")
-            for row in page["records"]:
-                try:
-                    name, value, _deleted, writer = self._open(zone, row)
-                except (CryptoError, ValueError, KeyError):
-                    continue
-                yield name, value, row["version"], writer, row.get("updated_at", 0)
-            after = page["seq"]
-            if not page["more"]:
+            rows, after, more = self.changes_page(zone, after)
+            yield from rows
+            if not more:
                 break
         yield "", None, after, "", 0
+
+    def changes_page(self, zone: str, after: int, limit: int = 200) -> tuple[list[tuple[str, object | None, int, str, int]], int, bool]:
+        """One page of a zone's (by id) change feed after a sequence number, without touching the mirror:
+        ([(name, value or None, version, writer, updated_at)], the sequence to ask from next, whether more follow).
+        Unreadable or forged rows are skipped, never returned."""
+        page = self.hub.get(f"zones/{zone}/changes?after={int(after)}&limit={int(limit)}")
+        rows = []
+        for row in page["records"]:
+            try:
+                name, value, _deleted, writer = self._open(zone, row)
+            except (CryptoError, ValueError, KeyError):
+                continue
+            rows.append((name, value, row["version"], writer, row.get("updated_at", 0)))
+        return rows, page["seq"], bool(page["more"])
 
     def save_many(self, label: str, values: dict[str, object]) -> dict[str, tuple[bool, object | None]]:
         """``save`` for many records of one zone, 200 to a request: name -> (saved, the value now)."""
         info = self.zone(label)
         zone = info["zone"]  # type: ignore[index]
+        saved, conflicts = self.write_many(zone, [(name, value, self.local.mirror(zone, name)[0]) for name, value in values.items()])
+        out: dict[str, tuple[bool, object | None]] = {}
+        now_ms = int(time.time() * 1000)
+        for name, version in saved.items():
+            self.local.set_mirror(zone, name, version, values[name], self.hub.device, now_ms)
+            out[name] = (True, values[name])
+        for name, (version, now, writer, updated) in conflicts.items():
+            self.local.set_mirror(zone, name, version, now, writer, updated)
+            out[name] = (False, now)
+        return out
+
+    def write_many(self, zone: str, items: list[tuple[str, object, int]], *, pad: bool = False
+                   ) -> tuple[dict[str, int], dict[str, tuple[int, object | None, str, int]]]:
+        """Write records of a zone (by id), each (name, value or None to delete, base version), 200 to a request,
+        without touching the mirror. Answers ({name: new version}, {name: (current version, current value or None,
+        its writer, its time)}) for the conflicts. ``pad`` as for ``write``."""
         generation, key = self.current(zone)
         account, names = self.bundle().account, self.bundle().names
-        out: dict[str, tuple[bool, object | None]] = {}
-        pending = list(values)
-        for start in range(0, len(pending), 200):
+        saved: dict[str, int] = {}
+        conflicts: dict[str, tuple[int, object | None, str, int]] = {}
+        for start in range(0, len(items), 200):
             by_hash: dict[str, str] = {}
             entries = []
-            for name in pending[start:start + 200]:
-                value = values[name]
-                base, _ = self.local.mirror(zone, name)
+            for name, value, base in items[start:start + 200]:
                 hashed = crypto.record_name(names, zone, name)
                 body = {"n": name, "w": self.hub.device, "t": int(time.time() * 1000)}
                 body.update({"d": True} if value is None else {"v": value})
                 plain = zlib.compress(crypto.canonical(body), 6)
+                if pad:
+                    plain += bytes(max(1024, crypto.padme(len(plain))) - len(plain))
                 entry: dict[str, object] = {"name": hashed, "base": base, "generation": generation,
                                             "ciphertext": b64(crypto.seal(key, plain, crypto.record_ad(account, zone, hashed, generation, base + 1)))}
                 if value is None:
@@ -325,12 +349,10 @@ class Engine:
                 entries.append(entry)
                 by_hash[hashed] = name
             answer = self.hub.post(f"zones/{zone}/records", {"records": entries})
-            now_ms = int(time.time() * 1000)
             for row in answer.get("saved", []):
                 name = by_hash.get(row.get("name"))
                 if name is not None:
-                    self.local.set_mirror(zone, name, row["version"], values[name], self.hub.device, now_ms)
-                    out[name] = (True, values[name])
+                    saved[name] = row["version"]
             for current in answer.get("conflicts", []):
                 name = by_hash.get(current.get("name"))
                 if name is None:
@@ -341,9 +363,8 @@ class Engine:
                         _, now, _deleted, writer = self._open(zone, current)
                     except (CryptoError, ValueError, KeyError):
                         now = None
-                self.local.set_mirror(zone, name, current["version"], now, writer, current.get("updated_at", 0))
-                out[name] = (False, now)
-        return out
+                conflicts[name] = (current["version"], now, writer, current.get("updated_at", 0))
+        return saved, conflicts
 
     # ------------------------------------------------------------ blobs (one ciphertext each, the same from any source)
     def blob_id(self, zone: str, data: bytes) -> str:

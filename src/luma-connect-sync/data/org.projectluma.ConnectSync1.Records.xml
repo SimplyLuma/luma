@@ -1,0 +1,39 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- Records for Luma's own apps on the host, on the same object as org.projectluma.ConnectSync1
+     (/org/projectluma/ConnectSync1). The service seals and opens every record; keys never leave it
+     (luma_connect_sync/records.py). Callers: unsandboxed programs only, as ConnectSync1; apps in a sandbox use the
+     Sync portal (ADR-057). Zones: only those declared in /usr/share/luma/sync/records.d/*.json.
+     A record is {name (1-255 bytes), value (JSON, at most 256 KiB), version}. Errors are
+     org.projectluma.ConnectSync1.Error.<Code>: UnknownZone, Off, NotMember, SignedOut, Invalid, Offline, RateLimited. -->
+<node>
+  <interface name="org.projectluma.ConnectSync1.Records">
+    <!-- {zone, app, state: available|off|not-member|unknown-zone} -->
+    <method name="GetZone">
+      <arg name="zone" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- One page of the records changed after token (0: every record, deletions included):
+         {records: [{name, version, value, deleted, writer, updated (unix ms)}], token, more}. The token is the
+         caller's: keep the answer's token only after applying the page, and ask again while more is true. -->
+    <method name="FetchChanges">
+      <arg name="zone" type="s" direction="in"/>
+      <arg name="token" type="t" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- records: [{name, value, base}], at most 200; base is the version replaced (0 for a new record); a null value
+         deletes. Answers {saved: [{name, version}], conflicts: [{name, version, value, deleted, writer, updated}]}:
+         a conflict leaves the account's record as it is and shows it, for the caller to merge and put again. -->
+    <method name="Put">
+      <arg name="zone" type="s" direction="in"/>
+      <arg name="records" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- records: [{name, base}], at most 200. Answers as Put; a delete on a stale base is a conflict. -->
+    <method name="Delete">
+      <arg name="zone" type="s" direction="in"/>
+      <arg name="records" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+  </interface>
+</node>

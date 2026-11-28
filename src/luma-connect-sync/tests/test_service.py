@@ -219,6 +219,26 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.fake.accounts["owner"]["epoch"], 1)
         self.call(a, "SetEnabled", GLib.Variant("(b)", (True,)))
 
+        # Records (ConnectSync1.Records): a declared zone, sealed in the service, read on the other device.
+        def records(connection, method, *args):
+            reply = connection.call_sync("org.projectluma.ConnectSync1", "/org/projectluma/ConnectSync1", "org.projectluma.ConnectSync1.Records",
+                                         method, GLib.Variant("(st)" if method == "FetchChanges" else "(ss)" if len(args) == 2 else "(s)", args),
+                                         GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 60000, None)
+            return json.loads(reply.unpack()[0])
+        self.assertEqual(records(a, "GetZone", "photos-library")["state"], "available")
+        put = records(a, "Put", "photos-library", json.dumps([{"name": "p:00", "value": {"x": "luma-records-canary"}, "base": 0}]))
+        self.assertEqual([r["name"] for r in put["saved"]], ["p:00"])
+        page = records(b, "FetchChanges", "photos-library", 0)
+        self.assertEqual([(r["name"], r["value"]) for r in page["records"]], [("p:00", {"x": "luma-records-canary"})])
+        self.assertEqual(records(b, "FetchChanges", "photos-library", page["token"])["records"], [])
+        stale = records(b, "Put", "photos-library", json.dumps([{"name": "p:00", "value": {"x": 2}, "base": 0}]))
+        self.assertEqual([(c["name"], c["value"]) for c in stale["conflicts"]], [("p:00", {"x": "luma-records-canary"})])
+        self.assertNotIn(b"luma-records-canary", self.fake.everything())
+        for zone in ("keychain", "settings-appearance-computer", "notes"):
+            with self.assertRaises(GLib.Error) as refused:
+                records(a, "Put", zone, json.dumps([{"name": "x", "value": 1, "base": 0}]))
+            self.assertIn("UnknownZone", refused.exception.message, zone)
+
     def test_only_the_shell_and_settings_take_keys(self) -> None:
         """Another host program in the person's own session reads the state but never reaches a key or a join code."""
         gdbus = shutil.which("gdbus")
@@ -231,6 +251,11 @@ class ServiceTests(unittest.TestCase):
                                    "-m", f"org.projectluma.ConnectSync1.{method}"], capture_output=True, text=True, timeout=60,
                                   env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": self.address})
         self.assertEqual(call("GetState").returncode, 0, "reading the state is open to the person's programs")
+        zone = subprocess.run([gdbus, "call", "--session", "-d", "org.projectluma.ConnectSync1", "-o", "/org/projectluma/ConnectSync1",
+                               "-m", "org.projectluma.ConnectSync1.Records.GetZone", "photos-library"], capture_output=True, text=True, timeout=60,
+                              env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": self.address})
+        self.assertEqual(zone.returncode, 0, "records are open to the person's programs, as Glide: no list of trusted programs")
+        self.assertIn("not-member", zone.stdout)
         for method in ("BeginSetup", "RequestJoin", "ListJoinRequests", "GetContinueOffer"):
             refused = call(method)
             self.assertNotEqual(refused.returncode, 0, method)

@@ -134,6 +134,21 @@ a Shell-issued token, planned with the shared caller-identity library.
 queued for. `JoinRequested` carries no code; callers read it with
 `ListJoinRequests`.
 
+## Records for Luma's own host apps
+
+`org.projectluma.ConnectSync1.Records` on the same object
+(`data/org.projectluma.ConnectSync1.Records.xml`, `luma_connect_sync/records.py`):
+`GetZone`, `FetchChanges(zone, token)`, `Put(zone, records)`, `Delete(zone, records)`.
+For Luma's own apps that sync from the host (prairie-core-apps' sync worker:
+Photos' library, later Notes), which the Sync portal refuses as host callers.
+They send and receive plaintext JSON records; the service seals and opens them
+with the zone key, pads them (ADR-057 §2.4) and never hands out a key. A write
+names the version it replaces; a stale one answers a conflict with the current
+value. The caller keeps its own copy and change token. Callers are judged as on
+`ConnectSync1` (sandboxes refused, no list of programs); zones are only those
+declared in root-owned `/usr/share/luma/sync/records.d/*.json`
+(`{"app": ..., "zones": [...]}`), never a system zone.
+
 ## Sync for apps (ADR-057)
 
 `luma_connect_sync/apps_api/` serves `org.projectluma.impl.portal.Sync` at

@@ -62,6 +62,8 @@ install -D -m 0644 data/85-luma-connect-syncd.preset %{buildroot}%{_userpresetdi
 install -D -m 0644 data/org.projectluma.ConnectSync1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
 install -D -m 0644 data/org.projectluma.ConnectSync1.Overview.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
+%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Records.xml
+install -D -m 0644 data/org.projectluma.ConnectSync1.Records.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Records.xml
 install -D -m 0755 bin/luma-coeditd %{buildroot}%{_bindir}/luma-coeditd
 install -D -m 0644 data/luma-coeditd.service %{buildroot}%{_userunitdir}/luma-coeditd.service
 install -D -m 0644 data/org.projectluma.Coedit1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Coedit1.service
@@ -80,6 +82,7 @@ install -D -m 0644 data/sync/deny.d/00-self-syncing.txt %{buildroot}%{_datadir}/
 install -D -m 0644 data/sync/deny.d/10-luma-connect-services.txt %{buildroot}%{_datadir}/luma/sync/deny.d/10-luma-connect-services.txt
 install -D -m 0644 data/sync/deny.d/20-device-state.txt %{buildroot}%{_datadir}/luma/sync/deny.d/20-device-state.txt
 install -D -m 0644 data/sync/settings.d/00-luma.toml %{buildroot}%{_datadir}/luma/sync/settings.d/00-luma.toml
+install -D -m 0644 data/sync/records.d/org.projectluma.Photos.json %{buildroot}%{_datadir}/luma/sync/records.d/org.projectluma.Photos.json
 
 %check
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli, luma_connect_sync.coedit_service"
@@ -105,6 +108,7 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 %{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
 %{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
+%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Records.xml
 %{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
 %{_datadir}/luma-connect-sync/
 %{_datadir}/polkit-1/actions/org.projectluma.connect-sync.policy
