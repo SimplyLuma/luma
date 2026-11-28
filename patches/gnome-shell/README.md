@@ -1145,8 +1145,9 @@ the lip's tap, glow and buzz stand down while it shows. Desktop: "Using
 <name>" with × or "<name> is controlling this" with Stop, 36 px, corners 14;
 tablet: the lip card; phone: the lip card for 4 s, then a resting tab that
 brings the card back. In TV posture the pill sits in the TV bar, left of the
-clock. `Crossed` draws the halo (in: 56 px, home: 44 px) and the entry edge
-answers with the bulge; these follow the person's enable-animations setting
+clock. `Crossed` draws the same 56 px halo at both ends of a crossing: out
+where the pointer leaves this device, in or home where it arrives. The halo
+follows the person's enable-animations setting
 rather than the Shell's inhibition, which is on for every live
 RemoteDesktop session and so always on the controlled device. Reduce motion
 drops the spring, fold and slide. `Peers()` has no change signal, so it is

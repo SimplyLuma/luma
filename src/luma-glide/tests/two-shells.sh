@@ -22,6 +22,9 @@ for n in a b; do
 J
 done
 sleep 3
+for n in a b; do  # the Shell's Crossed signals: halo at both ends of each crossing
+  podman exec -d glide-$n sh -c ". /tmp/bus.env; exec dbus-monitor --session \"type='signal',interface='org.projectluma.Glide1',member='Crossed'\" > /tmp/crossed.log"
+done
 podman exec glide-a sh -c '. /tmp/bus.env; timeout 20 luma-glide start b right && echo START-OK'
 podman exec glide-a sh -c '. /tmp/bus.env; python3 /t/push.py'
 sleep 1
@@ -29,4 +32,8 @@ podman exec glide-a sh -c '. /tmp/bus.env; luma-glide status; luma-glide stats'
 echo "--- A"; podman exec glide-a cat /tmp/glide.log | tail -15
 echo "--- B"; podman exec glide-b cat /tmp/glide.log | grep -v "inject event" | tail -15
 podman exec glide-b sh -c 'grep -c "inject key\|inject button" /tmp/glide.log || true'
+crossed() { podman exec glide-$1 sh -c "grep -A1 'member=Crossed' /tmp/crossed.log | sed -n 's/^ *string \"\(.*\)\"/\1/p' | xargs"; }
+ca=$(crossed a); cb=$(crossed b)
+echo "Crossed A: $ca / B: $cb"
+[ "$ca" = "out home" ] && [ "$cb" = "in out" ] && echo CROSSED-OK || echo CROSSED-FAIL
 [ -n "${KEEP:-}" ] || for n in a b; do podman rm -f glide-$n >/dev/null; done

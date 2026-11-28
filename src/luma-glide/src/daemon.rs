@@ -57,7 +57,8 @@ pub enum Command {
 /// What the Shell hears about (StateChanged, Crossed).
 pub enum Event {
     State(Status),
-    /// "in": the pointer arrived on this device at (x, y); "home": it came back here at (x, y).
+    /// "in": the pointer arrived on this device at (x, y); "home": it came back here at (x, y);
+    /// "out": it left this device at (x, y).
     Crossed(&'static str, f64, f64),
 }
 
@@ -464,7 +465,14 @@ impl Daemon {
             (Role::Controlled, Rel::Key { code, down }) => self.inject_key(code, down),
             (Role::Controlled, Rel::Button { code, down, cdx, cdy }) => self.inject_button(code, down, cdx, cdy),
             (Role::Controlled, Rel::ScrollStop { x, y }) => self.inject_scroll_stop(x, y),
-            (Role::Controlled, Rel::ReleaseAll) => self.inject_release_all(),
+            (Role::Controlled, Rel::ReleaseAll) => {
+                // the controller only sends this when the pointer is home: Esc held, Stop, silence
+                if let Some(i) = self.inject.as_mut().filter(|i| i.entered) {
+                    i.entered = false;
+                    let _ = self.status_tx.send(Event::Crossed("out", i.x, i.y));
+                }
+                self.inject_release_all();
+            }
             (Role::Controlled, Rel::Bye) => { log("controller said bye"); self.drop_controlled(st).await; }
             (Role::Controller, Rel::Leave { edge, pos }) => {
                 let _ = edge;
@@ -589,6 +597,7 @@ impl Daemon {
         c.last_cross = Instant::now();
         c.esc_since = None;
         c.esc_swallow = false;
+        let _ = self.status_tx.send(Event::Crossed("out", x, y));
         let enter = Rel::Enter { edge: c.edge, pos: c.pos, clip_ms: wall_ms(), cdx: c.cdx as i64, cdy: c.cdy as i64 };
         let Some(link) = self.controller.as_mut() else { return };
         let m = link.rel.push(enter, now_us());
@@ -780,8 +789,9 @@ impl Daemon {
         i.released_for_silence = false;
         let left = apply_motion(i, cdx, cdy);
         let t = now_us();
-        if let Some((edge, pos)) = left {
+        if let Some((edge, pos, x, y)) = left {
             i.entered = false;
+            let _ = self.status_tx.send(Event::Crossed("out", x, y));
             debug(&format!("left through {} at {pos:.3}", wire::edge_name(edge)));
             let rel = Rel::Leave { edge, pos };
             if let Some(link) = self.controlled.as_mut() {
@@ -980,7 +990,8 @@ fn abs_move(i: &mut Inject, x: f64, y: f64) {
 }
 
 /// Apply cumulative motion; returns (edge, pos) if the pointer left through the entry edge.
-fn apply_motion(i: &mut Inject, cdx: i64, cdy: i64) -> Option<(u8, f32)> {
+/// Some((edge, pos, x, y)) when the pointer leaves through the entry edge at (x, y).
+fn apply_motion(i: &mut Inject, cdx: i64, cdy: i64) -> Option<(u8, f32, f64, f64)> {
     let dx = (cdx - i.applied.0) as f64 / wire::FIXED;
     let dy = (cdy - i.applied.1) as f64 / wire::FIXED;
     i.applied = (cdx, cdy);
@@ -989,11 +1000,11 @@ fn apply_motion(i: &mut Inject, cdx: i64, cdy: i64) -> Option<(u8, f32)> {
     let out = match i.entry_edge {
         0 => nx < b.x, 1 => nx > b.x + b.w - 1.0, 2 => ny < b.y, _ => ny > b.y + b.h - 1.0,
     };
-    if out {
-        let pos = b.along(i.entry_edge, nx, ny);
-        return Some((i.entry_edge, pos));
-    }
     let (cx, cy) = clamp_into(&i.regions, nx, ny);
+    if out {
+        // the pointer stays where it was (a move onto the edge would press the Shell's barrier there)
+        return Some((i.entry_edge, b.along(i.entry_edge, nx, ny), cx, cy));
+    }
     i.x = cx; i.y = cy;
     abs_move(i, cx, cy);
     None

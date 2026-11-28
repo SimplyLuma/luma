@@ -14,8 +14,9 @@ through Start(), folds the card into it, warps the pointer onto the edge
 and nudges it into Mutter's capture barrier with a virtual pointer, so
 it crosses at once. The session rests in the status island ("Using
 <device>" with x, "<device> is controlling this" with Stop) through a
-new NotificationLip.setStatus(), or in the TV bar; a halo marks where
-the pointer arrives or comes home.
+new NotificationLip.setStatus(), or in the TV bar; a halo marks both
+ends of every crossing, where the pointer leaves one device and where it
+arrives on the other.
 
 Without the daemon there are no barriers and nothing is logged; the
 Shell watches the name and starts when it appears.
@@ -23,10 +24,10 @@ Shell watches the name and starts when it appears.
  data/gnome-shell-theme.gresource.xml |    1 +
  data/theme/luma-glide.css            |  130 +++
  js/js-resources.gresource.xml        |    1 +
- js/ui/lumaGlide.js                   | 1528 ++++++++++++++++++++++++++
+ js/ui/lumaGlide.js                   | 1496 ++++++++++++++++++++++++++
  js/ui/lumaNotificationBeacon.js      |   33 +-
  js/ui/main.js                        |   13 +
- 6 files changed, 1701 insertions(+), 5 deletions(-)
+ 6 files changed, 1669 insertions(+), 5 deletions(-)
  create mode 100644 data/theme/luma-glide.css
  create mode 100644 js/ui/lumaGlide.js
 
@@ -192,10 +193,10 @@ index a189aa1..9b9cc82 100644
      <file>ui/lumaConnectSyncRestore.js</file>
 diff --git a/js/ui/lumaGlide.js b/js/ui/lumaGlide.js
 new file mode 100644
-index 0000000..106c7d7
+index 0000000..28ee130
 --- /dev/null
 +++ b/js/ui/lumaGlide.js
-@@ -0,0 +1,1528 @@
+@@ -0,0 +1,1496 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Glide (ADR-063): keyboard and mouse across the person's own Luma devices.
 +//
@@ -212,8 +213,9 @@ index 0000000..106c7d7
 +//   capture barrier there, so it crosses at once.
 +// - The session in the status island: "Using <device>" with × on the
 +//   controlling device, "<device> is controlling this" with Stop on the
-+//   controlled one (the notification lip; the TV bar). A halo marks where the
-+//   pointer arrives or comes home.
++//   controlled one (the notification lip; the TV bar). A halo marks both
++//   ends of every crossing: where the pointer leaves a device and where it
++//   arrives on the other, both ways.
 +//
 +// Without the daemon on the bus nothing here exists: no barriers, no pills,
 +// no errors. The edge luma-glide has armed keeps no barrier of ours: Mutter's
@@ -298,14 +300,11 @@ index 0000000..106c7d7
 +const FOLD_HEIGHT = 60;
 +const CLOSE_MS = 160;
 +
-+// Arriving: the halo, and the entry edge answering with the bulge.
++// Crossing: the same halo where the pointer leaves and where it arrives.
 +const HALO_MS = 560;
 +const HALO_BEZIER = [0.2, 0.8, 0.2, 1];
 +const HALO_FROM = 12;
-+const HALO_IN = {size: 56, opacity: 0.7};
-+const HALO_HOME = {size: 44, opacity: 0.5};
-+const DOOR_P = 0.6;
-+const DOOR_MS = 420;
++const HALO = {size: 56, opacity: 0.7};
 +
 +// A phone shows the controlled card this long, then the resting tab.
 +const PHONE_CARD_MS = 4000;
@@ -336,7 +335,6 @@ index 0000000..106c7d7
 +    handheld: 'smartphone', phone: 'smartphone', tv: 'tv',
 +};
 +
-+const SIDES = ['left', 'right', 'top', 'bottom'];
 +const VERTICAL = new Set(['left', 'right']);
 +
 +const log = message => console.log(`Luma Glide: ${message}`);
@@ -462,23 +460,6 @@ index 0000000..106c7d7
 +            edges.push({side: 'bottom', monitor, line: y + height, from: x, to: x + width});
 +    }
 +    return edges;
-+}
-+
-+function monitorAt(x, y) {
-+    const monitors = Main.layoutManager.monitors;
-+    return monitors.find(m => x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height) ??
-+        Main.layoutManager.primaryMonitor;
-+}
-+
-+// The monitor edge nearest a point, as an edge record.
-+function nearestEdge(x, y) {
-+    const m = monitorAt(x, y);
-+    if (!m)
-+        return null;
-+    const gaps = {left: x - m.x, right: m.x + m.width - x, top: y - m.y, bottom: m.y + m.height - y};
-+    const side = SIDES.reduce((a, b) => gaps[b] < gaps[a] ? b : a);
-+    const line = {left: m.x, right: m.x + m.width, top: m.y, bottom: m.y + m.height}[side];
-+    return {side, monitor: m, line, along: VERTICAL.has(side) ? y : x};
 +}
 +
 +// Maps the canonical frame (u inward from the edge, v along it, 0 at the
@@ -697,16 +678,6 @@ index 0000000..106c7d7
 +        this._fall(this._p, PUSH_DECAY_MS, t => easeOutCubic(t));
 +    }
 +
-+    // The entry edge answering an arrival: the bulge at p, falling to 0.
-+    flash(edge, p, ms) {
-+        if (reduceFeedback())
-+            return;
-+        this._stop();
-+        this._edge = edge;
-+        this._along = edge.along;
-+        this._fall(p, ms, t => Math.min(1, t * 1.35));
-+    }
-+
 +    _fall(from, ms, curve) {
 +        const edge = this._edge;
 +        if (reduceFeedback() || from < PUSH_VISIBLE) {
@@ -754,7 +725,8 @@ index 0000000..106c7d7
 +
 +// ── The halo ───────────────────────────────────────────────────────────────
 +
-+// A 2.5 px accent ring with a 22 px glow round the pointer where it arrives,
++// A 2.5 px accent ring with a 22 px glow round the pointer where it leaves
++// or arrives,
 +// 12 → size px, opacity → 0, once.
 +const Halo = GObject.registerClass(
 +class GlideHalo extends St.DrawingArea {
@@ -1529,16 +1501,13 @@ index 0000000..106c7d7
 +            this._refresh();
 +    }
 +
++    // "out" where the pointer leaves this device, "in" or "home" where it
++    // arrives: the same halo at both ends, nothing else.
 +    _onCrossed(kind, x, y) {
-+        if (!this._open)
++        if (!this._open || reduceFeedback())
 +            return;
-+        if (!reduceFeedback())
-+            new Halo(x, y, kind === 'in' ? HALO_IN : HALO_HOME);
-+        if (kind === 'in') {
-+            const edge = nearestEdge(x, y);
-+            if (edge)
-+                this._push?.flash(edge, DOOR_P, DOOR_MS);
-+        }
++        if (['in', 'home', 'out'].includes(kind))
++            new Halo(x, y, HALO);
 +    }
 +
 +    // ── Barriers ──
