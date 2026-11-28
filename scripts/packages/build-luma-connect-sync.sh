@@ -48,8 +48,8 @@ install -m 0644 "$repo_root/packaging/rpm/luma-connect-sync.spec" "$rpmbuild_dir
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" "$builder_container" "
     set -euo pipefail
-    dnf5 -q -y install --allowerasing \
-      dbus-daemon libsodium python3-cryptography python3-devel python3-gobject-base rpm-build systemd-rpm-macros
+    dnf5 -q -y install --allowerasing rpm-build dnf5-plugins
+    dnf5 -q -y builddep --allowerasing SPECS/luma-connect-sync.spec
     rpmbuild -ba --define \"_topdir \$PWD\" SPECS/luma-connect-sync.spec
   "
 
