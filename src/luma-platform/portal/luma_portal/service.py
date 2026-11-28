@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Luma's portal backend.
 
-Three interfaces live here: AppChooser, ScreenCast and AudioCapture
-(audiocapture.py, the Share sound picker in capture_picker.py).
+Four interfaces live here: AppChooser, ScreenCast, AudioCapture
+(audiocapture.py, the Share sound picker in capture_picker.py) and Settings
+(presentation.py, the org.projectluma.presentation namespace only).
 
 AppChooser is built as the portal rather than as a dialog Files owns, so a
 sandboxed application asking OpenURI to choose gets the same chooser as a
@@ -28,6 +29,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 from . import apps  # noqa: E402
 from .audiocapture import AudioCapturePortal  # noqa: E402
 from .lock import SessionLock  # noqa: E402
+from .presentation import PresentationSettings  # noqa: E402
 from .screencast import ScreenCastPortal  # noqa: E402
 
 # Gtk, Adw, the app kit and the dialog are deliberately NOT imported here.
@@ -302,6 +304,9 @@ def main(argv: list[str] | None = None) -> int:
     # Audio capture draws its picker here, so it goes through ensure_toolkit()
     # like the chooser: nothing touches Gdk before the name is owned.
     AudioCapturePortal(connection, OBJECT_PATH, show_capture_picker, lock)
+    # Settings answers one namespace, org.projectluma.presentation (ADR-058):
+    # the presentation and the Shell's bar heights for sandboxed apps.
+    PresentationSettings(connection, OBJECT_PATH)
     Gio.bus_own_name_on_connection(
         connection, BUS_NAME, Gio.BusNameOwnerFlags.NONE,
         lambda *_a: LOGGER.info("owning %s", BUS_NAME),
