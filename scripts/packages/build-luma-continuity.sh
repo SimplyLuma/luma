@@ -31,6 +31,22 @@ background=${LUMA_BACKGROUND_RPM:-$repo_root/build/packages/luma-background/RPMS
 [ -f "$background" ] || { printf 'error: build the pinned background service first: %s\n' "$background" >&2;exit 1; }
 [ "$(rpm -qp --qf '%{NVRA}' "$background")" = "$background_nevra" ] || exit 1
 install -m 0644 "$background" "$work/dependencies/"
+# The shared apps' own non-Fedora requirements (the application installer, its APK
+# metadata and AppImage helpers, the icon theme), at their pins, so the install resolves
+# without a pre-populated builder. Each path is spelled out: interim CI stages them from it.
+architecture=${LUMA_TARGET_ARCHITECTURE:-$(uname -m)}
+for dependency in luma-application-installer luma-apk-metadata luma-appimage-compat prairie-icon-theme; do
+  nevra=$(awk -v name="$dependency" 'index($1, name "-") == 1 && substr($1, length(name) + 2, 1) ~ /[0-9]/ {print $1;exit}' "$repo_root/config/desktop/packages.txt")
+  [ -n "$nevra" ] || { printf 'error: no pinned %s\n' "$dependency" >&2;exit 1; }
+  case $dependency in
+    luma-application-installer) rpm=$repo_root/build/packages/luma-application-installer/RPMS/noarch/$nevra.rpm ;;
+    luma-apk-metadata) rpm=$repo_root/build/packages/luma-apk-metadata/RPMS/$architecture/$nevra.rpm ;;
+    luma-appimage-compat) rpm=$repo_root/build/packages/luma-appimage-compat/RPMS/$architecture/$nevra.rpm ;;
+    prairie-icon-theme) rpm=$repo_root/build/packages/prairie-icon-theme/RPMS/noarch/$nevra.rpm ;;
+  esac
+  [ -f "$rpm" ] || { printf 'error: build the pinned %s first: %s\n' "$dependency" "$rpm" >&2;exit 1; }
+  install -m 0644 "$rpm" "$work/dependencies/"
+done
 architecture=${LUMA_TARGET_ARCHITECTURE:-$(uname -m)}
 [ "$architecture" = "$(uname -m)" ] || { printf 'error: Connect requires a native builder\n' >&2;exit 1; }
 case "$architecture" in
