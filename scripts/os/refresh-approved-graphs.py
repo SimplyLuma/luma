@@ -183,12 +183,27 @@ def main():
             graphdirs=bucket.directories(graph_root)
             graphdir=graphdirs[0]
             old=bucket.previous_refresh_directory(workspace,channel)
+            # The receipt is written only after the public readback passes, so it,
+            # not the signed files in the workspace, records the last served refresh.
+            last=bucket.directory(workspace)/(channel+'-LAST.json')
+            published=None
+            if last.exists():
+                protected(last)
+                receipt=json.loads(last.read_text())
+                if receipt.get('channel')==channel and receipt.get('public_signature_and_readback')=='PASS':
+                    published=receipt['generated_at']
+                    if current['generated_at'] < published:
+                        raise ValueError('The canonical graph predates the last successful refresh')
             for previous_dir in dict.fromkeys([*graphdirs,old]):
                 previous=previous_dir/(channel+'.json')
                 if previous.exists():
                     verify(previous_dir,channel+'.json')
                     previous_graph=json.loads(previous.read_text())
                     bucket.validate_graph(previous_graph,channel)
+                    # Signed by a run that stopped before its readback (upload or
+                    # readback failed): never served, so the signer replaces it.
+                    if published is not None and previous_graph['generated_at'] > published:
+                        continue
                     # A prior admitted state may contain an older release policy.
                     # Public snapshots, not this historical cache, must match approval.
                     if current['generated_at'] < previous_graph['generated_at']:
