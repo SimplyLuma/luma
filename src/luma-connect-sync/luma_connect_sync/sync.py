@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, appdata, camera, portal_secrets, sessions, settings_sync
+from . import apps, appdata, camera, portal_secrets, profile, sessions, settings_sync
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -270,6 +270,7 @@ class Sync:
                     self.sessions.publish()
                     if self.sessions.take_arrived():
                         self.emit("ContinueOfferChanged")
+                    self._publish_profile()
                 if self.apps_cycle is not None and not only_app:
                     self._remember_devices()
                     self.apps_cycle.run()
@@ -475,6 +476,15 @@ class Sync:
         devices = {d["device"]: {"name": d.get("name", ""), "class": d.get("class", "computer"), "last_seen": d.get("last_seen_at") or 0}
                    for d in self.account.state(fresh=False).get("devices", []) if d.get("state") != "revoked"}
         self.local.put("apps_devices", devices)
+
+    def _publish_profile(self) -> None:
+        # What this device says about itself for the other devices' Luma Connect (profile.py); never fails a cycle.
+        try:
+            profile.publish(self)
+        except (Offline, HubError):
+            raise
+        except Exception as error:  # noqa: BLE001
+            log.warning("Device profile not published: %s", error)
 
     # ------------------------------------------------------------ joins (existing devices)
     def _joins(self) -> None:
