@@ -68,7 +68,7 @@ else
   # A variant with no states (a TV scenario is dark only and has no phone): nothing to capture or compare.
   if node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1])).states.length ? 1 : 0)' "$out/spec-meta.json"; then
     echo "lumaui-conform: $app has no $theme${phone:+ phone} states; nothing to compare"
-    printf '# lumaui-conform: %s, %s: no states\n\nThe scenario declares no state for this variant.\n' "$app" "$theme${phone:+ phone}" > "$out/REPORT.md"
+    printf '# lumaui-conform: %s, %s: **PASS** (no states)\n\nThe scenario declares no state for this variant.\n' "$app" "$theme${phone:+ phone}" > "$out/REPORT.md"
     exit 0
   fi
   # Pixel mode: the caller's PNGs stand in for the GTK capture; no element matching.
