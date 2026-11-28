@@ -490,10 +490,13 @@ class AppData:
         self.local.put(f"opened:{app}", time.time())      # its own key: the watcher's thread never rewrites app info
 
     def opened_since_sync(self, app: str) -> bool:
-        """Whether the app ran here since this device last synced it. A conflict card is for files the person
-        changed on two devices; files an app wrote by itself on a device nobody opened it on just take the newest."""
+        """Whether the person ran the app here since this device last synced it. A conflict card is for files the person
+        changed on two devices; files an app wrote by itself on a device nobody opened it on just take the newest (the
+        other copy is kept aside either way). Never synced is not "opened": the first sync of a device that has the app
+        but never ran it (a TV with Filer in its image) found a card for files nobody touched."""
         synced = float(self.info(app).get("last_synced") or 0)
-        return not synced or float(self.local.get(f"opened:{app}", 0) or 0) >= synced
+        opened = float(self.local.get(f"opened:{app}", 0) or 0)
+        return bool(opened) and opened >= synced
 
     def enabled(self, app: str) -> bool:
         return self.info(app).get("enabled", True) and not denied(app)
