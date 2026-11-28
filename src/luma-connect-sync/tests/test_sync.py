@@ -90,17 +90,44 @@ class InstallScopeTests(unittest.TestCase):
         self.assertTrue(apps.scoped(["true"], "a b/c;d")[-1] == "true")
 
 
+class DeviceClassTests(unittest.TestCase):
+    def classify(self, dmi: str | None, tree: bytes | None, info: str = "") -> str:
+        from luma_connect_sync import sync
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            paths = {"DMI_CHASSIS": root / "dmi", "DEVICE_TREE_CHASSIS": root / "dt", "MACHINE_INFO": root / "info"}
+            if dmi is not None:
+                paths["DMI_CHASSIS"].write_text(dmi + "\n")
+            if tree is not None:
+                paths["DEVICE_TREE_CHASSIS"].write_bytes(tree)
+            if info:
+                paths["MACHINE_INFO"].write_text(info)
+            with unittest.mock.patch.multiple(sync, **paths), unittest.mock.patch.dict(os.environ, {"LUMA_DEVICE_CLASS": ""}):
+                return sync.device_class()
+
+    def test_classes(self) -> None:
+        self.assertEqual(self.classify(None, b"handset\0"), "handheld", "a phone has no DMI")
+        self.assertEqual(self.classify("9", b"tablet\0"), "computer", "a detachable laptop with a device tree is a computer")
+        self.assertEqual(self.classify("30", None), "handheld")
+        self.assertEqual(self.classify("10", None), "computer")
+        self.assertEqual(self.classify(None, b"embedded\0"), "computer")
+        self.assertEqual(self.classify("3", None, 'PRETTY_HOSTNAME="TV"\nCHASSIS="tv"\n'), "tv")
+        self.assertEqual(self.classify(None, None), "computer")
+
+
 class CryptoTests(unittest.TestCase):
     def test_recovery_words(self) -> None:
         entropy = crypto.new_recovery_entropy()
         words = crypto.recovery_words(entropy)
         self.assertEqual(len(words), 24)
         self.assertEqual(crypto.recovery_entropy(crypto.normalise_words(" ".join(w.upper() for w in words))), entropy)
-        swapped = words[:]
+        # Two words swapped fail the checksum. With random words that fails only 255 times in 256, so a fixed key
+        # whose swap is known to be caught.
+        fixed = crypto.recovery_words(bytes(range(32)))
+        swapped = fixed[:]
         swapped[0], swapped[1] = swapped[1], swapped[0]
-        if swapped != words:
-            with self.assertRaises(crypto.CryptoError):
-                crypto.recovery_entropy(swapped)
+        with self.assertRaises(crypto.CryptoError):
+            crypto.recovery_entropy(swapped)
         with self.assertRaises(crypto.CryptoError):
             crypto.recovery_entropy(words[:23])
 
@@ -405,6 +432,81 @@ class DataTests(Base):
         self.assertTrue(appdata.denied("org.projectluma.Depot"))
         self.assertEqual(appdata.flatpak_name("org.example.NoSuchApp"), "org.example.NoSuchApp")
 
+    def test_identity_apps_and_sessions_stay(self) -> None:
+        """A chat app's folder is its sign-in on this device; Chromium's cookies are sealed with this device's keyring."""
+        for app in ("org.signal.Signal", "com.discordapp.Discord", "im.riot.Riot", "com.jetbrains.PyCharm-Community",
+                    "com.usebottles.bottles"):
+            self.assertTrue(appdata.denied(app), app)
+        patterns = appdata.excludes()
+        for rel in ("config/Electron/Cookies", "config/discord/Cookies-journal", "config/x/Network Persistent State",
+                    "config/x/Local Storage/leveldb/LOCK", "config/x/Service Worker/CacheStorage/a", "data/machine-id",
+                    "data/.minecraft/launcher_msa_credentials.bin"):
+            self.assertTrue(appdata.is_excluded(rel, patterns), rel)
+        for rel in ("config/x/Local Storage/leveldb/000003.log", "data/cookies.txt", "data/.minecraft/saves/World/level.dat"):
+            self.assertFalse(appdata.is_excluded(rel, patterns), rel)
+
+    def test_what_this_device_never_syncs_never_lands_here(self) -> None:
+        """A device whose list is older sends Flatpak's linker cache; this one keeps its own and doesn't echo it."""
+        ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
+        self.fill(ta.folder)
+        (ta.folder / ".ld.so").mkdir()
+        (ta.folder / ".ld.so/ld.so.cache").write_bytes(b"x86_64 cache")
+        (tb.folder / ".ld.so").mkdir(parents=True)
+        (tb.folder / ".ld.so/ld.so.cache").write_bytes(b"aarch64 cache")
+        self.a.appdata.patterns = [p for p in self.a.appdata.patterns if p != ".ld.so"]     # an older device
+        self.assertEqual(self.a.appdata.sync_app(ta, quiet=True), "synced")
+        self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
+        self.assertEqual((tb.folder / ".ld.so/ld.so.cache").read_bytes(), b"aarch64 cache")
+        self.assertEqual((tb.folder / "data/documents/recipe.txt").read_text(), f"Bread\n{CANARY}\n")
+        writes = self.b.hub.requests
+        self.assertEqual(self.b.appdata.sync_app(tb, quiet=True), "synced")
+        self.assertLess(self.b.hub.requests - writes, 4, "nothing to send back")
+
+    def test_an_app_removed_here_stays_removed(self) -> None:
+        from types import SimpleNamespace
+        from luma_connect_sync import apps
+        from luma_connect_sync.sync import Sync
+        record = {"kind": "flatpak", "id": "org.example.Kiln", "branch": "stable", "remote": "flathub",
+                  "url": "https://dl.flathub.org/repo/", "hold": False, "class": "computer", "from": "dev-a"}
+        other = {**record, "id": "org.example.Tide"}
+        self.b.engine.save("apps", "flatpak:org.example.Kiln", record)
+        self.b.engine.save("apps", "flatpak:org.example.Tide", other)
+        installed = {"flatpak:org.example.Kiln", "flatpak:org.example.Tide"}
+        fake = SimpleNamespace(engine=self.b.engine, local=self.b.local, hub=SimpleNamespace(device="dev-b"),
+                               device_class="computer", emit=lambda *a: None, appdata=SimpleNamespace(info=lambda app: {}))
+        fake._same = Sync._same
+        fake._kv_prefix = lambda prefix: {k: self.b.local.get(k) for k in ("install:flatpak:org.example.Kiln",
+                                                                            "install:flatpak:org.example.Tide") if self.b.local.get(k)}
+        fake._install_state = lambda *a, **k: Sync._install_state(fake, *a, **k)
+        fake._publish_presence = lambda *a: Sync._publish_presence(fake, *a)
+        fake._apps_in_use = lambda records: Sync._apps_in_use(fake, records)
+        fake._member_devices = lambda: None
+        fake.settings = lambda: {"apps_follow": "on"}
+        for method in ("_send_targets", "_targets", "_offer_used", "_kept_removed", "_android_instead", "_take_used"):
+            setattr(fake, method, getattr(Sync, method).__get__(fake))
+        installs = []
+        with unittest.mock.patch("luma_connect_sync.apps_used.local_records", lambda *_a: {}), \
+                unittest.mock.patch("luma_connect_sync.apps_used.present", lambda: set()), \
+                unittest.mock.patch.object(apps, "local_records", return_value={}), \
+                unittest.mock.patch.object(apps, "installed_names", side_effect=lambda: set(installed)), \
+                unittest.mock.patch.object(apps, "listable_kinds", return_value={"flatpak", "store"}), \
+                unittest.mock.patch.object(apps, "image_apps", return_value=set()), \
+                unittest.mock.patch.object(apps, "install", side_effect=lambda value: installs.append(value["id"])):
+            Sync.sync_apps(fake)
+            self.assertEqual(self.b.local.get("install:flatpak:org.example.Kiln")["state"], "ready")
+            installed.clear()                            # nothing readable at once: an unreadable installation
+            Sync.sync_apps(fake)
+            self.assertEqual((installs, self.b.local.get("install:flatpak:org.example.Kiln")["state"]), ([], "ready"))
+            installed.add("flatpak:org.example.Tide")   # the person removed Kiln here
+            Sync.sync_apps(fake)
+            Sync.sync_apps(fake)
+            self.assertEqual(installs, [], "never installed again on the device it was removed from")
+            self.assertEqual(self.b.local.get("install:flatpak:org.example.Kiln")["state"], "removed")
+            self.assertNotIn("org.example.Kiln", [row["app"] for row in Sync.restore(fake)])
+            installed.add("flatpak:org.example.Kiln")   # installed here again by hand: it is the person's again
+            Sync.sync_apps(fake)
+            self.assertEqual(self.b.local.get("install:flatpak:org.example.Kiln")["state"], "ready")
+
     def test_restore_rows_name_the_source_and_the_size(self) -> None:
         ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
         self.fill(ta.folder)
@@ -423,7 +525,7 @@ class DataTests(Base):
         fake = SimpleNamespace(_kv_prefix=lambda prefix: installs, appdata=SimpleNamespace(info=lambda app: data.get(app, {})))
         rows = {r["app"]: r for r in Sync.restore(fake)}
         self.assertEqual(rows["org.example.Kiln"], {"app": "org.example.Kiln", "name": "Kiln", "kind": "flatpak", "state": "restoring",
-                                                    "progress": 0.44, "reason": "", "watching": False, "from": "dev-a", "bytes": 410})
+                                                    "progress": 0.44, "reason": "", "watching": False, "previous": False, "from": "dev-a", "bytes": 410})
         self.assertEqual((rows["org.example.Tide"]["state"], rows["org.example.Tide"]["bytes"], rows["org.example.Tide"]["from"]),
                          ("installing", None, "dev-a"))
 

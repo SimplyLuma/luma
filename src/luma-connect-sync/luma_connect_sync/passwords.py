@@ -1,0 +1,430 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Sign-ins and passwords in the person's keyring (ADR-054 §3, "Keychain").
+
+Only items an app marks as syncable leave the device. On Luma today an item
+is syncable when, in the person's default (login) keyring:
+
+* it carries the attribute ``luma:sync`` = ``1``, set by the app when it
+  stores the item (any Secret Service client can: it is one more attribute),
+  or
+* its ``xdg:schema`` is listed in an allow-list file,
+  ``/usr/share/luma/sync/keychain.d/*.toml``, which an app's package (or Luma
+  for its own apps) ships for sign-ins that mean the same on every device::
+
+      [[items]]
+      schema = "org.example.App.Account"
+      app = "org.example.App"               # optional: the app the item belongs to
+      classes = ["computer", "handheld"]    # the default; "tv" only for a TV app's own sign-in
+
+Whatever an item or a list says, these never sync, on the sending and the
+receiving side: ``luma:sync`` = ``device-only``; Connect's own device
+credentials and every ``org.projectluma.Connect*`` item; device keys
+(``*.Device`` schemas, items naming a device or machine); SSH and GPG
+passphrases; NetworkManager secrets (the Wi-Fi category carries those);
+Chromium and Electron "Safe Storage" keys; GNOME Online Accounts; Tide's
+source passwords (Tide syncs them itself).
+
+Computers and handhelds share the ``keychain`` zone (records ``item:<hash of
+the attributes>``, next to the secret-portal records of app data). A TV never
+reads it: TVs share ``keychain-tv`` among themselves, with the sign-ins of
+apps installed on the TV (``luma:application`` or the list's ``app``) only.
+
+Records are last-writer-wins by hybrid logical clock; a delete is a record
+with ``gone``. Nothing is read while the keyring is locked, and nothing ever
+unlocks it or asks for its password. A delete reaches another device only
+for an item that was synced; there, an item it had before Sync started stays.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import clock
+
+log = logging.getLogger("luma-connect-sync")
+
+ZONE, TV_ZONE = "keychain", "keychain-tv"
+PREFIX = "item:"
+MARK, MARK_ON, MARK_DEVICE_ONLY = "luma:sync", "1", "device-only"
+APP = "luma:application"
+SCHEMA = "xdg:schema"
+SYSTEM_DIR = Path("/usr/share/luma/sync/keychain.d")
+PACKAGE_DIR = Path(__file__).resolve().parent.parent / "data" / "sync" / "keychain.d"
+CLASSES = ("computer", "handheld", "tv")
+MAX_SECRET = 64 * 1024
+NM_SCHEMA = "org.freedesktop.NetworkManager.Connection"
+
+NEVER_SCHEMA_PREFIXES = ("org.projectluma.Connect", "org.projectluma.Tide.", "org.freedesktop.NetworkManager.",
+                         "org.gnome.keyring.", "org.gnupg.", "org.gnome.OnlineAccounts", "org.freedesktop.Secret.Generic.ssh",
+                         "chrome_libsecret_os_crypt_password")
+NEVER_SCHEMA_SUFFIXES = (".Device", ".DeviceKey", ".Identity")
+DEVICE_ATTRIBUTES = {"device", "device-id", "device_id", "machine-id", "machine_id"}
+
+
+@dataclass(frozen=True)
+class Entry:
+    schema: str
+    app: str
+    classes: tuple[str, ...]
+    match: tuple[tuple[str, str], ...] = ()       # more attributes the item must have (e.g. kind = "stream-key")
+
+
+def allow_list(folders: list[Path] | None = None) -> list[Entry]:
+    if folders is None:
+        override = os.environ.get("LUMA_SYNC_KEYCHAIN_DIR")
+        folders = [Path(override)] if override else [SYSTEM_DIR if SYSTEM_DIR.is_dir() else PACKAGE_DIR]
+    out: list[Entry] = []
+    for folder in folders:
+        for path in sorted(folder.glob("*.toml")) if folder.is_dir() else []:
+            if path.name.startswith("."):
+                continue
+            try:
+                tables = tomllib.loads(path.read_text()).get("items", [])
+            except (OSError, ValueError) as error:
+                log.warning("Keychain allow-list %s skipped: %s", path.name, error)
+                continue
+            for table in tables if isinstance(tables, list) else []:
+                schema = table.get("schema") if isinstance(table, dict) else None
+                if not isinstance(schema, str) or not schema:
+                    continue
+                classes = tuple(c for c in table.get("classes", ("computer", "handheld")) if c in CLASSES)
+                match = table.get("match") if isinstance(table.get("match"), dict) else {}
+                out.append(Entry(schema, str(table.get("app") or ""), classes,
+                                 tuple(sorted((str(k), str(v)) for k, v in match.items() if k != SCHEMA))))
+    return out
+
+
+def never(attributes: dict[str, str], label: str = "") -> str | None:
+    """Why an item never syncs, whoever marked or listed it; None if it may."""
+    schema = str(attributes.get(SCHEMA, ""))
+    if attributes.get(MARK) == MARK_DEVICE_ONLY:
+        return "marked this device only"
+    if schema.startswith(NEVER_SCHEMA_PREFIXES) or schema.endswith(NEVER_SCHEMA_SUFFIXES):
+        return "a device credential or another category's secret"
+    if DEVICE_ATTRIBUTES & set(attributes):
+        return "names a device"
+    if str(attributes.get("unique", "")).startswith("ssh-store:") or "ssh" in schema.lower() or "keygrip" in attributes \
+            or "gnupg" in schema.lower():
+        return "an SSH or GPG passphrase"
+    if label.endswith("Safe Storage") or "os_crypt" in schema:
+        return "a browser's device key"
+    return None
+
+
+def identity(attributes: dict[str, str]) -> dict[str, str]:
+    """What an item is, whether or not it carries the mark."""
+    return {k: str(v) for k, v in sorted(attributes.items()) if k != MARK}
+
+
+def name_of(attributes: dict[str, str]) -> str:
+    return PREFIX + hashlib.sha256(json.dumps(identity(attributes), sort_keys=True).encode()).hexdigest()[:40]
+
+
+def fingerprint(label: str, attributes: dict, secret: str, kind: str) -> str:
+    return hashlib.sha256(json.dumps([label, dict(sorted(attributes.items())), secret, kind]).encode()).hexdigest()
+
+
+def valid(record) -> bool:
+    if not isinstance(record, dict) or not clock.valid(record.get("c")):
+        return False
+    if record.get("gone") is True:
+        return True
+    attributes = record.get("attributes")
+    return (isinstance(attributes, dict) and bool(attributes) and all(isinstance(k, str) and isinstance(v, str) for k, v in attributes.items())
+            and isinstance(record.get("label"), str) and isinstance(record.get("secret"), str)
+            and len(record["secret"]) <= MAX_SECRET and isinstance(record.get("type", ""), str))
+
+
+def record_fingerprint(record: dict) -> str:
+    return fingerprint(record["label"], record["attributes"], record["secret"], record.get("type") or "text/plain")
+
+
+class Passwords:
+    def __init__(self, engine, local, device: str, device_class: str, keyring=None, installed=None,
+                 entries: list[Entry] | None = None) -> None:
+        self.engine, self.local, self.device, self.device_class = engine, local, device, device_class
+        self._keyring, self._installed, self._entries = keyring, installed, entries
+        self.zone = TV_ZONE if device_class == "tv" else ZONE
+
+    @property
+    def keyring(self):
+        if self._keyring is None:
+            self._keyring = Keyring()
+        return self._keyring
+
+    def entries(self) -> list[Entry]:
+        return [e for e in (self._entries if self._entries is not None else allow_list()) if self.device_class in e.classes]
+
+    def installed(self) -> set[str]:
+        if self._installed is not None:
+            return set(self._installed())
+        from . import apps
+        return apps.installed_names()
+
+    # -- which items
+    def _owner(self, attributes: dict[str, str]) -> str:
+        if attributes.get(APP):
+            return str(attributes[APP])
+        schema = attributes.get(SCHEMA, "")
+        return next((e.app for e in self.entries() if e.schema == schema and e.app), "")
+
+    def accepts(self, attributes: dict[str, str], label: str = "") -> bool:
+        """This device may hold a synced copy: the receiver's own rules, whatever the sender's version knew."""
+        if never(attributes, label):
+            return False
+        if self.device_class == "tv":
+            owner = self._owner(attributes)
+            installed = self.installed()
+            return bool(owner) and (f"flatpak:{owner}" in installed or f"store:{owner}" in installed)
+        return True
+
+    def _searches(self) -> list[dict[str, str]]:
+        return [{MARK: MARK_ON}] + [{SCHEMA: e.schema, **dict(e.match)} for e in self.entries()]
+
+    def _local(self, names: dict[str, dict]) -> dict[str, dict]:
+        """name -> item, for every syncable item here and every item synced before (found by its attributes)."""
+        items: dict[str, dict] = {}
+        for query in self._searches():
+            for item in self.keyring.search(query):
+                if item.get("secret") is None or len(item["secret"]) > MAX_SECRET:
+                    continue                    # not text, or too large: stays here
+                if self.accepts(item["attributes"], item["label"]):
+                    items.setdefault(name_of(item["attributes"]), item)
+        for name, attributes in names.items():
+            if name in items or not attributes:
+                continue
+            for item in self.keyring.search(attributes):
+                if identity(item["attributes"]) == identity(attributes) and item.get("secret") is not None:
+                    if never(item["attributes"], item["label"]) == "marked this device only" or self.accepts(item["attributes"], item["label"]):
+                        items[name] = item
+                    break
+        return items
+
+    def fingerprint(self) -> str:
+        """Cheap, no secrets read: the syncable items' attributes and change times, and whether the keyring is open."""
+        try:
+            if not self.keyring.available():
+                return "locked"
+            parts = [self.keyring.stamps(query) for query in self._searches()]
+        except Exception:  # noqa: BLE001 - no keyring here
+            return ""
+        return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+    # -- one pass
+    def _state_names(self) -> dict[str, dict]:
+        with self.local.lock:
+            rows = self.local.db.execute("SELECT key,value FROM kv WHERE key LIKE ?", (f"password:{self.zone}:%",)).fetchall()
+        out = {}
+        for key, value in rows:
+            state = json.loads(value)
+            if isinstance(state, dict):
+                out[key[len(f"password:{self.zone}:"):]] = state
+        return out
+
+    def _put_state(self, name: str, state: dict | None) -> None:
+        key = f"password:{self.zone}:{name}"
+        if state is None:
+            self.local.delete(key)
+        else:
+            self.local.put(key, state)
+
+    def run(self) -> dict[str, int]:
+        counts = {"sent": 0, "applied": 0, "added": 0, "removed": 0, "kept": 0, "skipped": 0}
+        if not self.keyring.available():
+            return counts                       # locked or not running: nothing is read, nothing is taken as deleted
+        states = self._state_names()
+        if self.engine.zone(self.zone, create=False) is not None:
+            self.engine.fetch(self.zone)
+        remote = {name: value for name, (_v, value, _w) in self.engine.all(self.zone).items()
+                  if name.startswith(PREFIX) and valid(value)}
+        known = {name: st.get("attrs") or {} for name, st in states.items()}
+        known.update({name: rec["attributes"] for name, rec in remote.items() if not rec.get("gone") and name not in known})
+        items = self._local(known)
+        synced_here = [n for n, st in states.items() if st.get("synced") and not st.get("gone") and not st.get("detached")]
+        if len(synced_here) > 1 and not items:
+            # Every synced item gone at once is a keyring that started over (made again, or reset), not deletes: this
+            # device takes the account's items again, and nothing is deleted elsewhere.
+            log.info("Passwords: this keyring is new; the account's items are stored again")
+            for name in synced_here:
+                self._put_state(name, None)
+                states.pop(name, None)
+        key = f"passwords_before:{self.zone}"
+        if self.local.get(key) is None:
+            self.local.put(key, sorted(items))  # items here when sync started here: deletes elsewhere never remove them
+        before = set(self.local.get(key, []))
+        if before - set(items):
+            before &= set(items)
+            self.local.put(key, sorted(before))
+        outgoing: dict[str, tuple[dict, dict]] = {}
+        for name in sorted(set(items) | set(remote) | set(states)):
+            result = self._one(name, items.get(name), remote.get(name), states.get(name), before, outgoing)
+            if result:
+                counts[result] += 1
+        if outgoing:
+            answers = self.engine.save_many(self.zone, {name: value for name, (value, _state) in outgoing.items()})
+            for name, (value, state) in outgoing.items():
+                saved, _now = answers.get(name, (False, None))
+                if saved:
+                    self._put_state(name, {**state, "c": value["c"], "synced": True})
+                    counts["sent"] += 1
+                else:
+                    counts["skipped"] += 1
+        return counts
+
+    def _one(self, name, item, record, state, before, outgoing) -> str | None:
+        if item is not None and never(item["attributes"], item["label"]):
+            if state is None or not state.get("local_only"):
+                self._put_state(name, {"local_only": True, "c": (record or {}).get("c")})
+            return "kept"                       # marked "this device only" here: neither sent nor replaced
+        if state and state.get("local_only"):
+            if item is None:
+                return None
+            state = None
+        if record is not None and (record.get("device_only") is True or
+                                   (not record.get("gone") and not self.accepts(record["attributes"], record["label"]))):
+            return "kept" if item is not None else None
+        if item is None:
+            return self._absent(name, record, state)
+        kind = item.get("type") or "text/plain"
+        here = fingerprint(item["label"], item["attributes"], item["secret"], kind)
+        local_changed = state is None or state.get("fp") != here
+        remote_newer = record is not None and (state is None or clock.newer(record["c"], state.get("c")))
+        base = {"attrs": item["attributes"], "made": bool(state and state.get("made"))}
+        if record is not None and remote_newer and (state is None or not local_changed or state.get("detached")):
+            if record.get("gone"):
+                if name in before and not base["made"]:
+                    self._put_state(name, {**base, "fp": here, "c": record["c"], "detached": True})
+                    return "kept"
+                if not self.keyring.delete(item["attributes"]):
+                    return "skipped"
+                self._put_state(name, {"gone": True, "c": record["c"], "synced": True})
+                return "removed"
+            if record_fingerprint(record) == here:
+                self._put_state(name, {**base, "fp": here, "c": record["c"], "synced": True})
+                return None
+            return self._store(name, record, base, "applied")
+        if state and state.get("detached") and not local_changed:
+            return None
+        if not local_changed and record is not None:
+            return None
+        if record is not None and not record.get("gone") and record_fingerprint(record) == here:
+            self._put_state(name, {**base, "fp": here, "c": record["c"], "synced": True})
+            return None
+        value = {"c": clock.tick(self.local, "passwords_clock", self.device, (record or {}).get("c")),
+                 "label": item["label"], "attributes": dict(item["attributes"]), "secret": item["secret"], "type": kind}
+        outgoing[name] = (value, {**base, "fp": here})
+        return None
+
+    def _absent(self, name, record, state) -> str | None:
+        if record is None:
+            if state is not None:
+                self._put_state(name, None)
+            return None
+        if record.get("gone"):
+            if state and state.get("synced") and not state.get("gone"):
+                self._put_state(name, {"gone": True, "c": record["c"], "synced": True})
+            return None
+        if state and state.get("synced") and not state.get("gone") and not state.get("detached"):
+            if clock.newer(record["c"], state.get("c")):
+                return self._store(name, record, {"attrs": record["attributes"], "made": True}, "added")
+            value = {"c": clock.tick(self.local, "passwords_clock", self.device, record["c"]), "gone": True}
+            saved, _now = self.engine.save(self.zone, name, value)
+            if saved:
+                self._put_state(name, {"gone": True, "c": value["c"], "synced": True})
+                return "sent"
+            return "skipped"
+        if state and (state.get("gone") or state.get("detached")) and not clock.newer(record["c"], state.get("c")):
+            return None
+        return self._store(name, record, {"attrs": record["attributes"], "made": True}, "added")
+
+    def _store(self, name: str, record: dict, base: dict, result: str) -> str | None:
+        try:
+            self.keyring.store(record["label"], record["attributes"], record["secret"], record.get("type") or "text/plain")
+        except Exception as error:  # noqa: BLE001 - a keyring that refused: tried again next cycle
+            log.info("Passwords: an item from another device wasn't stored: %s", str(error)[:200])
+            return "skipped"
+        self._put_state(name, {**base, "attrs": record["attributes"], "fp": record_fingerprint(record), "c": record["c"],
+                               "synced": True})
+        return result
+
+
+# ---------------------------------------------------------------- the Secret Service, through libsecret
+
+class Keyring:
+    """The person's default keyring. Never unlocks it and never prompts: a locked keyring reads as unavailable."""
+
+    def __init__(self) -> None:
+        import gi
+        gi.require_version("Secret", "1")
+        from gi.repository import GLib, Secret
+        self.Secret, self.GLib = Secret, GLib
+        self.service = Secret.Service.get_sync(Secret.ServiceFlags.OPEN_SESSION, None)
+
+    def _collection(self):
+        try:
+            return self.Secret.Collection.for_alias_sync(self.service, "default", self.Secret.CollectionFlags.NONE, None)
+        except self.GLib.Error:
+            return None
+
+    def available(self) -> bool:
+        collection = self._collection()
+        return collection is not None and not collection.get_locked()
+
+    def _items(self, attributes: dict[str, str], load: bool) -> list:
+        collection = self._collection()
+        if collection is None or collection.get_locked():
+            return []
+        prefix = collection.get_object_path() + "/"
+        flags = self.Secret.SearchFlags.ALL | (self.Secret.SearchFlags.LOAD_SECRETS if load else 0)
+        found = self.service.search_sync(None, attributes, flags, None) or []
+        return [item for item in found if item.get_object_path().startswith(prefix) and not item.get_locked()]
+
+    def search(self, attributes: dict[str, str]) -> list[dict]:
+        out = []
+        for item in self._items(attributes, True):
+            value = item.get_secret()
+            text = value.get_text() if value is not None else None
+            out.append({"label": item.get_label() or "", "attributes": dict(item.get_attributes()), "secret": text,
+                        "type": (value.get_content_type() if value is not None else "") or "text/plain"})
+        return out
+
+    def stamps(self, attributes: dict[str, str]) -> list:
+        return sorted([sorted(dict(item.get_attributes()).items()), item.get_modified()] for item in self._items(attributes, False))
+
+    def store(self, label: str, attributes: dict[str, str], secret: str, kind: str = "text/plain") -> None:
+        value = self.Secret.Value.new(secret, -1, kind)
+        mine = identity(attributes)
+        for item in self._items(mine, False):
+            if identity(dict(item.get_attributes())) == mine:
+                item.set_secret_sync(value, None)
+                if item.get_label() != label:
+                    item.set_label_sync(label, None)
+                if dict(item.get_attributes()) != attributes:
+                    item.set_attributes_sync(None, attributes, None)
+                return
+        collection = self._collection()
+        if collection is None or collection.get_locked():
+            raise RuntimeError("the keyring is locked")
+        self.Secret.Item.create_sync(collection, None, attributes, label, value, self.Secret.ItemCreateFlags.REPLACE, None)
+
+    def delete(self, attributes: dict[str, str]) -> bool:
+        mine = identity(attributes)
+        for item in self._items(mine, False):
+            if identity(dict(item.get_attributes())) == mine:
+                item.delete_sync(None)
+        return True
+
+    # NetworkManager's secrets kept by the session's agent ("only for this user"), as GNOME Shell stores them.
+    def nm_secret(self, uuid: str, setting: str, key: str) -> str | None:
+        for item in self.search({SCHEMA: NM_SCHEMA, "connection-uuid": uuid, "setting-name": setting, "setting-key": key}):
+            return item["secret"]
+        return None
+
+    def store_nm_secret(self, uuid: str, connection: str, setting: str, key: str, secret: str) -> None:
+        self.store(f"Network secret for {connection}/{setting}/{key}",
+                   {SCHEMA: NM_SCHEMA, "connection-uuid": uuid, "setting-name": setting, "setting-key": key}, secret)

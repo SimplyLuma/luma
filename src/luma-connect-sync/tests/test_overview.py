@@ -58,7 +58,7 @@ class OverviewTests(Base):
         self.assertEqual(list(cats)[:2], ["notes", "photos"])
         self.assertEqual((cats["notes"]["item_count"], cats["notes"]["last_success_at"], cats["notes"]["state"]), (32, 7, "ok"))
         self.assertEqual(cats["messages"]["state"], "own")
-        self.assertEqual(cats["wifi"]["state"], "soon")
+        self.assertEqual(cats["wifi"]["state"], "new")           # syncs now; nothing has run in this test yet
         self.assertEqual(cats["tasks"]["devices"][b.hub.device], "soon")
         self.assertEqual({c["group"] for c in cats.values()}, {"things", "apps", "setup", "between"})
 

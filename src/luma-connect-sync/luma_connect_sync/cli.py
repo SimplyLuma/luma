@@ -125,7 +125,29 @@ def main(argv: list[str] | None = None) -> int:
     wipe.add_argument("--words-file")
     once = commands.add_parser("sync")
     once.add_argument("--app")
+    network = commands.add_parser("wifi", help="this device's Wi-Fi networks; mark one to stay on this device")
+    network.add_argument("action", choices=["list", "this-device-only", "follow"])
+    network.add_argument("network", nargs="?", help="its name or UUID")
+    choice = commands.add_parser("settings", help="settings from other devices: the join choice, undo, keys kept here")
+    choice.add_argument("action", choices=["join-choice", "undo", "keep-here", "device-only", "follow"])
+    choice.add_argument("value", nargs="?", help="account|device for join-choice; schema/key for device-only and follow")
     arguments = parser.parse_args(argv)
+
+    if arguments.command == "wifi":
+        from .wifi import BackendError, Wifi
+        networks = Wifi(None, None, "")
+        try:
+            if arguments.action == "list":
+                _print(networks.list())
+            elif not arguments.network:
+                parser.error("name the network")
+            else:
+                name = networks.set_device_only(arguments.network, arguments.action == "this-device-only")
+                print(f"{name} stays on this device." if arguments.action == "this-device-only" else f"{name} follows your devices.")
+        except BackendError as error:
+            print(f"luma-sync: {error}", file=sys.stderr)
+            return 2
+        return 0
 
     if arguments.command == "daemon":
         from .service import main as service_main
@@ -152,6 +174,19 @@ def main(argv: list[str] | None = None) -> int:
             bundle = sync.account.bundle()
             _print({**sync.state(), "account": {"epoch": hub["epoch"], "rekey": hub["rekey"], "standing": mine.get("state", "new"),
                                                 "local_epoch": bundle.epoch if bundle else None}})
+        elif arguments.command == "settings":
+            if arguments.action == "join-choice":
+                sync.set_join_choice(arguments.value or "")
+            elif arguments.action in {"undo", "keep-here"}:
+                shown = sync.state().get("settings_pass")
+                if not shown:
+                    print("Nothing to undo.")
+                    return 0
+                sync.undo_settings(shown["id"], keep_here=arguments.action == "keep-here")
+            elif arguments.value:
+                sync.set_setting_device_only(arguments.value, arguments.action == "device-only")
+            _print({"kept_here": sync.device_only_settings(), "join": sync.state().get("settings_join"),
+                    "last": sync.state().get("settings_pass")})
         elif arguments.command == "overview":
             from .overview import Overview
             _print(getattr(Overview(sync), arguments.what)())

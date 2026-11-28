@@ -75,11 +75,10 @@ for f in registry.pub registry.json registry.json.minisig; do
   if [ -f data/apps-registry/$f ]; then install -m 0644 data/apps-registry/$f %{buildroot}%{_datadir}/luma-connect-sync/$f; fi
 done
 install -D -m 0644 data/org.projectluma.connect-sync.policy %{buildroot}%{_datadir}/polkit-1/actions/org.projectluma.connect-sync.policy
-install -D -m 0644 data/sync/exclude.d/00-luma.conf %{buildroot}%{_datadir}/luma/sync/exclude.d/00-luma.conf
-install -D -m 0644 data/sync/deny.d/00-self-syncing.txt %{buildroot}%{_datadir}/luma/sync/deny.d/00-self-syncing.txt
-install -D -m 0644 data/sync/deny.d/10-luma-connect-services.txt %{buildroot}%{_datadir}/luma/sync/deny.d/10-luma-connect-services.txt
-install -D -m 0644 data/sync/deny.d/20-device-state.txt %{buildroot}%{_datadir}/luma/sync/deny.d/20-device-state.txt
-install -D -m 0644 data/sync/settings.d/00-luma.toml %{buildroot}%{_datadir}/luma/sync/settings.d/00-luma.toml
+# Every never-sync, deny, settings, keychain and native-app list (a file left out here never reaches the image).
+(cd data/sync && find . -type f ! -name '.*' -print) | while read -r f; do
+  install -D -m 0644 "data/sync/$f" "%{buildroot}%{_datadir}/luma/sync/$f"
+done
 
 %check
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli, luma_connect_sync.coedit_service"
@@ -111,6 +110,44 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_datadir}/luma/sync/
 
 %changelog
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- An app removed on a device stays removed there; a list that can't be read,
+  or every app gone at once, is not taken as removals.
+- The receiver's never-sync list wins over an older sender's manifest.
+- Chat, call, remote-access and self-syncing apps keep their folders on
+  their device; Chromium and Electron cookies, sessions and caches,
+  LevelDB locks and machine ids never sync.
+- toolkit-accessibility no longer syncs (programs set it).
+- Wi-Fi networks sync between every device, TVs included: SSID, security,
+  password, hidden, autoconnect, metered and the IP method when it isn't
+  per device. Interface, MAC, permissions, static addresses and 802.1X
+  certificate files never leave the device; networks marked this device
+  only (luma-sync wifi this-device-only NAME), hotspots and certificate
+  networks stay. A change is written only when it changes something and
+  never drops the network in use; a delete reaches only copies Sync made.
+- Passwords: keyring items marked luma:sync=1, or whose schema is listed in
+  /usr/share/luma/sync/keychain.d, sync between computers and handhelds.
+  Connect, device, SSH, GPG, NetworkManager and browser keys never do. Off
+  on TVs, which share only their own apps' sign-ins among TVs. A locked
+  keyring is never read; a new, empty one takes the account's items again.
+  Streamy stream keys follow between computers; its sign-ins stay.
+- Each device lists the apps it has (presence); an app no current device
+  has is offered as "Previously used" and no longer installs on its own.
+- Data from a newer version of an app waits for this device's app to
+  update, asks Depot to look for the update, and says "Waiting for an
+  update" (or "Held at this version").
+- Native binaries in an app's data folder (ELF) stay with devices of their
+  CPU; each CPU keeps its own build of a plugin at the same path.
+- An app's window sizes and states (its GSettings keyfile and dconf path)
+  stay with each device's screen; the rest of its settings sync.
+- Sticky Notes, Maps and Streamy sync their data folders like Flatpaks.
+  The RPM ships every list in data/sync (the identity deny list was missing).
+- Right after joining, a device asks once whether to use the account's look
+  or keep its own (settings wait up to 10 minutes, then use the account's).
+  A pass that changes something visible shows one notice: Undo, or Keep on
+  this device only. D-Bus: SetJoinChoice, SettingsApplied, UndoSettings,
+  ListDeviceOnlySettings, SetSettingDeviceOnly; luma-sync settings.
+
 * Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.25
 - Universal Clipboard (ADR-062): the shell's newest copy reaches the account's
   other computers and handhelds end-to-end encrypted for two minutes, in a

@@ -198,6 +198,8 @@ class Overview:
                                               "from_name": next((m["name"] for m in members if m["device"] == attention.get("from")), None)}
                     elif cid in settings_sync.CATEGORIES and row["state"] != "soon":
                         row["last_success_at"] = (self.sync.local.get("settings_last") or {}).get("at")
+                    elif cid in {"wifi", "passwords"} and row["state"] != "soon":
+                        row["last_success_at"] = (self.sync.local.get(f"{cid}_last") or {}).get("at")
             if engine == "prairie" and not any(s in here_services for s in services):
                 row["state"], row["devices"] = "soon", {m["device"]: "soon" for m in members}   # this Prairie doesn't sync it yet
             for m in members:
