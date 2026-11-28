@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """luma-sync: Sync from a terminal, for tests and support. (The Connect app sync is prairie-core's luma-connect-sync.)
 
-  status | devices | apps | restore | conflicts      what Sync knows, as JSON
+  status | devices | apps | restore | offers | conflicts   what Sync knows, as JSON
   setup [--words-file PATH]                        turn Sync on; shows the recovery key once
   join [--wait SECONDS]                            ask to join; prints the code to compare
   join-confirm yes|no                              on the joining device: the other device showed the same code
@@ -89,7 +89,7 @@ def _print_words(words: list[str]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="luma-sync")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("status", "devices", "apps", "restore", "conflicts", "requests", "daemon"):
+    for name in ("status", "devices", "apps", "restore", "offers", "conflicts", "requests", "daemon"):
         commands.add_parser(name)
     overview = commands.add_parser("overview", help="the account at a glance, as Luma Connect reads it (JSON)")
     overview.add_argument("what", choices=("devices", "categories", "storage", "progress"))
@@ -157,6 +157,8 @@ def main(argv: list[str] | None = None) -> int:
             _print(sync.app_list())
         elif arguments.command == "restore":
             _print(sync.restore())
+        elif arguments.command == "offers":
+            _print(sync.offers())
         elif arguments.command == "conflicts":
             _print(sync.local.get("conflicts", []))
         elif arguments.command == "requests":

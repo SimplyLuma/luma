@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, appdata, camera, portal_secrets, profile, sessions, settings_sync
+from . import apps, apps_used, appdata, camera, portal_secrets, profile, sessions, settings_sync
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -34,6 +34,12 @@ DEFAULT_OFF = {"wallpaper"}
 DEFAULT_ON_FOR = {("wallpaper", "tv")}
 # An app with no build for this CPU yet is looked for again this often (Sync installs it once one appears).
 NOT_YET_RECHECK = 12 * 3600
+# "Apps follow me", per device: on (Depot apps arrive on their own, the rest are offered), ask (everything is offered)
+# or off (the apps category is off: nothing arrives and nothing is sent).
+FOLLOW_MODES = ("on", "ask", "off")
+# Records in the apps zone that aren't apps: another device's choice for this one from Depot's "Also on" chips.
+TARGET = "target:"
+NOT_APPS = (TARGET, "presence:")
 
 
 def device_class() -> str:
@@ -125,11 +131,14 @@ class Sync:
     # ------------------------------------------------------------ settings on this device
     def settings(self) -> dict:
         values = self.local.get("settings", {})
-        return {"enabled": values.get("enabled", True),
-                "categories": {name: values.get("categories", {}).get(name, name not in DEFAULT_OFF or (name, self.device_class) in DEFAULT_ON_FOR)
-                               for name in CATEGORIES}}
+        categories = {name: values.get("categories", {}).get(name, name not in DEFAULT_OFF or (name, self.device_class) in DEFAULT_ON_FOR)
+                      for name in CATEGORIES}
+        follow = values.get("apps_follow") if values.get("apps_follow") in {"on", "ask"} else "on"
+        return {"enabled": values.get("enabled", True), "categories": categories,
+                "apps_follow": follow if categories["apps"] else "off"}
 
-    def set_setting(self, *, enabled: bool | None = None, category: str | None = None, on: bool | None = None) -> None:
+    def set_setting(self, *, enabled: bool | None = None, category: str | None = None, on: bool | None = None,
+                    apps_follow: str | None = None) -> None:
         values = self.local.get("settings", {})
         if enabled is not None:
             values["enabled"] = enabled
@@ -137,6 +146,13 @@ class Sync:
             if category not in CATEGORIES:
                 raise SyncStateError("unknown_category", f"There is no {category} category.")
             values.setdefault("categories", {})[category] = bool(on)
+        if apps_follow is not None:
+            if apps_follow not in FOLLOW_MODES:
+                raise SyncStateError("unknown_mode", f"Apps follow me can't be {apps_follow}.")
+            # Off is the apps category turned off; on and ask turn it back on.
+            values.setdefault("categories", {})["apps"] = apps_follow != "off"
+            if apps_follow != "off":
+                values["apps_follow"] = apps_follow
         self.local.put("settings", values)
         self.emit("StateChanged")
 
@@ -157,7 +173,7 @@ class Sync:
     # ------------------------------------------------------------ the cycle
     def local_fingerprint(self) -> str:
         """Cheap: what is installed, and the metadata of every closed app's folder. No Hub request."""
-        parts = sorted(apps.installed_names())
+        parts = sorted(apps.installed_names()) + sorted(apps_used.present())
         data_on = self.settings()["categories"]["app_data"]
         for app, target in sorted(appdata.targets(self.hub.device).items()):
             if not data_on or not target.syncs or not self.appdata.enabled(app):
@@ -374,64 +390,226 @@ class Sync:
     def sync_apps(self) -> None:
         self.engine.fetch(apps.ZONE)
         published = self.engine.all(apps.ZONE)
-        for name, value in apps.local_records(self.hub.device, self.device_class).items():
+        self._send_targets(published)
+        used = apps_used.local_records(self.hub.device, self.device_class)
+        for name, value in {**apps.local_records(self.hub.device, self.device_class), **used}.items():
             current = published.get(name)
             if current is None or not self._same(current[1], value):
                 self.engine.save(apps.ZONE, name, value)
         installed = apps.installed_names()
-        listable = apps.listable_kinds()
+        # Every app here in any format, by its one id: Fedora's VLC here means Flathub's VLC never arrives as well.
+        here = apps_used.present()
+        listable = apps.listable_kinds() | {"used"}
         shipped = {f"flatpak:{app}" for app in apps.image_apps()}
-        everything = sorted((name, entry) for name, entry in self.engine.all(apps.ZONE).items() if name not in shipped)
+        follow = self.settings()["apps_follow"]
+        records = self.engine.all(apps.ZONE)
+        wanted = self._targets(records)
+        everything = sorted((name, entry) for name, entry in records.items()
+                            if name not in shipped and not name.startswith(NOT_APPS) and isinstance(entry[1], dict))
+        apps_records = [(name, entry) for name, entry in everything if entry[1].get("kind") != "used"]
         # Valet's restore list shows every app at once: the ones not reached yet as Waiting.
-        for name, (_version, value, _writer) in everything:
-            if name not in installed and value.get("class", "computer") == self.device_class and not self.local.get(f"install:{name}"):
+        for name, (_version, value, _writer) in apps_records:
+            if name not in installed and not apps_used.is_here(value, here) and follow == "on" and \
+                    value.get("class", "computer") == self.device_class and not self.local.get(f"install:{name}"):
                 self._install_state(name, "waiting", value)
-        for name, (_version, value, _writer) in everything:
-            if name in installed:
+        handled: set[str] = set()
+        for name, (_version, value, _writer) in apps_records:
+            handled.add(apps_used.identity(value))
+            if value.get("kind") == "store" and value.get("package"):
+                handled.add(f"package:{value['package']}")
+            if name in installed or apps_used.is_here(value, here):
                 self._install_state(name, "ready", value)
                 continue
             state = self.local.get(f"install:{name}", {})
-            if state.get("state") == "ready":
-                # It was here and isn't now: the person removed it on this device. Never put it back on our own.
-                # (A list that can't be read right now says nothing either way.)
-                if value.get("kind") in listable:
-                    self._install_state(name, "removed", value)
+            if self._kept_removed(name, value, state, listable):
                 continue
-            if state.get("state") == "removed":
+            want = wanted.get(apps_used.identity(value))
+            asked = bool(state.get("asked"))
+            if not asked and want is False:
+                self._install_state(name, "offered", value, reason="Not added on this device")
                 continue
-            if value.get("class", "computer") != self.device_class:
+            if not asked and want is not True and value.get("class", "computer") != self.device_class:
                 self._install_state(name, "offered", value, reason="Installed on another kind of device")
+                continue
+            if not asked and want is not True and follow == "ask":
+                self._install_state(name, "offered", value, reason="Waiting for you")
                 continue
             if state.get("state") == "declined" and state.get("record") == value:
                 continue
-            if state.get("state") == "unavailable" and state.get("record") == value and \
+            if not asked and state.get("state") == "unavailable" and state.get("record") == value and \
                     not (state.get("watch", True) and time.time() - state.get("at", 0) >= NOT_YET_RECHECK):
                 # (Entries from before the watch have no flag: they are looked at once more, then carry one.)
                 continue
-            if state.get("state") == "failed" and time.time() - state.get("at", 0) < 3600 and state.get("record") == value:
+            if not asked and state.get("state") == "failed" and time.time() - state.get("at", 0) < 3600 and state.get("record") == value:
                 continue
             try:
                 apps.check(value)
                 self._install_state(name, "installing", value)
                 apps.install(value)
+            except apps.NotYet as error:
+                # No build for this CPU: the same app's Android version, if the account has one, is offered instead.
+                offer = self._android_instead(value, everything)
+                if offer is not None:
+                    self._install_state(name, "offered", value, reason="Android app", offer=offer)
+                else:
+                    self._install_state(name, "unavailable", value, reason=str(error), watch=True)
+                continue
             except apps.Unavailable as error:
-                self._install_state(name, "unavailable", value, reason=str(error), watch=isinstance(error, apps.NotYet))
+                self._install_state(name, "unavailable", value, reason=str(error))
                 continue
             except Exception as error:  # noqa: BLE001 - one app's failure doesn't stop the rest
                 log.warning("Installing %s failed: %s", name, str(error)[:200])
                 self._install_state(name, "failed", value, reason=str(error)[:300])
                 continue
             self._install_state(name, "ready", value)
+        self._offer_used([(name, entry[1]) for name, entry in everything if entry[1].get("kind") == "used"], here, handled, listable)
 
-    def _install_state(self, name: str, state: str, value: dict, reason: str = "", watch: bool = False) -> None:
+    def _kept_removed(self, name: str, value: dict, state: dict, listable: set[str]) -> bool:
+        """It was here and isn't now: the person removed it on this device. Never put it back on our own. (A list that
+        can't be read right now says nothing either way.) Asking for it again (InstallOffer) brings it back."""
+        if state.get("state") == "ready":
+            if value.get("kind") in listable:
+                self._install_state(name, "removed", value)
+            return True
+        return state.get("state") == "removed"
+
+    def _offer_used(self, rows: list[tuple[str, dict]], here: set[str], handled: set[str], listable: set[str]) -> None:
+        """Apps you use (apps_used.py) are offered in one tap, never installed on their own. One row per app however
+        many formats the account has it in: the first that resolves on this device wins, a native build before Android."""
+        groups: dict[str, list[dict]] = {}
+        for _name, value in rows:
+            groups.setdefault(apps_used.identity(value), []).append(value)
+        order = {"rpm": 0, "appimage": 1, "android": 2}
+        for key, values in sorted(groups.items()):
+            if not key or key in handled or any(f"package:{v.get('package')}" in handled for v in values if v.get("source") == "rpm"):
+                continue                          # the same app as a Depot or store record: that row speaks for it
+            values.sort(key=lambda v: (order.get(str(v.get("source")), 3), str(v.get("from") or "")))
+            name, value = f"{apps_used.PREFIX}{key}", values[0]
+            if any(apps_used.is_here(v, here) for v in values):
+                self._install_state(name, "ready", value)
+                continue
+            state = self.local.get(f"install:{name}", {})
+            if self._kept_removed(name, value, state, listable):
+                continue
+            if state.get("asked") and state.get("offer"):
+                self._take_used(name, state["record"], state["offer"])
+                continue
+            if state.get("state") in {"offered", "unavailable"} and state.get("records") == values and \
+                    time.time() - state.get("at", 0) < NOT_YET_RECHECK:
+                continue
+            error: apps.Unavailable | None = None
+            for candidate in values:
+                try:
+                    offer = apps_used.resolve(candidate)
+                except apps.Unavailable as failure:
+                    error = error if isinstance(error, apps.NotYet) else failure
+                    continue
+                self._install_state(name, "offered", candidate, reason=offer.get("label", ""), offer=offer, records=values)
+                break
+            else:
+                self._install_state(name, "unavailable", value, reason=str(error or ""), watch=isinstance(error, apps.NotYet),
+                                    records=values)
+
+    def _take_used(self, name: str, value: dict, offer: dict) -> None:
+        self._install_state(name, "installing", value, offer=offer)
+        try:
+            apps_used.install(value, offer)
+        except apps.Unavailable as error:
+            self._install_state(name, "unavailable", value, reason=str(error))
+            return
+        except Exception as error:  # noqa: BLE001
+            log.warning("Installing %s failed: %s", name, str(error)[:200])
+            self._install_state(name, "failed", value, reason=str(error)[:300], offer=offer)
+            return
+        self._install_state(name, "ready", value)
+
+    def _android_instead(self, value: dict, everything: list) -> dict | None:
+        key = apps_used.identity(value)
+        for _name, (_version, other, _writer) in everything:
+            if other.get("kind") == "used" and other.get("source") == "android" and apps_used.identity(other) == key:
+                try:
+                    return apps_used.resolve(other)
+                except apps.Unavailable:
+                    return None
+        return None
+
+    # ------------------------------------------------------------ one tap, and Depot's "Also on" chips
+    def take_offer(self, app: str) -> dict:
+        """The person asked for an offered app (Depot's shelf). Android and Depot listings answer at once (the store
+        or Depot shows the app); the rest install on the next cycle, whatever this device's class or mode."""
+        for name, entry in self._kv_prefix("install:").items():
+            if entry.get("id") != app and name != f"install:{app}":
+                continue
+            if entry.get("state") not in {"offered", "removed", "unavailable", "failed", "declined"}:
+                return {"result": entry.get("state")}
+            offer = entry.get("offer") or {}
+            if offer.get("via") == "depot":
+                return {"result": "depot", "listing": offer.get("listing")}
+            record = entry.get("record") or {}
+            if offer.get("via") == "android":
+                result = apps_used.install(record, offer)
+                return {"result": result}
+            self.local.put(name, {**entry, "state": "waiting", "asked": True, "at": int(time.time())})
+            self.emit("RestoreChanged", str(entry.get("id")))
+            return {"result": "queued"}
+        raise SyncStateError("not_offered", f"{app} isn't offered on this device.")
+
+    def app_targets(self, app: str, arches: list[str]) -> list[dict]:
+        """For Depot's Install button: every other device of the account and whether the app goes there too. A
+        device is ticked when it is the same kind as this one, has a build for its CPU and has Apps follow me on."""
+        profiles = profile.read_all(self, fetch=False)
+        out = []
+        for device in self.devices(fresh=False):
+            if device["this_device"] or device["state"] != "member":
+                continue
+            facts = profiles.get(device["device"]) or {}
+            arch = apps.ARCHES.get(str(facts.get("arch") or "").lower(), "")
+            available = not arches or not arch or arch in arches
+            follow = facts.get("apps_follow") or "on"
+            same = device["class"] == self.device_class
+            out.append({"device": device["device"], "name": device["name"], "class": device["class"],
+                        "form": facts.get("form") or "", "arch": arch, "follow": follow, "available": available,
+                        "reason": "" if available else apps.not_yet_reason(arch),
+                        "ticked": same and available and follow == "on"})
+        return out
+
+    def set_app_targets(self, app: str, choices: dict) -> None:
+        """Depot's chips as the person left them: {device id: bool}. Sent before the app's own record (next cycle)."""
+        pending = dict(self.local.get("targets_out", {}))
+        for device, on in choices.items():
+            pending[f"{TARGET}{device}:{app.casefold()}"] = {"want": bool(on), "app": app}
+        self.local.put("targets_out", pending)
+
+    def _send_targets(self, published: dict) -> None:
+        pending = dict(self.local.get("targets_out", {}))
+        for name, value in list(pending.items()):
+            current = published.get(name)
+            if current is None or current[1] != value:
+                self.engine.save(apps.ZONE, name, value)
+            pending.pop(name)
+        if pending != self.local.get("targets_out", {}):
+            self.local.put("targets_out", pending)
+
+    def _targets(self, records: dict) -> dict[str, bool]:
+        """What another device asked for this one, by app id (a chip ticked or unticked on its Install button)."""
+        prefix = f"{TARGET}{self.hub.device}:"
+        return {name[len(prefix):]: bool(value.get("want")) for name, (_version, value, _writer) in records.items()
+                if name.startswith(prefix) and isinstance(value, dict)}
+
+    def _install_state(self, name: str, state: str, value: dict, reason: str = "", watch: bool = False,
+                       offer: dict | None = None, records: list | None = None) -> None:
         previous = self.local.get(f"install:{name}", {})
         entry = {"state": state, "reason": reason, "record": value, "at": int(time.time()), "id": value.get("id"),
                  "name": value.get("name") or value.get("id"), "kind": value.get("kind"), "watch": watch}
-        if previous.get("state") != state or previous.get("reason") != reason:
+        if offer is not None:
+            entry["offer"] = offer
+        if records is not None:
+            entry["records"] = records
+        if previous.get("state") != state or previous.get("reason") != reason or previous.get("offer") != entry.get("offer"):
             self.local.put(f"install:{name}", entry)
             self.emit("RestoreChanged", str(value.get("id")))
-        elif watch:
-            self.local.put(f"install:{name}", entry)     # looked again: still none; the next look is a recheck away
+        elif watch or records is not None:
+            self.local.put(f"install:{name}", entry)     # looked again: still the same; the next look is a recheck away
 
     # ------------------------------------------------------------ app data
     def sync_appdata(self, only_app: str | None = None) -> None:
@@ -576,7 +754,8 @@ class Sync:
                 "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked",
                 "device_name": self.hub.registration.name,
                 "recovery": {"saved_at": self.local.get("recovery_saved_at")},
-                "enabled": settings["enabled"], "categories": settings["categories"], "phase_one": sorted(PHASE_ONE),
+                "enabled": settings["enabled"], "categories": settings["categories"], "apps_follow": settings.get("apps_follow", "on"),
+                "phase_one": sorted(PHASE_ONE),
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
                 "join_requests_held": self.local.get("join_requests_held", 0)}
@@ -614,8 +793,8 @@ class Sync:
         rows = []
         installs = {key[len("install:"):]: value for key, value in self._kv_prefix("install:").items()}
         for name, entry in sorted(installs.items()):
-            if entry.get("state") == "removed":
-                continue                      # the person removed it here; it isn't coming back on its own
+            if entry.get("state") == "removed" or entry.get("kind") == "used":
+                continue                      # removed here: not coming back on its own; apps you use: Depot's shelf
             app = str(entry.get("id"))
             data = self.appdata.info(app)
             state = entry["state"]
@@ -632,6 +811,25 @@ class Sync:
                          "watching": state == "unavailable" and bool(entry.get("watch")),
                          # The device the app came from (ListDevices names it) and, while its data comes over, its size.
                          "from": record.get("from"), "bytes": data.get("total") if state == "restoring" else None})
+        return rows
+
+    def offers(self) -> list[dict]:
+        """Depot's "On your other devices" shelf: apps the account has that this device doesn't, each with what one
+        tap does (offer.via: store | android | depot | none), apps with no build for this CPU yet (watching) and apps
+        removed here (Restore). Nothing here installs on its own."""
+        rows = []
+        for name, entry in sorted(self._kv_prefix("install:").items()):
+            state = entry.get("state")
+            if state not in {"offered", "unavailable", "removed", "failed"}:
+                continue
+            record = entry.get("record") or {}
+            offer = dict(entry.get("offer") or {})
+            if not offer and state in {"offered", "removed", "failed"} and record.get("kind") in {"flatpak", "store"}:
+                offer = {"via": "sync", "label": ""}
+            rows.append({"app": entry.get("id"), "name": entry.get("name") or entry.get("id"), "kind": record.get("kind"),
+                         "source": record.get("source") or record.get("kind"), "state": state, "reason": entry.get("reason", ""),
+                         "watching": state == "unavailable" and bool(entry.get("watch")), "from": record.get("from"),
+                         "class": record.get("class"), "offer": offer or {"via": "none"}})
         return rows
 
     def _kv_prefix(self, prefix: str) -> dict:

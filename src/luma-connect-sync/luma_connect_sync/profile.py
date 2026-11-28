@@ -131,7 +131,8 @@ def _local_apps(sync) -> list[str]:
 
 
 def record(sync) -> dict:
-    return {**local(sync.device_class), "categories": category_states(sync)}
+    # Apps follow me (on | ask | off): another device's Depot ticks this one's "Also on" chip only when it is on.
+    return {**local(sync.device_class), "categories": category_states(sync), "apps_follow": sync.settings().get("apps_follow", "on")}
 
 
 def _digest(value: dict) -> str:

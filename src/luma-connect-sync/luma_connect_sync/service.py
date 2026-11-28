@@ -507,6 +507,34 @@ class Service(OverviewMethods):
     def m_GetRestore(self, _sender):
         return self._json(self.sync.restore())
 
+    # Apps follow you
+    def m_GetOffers(self, _sender):
+        return self._json(self.sync.offers())
+
+    def m_InstallOffer(self, _sender, app):
+        result = self.sync.take_offer(app)
+        self.wake.set()
+        return self._json(result)
+
+    def m_SetAppsFollow(self, _sender, mode):
+        self.sync.set_setting(apps_follow=mode)
+        self.wake.set()
+        return None
+
+    def m_GetAppTargets(self, _sender, app, arches):
+        return self._json(self.sync.app_targets(app, list(arches)))
+
+    def m_SetAppTargets(self, _sender, app, choices):
+        try:
+            value = json.loads(choices)
+        except ValueError:
+            value = None
+        if not isinstance(value, dict):
+            raise SyncStateError("bad_choices", "Choices are {device: true|false}.")
+        self.sync.set_app_targets(app, {str(device): bool(on) for device, on in value.items()})
+        self.wake.set()
+        return None
+
     def m_GetAppState(self, _sender, app):
         row = next((r for r in self.sync.restore() if r["app"] == app), None)
         info = self.sync.appdata.info(app)
