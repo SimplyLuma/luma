@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.19%{?dist}
+Release:        1.luma.20%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -100,7 +100,7 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_datadir}/luma/sync/
 
 %changelog
-* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.20
 - App data (app folders) syncs between computers only: never on a TV, on
   handhelds from Phase 3. A conflict card recorded before on such a device
   no longer shows; both copies stay kept.
