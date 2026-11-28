@@ -36,6 +36,10 @@ SHARED_IMAGES = ("/usr/share/", "/usr/local/share/")
 WALLPAPER_KEYS = {("org.gnome.desktop.background", "picture-uri"), ("org.gnome.desktop.background", "picture-uri-dark"),
                   ("org.gnome.desktop.screensaver", "picture-uri")}
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".jxl", ".avif", ".svg", ".heic", ".xml"}
+# Keys a presentation rewrites while it owns them (luma-shell-state: Tablet and Mobile set button-layout to ":"). The
+# person's own value is kept in another key meanwhile ("" = the schema default, nothing = not owned). Sync reads and
+# writes that kept value, so a presentation's value never leaves the device and luma-shell-state stays in charge.
+PRESENTATION_KEPT = {("org.gnome.desktop.wm.preferences", "button-layout"): ("org.project_luma.shell-state", "presentation-button-layout")}
 
 
 @dataclass(frozen=True)
@@ -58,7 +62,9 @@ def allow_list(folders: list[Path] | None = None) -> list[dict]:
     """The [[keys]] tables of every allow-list file, the image's first; later files can only add."""
     if folders is None:
         override = os.environ.get("LUMA_SYNC_SETTINGS_DIR")
-        folders = [Path(override)] if override else [SYSTEM_DIR if SYSTEM_DIR.is_dir() else PACKAGE_DIR]
+        # A source tree's own list first (a preview read the image's older one: no "tv" in the wallpaper tables);
+        # an installed package has no data/ beside the module and reads the image's.
+        folders = [Path(override)] if override else [PACKAGE_DIR if PACKAGE_DIR.is_dir() else SYSTEM_DIR]
     tables: list[dict] = []
     for folder in folders:
         for path in sorted(folder.glob("*.toml")) if folder.is_dir() else []:
@@ -96,12 +102,27 @@ class Backend:
             self._settings[schema] = self.Gio.Settings.new_full(self.schema(schema), self.store, None)
         return self._settings[schema]
 
+    def _kept(self, schema: str, key: str):
+        """(settings, key) holding the person's value while a presentation owns schema/key; None when it doesn't."""
+        holder = PRESENTATION_KEPT.get((schema, key))
+        found = self.schema(holder[0]) if holder else None
+        if not found or not found.has_key(holder[1]) or found.get_key(holder[1]).get_value_type().dup_string() != "ms":
+            return None
+        settings = self.settings(holder[0])
+        return (settings, holder[1]) if settings.get_value(holder[1]).get_maybe() is not None else None
+
     def read(self, schema: str, key: str) -> tuple[str, str] | None:
         """(type, value as GVariant text), or None if this device has no such key."""
         found = self.schema(schema)
         if not found or not found.has_key(key):
             return None
-        value = self.settings(schema).get_value(key)
+        kept = self._kept(schema, key)
+        if kept is not None and found.get_key(key).get_value_type().dup_string() == "s":
+            text = kept[0].get_value(kept[1]).get_maybe().get_string()
+            # "" is the default as this session sees it: the image's system defaults included, not the bare schema's.
+            value = self.settings(schema).get_default_value(key) if text == "" else self.GLib.Variant("s", text)
+        else:
+            value = self.settings(schema).get_value(key)
         return value.get_type_string(), value.print_(False)
 
     def write(self, schema: str, key: str, kind: str, text: str) -> bool:
@@ -120,6 +141,14 @@ class Backend:
         settings = self.settings(schema)
         if not settings.is_writable(key):
             return False                       # locked down by the administrator
+        kept = self._kept(schema, key) if kind == "s" else None
+        if kept is not None:
+            # A presentation owns the key here: the value becomes the one it restores, never the one it shows.
+            if not kept[0].is_writable(kept[1]):
+                return False
+            kept[0].set_value(kept[1], self.GLib.Variant("ms", value.get_string()))
+            self.Gio.Settings.sync()
+            return True
         settings.set_value(key, value)
         self.Gio.Settings.sync()
         return True
@@ -132,6 +161,10 @@ class SystemSettings:
         self._backend = backend
         self.home = home or Path.home()
         self._tables = tables
+        self.expect = None                  # (schema, key, text) before a write here: the watcher drops its echo
+        self.by_person = None               # "schema/key" -> True/False: the last change here came with the person's input
+        self.started = time.monotonic()     # this process's start: a session (re)start writes defaults (STARTUP_SECONDS)
+        self._kept_at_start: set[str] = set()
         from .settings_choice import Choices
         self.choices = Choices(local)
         self.changes: list[dict] = []          # what the last pass applied here, with what it replaced (for Undo)
@@ -164,6 +197,17 @@ class SystemSettings:
 
     def schemas(self) -> set[str]:
         return {entry.schema for entry in self.entries()}
+
+    def watched(self) -> dict[str, set[str]]:
+        """Every key that may sync here, by schema, whichever categories are on."""
+        out: dict[str, set[str]] = {}
+        for entry in self.entries():
+            out.setdefault(entry.schema, set()).add(entry.key)
+        return out
+
+    def categories_of(self, names: set[str]) -> set[str]:
+        """The categories these "schema/key" names belong to."""
+        return {entry.category for entry in self.entries() if entry.name in names}
 
     def fingerprint(self, categories: set[str]) -> str:
         """Cheap, no Hub request: every synced key's current value here."""
@@ -237,16 +281,24 @@ class SystemSettings:
         return "'" + target.as_uri() + "'"
 
     # -- one pass
-    def run(self, categories: set[str]) -> dict[str, int]:
-        """Send what changed here, take what is newer elsewhere. Returns counts: sent, applied, skipped."""
+    def run(self, categories: set[str], listed: bool = False) -> dict[str, int]:
+        """Send what changed here, take what is newer elsewhere. Returns counts: sent, applied, skipped.
+        ``listed``: the zones were just listed for the Hub's current sequence (Sync.list_zones); no second listing."""
         counts = {"sent": 0, "applied": 0, "skipped": 0}
         self.changes = []
         entries = self.entries(categories)
         zones = sorted({entry.zone(self.device_class) for entry in entries})
         remote: dict[str, dict] = {}
+        known = getattr(self.engine, "known", None)
+        if known is not None and not listed:
+            self.engine.refresh_zones()          # one request: every zone with its newest sequence number
         for zone in zones:
-            if self.engine.zone(zone, create=False) is not None:
-                self.engine.fetch(zone)
+            info = known(zone) if known is not None else self.engine.zone(zone, create=False)
+            if info is not None:
+                if known is not None and isinstance(info.get("seq"), int) and self.engine.local.token(info["zone"]) >= info["seq"]:
+                    pass                         # nothing new in this zone since the last look: no request
+                else:
+                    self.engine.fetch(zone)
                 for name, (_version, value, _writer) in self.engine.all(zone).items():
                     remote[f"{zone}\0{name}"] = value
         outgoing: dict[str, dict[str, tuple]] = {}               # zone -> name -> (entry, value, text, state key)
@@ -286,11 +338,27 @@ class SystemSettings:
     # program putting its old value back (seen: the wallpaper reverted 36 s after an apply), not the person.
     REASSERT_SECONDS = 120
 
-    def _reassert(self, state: dict | None, record, text: str) -> bool:
-        """The local value is the one an apply just replaced, while the account still holds what was applied."""
+    def _reassert(self, state: dict | None, record, text: str, name: str = "") -> bool:
+        """The local value is the one an apply just replaced, while the account still holds what was applied, and
+        the person wasn't using this device when it came back (they may pick their old wallpaper again at once)."""
+        if self.by_person is not None and name and self.by_person(name):
+            return False
         return bool(state and record is not None and "was" in state and not state.get("reasserted")
                     and state["was"] == text and record["c"] == state.get("c")
                     and 0 <= time.time() - float(state.get("at", 0)) < self.REASSERT_SECONDS)
+
+    # A session restart (GDM, a log-out) restarts this service with it; programs that set defaults at login do it in the
+    # first seconds (seen: a TV session wrote its old wallpaper back ~11-25 s after each start and it reached every device).
+    STARTUP_SECONDS = 90
+
+    def _starting(self, state: dict | None, record, name: str) -> bool:
+        """The local value differs from the one last synced, the account holds one that isn't newer than it, this process
+        started under STARTUP_SECONDS ago with a watcher, and the person's input didn't come with the change."""
+        if self.by_person is None:
+            return False                    # no watcher (the CLI, a one-off run): nothing to tell a login apart by
+        if state is None or record is None or time.monotonic() - self.started >= self.STARTUP_SECONDS:
+            return False
+        return not self.by_person(name)
 
     def _one(self, entry: Entry, zone: str, record) -> str | tuple | None:
         """One key: "applied", "skipped" or None, or what to send as (entry, value, text, state key)."""
@@ -314,7 +382,16 @@ class SystemSettings:
             return self._apply(entry, zone, record, kind, text, state_key)
         if not local_changed and record is not None:
             return None
-        if self._reassert(state, record, text):
+        if self._starting(state, record, entry.name):
+            # A session that just started (or this service, restarted with it) found a value that differs from what it
+            # last synced, without the person's input: a login default or a program, not a choice. The account's
+            # value stays and is put back here; only what the person changes after the start goes out.
+            if entry.name not in self._kept_at_start:
+                self._kept_at_start.add(entry.name)
+                log.info("%s: changed without the person while this session started; the account's value is kept",
+                         entry.name)
+            return self._apply(entry, zone, record, kind, text, state_key)
+        if self._reassert(state, record, text, entry.name):
             # Once: should the old value come back again, it is the person's and goes out like any change.
             log.info("%s: the value from before %s's change came back %.0f s after it was applied; applied again",
                      entry.name, record["c"][2], time.time() - float(state["at"]))
@@ -363,6 +440,8 @@ class SystemSettings:
         if value is not None and value == text:
             self.local.put(state_key, {"v": text, "c": record["c"]})
             return None
+        if value is not None and self.expect is not None:
+            self.expect(entry.schema, entry.key, value)
         if value is None or not self.backend.write(entry.schema, entry.key, kind, value):
             self.local.put(state_key, {"v": text, "c": record["c"]})
             return "skipped"

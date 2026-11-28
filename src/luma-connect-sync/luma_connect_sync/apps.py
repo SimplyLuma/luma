@@ -70,7 +70,48 @@ def flatpak_available() -> bool:
     return any((Path(folder) / "flatpak").exists() for folder in os.environ.get("PATH", "/usr/bin").split(":"))
 
 
+# Flatpak answers are read again only when Flatpak changed something: each question is a process, and the app
+# data pass asks for every app (on a home with 30 Flatpaks that was ~90 processes per look).
+_ANSWERS: dict[str, tuple[tuple, object]] = {}
+USER_FLATPAK = Path.home() / ".local/share/flatpak"
+SYSTEM_FLATPAK = Path("/var/lib/flatpak")
+
+
+def _stamp(paths: list[Path]) -> tuple | None:
+    """What changes when Flatpak changes any of these; None when none exists (nothing to go by: ask every time)."""
+    out, seen = [], False
+    for path in paths:
+        try:
+            info = path.stat()
+            out.append((info.st_ino, info.st_mtime_ns, info.st_size))
+            seen = True
+        except OSError:
+            out.append(None)
+    return tuple(out) if seen else None
+
+
+def _remembered(key: str, paths: list[Path], read):
+    stamp = _stamp(paths)
+    cached = _ANSWERS.get(key)
+    if stamp is not None and cached is not None and cached[0] == stamp:
+        return cached[1]
+    value = read()
+    if stamp is not None:
+        _ANSWERS[key] = (stamp, value)
+    return value
+
+
+def _flatpak_changed() -> list[Path]:
+    # Flatpak touches .changed after every install, update, removal and remote change; repo/config holds the remotes.
+    return [USER_FLATPAK / ".changed", SYSTEM_FLATPAK / ".changed", USER_FLATPAK / "repo/config",
+            SYSTEM_FLATPAK / "repo/config", Path("/etc/flatpak/remotes.d")]
+
+
 def remotes() -> list[dict[str, str]]:
+    return [dict(remote) for remote in _remembered("remotes", _flatpak_changed(), _remotes)]
+
+
+def _remotes() -> list[dict[str, str]]:
     found = []
     for installation in ("user", "system"):
         try:
@@ -99,6 +140,11 @@ def masked() -> set[str]:
 def installed_flatpaks() -> dict[str, dict[str, str]]:
     if not flatpak_available():
         return {}
+    found = _remembered("installed", _flatpak_changed() + [USER_FLATPAK / "app", SYSTEM_FLATPAK / "app"], _installed_flatpaks)
+    return {app: dict(info) for app, info in found.items()}
+
+
+def _installed_flatpaks() -> dict[str, dict[str, str]]:
     out = _run(["flatpak", "list", "--app", "--columns=application,origin,branch,installation,arch"]).stdout
     apps: dict[str, dict[str, str]] = {}
     for line in out.splitlines():
@@ -115,6 +161,12 @@ def installed_flatpaks() -> dict[str, dict[str, str]]:
 def flatpak_build(app: str) -> tuple[str, int]:
     """The installed build's app version and when it was made, to order app versions (state is never applied to an
     older build). Each CPU's build is its own commit with its own date, so the version is what says two are the same."""
+    # The deployed commit is the folder "active" points at: a new build is a new folder.
+    paths = [Path(os.path.realpath(base / "app" / app / "current" / "active")) for base in (USER_FLATPAK, SYSTEM_FLATPAK)]
+    return _remembered(f"build:{app}", paths, lambda: _build(app))
+
+
+def _build(app: str) -> tuple[str, int]:
     try:
         out = _run(["flatpak", "info", app], check=False).stdout
     except (subprocess.SubprocessError, OSError):

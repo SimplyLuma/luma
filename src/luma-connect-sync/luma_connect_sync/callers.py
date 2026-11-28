@@ -39,6 +39,10 @@ TRUSTED_EXECUTABLES: Mapping[str, str] = {
     "/usr/bin/gnome-control-center": "org.gnome.Settings",
 }
 SANDBOX_CGROUP_MARKERS = ("/app-flatpak-", "/app-luma-", "/snap.")
+# luma-native-app-prewarm starts host programs ahead of time (Settings, Files on a handheld) in
+# app-luma-prepared-<name>.scope. That scope names no sandbox: a prepared program is judged like any other, by its
+# label, namespaces, file and bus name. A Luma sandbox inside it still carries luma_application.process.
+PREPARED_SCOPE = "app-luma-prepared-"
 SANDBOX_LABEL_MARKERS = ("luma_application.process", ":container_t:")
 
 
@@ -107,7 +111,7 @@ def _hidden(found: Mapping[str, Any]) -> bool:
 
 def sandbox_reason(found: Mapping[str, Any]) -> str:
     """Why the caller is (or must be taken for) an app in a sandbox, or ""."""
-    cgroup = found.get("cgroup") or ""
+    cgroup = "/".join(part for part in (found.get("cgroup") or "").split("/") if not part.startswith(PREPARED_SCOPE))
     if any(marker in cgroup for marker in SANDBOX_CGROUP_MARKERS):
         return "application scope"
     if any(marker in (found.get("label") or "") for marker in SANDBOX_LABEL_MARKERS):

@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Cast1
+Exec=/usr/libexec/luma-cast-service
+SystemdService=luma-cast.service

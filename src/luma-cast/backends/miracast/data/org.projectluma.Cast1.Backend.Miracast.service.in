@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Cast1.Backend.Miracast
+Exec=@libexecdir@/luma-cast-miracast
+SystemdService=luma-cast-backend-miracast.service

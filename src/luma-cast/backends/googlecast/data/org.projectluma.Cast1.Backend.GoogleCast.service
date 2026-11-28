@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Cast1.Backend.GoogleCast
+Exec=/usr/libexec/luma-cast/luma-cast-googlecast
+SystemdService=luma-cast-backend-googlecast.service
