@@ -154,12 +154,18 @@ class Ask(unittest.TestCase):
     def rows(self):
         return self.model.store.lookup("devices", "microphone")
 
-    def test_metadata_lines(self):
-        line = "update: id:0 key:'%s' value:'{\"what\":\"microphone\"}' type:'Spa:String:JSON'\n" % APP
-        self.assertEqual(app_media_ask.parse(line), (APP, "microphone"))
-        self.assertIsNone(app_media_ask.parse("remove: id:0 key:'%s'" % APP))
-        self.assertIsNone(app_media_ask.parse("update: id:0 key:'../x' value:'{\"what\":\"microphone\"}' type:''"))
-        self.assertIsNone(app_media_ask.parse("update: id:0 key:'%s' value:'{\"what\":\"files\"}' type:''" % APP))
+    def test_metadata_batches(self):
+        def batch(*entries, name="luma-application-asks"):
+            return [{"id": 51, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": name},
+                     "metadata": [{"subject": subject, "key": key, "type": "Spa:String:JSON", "value": value}
+                                  for subject, key, value in entries]}]
+        self.assertEqual(app_media_ask.asks_in(batch((0, APP, {"what": "microphone"}))), [(APP, "microphone")])
+        self.assertEqual(app_media_ask.asks_in(batch((0, APP, '{"what":"microphone"}'))), [(APP, "microphone")])
+        self.assertEqual(app_media_ask.asks_in(batch((0, "../x", {"what": "microphone"}), (1, APP, {"what": "microphone"}),
+                                                     (0, APP, {"what": "files"}), (0, APP, "not json"))), [])
+        self.assertEqual(app_media_ask.asks_in(batch((0, APP, {"what": "microphone"}), name="default")), [])
+        self.assertEqual(app_media_ask.asks_in([{"id": 48, "info": None}]), [])
+        self.assertEqual(app_media_ask.asks_in(None), [])
 
     def test_backends_follow_the_portal_configuration(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -211,9 +217,10 @@ class Ask(unittest.TestCase):
 
     def test_the_watcher_hands_asks_to_the_main_loop(self):
         seen = []
-        script = "printf '%s\\n' \"update: id:0 key:'%s' value:'{\\\"what\\\":\\\"microphone\\\"}' type:'x'\"; exec sleep 30" % (
-            "%s", APP)
-        app_media_ask.watch(self.asker, command=("sh", "-c", script), idle=lambda *found: seen.append(found))
+        dump = json.dumps([{"id": 51, "props": {"metadata.name": "luma-application-asks"},
+                            "metadata": [{"subject": 0, "key": APP, "value": {"what": "microphone"}}]}], indent=2)
+        script = 'printf "%s\\n" "$1"; exec sleep 30'
+        app_media_ask.watch(self.asker, command=("sh", "-c", script, "sh", dump), idle=lambda *found: seen.append(found))
         for _ in range(100):
             if seen:
                 break

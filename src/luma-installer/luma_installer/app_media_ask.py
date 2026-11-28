@@ -19,7 +19,6 @@ from __future__ import annotations
 import configparser
 import json
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -31,20 +30,28 @@ ACCESS = "org.freedesktop.impl.portal.Access"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
 PORTAL_FOLDERS = (Path("/etc/xdg-desktop-portal"), Path("/usr/share/xdg-desktop-portal"))
 KINDS = {"microphone": ("use the microphone", "record sound", "audio-input-microphone-symbolic")}
-_UPDATE = re.compile(r"update: id:0 key:'([^']*)' value:'(.*)' type:'[^']*'\Z")
 
 
-def parse(line: str) -> tuple[str, str] | None:
-    """A ``pw-metadata -m`` line: (application, kind) for an ask, None for anything else."""
+def asks_in(batch) -> list[tuple[str, str]]:
+    """The asks in one ``pw-dump`` batch: (application, kind) for each key of the asks metadata."""
     from . import app_sound
-    found = _UPDATE.match(line.strip())
-    if found is None or not app_sound.valid(found.group(1)):
-        return None
-    try:
-        what = str(json.loads(found.group(2)).get("what") or "")
-    except (ValueError, AttributeError):
-        return None
-    return (found.group(1), what) if what in KINDS else None
+    found: list[tuple[str, str]] = []
+    for item in batch if isinstance(batch, list) else []:
+        if not isinstance(item, dict) or (item.get("props") or {}).get("metadata.name") != METADATA:
+            continue
+        for entry in item.get("metadata") or []:
+            if not isinstance(entry, dict) or entry.get("subject") != 0 or not app_sound.valid(str(entry.get("key"))):
+                continue
+            value = entry.get("value")
+            if isinstance(value, str):
+                try:
+                    value = json.loads(value)
+                except ValueError:
+                    continue
+            what = str(value.get("what") or "") if isinstance(value, dict) else ""
+            if what in KINDS:
+                found.append((entry["key"], what))
+    return found
 
 
 def backends(folders=PORTAL_FOLDERS, desktops: str | None = None) -> list[str]:
@@ -163,8 +170,13 @@ def withdraw_ask(app: str, runner=subprocess.run) -> None:
         pass
 
 
-def watch(asker: Asker, *, command=("pw-metadata", "-m", "-n", METADATA), idle=None) -> threading.Thread:
-    """Follow the metadata for the session's lifetime (pw-metadata ends when PipeWire restarts)."""
+def watch(asker: Asker, *, command=("pw-dump", "-m", "-N", METADATA), idle=None) -> threading.Thread:
+    """Follow the metadata for the session's lifetime.
+
+    ``pw-dump -m`` follows the metadata object by name, so it finds the new one
+    when WirePlumber restarts (``pw-metadata -m`` stays bound to the removed
+    one); it ends when PipeWire restarts, and is started again.
+    """
     if idle is None:
         from gi.repository import GLib
 
@@ -181,9 +193,17 @@ def watch(asker: Asker, *, command=("pw-metadata", "-m", "-n", METADATA), idle=N
             except OSError as error:
                 print(f"luma-app-permissions: recordings are not asked about: {error}", file=sys.stderr)
                 return
+            lines: list[str] = []
             for line in process.stdout:  # type: ignore[union-attr]
-                found = parse(line)
-                if found is not None:
+                lines.append(line)
+                if line.rstrip() != "]":
+                    continue
+                try:
+                    batch = json.loads("".join(lines))
+                except ValueError:
+                    batch = None
+                lines = []
+                for found in asks_in(batch):
                     idle(*found)
             process.wait()
             pause = 2 if time.monotonic() - started > 60 else min(pause * 2, 60)
