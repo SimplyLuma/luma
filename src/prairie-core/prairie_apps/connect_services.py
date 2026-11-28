@@ -32,9 +32,10 @@ class Service:
 
 SERVICES = (
     Service("calendar", "Calendar",
-            "Your Luma calendar stays in step with your other devices and Luma Cloud.",
-            "Your Luma events are copied into the Personal calendar on this device, then the Luma "
-            "calendar is disconnected here. Nothing is deleted from Luma Cloud or your other devices."),
+            "Your Luma calendar and tasks stay in step with your other devices and Luma Cloud.",
+            "Your Luma events and tasks are copied into Personal on this device, then the Luma "
+            "calendar and task list are disconnected here. Nothing is deleted from Luma Cloud or your "
+            "other devices."),
     Service("notes", "Notes",
             "Notes on this device are kept in Luma Cloud.",
             "Notes from this device are removed from Luma Cloud. They stay on this device, and your "
@@ -49,8 +50,8 @@ SERVICES = (
             "This device stops sending and receiving photos. Photos only this device had are hidden "
             "in Luma Cloud and kept for recovery. Nothing is deleted here or on your other devices."),
     Service("world-clocks", "Clocks",
-            "Cities you add in Clock appear on your other devices.",
-            "This device stops sharing clocks. Its cities stay as they are, here and elsewhere."),
+            "Cities you add in Clock appear on your other devices. On a phone, alarms follow you to your other phones.",
+            "This device stops sharing clocks and alarms. They stay as they are, here and elsewhere."),
     Service("weather-places", "Weather",
             "Places you add in Weather appear on your other devices.",
             "This device stops sharing places. Its places stay as they are, here and elsewhere."),
@@ -72,33 +73,60 @@ SERVICES = (
             "devices. The books themselves are not copied.",
             "This device stops sharing reading. Its positions and highlights stay here, and your other devices "
             "keep theirs."),
-    Service("tide-sources", "Music servers",
-            "Music servers you add in Tide, and their passwords, appear on your other devices.",
-            "This device stops sharing music servers. Servers already added here stay, with their "
-            "passwords."),
+    Service("tide-sources", "Music",
+            "Music servers you add in Tide, and your playlists and favourite songs, appear on your other "
+            "devices. Server passwords go to your other devices too, except TVs: sign in on a TV itself.",
+            "This device stops sharing music servers, playlists and favourites. What is already here stays, "
+            "with its passwords."),
 )
 SERVICE_IDS = tuple(service.id for service in SERVICES)
+# Sync steps that ride another service's switch: tasks share the calendar's
+# account; alarms are Clock's, like world clocks.
+SERVICE_OF = {"tasks": "calendar",
+              **{f"clock-alarms-{klass}": "world-clocks" for klass in ("computer", "handheld", "tv")}}
 
 
 def settings_file(data_directory: Path) -> Path:
     return data_directory / "services.json"
 
 
-def enabled_services(data_directory: Path) -> dict[str, bool]:
+# A TV is shared by whoever is in the room (ADR-054 §3): photos from your
+# other devices do not arrive on it unless you turn Photos on there.
+OFF_ON_TV = frozenset({"photos"})
+SETTINGS_VERSION = 2
+
+
+def default_enabled(service: Service, klass: str) -> bool:
+    return False if klass == "tv" and service.id in OFF_ON_TV else service.default
+
+
+def enabled_services(data_directory: Path, environment: dict[str, str] | None = None) -> dict[str, bool]:
+    from .connect_device import device_class
+    klass = device_class(environment)
     try:
         stored = json.loads(settings_file(data_directory).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         stored = {}
     stored = stored if isinstance(stored, dict) else {}
-    return {service.id: bool(stored.get(service.id, service.default)) for service in SERVICES}
+    # Before version 2 every default was written down whenever any switch
+    # changed, so a stored "on" for a TV-off service was not a choice.
+    chosen = stored.get("_version") == SETTINGS_VERSION
+    return {service.id: bool(stored.get(service.id, default_enabled(service, klass))
+                             if chosen or service.id not in OFF_ON_TV or klass != "tv"
+                             else default_enabled(service, klass))
+            for service in SERVICES}
 
 
-def save_enabled(data_directory: Path, enabled: dict[str, bool]) -> None:
+def save_enabled(data_directory: Path, enabled: dict[str, bool], environment: dict[str, str] | None = None) -> None:
+    from .connect_device import device_class
+    klass = device_class(environment)
     data_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix=".services-", dir=data_directory)
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            json.dump({service.id: bool(enabled.get(service.id, service.default)) for service in SERVICES}, stream, sort_keys=True)
+            json.dump({"_version": SETTINGS_VERSION,
+                       **{service.id: bool(enabled.get(service.id, default_enabled(service, klass)))
+                          for service in SERVICES}}, stream, sort_keys=True)
         os.chmod(temporary, 0o600)
         os.replace(temporary, settings_file(data_directory))
     except BaseException:
@@ -112,10 +140,12 @@ def forget_state(state: dict, scope: str, service: str) -> None:
     keys = {
         "notes": [f"{scope}|notes"],
         "contacts": [f"{scope}|contacts", f"{scope}|contacts-dav"],
-        "calendar": [f"{scope}|calendar"],
-        "world-clocks": [f"{scope}|collection|world-clocks"],
+        "calendar": [f"{scope}|calendar", f"{scope}|tasks"],
+        "world-clocks": [f"{scope}|collection|world-clocks",
+                         *(f"{scope}|collection|clock-alarms-{klass}" for klass in ("computer", "handheld", "tv"))],
         "weather-places": [f"{scope}|collection|weather-places"],
-        "tide-sources": [f"{scope}|collection|tide-sources", f"{scope}|tide-secrets"],
+        "tide-sources": [f"{scope}|collection|tide-sources", f"{scope}|tide-secrets",
+                         f"{scope}|collection|tide-library"],
         "leaf-books": [f"{scope}|collection|leaf-books"],
     }.get(service, [])
     for key in keys:
@@ -131,8 +161,9 @@ def forget_state(state: dict, scope: str, service: str) -> None:
 
 
 def disconnect_calendar(state: dict, scope: str) -> str:
-    """Copy the Luma calendar into Personal on this device, then remove it here."""
+    """Copy the Luma calendar and task list into Personal on this device, then remove them here."""
     from .calendar_backend import CalendarUnavailable, export_ics, import_ics, list_sources, remove_calendar
+    from .connect_tasks import disconnect_tasks
     record = state.get(f"{scope}|calendar", {})
     try:
         sources = {source.uid: source for source in list_sources()}
@@ -140,11 +171,13 @@ def disconnect_calendar(state: dict, scope: str) -> str:
         return "calendar service unavailable; nothing changed on this device"
     uid = record.get("source_uid")
     if not uid or uid not in sources:
-        return "no Luma calendar on this device"
-    text = export_ics(uid)
-    copied = import_ics("system-calendar", text) if "BEGIN:VEVENT" in text and "system-calendar" in sources else 0
-    remove_calendar(uid)
-    return f"copied {copied} event(s) into Personal and disconnected the Luma calendar"
+        events = "no Luma calendar on this device"
+    else:
+        text = export_ics(uid)
+        copied = import_ics("system-calendar", text) if "BEGIN:VEVENT" in text and "system-calendar" in sources else 0
+        remove_calendar(uid)
+        events = f"copied {copied} event(s) into Personal and disconnected the Luma calendar"
+    return f"{events}; {disconnect_tasks(state, scope)}"
 
 
 def stop_units() -> None:
@@ -155,5 +188,7 @@ def stop_units() -> None:
             pass
 
 
-def catalogue() -> list[dict]:
-    return [asdict(service) for service in SERVICES]
+def catalogue(environment: dict[str, str] | None = None) -> list[dict]:
+    from .connect_device import device_class
+    klass = device_class(environment)
+    return [{**asdict(service), "default": default_enabled(service, klass)} for service in SERVICES]

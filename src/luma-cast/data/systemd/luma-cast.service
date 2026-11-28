@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Luma Cast: cast this computer to TVs and conference-room screens
+Documentation=https://projectluma.org/developer/platform/cast
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Cast1
+ExecStart=/usr/libexec/luma-cast-service
+# Whatever ends the service (crash, OOM kill, SIGKILL), a display change it made
+# is undone here too; the guard process usually has done it already.
+ExecStopPost=/usr/libexec/luma-cast-service --restore-displays
+Restart=on-failure
+RestartSec=2
+# Casting is foreground work while it runs; it idles out after 60 s otherwise.
+# ADR-033's luma-background slices are not required: systemd creates the slice
+# with defaults if luma-background is absent. It is the essential (never
+# frozen) category, and the unit's own weight keeps encoding responsive.
+Slice=luma-background-essential.slice
+CPUWeight=100
+Nice=-2
+MemoryHigh=384M
+MemoryMax=768M
+NoNewPrivileges=yes
+KillMode=mixed
+TimeoutStopSec=5

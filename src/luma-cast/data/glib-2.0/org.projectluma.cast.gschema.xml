@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<schemalist gettext-domain="luma-cast">
+  <schema id="org.projectluma.cast" path="/org/projectluma/cast/">
+    <key name="silence-notifications" type="b">
+      <default>true</default>
+      <summary>Silence notifications while casting</summary>
+      <description>Read by the Shell: no notification banners on screens that are being cast.</description>
+    </key>
+    <key name="default-audio" type="s">
+      <choices>
+        <choice value="receiver"/>
+        <choice value="local"/>
+      </choices>
+      <default>'receiver'</default>
+      <summary>Where sound plays while casting</summary>
+      <description>“receiver” plays sound on the screen being cast to; “local” keeps it on this computer.</description>
+    </key>
+    <key name="allow-wifi-direct" type="b">
+      <default>true</default>
+      <summary>Allow casting to devices that need Wi-Fi Direct</summary>
+      <description>Miracast receivers connect directly over Wi-Fi Direct, which can interrupt the current Wi-Fi network.</description>
+    </key>
+    <key name="max-framerate" type="u">
+      <range min="10" max="60"/>
+      <default>60</default>
+      <summary>Highest frame rate for any cast</summary>
+      <description>Diagnostics.</description>
+    </key>
+    <key name="hardware-encoding" type="b">
+      <default>true</default>
+      <summary>Use hardware video encoding when available</summary>
+      <description>Diagnostics.</description>
+    </key>
+  </schema>
+</schemalist>

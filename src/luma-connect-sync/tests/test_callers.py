@@ -232,6 +232,31 @@ class DbusActivatedSettings(unittest.TestCase):
         self.assertEqual(self.ask("")[:2], ("not_trusted", "does not own org.gnome.Settings"))
 
 
+class PreparedSettings(DbusActivatedSettings):
+    """A handheld prepares Settings ahead of time (luma-native-app-prewarm) in app-luma-prepared-settings.scope:
+    the FP6's Settings Sync page was refused as an "application scope". Program and bus name decide here too."""
+    CGROUP = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-luma-prepared-settings.scope\n"
+
+    def test_a_luma_sandbox_in_a_prepared_scope_is_refused(self) -> None:
+        sandboxed = {**self.facts(self.child.pid), "label": "unconfined_u:unconfined_r:luma_application.process:s0"}
+        self.assertEqual(callers.sandbox_reason(sandboxed), "application domain")
+        nested = {**self.facts(self.child.pid), "cgroup": self.CGROUP.strip() + "/app-luma-org.example.App-1.scope"}
+        self.assertEqual(callers.sandbox_reason(nested), "application scope")
+
+    def test_another_program_in_a_prepared_scope_is_not_trusted(self) -> None:
+        pid = self.child.pid
+        with mock.patch.object(callers, "facts", self.facts):
+            answer = callers.refusal(lambda: (UID, pid, os.pidfd_open(pid), DESKTOP_LABEL), trusted_only=True,
+                                     name_owner=lambda name: ":1.317", sender=":1.317",
+                                     trusted={"/usr/bin/gnome-control-center": "org.gnome.Settings"}, root_uid=UID)
+        self.assertEqual(answer[:2], ("not_trusted", "not the Shell or Settings"))
+
+    def test_other_luma_app_scopes_are_still_sandboxes(self) -> None:
+        for cgroup in ("/user.slice/app.slice/app-luma-org.example.App-3.scope", "/user.slice/app.slice/app-luma-preparedx.scope"):
+            self.assertEqual(callers.sandbox_reason({"cgroup": cgroup, "same_root": True, "same_mnt": True, "flatpak": False,
+                                                     "exe": "/x"}), "application scope", cgroup)
+
+
 class TestMachines(unittest.TestCase):
     """callers.d: only root adds a program; the fixture variable only reaches a service run from a source tree."""
 

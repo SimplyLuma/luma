@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Luma Cast: Google Cast backend
+Documentation=https://projectluma.org/developer/platform/cast
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Cast1.Backend.GoogleCast
+ExecStart=/usr/libexec/luma-cast/luma-cast-googlecast
+# luma-cast decides about restarts (backend contract section 1).
+Restart=no
+Slice=luma-background-essential.slice
+CPUWeight=100
+MemoryHigh=192M
+MemoryMax=384M
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+KillMode=mixed
+TimeoutStopSec=3

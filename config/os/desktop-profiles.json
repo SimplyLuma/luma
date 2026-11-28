@@ -24,18 +24,16 @@
         "desktop": true,
         "android_apps": true,
         "windows_apps": false,
-        "casting": false,
+        "casting": true,
         "phone": true
       },
       "excluded_packages": [
         "wine",
         "ntsync-autoload",
-        "winetricks",
-        "luma-cast"
+        "winetricks"
       ],
       "excluded_package_prefixes": [
-        "wine-",
-        "luma-cast-"
+        "wine-"
       ]
     }
   }

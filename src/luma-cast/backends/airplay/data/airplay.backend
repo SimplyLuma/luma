@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+[Backend]
+Name=airplay
+BusName=org.projectluma.Cast1.Backend.AirPlay
+Protocols=airplay

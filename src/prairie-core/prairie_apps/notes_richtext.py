@@ -419,6 +419,8 @@ class RichTextPage:
         # the next thing typed, until the caret moves.
         self.pending: dict[str, bool] = {}
         self.loading = False
+        # Live co-editing: told when the person moves the caret (notes_live sends it as presence).
+        self.live_caret: Callable[[], None] | None = None
         self._structural = 0
         self._insertion: _Insertion | None = None
         self._deletion: tuple[int, frozenset[str], bool] | None = None
@@ -829,6 +831,8 @@ class RichTextPage:
             if probe.backward_char() and probe.get_char() == CARRIER and not self._structural:
                 GLib.idle_add(self._step_off_carrier)
         self.on_caret()
+        if self.live_caret is not None and not self.loading and not self._structural:
+            self.live_caret()
 
     def _step_off_carrier(self) -> bool:
         cursor = self.buffer.get_iter_at_mark(self.buffer.get_insert())
@@ -850,17 +854,37 @@ class RichTextPage:
             self._quotes = [line for line, block in enumerate(blocks) if "quote" in block]
         return self._markers
 
-    def set_collaborator(self, key, *, name, hue, offset=None):
-        """Set or remove a live peer position without changing saved document text."""
+    def set_collaborator(self, key, *, name, hue, offset=None, anchor=None):
+        """Set or remove a live peer position without changing saved document text.
+
+        ``offset`` is the peer's caret and ``anchor`` the other end of its
+        selection, both buffer offsets; the marks follow later edits here.
+        """
         if not hasattr(self, '_collaborators'):
             self._collaborators = {}
         previous = self._collaborators.pop(key, None)
-        if previous and not previous[0].get_deleted():
-            self.buffer.delete_mark(previous[0])
+        if previous:
+            for mark in (previous[0], previous[3]):
+                if mark is not None and not mark.get_deleted():
+                    self.buffer.delete_mark(mark)
         if offset is not None:
-            position = self.buffer.get_iter_at_offset(max(0, min(offset, self.buffer.get_char_count())))
-            self._collaborators[key] = (self.buffer.create_mark(None, position, False), name, hue)
+            count = self.buffer.get_char_count()
+            position = self.buffer.get_iter_at_offset(max(0, min(offset, count)))
+            other = None
+            if anchor is not None and anchor != offset:
+                other = self.buffer.create_mark(None, self.buffer.get_iter_at_offset(max(0, min(anchor, count))), False)
+            self._collaborators[key] = (self.buffer.create_mark(None, position, False), name, hue, other)
         self.view.queue_draw()
+
+    def collaborators(self) -> dict:
+        """key -> (caret offset, name, hue, selection anchor offset or None), as drawn now."""
+        out = {}
+        for key, (mark, name, hue, other) in getattr(self, '_collaborators', {}).items():
+            if mark.get_deleted():
+                continue
+            anchor = None if other is None or other.get_deleted() else self.buffer.get_iter_at_mark(other).get_offset()
+            out[key] = (self.buffer.get_iter_at_mark(mark).get_offset(), name, hue, anchor)
+        return out
 
     def clear_collaborators(self):
         for key in tuple(getattr(self, '_collaborators', {})):
@@ -872,13 +896,193 @@ class RichTextPage:
         text_size = self.view.get_pango_context().get_font_description().get_size() / Pango.SCALE
         visible = self.view.get_visible_rect()
         label_bounds = (visible.x, visible.x + visible.width)
-        for mark, name, hue in getattr(self, '_collaborators', {}).values():
+        for mark, name, hue, other in getattr(self, '_collaborators', {}).values():
             if mark.get_deleted():
                 continue
-            location = self.view.get_iter_location(self.buffer.get_iter_at_mark(mark))
+            caret = self.buffer.get_iter_at_mark(mark)
+            if other is not None and not other.get_deleted():
+                self._draw_selection(snapshot, caret, self.buffer.get_iter_at_mark(other), hue)
+            location = self.view.get_iter_location(caret)
             snapshot_document_caret(snapshot, self.view, location.x,
                                     location.y + max(0, location.height - text_size * DOCUMENT_CARET['height_ratio']),
                                     name=name, hue=hue, text_size=text_size, label_bounds=label_bounds)
+
+    def _draw_selection(self, snapshot, one: Gtk.TextIter, two: Gtk.TextIter, hue) -> None:
+        """A peer's selection: its hue, faint, behind nothing it hides (the caret's ink at a sixth)."""
+        from luma_appkit import lumaui
+        from luma_appkit.lumaui_tokens import DOCUMENT_CARET
+        start, end = (one, two) if one.compare(two) <= 0 else (two, one)
+        if start.equal(end):
+            return
+        colour = Gdk.RGBA()
+        colour.parse(lumaui.oklch_rgba(DOCUMENT_CARET['ink_lightness_ratio'], DOCUMENT_CARET['chroma_ratio'], hue))
+        colour.alpha = 0.18
+        right = self.view.get_width() - self.view.get_right_margin()
+        cursor = start.copy()
+        while cursor.compare(end) < 0:
+            line_end = cursor.copy()
+            if not line_end.ends_line():
+                line_end.forward_to_line_end()
+            stop = line_end if line_end.compare(end) < 0 else end
+            first, last = self.view.get_iter_location(cursor), self.view.get_iter_location(stop)
+            y, height = self.view.get_line_yrange(cursor)
+            if first.y == last.y:
+                rect = Graphene.Rect().init(first.x, first.y, max(2, last.x - first.x), first.height)
+                snapshot.append_color(colour, rect)
+            else:
+                # A wrapped paragraph: the first visual row to the right edge, the middle rows whole, the last to the stop.
+                snapshot.append_color(colour, Graphene.Rect().init(first.x, first.y, max(2, right - first.x), first.height))
+                middle = first.y + first.height
+                if last.y > middle:
+                    snapshot.append_color(colour, Graphene.Rect().init(self.view.get_left_margin(), middle, right, last.y - middle))
+                snapshot.append_color(colour, Graphene.Rect().init(self.view.get_left_margin(), last.y,
+                                                                    max(2, last.x - self.view.get_left_margin()), last.height))
+            if not cursor.forward_line():
+                break
+
+    # ------------------------------------------------- live co-editing
+
+    def _carriers(self) -> list[int]:
+        """Buffer offsets of what the saved page doesn't hold: carriers and stray object characters."""
+        placed = {found.get_offset() for picture in self.pictures
+                  if picture.anchor is not None and (found := self._anchor_iter(picture.anchor)) is not None}
+        placed.update(found.get_offset() for anchor, _run in self.files
+                      if (found := self._anchor_iter(anchor)) is not None)
+        raw = self.buffer.get_slice(*self.buffer.get_bounds(), True)
+        return [index for index, char in enumerate(raw)
+                if char == CARRIER or (char == OBJECT and index not in placed)]
+
+    def body_index(self, offset: int, carriers: list[int] | None = None) -> int:
+        """The saved page's position of a buffer offset."""
+        carriers = self._carriers() if carriers is None else carriers
+        return offset - sum(1 for index in carriers if index < offset)
+
+    def buffer_offset(self, index: int, carriers: list[int] | None = None) -> int:
+        """The buffer offset of the saved page's position ``index`` (after any carrier there)."""
+        carriers = self._carriers() if carriers is None else carriers
+        offset = index
+        for carrier in carriers:          # ascending
+            if carrier > offset:
+                break
+            offset += 1
+        return offset
+
+    def apply_remote_edits(self, edits: list[tuple]) -> None:
+        """Another device's change, as notes_crdt.delta_edits gives it, made here in place.
+
+        The caret, the selection and the scroll stay where the person left
+        them; nothing is announced as an edit made here (no autosave from
+        this, no undo step); paragraph styles are tidied on the lines touched.
+        """
+        if not edits:
+            return
+        # Marks that hold still when text lands on them (left gravity): the person's caret stays ahead of
+        # the other device's typing at the same spot, and follows every other change by itself.
+        caret = self.buffer.create_mark(None, self.buffer.get_iter_at_mark(self.buffer.get_insert()), True)
+        bound = self.buffer.create_mark(None, self.buffer.get_iter_at_mark(self.buffer.get_selection_bound()), True)
+        touched: set[int] = set()
+        self.loading = True
+        try:
+            for edit in edits:
+                carriers = self._carriers()
+                kind, index = edit[0], int(edit[1])
+                start = self.buffer.get_iter_at_offset(self.buffer_offset(index, carriers))
+                if kind == "delete":
+                    end_offset = self.buffer_offset(index + int(edit[2]), carriers)
+                    end = self.buffer.get_iter_at_offset(end_offset)
+                    removed = end_offset - start.get_offset()
+                    first = start.get_offset()
+                    self._forget_objects(start, end)
+                    touched.add(start.get_line())
+                    start = self.buffer.get_iter_at_offset(first)
+                    self.buffer.delete(start, self.buffer.get_iter_at_offset(first + removed))
+                elif kind == "insert":
+                    items, attrs = edit[2], dict(edit[3] or {})
+                    at = start.get_offset()
+                    length = self._insert_items(at, items)
+                    self._format(at, at + length, attrs, clear=True)
+                    first_line = self.buffer.get_iter_at_offset(at).get_line()
+                    touched.update(range(first_line, self.buffer.get_iter_at_offset(at + length).get_line() + 1))
+                elif kind == "format":
+                    end_offset = self.buffer_offset(index + int(edit[2]), carriers)
+                    self._format(start.get_offset(), end_offset, dict(edit[3] or {}), clear=False)
+                    touched.update(range(start.get_line(), self.buffer.get_iter_at_offset(end_offset).get_line() + 1))
+            for line in sorted(touched):
+                if line < self.buffer.get_line_count():
+                    self.set_line_block(line, self.block_of_line(line))
+        finally:
+            self.loading = False
+        self._structural += 1          # moving the caret back is not the person moving it
+        try:
+            self.buffer.select_range(self.buffer.get_iter_at_mark(caret), self.buffer.get_iter_at_mark(bound))
+        finally:
+            self._structural -= 1
+        self.buffer.delete_mark(caret)
+        self.buffer.delete_mark(bound)
+        self._invalidate()
+        self.fit_pictures()
+
+    def _insert_items(self, at: int, items: list) -> int:
+        """Characters and pictures from another device at ``at``; how many buffer places they took."""
+        offset = at
+        text = ""
+        for item in list(items) + [None]:
+            if item is None or isinstance(item, tuple):
+                if text:
+                    self.buffer.insert(self.buffer.get_iter_at_offset(offset), text)
+                    offset += len(text)
+                    text = ""
+                if item is None:
+                    break
+                kind, payload = item
+                try:
+                    import json as _json
+                    fields = _json.loads(payload)
+                except ValueError:
+                    fields = {}
+                where = self.buffer.get_iter_at_offset(offset)
+                if kind == "image" and NAME_PATTERN.match(str(fields.get("src", ""))):
+                    self._place_picture(where, str(fields["src"]), int(fields.get("width", 0) or 0))
+                elif kind == "file" and isinstance(fields, dict):
+                    try:
+                        self._place_file(where, fields)
+                    except (ValueError, KeyError, TypeError):
+                        self.buffer.insert(where, OBJECT)
+                else:
+                    self.buffer.insert(where, OBJECT)      # kept as a stray object; the saved page leaves it out
+                offset += 1
+            else:
+                text += item
+        return offset - at
+
+    def _format(self, start: int, end: int, attrs: dict, *, clear: bool) -> None:
+        """Tags from a document's attributes. ``clear``: anything not named comes off (new text)."""
+        if end <= start:
+            return
+        first, last = self.buffer.get_iter_at_offset(start), self.buffer.get_iter_at_offset(end)
+        if clear:
+            for tag in list(self.tags.values()) + list(self.link_tags):
+                self.buffer.remove_tag(tag, first, last)
+        for style, value in attrs.items():
+            if style == "link":
+                for tag in self.link_tags:
+                    self.buffer.remove_tag(tag, first, last)
+                if value:
+                    self.buffer.apply_tag(self.link_tag(str(value)), first, last)
+            elif style in self.tags:
+                (self.buffer.apply_tag if value else self.buffer.remove_tag)(self.tags[style], first, last)
+
+    def _forget_objects(self, start: Gtk.TextIter, end: Gtk.TextIter) -> None:
+        for picture in list(self.pictures):
+            found = self._anchor_iter(picture.anchor) if picture.anchor is not None else None
+            if found is not None and start.compare(found) <= 0 < end.compare(found):
+                self.pictures.remove(picture)
+                if picture is self.chosen:
+                    self.choose_picture(None)
+        for entry in list(self.files):
+            found = self._anchor_iter(entry[0])
+            if found is not None and start.compare(found) <= 0 < end.compare(found):
+                self.files.remove(entry)
 
     def draw_markers(self, snapshot: Gtk.Snapshot) -> None:
         markers = self.markers()

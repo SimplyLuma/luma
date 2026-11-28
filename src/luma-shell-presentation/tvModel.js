@@ -207,3 +207,12 @@ export function edgeColour(pixels, width, height, channels, stride, hasAlpha) {
     scan(height, width, (pos, line) => [line, pos]);
     return count ? [Math.round(r / count), Math.round(g / count), Math.round(b / count)] : null;
 }
+
+// Whether the device declares itself a television, from the contents of
+// /run/luma/experience and /etc/luma-device-class (luma-shell-state's
+// read_device_posture: its first 17 bytes, trimmed, are "tv"). The login
+// screen has no shell-state snapshot and reads the files itself.
+export function declaresTv(contents) {
+    return contents.some(text => typeof text === 'string' &&
+        text.slice(0, 17).replace(/\0+$/, '').trim().toLowerCase() === 'tv');
+}

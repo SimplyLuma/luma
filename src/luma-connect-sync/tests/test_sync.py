@@ -215,6 +215,39 @@ class KeyTests(Base):
         row = next(r for r in self.fake.accounts[self.account]["zones"][zone]["records"].values() if r["version"] == 1 and r["seq"] > 0 and r["generation"] == 2)
         self.assertEqual(row["generation"], 2)
 
+    def test_an_approval_that_arrives_while_nothing_asks_finishes_the_join(self) -> None:
+        """Approved on another device after this one's service restarted (Settings closed): the next cycle takes the
+        key from the saved join, never "join again"."""
+        from harness import make_device
+        a, b = self.device("Desktop"), self.device("Laptop")
+        pending = a.account.begin_setup()
+        a.account.setup(pending.entropy)
+        b.account.request_join()
+        a.account.join_requests()
+        code = b.account.join_view().code
+        b.account.confirm_join(True)                       # the person compared the code here first
+        restarted = make_device("Laptop", self.url, b.hub.device, b.hub.registration.token, b.root)
+        a.account.approve(a.account.join_requests()[0]["id"], code)
+        self.assertEqual(restarted.account.refresh(), "member")
+        self.assertEqual(restarted.account.bundle().ask, a.account.bundle().ask)
+        self.assertIsNone(restarted.local.get("join"), "the finished join is cleared")
+
+    def test_an_approval_before_the_person_confirms_here_waits_for_them(self) -> None:
+        from harness import make_device
+        a, b = self.device("Desktop"), self.device("Laptop")
+        pending = a.account.begin_setup()
+        a.account.setup(pending.entropy)
+        b.account.request_join()
+        a.account.join_requests()
+        code = b.account.join_view().code
+        a.account.approve(a.account.join_requests()[0]["id"], code)
+        restarted = make_device("Laptop", self.url, b.hub.device, b.hub.registration.token, b.root)
+        self.assertEqual(restarted.account.refresh(), "pending", "joining, with the code to compare: not attention")
+        self.assertIsNone(restarted.account.bundle())
+        self.assertEqual(restarted.account.join_view().state, "code")
+        self.assertEqual(restarted.account.confirm_join(True).state, "approved")
+        self.assertEqual(restarted.account.refresh(), "member")
+
     def test_forged_approver_half_is_refused(self) -> None:
         self.need_fake()
         a, b = self.device("Desktop"), self.device("Laptop")
@@ -390,7 +423,7 @@ class DataTests(Base):
         fake = SimpleNamespace(_kv_prefix=lambda prefix: installs, appdata=SimpleNamespace(info=lambda app: data.get(app, {})))
         rows = {r["app"]: r for r in Sync.restore(fake)}
         self.assertEqual(rows["org.example.Kiln"], {"app": "org.example.Kiln", "name": "Kiln", "kind": "flatpak", "state": "restoring",
-                                                    "progress": 0.44, "reason": "", "from": "dev-a", "bytes": 410})
+                                                    "progress": 0.44, "reason": "", "watching": False, "from": "dev-a", "bytes": 410})
         self.assertEqual((rows["org.example.Tide"]["state"], rows["org.example.Tide"]["bytes"], rows["org.example.Tide"]["from"]),
                          ("installing", None, "dev-a"))
 

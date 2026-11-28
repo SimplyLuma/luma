@@ -71,6 +71,15 @@
       ]
     },
     {
+      "source_path": "packaging/rpm/python-pycrdt.spec",
+      "package_names": [
+        "python-pycrdt"
+      ],
+      "license_expressions": [
+        "MIT AND (Apache-2.0 OR MIT) AND Unicode-3.0 AND (Apache-2.0 OR LGPL-2.1-or-later OR MIT) AND (MIT OR Unlicense)"
+      ]
+    },
+    {
       "source_path": "packaging/rpm/python-websockets.spec",
       "package_names": [
         "python-%{pypi_name}"
@@ -412,6 +421,15 @@
       ],
       "license_expressions": [
         "MPL-2.0"
+      ]
+    },
+    {
+      "source_path": "packaging/rpm/luma-glide.spec",
+      "package_names": [
+        "luma-glide"
+      ],
+      "license_expressions": [
+        "Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND Unicode-3.0 AND (Unlicense OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)"
       ]
     },
     {

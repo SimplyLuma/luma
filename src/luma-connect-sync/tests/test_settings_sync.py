@@ -43,6 +43,12 @@ SCHEMAS = """<?xml version="1.0" encoding="UTF-8"?>
     <key name="close" type="as"><default>['&lt;Super&gt;q']</default></key>
     <key name="minimize" type="as"><default>['&lt;Super&gt;h']</default></key>
   </schema>
+  <schema id="org.gnome.desktop.wm.preferences" path="/org/gnome/desktop/wm/preferences/">
+    <key name="button-layout" type="s"><default>':minimize,maximize,close'</default></key>
+  </schema>
+  <schema id="org.project_luma.shell-state" path="/org/project_luma/shell-state/">
+    <key name="presentation-button-layout" type="ms"><default>nothing</default></key>
+  </schema>
   <schema id="org.example.machine" path="/org/example/machine/">
     <key name="display-scale" type="d"><default>1.0</default></key>
   </schema>
@@ -57,8 +63,10 @@ TABLES = [
     {"category": "wallpaper", "across": True, "classes": ["computer", "handheld"], "schema": "org.gnome.desktop.background", "keys": ["picture-uri"]},
     {"category": "keyboard", "across": True, "schema": "org.gnome.desktop.input-sources", "keys": ["sources"]},
     {"category": "keyboard", "classes": ["computer"], "schema": "org.gnome.desktop.wm.keybindings", "keys": ["*"]},
+    {"category": "settings", "classes": ["computer"], "schema": "org.gnome.desktop.wm.preferences", "keys": ["button-layout"]},
     {"category": "settings", "schema": "org.example.missing", "keys": ["anything"]},
 ]
+LAYOUT = ("org.gnome.desktop.wm.preferences", "button-layout")
 EVERYTHING = set(settings_sync.CATEGORIES)
 
 
@@ -114,6 +122,20 @@ class SettingsSyncTests(Base):
         self.assertEqual(self.sa.run(EVERYTHING), {"sent": 0, "applied": 0, "skipped": 0})
         self.assertEqual(self.sb.run(EVERYTHING), {"sent": 0, "applied": 0, "skipped": 0})
 
+    def test_a_hub_wake_reuses_the_waits_listing(self) -> None:
+        """The wait's listing (Sync.list_zones) serves the settings pass: one fetch for the changed zone, nothing else."""
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.put(self.sa, "org.gnome.desktop.interface", "accent-color", "s", "'teal'")
+        self.sa.run(EVERYTHING)
+        self.b.engine.refresh_zones()                       # what the poller lists when the wait answers
+        before = self.b.hub.requests
+        self.assertEqual(self.sb.run(EVERYTHING, listed=True)["applied"], 1)
+        self.assertEqual(self.b.hub.requests - before, 1, "only the changed zone is fetched")
+        before = self.b.hub.requests
+        self.assertEqual(self.sb.run(EVERYTHING, listed=True), {"sent": 0, "applied": 0, "skipped": 0})
+        self.assertEqual(self.b.hub.requests - before, 0, "nothing new in the listing: no request")
+
     def test_newest_change_wins(self) -> None:
         self.sa.run(EVERYTHING)
         self.sb.run(EVERYTHING)
@@ -145,6 +167,57 @@ class SettingsSyncTests(Base):
         self.assertEqual(self.sb.run(EVERYTHING)["sent"], 1)
         self.sa.run(EVERYTHING)
         self.assertEqual(self.get(self.sa, *key), "'blue'")
+
+    def test_the_person_picking_their_old_value_again_is_never_fought(self) -> None:
+        """Seen on the Dell: a wallpaper came from the Surface, the person chose their previous one again a minute
+        later, and the re-assert rule put the Surface's back. Input on this device at the change makes it theirs."""
+        key = ("org.gnome.desktop.interface", "accent-color")
+        self.put(self.sb, *key, "s", "'blue'")
+        self.sb.run(EVERYTHING)
+        self.sa.run(EVERYTHING)
+        self.put(self.sa, *key, "s", "'purple'")
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.sb.by_person = lambda name: name == "org.gnome.desktop.interface/accent-color"
+        self.put(self.sb, *key, "s", "'blue'")
+        self.assertEqual(self.sb.run(EVERYTHING), {"sent": 1, "applied": 0, "skipped": 0})
+        self.sa.run(EVERYTHING)
+        self.assertEqual(self.get(self.sa, *key), "'blue'")
+
+    def test_a_session_start_never_sends_its_login_value_over_the_accounts(self) -> None:
+        """Seen on the Pi TV: every session restart wrote its old wallpaper back ~11-25 s after start, and the fresh
+        syncd sent it to every device. A start takes the account's value; only the person's later changes go out."""
+        key = ("org.gnome.desktop.background", "picture-uri")
+        prism, meadow = "'file:///usr/share/backgrounds/luma/prism.png'", "'file:///usr/share/backgrounds/luma/meadow.png'"
+        shared = settings_sync.SHARED_IMAGES
+        settings_sync.SHARED_IMAGES = ("/usr/share/backgrounds/",)
+        self.addCleanup(setattr, settings_sync, "SHARED_IMAGES", shared)
+        with unittest.mock.patch.object(settings_sync.Path, "is_file", return_value=True):
+            self.put(self.sa, *key, "s", prism)
+            self.sa.run(EVERYTHING)
+            self.sb.run(EVERYTHING)
+            self.assertEqual(self.get(self.sb, *key), prism)
+            fresh = self.system(self.b, "computer")                  # b's session restarted: a new service
+            fresh.by_person = lambda name: False
+            self.put(fresh, *key, "s", meadow)                       # its login writes the old wallpaper
+            self.assertEqual(fresh.run(EVERYTHING), {"sent": 0, "applied": 1, "skipped": 0})
+            self.assertEqual(self.get(fresh, *key), prism, "the account's value is put back")
+            self.sa.run(EVERYTHING)
+            self.assertEqual(self.get(self.sa, *key), prism, "nothing reached the other device")
+            fresh.by_person = lambda name: True                      # the person picks meadow after the start
+            self.put(fresh, *key, "s", meadow)
+            self.assertEqual(fresh.run(EVERYTHING)["sent"], 1)
+            self.sa.run(EVERYTHING)
+            self.assertEqual(self.get(self.sa, *key), meadow)
+
+    def test_after_the_start_a_change_without_input_goes_out(self) -> None:
+        key = ("org.gnome.desktop.interface", "accent-color")
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.sb.by_person = lambda name: False
+        self.sb.started -= self.sb.STARTUP_SECONDS + 1
+        self.put(self.sb, *key, "s", "'teal'")                       # a script, an hour into the session
+        self.assertEqual(self.sb.run(EVERYTHING)["sent"], 1)
 
     def test_an_old_value_chosen_later_is_a_change(self) -> None:
         key = ("org.gnome.desktop.interface", "accent-color")
@@ -205,13 +278,87 @@ class SettingsSyncTests(Base):
         self.sb.run(EVERYTHING)
         self.assertEqual(self.get(self.sb, "org.gnome.desktop.background", "picture-uri").strip("'"), uri)
 
+    @staticmethod
+    def present(system, mode: str) -> None:
+        """What luma-shell-state does on a presentation change (presentation_button_layout): Tablet hides the window
+        controls and keeps the person's layout ("" = the default); Desktop puts it back."""
+        from gi.repository import GLib
+        wm, luma = system.backend.settings(LAYOUT[0]), system.backend.settings("org.project_luma.shell-state")
+        kept = luma.get_value("presentation-button-layout").get_maybe()
+        if mode == "tablet" and kept is None:
+            mine = wm.get_user_value("button-layout")
+            luma.set_value("presentation-button-layout", GLib.Variant("ms", mine.get_string() if mine else ""))
+            wm.set_string("button-layout", ":")
+        elif mode == "desktop" and kept is not None:
+            luma.set_value("presentation-button-layout", GLib.Variant("ms", None))
+            wm.reset("button-layout") if kept.get_string() == "" else wm.set_string("button-layout", kept.get_string())
+
+    def shown(self, system) -> str:
+        return system.backend.settings(LAYOUT[0]).get_string("button-layout")
+
+    def test_a_tablets_hidden_window_controls_never_reach_a_desktop(self) -> None:
+        self.put(self.sa, *LAYOUT, "s", "'close:'")
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.present(self.sa, "tablet")
+        self.assertEqual(self.shown(self.sa), ":")
+        self.assertEqual(self.sa.run(EVERYTHING)["sent"], 0, "the presentation's value is not a change")
+        self.sb.run(EVERYTHING)
+        self.assertEqual(self.shown(self.sb), "close:")
+        # The person changes the layout on the desktop while the tablet stays a tablet; then the tablet's kept
+        # default goes out as the default, never as ":".
+        self.put(self.sb, *LAYOUT, "s", "'appmenu:close'")
+        self.sb.run(EVERYTHING)
+        self.assertEqual(self.sa.run(EVERYTHING)["applied"], 1)
+        self.assertEqual(self.shown(self.sa), ":", "the tablet keeps its presentation")
+        self.present(self.sa, "desktop")
+        self.assertEqual(self.shown(self.sa), "appmenu:close", "and shows the person's layout back on Desktop")
+
+    def test_a_desktops_layout_waits_for_a_tablet_in_its_kept_value(self) -> None:
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.present(self.sb, "tablet")                       # b had no layout of its own: kept as ""
+        self.assertEqual(self.sb.run(EVERYTHING), {"sent": 0, "applied": 0, "skipped": 0})
+        self.put(self.sa, *LAYOUT, "s", "'menu:minimize,close'")
+        self.sa.run(EVERYTHING)
+        self.assertEqual(self.sb.run(EVERYTHING)["applied"], 1)
+        self.assertEqual(self.shown(self.sb), ":", "Tablet keeps its windows without controls")
+        kept = self.sb.backend.settings("org.project_luma.shell-state").get_value("presentation-button-layout").get_maybe()
+        self.assertEqual(kept.get_string(), "menu:minimize,close")
+        self.assertEqual(self.sb.run(EVERYTHING), {"sent": 0, "applied": 0, "skipped": 0}, "no echo")
+        self.assertEqual(self.sa.run(EVERYTHING), {"sent": 0, "applied": 0, "skipped": 0})
+        self.present(self.sb, "desktop")
+        self.assertEqual(self.shown(self.sb), "menu:minimize,close")
+        self.assertEqual(self.sb.run(EVERYTHING)["sent"], 0)
+
+    def test_a_tablet_with_the_default_layout_sends_the_default(self) -> None:
+        self.sa.run(EVERYTHING)
+        self.sb.run(EVERYTHING)
+        self.present(self.sa, "tablet")                       # no layout of its own: kept as ""
+        self.put(self.sb, *LAYOUT, "s", "'close:'")
+        self.sb.run(EVERYTHING)
+        self.sa.run(EVERYTHING)
+        self.assertEqual(self.shown(self.sa), ":")
+        from gi.repository import GLib
+        self.sa.backend.settings("org.project_luma.shell-state").set_value("presentation-button-layout", GLib.Variant("ms", ""))
+        with unittest.mock.patch.object(settings_sync.time, "time", return_value=time.time() + self.sa.REASSERT_SECONDS + 1):
+            self.assertEqual(self.sa.run(EVERYTHING)["sent"], 1)
+        self.sb.run(EVERYTHING)
+        self.assertEqual(self.shown(self.sb), ":minimize,maximize,close", "the default, not the tablet's ':'")
+
     def test_the_image_allow_list_parses_and_lists_no_machine_keys(self) -> None:
         tables = settings_sync.allow_list([Path(__file__).resolve().parent.parent / "data/sync/settings.d"])
         self.assertGreater(len(tables), 10)
         listed = {(t["schema"], k) for t in tables for k in t["keys"]}
         for schema, _key in listed:
-            self.assertFalse(any(word in schema for word in ("power", "peripherals.touchpad", "peripherals.mouse", "sound", "display")),
+            self.assertFalse(any(word in schema for word in ("power", "peripherals.touchpad", "peripherals.mouse", "sound", "display",
+                                                             "plugins.color", "xsettings")),
                              schema)
+        for wanted in (("org.gnome.desktop.notifications", "show-banners"), ("org.gnome.desktop.notifications", "show-in-lock-screen"),
+                       ("org.gnome.desktop.a11y.magnifier", "*"), ("org.gnome.desktop.a11y.mouse", "*"),
+                       ("org.gnome.desktop.interface", "cursor-size")):
+            self.assertIn(wanted, listed)
+        self.assertNotIn(("org.gnome.desktop.notifications", "application-children"), listed)
         for table in tables:
             self.assertIn(table["category"], settings_sync.CATEGORIES)
         self.assertTrue(all(not t.get("across") or t["category"] != "keyboard" or t["keys"] == ["sources"] for t in tables),

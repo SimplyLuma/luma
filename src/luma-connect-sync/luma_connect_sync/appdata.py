@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import stat
@@ -45,7 +46,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import crypto
+from . import apps, crypto
 from .engine import Engine, LocalState
 
 BLOCK = 1024 * 1024              # large files are cut into blocks of exactly this size
@@ -123,22 +124,52 @@ def denied(app: str) -> bool:
     return any(fnmatch.fnmatchcase(app, pattern) for pattern in _lines("deny.d"))
 
 
-def is_excluded(relative: str, patterns: list[str], top_only: tuple[str, ...] = ("cache", ".cache", "tmp")) -> bool:
+TOP_ONLY = ("cache", ".cache", "tmp")
+
+
+class _Matcher:
+    """The exclude patterns, compiled once: one expression for the patterns that match a single path component, and
+    one per depth for those with "/" (matched against the path's first parts)."""
+
+    def __init__(self, patterns: tuple[str, ...], top_only: tuple[str, ...]) -> None:
+        self.top_only = frozenset(top_only)
+        parts = [p for p in patterns if "/" not in p and p not in top_only]
+        self.part = re.compile("|".join(f"(?:{fnmatch.translate(p)})" for p in parts)) if parts else None
+        deep: dict[int, list[str]] = {}
+        for pattern in patterns:
+            if "/" in pattern and pattern not in top_only:
+                deep.setdefault(pattern.count("/") + 1, []).append(pattern)
+        self.deep = {depth: re.compile("|".join(f"(?:{fnmatch.translate(p)})" for p in group)) for depth, group in deep.items()}
+
+    def one(self, parts: list[str]) -> bool:
+        """Whether the last part, or the path down to it, is excluded; what lies above it is not checked."""
+        if len(parts) == 1 and parts[0] in self.top_only:
+            return True
+        if self.part is not None and self.part.match(parts[-1]):
+            return True
+        deep = self.deep.get(len(parts))
+        return deep is not None and deep.match("/".join(parts)) is not None
+
+
+_MATCHERS: dict[tuple, _Matcher] = {}
+
+
+def _matcher(patterns: list[str], top_only: tuple[str, ...] = TOP_ONLY) -> _Matcher:
+    key = (tuple(patterns), top_only)
+    found = _MATCHERS.get(key)
+    if found is None:
+        if len(_MATCHERS) > 32:
+            _MATCHERS.clear()
+        found = _MATCHERS[key] = _Matcher(key[0], top_only)
+    return found
+
+
+def is_excluded(relative: str, patterns: list[str], top_only: tuple[str, ...] = TOP_ONLY) -> bool:
     """A pattern without "/" matches any one path component; with "/", the path from the folder's top and all
     beneath it."""
+    matcher = _matcher(patterns, top_only)
     parts = relative.split("/")
-    if parts[0] in top_only:
-        return True
-    for pattern in patterns:
-        if pattern in top_only:
-            continue
-        if "/" in pattern:
-            depth = pattern.count("/") + 1
-            if len(parts) >= depth and fnmatch.fnmatchcase("/".join(parts[:depth]), pattern):
-                return True
-        elif any(fnmatch.fnmatchcase(part, pattern) for part in parts):
-            return True
-    return False
+    return any(matcher.one(parts[:depth]) for depth in range(1, len(parts) + 1))
 
 
 def unit_of(relative: str) -> str:
@@ -150,7 +181,22 @@ def unit_of(relative: str) -> str:
 
 # ---------------------------------------------------------------- owners (review H4)
 
+_FINGERPRINTS: dict[str, tuple[tuple, list[str]]] = {}
+
+
 def _gpg_fingerprints(keyring: Path) -> list[str]:
+    try:
+        info = keyring.stat()
+    except OSError:
+        return []
+    stamp = (info.st_ino, info.st_mtime_ns, info.st_size)
+    cached = _FINGERPRINTS.get(str(keyring))
+    if cached is None or cached[0] != stamp:
+        cached = _FINGERPRINTS[str(keyring)] = (stamp, _read_fingerprints(keyring))
+    return list(cached[1])
+
+
+def _read_fingerprints(keyring: Path) -> list[str]:
     if not keyring.is_file():
         return []
     try:
@@ -320,28 +366,32 @@ def _stat_key(info: os.stat_result) -> list[int]:
 
 
 def walk(folder: Path, patterns: list[str]):
-    """(relative path, lstat) for everything that may sync, in a stable order. Never follows a symlink."""
+    """(relative path, lstat) for everything that may sync, in a stable order. Never follows a symlink.
+
+    An excluded folder is never entered, so each entry checks only its own name (and its path at that depth)."""
     if folder.is_symlink() or not folder.is_dir():
         return
-    stack = [""]
+    matcher = _matcher(patterns)
+    stack: list[tuple[str, list[str]]] = [("", [])]
     while stack:
-        relative = stack.pop()
+        relative, above = stack.pop()
         base = folder / relative if relative else folder
         try:
             entries = sorted(os.scandir(base), key=lambda entry: entry.name)
         except OSError:
             continue
         for entry in entries:
-            rel = f"{relative}/{entry.name}" if relative else entry.name
-            if is_excluded(rel, patterns):
+            parts = above + [entry.name]
+            if matcher.one(parts):
                 continue
+            rel = f"{relative}/{entry.name}" if relative else entry.name
             try:
                 info = entry.stat(follow_symlinks=False)
             except OSError:
                 continue
             if stat.S_ISDIR(info.st_mode):
                 yield rel, info
-                stack.append(rel)
+                stack.append((rel, parts))
             elif stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
                 if stat.S_ISREG(info.st_mode) and info.st_size > MAX_FILE:
                     continue
@@ -440,10 +490,13 @@ class AppData:
         self.local.put(f"opened:{app}", time.time())      # its own key: the watcher's thread never rewrites app info
 
     def opened_since_sync(self, app: str) -> bool:
-        """Whether the app ran here since this device last synced it. A conflict card is for files the person
-        changed on two devices; files an app wrote by itself on a device nobody opened it on just take the newest."""
+        """Whether the person ran the app here since this device last synced it. A conflict card is for files the person
+        changed on two devices; files an app wrote by itself on a device nobody opened it on just take the newest (the
+        other copy is kept aside either way). Never synced is not "opened": the first sync of a device that has the app
+        but never ran it (a TV with Filer in its image) found a card for files nobody touched."""
         synced = float(self.info(app).get("last_synced") or 0)
-        return not synced or float(self.local.get(f"opened:{app}", 0) or 0) >= synced
+        opened = float(self.local.get(f"opened:{app}", 0) or 0)
+        return bool(opened) and opened >= synced
 
     def enabled(self, app: str) -> bool:
         return self.info(app).get("enabled", True) and not denied(app)
@@ -475,7 +528,8 @@ class AppData:
             bool(set(dconf) - set((base.get("dconf") or {}).keys()))
 
     # -- snapshot (upload)
-    def snapshot(self, target: Target, parent: str | None, base: dict | None, version_date: int = 0) -> tuple[str, dict]:
+    def snapshot(self, target: Target, parent: str | None, base: dict | None, version_date: int = 0,
+                 version: str = "") -> tuple[str, dict]:
         """Read the closed app's folder and upload what is new. Returns (snapshot id, manifest)."""
         if target.folder.is_symlink():
             raise SnapshotAborted("the app's data folder is a symlink")
@@ -562,7 +616,7 @@ class AppData:
                 raise SnapshotAborted("the app opened while it was read")
             manifest = {"v": 2, "app": target.app, "owner": target.owner, "kind": target.kind, "files": files,
                         "dconf": {path: dconf_dump(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])},
-                        "version_date": version_date, "device": self.device, "created": int(time.time())}
+                        "version_date": version_date, "version": version, "device": self.device, "created": int(time.time())}
             manifest = self.store_manifest(zone, manifest, parent, uploads)
             manifest["_uploaded"] = uploads.send()
         finally:
@@ -588,7 +642,7 @@ class AppData:
     def publish(self, target: Target, snapshot: str, manifest: dict) -> bool:
         head = {"snapshot": snapshot, "parent": manifest.get("_parent"), "manifest": manifest["_blobs"], "device": self.device,
                 "owner": target.owner, "device_name": self.device_name, "created": manifest["created"],
-                "version_date": manifest.get("version_date", 0), "opened": self.opened_since_sync(target.app),
+                "version_date": manifest.get("version_date", 0), "version": manifest.get("version", ""), "opened": self.opened_since_sync(target.app),
                 "bytes": sum(e.get("s", 0) for e in manifest["files"].values() if e["t"] == "f")}
         ok, _current = self.engine.save(target.zone, "head", head)
         return ok
@@ -833,7 +887,7 @@ class AppData:
         return result, kept
 
     # -- one app, start to finish
-    def sync_app(self, target: Target, *, quiet: bool, version_date: int = 0, progress=None) -> str:
+    def sync_app(self, target: Target, *, quiet: bool, version_date: int = 0, version: str = "", progress=None) -> str:
         """Upload, apply or merge one app's folder. ``quiet``: closed long enough to touch.
 
         Returns the app's state: off | local_only | over_budget | waiting | waiting_update | synced.
@@ -856,7 +910,7 @@ class AppData:
             return self._state(app, "waiting" if remote_new else info.get("state", "synced"))
         if folder_bytes(target.folder, self.patterns) > BUDGET and not info.get("large_ok"):
             return self._state(app, "over_budget")
-        if remote_new and version_date and head.get("version_date", 0) > version_date:
+        if remote_new and apps.newer_build(head, version, version_date):
             return self._state(app, "waiting_update")
         base = self.base_manifest(target) if base_id else None
         opened_here = self.opened_since_sync(app)
@@ -879,7 +933,7 @@ class AppData:
         for _attempt in range(3):
             if target.kind == "flatpak":
                 portal_secrets.publish(self.engine, self.local, target)
-            snapshot, manifest = self.snapshot(target, base_id, base, version_date)
+            snapshot, manifest = self.snapshot(target, base_id, base, version_date, version)
             if not remote_new:
                 if self.publish(target, snapshot, manifest):
                     self._keep_base(target, {k: v for k, v in manifest.items() if not k.startswith("_")}, snapshot)

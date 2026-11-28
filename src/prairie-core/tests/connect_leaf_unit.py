@@ -82,5 +82,54 @@ class LeafRecords(unittest.TestCase):
         self.assertFalse(connect_leaf.write(self.path, items, raw))
 
 
+class NoLibrary(unittest.TestCase):
+    """A device without Leaf keeps the account's records instead of retrying forever."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = pathlib.Path(self.directory.name) / "leaf" / "library.sqlite3"
+        self.record = {"book": "b9", "title": "Persuasion", "author": "", "shelf": "reading", "shelf_at": 5.0,
+                       "position": {"cfi": "epubcfi(/6/8!/4/2/1:0)", "at": 900.0, "device": "phone"},
+                       "highlights": [], "bookmarks": []}
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def test_nothing_to_keep_creates_nothing(self):
+        items, raw = connect_leaf.read(self.path)
+        self.assertEqual(items, [])
+        self.assertTrue(connect_leaf.write(self.path, [], raw))
+        self.assertFalse(self.path.exists())
+
+    def test_records_wait_and_the_next_round_is_unchanged(self):
+        _items, raw = connect_leaf.read(self.path)
+        self.assertTrue(connect_leaf.write(self.path, [("b9", self.record)], raw), "progress is saved")
+        items, raw = connect_leaf.read(self.path)
+        self.assertEqual(items, [("b9", self.record)])
+        self.assertTrue(connect_leaf.write(self.path, items, raw))
+        db = sqlite3.connect(self.path)
+        self.assertEqual([row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")], ["synced_books"])
+        db.close()
+
+    def test_leaf_creates_its_library_around_the_waiting_records(self):
+        _items, raw = connect_leaf.read(self.path)
+        self.assertTrue(connect_leaf.write(self.path, [("b9", self.record)], raw))
+        db = sqlite3.connect(self.path)
+        db.executescript(SCHEMA.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
+        db.execute("INSERT INTO books (id, title, shelf, added_at) VALUES ('b9', 'Persuasion', 'new', 1)")
+        connect_leaf.apply_record(db, "b9", json.loads(db.execute("SELECT data FROM synced_books").fetchone()[0]))
+        self.assertEqual(db.execute("SELECT position, shelf FROM books WHERE id='b9'").fetchone(), ("epubcfi(/6/8!/4/2/1:0)", "reading"))
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM synced_books").fetchone()[0], 0)
+        db.commit()
+        db.close()
+
+    def test_a_record_removed_from_the_account_stops_waiting(self):
+        _items, raw = connect_leaf.read(self.path)
+        self.assertTrue(connect_leaf.write(self.path, [("b9", self.record)], raw))
+        _items, raw = connect_leaf.read(self.path)
+        self.assertTrue(connect_leaf.write(self.path, [], raw))
+        self.assertEqual(connect_leaf.read(self.path)[0], [], "not offered back as a new record")
+
+
 if __name__ == "__main__":
     unittest.main()

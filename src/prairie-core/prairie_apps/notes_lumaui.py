@@ -1789,6 +1789,15 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                 presence = PresenceChip([people[k] for k in keys], label=label, status=status,
                                         on_activate=self._share)
                 presence.set_name('nt-presence')
+        elif (live := self.live.active() if getattr(self, 'live', None) is not None else None) is not None and live.carets:
+            # This page open live on the person's other devices: their names, as their carets say them.
+            from luma_appkit import PresenceChip
+            here = [Person(c['name'], hue=c['hue'], online=True) for c in live.carets.values()]
+            names = ' and '.join(c['name'] for c in live.carets.values())
+            presence = PresenceChip(here, label='Open on ' + names,
+                                    status=(names + ' is here') if len(here) == 1 else 'Here now',
+                                    on_activate=self._share)
+            presence.set_name('nt-presence')
         self.corner = CornerPill(people=presence, share=self._share,
                                  states=[("pin", "Unpin" if note.favorite else "Pin", note.favorite,
                                           lambda _active: self._favorite_note(self.current))], more=more, labelled=True)
@@ -1807,6 +1816,10 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def _favorite_note(self, note):
         super()._favorite_note(note)
         if self.current:
+            self._render_subject()
+
+    def live_peers(self, live):
+        if self.current is not None and self.current.id == live.note_id:
             self._render_subject()
 
     def _delete_folder(self, folder):

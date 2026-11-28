@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Project Luma contributors
+[Unit]
+Description=Luma Cast Miracast and MS-MICE backend
+Documentation=file:///usr/share/doc/luma-cast-miracast/README.md
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Cast1.Backend.Miracast
+ExecStart=@libexecdir@/luma-cast-miracast
+Slice=@slice@
+# The luma-cast core decides about restarts (contract section 1).
+Restart=no
+# Only hardening that works in a user manager without mount namespaces.
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+SystemCallArchitectures=native

@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Cast1.Backend.DLNA
+Exec=/usr/libexec/luma-cast/luma-cast-dlna
+SystemdService=luma-cast-backend-dlna.service

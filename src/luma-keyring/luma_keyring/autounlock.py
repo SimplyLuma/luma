@@ -111,6 +111,7 @@ class Result:
     UNENCRYPTED = "unencrypted"
     NEEDS_PASSWORD = "needs-password"
     SEAL_UNUSABLE = "seal-unusable"
+    STARTED_FRESH = "started-fresh"
 
 
 class WrongPassword(Exception):
@@ -891,6 +892,66 @@ def open_with_slots(keyring: Keyring, unseal=unseal_key, create: bool = False) -
     return Result.SEAL_UNUSABLE
 
 
+def tv() -> bool:
+    """A television (LumaUI's posture rule): nobody there has a keyboard to type a password with."""
+    from .first_unlock import _tv_posture
+    return _tv_posture()
+
+
+def started_fresh_marker(home: Path | None = None) -> Path:
+    """Left by start_fresh_on_device for the session's service to say so once."""
+    return state_dir(home) / "started-fresh"
+
+
+def start_fresh_on_device(keyring: Keyring, seal=None, now=None) -> str:
+    """A TV whose device seal no longer opens its login keyring.
+
+    That keyring was re-made or re-keyed under a password (a password login,
+    a keyring created while the seal's was missing), and a TV has no one to
+    type it. Rather than ask, which a remote cannot answer, the TV keeps that
+    keyring aside, unopened and untouched, and starts a new login keyring on
+    a new random keyring key sealed to this device exactly as enrolment seals
+    one: it opens by itself from then on and nothing is stored readable. The
+    old recovery copy goes aside with it (it no longer matched). There is no
+    password copy of the new key until a password is given somewhere it can
+    be typed (luma-keyring --enable-auto-unlock on a computer, or Settings).
+    Nothing changes if the device cannot seal a key.
+    """
+    import datetime
+
+    key = new_key()
+    try:
+        sealed = (seal or seal_key)(key)
+    except KeyringError as error:
+        log.warning("start fresh: nothing can be sealed on this device: %s", error)
+        return Result.SEAL_UNUSABLE
+    stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d-%H%M%S")
+    credential, wrap = credential_path(), wrap_path()
+    path = keyring_path()
+    kept = path.with_name(f"{path.name}.kept-{stamp}")
+    if path.exists():
+        path.rename(kept)
+    write_private(pending(credential), sealed)
+    try:
+        keyring.create_login(key)
+    except KeyringError as error:
+        discard_pending(credential)
+        if kept.exists() and not path.exists():
+            kept.rename(path)
+        log.warning("start fresh: a new keyring could not be made: %s", error)
+        return Result.SEAL_UNUSABLE
+    if wrap.exists():
+        wrap.rename(wrap.with_name(f"{wrap.name}.kept-{stamp}"))
+    promote(credential)
+    try:
+        keyring.unlock_with(key)
+    except KeyringError as error:
+        log.info("start fresh: the new keyring did not open straight away: %s", error)
+    write_private(started_fresh_marker(), str(kept.name if kept.exists() else "").encode())
+    log.warning("start fresh: the old login keyring is kept as %s", kept.name)
+    return Result.STARTED_FRESH
+
+
 def ensure(keyring: Keyring | None = None, autologin: bool | None = None,
            unseal=unseal_key, wait: float = DAEMON_WAIT_SECONDS) -> str:
     """Open the login keyring without a prompt where that is the policy."""
@@ -913,7 +974,10 @@ def ensure(keyring: Keyring | None = None, autologin: bool | None = None,
     if sealed:
         # Also after automatic sign-in is turned off: the keyring is on the
         # keyring key until the person moves it back.
-        return open_with_slots(keyring, unseal, create=autologin)
+        result = open_with_slots(keyring, unseal, create=autologin)
+        if result == Result.SEAL_UNUSABLE and autologin and tv():
+            return start_fresh_on_device(keyring)
+        return result
 
     if stored_unencrypted():
         try:

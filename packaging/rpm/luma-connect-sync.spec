@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.15%{?dist}
+Release:        1.luma.27%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -15,6 +15,8 @@ BuildRequires:  systemd-rpm-macros
 BuildRequires:  python3dist(cryptography) >= 50
 BuildRequires:  libsodium
 BuildRequires:  python3-gobject-base
+# luma-coeditd's WebSocket to the Hub's live relay.
+BuildRequires:  libsoup3
 BuildRequires:  dbus-daemon
 # The apps API tests sign test commits and verify them with gpgv.
 BuildRequires:  gnupg2
@@ -22,6 +24,7 @@ Requires:       python3
 Requires:       python3dist(cryptography) >= 50
 Requires:       libsodium
 Requires:       python3-gobject-base
+Requires:       libsoup3
 Requires:       libsecret
 # Device keys are sealed with systemd-creds --user (systemd 256 and later).
 Requires:       systemd >= 256
@@ -55,8 +58,14 @@ install -m 0644 luma_connect_sync/*.py luma_connect_sync/bip39-english.txt %{bui
 install -D -m 0755 bin/luma-sync %{buildroot}%{_bindir}/luma-sync
 install -D -m 0755 bin/luma-connect-syncd %{buildroot}%{_bindir}/luma-connect-syncd
 install -D -m 0644 data/luma-connect-syncd.service %{buildroot}%{_userunitdir}/luma-connect-syncd.service
+install -D -m 0644 data/85-luma-connect-syncd.preset %{buildroot}%{_userpresetdir}/85-luma-connect-syncd.preset
 install -D -m 0644 data/org.projectluma.ConnectSync1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
+install -D -m 0644 data/org.projectluma.ConnectSync1.Overview.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
+install -D -m 0755 bin/luma-coeditd %{buildroot}%{_bindir}/luma-coeditd
+install -D -m 0644 data/luma-coeditd.service %{buildroot}%{_userunitdir}/luma-coeditd.service
+install -D -m 0644 data/org.projectluma.Coedit1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Coedit1.service
+install -D -m 0644 data/org.projectluma.Coedit1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.Coedit1.xml
 install -D -m 0644 data/org.projectluma.impl.portal.Sync.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
 install -d %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api
 install -m 0644 luma_connect_sync/apps_api/*.py %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api/
@@ -73,24 +82,86 @@ install -D -m 0644 data/sync/deny.d/20-device-state.txt %{buildroot}%{_datadir}/
 install -D -m 0644 data/sync/settings.d/00-luma.toml %{buildroot}%{_datadir}/luma/sync/settings.d/00-luma.toml
 
 %check
-PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli"
+PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli, luma_connect_sync.coedit_service"
 cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.py" -v
+
+%post
+# Every install and upgrade, not only the first: devices that had the service before the preset existed start it
+# with their next session too. A person's own disable (in their home) still wins.
+systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1 || :
 
 %files
 %license LICENSE.md
 %doc README.md
 %{_bindir}/luma-sync
 %{_bindir}/luma-connect-syncd
+%{_bindir}/luma-coeditd
+%{_userunitdir}/luma-coeditd.service
+%{_datadir}/dbus-1/services/org.projectluma.Coedit1.service
+%{_datadir}/dbus-1/interfaces/org.projectluma.Coedit1.xml
 %{python3_sitelib}/luma_connect_sync/
 %{_userunitdir}/luma-connect-syncd.service
+%{_userpresetdir}/85-luma-connect-syncd.preset
 %{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 %{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
+%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
 %{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
 %{_datadir}/luma-connect-sync/
 %{_datadir}/polkit-1/actions/org.projectluma.connect-sync.policy
 %{_datadir}/luma/sync/
 
 %changelog
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.25
+- Universal Clipboard (ADR-062): the shell's newest copy reaches the account's
+  other computers and handhelds end-to-end encrypted for two minutes, in a
+  "clipboard" zone; a Hub wake reads it at once. Secrets and copies from
+  password apps never leave the device. A Clipboard category, on by default.
+
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.21
+- Sync over a poor link: a new connection gets 45 s, a GET or PUT lost on
+  the way is sent again, and a cycle that can't reach the Hub retries after
+  10 s (doubling to 5 min) instead of waiting 5 minutes. Hub failures are
+  logged at WARNING with their reason, at most once a minute. The status
+  says "Can't reach Luma's server" instead of nothing.
+
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.20
+- App data (app folders) syncs between computers only: never on a TV, on
+  handhelds from Phase 3. A conflict card recorded before on such a device
+  no longer shows; both copies stay kept.
+- A device declared a TV or a phone (/etc/luma-device-class,
+  /run/luma/experience) is that class; a phone's device tree chassis-type
+  makes it a handheld.
+- A conflict card needs the app opened on both devices: a device that never
+  ran the app (never synced is not "opened") just takes the newest copy.
+- SQLite's -shm index never syncs.
+
+* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.16
+- Settings are instant: the service starts with the session, and a synced
+  setting changed here goes out 300 ms after the person stops (2 s at
+  most), on its own, without the apps and app data pass. One from another
+  device is applied as soon as the Hub says so. The service's own writes are
+  not sent back; a key that changes more than 5 times a minute waits 30 s.
+- The app data pass reads folders about 15 times faster, and never reads
+  the folders of apps that don't sync (Steam, browsers, apps turned off).
+  Settings' app list re-reads sizes at most every 10 minutes.
+- Bursts of changes are one full cycle; retries use jittered backoff.
+- A Tablet or Mobile presentation's hidden window controls (button-layout
+  ":") no longer sync: the layout kept for Desktop goes out instead, and one
+  that arrives on a device in Tablet or Mobile waits there for Desktop.
+- A Hub wake lists the zones once for the settings pass and the light
+  cycle; a change here reuses that listing. Past 1800 requests in an hour,
+  wakes gather for 2-60 s, so a busy hour never reaches the Hub's limit.
+- Each thread keeps its Hub connection open between requests.
+- For 90 s after the service starts, a synced setting changed without the
+  person's input (a login default, a program) gets the account's value back
+  instead of going out.
+- Settings' background and lock-screen writes for one pick go out together.
+- A device approved while nothing asked for the join's progress finishes
+  joining from its saved request, or shows the code to compare: never
+  "join again".
+- Run from a source tree, the service uses that tree's D-Bus interface and
+  settings allow-list.
+
 * Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.15
 - Continuity Camera (ADR-061): a handheld offers its cameras to the
   account's computers in an end-to-end encrypted camera zone; a computer

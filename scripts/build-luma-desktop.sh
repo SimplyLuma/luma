@@ -60,6 +60,7 @@ fi
 "$repo_root/scripts/packages/build-luma-tide.sh"
 "$repo_root/scripts/packages/build-luma-darkroom.sh"
 "$repo_root/scripts/packages/build-luma-messages-e2ee.sh"
+"$repo_root/scripts/packages/build-luma-glide.sh"
 "$repo_root/scripts/packages/build-prairie-core-apps.sh"
 
 mkdir -p "$output_dir"

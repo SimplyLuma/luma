@@ -32,6 +32,24 @@ the Luma Connect Hub's `/api/sync/v1/` (website repo,
 Not in Phase 1: settings, appearance, keyboard, Wi-Fi, passwords, browser
 (their switches are stored), the third-party API, phones and TVs.
 
+## Live co-editing (luma-coeditd)
+
+`luma-coeditd` (org.projectluma.Coedit1, D-Bus activated, gone a minute after
+the last document closes) carries live edits of a document open on two of the
+account's devices: Notes pages and Viola's open tabs (`coedit.py`,
+`coedit_service.py`). It
+holds one WebSocket to the Hub's relay (`GET /api/sync/v1/live`, website repo
+`deploy/hub/connect-sync/sync/live.mjs`): one request per connection, none per
+frame. Rooms are HMACs under the naming key; frames are XChaCha20-Poly1305
+under HKDF(ASK, app, document) with account, room, epoch, kind and sending
+device in the associated data. Apps batch their Yjs updates (100 ms, one in
+flight); presence goes out at most five times a second and is never stored.
+A durable copy of each document is a record of the zone `coedit:<app id>`.
+Callers: Notes and Viola in their Flatpak sandboxes (app id from
+`.flatpak-info`); rooms are per app id. Viola sends its own state CRDT deltas
+(not Yjs) in room `tabs`, and commits the durable copy a few seconds after the
+last change.
+
 ## Keys
 
 `crypto.py` and `account.py` carry the full description. In short:
@@ -81,6 +99,7 @@ JSON shapes is `data/org.projectluma.ConnectSync1.xml`. Settings, the shell
 (approval card, status island), Valet and the launcher use it:
 
 - state: `GetState`, `SetEnabled`, `SetCategory`, `SyncNow`, signal `StateChanged`
+- the dock: `GetDock`, `SetDock` ("Use the same dock as your other computers": the dock's apps, position and look follow a dock group, computers, phones, tablets or TVs; off keeps this device's own; turning it back on asks which dock to keep when they differ)
 - turning on: `BeginSetup` (words and three positions to check), `FinishSetup`, `CancelSetup`, `RevealRecoveryKey` (polkit `org.projectluma.connect-sync.reveal-recovery-key`)
 - this device joining: `RequestJoin`, `GetJoin`, `CancelJoin`, `JoinWithRecoveryKey`, signal `JoinChanged`
 - other devices joining: `ListJoinRequests`, `ApproveJoin`, `DenyJoin`, signals `JoinRequested`, `JoinCleared`

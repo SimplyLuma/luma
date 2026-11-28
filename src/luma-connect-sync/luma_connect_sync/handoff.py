@@ -38,6 +38,9 @@ OFFER_GATE_SECONDS = 20
 CHANGE_SETTLE_MS = 1500
 #: ...and a stream of changes still gets one at least this often.
 CHANGE_MAX_MS = 5000
+#: Between two publishes at least this long, except as the person leaves the device (lock, suspend, ...): the newest
+#: snapshot goes out once then. Each publish wakes every other device of the account.
+PUBLISH_MIN_SECONDS = 15.0
 #: How long the service holds suspend for the last publish.
 SLEEP_BUDGET_SECONDS = 3.5
 #: How long GetContinueOffer waits for the network after waking.

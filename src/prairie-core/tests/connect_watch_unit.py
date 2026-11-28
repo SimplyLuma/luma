@@ -52,6 +52,7 @@ class WatchTests(unittest.TestCase):
         delta.revision = None
         delta.record = {'notes': {}}
         stack.enter_context(mock.patch('prairie_apps.connect_notes.NotesDeltaSync', return_value=delta))
+        stack.enter_context(mock.patch('prairie_apps.connect_tasks.sync_tasks', return_value='tasks: connected'))
         cal = stack.enter_context(mock.patch('prairie_apps.connect_calendar.sync_calendar',
                                               side_effect=calendar or CalendarSyncError('Calendar password refused')))
         return cal

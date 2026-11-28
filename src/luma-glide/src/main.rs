@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: Apache-2.0
+//! luma-glide: keyboard and mouse across a person's own Luma devices (ADR-063).
+//!
+//!   luma-glide daemon                      the session service (org.projectluma.Glide1)
+//!   luma-glide peers | status | stats      ask the running service
+//!   luma-glide start DEVICE EDGE           arm EDGE (left|right|top|bottom) to lead to DEVICE
+//!   luma-glide stop                        end every session
+//!   luma-glide bench DEVICE [SECS] [HZ]    synthetic motion to DEVICE, then the latency report
+//!   luma-glide pubkey                      this device's Glide key (development peers.json)
+mod daemon;
+mod mutter;
+mod options;
+mod peers;
+mod stats;
+mod wire;
+
+use std::os::fd::AsRawFd;
+use std::sync::{Arc, Mutex};
+
+use daemon::{Command, Daemon, Event, Status};
+use tokio::sync::{mpsc, oneshot};
+use zbus::object_server::SignalEmitter;
+
+const BUS_NAME: &str = "org.projectluma.Glide1";
+const PATH: &str = "/org/projectluma/Glide1";
+const DEFAULT_PORT: u16 = 47120;
+
+struct Service {
+    tx: mpsc::Sender<Command>,
+    status: Arc<Mutex<Status>>,
+    dir: peers::Directory,
+}
+
+fn failed(e: impl ToString) -> zbus::fdo::Error { zbus::fdo::Error::Failed(e.to_string()) }
+
+#[zbus::interface(name = "org.projectluma.Glide1")]
+impl Service {
+    /// Arm `edge` so the pointer crosses to `device`; returns once the link and capture are ready.
+    async fn start(&self, device: String, edge: String) -> zbus::fdo::Result<()> {
+        if !options::get().use_others { return Err(failed("Using your keyboard and mouse on other devices is turned off")); }
+        let edge = wire::edge_from(&edge).ok_or_else(|| failed("edge is left, right, top or bottom"))?;
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Command::Start { device, edge, reply }).await.map_err(failed)?;
+        rx.await.map_err(failed)?.map_err(failed)
+    }
+    async fn stop(&self) -> zbus::fdo::Result<()> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Command::Stop { reply }).await.map_err(failed)?;
+        rx.await.map_err(failed)
+    }
+    /// JSON: {"state": idle|armed|away|controlled, "device", "name", "edge"}
+    async fn status(&self) -> String { serde_json::to_string(&*self.status.lock().unwrap()).unwrap_or_default() }
+    /// (device, name, class) of every device Glide can reach now.
+    async fn peers(&self) -> Vec<(String, String, String)> {
+        self.dir.list().into_iter().map(|p| (p.device, p.name, p.class)).collect()
+    }
+    async fn stats(&self) -> zbus::fdo::Result<String> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Command::Stats { reply }).await.map_err(failed)?;
+        rx.await.map_err(failed)
+    }
+    /// JSON {"use_others": bool, "allow_control": bool}: the two Settings switches.
+    async fn get_options(&self) -> String { serde_json::to_string(&options::get()).unwrap_or_default() }
+    async fn set_options(&self, use_others: bool, allow_control: bool) -> zbus::fdo::Result<()> {
+        options::set(options::Options { use_others, allow_control });
+        if !use_others { let _ = self.stop().await; }
+        self.dir.wake();
+        Ok(())
+    }
+    async fn bench(&self, device: String, seconds: u32, rate: u32) -> zbus::fdo::Result<String> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Command::Bench { device, seconds, rate, reply }).await.map_err(failed)?;
+        rx.await.map_err(failed)?.map_err(failed)
+    }
+    /// "in": the pointer arrived on this device at (x, y); "home": it came back here; "out": it left here.
+    /// For the Shell's halo.
+    #[zbus(signal)]
+    async fn crossed(emitter: &SignalEmitter<'_>, kind: &str, x: f64, y: f64) -> zbus::Result<()>;
+    #[zbus(signal)]
+    async fn state_changed(emitter: &SignalEmitter<'_>, state: &str, device: &str, name: &str, edge: &str) -> zbus::Result<()>;
+}
+
+fn state_dir() -> std::path::PathBuf {
+    std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"))
+        .join("luma-glide")
+}
+
+/// The device's Glide key. Kept in a 0600 file for development peer lists; with Connect a fresh key is
+/// made at every start and only its public half leaves the process (in the sealed offer).
+fn load_key(persist: bool) -> (Vec<u8>, Vec<u8>) {
+    let builder = snow::Builder::new(wire::NOISE.parse().unwrap());
+    let path = state_dir().join("key");
+    if persist {
+        if let Some(k) = std::fs::read_to_string(&path).ok().and_then(|s| peers::unhex(s.trim())).filter(|k| k.len() == 64) {
+            return (k[..32].to_vec(), k[32..].to_vec());
+        }
+    }
+    let kp = builder.generate_keypair().expect("keypair");
+    if persist {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::create_dir_all(state_dir());
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path) {
+            let _ = writeln!(f, "{}{}", peers::hex(&kp.private), peers::hex(&kp.public));
+        }
+    }
+    (kp.private, kp.public)
+}
+
+#[zbus::proxy(interface = "org.projectluma.ConnectSync1", default_service = "org.projectluma.ConnectSync1",
+             default_path = "/org/projectluma/ConnectSync1")]
+trait ConnectSync {
+    fn publish_glide_offer(&self, port: u32, key: &[u8]) -> zbus::Result<String>;
+    fn withdraw_glide_offer(&self) -> zbus::Result<()>;
+    fn glide_peers(&self) -> zbus::Result<String>;
+    #[zbus(signal)]
+    fn glide_peers_changed(&self) -> zbus::Result<()>;
+}
+
+/// Keep this device's offer in Connect Sync's glide zone and the list of devices it may reach.
+async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, public: Vec<u8>, mut wake: mpsc::Receiver<()>) {
+    use futures_util::StreamExt;
+    let proxy = loop {
+        match ConnectSyncProxy::new(&bus).await { Ok(p) => break p, Err(_) => tokio::time::sleep(std::time::Duration::from_secs(10)).await }
+    };
+    let mut changed = proxy.receive_glide_peers_changed().await.ok();
+    let mut renew = tokio::time::interval(std::time::Duration::from_secs(300));
+    let mut reread = tokio::time::interval(std::time::Duration::from_secs(60));
+    let mut offered = String::new();
+    loop {
+        let read = tokio::select! {
+            _ = renew.tick() => {
+                let r = if options::get().allow_control { proxy.publish_glide_offer(port as u32, &public).await }
+                        else { proxy.withdraw_glide_offer().await.map(|_| "withdrawn".to_string()) };
+                let now = match &r { Ok(s) => s.clone(), Err(e) => e.to_string() };
+                if now != offered { daemon::log(&format!("offer: {now}")); offered = now; }
+                false
+            }
+            _ = reread.tick() => true,
+            Some(_) = wake.recv() => {
+                if !options::get().allow_control { let _ = proxy.withdraw_glide_offer().await; }
+                true
+            }
+            Some(_) = async { match changed.as_mut() { Some(c) => c.next().await, None => std::future::pending().await } } => true,
+        };
+        if read {
+            match proxy.glide_peers().await {
+                Ok(json) => {
+                    let list = peers::from_connect(&json);
+                    if list != dir.list() {
+                        daemon::log(&format!("devices: {}", list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")));
+                        dir.set(list);
+                    }
+                }
+                Err(e) => daemon::debug(&format!("GlidePeers: {e}")),
+            }
+        }
+    }
+}
+
+async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
+    let mut dir = peers::Directory::load();
+    let (wake_tx, wake_rx) = mpsc::channel(4);
+    let connect = !dir.from_file();
+    if connect {
+        dir.set_waker(wake_tx);
+        let host = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().to_string();
+        dir.me = peers::Me { device: host.clone(), name: host };
+    }
+    let (key, public) = load_key(dir.from_file() || std::env::var_os("LUMA_GLIDE_PERSIST_KEY").is_some());
+    let port: u16 = std::env::var("LUMA_GLIDE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
+    let std_sock = std::net::UdpSocket::bind(("0.0.0.0", port)).or_else(|_| std::net::UdpSocket::bind(("0.0.0.0", 0)))?;
+    std_sock.set_nonblocking(true)?;
+    // DSCP EF: Linux maps it to WMM voice, Wi-Fi's lowest-latency queue.
+    let tos: libc::c_int = 0xb8;
+    unsafe { libc::setsockopt(std_sock.as_raw_fd(), libc::IPPROTO_IP, libc::IP_TOS, &tos as *const _ as *const libc::c_void, 4) };
+    let sock = tokio::net::UdpSocket::from_std(std_sock)?;
+    daemon::log(&format!("listening on udp {} as {} (key {})", sock.local_addr()?, dir.me.name, &peers::hex(&public)[..16]));
+
+    let (tx, rx) = mpsc::channel(16);
+    let status = Arc::new(Mutex::new(Status { state: "idle".into(), ..Default::default() }));
+    let (status_tx, mut status_rx) = mpsc::unbounded_channel::<Event>();
+    let service = Service { tx, status: status.clone(), dir: dir.clone() };
+    let bus = zbus::connection::Builder::session()?.name(BUS_NAME)?.serve_at(PATH, service)?.build().await?;
+    let emit_bus = bus.clone();
+    tokio::spawn(async move {
+        while let Some(ev) = status_rx.recv().await {
+            let Ok(iface) = emit_bus.object_server().interface::<_, Service>(PATH).await else { continue };
+            let _ = match ev {
+                Event::State(s) => Service::state_changed(iface.signal_emitter(), &s.state, &s.device, &s.name, &s.edge).await,
+                Event::Crossed(kind, x, y) => Service::crossed(iface.signal_emitter(), kind, x, y).await,
+            };
+        }
+    });
+    let port = sock.local_addr()?.port();
+    if connect { tokio::spawn(connect_task(bus.clone(), dir.clone(), port, public.clone(), wake_rx)); }
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let wd_bus = bus.clone();
+    tokio::select! {
+        _ = Daemon::new(bus, sock, key, dir, status, status_tx).run(rx) => {}
+        _ = term.recv() => {
+            // Leaving: withdraw the offer so no device lists this one (sessions end with the process).
+            if connect {
+                if let Ok(p) = ConnectSyncProxy::new(&wd_bus).await {
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), p.withdraw_glide_offer()).await;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[zbus::proxy(interface = "org.projectluma.Glide1", default_service = "org.projectluma.Glide1", default_path = "/org/projectluma/Glide1")]
+trait Glide {
+    fn start(&self, device: &str, edge: &str) -> zbus::Result<()>;
+    fn stop(&self) -> zbus::Result<()>;
+    fn status(&self) -> zbus::Result<String>;
+    fn peers(&self) -> zbus::Result<Vec<(String, String, String)>>;
+    fn stats(&self) -> zbus::Result<String>;
+    fn bench(&self, device: &str, seconds: u32, rate: u32) -> zbus::Result<String>;
+}
+
+async fn client(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let bus = zbus::Connection::session().await?;
+    let g = GlideProxy::new(&bus).await?;
+    match args.first().map(String::as_str) {
+        Some("start") if args.len() == 3 => g.start(&args[1], &args[2]).await?,
+        Some("stop") => g.stop().await?,
+        Some("status") => println!("{}", g.status().await?),
+        Some("stats") => print!("{}", g.stats().await?),
+        Some("peers") => for (d, n, c) in g.peers().await? { println!("{d}\t{n}\t{c}") },
+        Some("bench") if args.len() >= 2 => {
+            let secs = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(10);
+            let hz = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(500);
+            print!("{}", g.bench(&args[1], secs, hz).await?)
+        }
+        _ => { eprintln!("usage: luma-glide daemon | peers | status | stats | start DEVICE EDGE | stop | bench DEVICE [SECS] [HZ] | pubkey"); std::process::exit(2) }
+    }
+    Ok(())
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("pubkey") {
+        let (_, public) = load_key(true);
+        println!("{}", peers::hex(&public));
+        return;
+    }
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let res = if args.first().map(String::as_str) == Some("daemon") { rt.block_on(run_daemon()) } else { rt.block_on(client(&args)) };
+    if let Err(e) = res { eprintln!("luma-glide: {e}"); std::process::exit(1); }
+}

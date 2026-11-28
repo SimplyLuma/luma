@@ -23,6 +23,14 @@
     <method name="ProbeAccount"><arg name="json" type="s" direction="out"/></method>
     <method name="SetEnabled"><arg name="on" type="b" direction="in"/></method>
     <method name="SetCategory"><arg name="category" type="s" direction="in"/><arg name="on" type="b" direction="in"/></method>
+    <!-- The dock follows a dock group: computers share one, phones one, tablets one, TVs one. GetDock: {group:
+         computer|phone|tablet|tv, on, label ("Use the same dock as your other computers"), device_word ("computer"),
+         devices: [{device, name}] (the group's other devices), group_has_dock, differs (while off: whether the group's
+         dock looks different from this one; null if it couldn't be read)}. SetDock(on, keep): off keeps this device's
+         dock separate; on, when the docks differ, needs keep "device" (this dock goes to the group) or "group" (take
+         the group's), else the error DockChoice. SetCategory("dock", on) is SetDock(on, ""). -->
+    <method name="GetDock"><arg name="json" type="s" direction="out"/></method>
+    <method name="SetDock"><arg name="on" type="b" direction="in"/><arg name="keep" type="s" direction="in"/></method>
     <method name="SyncNow"/>
     <signal name="StateChanged"/>
 
@@ -101,11 +109,25 @@
 
     <!-- Restore, for Valet and the launcher: [{app, name, kind,
          state: installing|restoring|waiting|ready|unavailable|failed|offered, progress, reason,
+         watching (unavailable only until this device's CPU has a build: Sync looks again and installs it),
          from (the device id the app came from, as ListDevices names it), bytes (while restoring: the size of the data
          being brought over, else null)}] -->
     <method name="GetRestore"><arg name="json" type="s" direction="out"/></method>
     <method name="GetAppState"><arg name="app" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <signal name="RestoreChanged"><arg name="app" type="s"/></signal>
+    <!-- Apps follow you. GetOffers, for Depot's "On your other devices" shelf: [{app, name, kind, source
+         (flatpak|store|rpm|android|appimage), state: offered|unavailable|removed|failed, reason, watching, from, class,
+         offer: {via: store|android|depot|sync|none, label, listing (via depot: the Depot listing id)}}].
+         InstallOffer(app): one tap; result: queued (installs on the next cycle) | store (Android's store shows it) |
+         page (its web page opened) | depot (listing: Depot installs it). -->
+    <method name="GetOffers"><arg name="json" type="s" direction="out"/></method>
+    <method name="InstallOffer"><arg name="app" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <!-- Apps follow me on this device: on | ask | off (off = the apps category off). GetState().apps_follow. -->
+    <method name="SetAppsFollow"><arg name="mode" type="s" direction="in"/></method>
+    <!-- Depot's "Also on" chips at its Install button. GetAppTargets(app, the listing's arches): [{device, name, class,
+         form, arch, follow, available, reason, ticked}]. SetAppTargets(app, {device: bool}) as the person left them. -->
+    <method name="GetAppTargets"><arg name="app" type="s" direction="in"/><arg name="arches" type="as" direction="in"/><arg name="json" type="s" direction="out"/></method>
+    <method name="SetAppTargets"><arg name="app" type="s" direction="in"/><arg name="choices" type="s" direction="in"/></method>
     <!-- Continue (ADR-055): sessions of the account's other devices. Only the shell, Settings or a terminal. -->
     <method name="GetContinueOffer"><arg name="json" type="s" direction="out"/></method>
     <!-- Another device's session arrived from the Hub: the shell asks GetContinueOffer again
@@ -115,6 +137,26 @@
     <method name="DeclineContinue"><arg name="offer" type="s" direction="in"/></method>
     <method name="PublishContinue"><arg name="json" type="s" direction="out"/></method>
     <method name="ClearContinue"/>
+
+    <!-- Universal Clipboard (ADR-062): the newest copy of the account's other computers and handhelds, for two
+         minutes, end-to-end encrypted. Only the shell. PublishClipboard: this device's copy, {mime: bytes} as the
+         shell read it, every mimetype it offered (secret hints are checked again), the app it came from, the time
+         (unix ms); answers {"result": published|kept|too_large|no_readers|off}. CopiedHere: a copy that isn't shared
+         (a secret) was made at that time; older copies of other devices stop applying here.
+         ClipboardChanged / GetClipboard: {id, device, name, copied, expires, size} of a copy newer than this
+         device's own last copy, or null. TakeClipboard: its content, files saved here and named by URI. -->
+    <method name="PublishClipboard">
+      <arg name="items" type="a{say}" direction="in"/><arg name="mimetypes" type="as" direction="in"/>
+      <arg name="app" type="s" direction="in"/><arg name="copied" type="x" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <method name="CopiedHere"><arg name="copied" type="x" direction="in"/></method>
+    <method name="GetClipboard"><arg name="json" type="s" direction="out"/></method>
+    <method name="TakeClipboard">
+      <arg name="offer" type="s" direction="in"/>
+      <arg name="items" type="a{say}" direction="out"/><arg name="json" type="s" direction="out"/>
+    </method>
+    <signal name="ClipboardChanged"><arg name="json" type="s"/></signal>
 
     <!-- Sync for apps (ADR-057 §4, §9, §10): every app in the app directory and on this device.
          [{owner, app, name, luma_state: approved|suspended|revoked|not-approved, off, here, usage: null | {record_bytes,
@@ -148,5 +190,13 @@
     <method name="SetCameraOffer"><arg name="on" type="b" direction="in"/></method>
     <!-- A device started or stopped offering, or a stream started or ended: ask ListCameras again. -->
     <signal name="CamerasChanged"/>
+    <!-- Glide (ADR-063), for luma-glide: offer this device (its UDP port and Glide public key, 32 bytes), sealed to the
+         account's other devices for ten minutes; renew every five. Returns published|no_readers. -->
+    <method name="PublishGlideOffer"><arg name="port" type="u" direction="in"/><arg name="key" type="ay" direction="in"/><arg name="status" type="s" direction="out"/></method>
+    <method name="WithdrawGlideOffer"/>
+    <!-- GlidePeers: [{device, name, class, addresses: [ip], port, key (base64), expires}], current members only. -->
+    <method name="GlidePeers"><arg name="json" type="s" direction="out"/></method>
+    <!-- Another device's Glide offer changed: ask GlidePeers again. -->
+    <signal name="GlidePeersChanged"/>
   </interface>
 </node>

@@ -2,11 +2,37 @@
 """One asynchronous session context subscription per native application."""
 import weakref
 
-from gi.repository import Gio
+from gi.repository import Gio, GLib
 
 from .context import AppContext, InputMode, PresentationMode, context_from_session, _set_session_context
 
 _broker = None
+
+PRESENTATION_NAMESPACE = "org.projectluma.presentation"
+
+
+def session_facts(portal, shell):
+    """The session as (mode, capabilities, posture, status, gesture), or None.
+
+    Sources in order (ADR-058): the Settings portal's
+    org.projectluma.presentation keys, which a sandboxed app reads without a
+    talk-name; then ShellState1's properties (host apps without the portal);
+    None leaves the environment's context. Both arguments map names to
+    unpacked values, or are None when the source has not answered.
+    """
+    portal = portal or {}
+    if portal.get("presentation") in {"desktop", "tablet", "mobile"}:
+        touch = portal.get("touchscreen")
+        if type(touch) is not bool and shell is not None:
+            touch = (shell.get("InputCapabilities") or {}).get("touchscreen")
+        return (portal["presentation"],
+                {"touchscreen": touch} if type(touch) is bool else {},
+                portal.get("mode"),
+                portal.get("status-height", 0), portal.get("gesture-height", 0))
+    if shell is not None and shell.get("Presentation") is not None:
+        return (shell["Presentation"], shell.get("InputCapabilities") or {},
+                shell.get("Posture"), 0, 0)
+    return None
 
 
 def _apply_window_context(window, context):
@@ -38,6 +64,11 @@ class SessionContext:
         self.context = AppContext.from_environment()
         self._listeners = []
         self._proxy = None
+        self._portal = None
+        self._portal_settings = {}
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, None,
+            "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings", None, self._portal_ready)
         Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, None,
             "org.project_luma.ShellState1", "/org/project_luma/ShellState1",
             "org.project_luma.ShellState1", None, self._ready)
@@ -59,15 +90,51 @@ class SessionContext:
         self._proxy.connect("g-properties-changed", self._changed)
         self._changed()
 
-    def _changed(self, *_args):
-        mode = self._proxy.get_cached_property("Presentation")
-        capabilities = self._proxy.get_cached_property("InputCapabilities")
-        posture = self._proxy.get_cached_property("Posture")
-        if mode is None:
+    def _portal_ready(self, _source, result):
+        try:
+            self._portal = Gio.DBusProxy.new_for_bus_finish(result)
+        except Exception:
             return
-        context = context_from_session(self.context, mode.unpack(),
-            capabilities.unpack() if capabilities is not None else {},
-            posture.unpack() if posture is not None else None)
+        # Subscribe before reading, so a change between the two is not lost.
+        self._portal.connect("g-signal", self._portal_signal)
+        self._portal.call("ReadAll", GLib.Variant("(as)", ([PRESENTATION_NAMESPACE],)),
+                          Gio.DBusCallFlags.NONE, -1, None, self._portal_read)
+
+    def _portal_read(self, proxy, result):
+        try:
+            (namespaces,) = proxy.call_finish(result).unpack()
+        except Exception:
+            return  # No portal, or one without Luma's backend: ShellState1 decides.
+        keys = namespaces.get(PRESENTATION_NAMESPACE)
+        if keys:
+            self._portal_settings.update(keys)
+            self._changed()
+
+    def _portal_signal(self, _proxy, _sender, signal, parameters):
+        if signal != "SettingChanged":
+            return
+        namespace, key, value = parameters.unpack()
+        if namespace == PRESENTATION_NAMESPACE:
+            self._portal_settings[key] = value
+            self._changed()
+
+    def _shell_properties(self):
+        if self._proxy is None:
+            return None
+        values = {}
+        for name in ("Presentation", "InputCapabilities", "Posture"):
+            value = self._proxy.get_cached_property(name)
+            if value is not None:
+                values[name] = value.unpack()
+        return values
+
+    def _changed(self, *_args):
+        facts = session_facts(self._portal_settings, self._shell_properties())
+        if facts is None:
+            return
+        mode, capabilities, posture, status, gesture = facts
+        context = context_from_session(self.context, mode, capabilities, posture,
+                                       status_height=status, gesture_height=gesture)
         if context == self.context:
             return
         self.context = context

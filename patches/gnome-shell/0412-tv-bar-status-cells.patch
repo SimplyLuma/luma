@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 27 Nov 2026 23:10:00 -0600
+Subject: [PATCH] TV: status cells sit on the bar at TV size and take the
+ remote
+
+Connect Sync's attention cloud and the overlay cell joined the TV bar's
+weather | time cluster with their desktop glyphs (16 px, about 12 px at
+4K from the couch) and could not be reached with the remote. On a TV they
+are now placed through the TV presentation's addStatus(): their glyphs
+take the weather glyph's size, each is a stop on the bar left of the
+cluster, and OK opens its TV page (Needs a look, Over other apps). The
+overlay cell redraws its ringed icons at the size it is given; the TV's
+16 px glyph and margin rules are gone.
+---
+ data/theme/luma-shelf.css        |  6 +++---
+ js/ui/lumaConnectSync.js         |  9 +++++++--
+ js/ui/lumaLayerShellIndicator.js | 32 +++++++++++++++++++++++++-------
+ 3 files changed, 35 insertions(+), 12 deletions(-)
+
+diff --git a/data/theme/luma-shelf.css b/data/theme/luma-shelf.css
+index ae75eb6..f900473 100644
+--- a/data/theme/luma-shelf.css
++++ b/data/theme/luma-shelf.css
+@@ -3344,7 +3344,7 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+   box-shadow: 0 8px 20px rgba(0,0,0,.4); }
+ /* Phone: in the status bar's right-hand group. TV: in the top bar's status group. */
+ .luma-ov-cell-phone { margin: 0 6px; }
+-.luma-ov-cell-tv { margin: 0 18px 0 0; }
++.luma-ov-cell-tv { margin: 0; }
+ 
+ /* The popover (perms.js pop(): .pop.k-qs .q2), the standard shell pop: 312 px. */
+ .luma-ov-popover .popup-menu-content.luma-ov-pop,
+@@ -3463,8 +3463,8 @@ StBoxLayout.luma-notification-tray.luma-surface-dark .luma-notification-tray-cou
+ .luma-sync-cell { padding: 0; border-radius: 8px; }
+ .luma-sync-cell:hover { background-color: rgba(255,255,255,.08); }
+ .luma-sync-cell-phone { margin: 0 6px; }
+-.luma-sync-cell-tv { margin: 0 18px 0 0; }
+-.luma-sync-cell-phone .luma-sync-glyph, .luma-sync-cell-tv .luma-sync-glyph { icon-size: 16px; }
++.luma-sync-cell-tv { margin: 0; }
++.luma-sync-cell-phone .luma-sync-glyph { icon-size: 16px; }
+ 
+ /* The popover (cs.js pop(): .pop.k-qs .q2 with .cs-pop), the shell pop: 312 px.
+  * The menu content's own inset puts the title 6 px left of the rest (.q2h). */
+diff --git a/js/ui/lumaConnectSync.js b/js/ui/lumaConnectSync.js
+index 59b750e..86e8a9e 100644
+--- a/js/ui/lumaConnectSync.js
++++ b/js/ui/lumaConnectSync.js
+@@ -618,11 +618,16 @@ export class ConnectSync {
+     _place() {
+         const where = posture();
+         const actor = this._cell.actor;
++        // TV: the bar's status cells (tv.js addStatus), at the TV's glyph size and a stop for the remote.
++        if (where === 'tv') {
++            actor.set_style_class_name('luma-sync-cell luma-sync-cell-tv');
++            if (Main.presentation?._tv?.addStatus?.(actor))
++                return;
++        }
++        actor.icon.icon_size = 16;
+         let parent = null;
+         if (where === 'phone')
+             parent = Main.presentation?._statusRight ?? null;
+-        else if (where === 'tv')
+-            parent = Main.presentation?._tv?._now ?? null;
+         const quick = Main.panel?.statusArea?.quickSettings;
+         if (!parent && quick?.setStatusCell) {
+             if (actor.get_parent() !== quick._statusSlots)
+diff --git a/js/ui/lumaLayerShellIndicator.js b/js/ui/lumaLayerShellIndicator.js
+index 7cbe375..4b0cc77 100644
+--- a/js/ui/lumaLayerShellIndicator.js
++++ b/js/ui/lumaLayerShellIndicator.js
+@@ -72,10 +72,10 @@ export function maskedIcon(gicon, size, styleClass, radius = ICON_RADIUS) {
+ 
+ // One ringed app icon: 16 px, 5 px radius, a 1.5 px violet ring and a 3 px
+ // dark separation ring outside it (perms.css .ov-ic).
+-function ringedIcon(appId) {
++function ringedIcon(appId, size = 16) {
+     const outer = new St.Bin({style_class: 'luma-ov-ic-sep'});
+     const ring = new St.Bin({style_class: 'luma-ov-ic'});
+-    ring.set_child(maskedIcon(appInfo(appId).gicon, 16, 'luma-ov-ic-glyph'));
++    ring.set_child(maskedIcon(appInfo(appId).gicon, size, 'luma-ov-ic-glyph'));
+     outer.set_child(ring);
+     return outer;
+ }
+@@ -112,13 +112,25 @@ export const OverlayCell = GObject.registerClass({
+         this.connect('destroy', () => this._tip.destroy());
+     }
+ 
++    // The TV bar draws its glyphs at px (tv.js addStatus); 0 returns them to 16.
++    setTvGlyph(px) {
++        if ((this._glyph ?? 0) === px)
++            return;
++        this._glyph = px;
++        if (this._apps)
++            this.set(this._apps, this._keyboard);
++    }
++
+     // appIds: least recent first. keyboard: the app holding the keyboard.
+     set(appIds, keyboard = null) {
++        this._apps = appIds;
++        this._keyboard = keyboard;
++        const size = this._glyph || 16;
+         this._stack.destroy_all_children();
+         const names = appIds.map(id => appInfo(id).name);
+         if (appIds.length === 0 && keyboard) {
+-            const icon = ringedIcon(keyboard);
+-            const badge = new St.Icon({icon_name: 'lumaui-keyboard-symbolic', icon_size: 10,
++            const icon = ringedIcon(keyboard, size);
++            const badge = new St.Icon({icon_name: 'lumaui-keyboard-symbolic', icon_size: Math.round(size * 10 / 16),
+                 style_class: 'luma-ov-kbd', x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.END});
+             const box = new St.Widget({layout_manager: new Clutter.BinLayout()});
+             badge.set({x_expand: true, y_expand: true});
+@@ -129,10 +141,11 @@ export const OverlayCell = GObject.registerClass({
+         } else {
+             const {icons, more} = View.cell(appIds);
+             for (const id of icons)
+-                this._stack.add_child(ringedIcon(id));
++                this._stack.add_child(ringedIcon(id, size));
+             if (more) {
+                 this._stack.add_child(new St.Label({
+                     style_class: 'luma-ov-more', text: `+${more}`,
++                    style: size === 16 ? null : `width: ${size}px; height: ${size}px; font-size: ${Math.round(size * 9 / 16)}px;`,
+                     x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER,
+                 }));
+             }
+@@ -376,11 +389,16 @@ export class OverlayIndicator {
+ 
+     _place() {
+         const where = posture();
++        // TV: the bar's status cells (tv.js addStatus), at the TV's glyph size and a stop for the remote.
++        if (where === 'tv') {
++            this._cell.set_style_class_name('luma-ov-cell luma-ov-cell-tv');
++            if (Main.presentation?._tv?.addStatus?.(this._cell))
++                return;
++        }
++        this._cell.setTvGlyph(0);
+         let parent = null;
+         if (where === 'phone')
+             parent = Main.presentation?._statusRight ?? null;
+-        else if (where === 'tv')
+-            parent = Main.presentation?._tv?._now ?? null;
+         const quick = Main.panel?.statusArea?.quickSettings;
+         if (!parent && quick?.setOverlayCell) {
+             if (this._cell.get_parent() !== quick._statusSlots)

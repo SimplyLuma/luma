@@ -626,7 +626,7 @@ def list_events(start: datetime, end: datetime,
 
 # ── Writing ───────────────────────────────────────────────────────────────
 
-def _client(source_uid: str, timeout: int = 30):
+def _client(source_uid: str, timeout: int = 30, *, tasks: bool = False):
     data_server, cal, ical = _modules()
     registry = _registry()
     source = registry.ref_source(source_uid)
@@ -635,7 +635,8 @@ def _client(source_uid: str, timeout: int = 30):
     try:
         # EDS uses guint32(-1) to open its cache without waiting for network
         # connectivity. Backends handle remote sync and offline writes.
-        client = cal.Client.connect_sync(source, cal.ClientSourceType.EVENTS, 2**32 - 1, None)
+        kind = cal.ClientSourceType.TASKS if tasks else cal.ClientSourceType.EVENTS
+        client = cal.Client.connect_sync(source, kind, 2**32 - 1, None)
     except Exception as error:
         raise CalendarUnavailable(f"{source.get_display_name()} could not be opened: {error}") from error
     return client, source, cal, ical
@@ -1078,9 +1079,10 @@ def _commit(registry, source) -> str:
 
 def create_calendar(name: str, *, tone: str = "blue", kind: str = "local", url: str = "",
                     user: str = "", password: str = "", uid: str = "",
-                    refresh_minutes: int = 60) -> str:
+                    refresh_minutes: int = 60, tasks: bool = False) -> str:
     """Add a calendar: kept on this device, a subscription to a published
-    calendar (webcal/.ics), or a calendar on a CalDAV server."""
+    calendar (webcal/.ics), or a calendar on a CalDAV server. With ``tasks``
+    it is a task list instead (VTODO), set up the same way."""
     data_server, _cal, _ical = _modules()
     registry = _registry()
     name = name.strip()
@@ -1088,7 +1090,8 @@ def create_calendar(name: str, *, tone: str = "blue", kind: str = "local", url: 
         raise ValueError("Give the calendar a name.")
     source = data_server.Source.new_with_uid(uid, None) if uid else data_server.Source.new(None, None)
     source.set_display_name(name)
-    extension = source.get_extension(data_server.SOURCE_EXTENSION_CALENDAR)
+    extension = source.get_extension(data_server.SOURCE_EXTENSION_TASK_LIST if tasks
+                                     else data_server.SOURCE_EXTENSION_CALENDAR)
     extension.set_color(TONE_COLOURS.get(tone, tone if tone.startswith("#") else TONE_COLOURS["blue"]))
     if kind == "local":
         source.set_parent("local-stub")
@@ -1160,14 +1163,37 @@ def set_default_calendar(source_uid: str) -> None:
         registry.set_default_calendar(source)
 
 
-def import_ics(source_uid: str, text: str) -> int:
+def task_lists() -> tuple[tuple[str, ...], str]:
+    """The enabled task lists' UIDs, and the default one's."""
+    data_server, _cal, _ical = _modules()
+    registry = _registry()
+    default = registry.ref_default_task_list()
+    uids = tuple(source.get_uid() for source in registry.list_sources(data_server.SOURCE_EXTENSION_TASK_LIST)
+                 if source.get_enabled())
+    return uids, default.get_uid() if default is not None else ""
+
+
+def delete_task(source_uid: str, uid: str) -> None:
+    """Remove a task, every occurrence of it included."""
+    client, _source, cal, _ical = _client(source_uid, tasks=True)
+    client.remove_object_sync(uid, None, cal.ObjModType.ALL, 0, None)
+
+
+def set_default_task_list(source_uid: str) -> None:
+    registry = _registry()
+    source = registry.ref_source(source_uid)
+    if source is not None:
+        registry.set_default_task_list(source)
+
+
+def import_ics(source_uid: str, text: str, *, tasks: bool = False) -> int:
     """Add every event in an iCalendar file to a calendar. Returns the count.
 
     Time zones are added first so every TZID resolves; a series is written
     before its overrides; an event whose UID is already there is updated
-    rather than duplicated.
+    rather than duplicated. With ``tasks``, the tasks (VTODO) go to a task list.
     """
-    client, _source, cal, ical = _client(source_uid)
+    client, _source, cal, ical = _client(source_uid, tasks=tasks)
     try:
         root = ical.Component.new_from_string(text)
     except Exception as error:
@@ -1176,17 +1202,18 @@ def import_ics(source_uid: str, text: str) -> int:
         raise ValueError("That file is not an iCalendar (.ics) file.")
     events, zones = [], []
     kind = root.isa()
-    if kind == ical.ComponentKind.VEVENT_COMPONENT:
+    wanted = ical.ComponentKind.VTODO_COMPONENT if tasks else ical.ComponentKind.VEVENT_COMPONENT
+    if kind == wanted:
         events.append(root)
     else:
         child = root.get_first_component(ical.ComponentKind.VTIMEZONE_COMPONENT)
         while child is not None:
             zones.append(child)
             child = root.get_next_component(ical.ComponentKind.VTIMEZONE_COMPONENT)
-        child = root.get_first_component(ical.ComponentKind.VEVENT_COMPONENT)
+        child = root.get_first_component(wanted)
         while child is not None:
             events.append(child)
-            child = root.get_next_component(ical.ComponentKind.VEVENT_COMPONENT)
+            child = root.get_next_component(wanted)
     for zone_component in zones:
         try:
             zone = ical.Timezone.new()
@@ -1235,9 +1262,9 @@ def export_event_ics(source_uid: str, uid: str) -> str:
     return root.as_ical_string()
 
 
-def export_ics(source_uid: str) -> str:
-    """The whole calendar as one iCalendar file, time zones included."""
-    client, source, cal, ical = _client(source_uid)
+def export_ics(source_uid: str, *, tasks: bool = False) -> str:
+    """The whole calendar (or, with ``tasks``, task list) as one iCalendar file, time zones included."""
+    client, source, cal, ical = _client(source_uid, tasks=tasks)
     result = client.get_object_list_sync("#t", None)
     components = result[1] if isinstance(result, tuple) else result
     root = ical.Component.new_vcalendar()
@@ -1252,7 +1279,7 @@ def export_ics(source_uid: str) -> str:
         pass
     seen = set()
     for component in components or []:
-        for getter in (ical.PropertyKind.DTSTART_PROPERTY, ical.PropertyKind.DTEND_PROPERTY):
+        for getter in (ical.PropertyKind.DTSTART_PROPERTY, ical.PropertyKind.DTEND_PROPERTY, ical.PropertyKind.DUE_PROPERTY):
             prop = component.get_first_property(getter)
             if prop is None:
                 continue
