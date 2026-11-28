@@ -56,3 +56,20 @@ logind's `PrepareForSleep(false)`. The handheld Shell's power key wakes the
 screen. Luma's handheld profile (`config/mobile/luma-shell-handheld.dconf`)
 sets it false; it only matters on devices that suspend (Husky). Packaged
 checks require the key in gsd-power and its schema.
+
+`0005-luma-power-dark-resume-sleep-again.patch` makes such a dark resume
+short. Mutter restarts its idle time on every resume, so each wake (a Wi-Fi
+packet for an open socket, a timer) kept the handset up for the whole
+`sleep-inactive-battery-timeout` (120 s on handheld): ~7 % of the night awake
+at ~0.5 A on a Pixel 8 Pro. After a dark resume gsd-power now takes the
+inactive-sleep action again after `DARK_RESUME_SUSPEND_TIMEOUT` (15 s), through
+`idle_set_mode`, so session and logind inhibitors still hold it off; while
+inhibited it checks again every 15 s. Real input ends it, and a panel switched
+on without input (the handheld Shell's power key sets `PowerSaveMode`
+directly) returns the idle mode to `NORMAL`, so the ordinary watches blank
+(30 s) and sleep (120 s) as after any use; left at `BLANK`, the blank watch
+was refused and the panel stayed on. While it runs the ordinary sleep idle watch is ignored: on Husky the
+idle clock runs on through s2idle, so a watch armed at the previous resume
+expired while asleep and suspended the phone 0.3 s after the next wake. The
+idle mode is left at `BLANK` rather than `SLEEP` at resume. Only active with `display-on-resume=false`. Packaged
+checks require `dark_resume_suspend_cb` in gsd-power.

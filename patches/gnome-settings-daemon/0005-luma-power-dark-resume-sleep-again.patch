@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# After a dark resume (0004, display-on-resume=false), sleep again after
+# DARK_RESUME_SUSPEND_TIMEOUT (15 s) instead of the full sleep-inactive timeout.
+# Mutter restarts its idle time on every resume, so each Wi-Fi wake packet or
+# timer kept a handset up for the whole battery timeout (120 s on Luma's
+# handheld profile). The early sleep goes through idle_set_mode(SLEEP), so the
+# session's suspend inhibitors and logind's still apply; while inhibited it
+# checks again every 15 s. Real input ends it, and a panel switched on without
+# input (the handheld Shell's power key sets PowerSaveMode directly) returns
+# the idle mode to NORMAL so the ordinary watches blank and sleep as after any
+# use. While it runs, the ordinary sleep idle watch is ignored: the idle clock
+# can run on through suspend to idle, so a watch armed at the previous resume
+# may expire while asleep and fire the instant the system wakes. The resume
+# leaves the idle mode at BLANK, not SLEEP, so the later SLEEP is not refused
+# as a "less idle" transition.
+diff --git a/plugins/power/gsd-power-constants.h b/plugins/power/gsd-power-constants.h
+index a6ee7fb..55e87c2 100644
+--- a/plugins/power/gsd-power-constants.h
++++ b/plugins/power/gsd-power-constants.h
+@@ -37,6 +37,12 @@
+  * and the Shell's WakeUpScreen are taken to come from the resume itself */
+ #define DARK_RESUME_GRACE_MS                            2000 /* ms */
+ 
++/* After a dark resume, how long the system stays up for whatever woke it
++ * before the inactive-sleep action is taken again. Mutter restarts its idle
++ * time on every resume, so without this each wake would cost the full
++ * sleep-inactive timeout. */
++#define DARK_RESUME_SUSPEND_TIMEOUT                     15 /* s */
++
+ /* When unplugging the external monitor, give a certain amount
+  * of time before suspending the laptop */
+ #define LID_CLOSE_SAFETY_TIMEOUT                        8 /* seconds */
+diff --git a/plugins/power/gsd-power-manager.c b/plugins/power/gsd-power-manager.c
+index cd62248..794418c 100644
+--- a/plugins/power/gsd-power-manager.c
++++ b/plugins/power/gsd-power-manager.c
+@@ -210,6 +210,7 @@ struct _GsdPowerManager
+         /* Keep the screen off across a resume (display-on-resume=false) */
+         gboolean                 dark_resume;
+         guint                    dark_resume_id;
++        guint                    dark_resume_suspend_id;
+         GsdPowerIdleMode         previous_idle_mode;
+ 
+         /* Device Properties */
+@@ -2656,6 +2657,15 @@ idle_triggered_idle_cb (GnomeIdleMonitor *monitor,
+         } else if (watch_id == manager->idle_blank_id) {
+                 idle_set_mode_no_temp (manager, GSD_POWER_IDLE_MODE_BLANK);
+         } else if (watch_id == manager->idle_sleep_id) {
++                /* After a dark resume the dark-resume timer decides. The
++                 * idle clock can run on through suspend to idle, so a watch
++                 * armed at the previous resume may expire while asleep and
++                 * fire the moment the system wakes, before anything (the
++                 * power key, a network reply) has had a chance to run. */
++                if (manager->dark_resume_suspend_id != 0) {
++                        g_debug ("dark resume: ignoring the sleep watch");
++                        return;
++                }
+                 idle_set_mode_no_temp (manager, GSD_POWER_IDLE_MODE_SLEEP);
+         } else if (watch_id == manager->idle_sleep_warning_id) {
+                 if (manager->show_sleep_warnings) {
+@@ -2695,6 +2705,9 @@ idle_became_active_cb (GnomeIdleMonitor *monitor,
+ 
+         set_temporary_unidle_on_ac (manager, FALSE);
+ 
++        /* someone is using the device: no early return to sleep */
++        g_clear_handle_id (&manager->dark_resume_suspend_id, g_source_remove);
++
+         /* close any existing notification about idleness */
+         notify_close_if_showing (&manager->notification_sleep_warning);
+ 
+@@ -2930,6 +2943,53 @@ dark_resume_done_cb (GsdPowerManager *manager)
+         return G_SOURCE_REMOVE;
+ }
+ 
++static gboolean
++dark_resume_suspend_cb (GsdPowerManager *manager)
++{
++        GsdPowerActionType action_type;
++
++        /* The user came back (input): the ordinary idle watches apply */
++        if (manager->current_idle_mode == GSD_POWER_IDLE_MODE_NORMAL) {
++                manager->dark_resume_suspend_id = 0;
++                return G_SOURCE_REMOVE;
++        }
++
++        /* A panel switched on without an idle reset: a handset's power key
++         * sets PowerSaveMode directly, and a power-key wake's press lands in
++         * the resume grace. Someone is there: back to NORMAL, so that the
++         * ordinary watches blank and sleep as after any use. Left at BLANK,
++         * the blank watch would be refused as no idler and the panel would
++         * stay on. */
++        if (gsd_display_config_get_power_save_mode (manager->display_config) == GSD_POWER_SAVE_MODE_ON) {
++                g_debug ("dark resume: the panel was switched on; the user is here");
++                manager->dark_resume_suspend_id = 0;
++                idle_set_mode (manager, GSD_POWER_IDLE_MODE_NORMAL);
++                return G_SOURCE_REMOVE;
++        }
++
++        action_type = g_settings_get_enum (manager->settings,
++                                           up_client_get_on_battery (manager->up_client) ?
++                                           "sleep-inactive-battery-type" : "sleep-inactive-ac-type");
++        if (action_type == GSD_POWER_ACTION_NOTHING) {
++                /* e.g. plugged in: stay up, as configured */
++                manager->dark_resume_suspend_id = 0;
++                return G_SOURCE_REMOVE;
++        }
++        if (is_action_inhibited (manager, action_type)) {
++                /* Something holds the system up; ask again later. The
++                 * ordinary sleep watch cannot take over: it may already
++                 * have fired, and is ignored while this timer runs. */
++                g_debug ("dark resume: sleep inhibited, checking again in %ds",
++                         DARK_RESUME_SUSPEND_TIMEOUT);
++                return G_SOURCE_CONTINUE;
++        }
++
++        g_debug ("dark resume: nothing woke the user, sleeping again");
++        manager->dark_resume_suspend_id = 0;
++        idle_set_mode (manager, GSD_POWER_IDLE_MODE_SLEEP);
++        return G_SOURCE_REMOVE;
++}
++
+ static void
+ handle_suspend_actions (GsdPowerManager *manager)
+ {
+@@ -2941,6 +3001,7 @@ handle_suspend_actions (GsdPowerManager *manager)
+         /* Decided now, not at resume: Mutter's idle reset and the Shell's
+          * WakeUpScreen can reach us before logind's resume signal does. */
+         g_clear_handle_id (&manager->dark_resume_id, g_source_remove);
++        g_clear_handle_id (&manager->dark_resume_suspend_id, g_source_remove);
+         manager->dark_resume = !g_settings_get_boolean (manager->settings,
+                                                         "display-on-resume");
+ }
+@@ -2958,6 +3019,19 @@ handle_resume_actions (GsdPowerManager *manager)
+                                                          (GSourceFunc) dark_resume_done_cb,
+                                                          manager);
+                 g_source_set_name_by_id (manager->dark_resume_id, "[gnome-settings-daemon] dark_resume_done_cb");
++
++                /* The screen is off: the session is blanked, not asleep.
++                 * Left at SLEEP, the ordinary sleep idle watch would be a
++                 * "less idle" transition and never suspend again. */
++                if (manager->current_idle_mode == GSD_POWER_IDLE_MODE_SLEEP)
++                        manager->current_idle_mode = GSD_POWER_IDLE_MODE_BLANK;
++
++                /* Go back to sleep soon unless the user turns up */
++                g_clear_handle_id (&manager->dark_resume_suspend_id, g_source_remove);
++                manager->dark_resume_suspend_id = g_timeout_add_seconds (DARK_RESUME_SUSPEND_TIMEOUT,
++                                                                         (GSourceFunc) dark_resume_suspend_cb,
++                                                                         manager);
++                g_source_set_name_by_id (manager->dark_resume_suspend_id, "[gnome-settings-daemon] dark_resume_suspend_cb");
+         } else {
+                 /* ensure we turn the panel back on after resume */
+                 enable_monitors (manager);
+@@ -3360,6 +3434,7 @@ gsd_power_manager_shutdown (GApplication *app)
+ 
+         g_clear_handle_id (&manager->iio_proxy_watch_id, g_bus_unwatch_name);
+         g_clear_handle_id (&manager->dark_resume_id, g_source_remove);
++        g_clear_handle_id (&manager->dark_resume_suspend_id, g_source_remove);
+ 
+         G_APPLICATION_CLASS (gsd_power_manager_parent_class)->shutdown (app);
+ }

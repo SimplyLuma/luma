@@ -111,6 +111,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/gnome-settings-daemon.spec" \
       refuse "donate.gnome.org" ./usr/libexec/gsd-housekeeping
       need "display-on-resume" ./usr/libexec/gsd-power
       need "dark_resume_done_cb" ./usr/libexec/gsd-power
+      need "dark_resume_suspend_cb" ./usr/libexec/gsd-power
       need "<key name=\"display-on-resume\" type=\"b\">" ./usr/share/glib-2.0/schemas/org.gnome.settings-daemon.plugins.power.gschema.xml
     )
     rm -rf "$verify_dir"
