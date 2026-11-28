@@ -11,6 +11,8 @@ from typing import Callable
 
 import http.client
 import json
+import logging
+import random
 import os
 import socket
 import ssl
@@ -41,6 +43,10 @@ _TLS = ssl.create_default_context()
 _STALE = (http.client.RemoteDisconnected, http.client.BadStatusLine, BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TIMEOUT = 30
+# A new connection may take long on a poor link (seen: a TLS handshake of ~14 s at 15 % packet loss on 2.4 GHz Wi-Fi).
+CONNECT_TIMEOUT = 45
+OFFLINE = "Can't reach Luma's server."
+log = logging.getLogger("luma-connect-sync")
 USER_AGENT = "luma-connect-sync/1"
 # The Hub allows 3600 requests an hour per device (a fixed window). Past PACE_FROM in the last hour, wakes from the
 # Hub are paced (service.Service.poller) so a busy hour of changes on other devices never uses the rest up.
@@ -106,6 +112,8 @@ class Hub:
         # Each thread keeps its connection to the Hub open between requests (the long-poll, the settings pass, the
         # cycle, D-Bus calls): a request then costs a round trip, not a new TCP + TLS handshake (~150 ms each).
         self._local = threading.local()
+        self._warned: dict[str, float] = {}     # reason -> monotonic time of its last warning
+        self._warn_lock = threading.Lock()
         # The Hub said "too many": every request waits until then (no thread keeps asking), monotonic seconds.
         self.paused_until = 0.0
         # Signs requests that change something with this device's key (set by Account); see crypto.request_message.
@@ -148,6 +156,8 @@ class Hub:
             message = "The Hub answered with a redirect, which Sync doesn't follow."
         else:
             message = str(body.get("error") or body.get("message") or f"The Hub answered {status}.")
+        if status >= 500 or status == 429:
+            self.warn(f"answer {status}", f"{method} {urlparse(url).path}: {message}")
         retry = 0
         if status == 429:
             try:
@@ -178,13 +188,17 @@ class Hub:
         """One request on this thread's kept connection: (status, body, headers). Offline when the Hub can't be reached."""
         parsed = urlparse(url)
         target = parsed.path + (f"?{parsed.query}" if parsed.query else "")
-        for attempt in (0, 1):
+        # A request that changes nothing (GET, PUT of a blob by its id) is sent once more after a timeout or a failed
+        # connection: on a lossy link one lost exchange shouldn't cost a whole cycle.
+        tries = 3 if method in ("GET", "HEAD", "PUT") and "wait?" not in target else 2
+        for attempt in range(tries):
             connection = self._connection(fresh=attempt > 0)
             reused = connection.sock is not None
-            connection.timeout = timeout
             try:
-                if connection.sock is not None:
-                    connection.sock.settimeout(timeout)
+                if connection.sock is None:
+                    connection.timeout = max(timeout, CONNECT_TIMEOUT)
+                    connection.connect()        # TCP and TLS: CONNECT_TIMEOUT, then the request's own timeout
+                connection.sock.settimeout(timeout)
                 connection.request(method, target, body=data, headers=headers)
                 response = connection.getresponse()
                 raw = response.read(MAX_RESPONSE + 1)
@@ -196,11 +210,32 @@ class Hub:
                 connection.close()
                 if reused and attempt == 0:
                     continue                    # the Hub closed it while idle: once more on a new connection
-                raise Offline(f"The Hub could not be reached ({error}).") from None
+                if attempt + 1 < tries and method in ("GET", "HEAD", "PUT"):
+                    time.sleep(random.uniform(1.0, 3.0))
+                    continue
+                self.warn("connection", f"{method} {parsed.path}: {error or type(error).__name__}")
+                raise Offline(f"{OFFLINE} ({error or type(error).__name__})") from None
             except (TimeoutError, socket.timeout, ssl.SSLError, http.client.HTTPException, OSError) as error:
                 connection.close()
-                raise Offline(f"The Hub could not be reached ({getattr(error, 'reason', error)}).") from None
-        raise Offline("The Hub could not be reached.")
+                why = getattr(error, "reason", None) or str(error) or type(error).__name__
+                if attempt + 1 < tries and method in ("GET", "HEAD", "PUT") and "wait?" not in target:
+                    time.sleep(random.uniform(1.0, 3.0))
+                    continue
+                self.warn("connection", f"{method} {parsed.path}: {why}")
+                raise Offline(f"{OFFLINE} ({why})") from None
+        raise Offline(OFFLINE)
+
+    WARN_EVERY = 60.0
+
+    def warn(self, kind: str, reason: str) -> None:
+        """A Hub failure, at WARNING with its reason, at most once a minute for each kind (never silence, never a flood)."""
+        now = time.monotonic()
+        with self._warn_lock:
+            last = self._warned.get(kind)
+            if last is not None and now - last < self.WARN_EVERY:
+                return
+            self._warned[kind] = now
+        log.warning("Hub %s failed: %s", kind, reason)
 
     def last_hour(self) -> int:
         """Requests this process made in the last hour."""

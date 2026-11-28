@@ -98,6 +98,13 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_datadir}/luma/sync/
 
 %changelog
+* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- Sync over a poor link: a new connection gets 45 s, a GET or PUT lost on
+  the way is sent again, and a cycle that can't reach the Hub retries after
+  10 s (doubling to 5 min) instead of waiting 5 minutes. Hub failures are
+  logged at WARNING with their reason, at most once a minute. The status
+  says "Can't reach Luma's server" instead of nothing.
+
 * Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.16
 - Settings are instant: the service starts with the session, and a synced
   setting changed here goes out 300 ms after the person stops (2 s at

@@ -29,7 +29,7 @@ from pathlib import Path
 
 from . import appdata, crypto
 from .account import SyncStateError
-from .hub import HubError
+from .hub import OFFLINE, HubError, Offline
 from .keystore import KeystoreError
 
 
@@ -135,6 +135,10 @@ def main(argv: list[str] | None = None) -> int:
         if arguments.command == "status":
             try:
                 hub = sync.account.state()
+            except Offline:
+                # A poor or missing connection: what this device knows, and that the server can't be reached.
+                _print({**sync.state(), "state": "paused", "detail": OFFLINE, "account": {"standing": "unknown"}})
+                return 0
             except HubError as error:
                 if error.status != 401:
                     raise
