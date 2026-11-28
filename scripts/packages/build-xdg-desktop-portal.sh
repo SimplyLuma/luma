@@ -101,6 +101,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     grep -qaF org.freedesktop.impl.portal.AudioCapture "$verify_dir/usr/libexec/xdg-desktop-portal"
     test -f "$verify_dir/usr/share/dbus-1/interfaces/org.freedesktop.portal.AudioCapture.xml"
     grep -qaF org.projectluma.AppPermissions1 "$verify_dir/usr/libexec/xdg-desktop-portal"
+    grep -qaF luma-host-files "$verify_dir/usr/libexec/xdg-desktop-portal"
     grep -qaF org.projectluma.impl.portal.Sync "$verify_dir/usr/libexec/xdg-desktop-portal"
     test -f "$verify_dir/usr/share/dbus-1/interfaces/org.projectluma.portal.Sync.xml"
     rm -rf "$verify_dir"

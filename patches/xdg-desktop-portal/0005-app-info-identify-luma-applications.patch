@@ -13,17 +13,71 @@ be named is refused instead of being treated as the host. Identify is
 asked only of the name's verified owner: the root-owned
 /usr/libexec/luma-app-permissions in luma-app-permissions.service, in the
 portal's own mount namespace.
----
- src/meson.build                 |   1 +
- src/xdp-app-info-luma-private.h |  25 +++++
- src/xdp-app-info-luma.c         | 177 ++++++++++++++++++++++++++++++++
- src/xdp-app-info.c              |  12 +++
- 4 files changed, 215 insertions(+)
- create mode 100644 src/xdp-app-info-luma-private.h
- create mode 100644 src/xdp-app-info-luma.c
 
+An application that sees the host's files (a Podman capsule: its user
+namespace cannot reach the document portal's FUSE mount) is named with
+the kind luma-host-files. Its permissions are stored under its own ID;
+the file chooser, screenshot, account and file transfer portals give it
+real paths, as for the host, never document portal exports. Any other
+kind is refused.
+---
+ document-portal/file-transfer.c |   4 +-
+ src/account.c                   |   2 +-
+ src/file-chooser.c              |   2 +-
+ src/meson.build                 |   1 +
+ src/screenshot.c                |   2 +-
+ src/xdp-app-info-luma-private.h |  25 ++
+ src/xdp-app-info-luma.c         | 397 ++++++++++++++++++++++++++++++++
+ src/xdp-app-info-private.h      |   1 +
+ src/xdp-app-info.c              |  27 +++
+ src/xdp-app-info.h              |   2 +
+ tests/meson.build               |   1 +
+ tests/test_luma_app_info.py     | 160 +++++++++++++
+ 12 files changed, 619 insertions(+), 5 deletions(-)
+
+diff --git a/document-portal/file-transfer.c b/document-portal/file-transfer.c
+index 6b1571c..4e4cc9c 100644
+--- a/document-portal/file-transfer.c
++++ b/document-portal/file-transfer.c
+@@ -259,8 +259,8 @@ file_transfer_execute (FileTransfer  *transfer,
+            xdp_app_info_get_id (transfer->app_info),
+            transfer->sender);
+ 
+-  /* if the target is unsandboxed, just return the files as-is */
+-  if (xdp_app_info_is_host (target_app_info))
++  /* if the target sees host files, just return the files as-is */
++  if (xdp_app_info_uses_host_files (target_app_info))
+     {
+       files = g_new (char *, transfer->files->len + 1);
+       for (i = 0; i < transfer->files->len; i++)
+diff --git a/src/account.c b/src/account.c
+index f8ce0bd..a65560f 100644
+--- a/src/account.c
++++ b/src/account.c
+@@ -100,7 +100,7 @@ send_response_in_thread_func (GTask        *task,
+       g_autofree char *ruri = NULL;
+       g_autoptr(GError) error = NULL;
+ 
+-      if (xdp_app_info_is_host (request->app_info))
++      if (xdp_app_info_uses_host_files (request->app_info))
+         ruri = g_strdup (image);
+       else
+         ruri = xdp_register_document (image, xdp_app_info_get_id (request->app_info), XDP_DOCUMENT_FLAG_NONE, &error);
+diff --git a/src/file-chooser.c b/src/file-chooser.c
+index 81af98c..edf3f89 100644
+--- a/src/file-chooser.c
++++ b/src/file-chooser.c
+@@ -129,7 +129,7 @@ send_response_in_thread_func (GTask        *task,
+               continue;
+             }
+ 
+-          if (xdp_app_info_is_host (request->app_info))
++          if (xdp_app_info_uses_host_files (request->app_info))
+             ruri = g_strdup (uris[i]);
+           else
+             ruri = xdp_register_document (uris[i], xdp_app_info_get_id (request->app_info), flags, &error);
 diff --git a/src/meson.build b/src/meson.build
-index 7e06400..c769215 100644
+index 68754e5..f93eebe 100644
 --- a/src/meson.build
 +++ b/src/meson.build
 @@ -72,6 +72,7 @@ xdp_utils_sources = enums_sources + files(
@@ -34,6 +88,19 @@ index 7e06400..c769215 100644
    'xdp-sealed-fd.c',
    'xdp-usb-query.c',
    'xdp-utils.c',
+diff --git a/src/screenshot.c b/src/screenshot.c
+index 0165f6c..0ea338f 100644
+--- a/src/screenshot.c
++++ b/src/screenshot.c
+@@ -131,7 +131,7 @@ send_response_in_thread_func (GTask *task,
+           goto out;
+         }
+ 
+-      if (xdp_app_info_is_host (request->app_info))
++      if (xdp_app_info_uses_host_files (request->app_info))
+         ruri = g_strdup (uri);
+       else
+         ruri = xdp_register_document (uri, xdp_app_info_get_id (request->app_info), XDP_DOCUMENT_FLAG_DELETABLE, &error);
 diff --git a/src/xdp-app-info-luma-private.h b/src/xdp-app-info-luma-private.h
 new file mode 100644
 index 0000000..6280c01
@@ -67,10 +134,10 @@ index 0000000..6280c01
 +                                    GError    **error);
 diff --git a/src/xdp-app-info-luma.c b/src/xdp-app-info-luma.c
 new file mode 100644
-index 0000000..6c17eb2
+index 0000000..5d21c94
 --- /dev/null
 +++ b/src/xdp-app-info-luma.c
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,397 @@
 +/*
 + * Copyright © 2026 Project Luma
 + *
@@ -81,7 +148,9 @@ index 0000000..6c17eb2
 + * allocated to them, in the luma_application.process domain, and in their
 + * own app-luma-NAME-PID.scope. They are sandboxed applications: permissions
 + * are looked up and stored under their ID, and files they are given go
-+ * through the document portal.
++ * through the document portal. Applications that see the host's files
++ * (Podman capsules) are named with the kind luma-host-files: their
++ * permissions are their own, the files they are given are real paths.
 + *
 + * The ID comes from Luma's one resolver, org.projectluma.AppPermissions1
 + * Identify(pid) (luma_installer.app_identity), which follows the same rules
@@ -377,6 +446,7 @@ index 0000000..6c17eb2
 +  const char *test_app_info_kind;
 +  const char *app_id = NULL;
 +  const char *kind = NULL;
++  XdpAppInfoFlags flags = XDP_APP_INFO_FLAG_HAS_NETWORK;
 +
 +  test_app_info_kind = g_getenv ("XDG_DESKTOP_PORTAL_TEST_APP_INFO_KIND");
 +  if (test_app_info_kind && g_strcmp0 (test_app_info_kind, "luma") != 0)
@@ -385,6 +455,13 @@ index 0000000..6c17eb2
 +                   "Testing requested different AppInfo kind: %s",
 +                   test_app_info_kind);
 +      return NULL;
++    }
++
++  if (test_app_info_kind)
++    {
++      app_id = g_getenv ("XDG_DESKTOP_PORTAL_TEST_LUMA_APPID");
++      kind = g_getenv ("XDG_DESKTOP_PORTAL_TEST_LUMA_KIND");
++      goto named;
 +    }
 +
 +  if (!is_luma_application (pid))
@@ -419,6 +496,7 @@ index 0000000..6c17eb2
 +
 +  g_variant_get (reply, "(&s&s)", &app_id, &kind);
 +
++named:
 +  /* A host process in a scope of that name (a shell started from a
 +   * terminal Luma launched, say) is the host. */
 +  if (g_strcmp0 (kind, "host") == 0)
@@ -428,7 +506,16 @@ index 0000000..6c17eb2
 +      return NULL;
 +    }
 +
-+  if (g_strcmp0 (kind, "luma") != 0 || app_id == NULL || *app_id == '\0' ||
++  /* luma-host-files: an application that sees the host's files (a Podman
++   * capsule, whose user namespace cannot reach the document portal). Its
++   * permissions are its own; files it is given are real paths, as for the
++   * host, never document portal exports. */
++  if (g_strcmp0 (kind, "luma-host-files") == 0)
++    flags |= XDP_APP_INFO_FLAG_HOST_FILES | XDP_APP_INFO_FLAG_SUPPORTS_OPATH;
++  else if (g_strcmp0 (kind, "luma") != 0)
++    kind = NULL;
++
++  if (kind == NULL || app_id == NULL || *app_id == '\0' ||
 +      !g_application_id_is_valid (app_id))
 +    {
 +      g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
@@ -442,14 +529,26 @@ index 0000000..6c17eb2
 +                         NULL,
 +                         error,
 +                         "engine", LUMA_ENGINE_ID,
-+                         "flags", XDP_APP_INFO_FLAG_HAS_NETWORK,
++                         "flags", flags,
 +                         "id", app_id,
 +                         "instance", instance,
 +                         "sender", sender,
 +                         NULL);
 +}
+diff --git a/src/xdp-app-info-private.h b/src/xdp-app-info-private.h
+index dc6db95..14d2737 100644
+--- a/src/xdp-app-info-private.h
++++ b/src/xdp-app-info-private.h
+@@ -27,6 +27,7 @@ typedef enum _XdpAppInfoFlags
+   XDP_APP_INFO_FLAG_HAS_NETWORK = (1 << 0),
+   XDP_APP_INFO_FLAG_SUPPORTS_OPATH = (1 << 1),
+   XDP_APP_INFO_FLAG_REQUIRE_GAPPINFO = (1 << 2),
++  XDP_APP_INFO_FLAG_HOST_FILES = (1 << 3),
+ } XdpAppInfoFlags;
+ 
+ struct _XdpAppInfoClass
 diff --git a/src/xdp-app-info.c b/src/xdp-app-info.c
-index a518c39..1518c3e 100644
+index a518c39..33b4cb9 100644
 --- a/src/xdp-app-info.c
 +++ b/src/xdp-app-info.c
 @@ -37,6 +37,7 @@
@@ -478,3 +577,216 @@ index a518c39..1518c3e 100644
    if (app_info == NULL)
      app_info = xdp_app_info_host_new (sender, pid, &pidfd_owned);
  
+@@ -447,6 +459,21 @@ xdp_app_info_is_host (XdpAppInfo *app_info)
+   return priv->engine == NULL;
+ }
+ 
++/* Files the app is given are real host paths, not document portal
++ * exports: the host, and apps that see host paths but have an ID of their
++ * own for permissions (Luma's Podman capsules). */
++gboolean
++xdp_app_info_uses_host_files (XdpAppInfo *app_info)
++{
++  XdpAppInfoPrivate *priv;
++
++  g_return_val_if_fail (app_info != NULL, FALSE);
++
++  priv = xdp_app_info_get_instance_private (app_info);
++
++  return priv->engine == NULL || (priv->flags & XDP_APP_INFO_FLAG_HOST_FILES) != 0;
++}
++
+ const char *
+ xdp_app_info_get_id (XdpAppInfo *app_info)
+ {
+diff --git a/src/xdp-app-info.h b/src/xdp-app-info.h
+index 5f06cc6..1ab7059 100644
+--- a/src/xdp-app-info.h
++++ b/src/xdp-app-info.h
+@@ -55,6 +55,8 @@ XdpAppInfo * xdp_app_info_new_for_registered_sync (GDBusMethodInvocation  *invoc
+ 
+ gboolean xdp_app_info_is_host (XdpAppInfo *app_info);
+ 
++gboolean xdp_app_info_uses_host_files (XdpAppInfo *app_info);
++
+ const char * xdp_app_info_get_id (XdpAppInfo *app_info);
+ 
+ const char * xdp_app_info_get_instance (XdpAppInfo *app_info);
+diff --git a/tests/meson.build b/tests/meson.build
+index 97499e6..cb932be 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -95,6 +95,7 @@ pytest_files = [
+   'test_inhibit.py',
+   'test_inputcapture.py',
+   'test_location.py',
++  'test_luma_app_info.py',
+   'test_notification.py',
+   'test_openuri.py',
+   'test_permission_store.py',
+diff --git a/tests/test_luma_app_info.py b/tests/test_luma_app_info.py
+new file mode 100644
+index 0000000..44c6516
+--- /dev/null
++++ b/tests/test_luma_app_info.py
+@@ -0,0 +1,160 @@
++# SPDX-License-Identifier: LGPL-2.1-or-later
++#
++# This file is formatted with Python Black
++#
++# Luma applications (Project Luma patch 0005): the kind luma-host-files names
++# an application that sees the host's files. Its permissions are its own,
++# files it is given are real paths, never document portal exports.
++
++import tests.xdp_utils as xdp
++
++import dbus
++import pytest
++import os
++from pathlib import Path
++
++
++CAPSULE_ID = "org.projectluma.Installed.capsule_one"
++
++FILECHOOSER_RESULTS = {
++    "uris": ["FILLED OUT LATER"],
++}
++SCREENSHOT_DATA = {
++    "uri": "FILLED OUT LATER",
++}
++
++
++class AppInfoLuma(xdp.AppInfo):
++    def __init__(self, app_id, kind):
++        super().__init__()
++        self.app_id = app_id
++        self.desktop_file = f"{app_id}.desktop"
++        self._env = {
++            "XDG_DESKTOP_PORTAL_TEST_APP_INFO_KIND": "luma",
++            "XDG_DESKTOP_PORTAL_TEST_LUMA_APPID": app_id,
++            "XDG_DESKTOP_PORTAL_TEST_LUMA_KIND": kind,
++        }
++
++    def _initialize(self):
++        pass
++
++
++@pytest.fixture
++def xdp_app_info() -> xdp.AppInfo:
++    return AppInfoLuma(CAPSULE_ID, "luma-host-files")
++
++
++@pytest.fixture
++def required_templates():
++    data = Path(os.environ["XDG_DATA_HOME"])
++    for name in ("one.txt", "two.txt", "shot.png"):
++        (data / name).write_text(name)
++    FILECHOOSER_RESULTS["uris"] = [
++        f"file://{(data / 'one.txt').absolute().as_posix()}",
++        f"file://{(data / 'two.txt').absolute().as_posix()}",
++    ]
++    SCREENSHOT_DATA["uri"] = f"file://{(data / 'shot.png').absolute().as_posix()}"
++    return {
++        "access": {},
++        "filechooser": {
++            "results": dbus.Dictionary(FILECHOOSER_RESULTS, signature="sv"),
++        },
++        "screenshot": {
++            "results": SCREENSHOT_DATA,
++        },
++        "lockdown": {},
++    }
++
++
++def file_chooser(dbus_con, method):
++    intf = xdp.get_portal_iface(dbus_con, "FileChooser")
++    request = xdp.Request(dbus_con, intf)
++    options = {"multiple": True} if method == "OpenFile" else {}
++    response = request.call(method, parent_window="", title="Test", options=options)
++    assert response
++    assert response.response == 0
++    return [str(uri) for uri in response.results["uris"]]
++
++
++class TestLumaHostFiles:
++    @pytest.mark.parametrize("method", ("OpenFile", "SaveFile", "SaveFiles"))
++    def test_file_chooser_returns_real_paths(self, portals, dbus_con, method):
++        if method == "SaveFiles":
++            intf = xdp.get_portal_iface(dbus_con, "FileChooser")
++            request = xdp.Request(dbus_con, intf)
++            response = request.call(
++                "SaveFiles",
++                parent_window="",
++                title="Test",
++                options={"files": [b"one.txt\0", b"two.txt\0"]},
++            )
++            assert response.response == 0
++            uris = [str(uri) for uri in response.results["uris"]]
++        else:
++            uris = file_chooser(dbus_con, method)
++        assert uris == FILECHOOSER_RESULTS["uris"]
++
++    def test_screenshot_returns_a_real_path(self, portals, dbus_con):
++        intf = xdp.get_portal_iface(dbus_con, "Screenshot")
++        request = xdp.Request(dbus_con, intf)
++        response = request.call(
++            "Screenshot", parent_window="", options={"interactive": True}
++        )
++        assert response.response == 0
++        assert str(response.results["uri"]) == SCREENSHOT_DATA["uri"]
++
++    def test_camera_answer_is_the_apps_own(self, portals, dbus_con, xdp_app_info):
++        perm_store = xdp.get_permission_store_iface(dbus_con)
++        # The host's row (""), shared by every capsule before, does not apply.
++        perm_store.SetPermission("devices", True, "camera", "", ["yes"])
++        camera = xdp.get_portal_iface(dbus_con, "Camera")
++        mock_intf = xdp.get_mock_iface(dbus_con)
++
++        response = xdp.Request(dbus_con, camera).call("AccessCamera", options={})
++        assert response.response == 0
++        calls = mock_intf.GetMethodCalls("AccessDialog")
++        assert len(calls) == 1
++        assert calls[-1][1][1] == CAPSULE_ID
++        assert list(perm_store.GetPermission("devices", "camera", CAPSULE_ID)) == [
++            "yes"
++        ]
++
++        # Answered once: not asked again.
++        response = xdp.Request(dbus_con, camera).call("AccessCamera", options={})
++        assert response.response == 0
++        assert len(mock_intf.GetMethodCalls("AccessDialog")) == 1
++
++    @pytest.mark.parametrize("template_params", ({"access": {"response": 1}},))
++    def test_a_refused_capsule_stays_refused(self, portals, dbus_con):
++        perm_store = xdp.get_permission_store_iface(dbus_con)
++        perm_store.SetPermission("devices", True, "camera", "", ["yes"])
++        camera = xdp.get_portal_iface(dbus_con, "Camera")
++
++        response = xdp.Request(dbus_con, camera).call("AccessCamera", options={})
++        assert response.response != 0
++        assert list(perm_store.GetPermission("devices", "camera", CAPSULE_ID)) == [
++            "no"
++        ]
++        assert list(perm_store.GetPermission("devices", "camera", "")) == ["yes"]
++
++
++class TestLumaSandboxed:
++    @pytest.fixture
++    def xdp_app_info(self) -> xdp.AppInfo:
++        return AppInfoLuma("org.projectluma.Installed.store_app", "luma")
++
++    def test_file_chooser_never_returns_real_paths(self, portals, dbus_con):
++        uris = file_chooser(dbus_con, "OpenFile")
++        assert not set(uris) & set(FILECHOOSER_RESULTS["uris"])
++
++
++class TestLumaUnknownKind:
++    @pytest.fixture
++    def xdp_app_info(self) -> xdp.AppInfo:
++        return AppInfoLuma("org.projectluma.Installed.other", "luma-other")
++
++    def test_is_refused(self, portals, dbus_con):
++        intf = xdp.get_portal_iface(dbus_con, "FileChooser")
++        request = xdp.Request(dbus_con, intf)
++        with pytest.raises(dbus.exceptions.DBusException):
++            request.call("OpenFile", parent_window="", title="Test", options={})
