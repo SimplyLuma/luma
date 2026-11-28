@@ -1052,6 +1052,8 @@ The number is assigned at merge.
 
 `src/luma-shell-presentation/presentation.js`, `tabletTasks.js`, `handheldOptions.js`: in Tablet and Mobile a window whose application asked for fullscreen itself (Mutter 0049, `MetaWindow:client-fullscreen`; the Shell already places every window fullscreen, so the request changed nothing it could see) hides the status bar and the home gesture bar while it has the focus and Home is closed, and the status bar's compositing hold goes with it, so the game or video can scan out. A pull down from a 20 px band at the top edge (`peekPull()` in `layout.js`, through `StatusPulls`) shows both bars while it lasts and 3 s after, longer while a pull from them, Quick Options, the calendar or the notification lip is open. A request from a window in a side-by-side pair fills the screen with it. Leaving Tablet or Mobile keeps such a window fullscreen. On a Mutter without the property nothing changes. Test: `tests/gnome-shell/presentation/client-fullscreen-bars.js` (node).
 
+`src/luma-shell-presentation/presentation.js`: in Mobile the status bar reserves the top edge as a strut and an ordinary window is maximized into the work area below it, its first buffer already configured at that size, so an application that draws nothing for the Shell (Viola, GTK and Qt apps) keeps its title bar, URL bar or toolbar out from under the status bar, whose pull takes every touch there. The transparent gesture strip reserves nothing (it takes no taps in Mobile; going home is a global swipe), so windows reach the bottom edge. A window whose application asked for fullscreen keeps it and the bars step aside as above; fullscreen the Shell gave a window earlier (in Tablet) becomes the work area; Android task windows, which inset themselves from `bars.json`, stay full screen. Tablet and Desktop are unchanged. `tests/gnome-shell/presentation/mobile-work-area.js` (gjs or node) checks the rule on stubs; `initial-configure.js` checks the first configure in a native session.
+
 `0405-continue-offer-asked-again-when-a-session-arrives.patch` (ADR-055):
 for a minute after unlock or resume, Connect Sync's `ContinueOfferChanged`
 (another device's session arrived from the Hub) asks `GetContinueOffer`
@@ -1070,3 +1072,13 @@ and an extension indicator that draws nothing no longer add 3 px each
 before the divider. `src/luma-shell-presentation/launcherFolders.js` draws
 the dock's folder tiles and All apps button at `DASH_TILE_SIZE` (they were
 45 px in a 40 px row: 2.5 px low). Measured headless at scale 1 and 2.
+
+`0410-background-fade-starts-after-the-first-draw.patch`: `BackgroundManager`
+starts the wallpaper crossfade (same 1000 ms, `EASE_OUT_QUAD`) after the
+frame that first draws the new wallpaper, not before it. That draw makes the
+wallpaper's texture; for Luma's 6016x3384 wallpapers on a Raspberry Pi 5 it
+blocked the Shell for about 930 ms while the fade's clock ran, so the fade
+was over before a frame of it showed (a hard flip). The old wallpaper goes to
+opacity 254 for that frame, so it stops culling the new one beneath it. On a
+fast GPU the fade starts one frame later and is otherwise unchanged. The TV
+home's backdrop uses the same `BackgroundManager`.

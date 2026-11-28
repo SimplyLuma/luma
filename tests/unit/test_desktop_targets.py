@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -88,6 +89,10 @@ class DesktopTargets(unittest.TestCase):
                 self.assertFalse(output.exists())
                 return result.stdout.splitlines()
         x86, arm = requirements('x86_64'), requirements('aarch64')
+        # flatpak-runtime-config: the release this repository's spec builds.
+        spec = (ROOT / 'packaging/flatpak/runtime/flatpak-runtime-config/flatpak-runtime-config.spec').read_text()
+        release = re.search(r'^Release:\s*([^%\s]+)', spec, re.M).group(1)
+        self.assertIn(f'flatpak-runtime-config-44-{release}.fc44.x86_64', x86)
         # The Intel VA-API driver exists only for x86_64 (GL.default extension).
         x86_only = [p for p in x86 if p.startswith('libva-intel-media-driver-')]
         self.assertEqual(len(x86_only), 1)

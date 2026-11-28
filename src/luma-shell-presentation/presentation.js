@@ -56,6 +56,17 @@ function clientFullscreen(window) {
     return Boolean(window?.get_client_fullscreen?.());
 }
 
+// Android task windows reserve the Shell's bars themselves (bars.json), so
+// they stay full screen under them; every other client is placed below the
+// status bar in Mobile.
+function isAndroidTaskWindow(window) {
+    const app = Shell.WindowTracker.get_default().get_window_app(window);
+    if ((app?.get_id?.() ?? '').startsWith('waydroid.'))
+        return true;
+    const windowClass = window.get_wm_class?.()?.toLowerCase?.() ?? '';
+    return windowClass.startsWith('waydroid.') || windowClass === 'org.projectluma.android';
+}
+
 function button(name, onClick, styleClass = '') {
     const result = new St.Button({accessible_name: name, can_focus: true,
         reactive: true, track_hover: true, style_class: styleClass});
@@ -458,6 +469,7 @@ export class Presentation {
         if (mode === 'desktop') {
             // Return borrowed status actors before measuring/showing the Dash.
             this._leaveHandheld();
+            this._reserveStatusBar(false);
             this._publishBars(0, 0);
             Main.shelf?.setPresentationMode?.(mode);
         } else {
@@ -465,6 +477,7 @@ export class Presentation {
             if (previous === 'desktop')
                 this._enterHandheld();
             this._rebuild();
+            this._reserveStatusBar(mode === 'mobile');
             this._syncVisibility();
             // Mobile and Tablet place windows differently; re-place them.
             for (const window of this._windows.keys()) this._queueKeep(window);
@@ -789,9 +802,16 @@ export class Presentation {
             return;
         const monitor = Main.layoutManager.monitors[window.get_monitor()] ?? Main.layoutManager.primaryMonitor;
         if (!monitor) return;
-        // The client must draw its first buffer at its real fullscreen size.
-        // Changing fullscreen at map is already too late: GTK has painted its
-        // remembered windowed size and will expose it before the resize reply.
+        // The client must draw its first buffer at its real size. Changing it
+        // at map is already too late: GTK has painted its remembered windowed
+        // size and will expose it before the resize reply. An application
+        // that maps already asking for fullscreen gets the whole monitor.
+        if (this._placesInWorkArea(window) && !clientFullscreen(window)) {
+            const area = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
+            config.set_position(area.x, area.y);
+            config.set_size(area.width, area.height);
+            return;
+        }
         config.set_is_fullscreen(true);
         config.set_position(monitor.x, monitor.y);
         config.set_size(monitor.width, monitor.height);
@@ -838,8 +858,48 @@ export class Presentation {
                 }));
             }
         }
-        if (!this._tasks.manage(window)) window.make_fullscreen();
+        if (!this._tasks.manage(window)) this._placeHandheldWindow(window);
         return true;
+    }
+
+    // A handheld window the side-by-side tasks do not place.
+    _placeHandheldWindow(window) {
+        if (this._placesInWorkArea(window)) {
+            // The status bar reserves the top edge in Mobile, so the work area
+            // starts below it; the transparent gesture strip floats over the
+            // bottom of the window. A window whose application asked for
+            // fullscreen (a video, a game) keeps it, and the bars step aside
+            // (_barsStepAside). Fullscreen the Shell gave it earlier, in
+            // Tablet or before this rule, becomes the work area.
+            if (clientFullscreen(window))
+                return;
+            if (window.is_fullscreen() && typeof window.get_client_fullscreen === 'function')
+                window.unmake_fullscreen();
+            if (!window.is_fullscreen() && !window.is_maximized())
+                window.maximize(Meta.MaximizeFlags.BOTH);
+        } else {
+            window.make_fullscreen();
+        }
+    }
+
+    // Mobile places ordinary clients below its status bar. Only Android task
+    // windows, which inset themselves from bars.json, are kept full screen.
+    _placesInWorkArea(window) {
+        return this.mode === 'mobile' && !isAndroidTaskWindow(window);
+    }
+
+    // Applications that draw nothing special for the Shell's status bar would
+    // put their own top controls under it, where its pull takes every touch.
+    // In Mobile the status bar reserves the top edge as a strut instead. The
+    // gesture strip is drawn transparent and takes no taps in Mobile (the
+    // swipe is a global gesture), so it reserves nothing and windows reach
+    // the bottom edge.
+    _reserveStatusBar(reserve) {
+        if (this._statusReserved === reserve)
+            return;
+        this._statusReserved = reserve;
+        Main.layoutManager.untrackChrome(this._status);
+        Main.layoutManager.trackChrome(this._status, {affectsStruts: reserve, trackFullscreen: false});
     }
 
     // Tablet and Mobile give the screen to an application that asked for

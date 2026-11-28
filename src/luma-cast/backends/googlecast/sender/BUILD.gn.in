@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Appended to Open Screen's cast/standalone_sender/BUILD.gn by
+# scripts/packages/build-luma-cast-googlecast.sh, so the Luma sender links the same
+# libcast source sets as Open Screen's own standalone sender.
+
+if (!build_with_chromium) {
+  openscreen_executable("luma-cast-googlecast-sender") {
+    testonly = true  # inherited from Open Screen's standalone platform implementation
+    visibility += [ "../..:gn_all" ]
+    deps = [ ":cast_sender_core" ]
+    sources = [ "luma_cast_sender.cc" ]
+    configs = [ "../common:certificate_config" ]
+  }
+}

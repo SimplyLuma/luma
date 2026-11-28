@@ -60,7 +60,8 @@ function dump({ winSel, groups, exclude, pairSels }) {
   // the same and later in the DOM.
   const alphaOf = c => { if (c === 'none' || c === 'transparent') return 0; const m = /^rgba?\(([^)]*)\)$/.exec(c || ''); if (!m) return 1;
     const p = m[1].split(/[\s,/]+/).filter(Boolean); if (p.length < 4) return 1; return p[3].endsWith('%') ? parseFloat(p[3]) / 100 : parseFloat(p[3]); };
-  const radPx = (v, q) => /%$/.test(v.trim().split(/\s+/)[0]) ? Math.min(parseFloat(v) / 100 * Math.min(q.width, q.height), Math.min(q.width, q.height) / 2) : px(v);
+  // A radius is drawn at most half the shorter side (CSS scales larger radii down): a pill's 999px is its height / 2.
+  const radPx = (v, q) => Math.min(/%$/.test(v.trim().split(/\s+/)[0]) ? parseFloat(v) / 100 * Math.min(q.width, q.height) : px(v), Math.min(q.width, q.height) / 2);
   const radiusInset = (cs, q) => 0.3 * Math.max(...[cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius].map(r => radPx(r, q)));
   const zOf = e => { const cs = getComputedStyle(e), pcs = e.parentElement && getComputedStyle(e.parentElement);
     return cs.zIndex !== 'auto' && (cs.position !== 'static' || (pcs && /flex|grid/.test(pcs.display))) ? parseInt(cs.zIndex, 10) || 0 : 0; };

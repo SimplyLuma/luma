@@ -1,0 +1,41 @@
+#!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Luma
+# Luma AirPlay test helper (owner-run).
+#   airplay-test                        list AirPlay TVs and Apple TVs on this network
+#   airplay-test <name|IP> [options]    probe one receiver (no video is sent)
+#     options go to airplay_probe.py, e.g. -v (timestamped wire log), --forget, --pin-pairing
+# Output is saved as ~/airplay-probe-<time>.txt / .json (and .log with -v).
+set -euo pipefail
+here=$(dirname "$(readlink -f "$0")")
+if [ -f "$here/tools/airplay_probe.py" ]; then cd "$here"; else cd "$here/.."; fi
+list() {
+  avahi-browse -rpt _airplay._tcp 2>/dev/null | python3 -c '
+import re, sys
+def dec(s): return re.sub(rb"\\(\d{3})", lambda m: bytes([int(m.group(1))]), re.sub(r"\\([^0-9])", r"\1", s).encode()).decode("utf-8", "replace")
+seen = {}
+for line in sys.stdin:
+    f = line.rstrip("\n").split(";")
+    if len(f) < 10 or f[0] != "=" or f[2] != "IPv4": continue
+    model = next((dec(t)[6:] for t in re.findall(r"\"([^\"]*)\"", f[9]) if t.startswith("model=")), "")
+    seen[dec(f[3])] = (f[7], model)
+for name, (ip, model) in sorted(seen.items(), key=lambda kv: ("Mac" in kv[1][1], kv[0].lower())):
+    print(f"{name}\t{ip}\t{model}")
+'
+}
+if [ $# -eq 0 ]; then
+  echo "AirPlay receivers (TVs first, Macs last):"
+  list | awk -F'\t' '{printf "  %-34s %-16s %s\n", $1, $2, $3}'
+  echo; echo "Test one: airplay-test \"<name or IP>\" [-v]"
+  exit 0
+fi
+target=$1; shift
+if [[ ! $target =~ ^[0-9.]+$ ]]; then
+  resolved=$(list | awk -F'\t' -v n="$target" '$1==n {print $2; exit}')
+  [ -n "$resolved" ] || { echo "No AirPlay receiver named \"$target\". Run airplay-test to list them." >&2; exit 1; }
+  target=$resolved
+fi
+out=~/airplay-probe-$(date +%Y%m%d-%H%M%S)
+PYTHONPATH=. python3 -u tools/airplay_probe.py "$target" --json "$out.json" "$@" 2>&1 | tee "$out.txt"
+if [ -f "$out.log" ]; then echo; echo "Saved: $out.txt, $out.json and $out.log"
+else echo; echo "Saved: $out.txt and $out.json"; fi

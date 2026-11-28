@@ -132,5 +132,21 @@
       <arg name="owner" type="s" direction="in"/><arg name="app" type="s" direction="in"/>
       <arg name="label" type="s" direction="in"/><arg name="epoch" type="u" direction="in"/>
     </method>
+
+    <!-- Continuity Camera (ADR-061): another device's camera as a camera here. Only the shell, Settings or a terminal.
+         ListCameras: [{device, name, cameras: [{id, name, facing}], node (the PipeWire node.name while in use),
+         state: idle|waiting|streaming|ended|failed, session}]. -->
+    <method name="ListCameras"><arg name="json" type="s" direction="out"/></method>
+    <!-- Ask that device to stream one camera ("" = its front camera). Returns {session, device, node, state}. -->
+    <method name="UseCamera">
+      <arg name="device" type="s" direction="in"/><arg name="camera" type="s" direction="in"/>
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <!-- Stop using that device's camera ("" = every one). -->
+    <method name="StopCamera"><arg name="device" type="s" direction="in"/></method>
+    <!-- Whether this device offers its own cameras (handhelds do unless turned off). -->
+    <method name="SetCameraOffer"><arg name="on" type="b" direction="in"/></method>
+    <!-- A device started or stopped offering, or a stream started or ended: ask ListCameras again. -->
+    <signal name="CamerasChanged"/>
   </interface>
 </node>

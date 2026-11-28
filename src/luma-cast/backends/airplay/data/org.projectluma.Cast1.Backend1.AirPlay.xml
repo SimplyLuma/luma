@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- Provisional internal backend interface for the AirPlay sender.
+
+     This mirrors the concepts of the public org.projectluma.Cast1 API
+     (docs/developer/platform/cast.md). The authoritative internal backend
+     contract is owned by the luma-cast core (docs/architecture/luma-cast-backends.md,
+     workstream 1); once the core publishes it, this backend adopts that name
+     and signatures verbatim. Until then this file documents exactly what the
+     AirPlay backend offers so the core can wire it. -->
+<node>
+  <interface name="org.projectluma.Cast1.Backend1">
+    <!-- Protocol this backend speaks, e.g. "airplay". -->
+    <property name="Protocol" type="s" access="read"/>
+    <!-- Capability class for mirroring: "buffered" (LL-HLS presentation) or
+         "mirror" (true type-110, only when the build flag is on). -->
+    <property name="MirrorClass" type="s" access="read"/>
+
+    <!-- Start/stop passive discovery. Devices arrive via DeviceFound. -->
+    <method name="StartDiscovery"/>
+    <method name="StopDiscovery"/>
+
+    <!-- A receiver appeared. props carries: id, name, host, port, model,
+         protocol, mirror-class, audio (b), hls (b), pairing (s),
+         needs-pin (b), needs-password (b). -->
+    <signal name="DeviceFound">
+      <arg name="id" type="s"/>
+      <arg name="props" type="a{sv}"/>
+    </signal>
+    <signal name="DeviceLost">
+      <arg name="id" type="s"/>
+    </signal>
+
+    <!-- Begin a cast. options: source (s: screen|extend|media), pipewire-node
+         (u) for the capture, uri (s) for media, audio (s). Returns a session
+         object path. The backend may raise PromptRequested first. -->
+    <method name="Cast">
+      <arg name="device_id" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg name="session" type="o" direction="out"/>
+    </method>
+
+    <!-- The backend needs the person to act. kind: "pin" (enter code shown on
+         the TV) or "allow" (approve on the TV). The core shows the dialog and
+         calls SubmitPrompt. -->
+    <signal name="PromptRequested">
+      <arg name="session" type="o"/>
+      <arg name="prompt_id" type="s"/>
+      <arg name="kind" type="s"/>
+      <arg name="details" type="a{sv}"/>
+    </signal>
+    <method name="SubmitPrompt">
+      <arg name="prompt_id" type="s" direction="in"/>
+      <arg name="value" type="s" direction="in"/>
+    </method>
+
+    <method name="Stop">
+      <arg name="session" type="o" direction="in"/>
+    </method>
+  </interface>
+</node>

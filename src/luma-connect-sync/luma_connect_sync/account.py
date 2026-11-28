@@ -30,6 +30,7 @@ C1, C2, H1, H2):
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -38,6 +39,8 @@ from . import crypto
 from .crypto import Bundle, CryptoError, DeviceKeys, b64, unb64
 from .hub import Hub, HubError
 from .keystore import KeystoreError
+
+log = logging.getLogger("luma-connect-sync")
 
 
 class SyncStateError(Exception):
@@ -266,6 +269,13 @@ class Account:
         if mine["state"] == "revoked":
             return "revoked"
         bundle = self.bundle()
+        if bundle is None and self.local.get("join"):
+            # Approved on another device while nothing here asked for the join's progress (Settings closed, or this
+            # service restarted in between): the join this device asked for finishes from its saved record, or waits
+            # for the person to compare the code here. Never "join again" while that record is in hand.
+            if not self._finish_join():
+                return "pending"
+            bundle = self.bundle()
         if bundle is None or bundle.epoch < state["epoch"]:
             self._take_envelope(bundle)
         if crypto.is_removed(self.local.get("removed", []), self.device, b64(self.keys().sign_pub)):
@@ -273,6 +283,19 @@ class Account:
         if state.get("rekey"):
             self.rekey()
         return "member"
+
+    def _finish_join(self) -> bool:
+        """True once this device holds the account key its saved join was approved for."""
+        pending = self.local.get("join") or {}
+        if pending.get("tampered"):
+            return False
+        try:
+            self.join_view()                # confirmed by the person here: takes the key (_accept_approval)
+        except HubError as error:
+            if error.status == 429:
+                raise
+            log.info("Joining: %s", error)
+        return self.bundle() is not None
 
     def _take_envelope(self, previous: Bundle | None) -> None:
         envelope = self.hub.get("keys/envelope")
