@@ -191,10 +191,12 @@
     <!-- A device started or stopped offering, or a stream started or ended: ask ListCameras again. -->
     <signal name="CamerasChanged"/>
     <!-- Glide (ADR-063), for luma-glide: offer this device (its UDP port and Glide public key, 32 bytes), sealed to the
-         account's other devices for ten minutes; renew every five. Returns published|no_readers. -->
+         account's other devices for ten minutes; renew every five, and again when the addresses change. Returns
+         published|unchanged (the same offer, more than half its lifetime left)|no_readers. -->
     <method name="PublishGlideOffer"><arg name="port" type="u" direction="in"/><arg name="key" type="ay" direction="in"/><arg name="status" type="s" direction="out"/></method>
     <method name="WithdrawGlideOffer"/>
-    <!-- GlidePeers: [{device, name, class, addresses: [ip], port, key (base64), expires}], current members only. -->
+    <!-- GlidePeers: [{device, name, class, addresses: [ip], port, key (base64), expires, same_network}], current members only.
+         same_network: one of the addresses is in one of this device's subnets (the device is on this LAN). -->
     <method name="GlidePeers"><arg name="json" type="s" direction="out"/></method>
     <!-- Another device's Glide offer changed: ask GlidePeers again. -->
     <signal name="GlidePeersChanged"/>

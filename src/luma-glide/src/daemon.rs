@@ -23,8 +23,11 @@ use crate::wire::{self, Msg, Rel};
 
 /// Hold Esc this long on the controlling keyboard to come home.
 const ESC_HOLD: Duration = Duration::from_millis(750);
-/// While the pointer is away, this much silence from the target brings it home.
+/// While the pointer is away, this much silence from the target brings it home. Counted from the crossing at the
+/// earliest: before it the link only heard the 1 s idle heartbeat.
 const AWAY_SILENCE: Duration = Duration::from_millis(300);
+/// While away, a silence longer than this is a gap worth counting (stats).
+const GAP: Duration = Duration::from_millis(50);
 /// A link with no packets for this long is gone.
 const LINK_SILENCE: Duration = Duration::from_secs(5);
 /// A session (an armed edge) ends after this long without a crossing.
@@ -151,6 +154,8 @@ struct Capture {
     held_keys: BTreeSet<u32>,
     held_buttons: BTreeSet<u32>,
     last_cross: Instant,
+    /// When the pointer last went over (Activated).
+    away_since: Instant,
 }
 
 struct Inject {
@@ -206,13 +211,14 @@ pub struct Daemon {
     bench: Option<(Instant, Duration, u32, Instant, u32, oneshot::Sender<Result<String, String>>)>,
     status: Arc<Mutex<Status>>,
     status_tx: mpsc::UnboundedSender<Event>,
+    awake: crate::power::Awake,
 }
 
 impl Daemon {
     pub fn new(bus: zbus::Connection, sock: UdpSocket, key: Vec<u8>, dir: Directory,
                status: Arc<Mutex<Status>>, status_tx: mpsc::UnboundedSender<Event>) -> Self {
         Daemon { bus, sock, key, dir, pending: None, controller: None, controlled: None, capture: None,
-                 inject: None, stats: Stats::default(), bench: None, status, status_tx }
+                 inject: None, stats: Stats::default(), bench: None, status, status_tx, awake: Default::default() }
     }
 
     pub async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
@@ -334,7 +340,15 @@ impl Daemon {
                 let mut plain = vec![0u8; ct.len()];
                 let Ok(n) = link.ts.read_message(nonce, ct, &mut plain) else { return };
                 if !link.replay.check_and_set(nonce) { return; }
-                link.last_heard = Instant::now();
+                let now = Instant::now();
+                if which == Role::Controller {
+                    let away = self.capture.as_ref().and_then(|c| c.active.map(|_| c.away_since)).or(self.bench.as_ref().map(|b| b.0));
+                    if let Some(since) = away {
+                        let gap = now.duration_since(link.last_heard.max(since));
+                        if gap > GAP { self.stats.gap_us.push(gap.as_micros() as u64); }
+                    }
+                }
+                link.last_heard = now;
                 link.addr = from; // roaming: answer where the peer is now
                 let Some(msgs) = wire::decode(&plain[..n]) else { return };
                 self.on_messages(which, msgs, st).await;
@@ -374,10 +388,13 @@ impl Daemon {
         let _ = self.sock.send_to(&out, from).await;
         if self.controlled.is_some() { self.drop_controlled(st).await; }
         log(&format!("{} connected from {from}", peer.name));
+        let name = peer.name.clone();
         self.controlled = Some(new_link(peer, from, local_sid, remote_sid, ts, Role::Controlled));
         if let Err(e) = self.start_inject(st).await {
             log(&format!("cannot inject: {e}"));
             self.drop_controlled(st).await;
+        } else {
+            self.awake.hold(&name).await;
         }
         self.publish();
     }
@@ -492,6 +509,7 @@ impl Daemon {
                 let p = self.pending.take().unwrap();
                 let msg = format!("{} did not answer", p.peer.name);
                 log(&msg);
+                self.dir.wake();   // it may have moved: read the account's Glide offers again
                 if let Some(r) = p.reply { let _ = r.send(Err(msg.clone())); }
                 if let Some((_, _, r)) = p.bench { let _ = r.send(Err(msg)); }
             } else if now.duration_since(p.last_sent) > HANDSHAKE_RESEND {
@@ -507,10 +525,12 @@ impl Daemon {
         if esc_fire { log("Esc held: coming home"); self.come_home(None).await; }
         // links: heartbeat, resend, silence
         for role in [Role::Controller, Role::Controlled] {
-            let away = match role {
-                Role::Controller => self.capture.as_ref().is_some_and(|c| c.active.is_some()) || self.bench.is_some(),
-                Role::Controlled => self.inject.as_ref().is_some_and(|i| i.entered),
+            // since when the pointer is away (controller) or here from the other device (controlled)
+            let away_since = match role {
+                Role::Controller => self.capture.as_ref().and_then(|c| c.active.map(|_| c.away_since)).or(self.bench.as_ref().map(|b| b.0)),
+                Role::Controlled => self.inject.as_ref().filter(|i| i.entered).map(|_| now),   // (silence counts from last_heard)
             };
+            let away = away_since.is_some();
             let link = match role { Role::Controller => self.controller.as_mut(), Role::Controlled => self.controlled.as_mut() };
             let Some(link) = link else { continue };
             let silent = now.duration_since(link.last_heard);
@@ -529,7 +549,8 @@ impl Daemon {
             let rto = Duration::from_micros((link.srtt_us * 2.0).max(8000.0) as u64);
             out.extend(link.rel.due(now_us(), rto));
             if !out.is_empty() { send_on(&self.sock, link, &out).await; }
-            if away && silent > AWAY_SILENCE {
+            let quiet_from = away_since.map(|t| if role == Role::Controller { link.last_heard.max(t) } else { link.last_heard });
+            if quiet_from.is_some_and(|t| now.duration_since(t) > AWAY_SILENCE) {
                 match role {
                     Role::Controller if self.bench.is_none() => { log("target silent: pointer comes home"); self.come_home(None).await; }
                     Role::Controlled => {
@@ -585,6 +606,7 @@ impl Daemon {
             session, conn, edge, zones, bbox, active: None, pos: 0.5, seq: 0, cdx: 0.0, cdy: 0.0, scx: 0.0, scy: 0.0,
             sd120x: 0, sd120y: 0, motion_dirty: false, scroll_dirty: false, last_event_us: 0, out: Vec::new(),
             esc_since: None, esc_swallow: false, held_keys: BTreeSet::new(), held_buttons: BTreeSet::new(), last_cross: now,
+            away_since: now,
         });
         log(&format!("armed the {} edge", wire::edge_name(edge)));
         Ok(())
@@ -595,6 +617,7 @@ impl Daemon {
         c.active = Some(activation_id);
         c.pos = c.bbox.along(c.edge, x, y);
         c.last_cross = Instant::now();
+        c.away_since = c.last_cross;
         c.esc_since = None;
         c.esc_swallow = false;
         let _ = self.status_tx.send(Event::Crossed("out", x, y));
@@ -886,6 +909,7 @@ impl Daemon {
     async fn drop_controlled(&mut self, st: &mut Streams) {
         self.end_inject(st).await;
         self.controlled = None;
+        self.awake.release();
         self.publish();
     }
 
