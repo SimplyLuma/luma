@@ -193,6 +193,14 @@ def catalog_path(environment: dict[str, str] | None = None) -> Path:
     return _data_home(environment) / "luma-photos" / "library.sqlite3"
 
 
+def trash_folders(environment: dict[str, str] | None = None) -> tuple[Path, ...]:
+    """Where a deleted photo waits: the person's Trash and Photos' own (its Flatpak data folder)."""
+    env = os.environ if environment is None else environment
+    home = Path(env.get("HOME", str(Path.home())))
+    return (_data_home(environment) / "Trash" / "files",
+            home / ".var" / "app" / "org.projectluma.Photos" / "data" / "Trash" / "files")
+
+
 def _path(uri: str | None) -> Path | None:
     if not uri:
         return None
