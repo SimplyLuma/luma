@@ -302,6 +302,23 @@ class TabSyncModelTest(unittest.TestCase):
         self.assertEqual(self.a.model.gc(), 1)
         self.assertNotIn('a1', self.a.model.state['t'])
 
+    def test_loading_titles_stay_home(self):
+        def loading(org):
+            t = space_of(org, 'personal')['today'][0]
+            t['url'] = 'https://luma.example/page'
+            t['title'] = 'luma.example/page'
+        self.a.edit(loading)
+        sent = self.a.outbox[-1]['t']
+        self.assertEqual(len(sent), 1)
+        entry = next(iter(sent.values()))
+        self.assertIn('url', entry)
+        self.assertNotEqual(entry['title'][0], 'luma.example/page')
+
+        def loaded(org):
+            space_of(org, 'personal')['today'][0]['title'] = 'Luma'
+        self.a.edit(loaded)
+        self.assertEqual(next(iter(self.a.outbox[-1]['t'].values()))['title'][0], 'Luma')
+
     def test_between(self):
         keys = [between(None, None)]
         for _ in range(200):

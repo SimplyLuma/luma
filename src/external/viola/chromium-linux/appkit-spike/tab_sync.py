@@ -30,6 +30,7 @@ PATH = '/org/projectluma/Coedit1'
 INTERFACE = 'org.projectluma.Coedit1'
 DOCUMENT = 'tabs'
 EXPORT_DELAY_MS = 60           # coalesces a burst of render states into one export
+SETTLE_MS = 400                # after an apply: the engine finishes closing pages and loading titles first
 COMMIT_QUIET_S = 5             # durable copy after this much quiet
 COMMIT_MAX_S = 30              # and at least this often while changes keep coming
 FRAME_BYTES = 30 * 1024        # under luma-coeditd's 48 KiB sealed frame
@@ -80,6 +81,7 @@ class TabSync:
             self.uncommitted = {(kind, key) for kind in ('t', 's', 'p') for key in self.model.state[kind]}
         self.seen_revision = None
         self.export_source = 0
+        self.settle_until = 0.0
         self.cycle_running = False
         self.cycle_again = False
         self.save_source = 0
@@ -154,7 +156,8 @@ class TabSync:
 
     def _schedule(self):
         if not self.export_source:
-            self.export_source = GLib.timeout_add(EXPORT_DELAY_MS, self._cycle)
+            settle = max(0, int((self.settle_until - time.monotonic()) * 1000))
+            self.export_source = GLib.timeout_add(max(EXPORT_DELAY_MS, settle), self._cycle)
         return GLib.SOURCE_REMOVE
 
     def _cycle(self):
@@ -219,6 +222,9 @@ class TabSync:
                 trace('applied', tabs=len(extract(projected)['t']))
                 self.model.applied(projected)
                 self.seen_revision = answer.get('revision')
+                # A closed page can linger a moment (unload) and get a new identity; read the engine again once
+                # it has settled, so that transient never travels.
+                self.settle_until = time.monotonic() + SETTLE_MS / 1000
                 self._save_soon()
                 self._cycle_done()
                 return
@@ -236,7 +242,7 @@ class TabSync:
 
     # ------------------------------------------------------------ changes out
     def _local_changes(self, changed):
-        trace('local', entries=len(changed))
+        trace('local', entries=len(changed), first=','.join(f'{k}:{v[:8]}' for k, v in sorted(changed)[:4]))
         self.unsent |= changed
         self.uncommitted |= changed
         self.durable_dirty = True

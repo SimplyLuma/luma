@@ -61,6 +61,14 @@ def _bounded(field, value):
     return value
 
 
+def placeholder_title(title, url):
+    """The engine shows the address as the title until the page names itself: not worth sending."""
+    if not title:
+        return True
+    bare = url.split('://', 1)[-1]
+    return title in (url, bare) or (len(title) >= 8 and bare.startswith(title))
+
+
 def _clock_key(clock):
     return (int(clock[0]), int(clock[1]), str(clock[2]))
 
@@ -238,6 +246,8 @@ class Model:
                     continue        # known to the account but not yet applied here: the account's values stand
                 for field in fields:
                     if values[field] != before.get(field):
+                        if kind == 't' and field == 'title' and placeholder_title(values['title'], values['url']):
+                            continue    # loading: the real title follows
                         self._set(kind, key, field, values[field], stamp(), changed)
             if not wiped:
                 for key in shadow[kind]:
