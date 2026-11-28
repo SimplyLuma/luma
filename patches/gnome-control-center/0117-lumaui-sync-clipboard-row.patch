@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 27 Nov 2026 15:00:00 -0600
+Subject: [PATCH] Sync: a Clipboard switch with the other categories
+
+Universal Clipboard (ADR-062) is a Sync category like the others, on by
+default; turning it off keeps this device's copies here and stops copies
+from other devices applying.
+---
+ shell/cc-luma-view-sync.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -1790,6 +1790,7 @@ static const struct { const char *key, *icon, *title, *line, *line_on; } categories[] = {
+   { "appearance", "palette", "Appearance", "Dark mode and accent" },
+   { "wallpaper", "image", "Same wallpaper everywhere", "Off: each device keeps its own", "On: your devices share one wallpaper" },
+   { "keyboard", "keyboard", "Keyboard", "Layouts everywhere; shortcuts and key repeat between computers" },
++  { "clipboard", "clipboard", "Clipboard", "Copy on one device, paste on another for two minutes" },
+   /* Wi-Fi networks, Passwords and sign-ins and Browser come back here, in this order, once they sync
+    * (design-center 49153a5); until then KEEP_NOTE names them. */
+ };
+-- 
+2.47.0
+

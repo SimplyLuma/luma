@@ -37,14 +37,19 @@ class Device:
 
     def __init__(self, zone: dict, installed: set[str]) -> None:
         self.zone, self.installed, self.local, self.signals = zone, installed, Local(), []
-        self.engine = SimpleNamespace(fetch=lambda _zone: None, save=lambda *_a: (True, None),
+        self.engine = SimpleNamespace(fetch=lambda _zone: None, save=lambda _zone, name, value: (self.zone.__setitem__(name, value), True)[1:] + (None,),
                                       all=lambda _zone: {name: (1, value, "w") for name, value in self.zone.items()})
         self.hub, self.device_class = SimpleNamespace(device="surface"), "computer"
         self._same = Sync._same
         self._install_state = lambda *a, **k: Sync._install_state(self, *a, **k)
         self.emit = lambda *a: self.signals.append(a)
         self.appdata = SimpleNamespace(info=lambda _app: {})
+        self.follow, self.used, self.present_ids = "on", {}, set()
+        self.settings = lambda: {"apps_follow": self.follow}
         self._kv_prefix = lambda prefix: {k: v for k, v in self.local.kv.items() if k.startswith(prefix)}
+        for method in ("_send_targets", "_targets", "_offer_used", "_kept_removed", "_android_instead", "_take_used",
+                       "take_offer", "set_app_targets", "offers"):
+            setattr(self, method, getattr(Sync, method).__get__(self))
         self._publish_presence = lambda *a: Sync._publish_presence(self, *a)
         self._apps_in_use = lambda records: Sync._apps_in_use(self, records)
         self._member_devices = lambda: None
@@ -71,6 +76,9 @@ class Device:
                    unittest.mock.patch.object(apps, "installed_names", lambda: set(self.installed)),
                    unittest.mock.patch.object(apps, "listable_kinds", lambda: set(listable)),
                    unittest.mock.patch.object(apps, "image_apps", lambda: set()),
+                   unittest.mock.patch("luma_connect_sync.apps_used.local_records", lambda *_a: dict(self.used)),
+                   unittest.mock.patch("luma_connect_sync.apps_used.present",
+                                       lambda: {n.split(":", 1)[1].casefold() for n in self.installed} | set(self.present_ids)),
                    unittest.mock.patch("luma_connect_sync.sync.time.time", lambda: now),
                    unittest.mock.patch("luma_connect_sync.apps.scoped", lambda arguments, _app: arguments)]
         for patch in patches:

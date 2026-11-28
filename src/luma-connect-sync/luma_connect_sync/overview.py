@@ -35,12 +35,13 @@ CATEGORIES = (
     ("things", "books", "Books", "org.projectluma.Leaf", "prairie", ("leaf-books",)),
     ("things", "music", "Music", "org.projectluma.Tide", "prairie", ("tide-sources",)),
     ("things", "messages", "Messages and calls", "org.projectluma.Messages", "prairie", ("messages", "calls")),
-    ("apps", "apps", "Apps installed", "org.projectluma.Depot", "connect-sync", ()),
+    ("apps", "apps", "Apps follow me", "org.projectluma.Depot", "connect-sync", ()),
     ("apps", "app_data", "App data", "", "connect-sync", ()),
     ("setup", "settings", "System settings", "org.gnome.Settings", "connect-sync", ()),
     ("setup", "appearance", "Appearance", "org.gnome.Settings", "connect-sync", ()),
     ("setup", "wallpaper", "Wallpaper", "org.gnome.Settings", "connect-sync", ()),
     ("setup", "keyboard", "Keyboard", "org.gnome.Settings", "connect-sync", ()),
+    ("setup", "dock", "Dock", "org.gnome.Settings", "connect-sync", ()),
     ("setup", "wifi", "Wi-Fi networks", "org.gnome.Settings", "connect-sync", ()),
     ("setup", "passwords", "Passwords", "", "connect-sync", ()),
     ("between", "continue", "Continue", "", "connect-sync", ()),
@@ -115,6 +116,7 @@ class Overview:
                         "this_device": member["this_device"], "state": member["state"], "last_seen": member["last_sync"],
                         "online": True if member["this_device"] or connection == "connected" else False if connection else None,
                         "profile_at": mine.get("at"),
+                        "apps_follow": self.sync.settings().get("apps_follow", "on") if member["this_device"] else mine.get("apps_follow"),
                         "categories": {c["id"]: c["devices"].get(device) for c in cats}})
         return out
 
@@ -168,11 +170,23 @@ class Overview:
                     for m in members:
                         theirs = local_marks if m["this_device"] else (profiles.get(m["device"]) or {}).get("categories", {})
                         row["devices"][m["device"]] = theirs.get(cid)
+                    if cid == "dock":
+                        # Each kind of device has a dock of its own: only this one's group shares it.
+                        dock = self.sync.dock(fresh=False)
+                        row["label"], row["dock_group"] = dock["label"], dock["group"]
+                        same = {d["device"] for d in dock["devices"]}
+                        for m in members:
+                            if not m["this_device"] and m["device"] not in same:
+                                row["devices"][m["device"]] = "na"
                     if cid == "apps" and row["state"] != "soon":
                         installs = self.sync._kv_prefix("install:").values()
                         row["item_count"] = sum(1 for e in installs if e.get("state") == "ready")
                         row["waiting_count"] = sum(1 for e in installs if e.get("state") in {"installing", "restoring", "waiting"})
                         row["last_success_at"] = last.get("last_sync")
+                    if cid == "apps":
+                        # Apps follow me (on | ask | off) and the apps waiting in Depot for one tap (GetOffers' offered rows).
+                        row["follow"] = settings.get("apps_follow", "on")
+                        row["offered_count"] = sum(1 for e in self.sync._kv_prefix("install:").values() if e.get("state") == "offered")
                     elif cid == "app_data" and row["state"] != "soon":
                         row["item_count"] = sum(1 for i in app_infos.values() if i.get("last_synced"))
                         row["waiting_count"] = sum(1 for i in app_infos.values() if i.get("state") in {"waiting", "waiting_update", "restoring"})

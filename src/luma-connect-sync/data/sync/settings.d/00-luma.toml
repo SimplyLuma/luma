@@ -2,12 +2,14 @@
 # Settings that Connect Sync carries between a person's devices (ADR-054 §3).
 # Only keys listed here ever sync. Each [[keys]] table names one schema and its
 # keys ("*" is every key of the schema). Fields:
-#   category  settings | appearance | wallpaper | keyboard (a Sync switch each)
+#   category  settings | appearance | wallpaper | keyboard | dock (a Sync switch each)
 #   across    true: between every device class (Computer, Handheld, TV);
 #             false: only between devices of the same class
 #   classes   the classes that take part at all (default: every class)
 # Never listed: displays, power, night light, audio devices, touchpad and pointer
 # calibration, hostnames, per-device paths, anything per-monitor.
+#             (dock: shared within a dock group instead, computers, phones, tablets
+#             or TVs, so across and classes don't apply)
 # Nor anything the system writes for a mode or a program rather than the
 # person (toolkit-accessibility turns on whenever an assistive program runs).
 # A schema or key this device doesn't have is skipped.
@@ -121,19 +123,27 @@ keys = ["remember-recent-files", "recent-files-max-age", "remove-old-trash-files
 [[keys]]
 category = "settings"
 classes = ["computer"]
+schema = "org.project_luma.shell-state"
+keys = ["window-border-enabled", "window-border-size"]
+
+# ---- Dock: within each dock group (computers, phones, tablets, TVs) --------
+# The apps and their order. An app this device doesn't have stays listed (the Shell hides it).
+[[keys]]
+category = "dock"
 schema = "org.gnome.shell"
 keys = ["favorite-apps"]
 
-# Shell layout: the dock and the status bar's look (not which monitor, not positions on a screen).
+# The Dash: where it sits, how its islands are arranged and how it looks. Groups of islands placed on a particular
+# monitor stay on their device; when a folder was last opened and where a detached one was left never sync.
 [[keys]]
-category = "settings"
-classes = ["computer"]
+category = "dock"
 schema = "org.project_luma.shell-state"
 keys = ["shelf-edge", "shelf-dock-anchor", "shelf-actions-anchor", "shelf-group-layout", "shelf-surface-mode",
         "shelf-edge-mode", "shelf-span-full", "shelf-float-ends", "shelf-auto-hide", "shelf-islands", "shelf-material",
-        "shelf-dock-visible", "shelf-actions-visible", "shelf-padding", "shelf-overflow-mode",
+        "shelf-dock-visible", "shelf-actions-visible", "shelf-padding", "shelf-overflow-mode", "shelf-monitor-mode",
+        "shelf-reserve-work-area", "shelf-free-placement", "shelf-arrangement",
         "dock-folders", "dock-folders-visible", "dock-folders-separate", "dock-folders-views",
-        "window-border-enabled", "window-border-size", "status-frame", "status-frame-scope", "status-divider",
+        "status-frame", "status-frame-scope", "status-divider",
         "status-glyph-tiles", "status-controls-right", "status-fill-strength", "status-clock-fill",
         "status-controls-fill", "status-time-size", "status-date-size"]
 

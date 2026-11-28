@@ -1,0 +1,3 @@
+# Glide runs with the session so the account's other devices can reach this one.
+# It accepts only devices with a current offer in Connect Sync's glide zone.
+enable luma-glide.service

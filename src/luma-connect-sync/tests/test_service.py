@@ -202,7 +202,7 @@ class ServiceTests(unittest.TestCase):
 
         state = json.loads(self.call(a, "GetState", None, "(s)")[0])
         self.assertIn(state["state"], {"up_to_date", "syncing"})
-        self.assertEqual(set(state["categories"]), {"apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "wifi", "passwords", "browser"})
+        self.assertEqual(set(state["categories"]), {"apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "dock", "wifi", "passwords", "browser", "clipboard"})
         self.assertFalse(state["categories"]["wallpaper"], "same wallpaper everywhere is off by default")
         devices = json.loads(self.call(b, "ListDevices", None, "(s)")[0])
         self.assertEqual(sorted((d["name"], d["this_device"]) for d in devices), [("Desktop", False), ("Laptop", True)])

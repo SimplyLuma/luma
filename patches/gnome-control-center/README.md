@@ -507,3 +507,15 @@ this <device>" (`continue-share`; off withdraws this device's record through
 (`ConnectSync1.ClearContinue`, no confirm), and the TV note. Fixture state is
 `CFSYNC.continue {offer, share, windows, saved}`.
 
+
+`0117-lumaui-sync-clipboard-row.patch`: Settings › Luma account › Sync lists
+Clipboard (ADR-062) after Keyboard, on by default (`SetCategory clipboard`).
+
+`0119-lumaui-dock-follows-your-devices.patch`: Dash and Home Screen end with a
+"Your devices" group holding one switch, "Use the same dock as your other
+computers" (the words come from `ConnectSync1.GetDock`: computers, phones,
+tablets or TVs), bound through the live adapter `docksync`
+(`cc-luma-live-dock-sync.c`, keys `dockSync`, `dockSyncText`, `dockSyncWith`,
+`dockSyncAsk`, `dockSyncKeep`) to `SetDock`. Turning it back on while the docks
+differ (`Error.DockChoice`) asks in place: Keep this one or Use theirs. Without
+Connect Sync the group is left out; fixtures carry no dock keys.

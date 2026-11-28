@@ -57,6 +57,9 @@ class Device:
         self._apps_in_use = lambda records: Sync._apps_in_use(self, records)
         self._member_devices = lambda: None if self.members is None else set(self.members)
         self._kv_prefix = lambda prefix: {k: v for k, v in self.local.kv.items() if k.startswith(prefix)}
+        self.settings = lambda: {"apps_follow": "on"}
+        for method in ("_send_targets", "_targets", "_offer_used", "_kept_removed", "_android_instead", "_take_used"):
+            setattr(self, method, getattr(Sync, method).__get__(self))
 
     def cycle(self) -> list[str]:
         done: list[str] = []
@@ -70,7 +73,9 @@ class Device:
                 unittest.mock.patch.object(apps, "listable_kinds", lambda: {"flatpak", "store"}), \
                 unittest.mock.patch.object(apps, "image_apps", lambda: set()), \
                 unittest.mock.patch.object(apps, "check", lambda _value: None), \
-                unittest.mock.patch.object(apps, "install", install):
+                unittest.mock.patch.object(apps, "install", install), \
+                unittest.mock.patch("luma_connect_sync.apps_used.local_records", lambda *_a: {}), \
+                unittest.mock.patch("luma_connect_sync.apps_used.present", lambda: set()):
             Sync.sync_apps(self)
         return done
 

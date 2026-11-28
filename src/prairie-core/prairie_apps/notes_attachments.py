@@ -81,9 +81,20 @@ def store_picture(data: bytes, directory: Path | None = None) -> str:
 
 
 def picture_path(name: str, directory: Path | None = None) -> Path:
+    """Where a picture is kept. A page taken by sync before its picture
+    arrived names it by content address with a guessed type; the picture is
+    found by that address whatever type it came as."""
     if not NAME_PATTERN.match(name):
         raise PictureError("not a picture name")
-    return (directory or attachments_directory()) / name
+    folder = directory or attachments_directory()
+    path = folder / name
+    if not path.exists():
+        digest = picture_digest(name)
+        for kind in MIME_TYPES:
+            other = folder / f"{digest}.{kind}"
+            if other.exists():
+                return other
+    return path
 
 
 def picture_digest(name: str) -> str:

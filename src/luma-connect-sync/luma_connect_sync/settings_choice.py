@@ -19,7 +19,7 @@ import secrets
 import time
 
 CHOICE_SECONDS = 600
-VISIBLE_CATEGORIES = {"appearance", "wallpaper", "keyboard"}
+VISIBLE_CATEGORIES = {"appearance", "wallpaper", "keyboard", "dock"}
 # Settings-category keys a person sees change at once; the others (privacy ages, workspaces) apply quietly.
 VISIBLE_KEYS = ("org.gnome.desktop.wm.preferences/button-layout", "org.gnome.shell/favorite-apps",
                 "org.gnome.desktop.interface/clock-format", "org.gnome.desktop.interface/clock-show-seconds",
@@ -28,7 +28,7 @@ VISIBLE_KEYS = ("org.gnome.desktop.wm.preferences/button-layout", "org.gnome.she
                 "org.project_luma.shell-state/dock-", "org.project_luma.shell-state/status-",
                 "org.project_luma.shell-state/window-border-", "org.gnome.desktop.a11y.interface/high-contrast",
                 "org.project_luma.shell-state/reduce-transparency")
-WORDS = {"appearance": "Appearance", "wallpaper": "Wallpaper", "keyboard": "Keyboard", "settings": "Settings"}
+WORDS = {"appearance": "Appearance", "wallpaper": "Wallpaper", "keyboard": "Keyboard", "dock": "Dock", "settings": "Settings"}
 
 
 def visible(category: str, name: str) -> bool:

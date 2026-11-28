@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """luma-sync: Sync from a terminal, for tests and support. (The Connect app sync is prairie-core's luma-connect-sync.)
 
-  status | devices | apps | restore | conflicts      what Sync knows, as JSON
+  status | devices | apps | restore | offers | conflicts   what Sync knows, as JSON
   setup [--words-file PATH]                        turn Sync on; shows the recovery key once
   join [--wait SECONDS]                            ask to join; prints the code to compare
   join-confirm yes|no                              on the joining device: the other device showed the same code
@@ -29,7 +29,7 @@ from pathlib import Path
 
 from . import appdata, crypto
 from .account import SyncStateError
-from .hub import HubError
+from .hub import OFFLINE, HubError, Offline
 from .keystore import KeystoreError
 
 
@@ -89,7 +89,7 @@ def _print_words(words: list[str]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="luma-sync")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("status", "devices", "apps", "restore", "conflicts", "requests", "daemon"):
+    for name in ("status", "devices", "apps", "restore", "offers", "conflicts", "requests", "daemon"):
         commands.add_parser(name)
     overview = commands.add_parser("overview", help="the account at a glance, as Luma Connect reads it (JSON)")
     overview.add_argument("what", choices=("devices", "categories", "storage", "progress"))
@@ -159,6 +159,10 @@ def main(argv: list[str] | None = None) -> int:
         if arguments.command == "status":
             try:
                 hub = sync.account.state()
+            except Offline:
+                # A poor or missing connection: what this device knows, and that the server can't be reached.
+                _print({**sync.state(), "state": "paused", "detail": OFFLINE, "account": {"standing": "unknown"}})
+                return 0
             except HubError as error:
                 if error.status != 401:
                     raise
@@ -192,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
             _print(sync.app_list())
         elif arguments.command == "restore":
             _print(sync.restore())
+        elif arguments.command == "offers":
+            _print(sync.offers())
         elif arguments.command == "conflicts":
             _print(sync.local.get("conflicts", []))
         elif arguments.command == "requests":

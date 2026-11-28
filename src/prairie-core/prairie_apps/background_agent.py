@@ -669,7 +669,12 @@ class AgentPublisher:
             self._bridge.start()
             return
         node = Gio.DBusNodeInfo.new_for_xml(AGENT_XML)
-        from luma_appkit.agent_readers import Readers
+        try:
+            from luma_appkit.agent_readers import Readers
+        except ImportError:
+            # A Platform older than agent_readers: no reader checks, so no agent.
+            LOG.warning("%s not started: luma_appkit.agent_readers is not in this Platform", self.info.agent_id)
+            return
         self._readers = Readers(connection, self.info.app_id, bound=self.info.bound_readers,
                                 shared=self.info.shared_values)
         self._registration = connection.register_object(AGENT_PATH, node.interfaces[0], self._method,

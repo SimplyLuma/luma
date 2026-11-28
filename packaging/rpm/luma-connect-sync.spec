@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.20%{?dist}
+Release:        1.luma.28%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -15,6 +15,8 @@ BuildRequires:  systemd-rpm-macros
 BuildRequires:  python3dist(cryptography) >= 50
 BuildRequires:  libsodium
 BuildRequires:  python3-gobject-base
+# luma-coeditd's WebSocket to the Hub's live relay.
+BuildRequires:  libsoup3
 BuildRequires:  dbus-daemon
 # The apps API tests sign test commits and verify them with gpgv.
 BuildRequires:  gnupg2
@@ -22,6 +24,7 @@ Requires:       python3
 Requires:       python3dist(cryptography) >= 50
 Requires:       libsodium
 Requires:       python3-gobject-base
+Requires:       libsoup3
 Requires:       libsecret
 # Device keys are sealed with systemd-creds --user (systemd 256 and later).
 Requires:       systemd >= 256
@@ -59,6 +62,10 @@ install -D -m 0644 data/85-luma-connect-syncd.preset %{buildroot}%{_userpresetdi
 install -D -m 0644 data/org.projectluma.ConnectSync1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
 install -D -m 0644 data/org.projectluma.ConnectSync1.Overview.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
+install -D -m 0755 bin/luma-coeditd %{buildroot}%{_bindir}/luma-coeditd
+install -D -m 0644 data/luma-coeditd.service %{buildroot}%{_userunitdir}/luma-coeditd.service
+install -D -m 0644 data/org.projectluma.Coedit1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Coedit1.service
+install -D -m 0644 data/org.projectluma.Coedit1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.Coedit1.xml
 install -D -m 0644 data/org.projectluma.impl.portal.Sync.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
 install -d %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api
 install -m 0644 luma_connect_sync/apps_api/*.py %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api/
@@ -74,7 +81,7 @@ install -D -m 0644 data/org.projectluma.connect-sync.policy %{buildroot}%{_datad
 done
 
 %check
-PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli"
+PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_connect_sync.service, luma_connect_sync.cli, luma_connect_sync.coedit_service"
 cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest discover -p "test_*.py" -v
 
 %post
@@ -87,6 +94,10 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %doc README.md
 %{_bindir}/luma-sync
 %{_bindir}/luma-connect-syncd
+%{_bindir}/luma-coeditd
+%{_userunitdir}/luma-coeditd.service
+%{_datadir}/dbus-1/services/org.projectluma.Coedit1.service
+%{_datadir}/dbus-1/interfaces/org.projectluma.Coedit1.xml
 %{python3_sitelib}/luma_connect_sync/
 %{_userunitdir}/luma-connect-syncd.service
 %{_userpresetdir}/85-luma-connect-syncd.preset
@@ -136,6 +147,19 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
   A pass that changes something visible shows one notice: Undo, or Keep on
   this device only. D-Bus: SetJoinChoice, SettingsApplied, UndoSettings,
   ListDeviceOnlySettings, SetSettingDeviceOnly; luma-sync settings.
+
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.25
+- Universal Clipboard (ADR-062): the shell's newest copy reaches the account's
+  other computers and handhelds end-to-end encrypted for two minutes, in a
+  "clipboard" zone; a Hub wake reads it at once. Secrets and copies from
+  password apps never leave the device. A Clipboard category, on by default.
+
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.21
+- Sync over a poor link: a new connection gets 45 s, a GET or PUT lost on
+  the way is sent again, and a cycle that can't reach the Hub retries after
+  10 s (doubling to 5 min) instead of waiting 5 minutes. Hub failures are
+  logged at WARNING with their reason, at most once a minute. The status
+  says "Can't reach Luma's server" instead of nothing.
 
 * Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.20
 - App data (app folders) syncs between computers only: never on a TV, on

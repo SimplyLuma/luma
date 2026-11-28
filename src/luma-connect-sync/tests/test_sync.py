@@ -481,8 +481,13 @@ class DataTests(Base):
         fake._publish_presence = lambda *a: Sync._publish_presence(fake, *a)
         fake._apps_in_use = lambda records: Sync._apps_in_use(fake, records)
         fake._member_devices = lambda: None
+        fake.settings = lambda: {"apps_follow": "on"}
+        for method in ("_send_targets", "_targets", "_offer_used", "_kept_removed", "_android_instead", "_take_used"):
+            setattr(fake, method, getattr(Sync, method).__get__(fake))
         installs = []
-        with unittest.mock.patch.object(apps, "local_records", return_value={}), \
+        with unittest.mock.patch("luma_connect_sync.apps_used.local_records", lambda *_a: {}), \
+                unittest.mock.patch("luma_connect_sync.apps_used.present", lambda: set()), \
+                unittest.mock.patch.object(apps, "local_records", return_value={}), \
                 unittest.mock.patch.object(apps, "installed_names", side_effect=lambda: set(installed)), \
                 unittest.mock.patch.object(apps, "listable_kinds", return_value={"flatpak", "store"}), \
                 unittest.mock.patch.object(apps, "image_apps", return_value=set()), \

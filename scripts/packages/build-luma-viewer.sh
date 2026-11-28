@@ -43,6 +43,10 @@ leaf_rpm=${LUMA_LEAF_RPM:-$repo_root/build/packages/luma-leaf/RPMS/noarch/$leaf_
   exit 1
 }
 cp "$leaf_rpm" "$work_dir/rpmbuild/platform/"
+# Leaf requires Luma's Figtree font, which Fedora does not carry.
+figtree_rpm="$repo_root/build/packages/figtree-fonts/RPMS/noarch/$FIGTREE_NEVRA.rpm"
+[ -f "$figtree_rpm" ] || { printf 'error: build the pinned Figtree font before Viewer: %s\n' "$figtree_rpm" >&2; exit 1; }
+cp "$figtree_rpm" "$work_dir/rpmbuild/platform/"
 # A development builder may have the older exact-version SDK tuple installed.
 # Upgrade that tuple coherently rather than leaving devel's exact Requires
 # tied to the previous main package.

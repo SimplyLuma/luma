@@ -16,6 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass
 from enum import Enum
 from .cellular_modem import choose_modem, modem_indexes
+from .connect_guard import journal_deleted, prepare_store
 from .messages_backend import MOBILE_DATA_MODE_REASON, mobile_data_mode, normalize_address
 
 
@@ -378,7 +379,7 @@ class CallStore:
             path=directory("prairie/phone")/"calls.db"
         self.path=Path(path); self.path.parent.mkdir(mode=0o700,parents=True,exist_ok=True); os.chmod(self.path.parent,0o700)
         self.connection=sqlite3.connect(self.path); self.connection.row_factory=sqlite3.Row
-        self.connection.execute("CREATE TABLE IF NOT EXISTS calls(uid TEXT PRIMARY KEY,address TEXT NOT NULL,direction TEXT NOT NULL,started INTEGER NOT NULL,duration INTEGER NOT NULL,outcome TEXT NOT NULL)"); self.connection.commit(); os.chmod(self.path,0o600)
+        self.connection.execute("CREATE TABLE IF NOT EXISTS calls(uid TEXT PRIMARY KEY,address TEXT NOT NULL,direction TEXT NOT NULL,started INTEGER NOT NULL,duration INTEGER NOT NULL,outcome TEXT NOT NULL)"); prepare_store(self.connection); self.connection.commit(); os.chmod(self.path,0o600)
     def close(self): self.connection.close()
     def add(self,address:str,*,direction:str,started:int|None=None,duration:int=0,outcome:str="completed",uid:str|None=None)->CallRecord:
         address=normalize_address(address)
@@ -395,12 +396,15 @@ class CallStore:
 
     def delete(self, uid: str) -> bool:
         """Remove one call from the log on this device."""
+        journal_deleted(self.connection, [uid])
         cursor = self.connection.execute("DELETE FROM calls WHERE uid=?", (uid,))
         self.connection.commit()
         return cursor.rowcount == 1
 
     def delete_address(self, address: str) -> int:
         """Remove every call to or from one number from the log."""
+        journal_deleted(self.connection, [row[0] for row in self.connection.execute(
+            "SELECT uid FROM calls WHERE address=?", (address,))])
         cursor = self.connection.execute("DELETE FROM calls WHERE address=?", (address,))
         self.connection.commit()
         return cursor.rowcount
