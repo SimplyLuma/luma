@@ -1428,5 +1428,91 @@ class AuditRoundEight(unittest.TestCase):
         self.assertEqual(several.add_on_of, ("kmail", "korganizer"))
 
 
+class AuditRoundNine(unittest.TestCase):
+    """The round-9 score: host parts narrowed to parts, a window kept, SELinux policy owners only."""
+
+    KCM = "/usr/lib/x86_64-linux-gnu/qt5/plugins/plasma/kcms/systemsettings/"
+
+    def test_a_host_and_its_own_plugins_are_not_a_host_part(self):
+        panel = package("lxpanel", "/usr/bin/lxpanel", "/usr/lib/x86_64-linux-gnu/lxpanel/plugins/batt.so",
+                        "/usr/lib/x86_64-linux-gnu/lxpanel/plugins/cpu.so", "/usr/share/lxpanel/images/x.png")
+        server = package("krdp", "/usr/bin/krdpserver", "/usr/lib/systemd/user/app-org.kde.krdpserver.service",
+                         "/usr/lib64/qt6/plugins/plasma/kcms/systemsettings/kcm_krdpserver.so", family="rpm")
+        session = package("gnome-flashback", "/usr/bin/gnome-flashback", "/usr/libexec/gnome-flashback-clipboard",
+                          "/usr/lib/x86_64-linux-gnu/gnome-panel/modules/system_indicators.so")
+        osd = package("kscreen", "/usr/bin/kscreen-console", self.KCM + "kcm_kscreen.so",
+                      "/usr/share/dbus-1/services/org.kde.kscreen.osdService.service",
+                      session_services=(("/usr/share/dbus-1/services/org.kde.kscreen.osdService.service",
+                                         "/usr/lib/x86_64-linux-gnu/libexec/kscreen_osd_service"),))
+        for top in (panel, server, session, osd):
+            result = run(top)
+            self.assertFalse(any(reason.startswith("a part of the desktop") for reason in result.reasons), top.name)
+            self.assertNotEqual(result.add_on, "session", top.name)
+        # a part beside commands named for it (bluedevil-wizard) and a kded module, nothing else: still a part
+        part = package("bluedevil", "/usr/bin/bluedevil-wizard", self.KCM + "kcm_bluetooth.so",
+                       "/usr/lib/x86_64-linux-gnu/qt5/plugins/kf5/kded/bluedevil.so")
+        self.assertEqual((run(part).kind, run(part).add_on), (c.DEVICE_ADD_ON, "session"))
+
+    def test_a_host_part_with_a_window_keeps_the_application(self):
+        manager = app("kwalletmanager5", self.KCM + "kcm_kwallet5.so")
+        result = run(manager)
+        self.assertEqual(result.default, c.APPLICATION)
+        self.assertFalse(any(reason.startswith("a part of the desktop") for reason in result.reasons))
+
+    def test_a_session_add_on_with_system_parts_and_a_window_keeps_the_application(self):
+        kcms = "/usr/lib64/qt6/plugins/plasma/kcms/kinfocenter/"
+        info = app("kinfocenter", *(kcms + f"kcm_{name}.so" for name in ("cpu", "egl", "memory", "usb", "pci")),
+                   "/usr/libexec/kf6/kauth/kinfocenter-dmidecode-helper",
+                   "/usr/share/dbus-1/system-services/org.kde.kinfocenter.dmidecode.service",
+                   "/usr/share/dbus-1/system.d/org.kde.kinfocenter.dmidecode.conf",
+                   "/usr/share/polkit-1/actions/org.kde.kinfocenter.dmidecode.policy", family="rpm")
+        result = run(info)
+        self.assertEqual(result.kind, c.CHOICE)
+        self.assertEqual(result.choices, (c.APPLICATION, c.DEVICE_ADD_ON, c.SYSTEM_MODULE))
+        self.assertEqual(result.default, c.APPLICATION)
+
+    def test_system_parts_beside_a_daemon_of_its_own_are_not_a_host_part(self):
+        disks = package("plasma-disks", "/usr/lib/x86_64-linux-gnu/qt5/plugins/plasma/kcms/kinfocenter/smart.so",
+                        "/usr/lib/x86_64-linux-gnu/qt5/plugins/kf5/kded/smart.so", "/usr/lib/kauth/libexec/kded-smart-helper",
+                        "/usr/share/polkit-1/actions/org.kde.kded.smart.policy",
+                        "/usr/share/dbus-1/system-services/org.kde.kded.smart.service",
+                        "/usr/share/dbus-1/system.d/org.kde.kded.smart.conf")
+        result = run(disks)
+        self.assertEqual(result.kind, c.SYSTEM_MODULE)
+        # system parts whose only session daemon is the applet factory: still the host's part, asked
+        factory = "/usr/share/dbus-1/services/org.mate.panel.applet.CPUFreqAppletFactory.service"
+        applets = package("mate-applets-common", factory, "/usr/share/mate-panel/applets/org.mate.CPUFreq.mate-panel-applet",
+                          "/usr/share/dbus-1/system-services/org.mate.CPUFreqSelector.service",
+                          session_services=((factory, "/usr/libexec/mate-applets/mate-cpufreq-applet"),))
+        result = run(applets)
+        self.assertEqual((result.kind, result.choices, result.add_on), (c.CHOICE, (c.DEVICE_ADD_ON, c.SYSTEM_MODULE), "session"))
+
+    def test_an_applet_registration_for_an_application_s_program_is_that_application_s(self):
+        factory = "/usr/share/dbus-1/services/org.mate.panel.applet.DictionaryAppletFactory.service"
+        common = package("mate-utils-common", factory, "/usr/share/glib-2.0/schemas/org.mate.dictionary.gschema.xml",
+                         "/usr/share/mate-panel/applets/org.mate.DictionaryApplet.mate-panel-applet",
+                         "/usr/share/mate-dictionary/mate-dictionary-ui.xml", fields={"Source": "mate-utils"},
+                         session_services=((factory, "/usr/lib/mate-utils/mate-dictionary-applet"),))
+        utils = app("mate-utils", "/usr/lib/mate-utils/mate-dictionary-applet", depends=("mate-utils-common",),
+                    fields={"Source": "mate-utils"})
+        result = run(common, dependents=(utils,))
+        self.assertEqual((result.kind, result.add_on_of), (c.APPLICATION, "mate-utils"))
+
+    def test_a_policy_module_is_not_the_policy(self):
+        module = package("adcli-selinux", "/usr/share/selinux/packages/targeted/adcli.pp",
+                         "/var/lib/selinux/targeted/active/modules/200/adcli", fields={"Source": "adcli"}, family="rpm")
+        adcli = package("adcli", "/usr/bin/adcli", "/usr/share/man/man8/adcli.8.gz", depends=("adcli-selinux",),
+                        fields={"Source": "adcli"}, family="rpm")
+        for top, dependencies in ((module, ()), (adcli, (module,))):
+            result = run(top, *dependencies)
+            self.assertNotEqual(result.kind, c.SYSTEM_MODULE, top.name)
+            self.assertFalse(any("system-wide configuration" in reason for reason in result.reasons), top.name)
+        policy = package("selinux-policy-targeted", "/etc/selinux/targeted/policy/policy.35",
+                         "/etc/selinux/targeted/contexts/files/file_contexts",
+                         "/var/lib/selinux/targeted/active/policy.kern",
+                         "/var/lib/selinux/targeted/active/modules/100/base/cil", family="rpm")
+        self.assertEqual(run(policy).kind, c.SYSTEM_MODULE)
+
+
 if __name__ == "__main__":
     unittest.main()

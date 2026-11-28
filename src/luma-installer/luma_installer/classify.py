@@ -54,7 +54,7 @@ KINDS = (APPLICATION, CONSOLE_APPLICATION, WORKSPACE, SYSTEM_MODULE, SYSTEM_TOOL
          DEVICE_REQUEST, SOURCE, CHOICE)
 
 # The rules' version: recorded in curated lists, reports and records.
-CLASSIFIER_VERSION = "2026.11.28.2"
+CLASSIFIER_VERSION = "2026.11.28.3"
 
 # How the request arrived (section 2, rule 7).
 COMMAND = "command"            # apt/dnf typed or run by the person's own script
@@ -299,12 +299,16 @@ STRONG_MARKERS = ("system service", "kernel modules", "DKMS", "firmware", "boot 
 SYSTEM_CONFIGURATION = ("/etc/krb5.conf", "/etc/krb5.conf.d/*", "/etc/security/*", "/etc/ssh/*",
                         "/etc/issue.d/*", "/etc/motd.d/*", "/usr/lib/motd.d/*",
                         "/etc/environment.d/*", "/usr/lib/environment.d/*", "/etc/ld.so.conf.d/*", "/etc/login.defs",
-                        "/etc/selinux/*/*", "/var/lib/selinux/*/*",  # installed SELinux policy stores
+                        # an SELinux policy itself (its store, contexts and user map), not a module added to one
+                        "/etc/selinux/*/policy/*", "/etc/selinux/*/contexts/*", "/etc/selinux/*/seusers",
+                        "/etc/selinux/*/setrans.conf", "/usr/share/selinux/*/base.lst",
+                        "/var/lib/selinux/*/active/policy.kern", "/var/lib/selinux/*/active/commit_num",
                         "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/gshadow", "/etc/subuid", "/etc/subgid",
                         "/etc/shells", "/etc/profile", "/etc/bashrc", "/root/*")
 # Beside system-wide configuration these are part of it; alone they are not: a library's own
-# configuration (/etc/selinux/semanage.conf), shared network tables (netbase), policy module
-# packages an application ships for itself (adcli-selinux), sysusers and motd snippets.
+# configuration (/etc/selinux/semanage.conf), shared network tables (netbase), policy modules an
+# application ships and installs into the store for itself (adcli-selinux: its .pp and
+# /var/lib/selinux/<policy>/active/modules/200/adcli), sysusers and motd snippets.
 SYSTEM_CONFIGURATION_COMPANIONS = ("/etc/selinux/*", "/usr/share/selinux/*", "/var/lib/selinux/*",
                                    "/etc/services", "/etc/protocols", "/usr/lib/sysusers.d/*", "/usr/lib/motd")
 # Login-shell snippets: every shell reads them, the workspace's too. Alone (a prompt, completion
@@ -1438,6 +1442,11 @@ def _classify(request: Request) -> Classification:
     borrowed = application and not any(entry.no_display is not True and not entry.terminal for entry in top.desktop)
     host_app = None if (application and not borrowed) or native_scope or own_signals else \
         _application_served(request, own_payload)
+    if host_app is None and not application and not native_scope and not markers.get(top.name) and \
+            _registers_parts_only(top):
+        # only the registration of a panel applet whose program its application ships (mate-utils-common)
+        served = _application_served(request, own_payload)
+        host_app = served if served and served[1] == "application" else None
     if host_app is not None and host_app[0] in (top.name, _source(top)) and not ADD_ON_NAME.match(top.name) and \
             (host_app[0] == top.name or (host_app[1] != "system" and not _window_of(request, host_app[0]) and
                                          host_app[0] not in _known_hosts())):
@@ -1469,6 +1478,8 @@ def _classify(request: Request) -> Classification:
         facts.because(f"plugins for the applications {', '.join(hosts)}: added to each of their trees")
         return result(APPLICATION, add_on_of=hosts)
 
+    own_markers = [reason for reason in markers.get(top.name, ()) if not reason.startswith("a cron job")]
+
     # Rules 4 and 5 come before the application rule: an add-on's own files decide,
     # whatever application its dependencies bring (a Files extension needs Files).
     scope, payload = _add_on_scope(_files(own[1:]) if meta else top.files)
@@ -1476,7 +1487,11 @@ def _classify(request: Request) -> Classification:
         scope, payload = _add_on_scope(files)
     # A part of the shell or desktop that hosts it (panel applet, KCM, Qt platform theme, screensaver
     # module) with nothing to link and no command but its own: an add-on of that host, never workspace.
-    parts = [] if scope or meta else _any(own_payload, data_sections("addon-paths.txt").get("host-parts", ()))
+    # Not with system parts beside a session daemon that is not one of the parts (plasma-disks' kded
+    # module); a window of its own stays in the choice below (kwalletmanager, xscreensaver-data).
+    own_daemon = _session_daemon([top], [])
+    parts = [] if scope or meta or (own_markers and own_daemon and not _matches(
+        own_daemon, data_sections("addon-paths.txt").get("host-parts", ()))) else _host_parts(top, own_payload)
     if parts and not any(SHARED_LIBRARY.match(path) for path in own_payload) and not any(
             path.startswith(BIN_DIRECTORIES) and not Path(path).name.startswith(top.name) for path in own_payload):
         facts.because(f"a part of the desktop that hosts it ({parts[0]}): never a workspace package")
@@ -1492,6 +1507,10 @@ def _classify(request: Request) -> Classification:
         if blocking:
             for reason in blocking:
                 facts.because(reason)
+            if application:  # a window of its own stays a candidate, and the default (kinfocenter)
+                facts.because(f"an add-on with system parts and a window of its own "
+                              f"({Path(visible[0][1].path).name}): the person chooses")
+                return result(CHOICE, choices=(APPLICATION, DEVICE_ADD_ON, SYSTEM_MODULE), add_on=scope)
             facts.because("an add-on with system parts of its own: the person chooses")
             return result(CHOICE, choices=(DEVICE_ADD_ON, SYSTEM_MODULE), add_on=scope)
         if application:
@@ -1870,6 +1889,35 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
         if re.search(r"/(plugins?|extensions?|addons?|modules|themes|skins)/", inside[0]):
             return (name if named else _source(dependency)), "application"
     return None
+
+
+def _host_parts(top: PackageInfo, payload: list[str]) -> list[str]:
+    """Files of ``payload`` that are parts of a desktop host (addon-paths.txt [host-parts]), or []
+    when the package is a host itself: its plugins lie in its own /usr/lib*/<name>/ folder (lxpanel,
+    lxqt-panel, gnome-panel), or it runs a program of its own in the session, a user unit, an
+    autostart entry, a session D-Bus service or a helper in libexec that is not one of the parts
+    (gnome-flashback, krdp, kscreen, mate-screensaver)."""
+    patterns = data_sections("addon-paths.txt").get("host-parts", ())
+    own_folder = re.compile(rf"^/usr/lib[^/]*/([^/]+-linux-gnu/)?{re.escape(top.name)}/")
+    parts = [path for path in _any(payload, patterns) if not own_folder.match(path)]
+    if not parts:
+        return []
+    services = [path for path, _ in top.session_services] + [path for path, _ in top.autostart]
+    helpers = [path for path in top.files if re.match(r"^/usr/(lib[^/]*/([^/]+-linux-gnu/)?)?libexec/[^/]+$", path)]
+    if any(_USER_UNIT.match(path) for path in top.files) or \
+            any(not _matches(path, patterns) for path in services + helpers):
+        return []
+    return parts
+
+
+def _registers_parts_only(top: PackageInfo) -> bool:
+    """Whether the package's session services are all host-part registrations (panel applet
+    factories) whose program another package ships, with no other session signal."""
+    patterns = data_sections("addon-paths.txt").get("host-parts", ())
+    files = set(top.files)
+    return bool(top.session_services) and not top.autostart and not _any(top.files, UNIT_FILES) and \
+        all(_matches(path, patterns) and _program(exec_line)[0] not in files
+            for path, exec_line in top.session_services)
 
 
 def _applications_served(payload: list[str]) -> tuple[str, ...]:
