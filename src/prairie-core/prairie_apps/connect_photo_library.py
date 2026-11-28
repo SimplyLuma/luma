@@ -556,14 +556,14 @@ class Library:
         asset = self.photos[sha]["asset"]
         for copy in self.photos[sha]["copies"]:
             try:
-                if copy["id"] and catalog is not None and (copy["trashed"] or not copy["present"]):
-                    if not copy["trashed"]:
-                        catalog.mark_copy_trashed(copy["id"])   # deleted in Files: never in Recently Deleted
-                    catalog.delete_copy_permanently(copy["id"])
-                elif copy.get("binned"):
+                if copy.get("binned"):          # deleted in Files: in the person's Trash
                     info, file, _when = copy["binned"]
                     file.unlink(missing_ok=True)
                     info.unlink(missing_ok=True)
+                if copy["id"] and catalog is not None and (copy["trashed"] or not copy["present"]):
+                    if not copy["trashed"]:
+                        catalog.mark_copy_trashed(copy["id"])   # never in Recently Deleted
+                    catalog.delete_copy_permanently(copy["id"])
             except (OSError, ValueError, KeyError) as error:
                 failed.append(f"empty ({error})")
         if asset and catalog is not None:
@@ -573,9 +573,18 @@ class Library:
                                    (f"photos.adjustments.{asset}", asset))
         return failed
 
-    def index(self) -> int:
-        """Catalogue library files Photos hasn't seen yet, as Photos does when it opens. Never makes a catalog."""
-        if not self.catalog or not any(view.get("files_only") for view in self.photos.values()):
+    def uncatalogued(self) -> set[str]:
+        """Library files (in the library, not in a Trash) the catalog doesn't list."""
+        return {str(copy["path"]) for view in self.photos.values() if view.get("files_only")
+                for copy in view["copies"] if copy["present"]}
+
+    def index(self, tried: set[str] = frozenset()) -> int:
+        """Catalogue library files Photos hasn't seen yet, as Photos does when it opens. Never makes a catalog.
+
+        Opening the catalog writes it, which is a local change: only when there is a file not tried before
+        (Photos doesn't catalogue every format connect_photos syncs), or every pass would start the next.
+        """
+        if not self.catalog or not (self.uncatalogued() - set(tried)):
             return 0
         self.backup()
         catalog = self._catalog()
@@ -754,9 +763,11 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: b
                        for sha, st in base_photos.items()}
         base_albums = {}
         out["note"] = ", a new Photos catalog: taking the account's albums and states"
-    out["catalogued"] = library.index()
-    if out["catalogued"]:
+    tried = set(record.get("tried", []))
+    if library.uncatalogued() - tried:
+        out["catalogued"] = library.index(tried)
         library = Library(environment, root, photos.get("cache", {}), library.known)
+        record["tried"] = sorted(library.uncatalogued())
     remote_photos: dict[str, dict] = {}
     remote_albums: dict[str, dict] = {}
     for name, value in zone.names().items():

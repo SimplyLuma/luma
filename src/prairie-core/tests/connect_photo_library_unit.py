@@ -15,6 +15,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -292,6 +293,20 @@ class PhotoLibrarySyncTest(unittest.TestCase):
         self.assertFalse(other.trashed(10), "held back on the receiving side too")
         other.sync(accept_drop=True)
         self.assertTrue(other.trashed(10))
+
+    def test_an_idle_pass_leaves_the_catalog_alone(self):
+        # A library photo deleted in Files long ago: in the Trash, in no catalog.
+        trash = Path(self.a.env["XDG_DATA_HOME"]) / "Trash"
+        (trash / "files").mkdir(parents=True)
+        (trash / "info").mkdir(parents=True)
+        (trash / "files/ghost.png").write_bytes(png(99))
+        (trash / "info/ghost.png.trashinfo").write_text(f"[Trash Info]\nPath={self.a.pictures.resolve()}/ghost.png\n")
+        self.a.sync()
+        self.a.sync()
+
+        # Opening the catalog writes it, a local change that would start the next pass.
+        with mock.patch.object(PhotoLibrary, "_initialize", side_effect=AssertionError("catalog opened")):
+            cpl.sync_photo_library(environment=self.a.env, state=self.a.state, scope=self.a.scope, zone=self.a.zone)
 
     def test_merge_rules(self):
         base = {"f": 1, "al": {"x": 1}}
