@@ -18,8 +18,12 @@ PathModified=%h/.var/app/org.projectluma.Weather/data/prairie/weather
 PathModified=%h/.var/app/org.projectluma.Clock/data/prairie/clock
 PathModified=%h/.var/app/org.projectluma.Leaf/data/leaf
 PathChanged=%h/.var/app/org.projectluma.Tide/data/luma-tide/sources-changed
-# The top of the library; photos filed deeper are picked up by the timer.
+# The library (Luma's Pictures folder is ~/Photos) and its Screenshots folder;
+# photos filed deeper are picked up by the timer.
+PathModified=%h/Photos
+PathModified=%h/Photos/Screenshots
 PathModified=%h/Pictures
+PathModified=%h/Pictures/Screenshots
 Unit=luma-connect-sync.service
 
 [Install]

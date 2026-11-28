@@ -51,6 +51,7 @@ class WatchTests(unittest.TestCase):
         delta.run.return_value = 'notes: unchanged'
         delta.revision = None
         delta.record = {'notes': {}}
+        self.delta = delta
         stack.enter_context(mock.patch('prairie_apps.connect_notes.NotesDeltaSync', return_value=delta))
         stack.enter_context(mock.patch('prairie_apps.connect_tasks.sync_tasks', return_value='tasks: connected'))
         cal = stack.enter_context(mock.patch('prairie_apps.connect_calendar.sync_calendar',
@@ -147,6 +148,50 @@ class WatchTests(unittest.TestCase):
         cal = self.seams()
         self.run_watch(self.client(iter([{'revision': 5}, {'revision': 6}])), 2)
         self.assertEqual(cal.call_count, 2)
+
+    def test_a_notes_event_fetches_only_notes(self):
+        cal = self.seams(calendar=lambda **kw: 'calendar: connected')
+        self.run_watch(self.client(iter([{'revision': 5}, {'revision': 6, 'services': ['notes']},
+                                         {'revision': 7, 'services': ['photos', 'notes-layout']}])), 3)
+        self.assertEqual(cal.call_count, 1, 'only the first, whole pass reaches the calendar')
+        self.assertEqual(len(self.updates), 1, 'shared documents are not refetched for a personal page')
+        self.assertEqual(self.delta.run.call_count, 3)
+        self.assertEqual(sync._load_state(self.env)[self.scope + '|revision'], 7)
+        self.assertTrue(self.events[-1].endswith('after=6'))
+
+    def test_changes_that_were_all_this_devices_own_fetch_nothing(self):
+        cal = self.seams(calendar=lambda **kw: 'calendar: connected')
+        self.run_watch(self.client(iter([{'revision': 5}, {'revision': 6, 'services': []},
+                                         {'revision': 6, 'services': []}])), 3)
+        self.assertEqual((cal.call_count, self.delta.run.call_count), (1, 1))
+        self.assertTrue(self.events[-1].endswith('after=6'))
+
+    def test_any_other_service_or_a_stale_full_pull_runs_everything(self):
+        cal = self.seams(calendar=lambda **kw: 'calendar: connected')
+        self.run_watch(self.client(iter([{'revision': 5}, {'revision': 6, 'services': ['notes', 'world-clocks']},
+                                         {'revision': 7, 'services': ['*']}])), 3)
+        self.assertEqual(cal.call_count, 3)
+        state = sync._load_state(self.env)
+        state[self.scope + '|pulled-at'] = 0
+        sync._save_state(state, self.env)
+        self.run_watch(self.client(iter([{'revision': 8, 'services': ['notes']}])), 1)
+        self.assertEqual(cal.call_count, 4, 'the quarter-hourly full pull is kept')
+
+    def test_debounce_sends_once_quiet_and_keeps_passes_apart(self):
+        naps = []
+        stamps = iter([1, 2, 3, 3])
+        with mock.patch.object(sync, 'connect_data_directory', return_value=Path(self.tmp.name) / 'connect'):
+            sync._debounce(lambda: next(stamps), 2, 15, naps.append, lambda: 1000.0, self.env)
+            self.assertEqual(naps, [2, 2, 2], 'waits for one quiet interval after the last change')
+            sync._mark_pass(self.env)
+            naps.clear()
+            now = (Path(self.tmp.name) / 'connect' / 'pass-started').stat().st_mtime
+            sync._debounce(lambda: 9, 2, 15, naps.append, lambda: now + 5, self.env)
+            self.assertEqual(naps, [10, 2], 'the next pass waits out the spacing first')
+            naps.clear()
+            busy = iter(range(100))
+            sync._debounce(lambda: next(busy), 2, 0, naps.append, lambda: now + 99, self.env)
+            self.assertEqual(sum(naps), sync.DEBOUNCE_LONGEST_SECONDS, 'busy sources still go out')
 
     def test_invalid_cursor_never_overwrites_a_checkpoint(self):
         for value in (-1, True, '7', None):
