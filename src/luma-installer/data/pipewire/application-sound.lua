@@ -330,8 +330,9 @@ refusals:activate (Features.ALL, function (_, e)
 end)
 
 function refuse (client, node, kind, app, why, message)
-  log:info (client, string.format ("recording refused (%s, %s): %s", kind, tostring (app), why))
-  client:send_error (node ["bound-id"], -13, message or "recording needs the microphone permission")
+  message = message or "recording needs the microphone permission"
+  log:info (client, string.format ("recording refused (%s, %s): %s (%s)", kind, tostring (app), message, why))
+  client:send_error (node ["bound-id"], -13, message)
   if app ~= nil then
     refusals:set (0, app, "Spa:String:JSON", "{\"what\":\"microphone\"}")
   end
