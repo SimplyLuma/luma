@@ -385,7 +385,8 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
         arguments.extend(("--volume", f"{record['root']}:/app:ro,Z", "--workdir", "/app"))
     arguments.append(str(record["image"]))
     arguments.extend(shlex.split(str(record["command"])))
-    arguments.extend(runtime_policy.payload_arguments(record, bool(wayland)))
+    arguments.extend(runtime_policy.payload_arguments(record, bool(wayland),
+                                                      [*shlex.split(str(record["command"])), *(extra or [])]))
     arguments.extend(extra or [])
     if zone and not os.environ.get("TZ"):
         _follow_time_zone(instance, zone)
@@ -539,11 +540,11 @@ def _guarded(record: dict[str, object], arguments: list[str], env: dict[str, str
     # learn a flag existed. So try again at once, the publisher's own way,
     # before saying anything to anybody. If that works they simply see their
     # application, a beat later than usual.
-    ours = [a for a in arguments if a in runtime_policy.CHROMIUM_FLAGS]
+    ours = [a for a in arguments if runtime_policy.is_luma_flag(a)]
     if ours:
         runtime_policy.record_flag_backoff(application_id)
         launch_guard.journal_backoff(name, application_id, ours, failure)
-        publishers_own = [a for a in arguments if a not in runtime_policy.CHROMIUM_FLAGS]
+        publishers_own = [a for a in arguments if not runtime_policy.is_luma_flag(a)]
         status, seconds, stderr = launch_guard.run(
             publishers_own, env=env, capture=capture)
         retried = launch_guard.classify(status, seconds, stderr)

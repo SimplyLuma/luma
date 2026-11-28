@@ -134,7 +134,7 @@ class OverridingAPublishersCommandLine(unittest.TestCase):
             capsule_runtime.record_flag_backoff("rpm-example-1", "video-decode")
             flags = capsule_runtime.payload_arguments(record, wayland=True)
             self.assertIn("--ozone-platform=wayland", flags)
-            self.assertEqual(["--enable-features=WaylandWindowDecorations"],
+            self.assertEqual(["--enable-features=WaylandWindowDecorations,WebRtcPipeWireCamera"],
                              [f for f in flags if f.startswith("--enable-features=")])
 
             # An application that failed on the way up gets its publisher's own
