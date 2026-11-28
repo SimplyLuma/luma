@@ -72,7 +72,8 @@ impl Service {
         self.tx.send(Command::Bench { device, seconds, rate, reply }).await.map_err(failed)?;
         rx.await.map_err(failed)?.map_err(failed)
     }
-    /// "in": the pointer arrived on this device at (x, y); "home": it came back here. For the Shell's halo.
+    /// "in": the pointer arrived on this device at (x, y); "home": it came back here; "out": it left here.
+    /// For the Shell's halo.
     #[zbus(signal)]
     async fn crossed(emitter: &SignalEmitter<'_>, kind: &str, x: f64, y: f64) -> zbus::Result<()>;
     #[zbus(signal)]
