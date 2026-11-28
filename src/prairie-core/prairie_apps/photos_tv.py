@@ -934,9 +934,10 @@ class PhotosTV:
             state.append(_dot(source.state))
             state.append(_label(f"{source.word} · {source.seen}" if source.seen else source.word, valign=Gtk.Align.CENTER))
             card.append(state)
-            card.append(Gtk.Box(vexpand=True))
-            card.append(_label(str(len(lib.held_by(source.id))), "phtv-src-big"))
-            card.append(_label("PHOTOGRAPHS", "phtv-src-unit"))
+            big = _box(vertical=True, vexpand=True, valign=Gtk.Align.END)   # the count sits at the card's foot
+            big.append(_label(str(len(lib.held_by(source.id))), "phtv-src-big"))
+            big.append(_label("PHOTOGRAPHS", "phtv-src-unit"))
+            card.append(big)
             own = len(lib.only_on(source.id))
             card.append(_label(f"{own} live only here" if own else "Every one has a copy elsewhere", "phtv-src-only",
                                ellipsize=Pango.EllipsizeMode.END))
@@ -1340,8 +1341,8 @@ class PhotosTV:
             if self.view is None and self.slides is None and focused is not None and hasattr(focused, "set_tv_focus"):
                 focused.set_tv_focus(True)
             return
-        focused = self.focus.focused
-        if focused is not None and hasattr(focused, "set_tv_focus"):
+        focused = self.focus.focused   # one bright thing: the page's focus steps back (a tab keeps its key)
+        if focused is not None and hasattr(focused, "set_tv_focus") and self.focus.group_of(focused) != "tabs":
             focused.set_tv_focus(False)
         lib = self.lib
         u = self.stage.unit or 1.0

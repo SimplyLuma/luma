@@ -72,6 +72,19 @@ class Room(unittest.TestCase):
         self.assertLess(sum(room) / len(room), sum(pixels) / len(pixels))
 
 
+class Grade(unittest.TestCase):
+    def test_grade_matrix_is_css_saturate_then_brightness(self):
+        from luma_appkit.tv_media import grade_matrix
+        identity, offset = grade_matrix(1.0, 1.0)
+        self.assertAlmostEqual(identity.get_value(0, 0), 1.0, places=5)
+        self.assertAlmostEqual(identity.get_value(1, 0), 0.0, places=5)
+        grey, _ = grade_matrix(0.0, 0.5)            # grey at half brightness: every channel the same
+        for row in range(3):
+            self.assertAlmostEqual(grey.get_value(0, row), 0.213 * 0.5, places=5)
+            self.assertAlmostEqual(grey.get_value(1, row), 0.715 * 0.5, places=5)
+        self.assertEqual((offset.get_x(), offset.get_w()), (0.0, 0.0))
+
+
 class Equalizer(unittest.TestCase):
     def test_bars_rise_and_fall_between_low_and_full(self):
         low = TV["media"]["equalizer"]["low"]
@@ -108,6 +121,23 @@ class Widgets(unittest.TestCase):
         self.assertGreater(cover.get_height(), cover.get_width())
         cover.set_tv_focus(True)
         self.assertTrue(cover._focused)
+
+    def test_cover_overlays_sit_on_the_art_and_the_grade_is_kept(self):
+        from luma_appkit.tv_media import TvCover
+        cover = TvCover(shape="landscape", title="Trip")
+        badge = Gtk.Box(halign=Gtk.Align.START, valign=Gtk.Align.END, width_request=40, height_request=20)
+        cover.add_overlay(badge)
+        cover.set_grade(0.28, 0.42)
+        self.stage.place(cover, left=96, top=190)
+        self.window.present()
+        self.settle()
+        u = self.stage.unit
+        ok, bounds = badge.compute_bounds(cover)
+        self.assertTrue(ok)
+        self.assertAlmostEqual(bounds.get_y() + bounds.get_height(), round(225 * u), delta=1)   # the art's foot
+        self.assertEqual(cover._grade, (0.28, 0.42))
+        cover.set_grade()
+        self.assertIsNone(cover._grade)
 
     def test_pill_hides_until_a_track_and_caps_its_width(self):
         from luma_appkit.tv_media import TvNowPlayingPill

@@ -373,6 +373,53 @@ class Widgets(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_DISPLAY, "needs a display")
+class TransportAndDrop(unittest.TestCase):
+    """A full-screen activity's two-row bar, and a picker's drop list."""
+
+    def test_transport_is_wide_only_with_a_track_and_grows_a_section(self):
+        from luma_appkit.tv_parts import TvTransportBar
+        bar = TvTransportBar("Slideshow")
+        self.assertFalse(bar.shown)
+        self.assertEqual(bar.get_opacity(), 0.0)
+        bar.set_title("Writing at home")
+        bar.set_time("1 of 35")
+        bar.set_track(0.5)
+        self.assertTrue(bar.has_css_class("tv-transport-wide"))
+        self.assertEqual(bar.get_halign(), Gtk.Align.FILL)
+        bar.set_track(None)
+        self.assertFalse(bar.has_css_class("tv-transport-wide"))
+        self.assertEqual(bar.get_halign(), Gtk.Align.CENTER)
+        round_item = bar.add_item(icon="skip-back", label_for="Previous", round=True)
+        main = bar.add_item(icon="play", label_for="Play", main=True)
+        self.assertTrue(round_item.has_css_class("tv-ab-round"))
+        self.assertTrue(main.has_css_class("tv-ab-main"))
+        main.set_tv_focus(True)
+        self.assertTrue(main.has_css_class("tv-key"))
+        bar.set_section(Gtk.Label(label="Where it lives"))
+        self.assertTrue(bar.section_slot.get_visible())
+        bar.set_section(None)
+        self.assertFalse(bar.section_slot.get_visible())
+        bar.clear_items()
+        self.assertIsNone(bar.acts.get_first_child())
+
+    def test_drop_lists_choices_with_counts_and_one_tick(self):
+        from luma_appkit.tv_parts import TvDrop, TvPick
+        pick = TvPick("Everywhere", icon="images")
+        pick.set_tv_focus(True)
+        self.assertTrue(pick.has_css_class("tv-key"))
+        self.assertFalse(pick.has_css_class("tv-well"))
+        drop = TvDrop()
+        everywhere = drop.add_option("Everywhere", icon="images", count="44", selected=True)
+        drop.add_separator()
+        card = drop.add_option("Only on Field Card", icon="sd-card", count="9")
+        self.assertEqual(drop.options, [everywhere, card])
+        ticks = [row.get_last_child().get_opacity() for row in drop.options]
+        self.assertEqual(ticks, [1.0, 0.0])
+        card.set_tv_focus(True)
+        self.assertTrue(card.has_css_class("tv-key"))
+
+
+@unittest.skipUnless(HAS_DISPLAY, "needs a display")
 class BarCluster(unittest.TestCase):
     """Start's pause menu, from inside an app: the bar's clock is reachable and opens the quick panel."""
 
