@@ -49,8 +49,19 @@ def unpack(data):
     return json.loads(text)
 
 
+TRACE = os.environ.get('VIOLA_TAB_SYNC_TRACE') == '1'
+# A test document instead of the person's "tabs" (probes only; never the default).
+if os.environ.get('VIOLA_TAB_SYNC_DOCUMENT', '').startswith('tabs-probe-'):
+    DOCUMENT = os.environ['VIOLA_TAB_SYNC_DOCUMENT']
+
+
 def log(message):
     print('VIOLA_TAB_SYNC ' + message, flush=True)
+
+
+def trace(event, **fields):
+    if TRACE:
+        log(f'{event} t={time.time() * 1000:.0f} ' + ' '.join(f'{k}={v}' for k, v in fields.items()))
 
 
 class TabSync:
@@ -204,6 +215,7 @@ class TabSync:
                 return
             if answer.get('applied'):
                 self.stats['applies'] += 1
+                trace('applied', tabs=len(extract(projected)['t']))
                 self.model.applied(projected)
                 self.seen_revision = answer.get('revision')
                 self._save_soon()
@@ -223,6 +235,7 @@ class TabSync:
 
     # ------------------------------------------------------------ changes out
     def _local_changes(self, changed):
+        trace('local', entries=len(changed))
         self.unsent |= changed
         self.uncommitted |= changed
         self.durable_dirty = True
@@ -309,6 +322,7 @@ class TabSync:
             return
         changed = self.model.merge(remote)
         if changed:
+            trace('received', entries=len(changed))
             self.stats['received'] += 1
             self._save_soon()
             self._schedule()
