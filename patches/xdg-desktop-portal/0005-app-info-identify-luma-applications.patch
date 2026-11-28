@@ -718,7 +718,7 @@ index 0000000..44c6516
 +                "SaveFiles",
 +                parent_window="",
 +                title="Test",
-+                options={"files": [b"one.txt\0", b"two.txt\0"]},
++                options={"files": dbus.Array([dbus.ByteArray(b"one.txt\0"), dbus.ByteArray(b"two.txt\0")], signature="ay")},
 +            )
 +            assert response.response == 0
 +            uris = [str(uri) for uri in response.results["uris"]]
