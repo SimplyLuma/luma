@@ -21,7 +21,7 @@ luma-glide stop                         end every session
 luma-glide bench DEVICE [SECS] [HZ]     synthetic motion to DEVICE, then the latency report
 ```
 
-The Shell's half (edge bulge, "What are we connecting to?", the session pills) is gnome-shell patch 0412.
+The Shell's half (edge bulge, "What are we connecting to?", the session pills) is gnome-shell patch 0413.
 
 Tests: `cargo test`; `tests/two-shells.sh BINARY` runs two headless Mutters in containers, pushes a virtual pointer
 through A's armed edge and checks B's injection (keys, buttons, motion, coming home).

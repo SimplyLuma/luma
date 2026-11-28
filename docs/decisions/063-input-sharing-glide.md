@@ -63,7 +63,7 @@ Someone on the couch has a laptop on their lap, a tablet to the right and the TV
 
 - `src/luma-glide`: a Rust user service, D-Bus activated (`org.projectluma.Glide1`: `Start(device, edge)`, `Stop`, `Status`, `Peers`, `Stats`, `StateChanged`). It is one static binary of about 2.5 MB, used for both roles.
 - `luma-connect-sync`: `glide.py` (the zone, offers, `PublishGlideOffer`, `GlidePeers`, `GlidePeersChanged`).
-- GNOME Shell patch 0412, `js/ui/lumaGlide.js`: pressure barriers, the bulge, the card, the nudge, and the island pills. It follows the Design Center reference `mockups/glide/` (design-center ff19e7b).
+- GNOME Shell patch 0413, `js/ui/lumaGlide.js`: pressure barriers, the bulge, the card, the nudge, and the island pills. It follows the Design Center reference `mockups/glide/` (design-center ff19e7b).
 - gnome-control-center: the two switches on the Sync page.
 - Phones on phoc (wlroots) need a second injection backend (`zwlr_virtual_pointer_v1`, `zwp_virtual_keyboard_v1`) in the same daemon.
 
