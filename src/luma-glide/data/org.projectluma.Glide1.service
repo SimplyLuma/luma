@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Glide1
+Exec=/usr/libexec/luma-glide daemon
+SystemdService=luma-glide.service

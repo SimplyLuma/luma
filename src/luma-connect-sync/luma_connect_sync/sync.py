@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, apps_used, appdata, camera, portal_secrets, profile, sessions, settings_sync
+from . import apps, apps_used, appdata, camera, glide, portal_secrets, profile, sessions, settings_sync
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -124,6 +124,7 @@ class Sync:
         self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device,
                                            lambda: self.devices(fresh=False))   # as of the last cycle: no request per publish
         self.cameras = camera.Cameras(self.engine, self.account, self.local, registration.device, self.devices, self.keystore)
+        self.glide = glide.Glide(self.engine, self.account, registration.device, self.devices)
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
         self._watcher = None
         self.events: list[tuple[str, tuple]] = []
@@ -352,6 +353,9 @@ class Sync:
             return self._record("up_to_date", "", seconds=round(time.time() - started, 2), requests=requests)
 
     def _light(self, *, listing: dict, seq: int, started: float, requests_at_start: int) -> dict:
+        glide_zone = self.engine.zone_id(glide.ZONE)
+        if self._listing is not None and listing.get(glide_zone) != self._listing.get(glide_zone):
+            self.emit("GlidePeersChanged")     # luma-glide reads the offers itself (GlidePeers)
         self.engine.listing_fresh = True
         try:
             self.sessions.refresh()
@@ -371,13 +375,13 @@ class Sync:
                             requests=self.hub.requests - requests_at_start)
 
     def _only_light_zones_changed(self) -> bool:
-        """Every zone with something new since this device last read it is the Continue zone or a settings zone,
+        """Every zone with something new since this device last read it is the Continue zone, the Glide zone or a settings zone,
         nothing changed here, and the sequence moved because of one (not a join, a device or a key change)."""
         if self.idle_local_changed():
             return False
         if self._listing is None:
             return False                    # the first cycle of this process looks at everything
-        light = {self.engine.zone_id(sessions.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
+        light = {self.engine.zone_id(sessions.ZONE), self.engine.zone_id(glide.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
                                                        for k in ("shared", *settings_sync.CLASSES)}
         changed = {zone for zone, seq in self._listed().items() if self._listing.get(zone) != seq}
         changed |= set(self._listing) - set(self._listed())
