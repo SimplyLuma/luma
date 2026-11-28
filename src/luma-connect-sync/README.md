@@ -99,6 +99,7 @@ JSON shapes is `data/org.projectluma.ConnectSync1.xml`. Settings, the shell
 (approval card, status island), Valet and the launcher use it:
 
 - state: `GetState`, `SetEnabled`, `SetCategory`, `SyncNow`, signal `StateChanged`
+- the dock: `GetDock`, `SetDock` ("Use the same dock as your other computers": the dock's apps, position and look follow a dock group, computers, phones, tablets or TVs; off keeps this device's own; turning it back on asks which dock to keep when they differ)
 - turning on: `BeginSetup` (words and three positions to check), `FinishSetup`, `CancelSetup`, `RevealRecoveryKey` (polkit `org.projectluma.connect-sync.reveal-recovery-key`)
 - this device joining: `RequestJoin`, `GetJoin`, `CancelJoin`, `JoinWithRecoveryKey`, signal `JoinChanged`
 - other devices joining: `ListJoinRequests`, `ApproveJoin`, `DenyJoin`, signals `JoinRequested`, `JoinCleared`

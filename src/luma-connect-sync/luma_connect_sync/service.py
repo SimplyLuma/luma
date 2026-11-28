@@ -383,7 +383,18 @@ class Service(OverviewMethods):
             self.portal.flush()
 
     def m_SetCategory(self, _sender, category, on):
-        self.sync.set_setting(category=category, on=on)
+        if category == "dock":
+            self.sync.set_dock(on)          # turning it back on asks which dock to keep when they differ
+        else:
+            self.sync.set_setting(category=category, on=on)
+        self.wake.set()
+        return None
+
+    def m_GetDock(self, _sender):
+        return self._json(self.sync.dock())
+
+    def m_SetDock(self, _sender, on, keep):
+        self.sync.set_dock(on, keep)
         self.wake.set()
         return None
 
