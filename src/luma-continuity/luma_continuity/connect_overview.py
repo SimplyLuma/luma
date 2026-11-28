@@ -95,6 +95,12 @@ def device_header(device: dict, now: float | None = None) -> dict:
     return {"name": device["name"], "icon": icon(device), "me": bool(device.get("this_device")), "lines": [first, second]}
 
 
+def tv_device_line(device: dict, here: str = "this TV", now: float | None = None) -> str:
+    """A device page's one line on a TV: kind · CPU · arch · seen (or "this TV" for the TV itself)."""
+    when = here if device.get("this_device") else seen(device, now).lower()
+    return " · ".join(x for x in (kind(device), device.get("cpu") or device.get("model"), arch(device), when) if x)
+
+
 def issues(state: dict, categories: list[dict], devices: list[dict]) -> list[dict]:
     """Needs a look, most important first: plain words and one action each (k: bad | warn | wait)."""
     names = {d["device"]: d["name"] for d in devices}

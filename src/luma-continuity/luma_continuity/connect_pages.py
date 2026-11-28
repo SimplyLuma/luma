@@ -313,6 +313,8 @@ class OverviewMixin:
                     return      # no Connect Sync here (or not signed in): the places Connect had stay
                 answers["storage"] = answers["storage"] or {"used": 0, "quota": 0, "kinds": []}
                 answers["progress"] = answers["progress"] or {"items": []}
+                if self.ov is None and self.ov_tv():
+                    self.panel = "home"     # a TV opens on Overview (tv.html)
                 self.ov = answers
                 self._update()
         for key, interface, method in calls:
@@ -349,11 +351,13 @@ class OverviewMixin:
         if item is not None and item.get("available", True) and not any(r["id"] == "clipboard" for r in rows):
             me = self._ov_me()["device"]
             on = bool(item.get("enabled"))
-            peers = {d["device"]: "ok" if on else None for d in self.ov["devices"] if d.get("form") in {"phone", "laptop", "desktop", "tablet"}}
+            forms = {"phone", "laptop", "desktop", "tablet"}      # Connect1 passes copied text between these, never a TV
+            peers = {d["device"]: "ok" if on else None for d in self.ov["devices"] if d.get("form") in forms}
+            here = ("ok" if on else "own") if self._ov_me().get("form", "laptop") in forms else "na"
             clip = {"id": "clipboard", "group": "between", "group_name": "Between devices", "name": "Clipboard", "owner_app": None,
                     "engine": "connect1", "enabled": on, "state": "ok" if on else "own", "last_success_at": None,
                     "item_count": None, "waiting_count": None, "problem": None,
-                    "devices": {**{d["device"]: "na" for d in self.ov["devices"]}, **peers, me: "ok" if on else "own"},
+                    "devices": {**{d["device"]: "na" for d in self.ov["devices"]}, **peers, me: here},
                     "line": "On" if on else "Off"}
             at = next((n for n, r in enumerate(rows) if r["id"] == "continue"), len(rows))
             rows.insert(at, clip)
@@ -371,6 +375,9 @@ class OverviewMixin:
     def ov_rows(self) -> list[tuple]:
         """(key, title, icon, trailing) for the sidebar's places under the account: Overview, then every device."""
         out = [("home", "Overview", "cloud", ("count", len(self._ov_issues())))]
+        if self.ov_tv():
+            # On a TV the account card is the island's row after Overview (tv.html), the devices after a hairline.
+            out.append(("account", self._account_name(), "user", (None, None)))
         for device in self.ov["devices"]:
             out.append((f"dev:{device['device']}", device["name"], V.icon(device),
                         ("me", None) if device.get("this_device") else ("online", None) if V.online(device) else (None, None)))
@@ -902,11 +909,13 @@ class OverviewMixin:
             self._ov_settings("sync")
 
     def ov_page(self, place: str) -> Gtk.Widget:
+        if self.ov_tv():
+            return self.tv_page(place)
         page = (self.ov_account_page() if place == "account" else self.ov_device_page(place[4:]) if place.startswith("dev:")
                 else self.ov_home_page())
         GLib.idle_add(lambda: (self.ov_bar(), False)[1])
         return page
 
     def ov_key(self) -> str:
-        return json.dumps([self.ov_place, self.ov_selected, self.ov_busy, self.syncing_now, self._ov_mode(), self.ov,
+        return json.dumps([self.ov_place, self.ov_selected, self.ov_busy, self.syncing_now, self._ov_mode(), self.ov_tv(), self.ov,
                            int(time.time() // 60)], sort_keys=True, default=str)
