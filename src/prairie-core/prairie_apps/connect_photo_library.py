@@ -553,6 +553,7 @@ class Library:
 
     def _empty(self, sha: str, catalog) -> list[str]:
         failed = []
+        asset = self.photos[sha]["asset"]
         for copy in self.photos[sha]["copies"]:
             try:
                 if copy["trashed"] and copy["id"] and catalog is not None:
@@ -563,6 +564,11 @@ class Library:
                     info.unlink(missing_ok=True)
             except (OSError, ValueError, KeyError) as error:
                 failed.append(f"empty ({error})")
+        if asset and catalog is not None:
+            # photos_backend leaves an orphaned asset's adjustments behind.
+            with _writing(self.database) as connection:
+                connection.execute("DELETE FROM metadata WHERE key=? AND NOT EXISTS(SELECT 1 FROM assets WHERE id=?)",
+                                   (f"photos.adjustments.{asset}", asset))
         return failed
 
     def index(self) -> int:
