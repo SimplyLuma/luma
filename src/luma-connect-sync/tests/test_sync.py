@@ -121,11 +121,13 @@ class CryptoTests(unittest.TestCase):
         words = crypto.recovery_words(entropy)
         self.assertEqual(len(words), 24)
         self.assertEqual(crypto.recovery_entropy(crypto.normalise_words(" ".join(w.upper() for w in words))), entropy)
-        swapped = words[:]
+        # Two words swapped fail the checksum. With random words that fails only 255 times in 256, so a fixed key
+        # whose swap is known to be caught.
+        fixed = crypto.recovery_words(bytes(range(32)))
+        swapped = fixed[:]
         swapped[0], swapped[1] = swapped[1], swapped[0]
-        if swapped != words:
-            with self.assertRaises(crypto.CryptoError):
-                crypto.recovery_entropy(swapped)
+        with self.assertRaises(crypto.CryptoError):
+            crypto.recovery_entropy(swapped)
         with self.assertRaises(crypto.CryptoError):
             crypto.recovery_entropy(words[:23])
 
