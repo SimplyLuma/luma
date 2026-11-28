@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.15%{?dist}
+Release:        1.luma.16%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -98,7 +98,7 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_datadir}/luma/sync/
 
 %changelog
-* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.16
 - Settings are instant: the service starts with the session, and a synced
   setting changed here goes out 300 ms after the person stops (2 s at
   most), on its own, without the apps and app data pass. One from another
