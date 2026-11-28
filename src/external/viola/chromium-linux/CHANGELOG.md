@@ -7,8 +7,10 @@
   out of the field and back after the guard had cleared; the edit in
   progress is now restored on that focus-enter. Host release native55,
   engines native52 (x86) and native53 (ARM) unchanged.
-- The Flatpak may talk to the session manager, so a playing video keeps
-  the screen awake.
+- A playing video keeps the screen awake. Inside the Flatpak the engine's
+  wake lock goes through the desktop portal's Inhibit (engine patch 0012),
+  so the app needs no session manager access. Engines native56 (x86) and
+  native57 (ARM).
 
 ## 2026-11-24
 

@@ -20,8 +20,7 @@
     "--talk-name=org.projectluma.ViolaHost1",
     "--talk-name=org.projectluma.ApplicationDirectory1",
     "--talk-name=org.project_luma.ShellState1",
-    "--talk-name=org.freedesktop.portal.Flatpak",
-    "--talk-name=org.gnome.SessionManager"
+    "--talk-name=org.freedesktop.portal.Flatpak"
   ],
   "modules": [
     {
