@@ -256,7 +256,7 @@ class Service(OverviewMethods):
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
-                     "ContinueOfferChanged": "()", "CamerasChanged": "()"}[name]
+                     "ContinueOfferChanged": "()", "CamerasChanged": "()", "GlidePeersChanged": "()"}[name]
         self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
         return False
 
@@ -681,6 +681,18 @@ class Service(OverviewMethods):
             cycle.restore_zone(owner, app, label, int(epoch))
         self.wake.set()
         return None
+
+    # Glide (glide.py, ADR-063): luma-glide offers itself and reads which devices it may reach. Not TRUSTED_ONLY:
+    # sandboxed apps are refused like everywhere; an unsandboxed program of the person's could read the keystore anyway.
+    def m_PublishGlideOffer(self, _sender, port, key):
+        return GLib.Variant("(s)", (self.sync.glide.publish(int(port), bytes(key)),))
+
+    def m_WithdrawGlideOffer(self, _sender):
+        self.sync.glide.withdraw()
+        return None
+
+    def m_GlidePeers(self, _sender):
+        return self._json(self.sync.glide.peers())
 
     # Continuity Camera (camera.py)
     def _cameras_changed(self) -> None:
