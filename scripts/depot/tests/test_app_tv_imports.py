@@ -10,13 +10,16 @@ SCRIPT = ROOT / 'scripts/depot/app-tv-imports.py'
 
 
 class AppTvImports(unittest.TestCase):
-    def run_on(self, files):
+    def run_on(self, files, tv=True):
         with tempfile.TemporaryDirectory() as tmp:
-            site = Path(tmp, 'python3.14/site-packages')
+            site = Path(tmp, 'lib/python3.14/site-packages')
             for name, text in files.items():
                 path = site / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text)
+            entry = Path(tmp, 'share/applications/org.example.App.desktop')
+            entry.parent.mkdir(parents=True)
+            entry.write_text('[Desktop Entry]\nType=Application\nName=App\n' + ('X-Luma-TV=true\n' if tv else ''))
             return subprocess.run([sys.executable, '-B', '-c', SCRIPT.read_text(), tmp],
                                   capture_output=True, text=True)
 
@@ -33,8 +36,13 @@ class AppTvImports(unittest.TestCase):
         r = self.run_on({**kit, 'apps/__init__.py': '',
                          'apps/photos_tv.py': 'from kit import tokens\nT = tokens.TV["photos"]\n'})
         self.assertEqual(r.returncode, 1)
-        self.assertIn('apps.photos_tv does not import', r.stderr)
+        self.assertIn('apps.photos_tv (org.example.App.desktop) does not import', r.stderr)
         self.assertIn("KeyError: 'photos'", r.stderr)
+
+    def test_only_tv_apps_are_checked(self):
+        r = self.run_on({'apps/__init__.py': '', 'apps/photos_tv.py': 'raise KeyError("photos")\n'}, tv=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('not a TV app', r.stdout)
 
     def test_no_tv_modules(self):
         self.assertEqual(self.run_on({'apps/__init__.py': '', 'apps/clock.py': ''}).returncode, 0)
