@@ -275,5 +275,17 @@ class DockSyncTests(Base):
         self.assertEqual(self.get(self.sd, EDGE), "'left'")
 
 
+class DockWordsTests(unittest.TestCase):
+    def test_every_settings_category_has_words_for_the_undo_notice(self) -> None:
+        """The notice for a pass that changed what you see names its categories (settings_choice.WORDS, sorted by it):
+        a category without words there would stop the pass."""
+        try:
+            from luma_connect_sync import settings_choice
+        except ImportError:
+            self.skipTest("no undo notice in this tree")
+        for category in settings_sync.CATEGORIES:
+            self.assertIn(category, settings_choice.WORDS)
+
+
 if __name__ == "__main__":
     unittest.main()
