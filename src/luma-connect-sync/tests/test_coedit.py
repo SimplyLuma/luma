@@ -81,6 +81,7 @@ class Devices(unittest.TestCase):
 
     def test_only_listed_apps_and_sane_ids(self):
         coedit.check_doc(APP, "6407837d-aaaa")
+        coedit.check_doc("com.rhyme.viola", "tabs")
         with self.assertRaises(PermissionError):
             coedit.check_doc("org.example.Spy", "6407837d")
         with self.assertRaises(PermissionError):
