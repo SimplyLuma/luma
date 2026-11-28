@@ -76,6 +76,8 @@ add-packages:
   - libnumbertext
   - libreoffice-opensymbol-fonts
   - poppler-glib
+  # Yjs CRDT bindings for Notes live co-editing
+  - python3-pycrdt
 
 cleanup-replace:
   # Fedora deletes every non-English locale and dictionary and leaves dangling

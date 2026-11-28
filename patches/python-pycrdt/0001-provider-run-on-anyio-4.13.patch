@@ -1,0 +1,69 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] Provider: run on anyio 4.13
+
+Provider awaited the TaskHandle that TaskGroup.start_soon() returns from
+anyio 4.14. Fedora 44 ships anyio 4.13, where start_soon() returns None and
+anyio has no TaskHandle, so importing pycrdt failed. The update sender now
+sets an Event when it finishes, and __aexit__ waits for that Event. Nothing
+else in pycrdt needs 4.14, so the requirement floor is 4.13.
+
+Drop this once Fedora ships anyio >= 4.14.
+---
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -31,7 +31,7 @@
+ ]
+ 
+ dependencies = [
+-    "anyio >=4.14.0,<5.0.0",
++    "anyio >=4.13.0,<5.0.0",
+ ]
+ 
+ [dependency-groups]
+--- a/python/pycrdt/_provider.py
++++ b/python/pycrdt/_provider.py
+@@ -9,7 +9,6 @@
+     TASK_STATUS_IGNORED,
+     Event,
+     Lock,
+-    TaskHandle,
+     create_task_group,
+ )
+ from anyio.abc import TaskGroup, TaskStatus
+@@ -112,7 +111,7 @@
+         self._start_lock = Lock()
+         self._task_group: TaskGroup | None = None
+         self._events: UnsubscribableStream[TransactionEvent] | None = None
+-        self._updates_task: TaskHandle[None] | None = None
++        self._updates_done: Event | None = None
+ 
+     async def _run(self):
+         async for message in self._channel:
+@@ -164,8 +163,8 @@
+             try:
+                 assert self._events is not None
+                 self._events.unsubscribe()
+-                assert self._updates_task is not None
+-                await self._updates_task
++                assert self._updates_done is not None
++                await self._updates_done.wait()
+             except BaseException:
+                 await self.stop()
+                 await self._exit_stack.__aexit__(*exc_info())
+@@ -195,7 +194,15 @@
+         async with self._start_lock:
+             async with self._get_or_create_task_group() as self._task_group:
+                 self._events = self._doc.events()
+-                self._updates_task = self._task_group.start_soon(self._send_updates)
++                updates_done = self._updates_done = Event()
++
++                async def send_updates() -> None:
++                    try:
++                        await self._send_updates()
++                    finally:
++                        updates_done.set()
++
++                self._task_group.start_soon(send_updates)
+                 task_status.started()
+                 self.started.set()
+                 self._task_group.start_soon(self._run)
