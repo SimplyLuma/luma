@@ -67,7 +67,8 @@ def trace(event, **fields):
 class TabSync:
     def __init__(self, profile, windows, bus=None):
         self.windows = windows
-        self.path = Path(profile) / 'Default' / 'Viola' / STATE_FILE
+        name = STATE_FILE if DOCUMENT == 'tabs' else STATE_FILE.replace('.json', f'-{DOCUMENT}.json')
+        self.path = Path(profile) / 'Default' / 'Viola' / name
         saved = self._load()
         self.model = Model(saved.get('device') or secrets.token_hex(6), state=saved.get('state'),
                            shadow=saved.get('shadow'))
