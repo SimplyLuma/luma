@@ -4,6 +4,9 @@
 The data mirrors the Design Center mockup's (mockups/apps/connect/data.js: fictional devices and counts) as
 ConnectSync1.GetState and the Overview interface would answer, so the comparison measures layout, not content.
 LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account. Nothing talks to D-Bus or the network.
+
+With LUMA_POSTURE=tv (scenario connect-app-tv, mockups/apps/connect/tv.html) the window is this TV ("Living room
+TV", as tv.html sets it): home (the remote on Sync now), fold and tv (a device's page, the remote on its island row).
 """
 from __future__ import annotations
 
@@ -16,7 +19,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 Gio.DBusProxy.new_for_bus = staticmethod(lambda *a, **k: None)
 from luma_continuity import application as A, cloud_sync  # noqa: E402
@@ -37,6 +40,11 @@ DEVICES = [
     {"device": "tv", "name": "Living room TV", "class": "tv", "form": "tv", "cpu": "Raspberry Pi 5", "arch": "aarch64",
      "model": None, "os": {"name": "Luma", "version": "2026.11.24"}, "this_device": False, "last_seen": NOW - 26 * 60 * MIN, "online": None},
 ]
+TV = os.environ.get("LUMA_POSTURE") == "tv"
+if TV:
+    # tv.html: this TV is "me" (seen now), the Dell another device seen 2 min ago.
+    DEVICES[0].update(this_device=False)
+    DEVICES[3].update(this_device=True, last_seen=NOW, online=True)
 IDS = [d["device"] for d in DEVICES]
 
 
@@ -74,7 +82,7 @@ STATE = {"state": "attention", "member": True, "last_sync": NOW - 2 * MIN, "reco
 STORAGE = {"used": 1615264047, "quota": 10737418240, "measured": True,
            "kinds": [{"kind": "things", "bytes": 920 * 2 ** 20}, {"kind": "app_data", "bytes": 520 * 2 ** 20},
                      {"kind": "settings", "bytes": 180 * 2 ** 20}]}
-CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "device": {"id": "dell"}, "devices": [],
+CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "device": {"id": "tv" if TV else "dell"}, "devices": [],
          "profile": {"name": "Nick", "email": "nick@example.com", "email_verified": True, "email_verified_by": "Google",
                      "sign_in": {"method": "google", "name": "Google"}},
          "services": []}
@@ -87,14 +95,18 @@ def build(app: Adw.Application) -> None:
     theme.add_search_path(str(Path(A.__file__).resolve().parents[1] / "data" / "icons"))
     which = os.environ.get("LUMA_CONFORM_CONNECT_STATE", "home")
     window = A.ConnectWindow(app)
-    window.set_default_size(1180, 820)
+    window.set_default_size(*((1920, 1080) if TV else (1180, 820)))
     window.state = {"account_status": "signed_out", "enabled": True,
                     "companion_devices": [{"fingerprint": "fold", "name": "Pixel 9 Pro Fold", "reachable": True}],
                     "sync": {"items": [{"id": "clipboard", "label": "Clipboard", "enabled": True, "available": True}]}}
     window.cloud = CLOUD
     window.ov = {"state": STATE, "devices": DEVICES, "categories": CATEGORIES, "storage": STORAGE, "progress": {"items": []}}
     window._update()
-    if which == "device":
+    if TV and which in ("fold", "tv"):
+        # ?place=dev:<id>: that device's page, the remote on its row in the island.
+        window.ov_go(f"dev:{which}")
+        GLib.timeout_add(400, lambda: (window.set_focus_visible(True), window.rows[f"dev:{which}"].grab_focus(), False)[2])
+    elif which == "device":
         window.ov_go("dev:surface")
     elif which == "account":
         window.ov_go("account")

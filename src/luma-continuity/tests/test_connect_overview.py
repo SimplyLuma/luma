@@ -51,6 +51,13 @@ class OverviewWords(unittest.TestCase):
         line = V.storage_line({"used": 1618461597, "quota": 10737418240, "kinds": [{"kind": "app_data", "bytes": 545259520}]})
         self.assertEqual((line["used"], line["quota"], line["kinds"][0][:2]), ("1.5 GB", "10 GB", ("App data", "520 MB")))
 
+    def test_tv_device_line(self):
+        other, me = DEVICES
+        self.assertEqual(V.tv_device_line(me, "this TV", NOW), "Computer · Intel(R) Core(TM) Ultra X7 358H · x86-64 · this TV")
+        self.assertEqual(V.tv_device_line(other, "this TV", NOW), "Computer · seen 48 min ago")
+        tv = {**other, "form": "tv", "cpu": "Raspberry Pi 5", "arch": "aarch64", "this_device": True}
+        self.assertEqual(V.tv_device_line(tv, "this TV", NOW), "TV · Raspberry Pi 5 · ARM · this TV")
+
 
 if __name__ == "__main__":
     unittest.main()

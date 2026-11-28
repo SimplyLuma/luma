@@ -47,6 +47,7 @@ except ImportError:  # an older kit: links open in the browser, and parts are no
     def set_code_field(_field,**_kw):pass
 from .phone_contract import BUS,PATH
 from .connect_pages import OverviewMixin,style as overview_style
+from .connect_tv_pages import TvPagesMixin
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
 from .connect_view import (COUNT_WORDS,device_icon,discoverable_subtitle,profile_subtitles,provider_name,
@@ -571,7 +572,7 @@ STYLE='''
 '''
 
 
-class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
+class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
     def __init__(self,application):
         handheld=AppContext.from_environment().presentation is PresentationMode.FULLSCREEN
         super().__init__(application=application,app_id=APP_ID,title='Luma Connect',
@@ -589,7 +590,8 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.set_body(self.toasts)
         self.connect('close-request',self._close)
         # Copy and the phone actions follow the posture (TV or not) live.
-        self.connect('notify::tv-posture',lambda *_:self.shape is not None and (setattr(self,'shape',None),self._update()))
+        self.connect('notify::tv-posture',lambda *_:self.shape is not None and not (self.shape=='account' and getattr(self,'built_tv',None)==self.ov_tv())
+                     and (setattr(self,'shape',None),self._update()))
         self.breakpoint=Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 639px'))
         self.breakpoint.connect('apply',lambda *_:self._layout_changed(True))
         self.breakpoint.connect('unapply',lambda *_:self._layout_changed(False))
@@ -849,7 +851,10 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         a page under Overview."""
         from luma_appkit import ActionCenter,SidebarToggle,ToastHost,TextButton
         self.title_bar.set_visible(not self.handheld)
-        self.sidebar=NavigationSidebar(variant='places');self.sidebar.set_name('cn-sidebar');self.sidebar.add_css_class('cn-side')
+        tv=self.built_tv=self.ov_tv();self.tv_style()
+        # On a TV the kit's frame lifts the sidebar into the floating island: plain destinations, a section a hairline.
+        self.sidebar=NavigationSidebar() if tv else NavigationSidebar(variant='places')
+        self.sidebar.set_name('cn-sidebar');self.sidebar.add_css_class('cn-side')
         self.rows={}
         self.account_card=Gtk.Button();self.account_card.add_css_class('cn-me')
         self.account_card.connect('clicked',lambda *_:self.ov_go('account') if self.ov else self.select_panel('account'))
@@ -868,23 +873,34 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.places_button=Gtk.Button(halign=Gtk.Align.START,valign=Gtk.Align.START,visible=False,tooltip_text='Places')
         self.places_button.add_css_class('cn-float');self.places_button.add_css_class('places')
         self.places_button.update_property([Gtk.AccessibleProperty.LABEL],['Places'])
-        self.places_button.connect('clicked',lambda *_:self.sidebar_toggle.toggle())
+        self.places_button.connect('clicked',lambda *_:self.sidebar_toggle is not None and self.sidebar_toggle.toggle())
         overlay.add_overlay(self.places_button)
         self.back_button=Gtk.Button(halign=Gtk.Align.START,valign=Gtk.Align.START,visible=False,tooltip_text='Back')
         self.back_button.add_css_class('cn-float')
         self.back_button.set_child(Gtk.Image(icon_name='lumaui-chevron-left-symbolic'))
         self.back_button.connect('clicked',lambda *_:self.ov_go('home') if self.ov else self.select_panel('account'))
         overlay.add_overlay(self.back_button)
-        island.append(overlay)
-        self.host=ToastHost(island)
-        self.ov_center=ActionCenter().attach(self.host);self.ov_center.set_name('cn-action-bar');self.ov_center.set_visible(False)
-        body=Gtk.Box();body.append(self.sidebar);body.append(self.host)
+        if tv:
+            # The TV frame takes the island beside the sidebar; toasts centre on the page. No standing bar on a TV
+            # (Sync now is the hero's): tv.html.
+            self.host=ToastHost(overlay);island.append(self.host);self.ov_center=None
+            body=Gtk.Box();body.append(self.sidebar);body.append(island)
+        else:
+            island.append(overlay)
+            self.host=ToastHost(island)
+            self.ov_center=ActionCenter().attach(self.host);self.ov_center.set_name('cn-action-bar');self.ov_center.set_visible(False)
+            body=Gtk.Box();body.append(self.sidebar);body.append(self.host)
         self.toasts.set_child(body)
-        self.sidebar_toggle=SidebarToggle(self.sidebar,drawer_below=640)
-        self.sidebar_toggle.set_control_visible(False)
-        self.title_bar.pack_start(self.sidebar_toggle)
+        old_toggle=getattr(self,'sidebar_toggle',None)
+        if old_toggle is not None and old_toggle.get_parent() is not None:self.title_bar.remove(old_toggle)
+        if tv:self.sidebar_toggle=None  # the TV frame's island stands beside the page (a drawer's revealer would hide it from the frame)
+        else:
+            self.sidebar_toggle=SidebarToggle(self.sidebar,drawer_below=640)
+            self.sidebar_toggle.set_control_visible(False)
+            self.title_bar.pack_start(self.sidebar_toggle)
         self._sync_sidebar()
         self._place_chrome()
+        if tv and 'home' in self.rows:self.select_panel('home');return  # a TV opens on Overview (tv.html)
         self.select_panel(self.panel if (self.panel in self.rows or self.panel=='account') else ('home' if 'home' in self.rows else 'account'))
 
     def _place_chrome(self):
@@ -899,18 +915,24 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
 
     def _panels(self):
         if self.ov:return [(key,label,icon,'',trailing) for key,label,icon,trailing in self.ov_rows()]
-        glyphs={'sync':'refresh-cw','devices':'laptop','phones':'smartphone'}
-        return [(key,label,glyphs.get(key,'circle'),'','') for key,label,_icon in PANELS if key!='account']
+        glyphs={'sync':'refresh-cw','devices':'laptop','phones':'smartphone','account':'user'}
+        # On a TV the account card steps aside with the sidebar's header: the account is the island's first row.
+        return [(key,label,glyphs.get(key,'circle'),'','') for key,label,_icon in PANELS if key!='account' or self.ov_tv()]
 
     def _fill_sidebar(self):
-        from luma_appkit import SidebarRow,RowLead
+        from luma_appkit import SidebarRow,RowLead,NavigationRow
         self.sidebar.clear();self.rows={};self.sidebar_shape=self._sidebar_shape()
+        tv=self.ov_tv()
         for key,label,icon,_subtitle,trailing in self._panels():
             if key.startswith('dev:') and not any(k.startswith('dev:') for k in self.rows):self.sidebar.append_section('Devices')
             glyph=icon.removeprefix('luma-connect-').removesuffix('-symbolic') if icon else 'circle'
-            row=SidebarRow(label,lead=RowLead.icon(glyph))
-            trail=self._row_trail(trailing)
-            if trail is not None:row.set_trail(trail)
+            if tv:
+                # The island's rows carry destinations only: the lead and the name (tv.html .tv-island .row).
+                row=NavigationRow(label,icon_name=f'lumaui-{glyph}-symbolic')
+            else:
+                row=SidebarRow(label,lead=RowLead.icon(glyph))
+                trail=self._row_trail(trailing)
+                if trail is not None:row.set_trail(trail)
             row.panel=key;self.sidebar.append_row(row);self.rows[key]=row
         self._fill_account_card()
 
@@ -926,7 +948,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         return None
 
     def _sidebar_shape(self):
-        return [(p[0],p[1],p[4]) for p in self._panels()]+[self._account_name(),json.dumps((self.ov or {}).get('storage'),sort_keys=True)]
+        return [(p[0],p[1],p[4]) for p in self._panels()]+[self._account_name(),json.dumps((self.ov or {}).get('storage'),sort_keys=True),self.ov_tv()]
 
     def _fill_account_card(self):
         line=Gtk.Box()
@@ -982,7 +1004,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.panel=panel;self.ov_place=panel;self.ov_selected=None
         if not panel.startswith('dev:'):self.remember('panel',panel)
         self._mark_place()
-        if self.compact and self.sidebar_toggle.shown:self.sidebar_toggle.set_active(False)
+        if self.compact and self.sidebar_toggle is not None and self.sidebar_toggle.shown:self.sidebar_toggle.set_active(False)
         self.page_key=None;self._place_chrome();self._render_page()
 
     def _selected(self,_list,row):
