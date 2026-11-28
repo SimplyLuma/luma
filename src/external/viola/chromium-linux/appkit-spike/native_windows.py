@@ -51,6 +51,7 @@ class NativeWindows:
         self.ready = threading.Condition()
         self.primary_description = None
         self.shutting_down = False
+        self.on_window_state = None     # tab_sync.TabSync.observe, when the profile syncs
         self.primary = self.prepare(primary)
 
     def prepare(self, window):
@@ -77,7 +78,11 @@ class NativeWindows:
             if not context['closed']:
                 window.render_state(state)
         renders = window.state_renders = StateRenders(render, GLib.idle_add, GLib.timeout_add)
-        services = BrowserServices(client, renders.push, native_media=True)
+        def published(state):
+            renders.push(state)
+            if self.on_window_state is not None:
+                self.on_window_state(state)
+        services = BrowserServices(client, published, native_media=True)
         context['services'] = window.services = services
         window.manual_identity = self.manual
         def preview(paintable, tab_id):
