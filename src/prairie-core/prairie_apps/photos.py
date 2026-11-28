@@ -587,10 +587,38 @@ class PhotosWindow(AppWindow):
         # library is laid out is a view choice: it floats top right (_view_island).
         focused=bool(getattr(self,'search_item',None) and self.search_item.entry and self.search_item.entry.has_focus())
         self.search_item=kit.BarSearch('Search places, people',span='narrow',text=self.state.query,label='Search photos',on_change=self._search_changed)
-        self.action_center.show_bar([self.search_item,SEPARATOR,
-                                     BarAction('upload','Import',primary=True,on_activate=self.request_import)])
-        self._name_bar_action('Import','ph-import')
+        if self.state.view=='deleted':
+            # Recently Deleted's one action: emptying it, confirmed in the bar.
+            self.action_center.show_bar([self.search_item,SEPARATOR,self._empty_action()])
+            self._name_bar_action('Empty Recently Deleted','ph-empty')
+        else:
+            self.action_center.show_bar([self.search_item,SEPARATOR,
+                                         BarAction('upload','Import',primary=True,on_activate=self.request_import)])
+            self._name_bar_action('Import','ph-import')
         if focused:self.search_item.focus()
+
+    def _empty_action(self):
+        return BarAction('trash-2','Empty Recently Deleted',tooltip='Empty Recently Deleted',
+                         sensitive=bool(self.state.counts.get('deleted')),on_activate=self._confirm_empty)
+
+    def _confirm_empty(self):
+        """Empty Recently Deleted confirms in the bar (LumaUI 9), never a dialog."""
+        count=self.state.counts.get('deleted') or 0
+        if not count:return
+        noun='this photo' if count==1 else f'these {count} photos'
+        kit.DestructiveDialog.in_bar(self.action_center,title='Empty Recently Deleted?',
+                                     body=f'This deletes {noun} from every device, with their edits. It can’t be undone.',
+                                     action='Empty',on_confirm=self._empty_deleted,anchor=self._bar_anchor('ph-empty'),key='empty')
+
+    def _empty_deleted(self):
+        state=self.state
+        def emptied(result):
+            self._load()
+            done=len(result.completed)
+            Toast.show(self.host,'; '.join(result.errors) if result.errors else
+                       ('1 photo deleted' if done==1 else f'{done} photos deleted'),
+                       kind='error' if result.errors else 'deleted')
+        self._work(state.empty_deleted,emptied)
 
     def _view_island(self):
         """Desktop: Years · Months · Days · All, then the photo size (not at Years)."""
@@ -629,9 +657,10 @@ class PhotosWindow(AppWindow):
             BarAction('',zoom,dropdown=True,dropdown_size='compact',panel=self._zoom_panel,key='zoom'),
             SPACER,
             BarAction('search',tooltip='Search',active=bool(state.query),on_activate=self._open_search),
+            self._empty_action() if state.view=='deleted' else
             BarAction('plus',tooltip='Add photos',panel=self._add_panel,key='add')],fill=True)
         for label,name in ((self._collection_label(state.view),'ph-collection'),(zoom,'ph-zoom-menu'),
-                           ('Search','ph-search'),('Add photos','ph-add')):
+                           ('Search','ph-search'),('Add photos','ph-add'),('Empty Recently Deleted','ph-empty')):
             self._name_bar_action(label,name)
         if regrow:
             # v71 keeps Show by open while you pick (the zoom changes under it).

@@ -200,6 +200,24 @@ class FixtureSource:
     def delete_copies_permanently(self, *args, **kwargs):
         raise PermissionError('Fixture mode cannot delete files')
 
+    def trashed_copy_ids(self):
+        return tuple(copy.id for photo in self._records.values() for copy in photo.copies if copy.trashed)
+
+    def empty_trash(self):
+        """In memory only: the fixture's Recently Deleted empties, no file is touched."""
+        gone = []
+        for identifier, photo in list(self._records.items()):
+            kept = tuple(copy for copy in photo.copies if not copy.trashed)
+            if len(kept) == len(photo.copies):
+                continue
+            gone.append(photo.path)
+            if kept:
+                self._records[identifier] = replace(photo, deleted=False, copies=kept)
+            else:
+                del self._records[identifier]
+                self._adjustments.pop(identifier, None)
+        return TransferResult(tuple(gone))
+
 
 class FixtureThumbnailCache:
     """Existing fixture files only; no cache directory or thumbnail writes."""
