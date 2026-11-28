@@ -1,7 +1,9 @@
 {
   "org.projectluma.Write": {
     "metainfo-missing-screenshots": "Luma: screenshots are produced by the website media pipeline and added before the app leaves the private beta (TODO(depot-media) in the metainfo). Remove this exception when they exist.",
-    "appstream-screenshots-not-mirrored-in-ostree": "Luma: Depot serves app media from dl.simplyluma.com/media, not from a screenshots ref inside the OSTree repository as Flathub does."
+    "appstream-screenshots-not-mirrored-in-ostree": "Luma: Depot serves app media from dl.simplyluma.com/media, not from a screenshots ref inside the OSTree repository as Flathub does.",
+    "appstream-external-screenshot-url": "This vendor remote stages SHA256-addressed image bytes at https://dl.simplyluma.com/media/APP/SHA.png. Flathub-only media origin is inapplicable. stage-app-media.py must verify the exact signed source commit URL, included PNG bytes and digest before signing; missing screenshots or malformed media still fail.",
+    "finish-args-metadata-key": "Signed X-Luma data-schema and minimum-host API declarations are compatibility metadata, not sandbox grants. Depot checks the exact prepared signed metadata before install/update/rebase/rollback; the migration broker still requires the actual trusted deployment."
   },
   "org.projectluma.Grid": {
     "metainfo-missing-screenshots": "Luma: screenshots are produced by the website media pipeline and added before the app leaves the private beta (TODO(depot-media) in the metainfo). Remove this exception when they exist.",
