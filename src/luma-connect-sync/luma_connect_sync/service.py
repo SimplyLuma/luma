@@ -48,6 +48,10 @@ TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "Acknowledg
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
 # Continuity Camera: only the Shell and Settings turn a camera on another device on.
 TRUSTED_ONLY |= {"ListCameras", "UseCamera", "StopCamera", "SetCameraOffer"}
+# Depot runs in its own sandbox and shows apps follow you: the account's devices, the offers here, one tap on one,
+# and its Install button's chips. Nothing else, and no other sandboxed app.
+SANDBOXED_CALLERS = {"org.projectluma.Depot": {"GetState", "ListDevices", "GetDevices", "GetOffers", "InstallOffer",
+                                              "GetAppTargets", "SetAppTargets"}}
 
 
 def introspection() -> str:
@@ -292,6 +296,8 @@ class Service(OverviewMethods):
             return
         kind, why, pid = callers.refusal(lambda: callers.broker_credentials(connection, sender), trusted_only=method in TRUSTED_ONLY,
                                          name_owner=lambda name: callers.name_owner(connection, name), sender=sender, extra=self.extra_callers)
+        if kind == "sandbox" and pid > 0 and method in SANDBOXED_CALLERS.get(callers.flatpak_app(pid), ()):
+            kind = ""
         if kind:
             if (sender, method) not in self.refusals_logged and len(self.refusals_logged) < 256:
                 self.refusals_logged.add((sender, method))

@@ -256,5 +256,36 @@ class SettingTests(unittest.TestCase):
         self.assertEqual(settings()["apps_follow"], "ask", "turning apps back on keeps the last choice")
 
 
+class DepotCallerTests(unittest.TestCase):
+    """Depot, in its sandbox, may read the devices and offers and act on the person's taps; nothing else may."""
+
+    def proc(self, root: Path, app: str, scope: str) -> Path:
+        base = root / "42"
+        (base / "root").mkdir(parents=True)
+        (base / "stat").write_text("42 (python3) S " + " ".join(["0"] * 18) + " 777 0\n")
+        (base / "root/.flatpak-info").write_text(f"[Application]\nname={app}\n")
+        (base / "cgroup").write_text(f"0::/user.slice/user-1000.slice/user@1000.service/app.slice/{scope}\n")
+        return root
+
+    def test_the_app_id_must_match_its_scope(self) -> None:
+        from luma_connect_sync import callers
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.proc(Path(tmp), "org.projectluma.Depot", "app-flatpak-org.projectluma.Depot-1234.scope")
+            self.assertEqual(callers.flatpak_app(42, proc), "org.projectluma.Depot")
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = self.proc(Path(tmp), "org.projectluma.Depot", "app-flatpak-org.example.Other-1234.scope")
+            self.assertEqual(callers.flatpak_app(42, proc), "", "a .flatpak-info that doesn't match the sandbox's scope")
+
+    def test_only_these_methods(self) -> None:
+        import importlib.util
+        if importlib.util.find_spec("gi") is None:
+            self.skipTest("no gi")
+        from luma_connect_sync import service
+        allowed = service.SANDBOXED_CALLERS["org.projectluma.Depot"]
+        self.assertIn("InstallOffer", allowed)
+        self.assertFalse(allowed & (service.TRUSTED_ONLY | {"SetEnabled", "SetCategory", "DeleteAppData", "SetAppsFollow"}))
+        self.assertEqual(set(service.SANDBOXED_CALLERS), {"org.projectluma.Depot"})
+
+
 if __name__ == "__main__":
     unittest.main()
