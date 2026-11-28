@@ -592,7 +592,7 @@ class Service(OverviewMethods):
             if kept:
                 versions[app] = [{k: v for k, v in entry.items() if k != "file"} for entry in kept]
         kept = {app: rows for app in appdata.targets(self.sync.hub.device) if (rows := self.sync.appdata.kept_versions(app))}
-        return self._json({"recent": self.sync.local.get("conflicts", []), "versions": versions, "kept": kept})
+        return self._json({"recent": self.sync.recent_conflicts(), "versions": versions, "kept": kept})
 
     def m_UseVersion(self, _sender, app, label):
         """Settings' Use this one…: a copy kept after a conflict goes back in the app's folder while the app is closed."""

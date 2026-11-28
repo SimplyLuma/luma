@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.19%{?dist}
+Release:        1.luma.20%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -99,14 +99,13 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_datadir}/luma/sync/
 
 %changelog
-* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
 - An app removed on a device stays removed there; a list that can't be read,
   or every app gone at once, is not taken as removals.
 - The receiver's never-sync list wins over an older sender's manifest.
 - Chat, call, remote-access and self-syncing apps keep their folders on
   their device; Chromium and Electron cookies, sessions and caches,
   LevelDB locks and machine ids never sync.
-- A phone's device tree chassis-type makes it a handheld.
 - toolkit-accessibility no longer syncs (programs set it).
 - Wi-Fi networks sync between every device, TVs included: SSID, security,
   password, hidden, autoconnect, metered and the IP method when it isn't
@@ -137,6 +136,17 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
   A pass that changes something visible shows one notice: Undo, or Keep on
   this device only. D-Bus: SetJoinChoice, SettingsApplied, UndoSettings,
   ListDeviceOnlySettings, SetSettingDeviceOnly; luma-sync settings.
+
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.20
+- App data (app folders) syncs between computers only: never on a TV, on
+  handhelds from Phase 3. A conflict card recorded before on such a device
+  no longer shows; both copies stay kept.
+- A device declared a TV or a phone (/etc/luma-device-class,
+  /run/luma/experience) is that class; a phone's device tree chassis-type
+  makes it a handheld.
+- A conflict card needs the app opened on both devices: a device that never
+  ran the app (never synced is not "opened") just takes the newest copy.
+- SQLite's -shm index never syncs.
 
 * Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.16
 - Settings are instant: the service starts with the session, and a synced

@@ -47,17 +47,32 @@ PRESENCE = "presence:"
 DMI_CHASSIS = Path("/sys/class/dmi/id/chassis_type")
 DEVICE_TREE_CHASSIS = Path("/sys/firmware/devicetree/base/chassis-type")
 MACHINE_INFO = Path("/etc/machine-info")
+# What the image or the boot says the device is (luma-shell-state reads the same two for its TV posture).
+DECLARED = (Path("/etc/luma-device-class"), Path("/run/luma/experience"))
+DECLARED_CLASSES = {"tv": "tv", "television": "tv", "phone": "handheld", "handset": "handheld", "handheld": "handheld",
+                    "tablet": "handheld", "mobile": "handheld", "computer": "computer", "desktop": "computer",
+                    "laptop": "computer"}
+# App data (folder snapshots) syncs between computers only (ADR-054 §3: handhelds in Phase 3, never on a TV).
+APP_DATA_CLASSES = {"computer"}
 
 
 def device_class() -> str:
-    """Computer, Handheld or TV (ADR-054 §3): LUMA_DEVICE_CLASS, else machine-info's CHASSIS, else the machine's.
+    """Computer, Handheld or TV (ADR-054 §3): LUMA_DEVICE_CLASS, else what the image declares (/etc/luma-device-class,
+    /run/luma/experience), else machine-info's CHASSIS, else the machine's.
 
-    Phones have no DMI: their device tree's chassis-type says "handset". Without it a phone counted as a computer
-    and took computers' shortcuts, dock and apps.
+    A Raspberry Pi set up as a TV has no DMI and no chassis-type: only the declaration says it is a TV. Phones have no
+    DMI either; their device tree's chassis-type says "handset".
     """
     configured = os.environ.get("LUMA_DEVICE_CLASS", "")
     if configured in {"computer", "handheld", "tv"}:
         return configured
+    for path in DECLARED:
+        try:
+            declared = path.read_text().split()[:1]
+        except OSError:
+            continue
+        if declared and declared[0].strip().lower() in DECLARED_CLASSES:
+            return DECLARED_CLASSES[declared[0].strip().lower()]
     chassis = ""
     try:
         for line in MACHINE_INFO.read_text().splitlines():
@@ -81,7 +96,6 @@ def device_class() -> str:
     if chassis == "tv":
         return "tv"
     return "computer"
-
 
 
 def recovery_notice(replaced: dict) -> dict:
@@ -153,9 +167,11 @@ class Sync:
     def settings(self) -> dict:
         values = self.local.get("settings", {})
         off = DEFAULT_OFF | DEFAULT_OFF_BY_CLASS.get(getattr(self, "device_class", ""), set())
-        return {"enabled": values.get("enabled", True),
-                "categories": {name: values.get("categories", {}).get(name, name not in off or (name, self.device_class) in DEFAULT_ON_FOR)
-                               for name in CATEGORIES}}
+        categories = {name: values.get("categories", {}).get(name, name not in off or (name, self.device_class) in DEFAULT_ON_FOR)
+                      for name in CATEGORIES}
+        if getattr(self, "device_class", "computer") not in APP_DATA_CLASSES:
+            categories["app_data"] = False      # not on this kind of device, whatever was stored
+        return {"enabled": values.get("enabled", True), "categories": categories}
 
     def set_setting(self, *, enabled: bool | None = None, category: str | None = None, on: bool | None = None) -> None:
         values = self.local.get("settings", {})
@@ -746,7 +762,7 @@ class Sync:
             attention = {"reason": last["code"], "detail": last.get("detail", "")}
         elif last.get("code") == "quota":
             attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}
-        conflicts = [c for c in self.local.get("conflicts", []) if time.time() - c["at"] < 86400]
+        conflicts = Sync.recent_conflicts(self)
         if conflicts and not attention:
             attention = {"reason": "conflict", "detail": f"{conflicts[-1]['name']} changed on two devices",
                          "app": conflicts[-1]["app"], "from": conflicts[-1]["from"], "at": conflicts[-1]["at"]}
@@ -767,6 +783,13 @@ class Sync:
                 # The one question after joining: "pending" until answered (or 10 minutes pass), then "done".
                 "settings_join": {k: v for k, v in Choices(self.local).join_state().items() if k in {"state", "choice"}},
                 "settings_pass": Sync.settings_pass_view(self, Choices(self.local).last_pass())}
+
+    def recent_conflicts(self) -> list[dict]:
+        """App data conflicts of the last day, for the card. None on a device where app data doesn't sync (a card
+        recorded before app data was kept to computers no longer shows: both copies are kept either way)."""
+        if not self.settings()["categories"].get("app_data", True):
+            return []
+        return [c for c in self.local.get("conflicts", []) if time.time() - c.get("at", 0) < 86400]
 
     def devices(self, fresh: bool = True) -> list[dict]:
         if not self.account.activated():
@@ -833,7 +856,6 @@ class Sync:
 
 
 __all__ = ["Sync", "SyncStateError", "KeystoreError", "CATEGORIES"]
-
 
 
 def apps_state_directory() -> Path:
