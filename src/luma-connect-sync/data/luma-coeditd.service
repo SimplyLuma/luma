@@ -1,0 +1,13 @@
+[Unit]
+Description=Luma live co-editing channel
+Documentation=file:///usr/share/doc/luma-connect-sync/README.md
+PartOf=graphical-session.target
+
+[Service]
+# Started on demand by D-Bus when an app opens a document; leaves a minute after the last one closes.
+# No mount or user-namespace options, as luma-connect-syncd: callers are identified through /proc/PID/root.
+Type=dbus
+BusName=org.projectluma.Coedit1
+ExecStart=/usr/bin/luma-coeditd
+Restart=on-failure
+RestartSec=10
