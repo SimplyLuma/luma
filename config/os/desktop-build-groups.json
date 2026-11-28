@@ -107,6 +107,14 @@
         "scripts/packages/build-python-pycrdt-source.sh"
       ]
     },
+    "glide": {
+      "recipe": "scripts/packages/build-luma-glide.sh",
+      "paths": [
+        "src/luma-glide/",
+        "packaging/rpm/luma-glide.spec",
+        "scripts/packages/build-luma-glide-source.sh"
+      ]
+    },
     "messages-bridges": {
       "recipe": "scripts/packages/build-luma-messages-bridges.sh",
       "paths": [
