@@ -1,7 +1,7 @@
 {
  "app": "tv-photos",
  "title": "Photos on TV",
- "about": "Photos (prairie_apps/photos_tv.py) in TV posture on LumaUI's TV parts, against the Design Center's TV mockup at 1920x1080. The fixture (tools/lumaui-conform/fixtures/photos_tv.py) is the mockup's model: four sources, six days, forty-four of the Design Center's sample photographs, nine held only on a card that is out of reach. The pictures are excluded (the mockup grades each sample photograph so repeats differ); everything around them is measured. Dark only.",
+ "about": "Photos (prairie_apps/photos_tv.py) in TV posture on LumaUI's TV parts, against the Design Center's TV mockup at 1920x1080. The fixture (tools/lumaui-conform/fixtures/photos_tv.py) is the mockup's model: four sources, six days, forty-four of the Design Center's sample photographs, nine held only on a card that is out of reach. The fixture renders each sample picture with the mockup's grade (look()), so covers sample the same colours; the full-screen pictures (viewer, slideshow, idle) and the blurred room are not measured. Dark only.",
  "spec": {
   "root": "design-center",
   "url": "mockups/luma-tv-photos.html",
@@ -16,6 +16,8 @@
    ".room",
    ".dim",
    ".vblur",
+   ".vph",
+   ".sph",
    "#clock",
    "#cClock",
    ".tv-toast"
@@ -36,6 +38,7 @@
   "fixtures": [],
   "exclude": [
    ".tv-clock",
+   ".tv-cluster",
    ".phtv-room"
   ]
  },
@@ -58,6 +61,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "lib"
      }
+    },
+    {
+     "wait": 3050
     }
    ]
   },
@@ -78,6 +84,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "card"
      }
+    },
+    {
+     "wait": 6200
     }
    ]
   },
@@ -98,6 +107,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "fav"
      }
+    },
+    {
+     "wait": 3400
     }
    ]
   },
@@ -118,6 +130,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "people"
      }
+    },
+    {
+     "wait": 3750
     }
    ]
   },
@@ -138,6 +153,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "places"
      }
+    },
+    {
+     "wait": 4100
     }
    ]
   },
@@ -158,6 +176,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "albums"
      }
+    },
+    {
+     "wait": 4450
     }
    ]
   },
@@ -178,6 +199,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "set"
      }
+    },
+    {
+     "wait": 5150
     }
    ]
   },
@@ -198,6 +222,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "src"
      }
+    },
+    {
+     "wait": 4800
     }
    ]
   },
@@ -218,6 +245,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "viewer"
      }
+    },
+    {
+     "wait": 4100
     }
    ]
   },
@@ -238,6 +268,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "bar"
      }
+    },
+    {
+     "wait": 4100
     }
    ]
   },
@@ -258,6 +291,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "where"
      }
+    },
+    {
+     "wait": 4800
     }
    ]
   },
@@ -278,6 +314,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "gone"
      }
+    },
+    {
+     "wait": 8650
     }
    ]
   },
@@ -298,6 +337,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "before"
      }
+    },
+    {
+     "wait": 3400
     }
    ]
   },
@@ -318,6 +360,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "slides"
      }
+    },
+    {
+     "wait": 900
     }
    ]
   },
@@ -338,6 +383,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "paused"
      }
+    },
+    {
+     "wait": 4450
     }
    ]
   },
@@ -358,6 +406,9 @@
      "env": {
       "LUMA_CONFORM_PHOTOS_STATE": "idle"
      }
+    },
+    {
+     "wait": 5100
     }
    ]
   }

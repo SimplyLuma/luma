@@ -376,19 +376,21 @@ class Widgets(unittest.TestCase):
 class TransportAndDrop(unittest.TestCase):
     """A full-screen activity's two-row bar, and a picker's drop list."""
 
-    def test_transport_is_wide_only_with_a_track_and_grows_a_section(self):
+    def test_transport_spans_the_safe_width_and_grows_a_section(self):
         from luma_appkit.tv_parts import TvTransportBar
         bar = TvTransportBar("Slideshow")
         self.assertFalse(bar.shown)
         self.assertEqual(bar.get_opacity(), 0.0)
+        self.assertEqual(bar.get_halign(), Gtk.Align.FILL)
+        self.assertEqual((TvTransportBar.PIN["left"], TvTransportBar.PIN["right"]), (96, 96))
         bar.set_title("Writing at home")
         bar.set_time("1 of 35")
         bar.set_track(0.5)
-        self.assertTrue(bar.has_css_class("tv-transport-wide"))
-        self.assertEqual(bar.get_halign(), Gtk.Align.FILL)
+        self.assertTrue(bar.track.get_visible())
+        self.assertFalse(bar.spacer.get_visible())
         bar.set_track(None)
-        self.assertFalse(bar.has_css_class("tv-transport-wide"))
-        self.assertEqual(bar.get_halign(), Gtk.Align.CENTER)
+        self.assertFalse(bar.track.get_visible())
+        self.assertTrue(bar.spacer.get_visible())
         round_item = bar.add_item(icon="skip-back", label_for="Previous", round=True)
         main = bar.add_item(icon="play", label_for="Play", main=True)
         self.assertTrue(round_item.has_css_class("tv-ab-round"))

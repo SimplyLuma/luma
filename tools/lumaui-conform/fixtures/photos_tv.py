@@ -147,7 +147,7 @@ def graded_pictures(root: Path) -> None:
         if texture is None:
             texture = sources[photo["image"]] = Gdk.Texture.new_from_filename(str(PICTURES / f"{photo['image']}.webp"))
         w, h = texture.get_width(), texture.get_height()
-        scale = min(1.0, 1920 / w)
+        scale = min(1.0, 1280 / w)   # enough for a 1080 screen's colours; quick to make
         w, h = round(w * scale), round(h * scale)
         snapshot = Gtk.Snapshot()
         snapshot.push_color_matrix(*_look_matrix(*look(photo["id"])))
@@ -201,6 +201,15 @@ class MockupSource(FixtureSource):
                                                                           if k in ("glyph", "state", "word", "where", "seen")}))
         return tuple(out)
 
+    def page(self, *, query='', collection='all', source_id=None, album_id=None, offset=0, limit=200, cancelled=None):
+        """An album's photographs in the album's own order (the mockup's), the rest as the fixture source has them."""
+        if album_id is None:
+            return super().page(query=query, collection=collection, source_id=source_id, offset=offset, limit=limit,
+                                cancelled=cancelled)
+        ids = next(ids for key, _name, ids in ALBUMS if key == album_id)
+        rows = tuple(self._records[i] for i in ids)
+        return rows[offset:offset + limit], len(rows)
+
     def people(self):
         return [dict(person) for person in PEOPLE]
 
@@ -210,8 +219,9 @@ STATES = {
     "lib": [],
     "card": ["Down", "Return", *["Down"] * 5, "Return", "Down"],
     "fav": ["Right"], "people": ["Right"] * 2, "places": ["Right"] * 3, "albums": ["Right"] * 4, "src": ["Right"] * 5,
-    "set": ["Right"] * 4 + ["Down", "Right", "Return"],
-    "viewer": ["Down", "Down", "Return"],
+    "set": ["Right"] * 4 + ["Down", "Return"],   # Down from Albums lands on the cover under it, Field trips
+    # the viewer's bar is up for 4 s after a press: a last press (Left on the first photograph) keeps it up for the capture
+    "viewer": ["Down", "Down", "Return", "wait:2000", "Left"],
     "bar": ["Down", "Down", "m"],
     "where": ["Down", "Down", "Return", "Right", "i"],
     "gone": ["Down", "Down", "Return", *["Right"] * 12, "i"],
@@ -227,6 +237,8 @@ def press(tv, name: str) -> None:
     if name == "idle":
         tv.idle.go_idle()
         return
+    if name.startswith("wait:"):
+        return
     keyval = Gdk.keyval_from_name(name)
     if not tv._key(keyval, Gdk.ModifierType(0)):
         tv.focus.handle(keyval)
@@ -240,10 +252,14 @@ def drive(window, keys: list[str]) -> bool:
     queue = list(keys)
 
     def step() -> bool:
-        if queue:
-            press(tv, queue.pop(0))
-            return GLib.SOURCE_CONTINUE
-        return GLib.SOURCE_REMOVE
+        if not queue:
+            return GLib.SOURCE_REMOVE
+        name = queue.pop(0)
+        if name.startswith("wait:"):
+            GLib.timeout_add(int(name[5:]), lambda: (GLib.timeout_add(350, step), GLib.SOURCE_REMOVE)[1])
+            return GLib.SOURCE_REMOVE
+        press(tv, name)
+        return GLib.SOURCE_CONTINUE
     # the page settles (its unit, its first layout) before the first press; a press every 350 ms, as the harness's
     GLib.timeout_add(1200, lambda: (GLib.timeout_add(350, step), GLib.SOURCE_REMOVE)[1])
     return GLib.SOURCE_REMOVE

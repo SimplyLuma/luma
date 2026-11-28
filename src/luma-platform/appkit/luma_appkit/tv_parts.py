@@ -489,9 +489,8 @@ class TvTransportBar(Gtk.Box):
 
     The top row says where you are: a title, a quiet note, then whatever the
     activity adds (`set_status`), a track when there is one, and a count or a
-    time. The row under it holds the items, centred. With a track the bar spans
-    the safe width; without one it is as wide as it needs, at least `min_width`.
-    `set_section(widget)` grows the bar a section on top of both rows (Photos'
+    time. The row under it holds the items, centred. The bar spans the safe
+    width. `set_section(widget)` grows the bar a section on top of both rows (Photos'
     Where it lives). It is down until `set_shown(True)`: it rises and fades in,
     and leaves the same way. Place it with `stage.place(bar, **TvTransportBar.PIN)`.
 
@@ -505,7 +504,7 @@ class TvTransportBar(Gtk.Box):
     PIN = {"bottom": TV["action_bar"]["bottom"], "left": TV["layout"]["safe_x"], "right": TV["layout"]["safe_x"]}
 
     def __init__(self, label: str = "") -> None:
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.END, halign=Gtk.Align.CENTER,
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.END, halign=Gtk.Align.FILL,
                          accessible_role=Gtk.AccessibleRole.TOOLBAR)
         for name in ("tv-ab", "tv-bar", "tv-transport"):
             self.add_css_class(name)
@@ -562,12 +561,10 @@ class TvTransportBar(Gtk.Box):
         self.status.set_visible(widget is not None)
 
     def set_track(self, fraction: float | None) -> None:
-        """A track filled to `fraction` (0 to 1); None has no track (the bar is as wide as it needs)."""
+        """A track filled to `fraction` (0 to 1); None has no track (a spacer takes its room)."""
         has = fraction is not None
         self.track.set_visible(has)
         self.spacer.set_visible(not has)
-        self.set_halign(Gtk.Align.FILL if has else Gtk.Align.CENTER)
-        (self.add_css_class if has else self.remove_css_class)("tv-transport-wide")
         self._fraction = max(0.0, min(1.0, fraction or 0.0))
         self._layout_track()
 

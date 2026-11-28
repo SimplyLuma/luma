@@ -179,6 +179,8 @@ def _sheet(opaque: bool) -> str:
 .tv-ab-row {{ min-height: {ab['item_height']}tv; border-spacing: {ab['gap']}tv; }}
 .tv-ab-item.tv-ab-on {{ background-color: {m('chip')}; color: {m('ink')};
   box-shadow: inset 0 1.5tv 0 {m('chip_glint')}, 0 0 0 1.5tv {m('chip_rim')}, 0 2tv 5tv {m('chip_drop')}; }}
+.tv-ab-item.tv-ab-on.tv-key {{ background-image: linear-gradient(180deg, {m('key_top')}, {m('key_bottom')}); background-color: transparent;
+  color: {m('key_ink')}; box-shadow: inset 0 1.5tv 0 {m('key_glint')}, 0 0 0 1.5tv {m('key_rim')}, 0 3tv 10tv {m('key_drop')}; }}
 .tv-ab-item.tv-ab-round {{ min-width: {tp['round_size']}tv; padding: 0; border-radius: {tp['round_size'] / 2}tv; }}
 .tv-ab-item.tv-ab-main {{ min-width: {tp['main_size']}tv; padding: 0; }}
 
@@ -188,9 +190,10 @@ def _sheet(opaque: bool) -> str:
 .tv-transport-top {{ min-height: {tp['top_height'] - tp['top_padding'][2]}tv; border-spacing: {tp['row_gap']}tv;
   padding: {tp['top_padding'][0]}tv {tp['top_padding'][1]}tv {tp['top_padding'][2]}tv; margin-bottom: {tp['top_gap']}tv;
   border-bottom: {tp['top_rule']}tv solid alpha(white, 0.1); }}
-.tv-transport-title {{ font-size: {tp['title_size']}tv; font-weight: {tp['title_weight']}; color: {m('ink')}; }}
-.tv-transport-note {{ font-size: {tp['time_size']}tv; font-weight: {tp['note_weight']}; color: {m('ink_3')}; }}
-.tv-transport-time {{ font-size: {tp['time_size']}tv; font-weight: {tp['time_weight']}; color: {m('ink_2')};
+.tv-transport-top label.tv-transport-title {{ font-size: {tp['title_size']}tv; font-weight: {tp['title_weight']}; color: {m('ink')}; }}
+.tv-transport-top label.tv-transport-note {{ font-size: {tp['time_size']}tv; font-weight: {tp['note_weight']}; color: {m('ink_3')};
+  font-feature-settings: "tnum"; }}
+.tv-transport-top label.tv-transport-time {{ font-size: {tp['time_size']}tv; font-weight: {tp['time_weight']}; color: {m('ink_2')};
   font-feature-settings: "tnum"; }}
 .tv-transport-track {{ min-width: {tp['track_min']}tv; min-height: {tp['track_height']}tv;
   border-radius: {tp['track_height'] / 2}tv; }}

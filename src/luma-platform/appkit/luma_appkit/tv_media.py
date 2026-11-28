@@ -257,6 +257,10 @@ def _lift_ms() -> int:
 
 # ── Covers ───────────────────────────────────────────────────────────────────
 
+#: A cover's ground under its picture (mockups/tv/lumaui-tv.css `.tv-cover > i`), as OKLCH.
+COVER_GROUND = (0.2, 0.006, 265, 1)
+
+
 def grade_matrix(saturation: float = 1.0, brightness: float = 1.0) -> tuple[Graphene.Matrix, Graphene.Vec4]:
     """CSS `saturate(s) brightness(b)` as a GSK colour matrix and offset (sRGB, as browsers apply
     filter functions): for `Gtk.Snapshot.push_color_matrix`."""
@@ -506,6 +510,8 @@ class TvCover(_UnitFollower, Gtk.Widget):
             snapshot.append_outset_shadow(art, ring, 0, 0, TV["cover"]["ring"] * u, 0)
         snapshot.push_rounded_clip(art)
         bounds = Graphene.Rect().init(0, 0, art_w, art_h)
+        if self._artwork:
+            snapshot.append_color(_rgba(COVER_GROUND), bounds)   # the cover's own ground, under its picture
         texture = self._texture
         if texture is None or self._reveal < 0.999:
             self._placeholder(snapshot, bounds, art_w, art_h)
@@ -1021,6 +1027,7 @@ class TvRoom(Gtk.Widget):
         self._key: str | None = None
         self._current: Gdk.Texture | None = None
         self._previous: Gdk.Texture | None = None
+        self._current_muted = self._previous_muted = False
         self._mix = 1.0
         self._animation: Adw.Animation | None = None
         from .tv_stage import TvRaster
@@ -1030,7 +1037,10 @@ class TvRoom(Gtk.Widget):
         self._shade.clear()
         Gtk.Widget.do_unroot(self)
 
-    def set_artwork(self, artwork: str | None = None, *, hues: tuple[int, int, int] | None = None) -> None:
+    def set_artwork(self, artwork: str | None = None, *, hues: tuple[int, int, int] | None = None,
+                    muted: bool = False) -> None:
+        """The room from `artwork` (or `hues`); `muted` holds it down, nearly grey (the art of something
+        out of reach: `tv.media.room` muted_saturate and muted_brightness over the room's own grade)."""
         if artwork:
             key, make = "file:" + artwork, (lambda: _room_from_file(artwork))
         elif hues is not None:
@@ -1038,10 +1048,11 @@ class TvRoom(Gtk.Widget):
             key, make = "hues:%d,%d,%d" % tuple(hues), (lambda: _room_texture_from_pixels(hue_sleeve_pixels(hues, side), side))
         else:
             return
-        if key == self._key:
+        shown = key + (":muted" if muted else "")
+        if shown == self._key:
             return
-        self._key = key
-        _RoomCache.shared().get(key, make, lambda texture, k=key: self._arrived(k, texture))
+        self._key = shown
+        _RoomCache.shared().get(key, make, lambda texture, k=shown, m=muted: self._arrived(k, texture, m))
 
     def set_wallpaper(self) -> None:
         """The person's desktop background as the room (`desktop_wallpaper`), for a screen with
@@ -1050,10 +1061,11 @@ class TvRoom(Gtk.Widget):
         if path:
             self.set_artwork(path)
 
-    def _arrived(self, key: str, texture: Gdk.Texture | None) -> None:
-        if texture is None or key != self._key or texture is self._current:
+    def _arrived(self, key: str, texture: Gdk.Texture | None, muted: bool = False) -> None:
+        if texture is None or key != self._key or (texture is self._current and muted == self._current_muted):
             return
         self._previous, self._current = self._current, texture
+        self._previous_muted, self._current_muted = self._current_muted, muted
 
         def step(value: float) -> None:
             self._mix = value
@@ -1074,13 +1086,19 @@ class TvRoom(Gtk.Widget):
         snapshot.append_color(_black(1.0), bounds)
         bleed = MEDIA["room"]["bleed"] * (tv_unit(w, h) or 1.0)
         box = Graphene.Rect().init(-bleed, -bleed, w + 2 * bleed, h + 2 * bleed)
-        for texture, opacity in ((self._previous, 1.0), (self._current, self._mix)):
+        room = MEDIA["room"]
+        for texture, opacity, muted in ((self._previous, 1.0, self._previous_muted),
+                                        (self._current, self._mix, self._current_muted)):
             if texture is None or opacity <= 0.001:
                 continue
             target = cover_rect(texture.get_width(), texture.get_height(), box)
             if opacity < 0.999:
                 snapshot.push_opacity(opacity)
+            if muted:
+                snapshot.push_color_matrix(*grade_matrix(room["muted_saturate"], room["muted_brightness"]))
             snapshot.append_texture(texture, target)
+            if muted:
+                snapshot.pop()
             if opacity < 0.999:
                 snapshot.pop()
         # The shade is a full-screen gradient: rendered once per size at a quarter

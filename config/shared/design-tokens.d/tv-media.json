@@ -4,8 +4,8 @@
       "cover": {
         "portrait_aspect": 1.3333,
         "landscape_aspect": 0.5625,
-        "caption_gap": 16,
-        "caption_line_gap": 2,
+        "caption_gap": 14,
+        "caption_line_gap": 3,
         "shadow_y": 14,
         "shadow_blur": 34,
         "shadow_alpha": 0.4,
@@ -80,6 +80,8 @@
         "blur_passes": 3,
         "saturate": 1.5,
         "brightness": 0.55,
+        "muted_saturate": 0.21,
+        "muted_brightness": 0.72,
         "texture": 256,
         "cache": 24,
         "shade": [

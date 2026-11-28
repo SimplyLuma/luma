@@ -2462,7 +2462,7 @@
 #define LUMA_UI_TV_ACTION_BAR_DIVIDER_WIDTH 1.5
 #define LUMA_UI_TV_ACTION_BAR_DIVIDER_HEIGHT 48
 #define LUMA_UI_TV_ACTION_BAR_DIVIDER_MARGIN 10
-#define LUMA_UI_TV_TRANSPORT__DOC "A full-screen activity's bar (Design Center mockups/tv/lumaui-tv.css .tv-ab.transport; Python tv_parts.TvTransportBar): the action bar (tv.action_bar) grown to two rows. The top row, top_height tall with top_padding (top, x, bottom) and a top_rule line under it (top_gap to the row below), says where you are: the title (title_size/title_weight, at most title_max wide), a quiet note, the activity's own status, a track (track_height, round, the well) and a count (time_size); the lower row holds the items, centred, round ones round_size, the main one main_size. With no track the bar is as wide as it needs, at least min_width. It comes up on demand: fade_ms, rising rise."
+#define LUMA_UI_TV_TRANSPORT__DOC "A full-screen activity's bar (Design Center mockups/tv/lumaui-tv.css .tv-ab.transport; Python tv_parts.TvTransportBar): the action bar (tv.action_bar) grown to two rows. The top row, top_height tall with top_padding (top, x, bottom) and a top_rule line under it (top_gap to the row below), says where you are: the title (title_size/title_weight, at most title_max wide), a quiet note, the activity's own status, a track (track_height, round, the well) and a count (time_size); the lower row holds the items, centred, round ones round_size, the main one main_size. It spans the safe width (at least min_width). It comes up on demand: fade_ms, rising rise."
 #define LUMA_UI_TV_TRANSPORT_FADE_MS 400
 #define LUMA_UI_TV_TRANSPORT_RISE 40
 #define LUMA_UI_TV_TRANSPORT_TOP_HEIGHT 86
@@ -2650,8 +2650,8 @@
 #define LUMA_UI_TV_INPUT_REPEAT_INTERVAL_MS 120
 #define LUMA_UI_TV_MEDIA_COVER_PORTRAIT_ASPECT 1.3333
 #define LUMA_UI_TV_MEDIA_COVER_LANDSCAPE_ASPECT 0.5625
-#define LUMA_UI_TV_MEDIA_COVER_CAPTION_GAP 16
-#define LUMA_UI_TV_MEDIA_COVER_CAPTION_LINE_GAP 2
+#define LUMA_UI_TV_MEDIA_COVER_CAPTION_GAP 14
+#define LUMA_UI_TV_MEDIA_COVER_CAPTION_LINE_GAP 3
 #define LUMA_UI_TV_MEDIA_COVER_SHADOW_Y 14
 #define LUMA_UI_TV_MEDIA_COVER_SHADOW_BLUR 34
 #define LUMA_UI_TV_MEDIA_COVER_SHADOW_ALPHA 0.4
@@ -2712,6 +2712,8 @@
 #define LUMA_UI_TV_MEDIA_ROOM_BLUR_PASSES 3
 #define LUMA_UI_TV_MEDIA_ROOM_SATURATE 1.5
 #define LUMA_UI_TV_MEDIA_ROOM_BRIGHTNESS 0.55
+#define LUMA_UI_TV_MEDIA_ROOM_MUTED_SATURATE 0.21
+#define LUMA_UI_TV_MEDIA_ROOM_MUTED_BRIGHTNESS 0.72
 #define LUMA_UI_TV_MEDIA_ROOM_TEXTURE 256
 #define LUMA_UI_TV_MEDIA_ROOM_CACHE 24
 #define LUMA_UI_TV_MEDIA_ROOM_SHADE_0_0 0

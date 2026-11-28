@@ -241,3 +241,31 @@ Settings › Sound › Volume mixer (`settings-volume-mixer`) against the Design
 - `sound-page-system-accent`, `sound-page-standard-slider`: accepted as built in design review 1 (21 Nov): Quick Options' Sound page takes the system accent and the Shell's standard slider. The page is compared in pixel mode, which applies no deviation list; these record the review's decision.
 - `media-row-pause-glyph`: the reference's compact pause glyph is two CSS bars the spec capture does not list as an icon; the row draws `lumaui-pause-filled` there.
 - `media-row-panel-chip`: the compact and touch play key is the toolkit's raised chip (`@luma_chip`); the reference's sheet uses the Shell's own sheet chip, a slightly darker grey.
+
+## TV cover shadow (tv-cover-shadow-texture)
+
+`TvCover` renders its resting and focused drop shadows once per size into a texture and draws that (`tv_media._cover_shadow`): a live blurred shadow for every cover on a page costs the Raspberry Pi 5's GPU tens of milliseconds a frame at 4K. The capture sees a texture, not a shadow node, so it reports no shadow where the mockup's `.tv-cover > i` has one (blur 34 resting, 50 focused, 24 on the slideshow notice's thumbnails). Only that, on tv-photos.
+
+## TV Photos items are controls (tv-photos-items-are-buttons)
+
+The TV Photos mockup draws its covers, source cards and transport items as divs that take a click. In GTK each is a control (a button the remote focuses and a screen reader names: the photograph's title, the set's name, the source, the action), so the capture lists controls the spec has no role for. Only extra buttons, on tv-photos.
+
+## TV transport glyphs (tv-transport-lucide-glyphs)
+
+The TV mockups draw their own filled play, pause, previous and next shapes. LumaUI's transport draws Lucide's (`play-filled`, `pause-filled`, `skip-back`, `skip-forward`, through `MediaGlyph`), whose ink is a little larger at the same size. Only those glyphs' size, on tv-photos.
+
+## TV Photos over the room (tv-photos-room-material)
+
+GTK has no backdrop blur, and Photos' room is LumaUI's `TvRoom` (the photograph blurred and graded once into a texture, with the kit's shade), not the mockup's CSS blur and dim. The translucent parts over it (the strip's well and chips, the picker, the out-of-reach chips, the source cards, the bar and its items) therefore sample a slightly different room. Surface colour only, at most ΔE 8, on tv-photos.
+
+## A lifted cover's badge (tv-photos-lifted-badge)
+
+The focused cover lifts 1.08 with its badge. GTK draws the badge's words and glyph at the lifted size inside the cover's transform; the spec reports their computed, unlifted size, so the capture cannot pair them. The focused cover's badge only, in tv-photos' `card` state.
+
+## Under the slideshow's notice (tv-photos-under-the-notice)
+
+The spec capture leaves out what lies under the notice's nearly opaque panel; GTK's capture lists the covers' marks there (a video's length, the favourite stars) and samples the picker's glyph through the scrim. Those marks only, in tv-photos' `before` state.
+
+## Where they live's counts (tv-photos-count-tracking)
+
+A source card's count is 64 px with -0.03 em tracking. Chromium adds the tracking after every glyph, the last included; Pango only between glyphs, so a count is about 2 px wider in GTK. Width only, in tv-photos' `src` state.

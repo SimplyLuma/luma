@@ -940,6 +940,14 @@ class Capture:
                         self._apply_fade(ops[first:], mask, mapper)
         elif kind == "shadow":
             child(node.get_child())
+        elif kind == "blur":
+            # A blurred copy of words is their text-shadow (GTK draws it as the glyphs again, blurred, in the shadow's
+            # colour, under the words): not words of its own.
+            first = len(ops)
+            child(node.get_child())
+            for o in ops[first:]:
+                if o["k"] == "text":
+                    o["hidden"] = True
         elif kind == "cross-fade":
             child(node.get_end_child())
         elif kind == "blend":

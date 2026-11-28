@@ -88,7 +88,6 @@ TABS = (("lib", "Library"), ("fav", "Favourites"), ("people", "People"), ("place
 def _sheet(opaque: bool) -> str:
     m = lambda name: tv_material(name, opaque=opaque)  # noqa: E731
     return f"""
-.phtv-room-dim {{ background-image: linear-gradient(180deg, rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.08) 35%, rgba(0, 0, 0, 0.5)); }}
 .phtv-tools {{ border-spacing: 16tv; }}
 .phtv-tools .tv-h1 {{ margin-right: 6tv; }}
 .phtv-pick image.tv-pick-icon {{ -gtk-icon-size: 26tv; color: {m('ink_2')}; }}
@@ -103,16 +102,16 @@ def _sheet(opaque: bool) -> str:
 .phtv-dot.sync {{ background-color: rgb(233, 180, 82); }}
 .phtv-dot.off {{ background-color: rgb(120, 129, 140); }}
 .phtv-day-head {{ min-height: {HEAD_HEIGHT}tv; margin-bottom: {HEAD_GAP}tv; border-spacing: 18tv; color: {m('ink_3')}; }}
-.phtv-day-date {{ font-size: 24tv; font-weight: 650; color: {m('ink_3')}; }}
-.phtv-day-place {{ font-size: 22tv; font-weight: 500; color: {m('ink_3')}; }}
-.phtv-day.on .phtv-day-date {{ font-size: 30tv; font-weight: 700; color: {m('ink')}; letter-spacing: -0.3tv; }}
-.phtv-day.on .phtv-day-place {{ font-size: 26tv; color: {m('ink_2')}; }}
-.phtv-day-count {{ font-size: 21tv; font-weight: 600; color: {m('ink_3')}; }}
+.phtv label.phtv-day-date {{ font-size: 24tv; line-height: 29tv; font-weight: 650; color: {m('ink_3')}; }}
+.phtv label.phtv-day-place {{ font-size: 22tv; line-height: 27tv; font-weight: 500; color: {m('ink_3')}; }}
+.phtv-day.on label.phtv-day-date {{ font-size: 30tv; line-height: 37tv; font-weight: 700; color: {m('ink')}; letter-spacing: -0.3tv; }}
+.phtv-day.on label.phtv-day-place {{ font-size: 26tv; line-height: 32tv; color: {m('ink_2')}; }}
+.phtv label.phtv-day-count {{ font-size: 21tv; line-height: 25tv; font-weight: 600; color: {m('ink_3')}; }}
 .phtv-badge {{ min-height: 38tv; margin: 14tv; padding: 0 14tv 0 11tv; border-radius: 12tv; border-spacing: 8tv;
   background-color: rgba(8, 9, 12, 0.86); font-size: 18tv; font-weight: 650; color: {m('ink')}; }}
 .phtv-badge image {{ -gtk-icon-size: 20tv; color: {m('ink_2')}; }}
 .phtv-star {{ margin: 14tv; -gtk-icon-size: 30tv; color: white; -gtk-icon-shadow: 0 2tv 5tv rgba(0, 0, 0, 0.7); }}
-.phtv-dur {{ min-height: 34tv; margin: 14tv; padding: 0 12tv; border-radius: 11tv; background-color: rgba(8, 9, 12, 0.8);
+.phtv label.phtv-dur {{ min-height: 34tv; margin: 14tv; padding: 0 12tv; border-radius: 11tv; background-color: rgba(8, 9, 12, 0.8);
   font-size: 18tv; font-weight: 650; font-feature-settings: "tnum"; color: {m('ink')}; }}
 .phtv-scrim {{ background-image: linear-gradient(180deg, transparent 40%, rgba(3, 3, 5, 0.8)); }}
 .phtv-empty {{ margin-top: 30tv; }}
@@ -120,48 +119,58 @@ def _sheet(opaque: bool) -> str:
 .phtv-src-lead {{ min-width: 64tv; min-height: 64tv; margin-bottom: 14tv; border-radius: 18tv; background-color: alpha(white, 0.08);
   color: {m('ink_2')}; }}
 .phtv-src-lead image {{ -gtk-icon-size: 32tv; }}
-.phtv-src-name {{ font-size: 30tv; font-weight: 700; letter-spacing: -0.3tv; }}
-.phtv-src-where {{ font-size: 19tv; font-weight: 600; color: {m('ink_3')}; }}
+.phtv label.phtv-src-name {{ font-size: 30tv; line-height: 37tv; font-weight: 700; letter-spacing: -0.3tv; }}
+.phtv label.phtv-src-where {{ font-size: 19tv; line-height: 23tv; font-weight: 600; color: {m('ink_3')}; }}
 .phtv-src-state {{ margin-top: 6tv; border-spacing: 10tv; font-size: 21tv; font-weight: 650; color: {m('ink_2')}; }}
-.phtv-src-big {{ font-size: 64tv; font-weight: 750; letter-spacing: -1.92tv; font-feature-settings: "tnum"; }}
-.phtv-src-unit {{ margin-top: 8tv; font-size: 19tv; font-weight: 650; letter-spacing: 0.95tv; color: {m('ink_3')}; }}
-.phtv-src-only {{ margin-top: 10tv; font-size: 21tv; font-weight: 600; color: {m('ink_2')}; }}
+.phtv label.phtv-src-big {{ font-size: 64tv; line-height: 57tv; font-weight: 750; letter-spacing: -1.92tv; font-feature-settings: "tnum"; }}
+.phtv label.phtv-src-unit {{ margin-top: 8tv; font-size: 19tv; line-height: 23tv; font-weight: 650; letter-spacing: 0.95tv; color: {m('ink_3')}; }}
+.phtv label.phtv-src-only {{ margin-top: 10tv; font-size: 21tv; line-height: 25tv; font-weight: 600; color: {m('ink_2')}; }}
 .phtv-src.tv-key .phtv-src-where, .phtv-src.tv-key .phtv-src-state, .phtv-src.tv-key .phtv-src-unit,
-.phtv-src.tv-key .phtv-src-only {{ color: alpha({m('key_ink')}, .62); }}
+.phtv-src.tv-key label.phtv-src-only {{ color: alpha({m('key_ink')}, .62); }}
 .phtv-src.tv-key .phtv-src-lead {{ background-color: alpha(black, 0.08); color: {m('key_ink')}; }}
 .phtv-black {{ background-color: #050506; }}
 .phtv-where {{ min-height: {WHERE_HEIGHT - 24}tv; padding: 8tv 18tv 16tv; border-spacing: 14tv; }}
-.phtv-where-title {{ font-size: 20tv; font-weight: 650; letter-spacing: 1tv; color: {m('ink_3')}; }}
+.phtv label.phtv-where-title {{ font-size: 20tv; line-height: 24tv; font-weight: 650; letter-spacing: 1tv; color: {m('ink_3')}; }}
 .phtv-copies {{ border-spacing: 14tv; }}
 .phtv-copy {{ min-height: 96tv; padding: 0 20tv; border-radius: 22tv; border-spacing: 16tv; background-color: alpha(white, 0.06); }}
 .phtv-copy.off {{ background-color: alpha(white, 0.03); }}
 .phtv-copy-lead {{ min-width: 52tv; min-height: 52tv; border-radius: 15tv; background-color: alpha(white, 0.08); color: {m('ink_2')}; }}
 .phtv-copy-lead image {{ -gtk-icon-size: 28tv; }}
-.phtv-copy-name {{ font-size: 24tv; font-weight: 650; color: {m('ink')}; }}
-.phtv-copy.off .phtv-copy-name, .phtv-copy.off .phtv-copy-lead {{ color: {m('ink_3')}; }}
+.phtv label.phtv-copy-name {{ font-size: 24tv; line-height: 29tv; font-weight: 650; color: {m('ink')}; }}
+.phtv-copy.off label.phtv-copy-name, .phtv-copy.off .phtv-copy-lead {{ color: {m('ink_3')}; }}
 .phtv-copy-state {{ border-spacing: 8tv; font-size: 19tv; font-weight: 600; color: {m('ink_3')}; }}
-.phtv-where-words {{ font-size: 22tv; font-weight: 500; color: {m('ink_2')}; }}
+.phtv label.phtv-where-words {{ font-size: 22tv; line-height: 27tv; font-weight: 500; color: {m('ink_2')}; }}
 .phtv-sheet-scrim {{ background-color: rgba(0, 0, 0, 0.6); }}
 .phtv-ssp {{ padding: 52tv 60tv 48tv; border-radius: 44tv; background-color: rgba(32, 34, 38, 0.9);
   box-shadow: inset 0 1.5tv 0 {m('bar_glint')}, 0 0 0 1.5tv {m('bar_rim')}, 0 18tv 44tv -10tv {m('bar_drop')}; }}
 .phtv-thumbs {{ border-spacing: 14tv; margin-bottom: 34tv; }}
-.phtv-kick {{ font-size: 20tv; font-weight: 650; letter-spacing: 1.2tv; color: {m('ink_3')}; }}
+.phtv label.phtv-kick {{ font-size: 20tv; line-height: 24tv; font-weight: 650; letter-spacing: 1.2tv; color: {m('ink_3')}; }}
 .phtv-ssp .tv-h1 {{ margin-top: 12tv; }}
 .phtv-ssp .tv-body {{ margin-top: 16tv; }}
 .phtv-acts {{ border-spacing: 14tv; margin-top: 36tv; }}
 .phtv-ssp .tv-btn.tv-accent.tv-key {{ background-image: linear-gradient(180deg, rgb(109, 182, 255), rgb(54, 144, 227)); color: white; }}
-.phtv-scap-title {{ font-size: 40tv; font-weight: 750; letter-spacing: -0.8tv; color: {m('ink')};
+.phtv label.phtv-scap-title {{ font-size: 40tv; line-height: 48tv; font-weight: 750; letter-spacing: -0.8tv; color: {m('ink')};
   text-shadow: 0 2tv 16tv rgba(0, 0, 0, 0.6); }}
-.phtv-scap-meta {{ font-size: 24tv; font-weight: 600; color: {m('ink_2')}; text-shadow: 0 2tv 16tv rgba(0, 0, 0, 0.6); }}
+.phtv label.phtv-scap-meta {{ font-size: 24tv; line-height: 29tv; font-weight: 600; color: {m('ink_2')}; text-shadow: 0 2tv 16tv rgba(0, 0, 0, 0.6); }}
 .phtv-scap {{ border-spacing: 6tv; }}
-.phtv-scount {{ font-size: 24tv; font-weight: 650; color: {m('ink_2')}; font-feature-settings: "tnum";
+.phtv label.phtv-scount {{ font-size: 24tv; line-height: 29tv; font-weight: 650; color: {m('ink_2')}; font-feature-settings: "tnum";
   text-shadow: 0 2tv 16tv rgba(0, 0, 0, 0.6); }}
 .phtv-ccap {{ border-spacing: 6tv; }}
-.phtv-ccap-title {{ font-size: 52tv; font-weight: 750; letter-spacing: -1.56tv; color: {m('ink')};
+.phtv label.phtv-ccap-title {{ font-size: 52tv; line-height: 62tv; font-weight: 750; letter-spacing: -1.56tv; color: {m('ink')};
   text-shadow: 0 2tv 18tv rgba(0, 0, 0, 0.7); }}
-.phtv-ccap-meta {{ font-size: 26tv; font-weight: 600; color: {m('ink_2')}; text-shadow: 0 2tv 18tv rgba(0, 0, 0, 0.7); }}
+.phtv label.phtv-ccap-meta {{ font-size: 26tv; line-height: 32tv; font-weight: 600; color: {m('ink_2')}; text-shadow: 0 2tv 18tv rgba(0, 0, 0, 0.7); }}
 .phtv-calm .tv-clock {{ text-shadow: 0 2tv 14tv rgba(0, 0, 0, 0.6); }}
 .phtv-drop {{ min-width: {560 - 24}tv; }}
+.phtv label.tv-meta {{ color: {m('ink_3')}; line-height: 24tv; }}
+.phtv label.tv-body {{ color: {m('ink_2')}; line-height: 36tv; }}
+.phtv label.tv-h1 {{ line-height: 55tv; }}
+.phtv label.tv-caption {{ line-height: 27tv; }}
+.phtv label.tv-caption-meta {{ color: {m('ink_3')}; font-weight: 400; line-height: 23tv; }}
+.phtv .tv-transport-title, .phtv .tv-transport-note, .phtv .tv-transport-time {{ line-height: 27tv; }}
+.phtv .phtv-oor label {{ line-height: 24tv; }}
+.phtv .phtv-oor.sm label {{ line-height: 23tv; }}
+.phtv .phtv-src-state label {{ line-height: 25tv; }}
+.phtv .phtv-copy-state label {{ line-height: 23tv; }}
 """
 
 
@@ -336,16 +345,16 @@ class Library:
     def sets(self) -> list[tuple[str, str, str, list]]:
         """(key, name, kind, photographs) for every set the pages list."""
         out = []
-        for album, members in self.albums:
-            ids = {m.id for m in members}
-            out.append(("a:" + album.id, album.name, "Album", [p for p in self.photos if p.id in ids]))
+        by_id = {p.id: p for p in self.photos}
+        for album, members in self.albums:   # an album keeps its own order
+            out.append(("a:" + album.id, album.name, "Album", [by_id[m.id] for m in members if m.id in by_id]))
         videos = [p for p in self.photos if p.is_video]
         if videos:
             out.append(("a:videos", "Videos", "Smart album", videos))
         out.append(("a:recent", "Recents", "Smart album", self.photos[:14]))
         for person in self.people:
-            ids = set(person["photos"])
-            out.append(("p:" + person["id"], person["name"], "Person", [p for p in self.photos if p.id in ids]))
+            out.append(("p:" + person["id"], person["name"], "Person",
+                        [by_id[i] for i in person["photos"] if i in by_id]))
         for place in dict.fromkeys(p.place for p in self.photos if p.place):
             out.append(("l:" + place, place, "Place", [p for p in self.photos if p.place == place]))
         out.append(("fav", "Favourites", "Favourites", [p for p in self.photos if p.favorite]))
@@ -394,7 +403,7 @@ class PhotoTile(TvCover):
                  artwork: str | None = None) -> None:
         super().__init__(shape="landscape", artwork=artwork or library.path(photo), title=title, subtitle=subtitle,
                          accessible=title or library.title(photo))
-        self.photo = photo
+        self.photo = photo if title is None else None   # a set's cover is not a photograph to open
         if title is not None:   # a set's cover: its picture, its name and count under it
             return
         if not library.reachable(photo):
@@ -451,8 +460,8 @@ class Still(Gtk.Widget):
 
     __gtype_name__ = "PhotosTVStill"
 
-    def __init__(self) -> None:
-        super().__init__(can_target=False, hexpand=True, vexpand=True)
+    def __init__(self, role: Gtk.AccessibleRole = Gtk.AccessibleRole.PRESENTATION) -> None:
+        super().__init__(can_target=False, hexpand=True, vexpand=True, accessible_role=role)
         self.texture: Gdk.Texture | None = None
         self.path: str | None = None
         self.grade: tuple[float, float] | None = None
@@ -507,8 +516,7 @@ class PhotosTV:
         self.room = TvRoom()
         self.room.add_css_class("phtv-room")
         self.stage.place(self.room, fill=True)
-        dim = _box("phtv-room-dim", "phtv-room", can_target=False)
-        self.stage.place(dim, fill=True)
+        self.dim = _box("phtv-room", can_target=False)   # (the kit's room carries its own shade)
         self.bar = TvTopBar()
         self.tabs = [TvTab(title) for _key, title in TABS]
         self.bar.set_tabs(self.tabs)
@@ -593,7 +601,7 @@ class PhotosTV:
         self.viewer_room = TvRoom()
         self.viewer_room.add_css_class("phtv-room")
         self.viewer.set_child(self.viewer_room)
-        self.viewer_still = Still()
+        self.viewer_still = Still(Gtk.AccessibleRole.IMG)
         self.viewer.add_overlay(self.viewer_still)
         stage.place(self.viewer, fill=True)
         # the slideshow
@@ -983,7 +991,7 @@ class PhotosTV:
             node = node.get_parent()
         photo = getattr(widget, "photo", None) or getattr(widget, "cover_photo", None)
         if photo is not None and self.lib is not None:
-            self.room.set_artwork(self.lib.path(photo))
+            self.room.set_artwork(self.lib.path(photo), muted=not self.lib.reachable(photo))
         if getattr(widget, "day", None):
             self.day_index = self.days.index(widget.day) if widget.day in self.days else 0
         self.paint()
@@ -1092,7 +1100,7 @@ class PhotosTV:
         self.wake()
 
     def _page_visible(self, shown: bool) -> None:
-        for widget in [self.bar, self.room, *self.page_widgets]:
+        for widget in [self.bar, self.room, self.dim, *self.page_widgets]:
             widget.set_visible(shown)
         if self.drop_widget is not None:
             self.drop_widget.set_visible(shown)
@@ -1105,6 +1113,8 @@ class PhotosTV:
         path = lib.path(photo)
         self.viewer_room.set_artwork(path)
         self.viewer_still.show_path(path, grade=GONE_VIEW_GRADE if gone else None)
+        moment, _items = lib.day_of(photo)
+        self.viewer_still.update_property([Gtk.AccessibleProperty.LABEL], [f"{lib.title(photo)}, {day_title(moment)}"])
         self._draw_bar()
 
     def _avail(self, photo) -> Gtk.Widget:
@@ -1491,7 +1501,8 @@ class PhotosTV:
         self.calm_layer.set_visible(True)
         self.calm_bar.set_visible(True)
         self.calm_bar.set_opacity(0.0)
-        tv_fade(self.calm_layer, 1.0, TV["motion"]["idle_in_ms"])
+        tv_fade(self.calm_layer, 1.0, TV["motion"]["idle_in_ms"],
+                done=lambda: self.calm is not None and self._page_visible(False))
         tv_fade(self.calm_bar, 1.0, TV["motion"]["idle_in_ms"])
         self.calm["source"] = GLib.timeout_add(int(CALM_SECONDS * 1000), self._calm_next)
 
@@ -1535,6 +1546,7 @@ class PhotosTV:
         if c is None:
             return
         self.calm = None
+        self._page_visible(True)
         for source in (c["source"], c["tick"]):
             if source:
                 GLib.source_remove(source)

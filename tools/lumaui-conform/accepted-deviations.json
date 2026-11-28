@@ -1051,6 +1051,68 @@
       "subject": "^(text|card) \"orbit lantern",
       "prop": "^(lines|size|position)$",
       "max_count": 3
+    },
+    {
+      "id": "tv-cover-shadow-texture",
+      "doc": "lumaui-deviations.md: TV cover shadow (tv-cover-shadow-texture)",
+      "reason": "TvCover draws its drop shadow from a texture rendered once per size (a live blurred shadow per cover costs the Raspberry Pi 5 tens of milliseconds a frame at 4K); the capture sees that texture, not a shadow node.",
+      "apps": ["tv-photos"],
+      "prop": "^shadow$",
+      "spec_value": "blur ≤(24|34|50)\\)",
+      "gtk_value": "^none$"
+    },
+    {
+      "id": "tv-photos-items-are-buttons",
+      "doc": "lumaui-deviations.md: TV Photos items are controls (tv-photos-items-are-buttons)",
+      "reason": "The mockup's covers, source cards and bar items are divs that take a click; in GTK each is a control the remote and a screen reader reach, named for what it opens or does.",
+      "apps": ["tv-photos"],
+      "subject": "^button \"[^\"]+\"$",
+      "prop": "^extra$"
+    },
+    {
+      "id": "tv-transport-lucide-glyphs",
+      "doc": "lumaui-deviations.md: TV transport glyphs (tv-transport-lucide-glyphs)",
+      "reason": "The mockup draws its own filled play, pause, previous and next shapes; LumaUI draws Lucide's (play-filled, pause-filled, skip-back, skip-forward), whose ink is a little larger at the same size.",
+      "apps": ["tv-photos"],
+      "subject": "^icon (play|pause|skip-back|skip-forward)$",
+      "prop": "^size$"
+    },
+    {
+      "id": "tv-photos-room-material",
+      "doc": "lumaui-deviations.md: TV Photos over the room (tv-photos-room-material)",
+      "reason": "GTK has no backdrop blur, and the room is LumaUI's TvRoom (the photograph blurred and graded once into a texture, with its shade), not the mockup's CSS blur and dim; the translucent parts over it (the strip's well and chips, the picker, the out-of-reach chips, the source cards, the bar and its items) sample a slightly different room.",
+      "apps": ["tv-photos"],
+      "subject": "^(card|box) \"",
+      "prop": "^surface colour$",
+      "max_delta": 8
+    },
+    {
+      "id": "tv-photos-lifted-badge",
+      "doc": "lumaui-deviations.md: A lifted cover's badge (tv-photos-lifted-badge)",
+      "reason": "The focused cover is lifted 1.08 with its badge; GTK draws the badge's words and glyph at the lifted size inside the cover's transform, while the spec reports their computed (unlifted) size, so the capture cannot pair them.",
+      "apps": ["tv-photos"],
+      "states": ["card"],
+      "subject": "^(text \"Field Card\"|box \"Field Card\"|icon sd-card)$",
+      "prop": "^(missing|not a surface|position|size)$",
+      "max_count": 4
+    },
+    {
+      "id": "tv-photos-under-the-notice",
+      "doc": "lumaui-deviations.md: Under the slideshow's notice (tv-photos-under-the-notice)",
+      "reason": "The spec capture leaves out what lies under the notice's nearly opaque panel; GTK's capture lists the covers' marks there (a video's length, the favourite stars) and samples the picker's glyph through the scrim.",
+      "apps": ["tv-photos"],
+      "states": ["before"],
+      "subject": "^(text \"[0-9]+:[0-9]{2}\"|icon star|icon images)$",
+      "prop": "^(extra|colour)$"
+    },
+    {
+      "id": "tv-photos-count-tracking",
+      "doc": "lumaui-deviations.md: Where they live's counts (tv-photos-count-tracking)",
+      "reason": "A source card's count is 64 px with -0.03 em tracking; Chromium adds the tracking after every glyph, the last included, Pango only between glyphs, so a count is about 2 px wider in GTK.",
+      "apps": ["tv-photos"],
+      "states": ["src"],
+      "subject": "^text \"[0-9]+\"$",
+      "prop": "^width$"
     }
   ]
 }
