@@ -122,7 +122,8 @@ class HuskyProfile(unittest.TestCase):
         self.assertEqual(keys, ["[org/gnome/settings-daemon/plugins/power]",
                                 "sleep-inactive-battery-type='suspend'",
                                 "sleep-inactive-battery-timeout=120",
-                                "sleep-inactive-ac-type='nothing'"])
+                                "sleep-inactive-ac-type='nothing'",
+                                "display-on-resume=false"])
 
     def test_nfc_driver_loads_in_dependency_order(self):
         init = (ROOT / "scripts/mobile/husky/initramfs/init").read_text()
