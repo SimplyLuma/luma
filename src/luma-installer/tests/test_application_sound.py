@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from luma_installer import app_permissions, app_sound, package_access, session_boundary
+from luma_installer import app_media_ask, app_permissions, app_sound, package_access, session_boundary
 
 DATA = Path(__file__).resolve().parents[1] / "data/pipewire"
 APP = "org.projectluma.Installed.deb-luma-test-player"
@@ -120,6 +120,106 @@ class Script(unittest.TestCase):
         self.assertIn("node:request_destroy ()", script)
         self.assertIn('before = "client/find-config-access"', script)
 
+    def test_an_application_never_asked_is_asked_not_refused(self):
+        script = code("application-sound.lua")
+        # Microphones stay listed until the person says no; the native socket (no ID) never sees them.
+        self.assertIn("return listed (app) and Perm.RX or Perm.NONE", script)
+        self.assertIn('return listed (app) and "rx" or "-"', script)
+        self.assertNotIn("allowed (app) and Perm.RX", script)
+        self.assertIn('if app == nil then\n    return "no"', script)
+        # The first recording is held, the metadata asks, an answer rescans, silence refuses.
+        self.assertIn("if app ~= nil and answer (app) == nil then\n      hold (client, node, kind, app)", script)
+        self.assertIn('asks = ImplMetadata ("luma-application-asks")', script)
+        self.assertIn('source:call ("schedule-rescan", "linking")', script)
+        self.assertIn("Core.timeout_add (ASK_WAIT", script)
+        self.assertIn('"the microphone permission could not be asked"', script)
+        self.assertIn("held [node [\"bound-id\"]] == nil", script)  # a held recording is not withdrawn
+
+
+class Ask(unittest.TestCase):
+    class Connection:
+        def __init__(self):
+            self.calls = []
+
+        def call(self, name, path, interface, method, parameters, *rest):
+            self.calls.append((name, path, interface, method, parameters.unpack(), rest[-1]))
+
+    def setUp(self):
+        self.model = app_permissions.Permissions(app_permissions.MemoryStore())
+        self.withdrawn = []
+        self.connection = self.Connection()
+        self.asker = app_media_ask.Asker(self.model, self.connection, backends_=lambda: ["org.example.Portal"],
+                                         withdraw=self.withdrawn.append, name=lambda app: "Recorder")
+
+    def rows(self):
+        return self.model.store.lookup("devices", "microphone")
+
+    def test_metadata_lines(self):
+        line = "update: id:0 key:'%s' value:'{\"what\":\"microphone\"}' type:'Spa:String:JSON'\n" % APP
+        self.assertEqual(app_media_ask.parse(line), (APP, "microphone"))
+        self.assertIsNone(app_media_ask.parse("remove: id:0 key:'%s'" % APP))
+        self.assertIsNone(app_media_ask.parse("update: id:0 key:'../x' value:'{\"what\":\"microphone\"}' type:''"))
+        self.assertIsNone(app_media_ask.parse("update: id:0 key:'%s' value:'{\"what\":\"files\"}' type:''" % APP))
+
+    def test_backends_follow_the_portal_configuration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "portals").mkdir()
+            for name, interfaces in (("gnome", "org.freedesktop.impl.portal.Access;"), ("gtk", "org.freedesktop.impl.portal.Access;"),
+                                     ("luma", "org.freedesktop.impl.portal.Settings;")):
+                (root / "portals" / f"{name}.portal").write_text(
+                    f"[portal]\nDBusName=org.freedesktop.impl.portal.desktop.{name}\nInterfaces={interfaces}\n")
+            (root / "gnome-portals.conf").write_text("[preferred]\ndefault=gtk;gnome;\n")
+            self.assertEqual(app_media_ask.backends((root,), "GNOME"), ["org.freedesktop.impl.portal.desktop.gtk",
+                                                                        "org.freedesktop.impl.portal.desktop.gnome"])
+
+    def test_one_dialog_naming_the_application_then_the_answer_is_stored(self):
+        self.asker.request(APP, "microphone")
+        self.asker.request(APP, "microphone")  # a second stream while the dialog is up
+        self.assertEqual(len(self.connection.calls), 1)
+        name, path, interface, method, parameters, _done = self.connection.calls[0]
+        self.assertEqual((name, path, interface, method), ("org.example.Portal", "/org/freedesktop/portal/desktop",
+                                                            "org.freedesktop.impl.portal.Access", "AccessDialog"))
+        self.assertEqual(parameters[1], APP)
+        self.assertEqual(parameters[3], "Allow Recorder to use the microphone?")
+        self.asker.finish(APP, "microphone", 0)
+        self.assertEqual(self.rows()[APP], ["yes"])
+        self.asker.finish("org.example.No", "microphone", 1)
+        self.assertEqual(self.rows()["org.example.No"], ["no"])
+
+    def test_a_stored_answer_is_never_asked_again(self):
+        self.model.set_device(APP, "microphone", False)
+        self.asker.request(APP, "microphone")
+        self.assertEqual(self.connection.calls, [])
+        self.assertEqual(self.rows()[APP], ["no"])
+
+    def test_no_dialog_withdraws_the_ask(self):
+        app_media_ask.Asker(self.model, self.connection, backends_=lambda: [], withdraw=self.withdrawn.append,
+                            name=str).request(APP, "microphone")
+        self.assertEqual(self.withdrawn, [APP])
+        self.asker.request(APP, "microphone")
+        self.asker.finish(APP, "microphone", None)  # the call failed
+        self.assertEqual(self.withdrawn, [APP, APP])
+        self.assertNotIn(APP, self.rows())
+        self.asker.request(APP, "microphone")  # asked again next time
+        self.assertEqual(len(self.connection.calls), 2)
+
+    def test_withdrawing_deletes_the_key(self):
+        calls = []
+        app_media_ask.withdraw_ask(APP, runner=lambda argv, **_: calls.append(argv))
+        self.assertEqual(calls, [["pw-metadata", "-n", "luma-application-asks", "-d", "0", APP]])
+
+    def test_the_watcher_hands_asks_to_the_main_loop(self):
+        seen = []
+        script = "printf '%s\\n' \"update: id:0 key:'%s' value:'{\\\"what\\\":\\\"microphone\\\"}' type:'x'\"; exec sleep 30" % (
+            "%s", APP)
+        app_media_ask.watch(self.asker, command=("sh", "-c", script), idle=lambda *found: seen.append(found))
+        for _ in range(100):
+            if seen:
+                break
+            time.sleep(0.05)
+        self.assertEqual(seen, [(APP, "microphone")])
+
 
 class Boundary(unittest.TestCase):
     def setUp(self):
@@ -195,6 +295,65 @@ class Migration(unittest.TestCase):
             self.assertNotIn("org.projectluma.Installed.editor", rows)
             self.assertEqual(app_sound.migrate(model, records=records, flatpaks=flatpaks, metadata=sockets.__getitem__,
                                                categories=lambda *_: []), [])
+
+    def test_recorders_are_found_in_saved_stream_settings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state, pulse = Path(folder) / "wireplumber", Path(folder) / "pulse"
+            state.mkdir()
+            pulse.mkdir()
+            (state / "stream-properties").write_text(
+                'Input/Audio:application.name:Claude={"mute":false}\n'
+                'Input/Audio:application.name:Google\\sChrome\\sinput={"mute":false}\n'
+                'Input/Audio:application.id:org.example.Recorder={"volume":1.0}\n'
+                'Output/Audio:application.name:Player={"volume":1.0}\n')
+            (pulse / "abc-stream-volumes.tdb").write_bytes(b"\x00junksource-output-by-application-name:Voice Memo\x00x")
+            self.assertEqual(app_sound.recorded_names(state, pulse),
+                             {"Claude", "Google Chrome input", "org.example.Recorder", "Voice Memo"})
+
+    def test_a_second_pass_keeps_real_recorders_where_the_first_already_ran(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_STATE_HOME": folder}):
+            (Path(folder) / "luma").mkdir()
+            (Path(folder) / app_sound.MIGRATED).write_text("\n")
+            model = app_permissions.Permissions(app_permissions.MemoryStore())
+            claude = "org.projectluma.Installed.deb-claude-desktop-b251a0224a86"
+            model.set_device("org.projectluma.Installed.said-no", "microphone", False)
+            model.set_device("org.example.Kept", "microphone", True)
+            model.record_use("org.projectluma.Installed.dictation", "microphone")
+            records = {claude: {"format": "deb"}, "org.projectluma.Installed.said-no": {"format": "deb"},
+                       "org.projectluma.Installed.editor": {"format": "deb"},
+                       "org.projectluma.Installed.dictation": {"format": "rpm"}}
+            flatpaks = {"org.example.Recorder": {"format": "flatpak"}, "org.example.Kept": {"format": "flatpak"}}
+            names = {claude: ["Claude", "deb-claude-desktop-b251a0224a86"], "org.projectluma.Installed.said-no": ["Claude"],
+                     "org.projectluma.Installed.editor": ["Editor"], "org.example.Recorder": ["Recorder"]}
+            allowed = app_sound.migrate(model, records=records, flatpaks=flatpaks,
+                                        recorded=lambda: {"Claude", "org.example.Recorder", "Chromium input"},
+                                        names=lambda app, _record: names.get(app, []),
+                                        metadata=lambda _app: self.fail("the first pass ran already"))
+            self.assertEqual(sorted(allowed), sorted([claude, "org.example.Recorder",
+                                                      "org.projectluma.Installed.dictation"]))
+            rows = model.store.lookup("devices", "microphone")
+            self.assertEqual(rows["org.projectluma.Installed.said-no"], ["no"])
+            self.assertEqual(rows["org.example.Kept"], ["yes"])
+            self.assertNotIn("org.projectluma.Installed.editor", rows)
+            self.assertEqual((Path(folder) / app_sound.MIGRATED_RECORDERS).read_text().split(), sorted(allowed, key=allowed.index))
+            self.assertEqual(app_sound.migrate(model, records=records, flatpaks=flatpaks, recorded=lambda: {"Editor"},
+                                               names=lambda app, _record: names.get(app, [])), [])
+
+    def test_names_come_from_the_launcher_not_the_capsule_launcher(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_DATA_HOME": folder}):
+            applications = Path(folder) / "applications"
+            applications.mkdir()
+            (applications / f"{APP}.desktop").write_text(
+                "[Desktop Entry]\nName=Claude\nExec=/usr/bin/luma-capsule-launch deb-x %U\n"
+                "StartupWMClass=com.anthropic.Claude\n[Desktop Action x]\nName=Uninstall\n")
+            names = app_sound.application_names(APP, {"name": "claude-desktop"})
+            self.assertIn("Claude", names)
+            self.assertIn("claude-desktop", names)
+            self.assertNotIn("luma-capsule-launch", names)
+            self.assertNotIn("Uninstall", names)
+
+    def test_the_unit_runs_until_the_second_pass_is_done(self):
+        self.assertIn("ConditionPathExists=!%S/luma/application-sound-2", text("luma-application-sound-migrate.service"))
 
 
 @unittest.skipUnless(all(shutil.which(tool) for tool in ("pipewire", "pw-dump", "pactl")),
