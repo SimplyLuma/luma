@@ -58,6 +58,17 @@ for prerequisite in \
   [ -f "$path" ] || { printf 'error: missing Connect build prerequisite: %s\n' "$path" >&2;exit 1; }
   install -m 0644 "$path" "$work/dependencies/"
 done
+# Luma-built Python modules Fedora does not ship (Connect's account client), each
+# from its own spec first, as build-prairie-core-apps.sh stages them.
+for dependency in python-authlib:python3-authlib python-joserfc:python3-joserfc; do
+  package_dir=${dependency%%:*}
+  rpm_name=${dependency##*:}
+  found=$(find "$repo_root/build/packages/$package_dir" -path '*/RPMS/noarch/*' \
+    -name "$rpm_name-[0-9]*.noarch.rpm" -print 2>/dev/null | sort | tail -n 1)
+  [ -n "$found" ] || { printf 'error: build %s first; no %s RPM under build/packages/%s\n' \
+    "$package_dir" "$rpm_name" "$package_dir" >&2;exit 1; }
+  install -m 0644 "$found" "$work/dependencies/"
+done
 figtree="$repo_root/build/packages/figtree-fonts/RPMS/noarch/$FIGTREE_NEVRA.rpm"
 [ -f "$figtree" ] || { printf 'error: build the exact pinned Figtree font first: %s\n' "$figtree" >&2;exit 1; }
 install -m 0644 "$figtree" "$work/dependencies/"
@@ -67,7 +78,9 @@ export LUMA_RPM_BUILDER_NAME=${LUMA_RPM_BUILDER_NAME:-luma-continuity-rpm-builde
   # The Luma packages are the exact local pins; their Fedora requirements come
   # from the pinned builder release (a clean builder has no package cache).
   # Missing build requirements fail normally in rpmbuild; never ignore them.
-  dnf5 -q -y --setopt=install_weak_deps=False install dependencies/*.rpm
+  dnf5 -q -y --setopt=install_weak_deps=False install rpm-build dependencies/*.rpm
+  # Everything else the spec declares, so this list cannot fall behind it.
+  rpmspec -q --buildrequires SPECS/luma-continuity.spec | xargs -r -d "\n" dnf5 -q -y install
   rpmbuild -ba --define "_topdir $PWD" SPECS/luma-continuity.spec
 '
 for kind in RPMS/noarch SRPMS; do
