@@ -91,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("status", "devices", "apps", "restore", "conflicts", "requests", "daemon"):
         commands.add_parser(name)
+    overview = commands.add_parser("overview", help="the account at a glance, as Luma Connect reads it (JSON)")
+    overview.add_argument("what", choices=("devices", "categories", "storage", "progress"))
     setup = commands.add_parser("setup")
     setup.add_argument("--words-file")
     join = commands.add_parser("join")
@@ -181,6 +183,9 @@ def main(argv: list[str] | None = None) -> int:
                 sync.set_setting_device_only(arguments.value, arguments.action == "device-only")
             _print({"kept_here": sync.device_only_settings(), "join": sync.state().get("settings_join"),
                     "last": sync.state().get("settings_pass")})
+        elif arguments.command == "overview":
+            from .overview import Overview
+            _print(getattr(Overview(sync), arguments.what)())
         elif arguments.command == "devices":
             _print(sync.devices())
         elif arguments.command == "apps":

@@ -15,9 +15,9 @@
 # Shell, window manager and settings (replace Fedora base packages)
 gnome-control-center-50.4-1.luma.85.fc44.x86_64
 gnome-control-center-filesystem-50.4-1.luma.85.fc44.noarch
-gnome-shell-50.3-1.luma.218.fc44.x86_64
+gnome-shell-50.3-1.luma.219.fc44.x86_64
 gdm-1:50.3-1.luma.1.fc44.x86_64
-gnome-shell-common-50.3-1.luma.218.fc44.noarch
+gnome-shell-common-50.3-1.luma.219.fc44.noarch
 gnome-settings-daemon-50.1-1.luma.3.fc44.x86_64
 gnome-shell-extension-luma-tiling-toggle-0.1.0-1.luma.15.fc44.noarch
 gnome-shell-extension-tiling-shell-17.3-1.luma.30.fc44.noarch
@@ -119,7 +119,7 @@ luma-calls-0.1.0-1.luma.3.fc44.noarch
 luma-charlie-0.2.14-1.luma.7.creator20261118.1.fc44.noarch
 luma-continuity-0.1.0-0.69.experiment.fc44.noarch
 # Connect Sync (ADR-054): off until the person turns it on; no Hub contact before that.
-luma-connect-sync-0.2.1-1.luma.16.fc44.noarch
+luma-connect-sync-0.2.1-1.luma.19.fc44.noarch
 luma-media-bridge-0.1.0-1.luma.2.fc44.noarch
 luma-portal-0.1.0-1.luma.13.fc44.noarch
 luma-wifi-guard-0.1.0-1.luma.1.fc44.noarch

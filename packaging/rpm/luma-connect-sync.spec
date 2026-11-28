@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.16%{?dist}
+Release:        1.luma.19%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -58,6 +58,7 @@ install -D -m 0644 data/luma-connect-syncd.service %{buildroot}%{_userunitdir}/l
 install -D -m 0644 data/85-luma-connect-syncd.preset %{buildroot}%{_userpresetdir}/85-luma-connect-syncd.preset
 install -D -m 0644 data/org.projectluma.ConnectSync1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
+install -D -m 0644 data/org.projectluma.ConnectSync1.Overview.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
 install -D -m 0644 data/org.projectluma.impl.portal.Sync.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
 install -d %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api
 install -m 0644 luma_connect_sync/apps_api/*.py %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api/
@@ -91,6 +92,7 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_userpresetdir}/85-luma-connect-syncd.preset
 %{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 %{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
+%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
 %{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
 %{_datadir}/luma-connect-sync/
 %{_datadir}/polkit-1/actions/org.projectluma.connect-sync.policy
@@ -100,9 +102,6 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 * Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
 - An app removed on a device stays removed there; a list that can't be read,
   or every app gone at once, is not taken as removals.
-- An app with no build for this device's CPU says "No ARM version yet" (or
-  x86) and is looked for again every 12 hours. App data compares app
-  versions, then build dates within one release; Flatpak dates are UTC.
 - The receiver's never-sync list wins over an older sender's manifest.
 - Chat, call, remote-access and self-syncing apps keep their folders on
   their device; Chromium and Electron cookies, sessions and caches,
