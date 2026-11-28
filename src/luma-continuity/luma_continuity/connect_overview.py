@@ -22,7 +22,7 @@ ITEMS = {"notes": "notes", "photos": "photos", "contacts": "contacts", "calendar
          "weather": "places", "books": "books", "music": "sources", "apps": "apps", "app_data": "apps"}
 CATEGORY_ICON = {"clipboard": "clipboard", "apps": "package", "app_data": "app-window", "settings": "sliders-horizontal", "appearance": "palette",
                  "wallpaper": "image", "keyboard": "keyboard", "wifi": "wifi", "passwords": "key-round", "continue": "square-stack",
-                 "tasks": "list-checks"}
+                 "tasks": "list-checks", "dock": "panel-bottom"}
 ONLINE_SECONDS = 15 * 60
 
 
