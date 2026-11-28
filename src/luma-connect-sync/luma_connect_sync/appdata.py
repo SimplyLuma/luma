@@ -46,7 +46,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import crypto
+from . import apps, crypto
 from .engine import Engine, LocalState
 
 BLOCK = 1024 * 1024              # large files are cut into blocks of exactly this size
@@ -490,10 +490,13 @@ class AppData:
         self.local.put(f"opened:{app}", time.time())      # its own key: the watcher's thread never rewrites app info
 
     def opened_since_sync(self, app: str) -> bool:
-        """Whether the app ran here since this device last synced it. A conflict card is for files the person
-        changed on two devices; files an app wrote by itself on a device nobody opened it on just take the newest."""
+        """Whether the person ran the app here since this device last synced it. A conflict card is for files the person
+        changed on two devices; files an app wrote by itself on a device nobody opened it on just take the newest (the
+        other copy is kept aside either way). Never synced is not "opened": the first sync of a device that has the app
+        but never ran it (a TV with Filer in its image) found a card for files nobody touched."""
         synced = float(self.info(app).get("last_synced") or 0)
-        return not synced or float(self.local.get(f"opened:{app}", 0) or 0) >= synced
+        opened = float(self.local.get(f"opened:{app}", 0) or 0)
+        return bool(opened) and opened >= synced
 
     def enabled(self, app: str) -> bool:
         return self.info(app).get("enabled", True) and not denied(app)
@@ -525,7 +528,8 @@ class AppData:
             bool(set(dconf) - set((base.get("dconf") or {}).keys()))
 
     # -- snapshot (upload)
-    def snapshot(self, target: Target, parent: str | None, base: dict | None, version_date: int = 0) -> tuple[str, dict]:
+    def snapshot(self, target: Target, parent: str | None, base: dict | None, version_date: int = 0,
+                 version: str = "") -> tuple[str, dict]:
         """Read the closed app's folder and upload what is new. Returns (snapshot id, manifest)."""
         if target.folder.is_symlink():
             raise SnapshotAborted("the app's data folder is a symlink")
@@ -612,7 +616,7 @@ class AppData:
                 raise SnapshotAborted("the app opened while it was read")
             manifest = {"v": 2, "app": target.app, "owner": target.owner, "kind": target.kind, "files": files,
                         "dconf": {path: dconf_dump(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])},
-                        "version_date": version_date, "device": self.device, "created": int(time.time())}
+                        "version_date": version_date, "version": version, "device": self.device, "created": int(time.time())}
             manifest = self.store_manifest(zone, manifest, parent, uploads)
             manifest["_uploaded"] = uploads.send()
         finally:
@@ -638,7 +642,7 @@ class AppData:
     def publish(self, target: Target, snapshot: str, manifest: dict) -> bool:
         head = {"snapshot": snapshot, "parent": manifest.get("_parent"), "manifest": manifest["_blobs"], "device": self.device,
                 "owner": target.owner, "device_name": self.device_name, "created": manifest["created"],
-                "version_date": manifest.get("version_date", 0), "opened": self.opened_since_sync(target.app),
+                "version_date": manifest.get("version_date", 0), "version": manifest.get("version", ""), "opened": self.opened_since_sync(target.app),
                 "bytes": sum(e.get("s", 0) for e in manifest["files"].values() if e["t"] == "f")}
         ok, _current = self.engine.save(target.zone, "head", head)
         return ok
@@ -883,7 +887,7 @@ class AppData:
         return result, kept
 
     # -- one app, start to finish
-    def sync_app(self, target: Target, *, quiet: bool, version_date: int = 0, progress=None) -> str:
+    def sync_app(self, target: Target, *, quiet: bool, version_date: int = 0, version: str = "", progress=None) -> str:
         """Upload, apply or merge one app's folder. ``quiet``: closed long enough to touch.
 
         Returns the app's state: off | local_only | over_budget | waiting | waiting_update | synced.
@@ -906,7 +910,7 @@ class AppData:
             return self._state(app, "waiting" if remote_new else info.get("state", "synced"))
         if folder_bytes(target.folder, self.patterns) > BUDGET and not info.get("large_ok"):
             return self._state(app, "over_budget")
-        if remote_new and version_date and head.get("version_date", 0) > version_date:
+        if remote_new and apps.newer_build(head, version, version_date):
             return self._state(app, "waiting_update")
         base = self.base_manifest(target) if base_id else None
         opened_here = self.opened_since_sync(app)
@@ -929,7 +933,7 @@ class AppData:
         for _attempt in range(3):
             if target.kind == "flatpak":
                 portal_secrets.publish(self.engine, self.local, target)
-            snapshot, manifest = self.snapshot(target, base_id, base, version_date)
+            snapshot, manifest = self.snapshot(target, base_id, base, version_date, version)
             if not remote_new:
                 if self.publish(target, snapshot, manifest):
                     self._keep_base(target, {k: v for k, v in manifest.items() if not k.startswith("_")}, snapshot)

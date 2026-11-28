@@ -50,8 +50,8 @@
       ],
       "post-install": [
         "install -d /app/lib/office /app/share/licenses/org.projectluma.Write",
-        "cp -r LICENSES /app/share/licenses/org.projectluma.Write/",
-        "install -m644 LICENSE.md THIRD_PARTY_NOTICES.md /app/share/licenses/org.projectluma.Write/"
+        "cp -r /run/build/write/LICENSES /app/share/licenses/org.projectluma.Write/",
+        "install -m644 /run/build/write/LICENSE.md /run/build/write/THIRD_PARTY_NOTICES.md /app/share/licenses/org.projectluma.Write/"
       ],
       "sources": [
         {

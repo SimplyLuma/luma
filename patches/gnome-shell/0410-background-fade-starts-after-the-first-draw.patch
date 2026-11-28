@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 27 Nov 2026 15:40:00 -0600
+Subject: [PATCH] Background: start the wallpaper crossfade after the new one
+ is drawn
+
+A new wallpaper's texture is made the first time it is drawn. For a
+6016x3384 wallpaper on a Raspberry Pi 5 that frame blocked the Shell for
+about 930 ms, while the 1000 ms fade's clock was already running: the old
+wallpaper sat at full opacity, then was gone, a hard flip instead of a
+crossfade. The fade now starts after the frame that first draws the new
+wallpaper under the old one (the old one goes to 254 so it no longer
+culls what it covers). Same duration and easing; on a fast GPU it starts
+one frame later.
+---
+ js/ui/background.js | 24 +++++++++++++++++++-----
+ 1 file changed, 19 insertions(+), 5 deletions(-)
+
+diff --git a/js/ui/background.js b/js/ui/background.js
+index aa38f85..7079e10 100644
+--- a/js/ui/background.js
++++ b/js/ui/background.js
+@@ -736,12 +736,26 @@ export class BackgroundManager extends Signals.EventEmitter {
+             return;
+         }
+ 
+-        oldBackgroundActor.ease({
+-            opacity: 0,
+-            duration: FADE_ANIMATION_TIME,
+-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+-            onComplete: () => oldBackgroundActor.destroy(),
++        // The new wallpaper's texture is made the first time it is drawn,
++        // which for a large image on a slow GPU (a 6K wallpaper on a
++        // Raspberry Pi 5) takes most of a second and would use up the fade.
++        // Draw it once under the old one (254: an opaque actor culls what
++        // it covers), then start the fade.
++        oldBackgroundActor.opacity = 254;
++        const stage = global.stage;
++        let destroyId = 0;
++        const paintId = stage.connect('after-paint', () => {
++            stage.disconnect(paintId);
++            oldBackgroundActor.disconnect(destroyId);
++            oldBackgroundActor.ease({
++                opacity: 0,
++                duration: FADE_ANIMATION_TIME,
++                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
++                onComplete: () => oldBackgroundActor.destroy(),
++            });
+         });
++        destroyId = oldBackgroundActor.connect('destroy',
++            () => stage.disconnect(paintId));
+     }
+ 
+     _updateBackgroundActor() {
+-- 
+2.47.0
+

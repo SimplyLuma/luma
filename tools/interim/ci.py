@@ -828,9 +828,9 @@ def run_job(job, commit, origin, workdir, out):
     env = None
     if job['kind'] == 'build' and shutil.which('luma-heavy'):
         cmd = ['luma-heavy', 'nice', '-n', '5'] + cmd
-        # Merge builds take luma-heavy's priority lane, as nightly jobs do: side builds
-        # (agents' ad-hoc jobs) no longer win the lock while a merge waits.
-        env = dict(os.environ, LUMA_HEAVY_PRIORITY='1')
+        # CI builds take luma-heavy's CI lane: one at a time, beside one general build. The
+        # priority lane starved every other build on the box while CI was busy.
+        env = dict(os.environ, LUMA_HEAVY_LANE='ci')
     elif job['kind'] == 'build':
         cmd = ['nice', '-n', '5'] + cmd
     started = now()

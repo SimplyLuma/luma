@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, appdata, camera, portal_secrets, sessions, settings_sync
+from . import apps, appdata, camera, portal_secrets, profile, sessions, settings_sync
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -32,27 +32,61 @@ PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES}   # the categories t
 DEFAULT_OFF = {"wallpaper"}
 # A TV's home is drawn over the shared wallpaper (luma-shell !644): it follows the other devices' unless turned off.
 DEFAULT_ON_FOR = {("wallpaper", "tv")}
+# An app with no build for this CPU yet is looked for again this often (Sync installs it once one appears).
+NOT_YET_RECHECK = 12 * 3600
+
+
+DMI_CHASSIS = Path("/sys/class/dmi/id/chassis_type")
+DEVICE_TREE_CHASSIS = Path("/sys/firmware/devicetree/base/chassis-type")
+MACHINE_INFO = Path("/etc/machine-info")
+# What the image or the boot says the device is (luma-shell-state reads the same two for its TV posture).
+DECLARED = (Path("/etc/luma-device-class"), Path("/run/luma/experience"))
+DECLARED_CLASSES = {"tv": "tv", "television": "tv", "phone": "handheld", "handset": "handheld", "handheld": "handheld",
+                    "tablet": "handheld", "mobile": "handheld", "computer": "computer", "desktop": "computer",
+                    "laptop": "computer"}
+# App data (folder snapshots) syncs between computers only (ADR-054 §3: handhelds in Phase 3, never on a TV).
+APP_DATA_CLASSES = {"computer"}
 
 
 def device_class() -> str:
-    """Computer, Handheld or TV (ADR-054 §3), from the machine's chassis."""
+    """Computer, Handheld or TV (ADR-054 §3): LUMA_DEVICE_CLASS, else what the image declares (/etc/luma-device-class,
+    /run/luma/experience), else machine-info's CHASSIS, else the machine's.
+
+    A Raspberry Pi set up as a TV has no DMI and no chassis-type: only the declaration says it is a TV. Phones have no
+    DMI either; their device tree's chassis-type says "handset".
+    """
     configured = os.environ.get("LUMA_DEVICE_CLASS", "")
     if configured in {"computer", "handheld", "tv"}:
         return configured
+    for path in DECLARED:
+        try:
+            declared = path.read_text().split()[:1]
+        except OSError:
+            continue
+        if declared and declared[0].strip().lower() in DECLARED_CLASSES:
+            return DECLARED_CLASSES[declared[0].strip().lower()]
+    chassis = ""
     try:
-        chassis = Path("/sys/class/dmi/id/chassis_type").read_text().strip()
-    except OSError:
-        chassis = ""
-    if chassis == "30":                       # a tablet; convertibles (31) and detachables (32) are computers
-        return "handheld"
-    try:
-        hostnamectl = Path("/etc/machine-info").read_text()
-        if "CHASSIS=handset" in hostnamectl or "CHASSIS=tablet" in hostnamectl:
-            return "handheld"
-        if "CHASSIS=tv" in hostnamectl:
-            return "tv"
+        for line in MACHINE_INFO.read_text().splitlines():
+            if line.startswith("CHASSIS="):
+                chassis = line.partition("=")[2].strip().strip("\"'").lower()
     except OSError:
         pass
+    if not chassis:
+        try:
+            dmi = DMI_CHASSIS.read_text().strip()
+        except OSError:
+            dmi = None
+        if dmi is not None:
+            return "handheld" if dmi == "30" else "computer"    # a tablet; convertibles (31) and detachables (32) are computers
+        try:
+            chassis = DEVICE_TREE_CHASSIS.read_bytes().split(b"\0", 1)[0].decode("ascii", "replace").strip().lower()
+        except OSError:
+            chassis = ""
+    if chassis in {"handset", "tablet", "watch"}:
+        return "handheld"
+    if chassis == "tv":
+        return "tv"
     return "computer"
 
 
@@ -123,9 +157,11 @@ class Sync:
     # ------------------------------------------------------------ settings on this device
     def settings(self) -> dict:
         values = self.local.get("settings", {})
-        return {"enabled": values.get("enabled", True),
-                "categories": {name: values.get("categories", {}).get(name, name not in DEFAULT_OFF or (name, self.device_class) in DEFAULT_ON_FOR)
-                               for name in CATEGORIES}}
+        categories = {name: values.get("categories", {}).get(name, name not in DEFAULT_OFF or (name, self.device_class) in DEFAULT_ON_FOR)
+                      for name in CATEGORIES}
+        if getattr(self, "device_class", "computer") not in APP_DATA_CLASSES:
+            categories["app_data"] = False      # not on this kind of device, whatever was stored
+        return {"enabled": values.get("enabled", True), "categories": categories}
 
     def set_setting(self, *, enabled: bool | None = None, category: str | None = None, on: bool | None = None) -> None:
         values = self.local.get("settings", {})
@@ -270,6 +306,7 @@ class Sync:
                     self.sessions.publish()
                     if self.sessions.take_arrived():
                         self.emit("ContinueOfferChanged")
+                    self._publish_profile()
                 if self.apps_cycle is not None and not only_app:
                     self._remember_devices()
                     self.apps_cycle.run()
@@ -380,6 +417,7 @@ class Sync:
             if current is None or not self._same(current[1], value):
                 self.engine.save(apps.ZONE, name, value)
         installed = apps.installed_names()
+        listable = apps.listable_kinds()
         shipped = {f"flatpak:{app}" for app in apps.image_apps()}
         everything = sorted((name, entry) for name, entry in self.engine.all(apps.ZONE).items() if name not in shipped)
         # Valet's restore list shows every app at once: the ones not reached yet as Waiting.
@@ -391,18 +429,31 @@ class Sync:
                 self._install_state(name, "ready", value)
                 continue
             state = self.local.get(f"install:{name}", {})
+            if state.get("state") == "ready":
+                # It was here and isn't now: the person removed it on this device. Never put it back on our own.
+                # (A list that can't be read right now says nothing either way.)
+                if value.get("kind") in listable:
+                    self._install_state(name, "removed", value)
+                continue
+            if state.get("state") == "removed":
+                continue
             if value.get("class", "computer") != self.device_class:
                 self._install_state(name, "offered", value, reason="Installed on another kind of device")
                 continue
-            if state.get("state") in {"unavailable", "declined"} and state.get("record") == value:
+            if state.get("state") == "declined" and state.get("record") == value:
+                continue
+            if state.get("state") == "unavailable" and state.get("record") == value and \
+                    not (state.get("watch", True) and time.time() - state.get("at", 0) >= NOT_YET_RECHECK):
+                # (Entries from before the watch have no flag: they are looked at once more, then carry one.)
                 continue
             if state.get("state") == "failed" and time.time() - state.get("at", 0) < 3600 and state.get("record") == value:
                 continue
-            self._install_state(name, "installing", value)
             try:
+                apps.check(value)
+                self._install_state(name, "installing", value)
                 apps.install(value)
             except apps.Unavailable as error:
-                self._install_state(name, "unavailable", value, reason=str(error))
+                self._install_state(name, "unavailable", value, reason=str(error), watch=isinstance(error, apps.NotYet))
                 continue
             except Exception as error:  # noqa: BLE001 - one app's failure doesn't stop the rest
                 log.warning("Installing %s failed: %s", name, str(error)[:200])
@@ -410,13 +461,15 @@ class Sync:
                 continue
             self._install_state(name, "ready", value)
 
-    def _install_state(self, name: str, state: str, value: dict, reason: str = "") -> None:
+    def _install_state(self, name: str, state: str, value: dict, reason: str = "", watch: bool = False) -> None:
         previous = self.local.get(f"install:{name}", {})
         entry = {"state": state, "reason": reason, "record": value, "at": int(time.time()), "id": value.get("id"),
-                 "name": value.get("name") or value.get("id"), "kind": value.get("kind")}
+                 "name": value.get("name") or value.get("id"), "kind": value.get("kind"), "watch": watch}
         if previous.get("state") != state or previous.get("reason") != reason:
             self.local.put(f"install:{name}", entry)
             self.emit("RestoreChanged", str(value.get("id")))
+        elif watch:
+            self.local.put(f"install:{name}", entry)     # looked again: still none; the next look is a recheck away
 
     # ------------------------------------------------------------ app data
     def sync_appdata(self, only_app: str | None = None) -> None:
@@ -426,10 +479,10 @@ class Sync:
             if only_app and app != only_app:
                 continue
             quiet = self.watcher.quiet(app) if self.watcher else app not in quiet_points.running()
-            version = apps.flatpak_commit_date(app) if target.kind == "flatpak" else 0
+            release, version = apps.flatpak_build(app) if target.kind == "flatpak" else ("", 0)
             before = self.appdata.info(app).get("state")
             try:
-                state = self.appdata.sync_app(target, quiet=quiet, version_date=version)
+                state = self.appdata.sync_app(target, quiet=quiet, version_date=version, version=release)
             except appdata.SnapshotAborted as error:
                 log.info("%s: %s; trying again at the next quiet point", app, error)
                 continue
@@ -479,6 +532,15 @@ class Sync:
         devices = {d["device"]: {"name": d.get("name", ""), "class": d.get("class", "computer"), "last_seen": d.get("last_seen_at") or 0}
                    for d in self.account.state(fresh=False).get("devices", []) if d.get("state") != "revoked"}
         self.local.put("apps_devices", devices)
+
+    def _publish_profile(self) -> None:
+        # What this device says about itself for the other devices' Luma Connect (profile.py); never fails a cycle.
+        try:
+            profile.publish(self)
+        except (Offline, HubError):
+            raise
+        except Exception as error:  # noqa: BLE001
+            log.warning("Device profile not published: %s", error)
 
     # ------------------------------------------------------------ joins (existing devices)
     def _joins(self) -> None:
@@ -548,7 +610,7 @@ class Sync:
             attention = {"reason": last["code"], "detail": last.get("detail", "")}
         elif last.get("code") == "quota":
             attention = {"reason": "quota", "detail": last.get("detail", ""), "used": usage.get("bytes"), "quota": usage.get("quota_bytes")}
-        conflicts = [c for c in self.local.get("conflicts", []) if time.time() - c["at"] < 86400]
+        conflicts = Sync.recent_conflicts(self)
         if conflicts and not attention:
             attention = {"reason": "conflict", "detail": f"{conflicts[-1]['name']} changed on two devices",
                          "app": conflicts[-1]["app"], "from": conflicts[-1]["from"], "at": conflicts[-1]["at"]}
@@ -566,6 +628,13 @@ class Sync:
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
                 "join_requests_held": self.local.get("join_requests_held", 0)}
+
+    def recent_conflicts(self) -> list[dict]:
+        """App data conflicts of the last day, for the card. None on a device where app data doesn't sync (a card
+        recorded before app data was kept to computers no longer shows: both copies are kept either way)."""
+        if not self.settings()["categories"].get("app_data", True):
+            return []
+        return [c for c in self.local.get("conflicts", []) if time.time() - c.get("at", 0) < 86400]
 
     def devices(self, fresh: bool = True) -> list[dict]:
         if not self.account.activated():
@@ -600,6 +669,8 @@ class Sync:
         rows = []
         installs = {key[len("install:"):]: value for key, value in self._kv_prefix("install:").items()}
         for name, entry in sorted(installs.items()):
+            if entry.get("state") == "removed":
+                continue                      # the person removed it here; it isn't coming back on its own
             app = str(entry.get("id"))
             data = self.appdata.info(app)
             state = entry["state"]
@@ -612,6 +683,8 @@ class Sync:
             record = entry.get("record") or {}
             rows.append({"app": app, "name": entry.get("name") or app, "kind": entry.get("kind"), "state": state,
                          "progress": progress, "reason": entry.get("reason", ""),
+                         # Unavailable only until this device's CPU has a build: Sync keeps looking and installs it.
+                         "watching": state == "unavailable" and bool(entry.get("watch")),
                          # The device the app came from (ListDevices names it) and, while its data comes over, its size.
                          "from": record.get("from"), "bytes": data.get("total") if state == "restoring" else None})
         return rows

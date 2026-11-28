@@ -3,7 +3,7 @@
 # turns Sync on: the service makes no Hub request (no network) before that.
 Name:           luma-connect-sync
 Version:        0.2.1
-Release:        1.luma.16%{?dist}
+Release:        1.luma.20%{?dist}
 Summary:        Luma Connect Sync: end-to-end encrypted sync of apps and app state
 License:        Apache-2.0
 BuildArch:      noarch
@@ -58,6 +58,7 @@ install -D -m 0644 data/luma-connect-syncd.service %{buildroot}%{_userunitdir}/l
 install -D -m 0644 data/85-luma-connect-syncd.preset %{buildroot}%{_userpresetdir}/85-luma-connect-syncd.preset
 install -D -m 0644 data/org.projectluma.ConnectSync1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 install -D -m 0644 data/org.projectluma.ConnectSync1.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
+install -D -m 0644 data/org.projectluma.ConnectSync1.Overview.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
 install -D -m 0644 data/org.projectluma.impl.portal.Sync.xml %{buildroot}%{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
 install -d %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api
 install -m 0644 luma_connect_sync/apps_api/*.py %{buildroot}%{python3_sitelib}/luma_connect_sync/apps_api/
@@ -92,18 +93,30 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_userpresetdir}/85-luma-connect-syncd.preset
 %{_datadir}/dbus-1/services/org.projectluma.ConnectSync1.service
 %{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.xml
+%{_datadir}/dbus-1/interfaces/org.projectluma.ConnectSync1.Overview.xml
 %{_datadir}/dbus-1/interfaces/org.projectluma.impl.portal.Sync.xml
 %{_datadir}/luma-connect-sync/
 %{_datadir}/polkit-1/actions/org.projectluma.connect-sync.policy
 %{_datadir}/luma/sync/
 
 %changelog
-* Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
 - Sync over a poor link: a new connection gets 45 s, a GET or PUT lost on
   the way is sent again, and a cycle that can't reach the Hub retries after
   10 s (doubling to 5 min) instead of waiting 5 minutes. Hub failures are
   logged at WARNING with their reason, at most once a minute. The status
   says "Can't reach Luma's server" instead of nothing.
+
+* Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.20
+- App data (app folders) syncs between computers only: never on a TV, on
+  handhelds from Phase 3. A conflict card recorded before on such a device
+  no longer shows; both copies stay kept.
+- A device declared a TV or a phone (/etc/luma-device-class,
+  /run/luma/experience) is that class; a phone's device tree chassis-type
+  makes it a handheld.
+- A conflict card needs the app opened on both devices: a device that never
+  ran the app (never synced is not "opened") just takes the newest copy.
+- SQLite's -shm index never syncs.
 
 * Fri Nov 27 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.16
 - Settings are instant: the service starts with the session, and a synced

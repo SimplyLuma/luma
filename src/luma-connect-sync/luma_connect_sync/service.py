@@ -28,6 +28,7 @@ from .hub import HubError, Offline  # noqa: E402
 from .quiet import Watcher  # noqa: E402
 from .sync import Sync, make_apps  # noqa: E402
 from .apps_api.dbus import AppsPortal  # noqa: E402
+from .overview_dbus import OverviewMethods, register as register_overview  # noqa: E402
 
 BUS_NAME = "org.projectluma.ConnectSync1"
 OBJECT_PATH = "/org/projectluma/ConnectSync1"
@@ -60,7 +61,7 @@ def introspection() -> str:
     raise FileNotFoundError("org.projectluma.ConnectSync1.xml")
 
 
-class Service:
+class Service(OverviewMethods):
     def __init__(self, sync: Sync | None = None) -> None:
         self.apps = (sync.apps_api, sync.apps_cycle) if sync is not None else make_apps()
         try:
@@ -267,6 +268,7 @@ class Service:
         def acquired(connection: Gio.DBusConnection, _name: str) -> None:
             self.connection = connection
             connection.register_object(OBJECT_PATH, node.interfaces[0], self._call, None, None)
+            register_overview(connection, OBJECT_PATH, self._call)
             self.portal.register(connection)
             connection.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications", "ActionInvoked",
                                         "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE, self._offer_answered)
@@ -574,7 +576,7 @@ class Service:
             if kept:
                 versions[app] = [{k: v for k, v in entry.items() if k != "file"} for entry in kept]
         kept = {app: rows for app in appdata.targets(self.sync.hub.device) if (rows := self.sync.appdata.kept_versions(app))}
-        return self._json({"recent": self.sync.local.get("conflicts", []), "versions": versions, "kept": kept})
+        return self._json({"recent": self.sync.recent_conflicts(), "versions": versions, "kept": kept})
 
     def m_UseVersion(self, _sender, app, label):
         """Settings' Use this one…: a copy kept after a conflict goes back in the app's folder while the app is closed."""

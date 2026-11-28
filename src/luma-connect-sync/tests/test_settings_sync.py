@@ -351,8 +351,14 @@ class SettingsSyncTests(Base):
         self.assertGreater(len(tables), 10)
         listed = {(t["schema"], k) for t in tables for k in t["keys"]}
         for schema, _key in listed:
-            self.assertFalse(any(word in schema for word in ("power", "peripherals.touchpad", "peripherals.mouse", "sound", "display")),
+            self.assertFalse(any(word in schema for word in ("power", "peripherals.touchpad", "peripherals.mouse", "sound", "display",
+                                                             "plugins.color", "xsettings")),
                              schema)
+        for wanted in (("org.gnome.desktop.notifications", "show-banners"), ("org.gnome.desktop.notifications", "show-in-lock-screen"),
+                       ("org.gnome.desktop.a11y.magnifier", "*"), ("org.gnome.desktop.a11y.mouse", "*"),
+                       ("org.gnome.desktop.interface", "cursor-size")):
+            self.assertIn(wanted, listed)
+        self.assertNotIn(("org.gnome.desktop.notifications", "application-children"), listed)
         for table in tables:
             self.assertIn(table["category"], settings_sync.CATEGORIES)
         self.assertTrue(all(not t.get("across") or t["category"] != "keyboard" or t["keys"] == ["sources"] for t in tables),

@@ -1,0 +1,25 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- The account at a glance for Luma Connect, on the same object as org.projectluma.ConnectSync1
+     (/org/projectluma/ConnectSync1). Read-only: nothing here changes a setting or writes to the Hub. Answers are JSON
+     (luma_connect_sync/overview.py). Clients read again on ConnectSync1.StateChanged, AppsChanged and RestoreChanged.
+     Marks (per device and category): ok | wait | bad | own (that device keeps its own) | paused | soon (not syncing
+     yet) | na (doesn't apply to that kind of device) | new (on, not synced yet) | null (that device hasn't said). -->
+<node>
+  <interface name="org.projectluma.ConnectSync1.Overview">
+    <!-- [{device, name, class: computer|handheld|tv, form: desktop|laptop|tablet|phone|tv|handheld|null, vendor, model,
+          cpu, arch, os: {name, version, build} | null, this_device, state, last_seen, online: true|false|null,
+          profile_at, categories: {id: mark}}]. Hardware fields are null until that device has published its profile. -->
+    <method name="GetDevices"><arg name="json" type="s" direction="out"/></method>
+    <!-- Both sync engines in one list, in the order the app shows them:
+         [{id, group: things|apps|setup|between, group_name, name, owner_app, engine: connect-sync|prairie|none,
+           enabled, state (this device's mark), last_success_at, item_count, waiting_count,
+           problem: null | {reason, detail, app, from, from_name}, devices: {device: mark}}] -->
+    <method name="GetCategories"><arg name="json" type="s" direction="out"/></method>
+    <!-- {used, quota, measured, kinds: [{kind: app_data|app_sync|apps|settings|continue|devices|things, bytes}]};
+         kinds is empty and measured false when the Hub doesn't report bytes per zone. -->
+    <method name="GetStorage"><arg name="json" type="s" direction="out"/></method>
+    <!-- {state, since, items: [{app, name, state: installing|restoring, progress, bytes}], bytes_total, bytes_done} -->
+    <method name="GetProgress"><arg name="json" type="s" direction="out"/></method>
+  </interface>
+</node>
