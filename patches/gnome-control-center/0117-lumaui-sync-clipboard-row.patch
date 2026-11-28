@@ -14,7 +14,6 @@ diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
 --- a/shell/cc-luma-view-sync.c
 +++ b/shell/cc-luma-view-sync.c
 @@ -1790,6 +1790,7 @@ static const struct { const char *key, *icon, *title, *line, *line_on; } categories[] = {
-   { "settings", "sliders-horizontal", "Settings", "Language, region, clock, accessibility everywhere; the rest between computers" },
    { "appearance", "palette", "Appearance", "Dark mode and accent" },
    { "wallpaper", "image", "Same wallpaper everywhere", "Off: each device keeps its own", "On: your devices share one wallpaper" },
    { "keyboard", "keyboard", "Keyboard", "Layouts everywhere; shortcuts and key repeat between computers" },
