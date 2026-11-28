@@ -552,31 +552,13 @@ class GStreamerEngine:
         self.Gst = Gst
         Gst.init(None)
         self._handler: Callable[[str, object], None] = lambda *_args: None
-        self._pipeline = Gst.ElementFactory.make("playbin3", "tide-player") or Gst.ElementFactory.make(
-            "playbin", "tide-player"
-        )
-        if self._pipeline is None:
-            raise RuntimeError("GStreamer playbin is unavailable")
-        # Let playbin select the platform audio sink. On Luma this uses the
-        # standard PulseAudio-compatible PipeWire endpoint. Forcing the generic
-        # pipewiresink bypasses GstAudioBaseSink scheduling and can deadlock
-        # resume/seek or underrun when another client changes the graph quantum.
         # `audio_sink` is a test-only escape hatch (e.g. "appsink" or
         # "fakesink") so the real gapless mechanics can be exercised on a
         # real pipeline without a working PipeWire/PulseAudio graph, or with
         # the decoded audio inspectable for a continuity proof; production
         # callers never pass it.
-        self._audio_sink = None
-        if audio_sink:
-            sink = Gst.ElementFactory.make(audio_sink, "tide-test-sink")
-            if sink is None:
-                raise RuntimeError(f"GStreamer sink '{audio_sink}' is unavailable")
-            self._pipeline.set_property("audio-sink", sink)
-            self._audio_sink = sink
-        self._pipeline.connect("source-setup", self._source_setup)
-        self._bus = self._pipeline.get_bus()
-        self._bus.add_signal_watch()
-        self._bus.connect("message", self._on_message)
+        self._audio_sink_name = audio_sink
+        self._volume = 1.0
         self._pending_seek = 0
         self._should_play = False
         self._timer = 0
@@ -590,7 +572,66 @@ class GStreamerEngine:
         self._handoff_lock = threading.RLock()
         self._advance_pending = 0
         self._initial_stream_start_pending = False
-        self._pipeline.connect("about-to-finish", self._on_about_to_finish)
+        self._pipeline = None
+        self._bus = None
+        self._bus_handler = 0
+        # True once the pipeline has been given a URI: a hard load then
+        # starts a fresh pipeline instead of taking this one down.
+        self._used = False
+        self._build()
+
+    def _build(self) -> None:
+        Gst = self.Gst
+        pipeline = Gst.ElementFactory.make("playbin3", "tide-player") or Gst.ElementFactory.make(
+            "playbin", "tide-player"
+        )
+        if pipeline is None:
+            raise RuntimeError("GStreamer playbin is unavailable")
+        # Let playbin select the platform audio sink. On Luma this uses the
+        # standard PulseAudio-compatible PipeWire endpoint. Forcing the generic
+        # pipewiresink bypasses GstAudioBaseSink scheduling and can deadlock
+        # resume/seek or underrun when another client changes the graph quantum.
+        self._audio_sink = None
+        if self._audio_sink_name:
+            sink = Gst.ElementFactory.make(self._audio_sink_name, "tide-test-sink")
+            if sink is None:
+                raise RuntimeError(f"GStreamer sink '{self._audio_sink_name}' is unavailable")
+            pipeline.set_property("audio-sink", sink)
+            self._audio_sink = sink
+        pipeline.set_property("volume", self._volume)
+        pipeline.connect("source-setup", self._source_setup)
+        pipeline.connect("about-to-finish", self._on_about_to_finish)
+        bus = pipeline.get_bus()
+        bus.add_signal_watch()
+        self._bus_handler = bus.connect("message", self._on_message)
+        self._pipeline, self._bus, self._used = pipeline, bus, False
+
+    def _retire(self) -> None:
+        """Hand the current pipeline to a thread that takes it down.
+
+        Taking a playbin3 to NULL waits for its streaming threads, and those
+        can be waiting for the same playbin's locks: a gapless hand-off that
+        sets the next URI from about-to-finish, or uridecodebin3 switching to
+        the item it prebuffered (GStreamer 1.28). On the main thread either
+        hangs Tide's main loop for good. Nothing the main thread does ever
+        waits for a pipeline to stop; a fresh one plays the next track.
+        """
+        pipeline, bus = self._pipeline, self._bus
+        if pipeline is None:
+            return
+        self._pipeline = self._bus = None
+        bus.disconnect(self._bus_handler)
+        bus.remove_signal_watch()
+        threading.Thread(target=pipeline.set_state, args=(self.Gst.State.NULL,),
+                         name="tide-player-retire", daemon=True).start()
+
+    def _fresh(self) -> object:
+        """The pipeline for a hard load: this one if it never played."""
+        if self._pipeline is None or self._used:
+            self._retire()
+            self._build()
+        self._used = True
+        return self._pipeline
 
     def set_event_handler(self, handler: Callable[[str, object], None]) -> None:
         self._handler = handler
@@ -598,11 +639,13 @@ class GStreamerEngine:
     def set_next_track_provider(self, provider: Callable[[], str | None]) -> None:
         self._next_track_provider = provider
 
-    def _on_about_to_finish(self, _element: object) -> None:
+    def _on_about_to_finish(self, element: object) -> None:
         # Runs on GStreamer's streaming thread, not the main/GLib thread --
         # the provider must be fast and non-blocking (see
         # PlaybackController._provide_next_uri) and this handler must never
         # let an exception cross back into C.
+        if element is not self._pipeline:
+            return  # retired by a hard load or stop
         try:
             uri = self._next_track_provider()
         except Exception:
@@ -614,7 +657,7 @@ class GStreamerEngine:
         # arm it before setting the URI can start the next streaming thread.
         with self._handoff_lock:
             self._advance_pending += 1
-        self._pipeline.set_property("uri", uri)
+        element.set_property("uri", uri)
 
     @staticmethod
     def _source_setup(_pipeline: object, source: object) -> None:
@@ -632,34 +675,42 @@ class GStreamerEngine:
         with self._handoff_lock:
             self._advance_pending = 0
             self._initial_stream_start_pending = True
-        self._pipeline.set_state(self.Gst.State.NULL)
-        self._pipeline.set_property("uri", uri)
+        self._stop_timer()
+        pipeline = self._fresh()
+        pipeline.set_property("uri", uri)
         self._pending_seek = max(0, position_ns)
         self._should_play = play
         self._handler("state", PlaybackState.LOADING.value)
-        result = self._pipeline.set_state(self.Gst.State.PAUSED)
+        result = pipeline.set_state(self.Gst.State.PAUSED)
         if result is self.Gst.StateChangeReturn.FAILURE:
             self._handler("error", "The selected media could not be opened.")
 
     def play(self) -> None:
         self._should_play = True
+        if self._pipeline is None:
+            return
         if self._pipeline.set_state(self.Gst.State.PLAYING) is self.Gst.StateChangeReturn.FAILURE:
             self._handler("error", "The audio output could not start.")
 
     def pause(self) -> None:
         self._should_play = False
-        self._pipeline.set_state(self.Gst.State.PAUSED)
+        if self._pipeline is not None:
+            self._pipeline.set_state(self.Gst.State.PAUSED)
 
     def stop(self) -> None:
         self._should_play = False
         with self._handoff_lock:
             self._advance_pending = 0
             self._initial_stream_start_pending = False
-        self._pipeline.set_state(self.Gst.State.NULL)
         self._stop_timer()
+        if self._used:
+            self._retire()
+            self._build()
         self._handler("state", PlaybackState.STOPPED.value)
 
     def seek(self, position_ns: int) -> None:
+        if self._pipeline is None:
+            return
         self._pipeline.seek_simple(
             self.Gst.Format.TIME,
             self.Gst.SeekFlags.FLUSH | self.Gst.SeekFlags.KEY_UNIT,
@@ -667,9 +718,13 @@ class GStreamerEngine:
         )
 
     def set_volume(self, volume: float) -> None:
-        self._pipeline.set_property("volume", min(1.0, max(0.0, volume)))
+        self._volume = min(1.0, max(0.0, volume))
+        if self._pipeline is not None:
+            self._pipeline.set_property("volume", self._volume)
 
     def position(self) -> int:
+        if self._pipeline is None:
+            return -1
         success, value = self._pipeline.query_position(self.Gst.Format.TIME)
         return int(value) if success else -1
 
@@ -686,6 +741,8 @@ class GStreamerEngine:
         position = self.position()
         if position >= 0:
             self._handler("position", position)
+        if self._pipeline is None:
+            return True
         success, duration = self._pipeline.query_duration(self.Gst.Format.TIME)
         if success:
             self._handler("duration", int(duration))
@@ -735,5 +792,4 @@ class GStreamerEngine:
 
     def close(self) -> None:
         self._stop_timer()
-        self._bus.remove_signal_watch()
-        self._pipeline.set_state(self.Gst.State.NULL)
+        self._retire()
