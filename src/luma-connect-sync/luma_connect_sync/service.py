@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -35,6 +36,8 @@ ERROR = "org.projectluma.ConnectSync1.Error"
 REVEAL_ACTION = "org.projectluma.connect-sync.reveal-recovery-key"
 MANAGE_ACTION = "org.projectluma.connect-sync.manage"      # approve a device, remove one, delete synced data, turn Sync off
 IDLE_WAIT = 240           # long-poll: about 15 requests an hour while nothing happens
+BURST_SETTLE = 1.0        # a burst of wakes (one Hub notice per change of a slider drag) is one full cycle,
+BURST_MAX = 5.0           # BURST_SETTLE after the last, at most BURST_MAX after the first
 log = logging.getLogger("luma-connect-sync")
 
 
@@ -47,8 +50,11 @@ TRUSTED_ONLY |= {"ListCameras", "UseCamera", "StopCamera", "SetCameraOffer"}
 
 
 def introspection() -> str:
-    for path in (Path("/usr/share/dbus-1/interfaces/org.projectluma.ConnectSync1.xml"),
-                 Path(__file__).resolve().parent.parent / "data" / "org.projectluma.ConnectSync1.xml"):
+    # The interface shipped beside this code first: a source tree (a preview, a test) runs its own methods, not the
+    # image's older list (seen: a preview without ReplaceRecoveryKey or the clipboard calls). Packages have no data/
+    # beside the module, so an installed service reads /usr/share.
+    for path in (Path(__file__).resolve().parent.parent / "data" / "org.projectluma.ConnectSync1.xml",
+                 Path("/usr/share/dbus-1/interfaces/org.projectluma.ConnectSync1.xml")):
         if path.is_file():
             return path.read_text()
     raise FileNotFoundError("org.projectluma.ConnectSync1.xml")
@@ -75,7 +81,10 @@ class Service:
         self.setup = None
         self.seq = 0
         self.closed_at: dict[str, float] = {}
-        self.watcher = Watcher(on_closed=self._closed, on_installed=self.wake.set)
+        self.settings_wake = threading.Event()
+        self._settings_names: set[str] | None = set()
+        self._settings_names_lock = threading.Lock()
+        self.watcher = Watcher(on_closed=self._closed, on_installed=self.wake.set, on_settings=self._settings_changed)
         if self.sync is not None:
             self.sync.watcher = self.watcher
         self.offers: dict[int, str] = {}
@@ -92,6 +101,9 @@ class Service:
         self._suspend_snapshot = threading.Event()
         self._change_timer = 0
         self._change_first = 0.0
+        self._publish_timer = 0
+        self._last_publish = -1e9
+        self._pacing = False
         self._gate_timer = 0
         self._settle_timer = 0
         self._fresh_wanted = False
@@ -109,8 +121,53 @@ class Service:
                 self.sync.appdata.mark_opened(app)
         self.wake.set()
 
-    def worker(self) -> None:
+    def _settings_changed(self, names: set[str] | None) -> None:
+        """Synced settings changed here (names), or on another device (None: look at every category)."""
+        with self._settings_names_lock:
+            self._settings_names = None if names is None or self._settings_names is None else self._settings_names | names
+        self.settings_wake.set()
+
+    def settings_worker(self) -> None:
+        """Settings go out and come in on their own, at once: the full cycle (apps, app data) can take a while."""
+        attempt = 0
         while not self.stop.is_set():
+            self.settings_wake.wait()
+            self.settings_wake.clear()
+            with self._settings_names_lock:
+                names, self._settings_names = self._settings_names, set()
+            if self.sync is None or names == set():
+                continue
+            try:
+                started, requests = time.monotonic(), self.sync.hub.requests
+                counts = self.sync.cycle_settings(names, seq=self.seq)
+                if counts and (counts["sent"] or counts["applied"]):
+                    log.info("Settings (%s): %d applied, %d sent in %.2f s, %d Hub requests", "here" if names else "Hub",
+                             counts["applied"], counts["sent"], time.monotonic() - started, self.sync.hub.requests - requests)
+                attempt = 0
+            except (Offline, HubError) as error:
+                attempt += 1
+                retry = getattr(error, "retry_after", 0) or backoff(attempt)
+                log.info("Settings wait %.0f s: %s", retry, error)
+                self._settings_changed(names)        # what didn't go out is tried again
+                self.stop.wait(retry)
+            except Exception:  # noqa: BLE001 - logged; the next full cycle sends what is left
+                log.exception("Settings sync failed")
+            self._flush_events()
+
+    def _log_rate(self) -> None:
+        """Hub requests in the last 10 minutes, every 10 minutes (the Hub allows 3600 an hour per device)."""
+        if self.sync is None:
+            return
+        now = time.monotonic()
+        if now - self._rate_at >= 600:
+            if self._rate_at:
+                log.info("Hub requests: %d in %.0f min", self.sync.hub.requests - self._rate_count, (now - self._rate_at) / 60)
+            self._rate_at, self._rate_count = now, self.sync.hub.requests
+
+    def worker(self) -> None:
+        self._rate_at, self._rate_count = 0.0, 0
+        while not self.stop.is_set():
+            self._log_rate()
             try:
                 if self.sync is None:
                     self._try_sign_in()
@@ -123,8 +180,14 @@ class Service:
             self.portal.flush()
             # Woken by the Hub (another device changed something), an app closing,
             # an install or removal here, or a D-Bus call; otherwise a local look every 5 minutes.
-            self.wake.wait(300)
+            woke = self.wake.wait(300)
             self.wake.clear()
+            if woke:
+                deadline = time.monotonic() + BURST_MAX
+                while not self.stop.is_set() and self.wake.wait(max(0.0, min(BURST_SETTLE, deadline - time.monotonic()))):
+                    self.wake.clear()
+                    if time.monotonic() >= deadline:
+                        break
 
     def poller(self) -> None:
         attempt = 0
@@ -142,14 +205,37 @@ class Service:
                     self.apps[1].hint = hinted          # the registry changed: fetch it now, not in 6 hours (§10.3)
                     self.wake.set()
                 if seq != self.seq:
+                    first = self.seq == 0
                     self.seq = seq
+                    if not first:
+                        # One zone listing for this sequence, shared by the settings pass and the light cycle below.
+                        try:
+                            self.sync.list_zones(seq)
+                        except (Offline, HubError):
+                            pass                        # each pass then lists for itself
+                        self._settings_changed(None)    # another device's settings apply before the full cycle runs
                     self.wake.set()
+                    self._pace()
             except Offline:
                 attempt += 1
-                self.stop.wait(min(300, 5 * 2 ** min(attempt, 6)))
+                self.stop.wait(backoff(attempt))
             except HubError as error:
                 attempt += 1
-                self.stop.wait(error.retry_after or min(300, 5 * 2 ** min(attempt, 6)))
+                self.stop.wait(error.retry_after or backoff(attempt))
+
+    def _pace(self) -> None:
+        """Past half the Hub's hourly allowance, changes elsewhere gather for a while before the next wait: a busy
+        hour (a wallpaper demo, four devices moving windows) slows sync down instead of pausing it for the hour."""
+        delay = self.sync.hub.pace()
+        if delay <= 0:
+            return
+        if not self._pacing:
+            log.info("Hub requests: %d in the last hour; changes from other devices are gathered for %.0f s",
+                     self.sync.hub.last_hour(), delay)
+        self._pacing = True
+        self.stop.wait(delay)
+        if self.sync.hub.pace() <= 0:
+            self._pacing = False
 
     def _flush_events(self) -> None:
         events, self.sync.events = self.sync.events, []
@@ -172,6 +258,7 @@ class Service:
         threading.Thread(target=self.reporter, daemon=True, name="reports").start()
         threading.Thread(target=self.worker, daemon=True, name="sync").start()
         threading.Thread(target=self.poller, daemon=True, name="hub-wait").start()
+        threading.Thread(target=self.settings_worker, daemon=True, name="settings").start()
 
         def acquired(connection: Gio.DBusConnection, _name: str) -> None:
             self.connection = connection
@@ -191,6 +278,7 @@ class Service:
             self.loop.run()
         finally:
             self.stop.set()
+            self.settings_wake.set()
             if self.sync is not None:
                 self.sync.cameras.shutdown()      # streams end with the service; asks are withdrawn
             self.watcher.stop()
@@ -761,7 +849,17 @@ class Service:
         if reason == "suspend":
             self._suspend_snapshot.set()
             return          # sent by _before_sleep, under the inhibitor
+        wait = self._last_publish + handoff.PUBLISH_MIN_SECONDS - time.monotonic()
+        if reason in handoff.LEAVING or wait <= 0:
+            self.pool.submit(self._publish_continue, reason)
+        elif not self._publish_timer:
+            # The newest snapshot then, once: publish reads the snapshot file when it runs.
+            self._publish_timer = GLib.timeout_add(int(wait * 1000) + 1, self._publish_due, reason)
+
+    def _publish_due(self, reason: str) -> bool:
+        self._publish_timer = 0
         self.pool.submit(self._publish_continue, reason)
+        return False
 
     def _publish_continue(self, why: str) -> str:
         if not self._continue_ready():
@@ -773,10 +871,21 @@ class Service:
             self.handoff.pending = True
             log.info("continue: offline after a %s snapshot; it goes out when the network is back", why)
             return "offline"
+        except HubError as error:
+            if error.status != 429:
+                log.exception("continue: publishing after a %s snapshot failed", why)
+                return "failed"
+            self.handoff.pending = True
+            if not self._publish_timer:
+                self._publish_timer = GLib.timeout_add((error.retry_after or 60) * 1000, self._publish_due, why)
+            log.info("continue: %s", error)
+            return "paused"
         except Exception:  # noqa: BLE001 - logged; the next snapshot or cycle tries again
             log.exception("continue: publishing after a %s snapshot failed", why)
             return "failed"
         self.handoff.pending = False
+        if result == "published":
+            self._last_publish = time.monotonic()
         if result != "current":
             log.info("continue: %s after a %s snapshot (%d ms)", result, why, (time.monotonic() - started) * 1000)
         return result
@@ -870,6 +979,12 @@ class Service:
             return bool(result[0])
         except Exception:  # noqa: BLE001 - no polkit, no answer: refuse
             return False
+
+
+def backoff(attempt: int) -> float:
+    """Full-jitter exponential backoff: 1 s base, 5 minutes at most, so devices that lost the Hub together don't
+    come back together."""
+    return max(1.0, random.uniform(0, min(300.0, 2.0 ** min(attempt, 9))))
 
 
 def _camel(code: str) -> str:
