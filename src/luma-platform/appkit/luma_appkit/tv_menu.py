@@ -49,8 +49,10 @@ def _sheet(opaque: bool) -> str:
 .tv-menu-row.tv-danger {{ color: {m('danger')}; }}
 .tv-menu-row.tv-key {{ color: {m('key_ink')}; }}
 .tv-menu-row.tv-key.tv-danger {{ color: {m('danger_on_key')}; }}
-.tv-menu-title {{ padding: 10tv {t['row_padding_x']}tv 12tv; font-size: 22tv; font-weight: 600; color: {m('ink_2')}; }}
-.tv-menu-body {{ padding: 0 {t['row_padding_x']}tv 12tv; margin-top: -6tv; font-size: 20tv; color: {m('ink_3')}; }}
+/* label.: the stage's `label {{ color: inherit }}` outranks a bare class, and Figtree's own line box, as the mockups' */
+label.tv-menu-title {{ padding: 10tv {t['row_padding_x']}tv 12tv; font-size: 22tv; font-weight: 600; line-height: 27tv;
+  color: {m('ink_2')}; }}
+label.tv-menu-body {{ padding: 0 {t['row_padding_x']}tv 12tv; margin-top: -6tv; font-size: 20tv; line-height: 24tv; color: {m('ink_3')}; }}
 """
 
 
@@ -143,11 +145,13 @@ class TvMenu(Gtk.Box):
             if menu.get_parent() is None or not ok:
                 return False
             height = stage.get_height() / unit
-            needed = menu.get_height() / unit
+            # its own measure at its width: the first allocation can come before its title is laid out
+            needed = max(menu.get_height(), menu.measure(Gtk.Orientation.VERTICAL, max(1, menu.get_width()))[1]) / unit
             if top + needed > height - TV["layout"]["safe_y"]:
                 stage.place(menu, left=x, top=max(TV["layout"]["safe_y"], bounds.get_y() / unit - TV["menu"]["gap"] - needed))
             return False
         GLib.idle_add(place_above_if_needed)
+        GLib.timeout_add(120, place_above_if_needed)   # again once its styles have settled
         live = [r for r in menu.rows if r.get_sensitive()]
         for row, command in zip(menu.rows, menu.commands):
             focus.add(row, group="tv-menu", on_activate=lambda c=command: menu._run(c),

@@ -273,16 +273,20 @@ class TvButton(Gtk.Box):
     """The TV button: 66 tall, radius 22, 25/650; chip at rest, the key with the focus.
 
     `danger=True` colours the label for a destructive action (Remove).
-    Register it with `TvFocus.add(button, on_activate=...)`.
+    Register it with `TvFocus.add(button, on_activate=...)`. `hold=True` draws
+    hold to confirm's fill (`TvFocus.add(button, confirm=...)`): it grows from
+    the start edge while OK is held (`set_tv_hold`).
     """
 
     __gtype_name__ = "LumaUITvButton"
 
     def __init__(self, label: str, *, icon: str | None = None, danger: bool = False,
-                 accent: bool = False, hexpand: bool = False) -> None:
-        super().__init__(hexpand=hexpand, accessible_role=Gtk.AccessibleRole.BUTTON)
+                 accent: bool = False, hexpand: bool = False, hold: bool = False) -> None:
+        super().__init__(hexpand=hexpand, accessible_role=Gtk.AccessibleRole.BUTTON,
+                         overflow=Gtk.Overflow.HIDDEN if hold else Gtk.Overflow.VISIBLE)
         self.set_hexpand_set(True)
         self.accent = accent
+        self.hold = 0.0
         for name in ("tv-btn",) + (("tv-accent",) if accent else ("tv-chip",)) + (("tv-danger",) if danger else ()):
             self.add_css_class(name)
         # Centred in the button however wide the button is drawn (hexpand, a homogeneous row).
@@ -297,6 +301,23 @@ class TvButton(Gtk.Box):
     def set_tv_focus(self, on: bool) -> None:
         _set(self, "tv-key", on)
         _set(self, "tv-chip", not on and not self.accent)
+
+    def set_tv_hold(self, fraction: float) -> None:
+        """Hold to confirm's fill, 0..1 of the button's width (TvFocus calls it while OK is held)."""
+        self.hold = max(0.0, min(1.0, fraction))
+        self.queue_draw()
+
+    def do_snapshot(self, snapshot) -> None:
+        if self.hold > 0:
+            from gi.repository import Gdk, Graphene
+            colour = Gdk.RGBA()
+            colour.parse(TV["materials"]["danger"])
+            colour.alpha = 0.45
+            snapshot.append_color(colour, Graphene.Rect().init(0, 0, self.get_width() * self.hold, self.get_height()))
+        child = self.get_first_child()
+        while child is not None:
+            self.snapshot_child(child, snapshot)
+            child = child.get_next_sibling()
 
 
 class TvField(Gtk.Box):

@@ -26,6 +26,11 @@ Keys: arrows, OK (Return, KP_Enter, Select), Back (Escape, Back, BackSpace
 outside text), Menu. Holding OK on an item with a menu (or Menu) opens the
 item's menu (`menu=`, tv_menu). No pointer is needed and nothing depends on hover.
 
+Hold to confirm (`confirm=`): the one write that cannot be taken back (Delete)
+acts only while OK is held for `tv.focus.confirm_ms`; the item fills as it is
+held (`set_tv_hold(fraction)`, as `TvButton(hold=True)` draws) and empties on
+release or on any other key.
+
 The cluster of every `TvTopBar` inside the root (the clock) is adopted as an
 item of its own: Up reaches the bar, Right past the tabs the cluster, and OK
 opens the shell's quick panel over the app (`tv_input.show_quick_panel`).
@@ -110,6 +115,7 @@ class _Item:
     console: bool = False        # takes every key but Back itself (a terminal)
     menu: object = None          # a CommandRegistry, or a callable returning one
     menu_empty: str = ""         # the toast when the menu has nothing to offer
+    confirm: Callable[[], None] | None = None   # hold to confirm: runs once OK has been held long enough
 
 
 @dataclass
@@ -142,6 +148,7 @@ class TvFocus:
         self._hold_source = 0
         self._swallow_release = False          # the release of the press that opened a menu
         self._down: dict[int, int] = {}        # OK/Menu keys held: keyval -> last event (µs)
+        self._holding: tuple[_Item, int, int] | None = None   # hold to confirm: item, start (µs), tick source
         self._attached = None
         root.connect("map", lambda *_a: self._attach())
         if root.get_mapped():
@@ -151,7 +158,7 @@ class TvFocus:
 
     def add(self, widget: Gtk.Widget, *, group: str = "", on_activate=None, on_focus=None,
             on_blur=None, on_key=None, editable: bool = False, console: bool = False, menu=None,
-            menu_empty: str = "") -> Gtk.Widget:
+            menu_empty: str = "", confirm=None) -> Gtk.Widget:
         """Make `widget` focusable by the remote.
 
         `on_key(direction)` returning True keeps an arrow. `editable=True` marks a
@@ -171,9 +178,13 @@ class TvFocus:
         item a short press runs `on_activate` when OK is released. When the
         menu has nothing to offer, a TV toast says so (`menu_empty`, or "No
         options here").
+
+        `confirm` makes the item hold-to-confirm: OK must stay down for
+        `tv.focus.confirm_ms` before `confirm()` runs, once; the widget's
+        `set_tv_hold(fraction)` (if it has one) shows the fill.
         """
         self._items[widget] = _Item(widget, group, on_activate, on_focus, on_blur, on_key, editable or console,
-                                    console, menu, menu_empty)
+                                    console, menu, menu_empty, confirm)
         # GTK focus follows the remote onto every item. That is what moves it off a
         # text field when the remote leaves one, so the system keyboard closes and
         # OK reaches the item instead of reopening the keyboard on the field.
@@ -306,6 +317,8 @@ class TvFocus:
                 return False
             if direction is None and keyval not in OK_KEYS and keyval not in BACK_KEYS:
                 return False
+        if self._holding is not None and keyval not in OK_KEYS:
+            self._end_hold()                   # any other key empties a hold
         if direction is not None:
             if item is not None and item.on_key is not None and item.on_key(direction):
                 return True
@@ -316,6 +329,10 @@ class TvFocus:
         if keyval in OK_KEYS:
             if keyval == Gdk.KEY_space and item is None:
                 return False
+            if item is not None and item.confirm is not None:
+                if self._holding is None:
+                    self._holding = (item, GLib.get_monotonic_time(), GLib.timeout_add(30, self._hold_tick))
+                return True
             if item is not None and item.menu is not None and keyval != Gdk.KEY_space:
                 # Hold for the menu, release for OK; a repeat while held changes nothing.
                 if self._ok_down is None and not self._swallow_release:
@@ -340,6 +357,9 @@ class TvFocus:
         """A key came up (tests and scripted reviews call this as `handle` for presses)."""
         if keyval not in OK_KEYS or keyval == Gdk.KEY_space:
             return False
+        if self._holding is not None:
+            self._end_hold()                   # let go early: it empties, nothing happens
+            return True
         if self._swallow_release:
             self._swallow_release = False
             return True
@@ -352,6 +372,36 @@ class TvFocus:
         if item.widget is self._focused and item.on_activate is not None:
             item.on_activate()
         return True
+
+    def _hold_tick(self) -> bool:
+        if self._holding is None:
+            return False
+        item, start, _source = self._holding
+        fraction = min(1.0, (GLib.get_monotonic_time() - start) / 1000 / tokens.TV["focus"]["confirm_ms"])
+        if item.widget is not self._focused:
+            self._holding = None
+            if hasattr(item.widget, "set_tv_hold"):
+                item.widget.set_tv_hold(0.0)
+            return False
+        if hasattr(item.widget, "set_tv_hold"):
+            item.widget.set_tv_hold(fraction)
+        if fraction < 1.0:
+            return True
+        self._holding = None
+        self._swallow_release = True           # the release of the press that confirmed does nothing
+        if hasattr(item.widget, "set_tv_hold"):
+            item.widget.set_tv_hold(0.0)
+        item.confirm()
+        return False
+
+    def _end_hold(self) -> None:
+        if self._holding is None:
+            return
+        item, _start, source = self._holding
+        self._holding = None
+        GLib.source_remove(source)
+        if hasattr(item.widget, "set_tv_hold"):
+            item.widget.set_tv_hold(0.0)
 
     def _held(self) -> bool:
         self._hold_source = 0

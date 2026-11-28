@@ -296,6 +296,48 @@ class Widgets(unittest.TestCase):
         self.assertIs(focus.focused, item)
         window.destroy()
 
+    def test_hold_to_confirm_fills_and_acts_once_only_when_held(self):
+        from luma_appkit.tv_focus import TvFocus
+        from luma_appkit.tv_parts import TvButton
+        from luma_appkit.tv_stage import TvStage
+        stage = TvStage()
+        window = Gtk.Window(child=stage, default_width=960, default_height=540)
+        delete = TvButton("Hold to Delete", icon="trash-2", danger=True, hold=True)
+        other = TvButton("Cancel")
+        stage.place(delete, left=96, top=100)
+        stage.place(other, left=500, top=100)
+        done = []
+        focus = TvFocus(stage)
+        focus.add(delete, confirm=lambda: done.append("delete"))
+        focus.add(other)
+        window.present()
+        context = GLib.MainContext.default()
+        for _ in range(50):
+            context.iteration(False)
+        focus.focus(delete)
+
+        def run(us):
+            end = GLib.get_monotonic_time() + us
+            while GLib.get_monotonic_time() < end:
+                context.iteration(False)
+        focus.handle(Gdk.KEY_Return)
+        run(300_000)
+        self.assertGreater(delete.hold, 0.0)              # it fills while held
+        focus.release(Gdk.KEY_Return)                     # let go early: it empties, nothing happens
+        self.assertEqual(delete.hold, 0.0)
+        self.assertEqual(done, [])
+        focus.handle(Gdk.KEY_Return)
+        run(200_000)
+        focus.handle(Gdk.KEY_Right)                       # any other key empties it too
+        self.assertEqual(delete.hold, 0.0)
+        focus.focus(delete)
+        focus.handle(Gdk.KEY_Return)
+        run(lumaui_tokens.TV["focus"]["confirm_ms"] * 1000 + 200_000)
+        self.assertEqual(done, ["delete"])                # held long enough: once
+        self.assertTrue(focus.release(Gdk.KEY_Return))    # and its release does nothing
+        self.assertEqual(done, ["delete"])
+        window.destroy()
+
     def test_a_held_ok_with_repeats_opens_the_menu_and_picks_nothing(self):
         from luma_appkit.commands import Command, CommandGroup, CommandRegistry
         from luma_appkit.tv_focus import TvFocus
