@@ -120,7 +120,8 @@ power save blocker). Inside a Flatpak sandbox (`/.flatpak-info` or
 returned request handle; releasing the lock calls `Request.Close` on it. The
 app needs no `org.gnome.SessionManager` access. Outside a sandbox, or if the
 portal call fails, the GNOME and Freedesktop paths run as before.
-`0013-luma-organization-sync.patch` applies after `0011` (and `0012`; it
+
+`0013-luma-organization-sync.patch` applies after `0012` (it
 touches only the Viola WebUI bridge and organization store). The native host
 syncs the open tabs with the person's other devices (Luma Connect) through two
 sidebar invoke channels: `sync:export` answers
