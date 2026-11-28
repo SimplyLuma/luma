@@ -183,14 +183,17 @@ class WatchTests(unittest.TestCase):
         with mock.patch.object(sync, 'connect_data_directory', return_value=Path(self.tmp.name) / 'connect'):
             sync._debounce(lambda: next(stamps), 2, 15, naps.append, lambda: 1000.0, self.env)
             self.assertEqual(naps, [2, 2, 2], 'waits for one quiet interval after the last change')
-            sync._mark_pass(self.env)
+            for _ in range(sync.PASS_BURST):
+                naps.clear()
+                sync._debounce(lambda: 9, 2, 15, naps.append, lambda: 1000.0, self.env)
+                self.assertEqual(naps, [2], 'a short burst of passes goes at once')
+                sync._pass_budget(self.env, lambda: 1000.0, 15, take=True)
             naps.clear()
-            now = (Path(self.tmp.name) / 'connect' / 'pass-started').stat().st_mtime
-            sync._debounce(lambda: 9, 2, 15, naps.append, lambda: now + 5, self.env)
-            self.assertEqual(naps, [10, 2], 'the next pass waits out the spacing first')
+            sync._debounce(lambda: 9, 2, 15, naps.append, lambda: 1005.0, self.env)
+            self.assertEqual([round(nap, 6) for nap in naps], [10, 2], 'then one pass per spacing while edits continue')
             naps.clear()
             busy = iter(range(100))
-            sync._debounce(lambda: next(busy), 2, 0, naps.append, lambda: now + 99, self.env)
+            sync._debounce(lambda: next(busy), 2, 0, naps.append, lambda: 2000.0, self.env)
             self.assertEqual(sum(naps), sync.DEBOUNCE_LONGEST_SECONDS, 'busy sources still go out')
 
     def test_invalid_cursor_never_overwrites_a_checkpoint(self):
