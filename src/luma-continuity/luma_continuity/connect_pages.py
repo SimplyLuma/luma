@@ -271,6 +271,7 @@ class OverviewMixin:
     ov_place = "home"
     ov_selected: str | None = None
     ov_busy = False
+    ov_dock_ask: dict | None = None     # GetDock while turning "Use the same dock" back on asks which dock to keep
 
     # ── data ───────────────────────────────────────────────────────────────
     def _ov_start(self) -> None:
@@ -675,11 +676,14 @@ class OverviewMixin:
                 continue
             card = self._ov_card(self._ov_group(box, group_name))
             for row, (kind, said) in shown:
+                title = row["name"]
                 if device.get("this_device"):
                     trail = self._ov_switch(row, kind not in {"own", "soon", None}, sensitive=V.switchable(row))
+                    if row["id"] == "dock":
+                        title, said = V.dock_switch(row, self.ov["devices"])
                 else:
                     trail = mark(kind, device["name"])
-                self._ov_row(card, self._ov_lead(row), row["name"], said, tone=kind if kind in {"wait", "bad"} else "",
+                self._ov_row(card, self._ov_lead(row), title, said, tone=kind if kind in {"wait", "bad"} else "",
                              trail=[trail], css=("cat",) + (("soon",) if row["state"] == "soon" else ()))
         if not device.get("this_device"):
             short = device["name"]
@@ -765,9 +769,16 @@ class OverviewMixin:
         center = getattr(self, "ov_center", None)
         if center is None:
             return
-        from luma_appkit import BarAction
+        from luma_appkit import BarAction, BarContext
         phone = self._ov_mode() == "phone"
         items = []
+        if self.ov_dock_ask:
+            ask = self.ov_dock_ask
+            center.show_bar([BarAction("", "Keep this one", lambda: self._ov_dock("device"), keep_label=True),
+                             BarAction("", "Use theirs", lambda: self._ov_dock("group"), primary=True, keep_label=True)],
+                            context=BarContext("dock", V.dock_question(ask), on_dismiss=lambda: self._ov_dock(None)))
+            center.set_visible(True)
+            return
         if self.ov_selected:
             row = next((r for r in self._ov_categories() if r["id"] == self.ov_selected), None)
             if row:
@@ -821,8 +832,49 @@ class OverviewMixin:
                 self.cloud_sync.set_service(pending.pop(0), on, next_one)
             self.ov_busy = True
             next_one()
+        elif row["id"] == "dock":
+            self._ov_set_dock(on, "")
         else:
             self._ov_call("SetCategory", "(sb)", (row["id"], on))
+
+    def _ov_set_dock(self, on: bool, keep: str) -> None:
+        """Use the same dock as the other devices of this kind. Turning it back on when the docks differ asks, once,
+        in the bar: keep this one (it goes to the others) or use theirs."""
+        def finished(connection, result):
+            try:
+                connection.call_finish(result)
+            except GLib.Error as error:
+                if Gio.DBusError.get_remote_error(error) == f"{SYNC_BUS}.Error.DockChoice":
+                    self._ov_ask_dock()
+                    return
+                self._say(error.message.split(":")[-1].strip() or "That didn’t finish.")
+            self.ov_dock_ask = None
+            self.page_key = None
+            self._ov_refresh()
+        if self.ov_bus is None:
+            return
+        self.ov_bus.call(SYNC_BUS, SYNC_PATH, SYNC_BUS, "SetDock", GLib.Variant("(bs)", (on, keep)), None,
+                         Gio.DBusCallFlags.NONE, 25000, None, finished)
+
+    def _ov_ask_dock(self) -> None:
+        def got(connection, result):
+            try:
+                self.ov_dock_ask = json.loads(connection.call_finish(result).unpack()[0])
+            except (GLib.Error, ValueError):
+                self.ov_dock_ask = {"group": "computer", "device_word": "computer"}
+            self.page_key = None
+            self._render_page()
+        self.ov_bus.call(SYNC_BUS, SYNC_PATH, SYNC_BUS, "GetDock", None, GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE,
+                         25000, None, got)
+
+    def _ov_dock(self, keep: str | None) -> None:
+        """The answer in the bar: "device", "group", or None (dismissed: the dock stays this device's own)."""
+        if keep is None:
+            self.ov_dock_ask = None
+            self.page_key = None
+            self._render_page()
+            return
+        self._ov_set_dock(True, keep)
 
     def _ov_keep(self, row: dict) -> None:
         self.ov_selected = None
@@ -908,5 +960,5 @@ class OverviewMixin:
         return page
 
     def ov_key(self) -> str:
-        return json.dumps([self.ov_place, self.ov_selected, self.ov_busy, self.syncing_now, self._ov_mode(), self.ov,
+        return json.dumps([self.ov_place, self.ov_selected, self.ov_busy, self.syncing_now, self._ov_mode(), self.ov, self.ov_dock_ask,
                            int(time.time() // 60)], sort_keys=True, default=str)

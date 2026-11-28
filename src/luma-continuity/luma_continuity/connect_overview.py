@@ -211,6 +211,27 @@ def device_rows(row: dict, device: dict, now: float | None = None) -> tuple[str 
     return mark, MARK.get(mark, MARK[None])
 
 
+GROUP_PLURAL = {"computer": "computers", "phone": "phones", "tablet": "tablets", "tv": "TVs"}
+
+
+def dock_switch(row: dict, devices: list[dict]) -> tuple[str, str]:
+    """(title, words) for this device's dock switch: "Use the same dock as your other computers", and with whom."""
+    title = row.get("label") or "Use the same dock as your other devices"
+    me = next((d for d in devices if d.get("this_device")), {})
+    if row["state"] == "own":
+        return title, f"This {noun(me)} keeps its own dock"
+    same = [d["name"] for d in devices if not d.get("this_device") and row["devices"].get(d["device"]) not in {"na", None}]
+    if not same:
+        return title, "Its apps, position and look follow your other devices of this kind"
+    return title, "Same apps, position and look as " + (" and ".join([", ".join(same[:-1]), same[-1]]) if len(same) > 1 else same[0])
+
+
+def dock_question(ask: dict) -> str:
+    """The line over the bar while turning the dock switch back on: the docks differ, which one stays."""
+    many = GROUP_PLURAL.get(ask.get("group", ""), "devices")
+    return f"Your other {many} have a different dock"
+
+
 def keep_own_label(device: dict) -> str:
     return f"Keep this {noun(device)}’s own"
 
