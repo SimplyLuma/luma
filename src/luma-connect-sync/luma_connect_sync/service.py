@@ -48,6 +48,10 @@ TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "Acknowledg
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
 # Continuity Camera: only the Shell and Settings turn a camera on another device on.
 TRUSTED_ONLY |= {"ListCameras", "UseCamera", "StopCamera", "SetCameraOffer"}
+# Depot runs in its own sandbox and shows apps follow you: the account's devices, the offers here, one tap on one,
+# and its Install button's chips. Nothing else, and no other sandboxed app.
+SANDBOXED_CALLERS = {"org.projectluma.Depot": {"GetState", "ListDevices", "GetDevices", "GetOffers", "InstallOffer",
+                                              "GetAppTargets", "SetAppTargets"}}
 
 
 def introspection() -> str:
@@ -167,6 +171,7 @@ class Service(OverviewMethods):
 
     def worker(self) -> None:
         self._rate_at, self._rate_count = 0.0, 0
+        offline = 0                         # cycles in a row that couldn't reach the Hub
         while not self.stop.is_set():
             self._log_rate()
             try:
@@ -181,7 +186,10 @@ class Service(OverviewMethods):
             self.portal.flush()
             # Woken by the Hub (another device changed something), an app closing,
             # an install or removal here, or a D-Bus call; otherwise a local look every 5 minutes.
-            woke = self.wake.wait(300)
+            # Couldn't reach the Hub: try again soon, further apart each time (10 s, 20 s ... 5 min, with jitter),
+            # not only at the next 5-minute look; a poor link otherwise looked like a service doing nothing.
+            offline = offline + 1 if self.sync is not None and self.sync.last.get("state") == "offline" else 0
+            woke = self.wake.wait(min(300.0, 10.0 * 2 ** min(offline - 1, 5)) * random.uniform(0.8, 1.2) if offline else 300)
             self.wake.clear()
             if woke:
                 deadline = time.monotonic() + BURST_MAX
@@ -248,7 +256,7 @@ class Service(OverviewMethods):
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
-                     "ContinueOfferChanged": "()", "CamerasChanged": "()"}[name]
+                     "ContinueOfferChanged": "()", "CamerasChanged": "()", "GlidePeersChanged": "()"}[name]
         self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
         return False
 
@@ -292,6 +300,8 @@ class Service(OverviewMethods):
             return
         kind, why, pid = callers.refusal(lambda: callers.broker_credentials(connection, sender), trusted_only=method in TRUSTED_ONLY,
                                          name_owner=lambda name: callers.name_owner(connection, name), sender=sender, extra=self.extra_callers)
+        if kind == "sandbox" and pid > 0 and method in SANDBOXED_CALLERS.get(callers.flatpak_app(pid), ()):
+            kind = ""
         if kind:
             if (sender, method) not in self.refusals_logged and len(self.refusals_logged) < 256:
                 self.refusals_logged.add((sender, method))
@@ -507,6 +517,34 @@ class Service(OverviewMethods):
     def m_GetRestore(self, _sender):
         return self._json(self.sync.restore())
 
+    # Apps follow you
+    def m_GetOffers(self, _sender):
+        return self._json(self.sync.offers())
+
+    def m_InstallOffer(self, _sender, app):
+        result = self.sync.take_offer(app)
+        self.wake.set()
+        return self._json(result)
+
+    def m_SetAppsFollow(self, _sender, mode):
+        self.sync.set_setting(apps_follow=mode)
+        self.wake.set()
+        return None
+
+    def m_GetAppTargets(self, _sender, app, arches):
+        return self._json(self.sync.app_targets(app, list(arches)))
+
+    def m_SetAppTargets(self, _sender, app, choices):
+        try:
+            value = json.loads(choices)
+        except ValueError:
+            value = None
+        if not isinstance(value, dict):
+            raise SyncStateError("bad_choices", "Choices are {device: true|false}.")
+        self.sync.set_app_targets(app, {str(device): bool(on) for device, on in value.items()})
+        self.wake.set()
+        return None
+
     def m_GetAppState(self, _sender, app):
         row = next((r for r in self.sync.restore() if r["app"] == app), None)
         info = self.sync.appdata.info(app)
@@ -572,7 +610,7 @@ class Service(OverviewMethods):
             if kept:
                 versions[app] = [{k: v for k, v in entry.items() if k != "file"} for entry in kept]
         kept = {app: rows for app in appdata.targets(self.sync.hub.device) if (rows := self.sync.appdata.kept_versions(app))}
-        return self._json({"recent": self.sync.local.get("conflicts", []), "versions": versions, "kept": kept})
+        return self._json({"recent": self.sync.recent_conflicts(), "versions": versions, "kept": kept})
 
     def m_UseVersion(self, _sender, app, label):
         """Settings' Use this one…: a copy kept after a conflict goes back in the app's folder while the app is closed."""
@@ -643,6 +681,18 @@ class Service(OverviewMethods):
             cycle.restore_zone(owner, app, label, int(epoch))
         self.wake.set()
         return None
+
+    # Glide (glide.py, ADR-063): luma-glide offers itself and reads which devices it may reach. Not TRUSTED_ONLY:
+    # sandboxed apps are refused like everywhere; an unsandboxed program of the person's could read the keystore anyway.
+    def m_PublishGlideOffer(self, _sender, port, key):
+        return GLib.Variant("(s)", (self.sync.glide.publish(int(port), bytes(key)),))
+
+    def m_WithdrawGlideOffer(self, _sender):
+        self.sync.glide.withdraw()
+        return None
+
+    def m_GlidePeers(self, _sender):
+        return self._json(self.sync.glide.peers())
 
     # Continuity Camera (camera.py)
     def _cameras_changed(self) -> None:

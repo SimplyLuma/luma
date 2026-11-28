@@ -1082,3 +1082,72 @@ was over before a frame of it showed (a hard flip). The old wallpaper goes to
 opacity 254 for that frame, so it stops culling the new one beneath it. On a
 fast GPU the fade starts one frame later and is otherwise unchanged. The TV
 home's backdrop uses the same `BackgroundManager`.
+
+`0411-tv-login-screen-remote.patch`: in greeter mode `main.js` builds
+`TvGreeter` (`lumaPresentation/tv.js`) when the device declares itself a
+television (`tv` in `/run/luma/experience` or `/etc/luma-device-class`). The
+greeter builds no Presentation, so TV posture never reached it and a TV
+showing the login screen needed a keyboard and mouse. `TvGreeter` maps every
+remote and gamepad onto the TV's keys (`TvInput`), gives the password field
+the TV keyboard with a Sign In action key, gives the greeter's dialogs the TV
+sheet (`TvDialogs`) and hides the pointer while the remote is in use
+(`TvPointer`). Desktops and handhelds are unchanged
+(docs/developer-platform/tv-mode.md, "The login screen").
+
+`0412-tv-bar-status-cells.patch`: on a TV, Connect Sync's status cell and the
+overlay cell are placed on the bar through `TvPresentation.addStatus()`
+(`lumaPresentation/tv.js`) instead of being inserted into the weather | time
+cluster at their desktop size (a 16 px glyph, about 12 px of ink at 4K). Their
+glyphs take the weather glyph's size, each is a stop for the remote and OK
+opens its TV page. `OverlayCell.setTvGlyph(px)` redraws its ringed icons at
+that size; the TV's 16 px glyph and margin rules are gone
+(docs/developer-platform/tv-mode.md, "Status on the bar";
+tests/gnome-shell/tv-bar-status).
+
+`0413-glide-keyboard-and-mouse-across-devices.patch` (ADR-063): the Shell
+side of Glide, `js/ui/lumaGlide.js` and `data/theme/luma-glide.css`, after
+the Design Center reference `mockups/glide/` (ff19e7b). While
+`org.projectluma.Glide1` is on the bus, `Peers()` is non-empty, `GetOptions`
+allows it (`use_others`) and the session is unlocked, a `Meta.Barrier` sits
+on every monitor edge that lies on the layout's bounding box (the sides
+luma-glide can arm), except the side it has armed (`StateChanged` armed or
+away: its InputCapture barrier is there). Hits accumulate as the reference
+says (px pushed within 700 ms ÷ 140, back to 0 over 180 ms once the push
+stops) and draw the bulge in Cairo at the pointer. At p = 1 the picker opens,
+modal: the card on that edge on a desktop (spring 420 ms, words after
+140 ms), Continue's bottom drawer on a phone or tablet, the TV list in TV
+posture; one row per peer with its class glyph (Prairie `lumaui-*`, the
+Shell's `luma-sync-laptop` where Prairie has none), the device used last
+first and focused. A row under the popped card takes the focus only once the
+pointer moves. Arrows, Enter, OK and the pointer pick; Esc, Back, a click
+outside or the pointer 160 px from the card close it. A pick calls
+`Start(device, edge)`; "Connecting…" shows only after 150 ms; on success the
+card folds into the edge (300 ms, ease-in), the pointer is warped onto that
+edge at the pick's height and a Clutter virtual pointer pushes 2 px into
+Mutter's capture barrier (again after 200 ms, up to three times, while the
+state is still armed). An error closes the card and is logged.
+
+The session rests in the notification lip: `NotificationLip.setStatus()`
+shows a status in place of the count. A card still takes the lip and the
+status returns after it; the status actor is kept across hover changes, and
+the lip's tap, glow and buzz stand down while it shows. Desktop: "Using
+<name>" with × or "<name> is controlling this" with Stop, 36 px, corners 14;
+tablet: the lip card; phone: the lip card for 4 s, then a resting tab that
+brings the card back. In TV posture the pill sits in the TV bar, left of the
+clock. `Crossed` draws the halo (in: 56 px, home: 44 px) and the entry edge
+answers with the bulge; these follow the person's enable-animations setting
+rather than the Shell's inhibition, which is on for every live
+RemoteDesktop session and so always on the controlled device. Reduce motion
+drops the spring, fold and slide. `Peers()` has no change signal, so it is
+read again every 30 s while the daemon runs. Without the daemon there are no
+barriers and nothing is logged; the Shell watches the name and starts when
+it appears.
+
+Tested headless on `localhost/luma-badge-test:215` with the overlay: the
+Shell's luma-glide started 14 s after the Shell, a second luma-glide with a
+headless Mutter as the peer, pushes, clicks and keys from a RemoteDesktop
+virtual pointer and keyboard. Desktop dark and light, phone dark and light
+and TV: push, pop, picker, arrows, Esc, moving away, connecting, crossing
+(away), coming home, pushing straight through the armed edge, Stop, and the
+controlled pill, tab and TV pill when the peer pushes in; each state
+captured against the reference.

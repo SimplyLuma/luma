@@ -53,7 +53,7 @@ assert value['architecture'] == sys.argv[2]
 expected = {'desktop': True, 'android_apps': True, 'windows_apps': True, 'casting': True, 'phone': False}
 if value['profile'] == 'arm-preview':
     assert sys.argv[2] == 'aarch64'
-    expected.update(windows_apps=False, casting=False, phone=True)
+    expected.update(windows_apps=False, phone=True)
 else:
     assert value['profile'] == 'full'
 assert value['capabilities'] == expected

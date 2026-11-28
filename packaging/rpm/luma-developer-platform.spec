@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.159%{?dist}
+Release:        1.luma.160%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -177,7 +177,7 @@ python3 - <<'PY_CHECK'
 import json
 from pathlib import Path
 rows = [json.loads(line) for line in Path("%{_vpath_builddir}/meson-logs/testlog.json").read_text().splitlines() if line.strip()]
-expected = {"luma-developer-platform:" + name for name in ("semantics", "luma-sync", "luma-sync-gi", "background-agent", "context", "adopted-context", "media-fader", "scaffold", "application-icon", "window-frame", "welcome", "application-menu", "native-app-updates", "empty-state", "save-sheet", "surface-policy", "surface-backdrop", "window-shape", "window-capture", "restore", "reorder-hint", "media-transport-lcd", "timeline", "mobile-identity", "hidden-width-watch", "first-frame-width", "tv-island")}
+expected = {"luma-developer-platform:" + name for name in ("semantics", "luma-sync", "luma-sync-gi", "background-agent", "context", "context-sources", "adopted-context", "media-fader", "scaffold", "application-icon", "window-frame", "welcome", "application-menu", "native-app-updates", "empty-state", "save-sheet", "surface-policy", "surface-backdrop", "window-shape", "window-capture", "restore", "reorder-hint", "media-transport-lcd", "timeline", "mobile-identity", "hidden-width-watch", "first-frame-width", "tv-island")}
 names = {row["name"] for row in rows}
 # Platform checks, plus LumaUI-1's own part tests, token check and C/Python parity.
 lumaui = {name for name in names if name.startswith("luma-developer-platform:lumaui-")}
@@ -387,6 +387,14 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.160
+- LumaContext and the appkit session read the presentation from the Settings
+  portal's org.projectluma.presentation namespace first, then ShellState1,
+  then the environment, so sandboxed apps get Tablet and Mobile without a
+  talk-name. New status-height and gesture-height properties
+  (luma_context_get_status_height, luma_context_get_gesture_height;
+  AppContext.status_height, AppContext.gesture_height).
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.158
 - Prairie: Lucide cloud-off, cloud-alert, laptop, loader-circle, log-in and
   shield-x (Connect Sync).

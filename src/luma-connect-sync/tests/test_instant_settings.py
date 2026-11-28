@@ -255,3 +255,61 @@ class KeptConnectionTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class SlowLinkTests(unittest.TestCase):
+    """A poor link (15 % loss, a ~14 s TLS handshake): one lost exchange is sent again, every failure is logged with
+    its reason at most once a minute, and the status says the server can't be reached."""
+
+    def serve(self, drop_first: int):
+        import http.server
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):  # noqa: N802
+                seen.append(self.path)
+                if len(seen) <= drop_first:
+                    import socket as _socket
+                    self.connection.shutdown(_socket.SHUT_RDWR)   # the exchange is lost
+                    self.close_connection = True
+                    return
+                body = b'{"ok": true}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_a):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server, seen
+
+    def hub(self, server):
+        from luma_connect_sync import hub as hub_module
+        return hub_module.Hub(hub_module.Registration("d", "t" * 43, f"http://127.0.0.1:{server.server_address[1]}", "x"))
+
+    def test_a_lost_get_is_sent_again(self) -> None:
+        from unittest import mock
+        server, seen = self.serve(drop_first=1)
+        with mock.patch("luma_connect_sync.hub.time.sleep"):
+            self.assertEqual(self.hub(server).get("account"), {"ok": True})
+        self.assertEqual(len(seen), 2)
+
+    def test_failures_warn_with_a_reason_once_a_minute(self) -> None:
+        from unittest import mock
+        from luma_connect_sync.hub import Offline
+        server, seen = self.serve(drop_first=100)
+        h = self.hub(server)
+        with mock.patch("luma_connect_sync.hub.time.sleep"), self.assertLogs("luma-connect-sync", "WARNING") as logs:
+            for _ in range(3):
+                with self.assertRaises(Offline) as raised:
+                    h.get("account")
+        self.assertIn("Can't reach Luma's server", str(raised.exception))
+        self.assertEqual(len(logs.records), 1, "once a minute, not per failure")
+        self.assertIn("GET /api/sync/v1/account", logs.output[0])

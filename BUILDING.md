@@ -284,8 +284,8 @@ The explicit `arm-preview` desktop profile is available only for `aarch64`.
 Select it with `--profile arm-preview` on the desktop preflight, package collector
 and image builder, or set `LUMA_OS_PROFILE=arm-preview`. It uses the same source,
 Fedora kernel, package checks and signed application baseline as the full desktop.
-Android applications, Windows applications and casting are unavailable in this
-preview; their engine/provider packages are excluded. Relay, the application
+Windows applications are unavailable in this preview; their engine and provider
+packages are excluded. Relay, the application
 installer and the rest of the shared application baseline remain selected.
 
 The default profile is `full` for both architectures. The preview never changes

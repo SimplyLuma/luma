@@ -24,6 +24,16 @@ on:
       - 'scripts/packages/build-libcamera.sh'
       - 'packaging/rpm/libcamera.spec'
       - 'patches/libcamera-fedora/**'
+      - 'scripts/packages/build-luma-cast-dlna.sh'
+      - 'scripts/packages/build-luma-cast-googlecast.sh'
+      - 'scripts/packages/build-luma-cast-miracast.sh'
+      - 'src/luma-cast/backends/common/**'
+      - 'src/luma-cast/backends/dlna/**'
+      - 'src/luma-cast/backends/googlecast/**'
+      - 'src/luma-cast/backends/miracast/**'
+      - 'packaging/rpm/luma-cast-dlna.spec'
+      - 'packaging/rpm/luma-cast-googlecast.spec'
+      - 'packaging/rpm/luma-cast-miracast.spec'
       - 'config/desktop/inputs.env'
   workflow_dispatch:
 
@@ -160,5 +170,52 @@ jobs:
         with:
           name: desktop-libcamera-${{ matrix.architecture }}
           path: build/packages/libcamera/
+          if-no-files-found: error
+          retention-days: 30
+
+  # Luma Cast's architecture-specific backends (and the shared helper the Google Cast
+  # backend's %check imports), on both CPUs.
+  luma-cast:
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: x86_64
+            image: registry.fedoraproject.org/fedora@sha256:69b1219730fe52d6cbb0874cbc1a36dd43b722354a603f6cdf73acbff8dd7c59
+          - runner: ubuntu-24.04-arm
+            architecture: aarch64
+            image: registry.fedoraproject.org/fedora@sha256:22dbf85bb441d15ebec58522f98636699b4dc722d89f19a3f01c8ed382695b57
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+    env:
+      LUMA_TARGET_ARCHITECTURE: ${{ matrix.architecture }}
+      LUMA_RPM_BUILDER_DIRECT: '1'
+    steps:
+      - name: Prepare native Fedora build tools
+        run: dnf5 -y install git cpio curl rpm-build dnf5-plugins python3 findutils glibc-langpack-en
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
+      - uses: ./.github/actions/release-candidate
+        with:
+          name: luma-cast-${{ matrix.architecture }}
+      - name: Check native architecture
+        run: test "$(rpm --eval '%{_arch}')" = "$LUMA_TARGET_ARCHITECTURE"
+      - name: Build and check the DLNA backend and the shared backend helper
+        run: bash scripts/packages/build-luma-cast-dlna.sh
+      - name: Build and check the Google Cast backend (sender from source, Fedora toolchain)
+        run: bash scripts/packages/build-luma-cast-googlecast.sh
+      - name: Build and check the Miracast backend
+        run: bash scripts/packages/build-luma-cast-miracast.sh
+      - name: Retain checked packages and source RPMs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-luma-cast-${{ matrix.architecture }}
+          path: |
+            build/packages/luma-cast-dlna/
+            build/packages/luma-cast-googlecast/
+            build/packages/luma-cast-miracast/
           if-no-files-found: error
           retention-days: 30

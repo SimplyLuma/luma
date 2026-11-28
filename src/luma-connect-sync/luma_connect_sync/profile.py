@@ -101,7 +101,8 @@ def category_states(sync) -> dict[str, str]:
     last = sync.local.get("last", {})
     paused = not settings["enabled"] or last.get("state") in {"paused", "revoked"}
     infos = [sync.appdata.info(app) for app in _local_apps(sync)]
-    conflicts = [c for c in sync.local.get("conflicts", []) if time.time() - c.get("at", 0) < 86400]
+    conflicts = sync.recent_conflicts() if hasattr(sync, "recent_conflicts") else \
+        [c for c in sync.local.get("conflicts", []) if time.time() - c.get("at", 0) < 86400]
     installs = sync._kv_prefix("install:")
     settings_last = sync.local.get("settings_last")
     out = {}
@@ -131,7 +132,8 @@ def _local_apps(sync) -> list[str]:
 
 
 def record(sync) -> dict:
-    return {**local(sync.device_class), "categories": category_states(sync)}
+    # Apps follow me (on | ask | off): another device's Depot ticks this one's "Also on" chip only when it is on.
+    return {**local(sync.device_class), "categories": category_states(sync), "apps_follow": sync.settings().get("apps_follow", "on")}
 
 
 def _digest(value: dict) -> str:

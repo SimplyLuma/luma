@@ -2,7 +2,7 @@
 // The TV home's pure rules: opt-in, search, the tile grid, spatial focus, keys.
 import assert from 'node:assert/strict';
 import {tv} from '../../src/luma-shell-presentation/tvTokens.js';
-import {edgeColour, nearest, remoteAction, repeatAllowed, searchTvApps, tileGrid, tvApps, tvEntry, tvUnit, weatherGlyph, greetingPart}
+import {declaresTv, edgeColour, nearest, remoteAction, repeatAllowed, searchTvApps, tileGrid, tvApps, tvEntry, tvUnit, weatherGlyph, greetingPart}
     from '../../src/luma-shell-presentation/tvModel.js';
 
 // One unit is a pixel of 1920x1080, whatever the screen.
@@ -90,3 +90,11 @@ console.log('tv-model: ok');
     assert.equal(edgeColour(new Uint8Array(16), 2, 2, 4, 8, true), null);   // no opaque edge
     assert.deepEqual(edgeColour(new Uint8Array([9, 8, 7, 9, 8, 7, 9, 8, 7]), 3, 1, 3, 9, false), [9, 8, 7]);
 }
+
+// The login screen is a TV's when the boot experience or the device class says tv.
+assert.equal(declaresTv(['desktop\n', 'tv\n']), true);
+assert.equal(declaresTv(['', 'TV']), true);
+assert.equal(declaresTv(['tv\0\0']), true);
+assert.equal(declaresTv(['desktop\n', 'handheld\n']), false);
+assert.equal(declaresTv([null, '']), false);
+assert.equal(declaresTv(['tvbox\n']), false);
