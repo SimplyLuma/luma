@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from .apk import inspect_android_package, stage_android_package, staged_package_root
-from .config import device_class, load_runtime_config
+from .config import device_class, load_runtime_config, warm_start_wanted
 from .engine import WaydroidEngine, fp6_gate_closed
 from .errors import LumaAndroidError
 from .kernel import (
@@ -84,6 +84,7 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("status")
     commands.add_parser("doctor")
     commands.add_parser("gate")
+    commands.add_parser("warm-gate")
     inspect = commands.add_parser("inspect-apk")
     inspect.add_argument("apk", type=Path)
     install = commands.add_parser("install")
@@ -110,6 +111,13 @@ def main(argv: list[str] | None = None) -> int:
         reason = fp6_gate_closed()
         if reason:
             print(f"Android stays off on this hardware: {reason}", file=sys.stderr)
+            return 69
+        return 0
+    if arguments.command == "warm-gate":
+        # ExecCondition= of the sign-in prewarm: 69 skips it, unfailed, on a
+        # device class that launches Android on demand (handheld).
+        if not warm_start_wanted():
+            print("Android starts when an Android app is opened", file=sys.stderr)
             return 69
         return 0
     config = load_runtime_config()

@@ -5,7 +5,7 @@
 
 Name:           luma-android-runtime
 Version:        0.1.0
-Release:        1.luma.118%{?dist}
+Release:        1.luma.119%{?dist}
 Summary:        Project Luma integration for Android applications
 License:        Apache-2.0 AND GPL-3.0-or-later
 URL:            https://project-luma.local/android
@@ -222,6 +222,10 @@ update-desktop-database %{_datadir}/luma/desktop-overrides/applications >/dev/nu
 %{_unitdir}/luma-android-recover@.service
 
 %changelog
+* Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.119
+- Handheld does not start Android at sign-in: the prewarm honours the device
+  profile's KEEP_WARM (luma-android warm-gate), as the broker's warm start does
+
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.118
 - The graphics watchdog re-reads only the two processes it already found
   while both live on, instead of walking every process every 2 s (~2% of a

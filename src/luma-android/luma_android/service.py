@@ -17,7 +17,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 from .apk import local_android_package_from_uri, supports_content_type
 from .appearance import settings as appearance_settings
 from .appearance import accessibility_settings, surface_treatment, treatment_settings
-from .config import device_class, load_device_profile, load_runtime_config
+from .config import device_class, load_runtime_config, warm_start_wanted
 from .engine import WaydroidEngine, fp6_gate_closed, host_bars_path
 from .activation import activate_for_caller
 from .errors import LumaAndroidError
@@ -262,12 +262,7 @@ class Service:
         return GLib.SOURCE_REMOVE
 
     def start_warm_session_if_needed(self) -> bool:
-        config = load_runtime_config()
-        profile = load_device_profile()
-        application_root = Path.home() / ".local/share/applications"
-        if config.start_when_apps_installed and profile.keep_warm and any(
-            application_root.glob("waydroid.*.desktop")
-        ):
+        if warm_start_wanted():
             subprocess.Popen(
                 [
                     "/usr/bin/systemctl",

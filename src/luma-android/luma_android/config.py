@@ -74,3 +74,18 @@ def load_device_profile(root: Path | None = None) -> DeviceProfile:
     if keep_warm not in {"true", "false"}:
         raise ValueError(f"{profile}: KEEP_WARM must be true or false")
     return DeviceProfile(keep_warm=keep_warm == "true")
+
+
+def warm_start_wanted(home: Path | None = None) -> bool:
+    """Whether Android may start before the user opens an Android app.
+
+    Only a device class whose profile keeps Android warm, with the runtime
+    configured to start for installed apps and at least one app installed.
+    Handheld launches on demand: a background Android keeps its push
+    connections open and wakes a suspended phone.
+    """
+    if not (load_runtime_config().start_when_apps_installed
+            and load_device_profile().keep_warm):
+        return False
+    applications = (home or Path.home()) / ".local/share/applications"
+    return any(applications.glob("waydroid.*.desktop"))

@@ -35,6 +35,7 @@ from luma_android.config import (  # noqa: E402
     device_class,
     load_device_profile,
     load_runtime_config,
+    warm_start_wanted,
 )
 from luma_android.cli import _application_name, _report_launch_failure  # noqa: E402
 from luma_android.cli import main as cli_main  # noqa: E402
@@ -286,6 +287,52 @@ class PolicyTests(unittest.TestCase):
             },
         ):
             self.assertFalse(load_device_profile().keep_warm)
+
+    def test_warm_start_needs_a_warm_profile_and_an_installed_app(self) -> None:
+        profiles = str(REPO_ROOT / "config/android/profiles")
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            applications = home / ".local/share/applications"
+            applications.mkdir(parents=True)
+            config = home / "android.conf"
+            config.write_text("[runtime]\n")
+            for device, installed, expected in (
+                ("desktop", False, False),
+                ("desktop", True, True),
+                ("tablet", True, True),
+                ("handheld", True, False),
+            ):
+                launcher = applications / "waydroid.org.example.desktop"
+                if installed:
+                    launcher.write_text("[Desktop Entry]\n")
+                else:
+                    launcher.unlink(missing_ok=True)
+                with self.subTest(device=device, installed=installed), mock.patch.dict(
+                    os.environ,
+                    {
+                        "LUMA_DEVICE_CLASS": device,
+                        "LUMA_ANDROID_PROFILE_ROOT": profiles,
+                        "LUMA_ANDROID_CONFIG": str(config),
+                    },
+                ):
+                    self.assertEqual(warm_start_wanted(home), expected)
+            config.write_text("[runtime]\nstart_when_apps_installed=false\n")
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "LUMA_DEVICE_CLASS": "desktop",
+                    "LUMA_ANDROID_PROFILE_ROOT": profiles,
+                    "LUMA_ANDROID_CONFIG": str(config),
+                },
+            ):
+                self.assertFalse(warm_start_wanted(home))
+
+    def test_warm_gate_skips_the_prewarm_on_demand(self) -> None:
+        for wanted, expected in ((True, 0), (False, 69)):
+            with self.subTest(wanted=wanted), mock.patch(
+                "luma_android.cli.warm_start_wanted", return_value=wanted
+            ), mock.patch.object(sys, "stderr", io.StringIO()):
+                self.assertEqual(cli_main(["warm-gate"]), expected)
 
     def test_policy_generator_emits_bounded_systemd_dropin(self) -> None:
         generator = REPO_ROOT / "src/luma-android/bin/luma-android-policy-generator"
@@ -600,6 +647,13 @@ class PolicyTests(unittest.TestCase):
             lines = (REPO_ROOT / "src/luma-android/data" / name).read_text().splitlines()
             service = lines[lines.index("[Service]"):]
             self.assertIn("ExecCondition=/usr/bin/luma-android gate", service, name)
+
+    def test_prewarm_waits_for_an_app_on_handheld(self) -> None:
+        lines = (
+            REPO_ROOT / "src/luma-android/data/luma-android-prewarm.service"
+        ).read_text().splitlines()
+        service = lines[lines.index("[Service]"):]
+        self.assertIn("ExecCondition=/usr/bin/luma-android warm-gate", service)
 
     def test_graphics_watchdog_runs_only_beside_an_active_container(self) -> None:
         # The container Wants= this unit; without BindsTo= + After= it starts

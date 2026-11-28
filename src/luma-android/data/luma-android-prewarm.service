@@ -13,6 +13,9 @@ ConditionPathExists=/var/lib/waydroid/waydroid.cfg
 Type=oneshot
 # Hardware that may not run Android skips the session instead of failing it.
 ExecCondition=/usr/bin/luma-android gate
+# Only device classes that keep Android warm start it before an app is
+# opened; handheld launches on demand.
+ExecCondition=/usr/bin/luma-android warm-gate
 # The same readiness pass as a cold launch: boot Android, apply the session
 # policy and stamp it, so the first app launch is a warm one.
 ExecStart=/usr/bin/luma-android resume
