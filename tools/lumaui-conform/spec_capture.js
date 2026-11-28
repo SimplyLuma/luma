@@ -87,12 +87,13 @@ function dump({ winSel, groups, exclude, pairSels }) {
       for (const c of coversIn(a.parentElement)) if (c.s !== a && (c.z > z || (c.z === z && (a.compareDocumentPosition(c.s) & Node.DOCUMENT_POSITION_FOLLOWING)))
         && v.left + k >= c.l - 0.5 && v.top + k >= c.t - 0.5 && v.left + v.width - k <= c.r + 0.5 && v.top + v.height - k <= c.b + 0.5) return true; }
     return false; };
+  const iconName = el => el.dataset.icon || (el.querySelector(':scope > desc[data-icon]') || { dataset: {} }).dataset.icon;
   const roleOf = el => { const r = el.getAttribute('role'); if (r) return r; const t = el.tagName.toLowerCase();
     if (t === 'button' || t === 'summary') return el.classList.contains('sw') ? 'switch' : 'button';
     if (t === 'a') return 'link'; if (/^h[1-6]$/.test(t)) return 'heading'; if (t === 'input' && el.type === 'range') return 'slider'; if (t === 'input' || t === 'textarea') return (el.type === 'checkbox' ? 'checkbox' : el.type === 'search' || el.closest('.srch') ? 'searchbox' : 'textbox');
     if (el.isContentEditable && el.getAttribute('contenteditable') === 'true') return 'textbox';
     if (t === 'section' || t === 'article') return 'region'; if (t === 'nav') return 'navigation'; if (t === 'header') return 'banner'; if (t === 'main') return 'main';
-    if (t === 'img' || (t === 'svg' && el.dataset.icon)) return 'img'; if (t === 'label') return 'label'; return 'generic'; };
+    if (t === 'img' || (t === 'svg' && iconName(el))) return 'img'; if (t === 'label') return 'label'; return 'generic'; };
   const tt = (s, cs) => cs.textTransform === 'uppercase' ? s.toUpperCase() : cs.textTransform === 'lowercase' ? s.toLowerCase() : cs.textTransform === 'capitalize' ? s.replace(/\b\w/g, c => c.toUpperCase()) : s;
   // Under CSS zoom (a Look's specimen drawn 1.9 times), computed lengths are the unzoomed ones: the words show at size × zoom.
   const font = (cs, el) => { const z = (el && el.currentCSSZoom) || 1, zm = v => z === 1 ? v : +(v * z).toFixed(4);
@@ -126,14 +127,14 @@ function dump({ winSel, groups, exclude, pairSels }) {
     let parent = null; for (let a = el.parentElement; a; a = a.parentElement) { if (ids.has(a)) { parent = ids.get(a); break; } if (a === win) break; }
     const rec = { id, parent, tag: t, cls: typeof el.className === 'string' ? el.className : (el.getAttribute('class') || ''), elId: el.id || undefined, role: roleOf(el),
       label: el.getAttribute('aria-label') || el.getAttribute('title') || hiddenName(el) || undefined, box: rel(q), visible: rel(vis), opacity: op, color: col(cs.color), font: font(cs, el), paint: paint(cs, q.width, el.currentCSSZoom || 1) };
-    if (t === 'svg' && el.dataset.icon) { rec.icon = el.dataset.icon; let ink = null; try {
+    if (t === 'svg' && iconName(el)) { rec.icon = iconName(el); let ink = null; try {
         // The glyph's geometry as drawn: each shape's client rect is its bbox after every transform (a
         // rotated twisty, a flipped arrow), without stroke, as GTK's path bounds are.
         const shapes = [...el.querySelectorAll('path, circle, rect, ellipse, line, polyline, polygon')].map(p => p.getBoundingClientRect()).filter(r => r.width || r.height);
         if (shapes.length) { const l = Math.min(...shapes.map(r => r.left)), t = Math.min(...shapes.map(r => r.top)); ink = rel({ left: l, top: t, width: Math.max(...shapes.map(r => r.right)) - l, height: Math.max(...shapes.map(r => r.bottom)) - t }); }
         else { const bb = el.getBBox(), vb = el.viewBox.baseVal, k = vb && vb.width ? q.width / vb.width : 1; ink = rel({ left: q.left + (bb.x - (vb ? vb.x : 0)) * k, top: q.top + (bb.y - (vb ? vb.y : 0)) * k, width: bb.width * k, height: bb.height * k }); }
       } catch (e) { /* not rendered */ }
-      icons.push({ el: id, name: el.dataset.icon, box: rel(vis), ink, color: col(cs.color), stroke: col(cs.stroke), opacity: op }); }
+      icons.push({ el: id, name: rec.icon, box: rel(vis), ink, color: col(cs.color), stroke: col(cs.stroke), opacity: op }); }
     if (t === 'img') rec.src = (el.getAttribute('src') || '').split('/').pop();
     if (rec.role === 'switch') rec.checked = el.classList.contains('on');
     if ((t === 'input' && el.type !== 'range') || t === 'textarea') { const v = el.value, ph = el.getAttribute('placeholder') || ''; rec.value = v; rec.placeholder = ph;
@@ -201,7 +202,10 @@ function dump({ winSel, groups, exclude, pairSels }) {
         let body = fs.existsSync(local) && fs.statSync(local).isFile() ? fs.readFileSync(local) : null;
         if (body == null) { for (let i = 0; i < 4 && body == null; i++) { try { const r = await route.fetch(); if (r.status() >= 400) return route.fulfill({ response: r }); body = await r.body(); } catch (e) { await new Promise(r => setTimeout(r, 150 * (i + 1))); } } }
         if (body == null) return route.abort();
-        if (/\/icons\/[^/]+\.svg$/.test(u.pathname)) body = Buffer.from(body.toString('utf8').replace('<svg', `<svg data-icon="${decodeURIComponent(u.pathname.split('/').pop().replace(/\.svg$/, ''))}"`));
+        // The name rides on the tag and, for pages that keep only the glyph's body (Connect's tv.html strips
+        // the <svg> tag and wraps the shapes in its own), on a <desc> inside it.
+        if (/\/icons\/[^/]+\.svg$/.test(u.pathname)) { const n = decodeURIComponent(u.pathname.split('/').pop().replace(/\.svg$/, ''));
+          body = Buffer.from(body.toString('utf8').replace(/<svg([^>]*)>/, `<svg data-icon="${n}"$1><desc data-icon="${n}"></desc>`)); }
         // v71+ loads every icon from one bundle ({name: svg}): name each as the single files are named.
         if (/\/icons\/_bundle\.json$/.test(u.pathname)) { const b = JSON.parse(body.toString('utf8'));
           for (const k of Object.keys(b)) if (typeof b[k] === 'string') b[k] = b[k].replace('<svg', `<svg data-icon="${k}"`);
