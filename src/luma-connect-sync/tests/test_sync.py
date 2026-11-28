@@ -449,6 +449,7 @@ class DataTests(Base):
         installs = []
         with unittest.mock.patch.object(apps, "local_records", return_value={}), \
                 unittest.mock.patch.object(apps, "installed_names", side_effect=lambda: set(installed)), \
+                unittest.mock.patch.object(apps, "listable_kinds", return_value={"flatpak", "store"}), \
                 unittest.mock.patch.object(apps, "image_apps", return_value=set()), \
                 unittest.mock.patch.object(apps, "install", side_effect=lambda value: installs.append(value["id"])):
             Sync.sync_apps(fake)
