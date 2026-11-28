@@ -1,0 +1,15 @@
+[Unit]
+Description=Luma Glide: keyboard and mouse across your devices
+PartOf=graphical-session.target
+After=graphical-session.target luma-connect-syncd.service
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Glide1
+ExecStart=/usr/libexec/luma-glide daemon
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

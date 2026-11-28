@@ -1,0 +1,329 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 27 Nov 2026 15:00:00 -0600
+Subject: [PATCH] Universal Clipboard: copies shared with the account's devices
+
+The shell reads each new clipboard copy (only it can, on Wayland) and
+hands it to Connect Sync, which seals it for the account's other
+computers and handhelds for two minutes (ADR-062). Text, rich text,
+images and files are carried up to 16 MB. Content carrying a password
+manager or "sensitive" hint, and copies made while a password app has
+focus, never leave the device; they still count as this device's newest
+copy. A copy from another device is put on the clipboard in its most
+useful format (files, image, then text) only when it is newer than the
+last copy made here, and is never shared back. While the screen is
+locked it waits for unlock.
+---
+ js/js-resources.gresource.xml |   1 +
+ js/ui/lumaClipboard.js        | 262 ++++++++++++++++++++++++++++++++++
+ js/ui/lumaSession.js          |   9 ++
+ 3 files changed, 272 insertions(+)
+ create mode 100644 js/ui/lumaClipboard.js
+
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index a189aa1..c4618c6 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -96,6 +96,7 @@
+     <file>ui/lumaWindowWatch.js</file>
+     <file>ui/lumaSession.js</file>
+     <file>ui/lumaContinue.js</file>
++    <file>ui/lumaClipboard.js</file>
+     <file>ui/lumaTvContinue.js</file>
+     <file>ui/lumaFocusVisible.js</file>
+     <file>ui/lumaWell.js</file>
+diff --git a/js/ui/lumaClipboard.js b/js/ui/lumaClipboard.js
+new file mode 100644
+index 0000000..099fc42
+--- /dev/null
++++ b/js/ui/lumaClipboard.js
+@@ -0,0 +1,262 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//
++// Universal Clipboard (ADR-062): copy on one of the account's devices, paste
++// on another within two minutes. Only the shell can read the clipboard in the
++// background on Wayland, so it reads each new copy here and hands it to Luma
++// Connect Sync, which seals it for the account's other computers and handhelds
++// (src/luma-connect-sync clipboard.py). A copy from another device is put on
++// this device's clipboard only when it is newer than the last copy made here.
++// Content an app marks secret, and anything a password app copies, never
++// leaves the device.
++
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import Meta from 'gi://Meta';
++import Shell from 'gi://Shell';
++
++import * as Main from './main.js';
++
++const SYNC = ['org.projectluma.ConnectSync1', '/org/projectluma/ConnectSync1', 'org.projectluma.ConnectSync1'];
++const CLIPBOARD = Meta.SelectionType.SELECTION_CLIPBOARD;
++const MAX_TOTAL = 16 * 1024 * 1024;     // clipboard.MAX_TOTAL
++const SETTLE_MS = 100;                  // owner changes come in bursts
++
++const TEXT = ['text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain', 'STRING', 'TEXT'];
++const RICH = ['text/html', 'text/rtf', 'text/markdown'];
++const IMAGES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml'];
++const FILES = ['x-special/gnome-copied-files', 'text/uri-list'];
++
++// Password-manager and "sensitive" hints (clipboard.SECRET).
++const SECRET = new RegExp('x-kde-passwordmanagerhint|sensitive|concealed|org\\.nspasteboard\\.(concealedtype|transienttype)' +
++    '|excludeclipboardcontentfrommonitorprocessing|canuploadtocloudclipboard|canincludeinclipboardhistory' +
++    '|application/x-copyq-hidden', 'i');
++// Password managers and one-time-code apps (clipboard.PASSWORD_APPS checks again).
++const PASSWORD_APP = /(^|\.)(keepassxc|bitwarden|1password|onepassword|secrets|passwordsafe|seahorse|authenticator|kwalletmanager5?|enpass|keychain|passwords)(\.application)?$|^(me\.proton\.pass|proton-pass)$/i;
++
++function log(message) {
++    console.log(`[luma-clipboard] ${message}`);
++}
++
++function nowMs() {
++    return Math.floor(GLib.get_real_time() / 1000);
++}
++
++function call(method, params, signature = null, timeout = 15000) {
++    return Gio.DBus.session.call(...SYNC, method, params, signature ? new GLib.VariantType(signature) : null,
++        Gio.DBusCallFlags.NO_AUTO_START, timeout, null);
++}
++
++// What a remote copy becomes here: Mutter's memory source, which offers one
++// format, so the most useful one: files as a URI list, else the image, else
++// the text. (A JS Meta.SelectionSource can't implement read_async: GJS doesn't
++// support vfuncs that take a callback.)
++const APPLY_ORDER = ['text/uri-list', ...IMAGES, 'text/plain;charset=utf-8', ...RICH];
++
++export function sourceFor(items) {
++    const best = APPLY_ORDER.find(m => items.has(m)) ?? [...items.keys()][0];
++    return [best, Meta.SelectionSourceMemory.new(best, items.get(best))];
++}
++
++function digest(items) {
++    const checksum = new GLib.Checksum(GLib.ChecksumType.SHA256);
++    for (const [mimetype, bytes] of items) {
++        checksum.update(new TextEncoder().encode(`${mimetype}\0${bytes.get_size()}\0`));
++        checksum.update(bytes.toArray());
++    }
++    return checksum.get_string();
++}
++
++export class LumaClipboard {
++    constructor() {
++        this._selection = global.display.get_selection();
++        this._own = null;               // the source this module set
++        this._localAt = 0;              // unix ms of the last copy made on this device
++        this._lastDigest = null;        // what was last shared or applied: a re-owned copy isn't a new copy
++        this._settle = 0;
++        this._pending = null;           // a remote offer waiting for unlock
++        this._on = true;
++        this._applying = 0;
++
++        this._ownerId = this._selection.connect('owner-changed', (_sel, type, source) => {
++            if (type === CLIPBOARD)
++                this._ownerChanged(source);
++        });
++        this._signalId = Gio.DBus.session.signal_subscribe(SYNC[0], SYNC[2], null, SYNC[1], null,
++            Gio.DBusSignalFlags.NONE, (_c, _s, _p, _i, signal, params) => {
++                if (signal === 'ClipboardChanged')
++                    this._offered(JSON.parse(params.deepUnpack()[0]));
++                else if (signal === 'StateChanged')
++                    this._readState();
++            });
++        this._watchId = Gio.bus_watch_name_on_connection(Gio.DBus.session, SYNC[0], Gio.BusNameWatcherFlags.NONE,
++            () => {
++                this._readState();
++                this._ask();
++            }, null);
++        this._modeId = Main.sessionMode.connect('updated', () => {
++            if (!Main.sessionMode.isLocked && this._pending) {
++                const offer = this._pending;
++                this._pending = null;
++                this._offered(offer);
++            }
++        });
++    }
++
++    destroy() {
++        this._selection.disconnect(this._ownerId);
++        Gio.DBus.session.signal_unsubscribe(this._signalId);
++        Gio.bus_unwatch_name(this._watchId);
++        Main.sessionMode.disconnect(this._modeId);
++        if (this._settle)
++            GLib.source_remove(this._settle);
++    }
++
++    async _readState() {
++        try {
++            const [json] = (await call('GetState', null, '(s)')).deepUnpack();
++            const state = JSON.parse(json);
++            const categories = state.categories ?? state.sync?.categories ?? {};
++            this._on = (state.enabled ?? state.sync?.enabled ?? true) !== false && categories.clipboard !== false;
++        } catch {
++            // Signed out or not running: PublishClipboard answers "off" in the meantime.
++        }
++    }
++
++    async _ask() {
++        try {
++            const [json] = (await call('GetClipboard', null, '(s)')).deepUnpack();
++            const offer = JSON.parse(json);
++            if (offer)
++                this._offered(offer);
++        } catch {
++        }
++    }
++
++    // ------------------------------------------------------------ copies made here
++    _ownerChanged(source) {
++        if (!source || source === this._own || this._applying)
++            return;
++        const at = nowMs();
++        if (this._settle)
++            GLib.source_remove(this._settle);
++        this._settle = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_MS, () => {
++            this._settle = 0;
++            this._capture(source, at).catch(e => logError(e, '[luma-clipboard] capture'));
++            return GLib.SOURCE_REMOVE;
++        });
++    }
++
++    _read(mimetype, limit = MAX_TOTAL + 1) {
++        return new Promise(resolve => {
++            const out = Gio.MemoryOutputStream.new_resizable();
++            this._selection.transfer_async(CLIPBOARD, mimetype, limit, out, null, (sel, result) => {
++                try {
++                    sel.transfer_finish(result);
++                    out.close(null);
++                    resolve(out.steal_as_bytes());
++                } catch {
++                    resolve(null);
++                }
++            });
++        });
++    }
++
++    _focusedApp() {
++        const window = global.display.focus_window;
++        const app = window ? Shell.WindowTracker.get_default().get_window_app(window) : null;
++        return app?.get_id() ?? window?.get_sandboxed_app_id?.() ?? window?.get_wm_class() ?? '';
++    }
++
++    async _capture(_source, at) {
++        const mimetypes = this._selection.get_mimetypes(CLIPBOARD);
++        const app = this._focusedApp();
++        if (mimetypes.some(m => SECRET.test(m)) || PASSWORD_APP.test(app.replace(/\.desktop$/, ''))) {
++            this._localAt = at;
++            this._lastDigest = null;
++            call('CopiedHere', new GLib.Variant('(x)', [at])).catch(() => {});
++            return;
++        }
++        if (!this._on) {
++            this._localAt = at;
++            return;
++        }
++        const wanted = [];
++        const file = FILES.find(m => mimetypes.includes(m));
++        const image = IMAGES.find(m => mimetypes.includes(m));
++        const text = TEXT.find(m => mimetypes.includes(m));
++        if (file)
++            wanted.push([file, file]);
++        else if (image)
++            wanted.push([image, image]);
++        if (text)
++            wanted.push([text, 'text/plain;charset=utf-8']);
++        if (!file)
++            RICH.filter(m => mimetypes.includes(m)).forEach(m => wanted.push([m, m]));
++        if (!wanted.length) {
++            this._localAt = at;         // an app's private format: it still beats older copies from elsewhere
++            call('CopiedHere', new GLib.Variant('(x)', [at])).catch(() => {});
++            return;
++        }
++        const items = new Map();
++        let total = 0;
++        for (const [mimetype, as] of wanted) {
++            if (items.has(as))
++                continue;
++            // eslint-disable-next-line no-await-in-loop
++            const bytes = await this._read(mimetype, MAX_TOTAL + 1 - total);
++            if (!bytes || bytes.get_size() === 0)
++                continue;
++            total += bytes.get_size();
++            items.set(as, bytes);
++            if (total > MAX_TOTAL)
++                break;
++        }
++        const hash = digest(items);
++        if (hash === this._lastDigest)
++            return;                     // the same copy again (an app quit and the clipboard kept its content)
++        this._lastDigest = hash;
++        this._localAt = at;
++        const dict = {};
++        for (const [mimetype, bytes] of items)
++            dict[mimetype] = bytes.toArray();
++        const started = GLib.get_monotonic_time();
++        try {
++            const [json] = (await call('PublishClipboard',
++                new GLib.Variant('(a{say}assx)', [dict, mimetypes, app, at]), '(s)', 60000)).deepUnpack();
++            log(`${JSON.parse(json).result} in ${Math.round((GLib.get_monotonic_time() - started) / 1000)} ms`);
++        } catch (e) {
++            log(`not shared: ${e.message}`);
++        }
++    }
++
++    // ------------------------------------------------------------ copies from other devices
++    async _offered(offer) {
++        if (!offer?.id || !(offer.copied > this._localAt))
++            return;
++        if (Main.sessionMode.isLocked) {
++            this._pending = offer;
++            return;
++        }
++        let items, meta;
++        try {
++            const [dict, json] = (await call('TakeClipboard', new GLib.Variant('(s)', [offer.id]), '(a{say}s)', 60000)).deepUnpack();
++            items = new Map(Object.entries(dict).map(([m, data]) => [m, new GLib.Bytes(data)]));
++            meta = JSON.parse(json);
++        } catch (e) {
++            log(`a copy from ${offer.name || 'another device'} could not be taken: ${e.message}`);
++            return;
++        }
++        if (!items.size || !(meta.copied > this._localAt))
++            return;                     // something was copied here while it came
++        const [mimetype, source] = sourceFor(items);
++        this._own = source;
++        this._lastDigest = digest(new Map([[mimetype, items.get(mimetype)]]));
++        this._applying++;
++        try {
++            this._selection.set_owner(CLIPBOARD, source);
++        } finally {
++            this._applying--;
++        }
++        log(`copy from ${meta.name || offer.name || 'another device'} is on the clipboard as ${mimetype} (${Math.max(0, nowMs() - meta.copied)} ms after it was copied)`);
++    }
++}
+diff --git a/js/ui/lumaSession.js b/js/ui/lumaSession.js
+index 00dcbf6..3807f75 100644
+--- a/js/ui/lumaSession.js
++++ b/js/ui/lumaSession.js
+@@ -27,6 +27,7 @@ import * as Main from './main.js';
+ import * as Mpris from './mpris.js';
+ import {flatpakTv} from './lumaPresentation/tvModel.js';
+ import {ContinueBanner, appGicon, handheldForm, rememberApps, snapshotApps} from './lumaContinue.js';
++import {LumaClipboard} from './lumaClipboard.js';
+ 
+ Gio._promisify(Gio.DBusConnection.prototype, 'call_with_unix_fd_list');
+ 
+@@ -467,6 +468,14 @@ export class LumaSession extends Signals.EventEmitter {
+         this._watchWindows();
+         this._watchSession();
+ 
++        // Universal Clipboard (ADR-061) rides on the session: copies go to and
++        // come from the account's other devices through Connect Sync.
++        try {
++            this._clipboard = new LumaClipboard();
++        } catch (e) {
++            logError(e, '[luma-session] Universal Clipboard did not start');
++        }
++
+         if (Main.layoutManager._startingUp)
+             Main.layoutManager.connectObject('startup-complete', () => this._restoreAtLogin(), this);
+         else

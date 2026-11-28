@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 27 Nov 2026 21:30:00 -0600
+Subject: [PATCH] main: the remote drives the login screen on a TV
+
+The greeter builds no Presentation, so TV posture never reached the login
+screen: a TV that showed it (after a log-out, or when autologin failed)
+could only be used with a keyboard and mouse.
+
+In greeter mode main.js builds TvGreeter (lumaPresentation/tv.js) when the
+device declares itself a television (/run/luma/experience or
+/etc/luma-device-class say tv, luma-shell-state's rule). It maps every
+remote and gamepad onto the TV's keys, gives the password field the TV
+keyboard with a Sign In action key, gives the greeter's dialogs the TV
+sheet and hides the pointer while the remote is in use. Desktops and
+handhelds are unchanged.
+---
+ js/ui/main.js | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/js/ui/main.js b/js/ui/main.js
+index 5c57b21..2db23a0 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -28,6 +28,7 @@ import * as Panel from './panel.js';
+ import * as Shelf from './shelf.js';
+ import * as Presentation from './lumaPresentation/presentation.js';
+ import {HandheldPowerButton} from './lumaPresentation/powerButton.js';
++import {TvGreeter} from './lumaPresentation/tv.js';
+ import * as LumaStickyDock from './lumaStickyDock.js';
+ import * as RunDialog from './runDialog.js';
+ import * as WelcomeDialog from './welcomeDialog.js';
+@@ -70,6 +71,7 @@ export let panel = null;
+ export let shelf = null;
+ export let presentation = null;
+ let greeterPowerButton = null;
++let tvGreeter = null;
+ export let stickyDock = null;
+ export let stickyDockManager = null;
+ export let overview = null;
+@@ -411,6 +413,13 @@ async function _initializeUI() {
+         } catch (e) {
+             logError(e, 'the greeter power button could not be set up');
+         }
++        // On a TV the remote drives the login screen (tv.js, TvGreeter).
++        try {
++            if (TvGreeter.wanted())
++                tvGreeter = new TvGreeter();
++        } catch (e) {
++            logError(e, 'the TV login screen could not be set up');
++        }
+     }
+ 
+     new PointerA11yTimeout.PointerA11yTimeout();

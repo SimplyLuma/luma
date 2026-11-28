@@ -16,7 +16,10 @@ import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {AuthPrompt} from 'resource:///org/gnome/shell/gdm/authPrompt.js';
+import {getInputSourceManager} from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 import {getNotificationTray} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
 import {tv as TOKENS} from './tvTokens.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
@@ -29,13 +32,16 @@ import {TvScreenEdges} from './tvScreenEdges.js';
 import {TvQuickPanel} from './tvQuickPanel.js';
 import {TvContinueHero} from 'resource:///org/gnome/shell/ui/lumaTvContinue.js';
 import {tileMenu} from './tvAppSwitcherModel.js';
-import {edgeColour, flatpakTile, flatpakTv, greetingPart, nearest, remoteAction, repeatAllowed, searchTvApps, tileGrid, tvApps, tvEntry, tvUnit,
+import {declaresTv, edgeColour, flatpakTile, flatpakTv, greetingPart, nearest, remoteAction, repeatAllowed, searchTvApps, tileGrid, tvApps, tvEntry, tvUnit,
     weatherGlyph} from './tvModel.js';
 import {gettext as _} from 'gettext';
 
-// The prism wallpaper, blurred right out ahead of time
-// (scripts/developer/render-tv-backdrop.py): a still image, never a live blur.
-const BACKDROP = 'resource:///org/gnome/shell/ui/lumaPresentation/tv-backdrop.jpg';
+// The home's backdrop is the desktop wallpaper blurred and dimmed as
+// render-tv-backdrop.sh renders the prism: blur sigma 3.7% of the width,
+// brightness 0.62, black 0.18 at the top fading out by 30% and black 0.35 at
+// the bottom from 55%.
+const BACKDROP_SIGMA = 0.037;
+const BACKDROP_BRIGHTNESS = 0.62;
 const PAGES = ['home', 'apps', 'search'];
 // Presses closer than this to the last one belong to the same held OK.
 const OK_QUIET_MS = 300;
@@ -288,7 +294,13 @@ export class TvPresentation {
         this._edges = null;
         if (this._homeCheck) GLib.source_remove(this._homeCheck);
         this._homeCheck = 0;
+        if (this._statusIdle) GLib.source_remove(this._statusIdle);
+        this._statusIdle = 0;
+        this._status = null;
         if (this._home) {
+            this._wallpaper?.destroy();
+            this._wallpaper = null;
+            this._wallpaperMonitor = null;
             this._home.destroy();
             this._home = null;
         }
@@ -378,7 +390,20 @@ export class TvPresentation {
         this._home = new St.Widget({name: 'lumaTvHome', reactive: true, can_focus: true,
             layout_manager: new Clutter.FixedLayout(), accessible_name: _('TV home')});
         Main.layoutManager.addChrome(this._home, {affectsStruts: false, trackFullscreen: false});
-        this._backdrop = new St.Widget({style: `background-image: url("${BACKDROP}"); background-size: cover;`});
+        // The desktop's own wallpaper actors (ui/background.js
+        // BackgroundManager, as layoutManager, the overview and the lock
+        // screen use), so a new wallpaper, set here or synced, crossfades in
+        // exactly as on the desktop and phone. The blur is cached by the
+        // effect and redrawn only while the wallpaper changes.
+        this._backdrop = new St.Widget({layout_manager: new Clutter.FixedLayout(), clip_to_allocation: true});
+        this._wallpaperGroup = new Meta.BackgroundGroup();
+        this._wallpaperBlur = new Shell.BlurEffect({mode: Shell.BlurMode.ACTOR, brightness: BACKDROP_BRIGHTNESS});
+        this._wallpaperGroup.add_effect(this._wallpaperBlur);
+        this._backdrop.add_child(this._wallpaperGroup);
+        this._shadeTop = new St.Widget({style: 'background-gradient-direction: vertical; background-gradient-start: rgba(0,0,0,0.18); background-gradient-end: rgba(0,0,0,0);'});
+        this._shadeBottom = new St.Widget({style: 'background-gradient-direction: vertical; background-gradient-start: rgba(0,0,0,0); background-gradient-end: rgba(0,0,0,0.35);'});
+        this._backdrop.add_child(this._shadeTop);
+        this._backdrop.add_child(this._shadeBottom);
         this._home.add_child(this._backdrop);
 
         // The bar: Home · Apps · Search in a recessed track; weather | time.
@@ -413,6 +438,9 @@ export class TvPresentation {
         this._now.add_child(this._divider);
         this._now.add_child(this._time);
         this._home.add_child(this._now);
+        // Shell status cells (addStatus) sit on the bar left of the cluster.
+        this._status = new St.BoxLayout({y_align: Clutter.ActorAlign.CENTER, visible: false});
+        this._home.add_child(this._status);
 
         // Home: the greeting, bottom left, its baseline on the safe line.
         this._greeting = new St.Label({});
@@ -515,6 +543,20 @@ export class TvPresentation {
         this._home.set_position(monitor.x, monitor.y);
         this._home.set_size(monitor.width, monitor.height);
         this._backdrop.set_size(monitor.width, monitor.height);
+        if (this._wallpaperMonitor !== Main.layoutManager.primaryIndex) {
+            this._wallpaper?.destroy();
+            this._wallpaperMonitor = Main.layoutManager.primaryIndex;
+            // controlPosition puts each new wallpaper under the old one,
+            // which the manager then fades out; it places them in stage
+            // coordinates, so the group sits at the stage origin.
+            this._wallpaper = new Background.BackgroundManager({container: this._wallpaperGroup,
+                monitorIndex: this._wallpaperMonitor});
+        }
+        this._wallpaperGroup.set_position(-monitor.x, -monitor.y);
+        this._wallpaperBlur.radius = Math.round(2 * BACKDROP_SIGMA * monitor.width);
+        this._shadeTop.set_size(monitor.width, Math.round(0.3 * monitor.height));
+        this._shadeBottom.set_size(monitor.width, Math.round(0.45 * monitor.height));
+        this._shadeBottom.set_position(0, monitor.height - this._shadeBottom.height);
         this._hero.backdrop.set_size(monitor.width, monitor.height);
         for (const page of PAGES) this._pages[page].set_size(monitor.width, monitor.height);
         this._track.set_position(layout.safe_x * u, bar.top * u);
@@ -531,6 +573,7 @@ export class TvPresentation {
 
     _restyle() {
         if (!this._home) return;
+        for (const cell of this._status?.get_children() ?? []) this._styleStatus(cell);
         const {bar, home, tile} = TOKENS;
         const m = name => this._material(name);
         this._track.style = `padding: ${this._px(bar.track_padding)}; spacing: ${this._px(bar.tab_gap)};
@@ -824,8 +867,88 @@ export class TvPresentation {
         // The cluster is a bar item with a key's padding; its text stays
         // exactly where the clock is on every TV screen.
         const pad = TOKENS.quick_panel.cluster_padding_x * this._u;
-        this._now.set_position(monitor.width - layout.safe_x * this._u - width + pad,
-            (bar.top + bar.height / 2) * this._u - height / 2);
+        const x = monitor.width - layout.safe_x * this._u - width + pad;
+        const middle = (bar.top + bar.height / 2) * this._u;
+        this._now.set_position(x, middle - height / 2);
+        if (!this._status) return;
+        this._status.visible = this._statusCells().length > 0;
+        const [, statusWidth] = this._status.get_preferred_width(-1);
+        const [, statusHeight] = this._status.get_preferred_height(-1);
+        this._status.set_position(x - statusWidth, middle - statusHeight / 2);
+    }
+
+    // ── status cells on the bar ───────────────────────────────────────────
+
+    // A Shell status cell (Connect Sync's attention cloud, apps drawing over
+    // others) on the bar, left of the weather | time cluster: its glyph the
+    // weather glyph's size, on a key of the cluster's height, and a stop for
+    // the remote (Right past the last tab, Left from the cluster); OK
+    // presses it, which opens its own TV page. A cell with setTvGlyph(px)
+    // draws its glyph at px itself; otherwise every icon in it takes px as
+    // its icon_size (the cell sets its own back when it leaves the bar).
+    // Returns false while the TV home is not built (the cell stays where it was).
+    addStatus(actor) {
+        if (!this._status) return false;
+        if (actor.get_parent() !== this._status) {
+            actor.get_parent()?.remove_child(actor);
+            this._status.add_child(actor);
+            actor.connectObject('notify::visible', () => this._queueStatus(),
+                'destroy', () => this._queueStatus(), this);
+        }
+        this._styleStatus(actor);
+        this._queueStatus();
+        return true;
+    }
+
+    _statusCells() {
+        return this._status?.get_children().filter(cell => cell.visible) ?? [];
+    }
+
+    _queueStatus() {
+        if (this._statusIdle) return;
+        this._statusIdle = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._statusIdle = 0;
+            if (!this._home) return GLib.SOURCE_REMOVE;
+            if (this._focus.kind === 'status' && !this._statusCells()[this._focus.index])
+                this._focus = this._statusCells().length ? {kind: 'status', index: this._statusCells().length - 1} : {kind: 'cluster'};
+            this._placeNow();
+            this._draw();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _styleStatus(actor) {
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor || 1;
+        const glyph = Math.round((TOKENS.bar.tab_icon + 2) * this._u / scale);
+        if (actor.setTvGlyph) {
+            actor.setTvGlyph(glyph);
+            return;
+        }
+        const walk = node => {
+            if (node instanceof St.Icon) node.icon_size = glyph;
+            for (const child of node.get_children()) walk(child);
+        };
+        walk(actor);
+    }
+
+    // Each cell is a key of the cluster's height around its glyph: lit while
+    // the remote is on it, clear otherwise. Its glyph keeps its own colour.
+    _drawStatus() {
+        const {quick_panel: q} = TOKENS;
+        const m = name => this._material(name);
+        const side = this._px(q.cluster_height);
+        this._statusCells().forEach((cell, index) => {
+            const focused = this._focus.kind === 'status' && this._focus.index === index && !this._quick?.isOpen;
+            cell.style = `min-width: ${side}; min-height: ${side}; padding: 0; margin: 0;
+                border-radius: ${this._px(q.cluster_radius)};` + (focused
+                ? `background-gradient-direction: vertical; background-gradient-start: ${m('key_top')};
+                   background-gradient-end: ${m('key_bottom')}; border: ${this._px(1.5)} solid ${m('key_rim')};
+                   box-shadow: 0 ${this._px(3)} ${this._px(10)} ${m('key_drop')};`
+                : `background-color: transparent; background-gradient-direction: none;
+                   border: ${this._px(1.5)} solid transparent; box-shadow: none;`);
+        });
+        // The keys' size is known only now: the cells end where the cluster begins.
+        this._placeNow();
     }
 
     // ── focus and the remote ──────────────────────────────────────────────
@@ -867,8 +990,8 @@ export class TvPresentation {
         const tab = PAGES.indexOf(this._page);
         if (this._focus.kind === 'tab') {
             if (direction === 'right' && this._focus.index === PAGES.length - 1) {
-                // Past the last tab: the cluster at the bar's far right.
-                this._focus = {kind: 'cluster'};
+                // Past the last tab: the status cells, then the cluster at the bar's far right.
+                this._focus = this._statusCells().length ? {kind: 'status', index: 0} : {kind: 'cluster'};
             } else if (direction === 'left' || direction === 'right') {
                 // Moving along the bar opens the page; no OK needed.
                 const next = Math.max(0, Math.min(PAGES.length - 1, this._focus.index + (direction === 'right' ? 1 : -1)));
@@ -888,7 +1011,22 @@ export class TvPresentation {
             return;
         }
         if (this._focus.kind === 'cluster') {
-            if (direction === 'left') {
+            const cells = this._statusCells().length;
+            if (direction === 'left' && cells) {
+                this._focus = {kind: 'status', index: cells - 1};
+            } else if (direction === 'left') {
+                this._open(PAGES[PAGES.length - 1]);
+                this._focus = {kind: 'tab', index: PAGES.length - 1};
+            }
+            return;
+        }
+        if (this._focus.kind === 'status') {
+            const cells = this._statusCells().length;
+            if (direction === 'right')
+                this._focus = this._focus.index + 1 < cells ? {kind: 'status', index: this._focus.index + 1} : {kind: 'cluster'};
+            else if (direction === 'left' && this._focus.index > 0)
+                this._focus = {kind: 'status', index: this._focus.index - 1};
+            else if (direction === 'left') {
                 this._open(PAGES[PAGES.length - 1]);
                 this._focus = {kind: 'tab', index: PAGES.length - 1};
             }
@@ -904,6 +1042,7 @@ export class TvPresentation {
     _ok() {
         const {kind, index} = this._focus;
         if (kind === 'cluster') this._quick?.open('bar');
+        else if (kind === 'status') this._statusCells()[index]?.emit('clicked', 1);
         else if (kind === 'tab' && this._page === 'search') this._focus = {kind: 'field'};
         else if (kind === 'tile' || kind === 'result') this._tileDown();
         else if (kind === 'hero') this._hero.activate(index);
@@ -1116,6 +1255,7 @@ export class TvPresentation {
             if (focused) made.cell.get_parent()?.set_child_above_sibling(made.cell, null);
         });
         this._drawCluster();
+        this._drawStatus();
         this._hero?.draw(this._focus);
         paint(this._tiles, 'tile');
         paint(this._resultTiles, 'result');
@@ -1210,5 +1350,97 @@ export class TvPresentation {
         this.setActive(false);
         for (const [object, id] of this._signals) object.disconnect(id);
         this._signals = [];
+    }
+}
+
+function readMarker(path) {
+    try {
+        const [, bytes] = GLib.file_get_contents(path);
+        return new TextDecoder().decode(bytes.subarray(0, 17));
+    } catch {
+        return '';
+    }
+}
+
+// TV posture of the login screen. The greeter builds no Presentation (and has
+// no shell-state snapshot), so main.js builds this when the device declares
+// itself a television: "tv" in /run/luma/experience or /etc/luma-device-class,
+// luma-shell-state's own rule. The login screen keeps its look; the remote
+// drives it:
+//   - every remote and gamepad becomes the TV's keys (tvInput.js): arrows move
+//     over the user list, OK picks a user and presses a button, Back (Escape)
+//     takes a sign-in back to the user list;
+//   - the password field takes the TV keyboard, its action key Sign In;
+//   - the greeter's own dialogs (power off, restart) take the TV sheet
+//     (tvDialogs.js); the pointer hides while the remote is in use.
+// docs/developer-platform/tv-mode.md ("The login screen").
+export class TvGreeter {
+    static wanted() {
+        return declaresTv(['/run/luma/experience', '/etc/luma-device-class'].map(readMarker));
+    }
+
+    constructor() {
+        this._settings = new Gio.Settings({schema_id: 'org.project_luma.shell-state'});
+        this._pointer = new TvPointer();
+        // Home has no home to go to before a sign-in: it brings the focus back to the login screen.
+        this._input = new TvInput({home: () => this._refocus()});
+        // The keyboard builds its layout from the current input source, which
+        // the greeter has only once localed has answered.
+        this._sources = getInputSourceManager();
+        if (this._sources.currentSource)
+            Main.keyboard?.setTvPosture?.(true);
+        else
+            this._sources.connectObject('current-source-changed', () => this._keyboard(), this);
+        this._dialogs = new TvDialogs({unit: () => this._unit(), opaque: () => this._opaque()});
+        global.stage.connectObject('notify::key-focus', () => this._focusChanged(), this);
+        this._focusChanged();
+    }
+
+    _keyboard() {
+        if (!this._sources.currentSource) return;
+        this._sources.disconnectObject(this);
+        Main.keyboard?.setTvPosture?.(true);
+    }
+
+    destroy() {
+        this._sources.disconnectObject(this);
+        global.stage.disconnectObject(this);
+        if (this._field) Main.keyboard?.setFieldAction?.(this._field, '');
+        this._field = null;
+        this._dialogs?.destroy();
+        this._dialogs = null;
+        Main.keyboard?.setTvPosture?.(false);
+        this._input?.destroy();
+        this._input = null;
+        this._pointer?.destroy();
+        this._pointer = null;
+    }
+
+    _unit() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        return monitor ? tvUnit(monitor.width, monitor.height, TOKENS.layout) : 1;
+    }
+
+    _opaque() {
+        return this._settings.get_boolean('reduce-transparency') || St.Settings.get().high_contrast;
+    }
+
+    // The sign-in field's TV keyboard says what its action key does.
+    _focusChanged() {
+        const focus = global.stage.key_focus;
+        if (focus === this._field || !(focus instanceof Clutter.Text)) return;
+        let prompt = focus.get_parent();
+        while (prompt && !(prompt instanceof AuthPrompt)) prompt = prompt.get_parent();
+        if (!prompt) return;
+        if (this._field) Main.keyboard?.setFieldAction?.(this._field, '');
+        this._field = focus;
+        Main.keyboard?.setFieldAction?.(focus, _('Sign In'));
+    }
+
+    // Nothing focused (a click elsewhere, a dialog closing): back to the login screen's own focus.
+    _refocus() {
+        const focus = global.stage.key_focus;
+        if (focus && focus !== global.stage) return;
+        Main.screenShield?._dialog?.navigate_focus(null, St.DirectionType.TAB_FORWARD, false);
     }
 }

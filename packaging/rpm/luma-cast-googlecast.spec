@@ -5,11 +5,11 @@
 #
 # luma-cast-googlecast-sender links Open Screen's libcast and its bundled
 # dependencies. It is compiled from Open Screen revision %{openscreen_commit}
-# plus src/luma-cast/backends/googlecast/sender/ with Open Screen's pinned
-# toolchain (gn/ninja, its clang and libc++, Debian bullseye sysroot); the build
-# script records the exact revisions in openscreen-revisions.txt. Rebuilding the
-# sender from a vendored source tarball with Fedora's toolchain is an open gate
-# (docs/build/luma-cast-owner-test-plan.md, "Known limits").
+# plus src/luma-cast/backends/googlecast/sender/ with Fedora's toolchain (clang,
+# lld, compiler-rt, ninja; gn built from the revision Open Screen pins) against
+# Open Screen's pinned libc++, on x86_64 and aarch64, by build-sender.sh. Only
+# sources are fetched; no prebuilt compiler or sysroot is used. The build records
+# the exact revisions and toolchain in openscreen-revisions.txt.
 
 %global openscreen_commit a904f5b8a37bc4c2aa8615e038cab03cc3adc0cf
 %global debug_package %{nil}
@@ -17,18 +17,17 @@
 
 Name:           luma-cast-googlecast
 Version:        0.1.0
-Release:        1.luma.2%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        Google Cast backend for Luma Cast
 # Luma code: MPL-2.0. Open Screen: BSD-3-Clause. Bundled in the sender binary:
 # abseil (Apache-2.0), BoringSSL (OpenSSL AND SSLeay AND ISC AND MIT AND BSD-3-Clause),
 # jsoncpp (MIT), modp_b64 (BSD-3-Clause), perfetto (Apache-2.0 AND BSD-2-Clause AND blessing),
-# protobuf (BSD-3-Clause), simple_dns (MIT), libc++/libc++abi (Apache-2.0 WITH LLVM-exception),
-# Rust standard library and serde crates (MIT OR Apache-2.0).
-License:        MPL-2.0 AND BSD-3-Clause AND Apache-2.0 AND MIT AND ISC AND OpenSSL AND SSLeay AND BSD-2-Clause AND blessing AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)
+# protobuf (BSD-3-Clause), libc++/libc++abi (Apache-2.0 WITH LLVM-exception).
+License:        MPL-2.0 AND BSD-3-Clause AND Apache-2.0 AND MIT AND ISC AND OpenSSL AND SSLeay AND BSD-2-Clause AND blessing AND Apache-2.0 WITH LLVM-exception
 URL:            https://projectluma.org/developer/platform/cast
 Source0:        luma-cast-googlecast.tar.gz
 Source1:        luma-cast-googlecast-sender.tar.gz
-ExclusiveArch:  x86_64
+ExclusiveArch:  x86_64 aarch64
 
 BuildRequires:  python3-devel
 BuildRequires:  python3-gobject

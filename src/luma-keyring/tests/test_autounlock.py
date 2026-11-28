@@ -111,6 +111,7 @@ class Paths(unittest.TestCase):
         self.patch(autounlock, "seal_key", seal)
         self.patch(autounlock, "unseal_key", unseal)
         self.patch(repair, "password_quality_note", lambda password: "")
+        self.patch(autounlock, "tv", lambda: False)
 
     @staticmethod
     def _put(name, value):
@@ -214,6 +215,62 @@ class EnsureTests(Paths):
     def test_no_daemon_is_not_an_error(self):
         self.assertEqual(self.ensure(FakeKeyring(running=False, files=self.keyrings)),
                          Result.NO_DAEMON)
+
+
+class TelevisionTests(Paths):
+    """A TV never asks for a password: a seal that stopped opening starts a fresh sealed keyring."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(autounlock, "tv", lambda: True)
+
+    def test_a_stale_seal_starts_a_fresh_sealed_keyring_and_keeps_the_old_one(self):
+        self.slots(key="the-old-key")
+        self.keyring_file("old keyring, on a password\n")
+        keyring = FakeKeyring(password="a-password-nobody-can-type-here", files=self.keyrings)
+        self.assertEqual(self.ensure(keyring), Result.STARTED_FRESH)
+        # a new login keyring on a new random key, unlocked, and the seal opens it next boot
+        self.assertEqual(len(keyring.created), 1)
+        new_key = keyring.created[0]
+        self.assertNotIn(new_key, ("the-old-key", "a-password-nobody-can-type-here"))
+        self.assertFalse(keyring.locked)
+        self.assertEqual(unseal(autounlock.credential_path()), new_key)
+        keyring.reboot()
+        self.assertEqual(self.ensure(keyring), Result.UNLOCKED)
+        # the old keyring and its recovery copy are kept aside, untouched
+        kept = [p for p in self.keyrings.iterdir() if p.name.startswith("login.keyring.kept-")]
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0].read_text(), "old keyring, on a password\n")
+        self.assertFalse(autounlock.wrap_path().exists())
+        self.assertTrue(any(n.startswith("login.wrap.kept-") for n in self.slot_names()))
+        self.assertTrue(autounlock.started_fresh_marker().exists())
+
+    def test_nothing_changes_when_the_device_cannot_seal(self):
+        self.slots(key="the-old-key")
+        self.keyring_file()
+        def no_seal(key, user=None):
+            raise KeyringError("no TPM and no host key")
+        self.patch(autounlock, "seal_key", no_seal)
+        keyring = FakeKeyring(password="pw", files=self.keyrings)
+        self.assertEqual(self.ensure(keyring), Result.SEAL_UNUSABLE)
+        self.assertEqual(keyring.created, [])
+        self.assertEqual(self.keyrings.joinpath("login.keyring").read_text(), "GnomeKeyring\n")
+        self.assertEqual(unseal(autounlock.credential_path()), "the-old-key")
+
+    def test_a_computer_still_asks(self):
+        self.patch(autounlock, "tv", lambda: False)
+        self.slots(key="the-old-key")
+        self.keyring_file()
+        keyring = FakeKeyring(password="pw", files=self.keyrings)
+        self.assertEqual(self.ensure(keyring), Result.SEAL_UNUSABLE)
+        self.assertEqual(keyring.created, [])
+
+    def test_a_working_seal_is_left_alone(self):
+        self.slots()
+        self.keyring_file()
+        keyring = FakeKeyring(password=KEY, files=self.keyrings)
+        self.assertEqual(self.ensure(keyring), Result.UNLOCKED)
+        self.assertEqual(keyring.created, [])
 
 
 class WrapTests(Paths):

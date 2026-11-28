@@ -28,6 +28,7 @@ from .hub import HubError, Offline  # noqa: E402
 from .quiet import Watcher  # noqa: E402
 from .sync import Sync, make_apps  # noqa: E402
 from .apps_api.dbus import AppsPortal  # noqa: E402
+from .overview_dbus import OverviewMethods, register as register_overview  # noqa: E402
 
 BUS_NAME = "org.projectluma.ConnectSync1"
 OBJECT_PATH = "/org/projectluma/ConnectSync1"
@@ -45,8 +46,14 @@ log = logging.getLogger("luma-connect-sync")
 # callers.py). The luma-sync command works in-process and never asks the service.
 TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "AcknowledgeRecoveryKey", "UseVersion", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
+# Universal Clipboard: only the Shell reads and writes the clipboard (clipboard.py).
+TRUSTED_ONLY |= {"PublishClipboard", "GetClipboard", "TakeClipboard", "CopiedHere"}
 # Continuity Camera: only the Shell and Settings turn a camera on another device on.
 TRUSTED_ONLY |= {"ListCameras", "UseCamera", "StopCamera", "SetCameraOffer"}
+# Depot runs in its own sandbox and shows apps follow you: the account's devices, the offers here, one tap on one,
+# and its Install button's chips. Nothing else, and no other sandboxed app.
+SANDBOXED_CALLERS = {"org.projectluma.Depot": {"GetState", "ListDevices", "GetDevices", "GetOffers", "InstallOffer",
+                                              "GetAppTargets", "SetAppTargets"}}
 
 
 def introspection() -> str:
@@ -60,7 +67,7 @@ def introspection() -> str:
     raise FileNotFoundError("org.projectluma.ConnectSync1.xml")
 
 
-class Service:
+class Service(OverviewMethods):
     def __init__(self, sync: Sync | None = None) -> None:
         self.apps = (sync.apps_api, sync.apps_cycle) if sync is not None else make_apps()
         try:
@@ -109,6 +116,8 @@ class Service:
         self._fresh_wanted = False
         self._system: Gio.DBusConnection | None = None
         self._monitor: Gio.NetworkMonitor | None = None
+        # A Hub wake reads the clipboard zone at once, apart from the full cycle (clipboard.py).
+        self.clipboard_wake = threading.Event()
 
     # ------------------------------------------------------------ background work
     def _closed(self, apps: set[str]) -> None:
@@ -166,6 +175,7 @@ class Service:
 
     def worker(self) -> None:
         self._rate_at, self._rate_count = 0.0, 0
+        offline = 0                         # cycles in a row that couldn't reach the Hub
         while not self.stop.is_set():
             self._log_rate()
             try:
@@ -180,7 +190,10 @@ class Service:
             self.portal.flush()
             # Woken by the Hub (another device changed something), an app closing,
             # an install or removal here, or a D-Bus call; otherwise a local look every 5 minutes.
-            woke = self.wake.wait(300)
+            # Couldn't reach the Hub: try again soon, further apart each time (10 s, 20 s ... 5 min, with jitter),
+            # not only at the next 5-minute look; a poor link otherwise looked like a service doing nothing.
+            offline = offline + 1 if self.sync is not None and self.sync.last.get("state") == "offline" else 0
+            woke = self.wake.wait(min(300.0, 10.0 * 2 ** min(offline - 1, 5)) * random.uniform(0.8, 1.2) if offline else 300)
             self.wake.clear()
             if woke:
                 deadline = time.monotonic() + BURST_MAX
@@ -214,6 +227,7 @@ class Service:
                         except (Offline, HubError):
                             pass                        # each pass then lists for itself
                         self._settings_changed(None)    # another device's settings apply before the full cycle runs
+                    self.clipboard_wake.set()           # after the listing, so the clipboard reads it
                     self.wake.set()
                     self._pace()
             except Offline:
@@ -237,6 +251,22 @@ class Service:
         if self.sync.hub.pace() <= 0:
             self._pacing = False
 
+    def clipboard_reader(self) -> None:
+        while not self.stop.is_set():
+            self.clipboard_wake.wait()
+            self.clipboard_wake.clear()
+            if self.sync is None:
+                continue
+            try:
+                offer = self.sync.clipboard.refresh(listed=self.sync._listed_for(self.seq))
+            except Offline:
+                continue
+            except Exception:  # noqa: BLE001 - the next wake tries again
+                log.exception("Reading the clipboard zone failed")
+                continue
+            if offer is not None:
+                GLib.idle_add(self._signal, "ClipboardChanged", (json.dumps(offer),))
+
     def _flush_events(self) -> None:
         events, self.sync.events = self.sync.events, []
         for name, args in events:
@@ -247,7 +277,7 @@ class Service:
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
-                     "ContinueOfferChanged": "()", "CamerasChanged": "()"}[name]
+                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()"}[name]
         self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
         return False
 
@@ -258,11 +288,13 @@ class Service:
         threading.Thread(target=self.reporter, daemon=True, name="reports").start()
         threading.Thread(target=self.worker, daemon=True, name="sync").start()
         threading.Thread(target=self.poller, daemon=True, name="hub-wait").start()
+        threading.Thread(target=self.clipboard_reader, daemon=True, name="clipboard").start()
         threading.Thread(target=self.settings_worker, daemon=True, name="settings").start()
 
         def acquired(connection: Gio.DBusConnection, _name: str) -> None:
             self.connection = connection
             connection.register_object(OBJECT_PATH, node.interfaces[0], self._call, None, None)
+            register_overview(connection, OBJECT_PATH, self._call)
             self.portal.register(connection)
             connection.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications", "ActionInvoked",
                                         "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE, self._offer_answered)
@@ -290,6 +322,8 @@ class Service:
             return
         kind, why, pid = callers.refusal(lambda: callers.broker_credentials(connection, sender), trusted_only=method in TRUSTED_ONLY,
                                          name_owner=lambda name: callers.name_owner(connection, name), sender=sender, extra=self.extra_callers)
+        if kind == "sandbox" and pid > 0 and method in SANDBOXED_CALLERS.get(callers.flatpak_app(pid), ()):
+            kind = ""
         if kind:
             if (sender, method) not in self.refusals_logged and len(self.refusals_logged) < 256:
                 self.refusals_logged.add((sender, method))
@@ -505,6 +539,34 @@ class Service:
     def m_GetRestore(self, _sender):
         return self._json(self.sync.restore())
 
+    # Apps follow you
+    def m_GetOffers(self, _sender):
+        return self._json(self.sync.offers())
+
+    def m_InstallOffer(self, _sender, app):
+        result = self.sync.take_offer(app)
+        self.wake.set()
+        return self._json(result)
+
+    def m_SetAppsFollow(self, _sender, mode):
+        self.sync.set_setting(apps_follow=mode)
+        self.wake.set()
+        return None
+
+    def m_GetAppTargets(self, _sender, app, arches):
+        return self._json(self.sync.app_targets(app, list(arches)))
+
+    def m_SetAppTargets(self, _sender, app, choices):
+        try:
+            value = json.loads(choices)
+        except ValueError:
+            value = None
+        if not isinstance(value, dict):
+            raise SyncStateError("bad_choices", "Choices are {device: true|false}.")
+        self.sync.set_app_targets(app, {str(device): bool(on) for device, on in value.items()})
+        self.wake.set()
+        return None
+
     def m_GetAppState(self, _sender, app):
         row = next((r for r in self.sync.restore() if r["app"] == app), None)
         info = self.sync.appdata.info(app)
@@ -562,6 +624,24 @@ class Service:
         self.sync.sessions.clear()
         return None
 
+    # Universal Clipboard (clipboard.py)
+    def m_PublishClipboard(self, _sender, items, mimetypes, app, copied):
+        return self._json({"result": self.sync.clipboard.publish({m: bytes(d) for m, d in items.items()}, mimetypes, app, copied)})
+
+    def m_CopiedHere(self, _sender, copied):
+        self.sync.clipboard.copied_here(copied)
+
+    def m_GetClipboard(self, _sender):
+        return self._json(self.sync.clipboard.offer())
+
+    def m_TakeClipboard(self, _sender, offer_id):
+        try:
+            content = self.sync.clipboard.take(offer_id)
+        except KeyError:
+            raise SyncStateError("expired", "That copy is no longer available.") from None
+        items = content.pop("items")
+        return GLib.Variant("(a{say}s)", ({m: bytes(d) for m, d in items.items()}, json.dumps(content)))
+
     def m_ListConflicts(self, _sender):
         """{recent: conflicts merged on this device, versions: {app: [labelled siblings kept in the app's zone]}}"""
         versions = {}
@@ -570,7 +650,7 @@ class Service:
             if kept:
                 versions[app] = [{k: v for k, v in entry.items() if k != "file"} for entry in kept]
         kept = {app: rows for app in appdata.targets(self.sync.hub.device) if (rows := self.sync.appdata.kept_versions(app))}
-        return self._json({"recent": self.sync.local.get("conflicts", []), "versions": versions, "kept": kept})
+        return self._json({"recent": self.sync.recent_conflicts(), "versions": versions, "kept": kept})
 
     def m_UseVersion(self, _sender, app, label):
         """Settings' Use this one…: a copy kept after a conflict goes back in the app's folder while the app is closed."""
@@ -641,6 +721,18 @@ class Service:
             cycle.restore_zone(owner, app, label, int(epoch))
         self.wake.set()
         return None
+
+    # Glide (glide.py, ADR-063): luma-glide offers itself and reads which devices it may reach. Not TRUSTED_ONLY:
+    # sandboxed apps are refused like everywhere; an unsandboxed program of the person's could read the keystore anyway.
+    def m_PublishGlideOffer(self, _sender, port, key):
+        return GLib.Variant("(s)", (self.sync.glide.publish(int(port), bytes(key)),))
+
+    def m_WithdrawGlideOffer(self, _sender):
+        self.sync.glide.withdraw()
+        return None
+
+    def m_GlidePeers(self, _sender):
+        return self._json(self.sync.glide.peers())
 
     # Continuity Camera (camera.py)
     def _cameras_changed(self) -> None:

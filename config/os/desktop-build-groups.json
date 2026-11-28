@@ -99,6 +99,14 @@
         "scripts/packages/build-luma-messages-e2ee-source.sh"
       ]
     },
+    "python-pycrdt": {
+      "recipe": "scripts/packages/build-python-pycrdt.sh",
+      "paths": [
+        "patches/python-pycrdt/",
+        "packaging/rpm/python-pycrdt.spec",
+        "scripts/packages/build-python-pycrdt-source.sh"
+      ]
+    },
     "messages-bridges": {
       "recipe": "scripts/packages/build-luma-messages-bridges.sh",
       "paths": [

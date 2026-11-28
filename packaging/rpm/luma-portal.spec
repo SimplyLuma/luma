@@ -2,7 +2,7 @@
 
 Name:           luma-portal
 Version:        0.1.0
-Release:        1.luma.13%{?dist}
+Release:        1.luma.14%{?dist}
 Summary:        Project Luma's desktop portal backend
 License:        Apache-2.0
 URL:            https://projectluma.org/platform/portal
@@ -26,8 +26,8 @@ Requires:       luma-audio-policy >= 0.1.0-1.luma.4
 Requires:       pipewire-utils
 
 %description
-Luma's portal backend. It implements AppChooser, ScreenCast and
-AudioCapture. AudioCapture shows the Share sound picker and asks
+Luma's portal backend. It implements AppChooser, ScreenCast,
+AudioCapture and Settings (the org.projectluma.presentation namespace only). AudioCapture shows the Share sound picker and asks
 luma-audio-devices for one capture node carrying the chosen apps' sound.
 The first two: AppChooser is the dialog shown when a file is
 to be opened with something other than its default application. ScreenCast
@@ -81,6 +81,10 @@ grep -Fq 'org.freedesktop.impl.portal.ScreenCast' data/luma.portal
 grep -Fq 'org.freedesktop.impl.portal.AppChooser' data/luma.portal
 grep -Fq 'org.freedesktop.impl.portal.AudioCapture' data/luma.portal
 grep -Fqx 'org.freedesktop.impl.portal.AudioCapture=luma;' data/luma-appchooser.conf
+# Settings must keep the GNOME and GTK backends after luma, or org.gnome.* and
+# org.freedesktop.appearance stop reaching sandboxed apps.
+grep -Fq 'org.freedesktop.impl.portal.Settings' data/luma.portal
+grep -Fqx 'org.freedesktop.impl.portal.Settings=luma;gnome;gtk;' data/luma-appchooser.conf
 # Nothing may reach the picker except through the Shell's own interface, and
 # nothing may stream before Share: the Mutter session is created in Start.
 grep -Fq 'org.projectluma.Shell.ScreenShare' luma_portal/screencast.py
@@ -104,6 +108,13 @@ grep -Fq 'is-recording' luma_portal/mutter.py
 %config(noreplace) %{_sysconfdir}/xdg-desktop-portal/gnome-portals.conf
 
 %changelog
+* Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.14
+- Settings backend for one namespace, org.projectluma.presentation (ADR-058):
+  mode, presentation, status-height, gesture-height and touchscreen from
+  ShellState1 and the Shell's bars.json, with SettingChanged on change, so
+  sandboxed apps learn Tablet and Mobile and the Shell's insets without a
+  talk-name. gnome-portals.conf asks luma, then gnome and gtk, for Settings.
+
 * Sat Nov 21 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.13
 - Nothing is asked or started while the session is locked (lock.py, from
   org.gnome.ScreenSaver): a ScreenCast or AudioCapture Start waits and goes

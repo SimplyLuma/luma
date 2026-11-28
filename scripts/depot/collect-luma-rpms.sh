@@ -5,7 +5,7 @@
 #
 # The packages are the ones scripts/packages/build-*.sh produce from this
 # repository (GTK 4, libadwaita, the developer platform, the Prairie icon
-# theme, Luma's fonts, Mesa and, on x86_64, the Intel VA-API driver), plus flatpak-runtime-config from
+# theme, Luma's fonts, Mesa, pycrdt and, on x86_64, the Intel VA-API driver), plus flatpak-runtime-config from
 # build-flatpak-runtime-config.sh. Their NEVRAs are checked against
 # config/desktop/inputs.env so the runtime can only carry what the operating
 # system pins, and the resulting manifest records every file hash.
@@ -49,6 +49,11 @@ mesa=${MESA_NEVRA%.*}.$DEPOT_ARCH
 for subpackage in dri-drivers filesystem libEGL libEGL-devel libGL libGL-devel libgbm libgbm-devel vulkan-drivers; do
   required+=("${mesa/mesa-dri-drivers-/mesa-$subpackage-}")
 done
+# pycrdt (Yjs CRDT bindings) for the Platform: Fedora 44 does not ship it.
+case "$DEPOT_ARCH" in
+  x86_64) required+=("$PYTHON_PYCRDT_NEVRA") ;;
+  aarch64) required+=("$PYTHON_PYCRDT_AARCH64_NEVRA") ;;
+esac
 # The x86_64 GL extension carries Luma's Intel VA-API driver (iHD).
 [ "$DEPOT_ARCH" != x86_64 ] || required+=("$INTEL_MEDIA_DRIVER_NEVRA")
 
