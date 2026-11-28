@@ -175,6 +175,16 @@ PYFREE
 fi
 depot_in_tools cp "$work/build/metadata" "$out/metadata"
 
+# A TV presentation loads only in the TV posture: import each one now, on the
+# runtime this build links (app-tv-imports.py), so a module that needs a newer
+# platform kit than the published runtime's fails here, not on a television.
+depot_log "importing $app_id's TV modules on org.projectluma.Sdk $DEPOT_RUNTIME_BRANCH"
+depot_in_tools flatpak-builder --user --arch="$DEPOT_ARCH" --state-dir="$DEPOT_ROOT/work/flatpak-builder-state" \
+  --run "$work/build" "$work/manifest.json" \
+  env -u DISPLAY -u WAYLAND_DISPLAY python3 -B -c "$(cat "$depot_repo_root/scripts/depot/app-tv-imports.py")" \
+  >"$out/tv-imports.log" 2>&1 ||
+  { cat "$out/tv-imports.log" >&2; depot_die "$app_id has a TV module the runtime cannot import; republish org.projectluma.Platform first"; }
+
 depot_log "validating AppStream data"
 metainfo="$work/build/files/share/metainfo/$app_id.metainfo.xml"
 depot_in_tools sh -c "appstreamcli validate --no-net --explain '$metainfo' >'$out/appstream.txt' 2>&1" ||
