@@ -64,9 +64,10 @@ install -m 0644 "$figtree" "$work/dependencies/"
 export LUMA_RPM_BUILDER_NAME=${LUMA_RPM_BUILDER_NAME:-luma-continuity-rpm-builder-f44}
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" "$work" "$builder_container" '
   set -euo pipefail
-  # --cacheonly forbids a preview run from pulling new dependency generations.
+  # The Luma packages are the exact local pins; their Fedora requirements come
+  # from the pinned builder release (a clean builder has no package cache).
   # Missing build requirements fail normally in rpmbuild; never ignore them.
-  dnf5 -q -y --cacheonly --setopt=install_weak_deps=False install dependencies/*.rpm
+  dnf5 -q -y --setopt=install_weak_deps=False install dependencies/*.rpm
   rpmbuild -ba --define "_topdir $PWD" SPECS/luma-continuity.spec
 '
 for kind in RPMS/noarch SRPMS; do
