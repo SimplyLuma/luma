@@ -205,6 +205,13 @@ class PhotosState:
         self._undo = (identifier,moved) if moved else None
         return result
 
+    def empty_deleted(self):
+        """Empty Recently Deleted: every copy there is destroyed, with its
+        photo's edit settings; Connect Sync carries the emptying."""
+        result = self.source.empty_trash()
+        self._undo = None
+        return result
+
     def undo_trash(self):
         if self._undo is None:
             return None
