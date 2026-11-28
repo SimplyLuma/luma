@@ -72,7 +72,8 @@ CATEGORIES = [
 STATE = {"state": "attention", "member": True, "last_sync": NOW - 2 * MIN, "recovery": {"saved_at": None}, "enabled": True,
          "attention": {"reason": "conflict", "detail": "VLC changed on two devices", "app": "org.videolan.VLC", "from": "surface"}}
 STORAGE = {"used": 1615264047, "quota": 10737418240, "measured": True,
-           "kinds": [{"kind": "things", "bytes": 987842478}, {"kind": "app_data", "bytes": 558345748}, {"kind": "settings", "bytes": 193273528}]}
+           "kinds": [{"kind": "things", "bytes": 920 * 2 ** 20}, {"kind": "app_data", "bytes": 520 * 2 ** 20},
+                     {"kind": "settings", "bytes": 180 * 2 ** 20}]}
 CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "device": {"id": "dell"}, "devices": [],
          "profile": {"name": "Nick", "email": "nick@example.com", "email_verified": True, "email_verified_by": "Google",
                      "sign_in": {"method": "google", "name": "Google"}},
@@ -80,6 +81,8 @@ CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "dev
 
 
 def build(app: Adw.Application) -> None:
+    A.install_appkit()
+    A.install_style()
     theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
     theme.add_search_path(str(Path(A.__file__).resolve().parents[1] / "data" / "icons"))
     which = os.environ.get("LUMA_CONFORM_CONNECT_STATE", "home")

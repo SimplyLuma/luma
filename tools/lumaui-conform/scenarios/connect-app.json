@@ -4,12 +4,26 @@
  "about": "Luma Connect (src/luma-continuity): the account, Overview and each device, against Design Center mockups/apps/connect, every state from synthetic data (tools/lumaui-conform/fixtures/connect_app.py mirrors data.js as ConnectSync1 and its Overview interface answer).",
  "spec": {
   "root": "design-center",
-  "url": "mockups/luma-next-73.html?desktop=1&showcase=1&app=connect",
+  "url": "mockups/luma-next-73.html?desktop=1&showcase=1&quiet=1&app=connect",
   "window": "#w-connect",
   "ready": "#cn-page .cfpage",
   "exclude": [
    ".grip"
-  ]
+  ],
+  "before": [
+   {
+    "eval": "(() => { document.querySelector('#lshell')?.style.setProperty('display','none','important'); const w=document.querySelector('#w-connect'), phone=w.classList.contains('phone'); w.style.cssText += `left:0px;top:0px;width:${phone ? 390 : 1180}px;height:${phone ? 844 : 740}px;transform:none`; })()"
+   }
+  ],
+  "viewport": {
+   "width": 1180,
+   "height": 740
+  },
+  "phone_url": "mockups/luma-next-73.html?phone=1&quiet=1&app=connect",
+  "phone_viewport": {
+   "width": 390,
+   "height": 844
+  }
  },
  "gtk": {
   "module": "connect_app",
@@ -73,7 +87,8 @@
    "about": "Another device's page",
    "spec": [
     {
-     "click": "[data-cn-go=\"dev:surface\"]"
+     "click": "[data-cn-go=\"dev:surface\"]",
+     "wait": 900
     }
    ],
    "gtk": [
@@ -89,13 +104,56 @@
    "about": "Account: storage by kind, recovery key",
    "spec": [
     {
-     "click": "[data-cn-go=\"account\"]"
+     "click": "[data-cn-go=\"account\"]",
+     "wait": 900
     }
    ],
    "gtk": [
     {
      "env": {
       "LUMA_CONFORM_CONNECT_STATE": "account"
+     }
+    }
+   ]
+  },
+  {
+   "name": "tablet",
+   "about": "Overview at a landscape tablet's size (1024×768): the wide layout",
+   "viewport": {
+    "width": 1024,
+    "height": 768
+   },
+   "spec": [
+    {
+     "eval": "(() => { const w = document.querySelector('#w-connect'); w.style.width = '1024px'; w.style.height = '768px'; })()",
+     "wait": 500
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CONNECT_STATE": "home"
+     }
+    }
+   ]
+  },
+  {
+   "name": "mid",
+   "about": "Overview in a mid-width window (900×740): devices 2 × 2, shortcuts 3 + 2",
+   "viewport": {
+    "width": 900,
+    "height": 740
+   },
+   "spec": [
+    {
+     "eval": "(() => { const w = document.querySelector('#w-connect'); w.style.width = '900px'; w.style.height = '740px'; })()",
+     "wait": 500
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CONNECT_STATE": "home"
      }
     }
    ]
@@ -106,6 +164,12 @@
   "sel",
   "device",
   "account"
+ ],
+ "groups": [
+  {
+   "name": "row groups",
+   "spec": "#cn-page .cfgrp"
+  }
  ],
  "pairs": [
   {

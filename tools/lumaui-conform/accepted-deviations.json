@@ -476,9 +476,27 @@
       "prop": "^extra$"
     },
     {
+      "id": "connect-whole-pixel-rows",
+      "doc": "lumaui-deviations.md: connect-whole-pixel-rows",
+      "apps": ["connect-app"],
+      "reason": "As connect-sync-whole-pixel-rows: the mockup's two-line rows are 53.7 px (fractional line boxes) and GTK allocates whole pixels (54), so a card's rows drift by about 0.3 px each, at most 4.5 px at the foot of a long group.",
+      "group": "row groups",
+      "prop": "^(position|size)$",
+      "max_delta": 4.5
+    },
+    {
+      "id": "connect-switch-accent",
+      "doc": "lumaui-deviations.md: connect-switch-accent",
+      "apps": ["connect-app"],
+      "reason": "The switch is LumaUI's own (canonical, as lumaui-controls-canonical): on, it fills with the kit's @luma_well_on (#4c80cd); v73's mockup page draws .cfsw.on with oklch(0.6 0.14 var(--acc)) (#3284d0), ΔE about 4. Surface colour of a switch only.",
+      "subject": "^switch \"",
+      "prop": "^surface colour$",
+      "max_delta": 5
+    },
+    {
       "id": "depot-identity-chevron",
       "doc": "lumaui-deviations.md: depot-identity-chevron",
-      "apps": ["depot-redesign"],
+      "apps": ["depot-redesign", "connect-app"],
       "reason": "depot.js replaces the title row the simulator draws for Depot (luma-73.js renderDepot: icon, name, the app menu's chevron, the sidebar button) with the name and the sidebar button; the kit's identity keeps the app menu every Luma window has, so its chevron stays.",
       "group": "window",
       "subject": "^icon chevron-down$",

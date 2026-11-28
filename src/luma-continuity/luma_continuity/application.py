@@ -21,7 +21,7 @@ import gi
 gi.require_version('Gtk','4.0');gi.require_version('Adw','1')
 from gi.repository import Adw,Gdk,Gio,GLib,Gtk,Pango
 from luma_appkit import (add_style_builder, AppWindow,AppContext,PresentationMode,CommandRegistry,Island,
-    IslandSplitView,NavigationSidebar,NavigationRow,EmptyState,install_appkit,
+    NavigationSidebar,EmptyState,install_appkit,
     Card,LayerHost,TextField,TypeLabel,TextButton)
 try:
     from luma_appkit import app_icon_paintable
@@ -46,7 +46,7 @@ except ImportError:  # an older kit: links open in the browser, and parts are no
     def set_link(_button,_uri):pass
     def set_code_field(_field,**_kw):pass
 from .phone_contract import BUS,PATH
-from .connect_pages import OverviewMixin,STYLE as OVERVIEW_STYLE
+from .connect_pages import OverviewMixin,style as overview_style
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
 from .connect_view import (COUNT_WORDS,device_icon,discoverable_subtitle,profile_subtitles,provider_name,
@@ -562,7 +562,6 @@ STYLE='''
 .luma-connect-hero-detail { font-size: 13px; }
 .luma-connect-tile { border-radius: 9px; background: alpha(currentColor, .08); }
 .luma-connect-sidebar-account { margin-bottom: 8px; }
-.luma-navigation-sidebar .luma-navigation-list { padding-top: 6px; }
 .luma-connect-action { padding: 10px 6px; border-radius: 12px; }
 .luma-connect-empty-card { border-radius: 15px; background: alpha(currentColor, .035); padding: 18px 0; }
 .luma-connect-welcome-title { font-size: 28px; font-weight: 750; }
@@ -585,6 +584,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.cloud_sync=CloudSync();self.cloud=None;self.cloud_problem='';self.cloud_loading=False;self.cloud_busy=set()
         self.syncing_now=False;self.phones_only=False;self.pairing_dialog=None;self.reply_dialog=None;self.reply_shown=None
         self.shape=None;self.page_key=None;self.rows={};self.email_text=''
+        self.add_css_class('cn')
         self.toasts=Adw.ToastOverlay()
         self.set_body(self.toasts)
         self.connect('close-request',self._close)
@@ -594,6 +594,11 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.breakpoint.connect('apply',lambda *_:self._layout_changed(True))
         self.breakpoint.connect('unapply',lambda *_:self._layout_changed(False))
         self.add_breakpoint(self.breakpoint)
+        # Mid width (tablet portrait, a narrow window): devices 2 × 2, shortcuts 3 + 2 (connect.css .cn-mid).
+        self.mid_breakpoint=Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 979px'))
+        for signal in ('apply','unapply'):
+            self.mid_breakpoint.connect(signal,lambda *_:self.shape=='account' and (setattr(self,'page_key',None),self._render_page()))
+        self.add_breakpoint(self.mid_breakpoint)
         # Nothing is shown until the account is known, so a signed-in person never
         # sees the sign-in screen flash past; a slow answer shows a quiet spinner.
         self.toasts.set_child(Island())
@@ -620,10 +625,13 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         compact=compact or self.handheld
         if compact!=self.compact:
             self.compact=compact
-            if self.shape=='account':self.shape=None;self._update()
+            if self.shape=='account':self.page_key=None;self._place_chrome();self._render_page()
 
     def _say(self,message):
         if message and not self.closed:
+            if getattr(self,'host',None) is not None and self.shape=='account':
+                from luma_appkit import Toast
+                Toast.show(self.host,tv_words(message));return
             toast=Adw.Toast(title=tv_words(message),timeout=5)
             self.toasts.add_toast(toast)
 
@@ -835,45 +843,109 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
 
     # The account ─────────────────────────────────────────────────────────
     def _build_account_shell(self):
+        """The places frame (v73 Depot .dpside beside the island): the account card, Overview and every device on
+        the sidebar, the page in the island, the action bar floating over it. On a phone the sidebar is the
+        drawer behind the ☰ that floats where the phone puts the title row's pills, and Back takes its place on
+        a page under Overview."""
+        from luma_appkit import ActionCenter,SidebarToggle,ToastHost,TextButton
         self.title_bar.set_visible(not self.handheld)
-        self.sidebar=NavigationSidebar();self.rows={}
-        # The sidebar island and the content island sit apart, as in every Luma app.
-        self.sidebar.set_margin_end(9)
-        self._fill_sidebar()
+        self.sidebar=NavigationSidebar(variant='places');self.sidebar.set_name('cn-sidebar');self.sidebar.add_css_class('cn-side')
+        self.rows={}
+        self.account_card=Gtk.Button();self.account_card.add_css_class('cn-me')
+        self.account_card.connect('clicked',lambda *_:self.ov_go('account') if self.ov else self.select_panel('account'))
+        self.sidebar.append_header(self.account_card)
+        self.add_button=TextButton('Add a device',icon='plus',style='fill',on_click=self._invite_dialog)
+        self.add_button.add_css_class('cn-add')
+        self.sidebar.append_footer(self.add_button)
         self.sidebar_status=Gtk.Label(xalign=0,wrap=True,margin_start=14,margin_end=12,margin_bottom=12,margin_top=6)
         self.sidebar_status.add_css_class('caption');self.sidebar_status.add_css_class('dim-label')
         self.sidebar.append_footer(self.sidebar_status)
-        self.content_bin=Adw.Bin(vexpand=True,hexpand=True)
-        content=Island();content.append(self.content_bin);content.set_name('cn-island')
-        self.split=IslandSplitView(collapsed=self.compact,show_content=not self.compact)
-        self.split.set_sidebar_width_unit(Adw.LengthUnit.PX)
-        self.split.set_min_sidebar_width(187);self.split.set_max_sidebar_width(187)
-        self.split.set_sidebar(Adw.NavigationPage.new(self.sidebar,'Luma Connect'))
-        self.split.set_content(Adw.NavigationPage.new(content,'Account'))
-        self.toasts.set_child(self.split)
-        from luma_appkit import ActionCenter
-        self.ov_center=ActionCenter().attach(self.content_bin);self.ov_center.set_name('cn-action-bar');self.ov_center.set_visible(False)
         self.sidebar.list.connect('row-selected',self._selected)
-        self.sidebar.list.connect('row-activated',lambda _l,_r:self.compact and self.split.set_show_content(True))
+        self._fill_sidebar()
+        island=Island();island.set_name('cn-island');island.set_hexpand(True)
+        overlay=Gtk.Overlay(vexpand=True,hexpand=True)
+        self.content_bin=Adw.Bin(vexpand=True,hexpand=True);overlay.set_child(self.content_bin)
+        self.places_button=Gtk.Button(halign=Gtk.Align.START,valign=Gtk.Align.START,visible=False,tooltip_text='Places')
+        self.places_button.add_css_class('cn-float');self.places_button.add_css_class('places')
+        self.places_button.update_property([Gtk.AccessibleProperty.LABEL],['Places'])
+        self.places_button.connect('clicked',lambda *_:self.sidebar_toggle.toggle())
+        overlay.add_overlay(self.places_button)
+        self.back_button=Gtk.Button(halign=Gtk.Align.START,valign=Gtk.Align.START,visible=False,tooltip_text='Back')
+        self.back_button.add_css_class('cn-float')
+        self.back_button.set_child(Gtk.Image(icon_name='lumaui-chevron-left-symbolic'))
+        self.back_button.connect('clicked',lambda *_:self.ov_go('home') if self.ov else self.select_panel('account'))
+        overlay.add_overlay(self.back_button)
+        island.append(overlay)
+        self.host=ToastHost(island)
+        self.ov_center=ActionCenter().attach(self.host);self.ov_center.set_name('cn-action-bar');self.ov_center.set_visible(False)
+        body=Gtk.Box();body.append(self.sidebar);body.append(self.host)
+        self.toasts.set_child(body)
+        self.sidebar_toggle=SidebarToggle(self.sidebar,drawer_below=640)
+        self.sidebar_toggle.set_control_visible(False)
+        self.title_bar.pack_start(self.sidebar_toggle)
         self._sync_sidebar()
-        self.sidebar.set_name('cn-sidebar')
-        self.sidebar.list.select_row(self.rows.get(self.panel) or self.rows['account'])
+        self._place_chrome()
+        self.select_panel(self.panel if (self.panel in self.rows or self.panel=='account') else ('home' if 'home' in self.rows else 'account'))
+
+    def _place_chrome(self):
+        """The phone's floating ☰ or Back, and the page's phone inset (window.cn.cn-phone)."""
+        phone=bool(self.compact)
+        (self.add_css_class if phone else self.remove_css_class)('cn-phone')
+        if hasattr(self,'set_phone_bleed'):self.set_phone_bleed(phone)
+        if getattr(self,'places_button',None) is None:return
+        sub=self.panel!='home' and (self.ov is not None or self.panel!='account')
+        self.places_button.set_visible(phone and not sub)
+        self.back_button.set_visible(phone and sub)
 
     def _panels(self):
-        if self.ov:return self.ov_panels()
-        return [(key,label,icon,'Luma Account' if key=='account' else '','') for key,label,icon in PANELS]
+        if self.ov:return [(key,label,icon,'',trailing) for key,label,icon,trailing in self.ov_rows()]
+        glyphs={'sync':'refresh-cw','devices':'laptop','phones':'smartphone'}
+        return [(key,label,glyphs.get(key,'circle'),'','') for key,label,_icon in PANELS if key!='account']
 
     def _fill_sidebar(self):
-        self.sidebar.clear();self.rows={};self.sidebar_shape=[p[:2] for p in self._panels()]
-        for key,label,icon,subtitle,trailing in self._panels():
+        from luma_appkit import SidebarRow,RowLead
+        self.sidebar.clear();self.rows={};self.sidebar_shape=self._sidebar_shape()
+        for key,label,icon,_subtitle,trailing in self._panels():
             if key.startswith('dev:') and not any(k.startswith('dev:') for k in self.rows):self.sidebar.append_section('Devices')
-            if key=='account':
-                portrait=Avatar(self._account_name(),compact=True) if Avatar else None
-                row=NavigationRow(label,icon_widget=portrait,icon_name=None if portrait else 'luma-connect-user-symbolic',subtitle=subtitle)
-                row.add_css_class('luma-connect-sidebar-account')
-            else:
-                row=NavigationRow(label,icon_name=icon,trailing=trailing,subtitle=subtitle)
+            glyph=icon.removeprefix('luma-connect-').removesuffix('-symbolic') if icon else 'circle'
+            row=SidebarRow(label,lead=RowLead.icon(glyph))
+            trail=self._row_trail(trailing)
+            if trail is not None:row.set_trail(trail)
             row.panel=key;self.sidebar.append_row(row);self.rows[key]=row
+        self._fill_account_card()
+
+    def _row_trail(self,trailing):
+        if not isinstance(trailing,tuple):return None
+        kind,value=trailing
+        if kind=='count' and value:
+            badge=Gtk.Label(label=str(value),valign=Gtk.Align.CENTER);badge.add_css_class('cn-n');return badge
+        if kind in ('me','online'):
+            seen=Gtk.Box(valign=Gtk.Align.CENTER);seen.add_css_class('cn-seen');seen.append(Gtk.Box(valign=Gtk.Align.CENTER))
+            if kind=='me':seen.append(Gtk.Label(label='This device'))
+            return seen
+        return None
+
+    def _sidebar_shape(self):
+        return [(p[0],p[1],p[4]) for p in self._panels()]+[self._account_name(),json.dumps((self.ov or {}).get('storage'),sort_keys=True)]
+
+    def _fill_account_card(self):
+        line=Gtk.Box()
+        portrait=Avatar(self._account_name(),compact=True) if Avatar else Gtk.Image(icon_name='luma-connect-user-symbolic')
+        portrait.set_valign(Gtk.Align.CENTER);line.append(portrait)
+        words=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,hexpand=True,valign=Gtk.Align.CENTER)
+        name=Gtk.Label(label=self._account_name(),xalign=0,ellipsize=Pango.EllipsizeMode.END);name.add_css_class('cn-me-name');words.append(name)
+        if self.ov:
+            from .connect_overview import storage_line
+            from .connect_pages import Share
+            storage=storage_line(self.ov['storage'])
+            if storage['quota']!='0 MB':
+                used=Gtk.Label(label=f"{storage['used']} of {storage['quota']}",xalign=0);used.add_css_class('cn-me-line');words.append(used)
+                words.append(Share(storage['fraction'],'cn-mini'))
+        else:
+            sub=Gtk.Label(label='Luma Account',xalign=0);sub.add_css_class('cn-me-line');words.append(sub)
+        line.append(words)
+        self.account_card.set_child(line)
+        self.account_card.update_property([Gtk.AccessibleProperty.LABEL],[self._account_name()])
 
     def _account_name(self):
         cloud=(self.cloud or {}).get('account') or {}
@@ -881,11 +953,11 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         return cloud.get('name') or profile.get('name') or 'Luma Account'
 
     def _sync_sidebar(self):
-        if [p[:2] for p in self._panels()]!=getattr(self,'sidebar_shape',None):
+        if self._sidebar_shape()!=getattr(self,'sidebar_shape',None):
             self._fill_sidebar()
-            row=self.rows.get(self.panel) or self.rows.get('home') or self.rows['account']
-            self.sidebar.list.select_row(row)
-        if self._cloud_connected():
+            self._mark_place()
+        if self.ov:text=''
+        elif self._cloud_connected():
             last=self._last_sync()
             text=when_text(last,prefix='Synced ') if last else 'Waiting for the first sync'
             if not (self.cloud or {}).get('reachable',True):text='Offline · '+text.lower() if last else 'Offline'
@@ -893,17 +965,29 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         else:text=''
         if self.sidebar_status.get_label()!=text:self.sidebar_status.set_label(text)
         self.sidebar_status.set_visible(bool(text))
+        self.add_button.set_visible(bool(self.ov))
+
+    def _mark_place(self):
+        """The chosen place lit: the account card (.cn-me.on) or its sidebar row; Phones has no row."""
+        self.marking=True
+        try:
+            row=self.rows.get(self.panel)
+            if row is not None:self.sidebar.list.select_row(row)
+            else:self.sidebar.list.unselect_all()
+            (self.account_card.add_css_class if self.panel=='account' else self.account_card.remove_css_class)('on')
+        finally:self.marking=False
 
     def select_panel(self,panel):
-        row=self.rows.get(panel)
-        if row is not None:self.sidebar.list.select_row(row)
-        if self.compact and hasattr(self,'split'):self.split.set_show_content(True)
+        if getattr(self,'sidebar',None) is None:return
+        self.panel=panel;self.ov_place=panel;self.ov_selected=None
+        if not panel.startswith('dev:'):self.remember('panel',panel)
+        self._mark_place()
+        if self.compact and self.sidebar_toggle.shown:self.sidebar_toggle.set_active(False)
+        self.page_key=None;self._place_chrome();self._render_page()
 
     def _selected(self,_list,row):
-        if row is None:return
-        self.panel=row.panel;self.ov_place=row.panel;self.ov_selected=None
-        if not row.panel.startswith('dev:'):self.remember('panel',row.panel)
-        self.page_key=None;self._render_page()
+        if row is None or getattr(self,'marking',False):return
+        if row.panel!=self.panel:self.select_panel(row.panel)
 
     def _render_page(self):
         panel='phones' if self.shape=='phones-only' else self.panel
@@ -925,10 +1009,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         if scroll:GLib.idle_add(lambda:(page.get_vadjustment().set_value(scroll),False)[1])
 
     def _back(self):
-        if not self.compact:return None
-        button=Gtk.Button(icon_name='luma-chevron-left-symbolic',valign=Gtk.Align.CENTER,tooltip_text='Back')
-        button.add_css_class('flat');button.connect('clicked',lambda *_:self.split.set_show_content(False))
-        return button
+        return None  # a phone's Back floats over the island (_place_chrome)
 
     # Rows ─────────────────────────────────────────────────────────────────
     def _row(self,group,title,subtitle,icon=None):
@@ -1123,8 +1204,6 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
             cloud=dict(self.cloud or {});cloud['profile']=profile
             cloud['account']={**(cloud.get('account') or {}),'name':profile.get('name') or ''}
             self.cloud=cloud;self._say(done)
-            if 'name' in changes and getattr(self,'rows',None) and 'account' in self.rows:
-                self.shape=None  # the sidebar carries the name and portrait
             self._update()
         self.cloud_sync.set_profile(changes,finished)
 
@@ -1520,6 +1599,11 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         dialog.connect('response',lambda _dialog,response:self._invoke('SignOut','(s)',(target,)) if response=='signout' else None);dialog.present(self)
 
 
+def install_style():
+    """Connect's sheet on the kit's (also called by the conform fixture)."""
+    add_style_builder(lambda appearance: STYLE+overview_style(appearance))
+
+
 class ConnectApplication(Adw.Application):
     def __init__(self):super().__init__(application_id=APP_ID)
     def do_startup(self):
@@ -1530,7 +1614,7 @@ class ConnectApplication(Adw.Application):
             here=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),'data','icons')
             if os.path.isdir(here):Gtk.IconTheme.get_for_display(display).add_search_path(here)
             # The kit owns this sheet, so it follows the surface treatment.
-            add_style_builder(lambda _appearance: STYLE+OVERVIEW_STYLE)
+            install_style()
     def do_activate(self):
         window=self.props.active_window or ConnectWindow(self);window.present()
 
