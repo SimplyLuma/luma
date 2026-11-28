@@ -27,7 +27,7 @@ from .hub import OFFLINE, Hub, HubError, Offline, load_registration
 from .keystore import KeystoreError, open_keystore
 
 log = logging.getLogger("luma-connect-sync")
-CATEGORIES = ("apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "wifi", "passwords", "browser", "clipboard")
+CATEGORIES = ("apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "dock", "wifi", "passwords", "browser", "clipboard")
 PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES, "clipboard"}   # the categories that sync today; Wi-Fi, passwords and the browser follow
 DEFAULT_OFF = {"wallpaper"}
 # A TV's home is drawn over the shared wallpaper (luma-shell !644): it follows the other devices' unless turned off.
@@ -390,7 +390,7 @@ class Sync:
         if self._listing is None:
             return False                    # the first cycle of this process looks at everything
         light = {self.engine.zone_id(sessions.ZONE), self.engine.zone_id(glide.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
-                                                       for k in ("shared", *settings_sync.CLASSES)}
+                                                       for k in ("shared", *settings_sync.CLASSES, *settings_sync.DOCK_GROUPS)}
         changed = {zone for zone, seq in self._listed().items() if self._listing.get(zone) != seq}
         changed |= set(self._listing) - set(self._listed())
         return bool(changed) and changed <= light
@@ -717,6 +717,96 @@ class Sync:
             log.info("Settings: %d from other devices, %d sent", counts["applied"], counts["sent"])
         self.local.put("settings_last", {**counts, "at": int(time.time())})
         return counts
+
+    # ------------------------------------------------------------ the dock group
+    def dock(self, fresh: bool = True) -> dict:
+        """Whose dock this device shares (its dock group), whether it does, the other devices in the group and, while
+        it keeps its own, whether the group's dock differs from this one (``differs``: true, false or null when the
+        group couldn't be read). {group, on, label, device_word, devices: [{device, name}], group_has_dock, differs}"""
+        system = getattr(self, "system_settings", None)
+        group = system.group if system is not None else settings_sync.dock_group(self.device_class)
+        one, many = settings_sync.GROUP_WORDS[group]
+        on = bool(self.settings()["categories"].get("dock"))
+        devices = []
+        try:
+            profiles = profile.read_all(self, fetch=False) if self.account.activated() else {}
+            for member in self.devices(fresh=False):
+                if member["this_device"]:
+                    continue
+                form = (profiles.get(member["device"]) or {}).get("form", "")
+                theirs = {"computer": "computer", "tv": "tv"}.get(member["class"], "tablet" if form == "tablet" else "phone")
+                if theirs == group:
+                    devices.append({"device": member["device"], "name": member["name"]})
+        except (HubError, Offline, SyncStateError):
+            devices = []
+        out = {"group": group, "on": on, "label": f"Use the same dock as your other {many}", "device_word": one,
+               "devices": devices, "group_has_dock": None, "differs": None if not on else False}
+        if not on and fresh:
+            try:
+                out["group_has_dock"], out["differs"] = self._dock_differs()
+            except (HubError, Offline, SyncStateError):
+                pass
+        return out
+
+    def _dock_differs(self) -> tuple[bool, bool]:
+        """(the group has a dock, it looks different from this device's): the apps this device has, in their order,
+        and every other dock key, compared with what the group holds."""
+        system = self.system_settings
+        if not self.account.activated():
+            return False, False
+        entries = system.entries({"dock"})
+        if not entries:
+            return False, False
+        zone = system.zone_of(entries[0])
+        if self.engine.zone(zone, create=False) is None:
+            return False, False
+        self.engine.fetch(zone)
+        held = {name: value for name, (_version, value, _writer) in self.engine.all(zone).items() if system._valid(value)}
+        if not held:
+            return False, False
+        backend = system.backend
+        for entry in entries:
+            record, current = held.get(entry.name), backend.read(entry.schema, entry.key)
+            if record is None or current is None or "v" not in record:
+                continue
+            kind, text = current
+            theirs, mine = backend.unpack(kind, record["v"]), backend.unpack(kind, text)
+            if (entry.schema, entry.key) in settings_sync.APP_LISTS and isinstance(theirs, list) and isinstance(mine, list):
+                theirs = [app for app in theirs if backend.has_app(app)]
+                mine = [app for app in mine if backend.has_app(app)]
+            elif (entry.schema, entry.key) == settings_sync.ARRANGEMENT and isinstance(mine, list):
+                mine = settings_sync.shared_groups(mine)
+            if theirs != mine:
+                return True, True
+        return True, False
+
+    def set_dock(self, on: bool, keep: str = "") -> None:
+        """Turn "Use the same dock as your other …" on or off here. Turning it on when the group's dock differs needs
+        the person's answer, asked at that moment: ``keep`` "device" sends this device's dock to the group, "group"
+        takes the group's. Off keeps this device's dock separate: nothing is sent from here or taken here."""
+        if keep not in {"", "device", "group"}:
+            raise SyncStateError("bad_choice", "keep is device or group")
+        with self.exclusive():
+            was = bool(self.settings()["categories"].get("dock"))
+            if on and not was:
+                if not keep:
+                    try:
+                        _has, differs = self._dock_differs()
+                    except (HubError, Offline):
+                        differs = True                 # couldn't look: ask rather than guess
+                    if differs:
+                        raise SyncStateError("dock_choice", "Choose which dock to keep: this one or your other devices'.")
+                    keep = "group"
+                for entry in self.system_settings.entries({"dock"}):
+                    # Forget what was last synced: the next pass takes the group's (no state: the account's wins) …
+                    self.local.delete(f"setting:dock:{entry.name}")
+                if keep == "device":
+                    self.local.put("dock_seed", "device")     # … or sends this device's over it
+                else:
+                    self.local.delete("dock_seed")
+            elif not on:
+                self.local.delete("dock_seed")
+            self.set_setting(category="dock", on=on)
 
     def _remember_devices(self) -> None:
         devices = {d["device"]: {"name": d.get("name", ""), "class": d.get("class", "computer"), "last_seen": d.get("last_seen_at") or 0}

@@ -41,6 +41,7 @@ CATEGORIES = (
     ("setup", "appearance", "Appearance", "org.gnome.Settings", "connect-sync", ()),
     ("setup", "wallpaper", "Wallpaper", "org.gnome.Settings", "connect-sync", ()),
     ("setup", "keyboard", "Keyboard", "org.gnome.Settings", "connect-sync", ()),
+    ("setup", "dock", "Dock", "org.gnome.Settings", "connect-sync", ()),
     ("setup", "wifi", "Wi-Fi networks", "org.gnome.Settings", "connect-sync", ()),
     ("setup", "passwords", "Passwords", "", "connect-sync", ()),
     ("between", "continue", "Continue", "", "connect-sync", ()),
@@ -169,6 +170,14 @@ class Overview:
                     for m in members:
                         theirs = local_marks if m["this_device"] else (profiles.get(m["device"]) or {}).get("categories", {})
                         row["devices"][m["device"]] = theirs.get(cid)
+                    if cid == "dock":
+                        # Each kind of device has a dock of its own: only this one's group shares it.
+                        dock = self.sync.dock(fresh=False)
+                        row["label"], row["dock_group"] = dock["label"], dock["group"]
+                        same = {d["device"] for d in dock["devices"]}
+                        for m in members:
+                            if not m["this_device"] and m["device"] not in same:
+                                row["devices"][m["device"]] = "na"
                     if cid == "apps" and row["state"] != "soon":
                         installs = self.sync._kv_prefix("install:").values()
                         row["item_count"] = sum(1 for e in installs if e.get("state") == "ready")

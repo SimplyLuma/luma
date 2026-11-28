@@ -1,0 +1,291 @@
+From: Project Luma <builds@project-luma.local>
+Subject: [PATCH] luma: Dash and Home Screen: Use the same dock as your other computers
+
+One switch for the dock group of luma-connect-syncd (ConnectSync1 GetDock and
+SetDock), right where the dock is customised. Turning it back on while the
+docks differ asks in place which dock stays.
+---
+diff --git a/shell/cc-luma-live-dock-sync.c b/shell/cc-luma-live-dock-sync.c
+new file mode 100644
+index 0000000..6851356
+--- /dev/null
++++ b/shell/cc-luma-live-dock-sync.c
+@@ -0,0 +1,181 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* "Use the same dock as your other computers" on Dash and Home Screen: the
++ * dock group of luma-connect-syncd (org.projectluma.ConnectSync1 GetDock and
++ * SetDock). Computers share one dock, phones one, tablets one, TVs one.
++ *   dockSync      bool    GetDock.on; written: SetDock (on, "")
++ *   dockSyncText  string  GetDock.label ("Use the same dock as your other computers")
++ *   dockSyncWith  string  the group's other devices ("nicks-surface"), "" when none
++ *   dockSyncAsk   bool    turning it back on found the docks differ: which one stays
++ *   dockSyncKeep  string  written: "device" (this dock goes to the others) or
++ *                         "group" (take theirs): SetDock (true, keep); "" puts the question away
++ * Without the service, or signed out, nothing is published and the pages
++ * show no row. The adapter is ready at once: the pages never wait for it. */
++#include "cc-luma-live.h"
++#include "cc-luma-sync.h"
++
++#define ADAPTER "docksync"
++
++typedef struct {
++  CcLumaFixture *model;
++  GCancellable *cancel;
++  GDBusConnection *bus;
++  guint state_signal;
++  gboolean ask;
++} DockSync;
++
++static void read_dock (DockSync *d);
++
++static void
++got (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  DockSync *d = data;
++  const char *text = NULL;
++  g_autoptr (JsonNode) node = NULL;
++  if (reply)
++    {
++      g_variant_get (reply, "(&s)", &text);
++      node = json_from_string (text, NULL);
++    }
++  JsonObject *dock = node && JSON_NODE_HOLDS_OBJECT (node) ? json_node_get_object (node) : NULL;
++  if (!dock || !json_object_has_member (dock, "on"))
++    {
++      const char *keys[] = { "dockSync", "dockSyncText", "dockSyncWith", "dockSyncAsk" };
++      for (guint i = 0; i < G_N_ELEMENTS (keys); i++) cc_luma_fixture_unpublish (d->model, keys[i]);
++      return;
++    }
++  g_autoptr (GString) with = g_string_new (NULL);
++  JsonArray *devices = json_object_has_member (dock, "devices") ? json_object_get_array_member (dock, "devices") : NULL;
++  guint count = devices ? json_array_get_length (devices) : 0;
++  for (guint i = 0; i < count; i++)
++    {
++      JsonObject *device = json_array_get_object_element (devices, i);
++      const char *name = device ? json_object_get_string_member_with_default (device, "name", NULL) : NULL;
++      if (!name || !*name) continue;
++      if (with->len) g_string_append (with, i + 1 == count ? " and " : ", ");
++      g_string_append (with, name);
++    }
++  gboolean on = json_object_get_boolean_member_with_default (dock, "on", TRUE);
++  if (on) d->ask = FALSE;
++  cc_luma_fixture_publish_string (d->model, "dockSyncText",
++                                  json_object_get_string_member_with_default (dock, "label", "Use the same dock as your other devices"));
++  cc_luma_fixture_publish_string (d->model, "dockSyncWith", with->str);
++  cc_luma_fixture_publish_boolean (d->model, "dockSync", on);
++  cc_luma_fixture_publish_boolean (d->model, "dockSyncAsk", d->ask);
++}
++
++static void
++read_dock (DockSync *d)
++{
++  if (!d->bus) return;
++  g_dbus_connection_call (d->bus, CC_LUMA_SYNC_BUS, CC_LUMA_SYNC_PATH, CC_LUMA_SYNC_IFACE, "GetDock", NULL,
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NONE, 30000, d->cancel, got, d);
++}
++
++static void
++changed (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *signal,
++         GVariant *parameters, gpointer data)
++{
++  read_dock (data);
++}
++
++static void
++set_done (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  DockSync *d = data;
++  if (!reply)
++    {
++      g_autofree char *remote = g_dbus_error_get_remote_error (error);
++      if (g_strcmp0 (remote, CC_LUMA_SYNC_IFACE ".Error.DockChoice") == 0)
++        d->ask = TRUE;          /* the docks differ: the page asks which one stays */
++      else
++        {
++          g_dbus_error_strip_remote_error (error);
++          cc_luma_fixture_report_write_error (d->model, error);
++        }
++    }
++  read_dock (d);
++}
++
++static void
++set_dock (DockSync *d, gboolean on, const char *keep)
++{
++  g_dbus_connection_call (d->bus, CC_LUMA_SYNC_BUS, CC_LUMA_SYNC_PATH, CC_LUMA_SYNC_IFACE, "SetDock",
++                          g_variant_new ("(bs)", on, keep), NULL, G_DBUS_CALL_FLAGS_NONE, 30000, d->cancel, set_done, d);
++}
++
++static gboolean
++dock_write (gpointer state, const char *key, JsonNode *value, GError **error)
++{
++  DockSync *d = state;
++  if (!d->bus)
++    {
++      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "Sync isn’t running");
++      return FALSE;
++    }
++  if (g_str_equal (key, "dockSync"))
++    {
++      if (!value || !JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != G_TYPE_BOOLEAN) goto bad;
++      d->ask = FALSE;
++      set_dock (d, json_node_get_boolean (value), "");
++      return TRUE;
++    }
++  if (g_str_equal (key, "dockSyncKeep"))
++    {
++      const char *keep = value && JSON_NODE_HOLDS_VALUE (value) && json_node_get_value_type (value) == G_TYPE_STRING
++                         ? json_node_get_string (value) : NULL;
++      if (!keep || !(g_str_equal (keep, "device") || g_str_equal (keep, "group") || g_str_equal (keep, ""))) goto bad;
++      if (!*keep)
++        {
++          d->ask = FALSE;       /* never mind: the dock stays this device's own */
++          cc_luma_fixture_publish_boolean (d->model, "dockSyncAsk", FALSE);
++          read_dock (d);
++          return TRUE;
++        }
++      set_dock (d, TRUE, keep);
++      return TRUE;
++    }
++  return FALSE;
++bad:
++  g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "%s: not a dock change", key);
++  return FALSE;
++}
++
++static gpointer
++dock_start (CcLumaFixture *model)
++{
++  DockSync *d = g_new0 (DockSync, 1);
++  d->model = model;
++  d->cancel = g_cancellable_new ();
++  d->bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++  if (d->bus)
++    {
++      cc_luma_fixture_own_key (model, "dockSync");
++      cc_luma_fixture_own_key (model, "dockSyncKeep");
++      d->state_signal = g_dbus_connection_signal_subscribe (d->bus, CC_LUMA_SYNC_BUS, CC_LUMA_SYNC_IFACE, "StateChanged",
++                                                            CC_LUMA_SYNC_PATH, NULL, G_DBUS_SIGNAL_FLAGS_NONE, changed, d, NULL);
++      read_dock (d);
++    }
++  cc_luma_live_ready (model, ADAPTER);
++  return d;
++}
++
++static void
++dock_stop (gpointer state)
++{
++  DockSync *d = state;
++  g_cancellable_cancel (d->cancel);
++  if (d->bus && d->state_signal) g_dbus_connection_signal_unsubscribe (d->bus, d->state_signal);
++  g_clear_object (&d->bus);
++  /* Replies in flight hold d (as cc-luma-live-sync.c): leak the shell. */
++  g_clear_object (&d->cancel);
++}
++
++const CcLumaAdapter cc_luma_adapter_dock_sync = {
++  ADAPTER, (const char * const[]) { "shelf", "home-screen", NULL }, dock_start, dock_write, dock_stop
++};
+diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
+index fc7c9f4..00aa769 100644
+--- a/shell/cc-luma-live.c
++++ b/shell/cc-luma-live.c
+@@ -16,7 +16,7 @@ extern const CcLumaAdapter cc_luma_adapter_users, cc_luma_adapter_about, cc_luma
+   cc_luma_adapter_wellbeing, cc_luma_adapter_security;
+ extern const CcLumaAdapter cc_luma_adapter_apps, cc_luma_adapter_appoptions, cc_luma_adapter_tv, cc_luma_adapter_tv_account,
+   cc_luma_adapter_openh264, cc_luma_adapter_layer,
+-  cc_luma_adapter_app_permissions, cc_luma_adapter_sync;
++  cc_luma_adapter_app_permissions, cc_luma_adapter_sync, cc_luma_adapter_dock_sync;
+ static const CcLumaAdapter *adapters[] = {
+   &cc_luma_adapter_network, &cc_luma_adapter_airplane, &cc_luma_adapter_proxy,
+   /* Bluetooth reads BlueZ over D-Bus: no second BluetoothClient beside the panel's. */
+@@ -46,6 +46,8 @@ static const CcLumaAdapter *adapters[] = {
+   &cc_luma_adapter_app_permissions,
+   /* Luma Connect Sync (ADR-054, luma-connect-syncd): Luma account › Sync. */
+   &cc_luma_adapter_sync,
++  /* Use the same dock as your other computers (luma-connect-syncd's dock group): Dash and Home Screen. */
++  &cc_luma_adapter_dock_sync,
+   &cc_luma_adapter_tv, &cc_luma_adapter_tv_account,
+   NULL
+ };
+diff --git a/shell/cc-luma-view-shelf.c b/shell/cc-luma-view-shelf.c
+index 8a1949e..489e918 100644
+--- a/shell/cc-luma-view-shelf.c
++++ b/shell/cc-luma-view-shelf.c
+@@ -311,6 +311,42 @@ static void size_row (View *v, GtkBox *card)
+   cf_row (card, NULL, "Icon size", NULL, box, FALSE);
+ }
+ 
++/* "Use the same dock as your other computers" (cc-luma-live-dock-sync.c): one switch, and when it is turned back
++ * on while the docks differ, the question in place: keep this one, or use the others'. */
++static void dock_keep_device (GtkButton *button, View *v)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (JsonNode) value = json_node_init_string (json_node_alloc (), "device");
++  if (!cc_luma_fixture_write (v->model, "dockSyncKeep", value, &error)) cc_luma_view_report_error (v, error);
++}
++static void dock_keep_group (GtkButton *button, View *v)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (JsonNode) value = json_node_init_string (json_node_alloc (), "group");
++  if (!cc_luma_fixture_write (v->model, "dockSyncKeep", value, &error)) cc_luma_view_report_error (v, error);
++}
++static void dock_sync_group (View *v)
++{
++  if (!cc_luma_fixture_get (v->model, "dockSync")) return;
++  gboolean on = cc_luma_view_flag (v, "dockSync");
++  const char *with = cc_luma_view_text (v, "dockSyncWith");
++  g_autofree char *sub = !on ? g_strdup ("This device keeps its own dock")
++                         : with && *with ? g_strdup_printf ("Same apps, position and look as %s", with)
++                         : g_strdup ("Its apps, position and look follow your other devices of this kind");
++  GtkBox *card = cf_group (v, "Your devices", NULL);
++  cf_sw (v, card, "dockSync", cc_luma_view_text (v, "dockSyncText"), sub, NULL);
++  if (cc_luma_view_flag (v, "dockSyncAsk"))
++    {
++      GtkWidget *choices = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
++      GtkWidget *mine = cf_button ("Keep this one", "fill", TRUE), *theirs = cf_button ("Use theirs", "primary", TRUE);
++      cc_luma_view_bind_command (v, mine, G_CALLBACK (dock_keep_device));
++      cc_luma_view_bind_command (v, theirs, G_CALLBACK (dock_keep_group));
++      gtk_box_append (GTK_BOX (choices), mine);
++      gtk_box_append (GTK_BOX (choices), theirs);
++      cf_row (card, NULL, "Your other devices have a different dock", "Which one should stay?", choices, FALSE);
++    }
++}
++
+ void cc_luma_view_shelf_render (View *v)
+ {
+   const char *spread[] = { "together", "Together", "spread", "Spread", NULL };
+@@ -369,6 +405,7 @@ void cc_luma_view_shelf_render (View *v)
+   card = cf_group (v, "Status island", NULL);
+   cf_nv (v, card, "datetime", "Clock", "Format, weekday and seconds", NULL, NULL);
+   cf_nv (v, card, "power", "Battery percentage", NULL, cc_luma_view_flag (v, "pct") ? "Shown" : "Hidden", NULL);
++  dock_sync_group (v);
+ }
+ 
+ static void home_reset (GtkButton *button, View *v)
+@@ -395,6 +432,7 @@ void cc_luma_view_home_render (View *v)
+   cf_pk (v, icons, "homeIconSize", "Icon size", NULL,
+     (const char * const[]) { "automatic", "Automatic", "small", "Small", "medium", "Medium", "large", "Large", NULL });
+   cf_sw (v, icons, "homeLabels", "Show app names", NULL, NULL);
++  dock_sync_group (v);
+   GtkBox *reset = cf_group (v, NULL, "Restores automatic sizing and app names. Keeps your apps, widgets and saved layouts.");
+   cf_bt (v, reset, "Reset Home preferences", NULL, "Reset", FALSE, G_CALLBACK (home_reset));
+ }
+diff --git a/shell/meson.build b/shell/meson.build
+index 188c627..1b37317 100644
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -145,6 +145,7 @@ common_sources = files(
+   'cc-luma-view-layer-shell.c',
+   'cc-luma-live-sync.c',
+   'cc-luma-view-sync.c',
++  'cc-luma-live-dock-sync.c',
+ )
+ 
+ 
