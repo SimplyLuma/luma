@@ -556,7 +556,9 @@ class Library:
         asset = self.photos[sha]["asset"]
         for copy in self.photos[sha]["copies"]:
             try:
-                if copy["trashed"] and copy["id"] and catalog is not None:
+                if copy["id"] and catalog is not None and (copy["trashed"] or not copy["present"]):
+                    if not copy["trashed"]:
+                        catalog.mark_copy_trashed(copy["id"])   # deleted in Files: never in Recently Deleted
                     catalog.delete_copy_permanently(copy["id"])
                 elif copy.get("binned"):
                     info, file, _when = copy["binned"]
@@ -907,7 +909,7 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: b
                    "known": {copy: sha for copy, sha in library.known.items() if sha in library.photos}})
     # Emptied (here or elsewhere) and agreed: the catalog forgets the copies whose files are gone.
     for sha in list(library.photos):
-        if library.status(sha) == "emptied" and base_photos.get(sha, {}).get("x") and library.catalog:
+        if library.status(sha) in ("emptied", "unknown") and base_photos.get(sha, {}).get("x") and library.catalog:
             library.backup()
             if not library._empty(sha, library._catalog()):
                 changed_here = True
