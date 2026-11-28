@@ -139,7 +139,7 @@
       "requires": {
         "org.projectluma.Coedit1": {
           "package": "luma-connect-sync",
-          "version": "0.2.1-1.luma.20"
+          "version": "0.2.1-1.luma.22"
         },
         "org.project_luma.ShellState1": {
           "package": "luma-shell-state",
