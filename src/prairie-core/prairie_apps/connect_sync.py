@@ -597,7 +597,7 @@ def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | 
          out=None, force: bool = False, settle: float = 0.0, sleep=time.sleep,
          stamp=None, http=None, observed_revision=None, collaboration_only=False,
          debounce: float = 0.0, spacing: float = 0.0, clock=time.time,
-         only: frozenset | None = None) -> int:
+         only: frozenset | None = None, pull: bool = True) -> int:
     """Push Contacts and Notes snapshots that changed since the last success.
 
     ``settle`` waits a fixed time for a burst of edits to finish before
@@ -607,8 +607,9 @@ def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | 
     pass every ``spacing`` seconds after a short burst. If the sources are written again while a
     push is under way, the push repeats (a bounded number of times) so the
     last edit is never left behind until the next timer. ``only`` limits the
-    pass to the services the hub said moved (TARGETED_SERVICES). Prints
-    counts and field names only.
+    pass to the services the hub said moved (TARGETED_SERVICES). Without
+    ``pull`` the pass only sends: what other devices changed is left to the
+    watch, which fetches exactly that. Prints counts and field names only.
     """
     stamp = stamp or (lambda: source_stamp(environment))
     # Shared lists and photos need more than a JSON POST; they run with the
@@ -631,7 +632,7 @@ def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | 
             _push_once(hub=hub, dry_run=dry_run, environment=environment, transport=transport,
                        contacts_loader=contacts_loader, notes_path=notes_path, out=out, force=force,
                        http=http, observed_revision=observed_revision,
-                       collaboration_only=collaboration_only, only=only)
+                       collaboration_only=collaboration_only, only=only, pull=pull)
         if dry_run or (settle <= 0 and debounce <= 0) or stamp() == before:
             return 0
     return 0
@@ -679,7 +680,8 @@ def _debounce(stamp, quiet: float, spacing: float, sleep, clock, environment) ->
 
 def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, transport,
                contacts_loader, notes_path: Path | None, out, force: bool, http=None,
-               observed_revision=None, collaboration_only=False, only: frozenset | None = None) -> None:
+               observed_revision=None, collaboration_only=False, only: frozenset | None = None,
+               pull: bool = True) -> None:
     stream = sys.stdout if out is None else out
     identity = load_identity(environment)
     if identity is None:
@@ -911,7 +913,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     if http is not None:
         _sync_shared(identity=identity, address=address, http=http, state=state, scope=scope,
                      environment=environment, stream=stream, problems=problems, own_bumps=own_bumps,
-                     observed_revision=observed_revision, force=force, only=only)
+                     observed_revision=observed_revision, force=force, only=only, pull=pull)
     if problems:
         if observed_revision is not None:
             raise PartialSyncError(problems[0], observed_revision)
@@ -1030,7 +1032,7 @@ def _remote_changed(state: dict, scope: str, revision: int, own_bumps: int) -> b
 def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, scope: str,
                  environment: dict[str, str] | None, stream, problems: list, own_bumps: int = 0,
                  observed_revision=_UNOBSERVED_REVISION, force: bool = False,
-                 only: frozenset | None = None) -> None:
+                 only: frozenset | None = None, pull: bool = True) -> None:
     """World clocks, Weather places and Photos. Each stands alone."""
     from .connect_collections import active_collections, sync_collection
     from .connect_photos import PhotoSyncError, sync_photos
@@ -1046,8 +1048,9 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     except ConnectError as error:
         problems.append(error)
         return
-    remote_changed = revision is None or _remote_changed(state, scope, revision, own_bumps)
-    complete = revision is not None and not problems
+    remote_changed = pull and (revision is None or _remote_changed(state, scope, revision, own_bumps))
+    # A pass that only sent has not fetched what moved: the watch still will.
+    complete = pull and revision is not None and not problems
     from .connect_services import SERVICE_OF, enabled_services
     enabled = enabled_services(connect_data_directory(environment))
     tasks = [(collection.name, lambda c=collection: sync_collection(
@@ -1220,7 +1223,7 @@ def _local_pushes(environment: dict[str, str] | None, stream, stop, monitor=None
             continue
         try:
             push(environment=environment, out=stream, debounce=LOCAL_DEBOUNCE_SECONDS,
-                 spacing=LOCAL_SPACING_SECONDS)
+                 spacing=LOCAL_SPACING_SECONDS, pull=False)
             pending, delay = False, 60.0
             last = stamp()
         except AuthorisationError as error:
