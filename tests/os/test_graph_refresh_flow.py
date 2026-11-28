@@ -195,6 +195,31 @@ else:
         self.assertEqual([r['commit'] for r in json.loads(canonical.read_text())['releases']],
             [self.release['commit'],release['commit']])
 
+    def test_unpublished_signed_graph_does_not_block_later_refreshes(self):
+        # A run that signed but failed to upload leaves a newer graph in the
+        # workspace than the receipt and the served graph. It must be replaced.
+        self.publication('x86_64');self.prepare_state()
+        workspace=Path(self.cfg['workspace']);workspace.mkdir(mode=0o700)
+        receipt_dir=self.bucket.directory(workspace);receipt_dir.mkdir(mode=0o700)
+        (receipt_dir/'nightly-LAST.json').write_text(json.dumps({'channel':'nightly',
+            'generated_at':self.graph['generated_at'],'public_signature_and_readback':'PASS'}))
+        leftover={**self.graph,'generated_at':timestamp(-36)}
+        for directory in self.bucket.directories(self.bucket.refresh_root(workspace,'nightly')):
+            directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+            path=directory/'nightly.json';path.write_bytes(encoded(leftover));signature(path,self.bucket)
+        self.refresh_state()
+        served=json.loads((self.origin/self.bucket.public_prefix()/'nightly.json').read_text())
+        self.assertGreater(served['generated_at'],leftover['generated_at'])
+        self.assertEqual(json.loads((receipt_dir/'nightly-LAST.json').read_text())['generated_at'],served['generated_at'])
+
+    def test_public_graph_older_than_the_last_receipt_is_refused(self):
+        self.publication('x86_64');self.prepare_state();self.refresh_state()
+        for prefix in self.bucket.public_prefixes():
+            public=self.origin/prefix/'nightly.json';public.write_bytes(encoded(self.graph));signature(public,self.bucket)
+        self.uploads.clear()
+        with self.assertRaisesRegex(ValueError,'predates the last successful refresh'):self.refresh_state()
+        self.assertEqual(self.uploads,[])
+
     def test_refresh_keeps_the_publication_root_graph_current(self):
         for arch in ('x86_64','aarch64'):
             with self.subTest(arch=arch):
