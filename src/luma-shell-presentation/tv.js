@@ -17,6 +17,8 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {AuthPrompt} from 'resource:///org/gnome/shell/gdm/authPrompt.js';
+import {getInputSourceManager} from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 import {getNotificationTray} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
 import {tv as TOKENS} from './tvTokens.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
@@ -29,7 +31,7 @@ import {TvScreenEdges} from './tvScreenEdges.js';
 import {TvQuickPanel} from './tvQuickPanel.js';
 import {TvContinueHero} from 'resource:///org/gnome/shell/ui/lumaTvContinue.js';
 import {tileMenu} from './tvAppSwitcherModel.js';
-import {edgeColour, flatpakTile, flatpakTv, greetingPart, nearest, remoteAction, repeatAllowed, searchTvApps, tileGrid, tvApps, tvEntry, tvUnit,
+import {declaresTv, edgeColour, flatpakTile, flatpakTv, greetingPart, nearest, remoteAction, repeatAllowed, searchTvApps, tileGrid, tvApps, tvEntry, tvUnit,
     weatherGlyph} from './tvModel.js';
 import {gettext as _} from 'gettext';
 
@@ -1210,5 +1212,97 @@ export class TvPresentation {
         this.setActive(false);
         for (const [object, id] of this._signals) object.disconnect(id);
         this._signals = [];
+    }
+}
+
+function readMarker(path) {
+    try {
+        const [, bytes] = GLib.file_get_contents(path);
+        return new TextDecoder().decode(bytes.subarray(0, 17));
+    } catch {
+        return '';
+    }
+}
+
+// TV posture of the login screen. The greeter builds no Presentation (and has
+// no shell-state snapshot), so main.js builds this when the device declares
+// itself a television: "tv" in /run/luma/experience or /etc/luma-device-class,
+// luma-shell-state's own rule. The login screen keeps its look; the remote
+// drives it:
+//   - every remote and gamepad becomes the TV's keys (tvInput.js): arrows move
+//     over the user list, OK picks a user and presses a button, Back (Escape)
+//     takes a sign-in back to the user list;
+//   - the password field takes the TV keyboard, its action key Sign In;
+//   - the greeter's own dialogs (power off, restart) take the TV sheet
+//     (tvDialogs.js); the pointer hides while the remote is in use.
+// docs/developer-platform/tv-mode.md ("The login screen").
+export class TvGreeter {
+    static wanted() {
+        return declaresTv(['/run/luma/experience', '/etc/luma-device-class'].map(readMarker));
+    }
+
+    constructor() {
+        this._settings = new Gio.Settings({schema_id: 'org.project_luma.shell-state'});
+        this._pointer = new TvPointer();
+        // Home has no home to go to before a sign-in: it brings the focus back to the login screen.
+        this._input = new TvInput({home: () => this._refocus()});
+        // The keyboard builds its layout from the current input source, which
+        // the greeter has only once localed has answered.
+        this._sources = getInputSourceManager();
+        if (this._sources.currentSource)
+            Main.keyboard?.setTvPosture?.(true);
+        else
+            this._sources.connectObject('current-source-changed', () => this._keyboard(), this);
+        this._dialogs = new TvDialogs({unit: () => this._unit(), opaque: () => this._opaque()});
+        global.stage.connectObject('notify::key-focus', () => this._focusChanged(), this);
+        this._focusChanged();
+    }
+
+    _keyboard() {
+        if (!this._sources.currentSource) return;
+        this._sources.disconnectObject(this);
+        Main.keyboard?.setTvPosture?.(true);
+    }
+
+    destroy() {
+        this._sources.disconnectObject(this);
+        global.stage.disconnectObject(this);
+        if (this._field) Main.keyboard?.setFieldAction?.(this._field, '');
+        this._field = null;
+        this._dialogs?.destroy();
+        this._dialogs = null;
+        Main.keyboard?.setTvPosture?.(false);
+        this._input?.destroy();
+        this._input = null;
+        this._pointer?.destroy();
+        this._pointer = null;
+    }
+
+    _unit() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        return monitor ? tvUnit(monitor.width, monitor.height, TOKENS.layout) : 1;
+    }
+
+    _opaque() {
+        return this._settings.get_boolean('reduce-transparency') || St.Settings.get().high_contrast;
+    }
+
+    // The sign-in field's TV keyboard says what its action key does.
+    _focusChanged() {
+        const focus = global.stage.key_focus;
+        if (focus === this._field || !(focus instanceof Clutter.Text)) return;
+        let prompt = focus.get_parent();
+        while (prompt && !(prompt instanceof AuthPrompt)) prompt = prompt.get_parent();
+        if (!prompt) return;
+        if (this._field) Main.keyboard?.setFieldAction?.(this._field, '');
+        this._field = focus;
+        Main.keyboard?.setFieldAction?.(focus, _('Sign In'));
+    }
+
+    // Nothing focused (a click elsewhere, a dialog closing): back to the login screen's own focus.
+    _refocus() {
+        const focus = global.stage.key_focus;
+        if (focus && focus !== global.stage) return;
+        Main.screenShield?._dialog?.navigate_focus(null, St.DirectionType.TAB_FORWARD, false);
     }
 }
