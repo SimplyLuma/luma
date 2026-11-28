@@ -43,6 +43,13 @@ platform="$repo_root/build/packages/luma-developer-platform/$architecture/RPMS/$
 [ -f "$platform" ] || { printf 'error: build the exact pinned Luma platform first: %s\n' "$platform" >&2;exit 1; }
 [ "$(rpm -qp --qf '%{NVRA}' "$platform")" = "$platform_nevra" ] || exit 1
 install -m 0644 "$platform" "$work/dependencies/"
+# prairie-core-apps requires Luma's installer and the Prairie icon theme: neither is in Fedora.
+installer="$repo_root/build/packages/luma-application-installer/RPMS/noarch/$LUMA_APPLICATION_INSTALLER_NEVRA.rpm"
+[ -f "$installer" ] || { printf 'error: build the exact pinned installer first: %s\n' "$installer" >&2;exit 1; }
+install -m 0644 "$installer" "$work/dependencies/"
+prairie_theme="$repo_root/build/packages/prairie-icon-theme/RPMS/noarch/$PRAIRIE_ICON_THEME_NEVRA.rpm"
+[ -f "$prairie_theme" ] || { printf 'error: build the exact pinned Prairie icon theme first: %s\n' "$prairie_theme" >&2;exit 1; }
+install -m 0644 "$prairie_theme" "$work/dependencies/"
 figtree="$repo_root/build/packages/figtree-fonts/RPMS/noarch/$FIGTREE_NEVRA.rpm"
 [ -f "$figtree" ] || { printf 'error: build the exact pinned Figtree font first: %s\n' "$figtree" >&2;exit 1; }
 install -m 0644 "$figtree" "$work/dependencies/"
