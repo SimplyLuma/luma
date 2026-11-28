@@ -126,14 +126,14 @@ keys = ["surface-treatment"]
 [[keys]]
 category = "wallpaper"
 across = true
-classes = ["computer", "handheld"]
+classes = ["computer", "handheld", "tv"]
 schema = "org.gnome.desktop.background"
 keys = ["picture-uri", "picture-uri-dark", "picture-options", "primary-color", "secondary-color", "color-shading-type"]
 
 [[keys]]
 category = "wallpaper"
 across = true
-classes = ["computer", "handheld"]
+classes = ["computer", "handheld", "tv"]
 schema = "org.gnome.desktop.screensaver"
 keys = ["picture-uri", "picture-options", "primary-color", "secondary-color", "color-shading-type"]
 

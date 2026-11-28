@@ -11,12 +11,16 @@ from __future__ import annotations
 import configparser
 import fcntl
 import json
+import logging
 import os
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 from .appdata import QUIET_SECONDS
+
+log = logging.getLogger("luma-connect-sync")
 
 
 def runtime_dir() -> Path:
@@ -153,7 +157,20 @@ class Watcher:
     whether or not its close was seen. Runs of this service's own helpers count for neither.
     """
 
-    def __init__(self, on_closed=None, interval: float = 3.0, on_installed=None) -> None:
+    # A settings change goes out once the person stops for SETTLE seconds, and at most SETTLE_MAX after the first.
+    SETTLE = 0.3
+    SETTLE_MAX = 2.0
+    # Schemas a writer sets one after the other for one choice: Settings writes the background, then ~0.6 s later the
+    # lock screen's picture and colours. While one of them is pending, the quiet wait is SETTLE_GROUPED, so one pick
+    # is one send.
+    GROUPED = {"org.gnome.desktop.background", "org.gnome.desktop.screensaver"}
+    SETTLE_GROUPED = 0.8
+    # A key that changes more than FLAP_COUNT times in FLAP_WINDOW seconds (two devices putting back their own
+    # value, a program fighting the person) waits FLAP_HOLD seconds before it goes out again.
+    FLAP_COUNT, FLAP_WINDOW, FLAP_HOLD = 5, 60.0, 30.0
+    EXPECT_SECONDS = 10.0
+
+    def __init__(self, on_closed=None, interval: float = 3.0, on_installed=None, on_settings=None) -> None:
         self.last_running: dict[str, float] = {}
         self.current: set[str] = set()
         self.on_closed = on_closed
@@ -171,9 +188,21 @@ class Watcher:
         self._waiting: set[str] = set()       # newer state waits until these are quiet
         self._loop = None
         self._kick = None
-        self._setting_schemas: set[str] = set()
+        self.on_settings = on_settings
+        self.settings_source = None             # tests: their own schemas and an in-memory backend
+        self.settings_backend = None
+        self._setting_keys: dict[str, set[str]] = {}
         self._watched: dict[str, object] = {}
+        self._seen: dict[str, str | None] = {}        # "schema/key" -> its value as last seen here
+        self._expected: dict[str, tuple[str, float]] = {}   # values this service is writing: their echo is not a change
+        self._pending: set[str] = set()
+        self._first = 0.0
         self._setting_kick = None
+        self._flaps: dict[str, deque] = {}
+        self._held: dict[str, float] = {}
+        self._hold_timer = None
+        self._by_person: dict[str, bool] = {}
+        self.idle_time = None               # () -> ms since the person last touched this device, or None (tests set it)
 
     # -- what ran
     def _scan_flatpaks(self, now: float, live: set[str], ran: set[str]) -> None:
@@ -270,39 +299,148 @@ class Watcher:
         seen = self.last_running.get(app)
         return seen is None or time.monotonic() - seen >= QUIET_SECONDS
 
-    # -- synced settings (settings_sync): a change here wakes a cycle, like an install does
-    def watch_settings(self, schemas: set[str]) -> None:
-        self._setting_schemas = set(schemas)
+    # -- synced settings (settings_sync): a change here goes out at once, on its own
+    def watch_settings(self, keys) -> None:
+        """Watch these keys ({schema: keys}; a set of schemas means every key of each)."""
+        self._setting_keys = {schema: set(names) for schema, names in keys.items()} if isinstance(keys, dict) \
+            else {schema: set() for schema in keys}
         if self._loop is not None:
             from gi.repository import GLib
             source = GLib.idle_source_new()
             source.set_callback(lambda *_args: self._watch_settings_now() and False)
             source.attach(self._loop.get_context())
 
+    PERSON_MS = 5000
+
+    def by_person(self, name: str) -> bool:
+        """The last change of ``name`` seen here came while the person was using this device (input in the last 5 s).
+        False when unknown: no idle monitor, or no change seen."""
+        with self._lock:
+            return self._by_person.get(name, False)
+
+    def _idle_ms(self) -> int | None:
+        if self.idle_time is not None:
+            return self.idle_time()
+        try:
+            from gi.repository import Gio, GLib
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            answer = bus.call_sync("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core",
+                                   "org.gnome.Mutter.IdleMonitor", "GetIdletime", None, GLib.VariantType("(t)"),
+                                   Gio.DBusCallFlags.NO_AUTO_START, 500, None)
+            return int(answer.unpack()[0])
+        except Exception:  # noqa: BLE001 - no Mutter (a test, another compositor): unknown
+            return None
+
+    def expect(self, schema: str, key: str, text: str) -> None:
+        """This service is about to write ``text``: the change it causes here is not the person's (no echo)."""
+        with self._lock:
+            self._expected[f"{schema}/{key}"] = (text, time.monotonic() + self.EXPECT_SECONDS)
+
     def _watch_settings_now(self) -> bool:
         from gi.repository import Gio
-        source = Gio.SettingsSchemaSource.get_default()
-        for schema in sorted(self._setting_schemas - set(self._watched)):
+        source = self.settings_source or Gio.SettingsSchemaSource.get_default()
+        for schema in sorted(set(self._setting_keys) - set(self._watched)):
             found = source.lookup(schema, True) if source else None
             if found is None:
                 continue
-            settings = Gio.Settings.new_full(found, None, None)
+            settings = Gio.Settings.new_full(found, self.settings_backend, None)
             settings.connect("changed", self._setting_changed)
             self._watched[schema] = settings
+            # Read every key once: what a change is compared with (GSettings also signals only keys it has read).
+            for key in self._setting_keys[schema] or found.list_keys():
+                if found.has_key(key):
+                    self._seen[f"{schema}/{key}"] = settings.get_value(key).print_(False)
         return True
 
-    def _setting_changed(self, *_args) -> None:
+    def _setting_changed(self, settings, key: str) -> None:
+        schema = settings.props.schema_id
+        keys = self._setting_keys.get(schema)
+        if keys is None or (keys and key not in keys):
+            return
+        name = f"{schema}/{key}"
+        try:
+            text = settings.get_value(key).print_(False)
+        except Exception:  # noqa: BLE001 - a key gone from the schema: nothing to send
+            return
+        now = time.monotonic()
+        with self._lock:
+            if self._seen.get(name) == text:
+                return                          # signalled without a new value (a reset, a whole-folder notice)
+            self._seen[name] = text
+            expected = self._expected.get(name)
+            if expected is not None and (expected[0] == text or now > expected[1]):
+                del self._expected[name]
+                if expected[0] == text and now <= expected[1]:
+                    return                      # the echo of this service's own write
+            idle = self._idle_ms()
+            if idle is None:
+                self._by_person.pop(name, None)
+            else:
+                self._by_person[name] = idle < self.PERSON_MS
+            flaps = self._flaps.setdefault(name, deque(maxlen=self.FLAP_COUNT + 1))
+            flaps.append(now)
+            if len(flaps) > self.FLAP_COUNT and now - flaps[0] < self.FLAP_WINDOW or now < self._held.get(name, 0):
+                if name not in self._held or now >= self._held[name]:
+                    log.info("%s changed %d times in a minute; held for %.0f s", name, len(flaps), self.FLAP_HOLD)
+                    self._held[name] = now + self.FLAP_HOLD
+                self._arm_hold()
+                return
+            if not self._pending:
+                self._first = now
+            self._pending.add(name)
+        self._arm_settle(now)
+
+    def _arm_settle(self, now: float) -> None:
         from gi.repository import GLib
-        if self._setting_kick is None and self._loop is not None:
-            # A slider drag is one change, a second after it settles.
-            self._setting_kick = GLib.timeout_source_new(1000)
-            self._setting_kick.set_callback(self._settings_settled)
-            self._setting_kick.attach(self._loop.get_context())
+        if self._loop is None:
+            return
+        if self._setting_kick is not None:
+            self._setting_kick.destroy()
+        with self._lock:
+            grouped = any(name.split("/", 1)[0] in self.GROUPED for name in self._pending)
+        settle = self.SETTLE_GROUPED if grouped else self.SETTLE
+        delay = max(0.0, min(settle, self._first + self.SETTLE_MAX - now))
+        self._setting_kick = GLib.timeout_source_new(int(delay * 1000))
+        self._setting_kick.set_callback(self._settings_settled)
+        self._setting_kick.attach(self._loop.get_context())
+
+    def _arm_hold(self) -> None:
+        from gi.repository import GLib
+        if self._loop is None or self._hold_timer is not None:
+            return
+        due = min(self._held.values()) - time.monotonic()
+        self._hold_timer = GLib.timeout_source_new(max(0, int(due * 1000)) + 10)
+        self._hold_timer.set_callback(self._hold_over)
+        self._hold_timer.attach(self._loop.get_context())
+
+    def _hold_over(self, *_args) -> bool:
+        self._hold_timer = None
+        now = time.monotonic()
+        with self._lock:
+            over = {name for name, until in self._held.items() if until <= now}
+            for name in over:
+                del self._held[name]
+                self._flaps.pop(name, None)
+            if over:
+                if not self._pending:
+                    self._first = now
+                self._pending |= over           # its newest value goes out once now
+            again = bool(self._held)
+        if over:
+            self._arm_settle(now)
+        if again:
+            self._arm_hold()
+        return False
 
     def _settings_settled(self, *_args) -> bool:
         self._setting_kick = None
-        if self.on_installed:
-            self.on_installed()
+        with self._lock:
+            names, self._pending = self._pending, set()
+        if names:
+            if self.on_settings:
+                self.on_settings(names)
+            elif self.on_installed:
+                self.on_installed()
         return False
 
     # -- the thread

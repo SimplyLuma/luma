@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import socket
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -29,6 +30,8 @@ log = logging.getLogger("luma-connect-sync")
 CATEGORIES = ("apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "wifi", "passwords", "browser")
 PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES}   # the categories that sync today; Wi-Fi, passwords and the browser follow
 DEFAULT_OFF = {"wallpaper"}
+# A TV's home is drawn over the shared wallpaper (luma-shell !644): it follows the other devices' unless turned off.
+DEFAULT_ON_FOR = {("wallpaper", "tv")}
 
 
 def device_class() -> str:
@@ -78,11 +81,16 @@ class Sync:
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
-        self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device, self.devices)
+        self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device,
+                                           lambda: self.devices(fresh=False))   # as of the last cycle: no request per publish
         self.cameras = camera.Cameras(self.engine, self.account, self.local, registration.device, self.devices, self.keystore)
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
         self._watcher = None
         self.events: list[tuple[str, tuple]] = []
+        self._sizes: dict[str, tuple[float, int]] = {}
+        self._settings_lock = threading.Lock()
+        self._listing: dict[str, object] | None = None    # each zone's sequence at the last finished cycle
+        self.listed_seq: int | None = None                  # the Hub sequence the zones were last listed for (list_zones)
         self.last: dict[str, object] = self.local.get("last", {})
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
         if self.apps_api is not None:
@@ -102,7 +110,9 @@ class Sync:
         self._watcher = watcher
         if watcher is not None and hasattr(watcher, "watch_settings"):
             try:
-                watcher.watch_settings(self.system_settings.schemas())
+                watcher.watch_settings(self.system_settings.watched())
+                self.system_settings.expect = getattr(watcher, "expect", None)
+                self.system_settings.by_person = getattr(watcher, "by_person", None)
             except Exception as error:  # noqa: BLE001 - no GSettings here: the 5-minute look still finds changes
                 log.warning("Settings changes aren't watched: %s", error)
 
@@ -114,7 +124,8 @@ class Sync:
     def settings(self) -> dict:
         values = self.local.get("settings", {})
         return {"enabled": values.get("enabled", True),
-                "categories": {name: values.get("categories", {}).get(name, name not in DEFAULT_OFF) for name in CATEGORIES}}
+                "categories": {name: values.get("categories", {}).get(name, name not in DEFAULT_OFF or (name, self.device_class) in DEFAULT_ON_FOR)
+                               for name in CATEGORIES}}
 
     def set_setting(self, *, enabled: bool | None = None, category: str | None = None, on: bool | None = None) -> None:
         values = self.local.get("settings", {})
@@ -145,7 +156,10 @@ class Sync:
     def local_fingerprint(self) -> str:
         """Cheap: what is installed, and the metadata of every closed app's folder. No Hub request."""
         parts = sorted(apps.installed_names())
+        data_on = self.settings()["categories"]["app_data"]
         for app, target in sorted(appdata.targets(self.hub.device).items()):
+            if not data_on or not target.syncs or not self.appdata.enabled(app):
+                continue                    # a folder that never syncs (Steam, an app turned off) is never read
             if self.watcher is None or self.watcher.quiet(app):
                 parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns), sort_keys=True))
                 parts.append(json.dumps(portal_secrets._stamp(target.app)))   # sign-ins change without the synced folder changing
@@ -177,18 +191,38 @@ class Sync:
                 return True
         return False
 
+    def list_zones(self, seq: int) -> None:
+        """The Hub answered a wait with ``seq``: list the zones once for it (service.poller). The settings pass and
+        a light cycle for that sequence use this listing instead of each asking again."""
+        if self.account.activated() and self.last.get("state") == "up_to_date":
+            self.engine.refresh_zones()
+            self.listed_seq = seq
+
+    def _listed_for(self, seq: int | None) -> bool:
+        return seq is not None and self.listed_seq == seq
+
     def cycle(self, *, only_app: str | None = None, remote_seq: int | None = None) -> dict:
         settings = self.settings()
         started = time.time()
+        requests_at_start = self.hub.requests
         if only_app is None and self.idle(remote_seq):
             return self.last
         if not self.account.activated():
             # Off until the person turns it on here: no Hub request, no network at all.
             return self._record("new", "Sync is off on this device.")
         with self.exclusive():
+            if (only_app is None and self._listed_for(remote_seq) and self.last.get("state") == "up_to_date"
+                    and settings["enabled"] and self._only_light_zones_changed()):
+                # The wait's own listing shows only Continue or settings zones moved: no account or zone request.
+                return self._light(listing=self._listed(), seq=remote_seq, started=started, requests_at_start=requests_at_start)
             try:
                 standing = self.account.refresh()
                 seq_at_start = int(self.account.state(fresh=False).get("seq", 0))
+                if standing == "member":
+                    # One listing, after the sequence above: a zone whose newest change this device has already read
+                    # is not asked again (engine.fetch); a change after it raises the sequence and wakes another cycle.
+                    self.engine.refresh_zones()
+                    self.listed_seq = seq_at_start
             except Offline as error:
                 return self._record("offline", str(error))
             except HubError as error:
@@ -197,6 +231,8 @@ class Sync:
                 if error.code == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
                     return self._record("attention", "Sync isn't open to this account yet. Everything on this device stays.",
                                         code="not_enabled")
+                if error.status == 429:
+                    return self._record("syncing", str(error), code="rate_limited")
                 raise
             except SyncStateError as error:
                 return self._record("attention", str(error), code=error.code)
@@ -213,6 +249,13 @@ class Sync:
                 return self._record("paused", "Sync is off on this device.")
             if self.last.get("state") == "new":
                 self._record("syncing", "")         # the first cycle after turning Sync on can take a while
+            self.engine.listing_fresh = True
+            listing = self._listed()
+            if only_app is None and remote_seq is not None and self._only_light_zones_changed():
+                # Another device's Continue session or settings moved the sequence (a Continue snapshot goes out on
+                # every window change): bring the sessions in; settings have their own pass. No apps or app data
+                # pass, no per-app requests: that pass ran ~27 Hub requests on every other device's window change.
+                return self._light(listing=listing, seq=seq_at_start, started=started, requests_at_start=requests_at_start)
             try:
                 self._joins()
                 if settings["categories"]["apps"] and not only_app:
@@ -239,16 +282,64 @@ class Sync:
                 if error.code == "rekey_pending":
                     return self._record("syncing", "Replacing keys after a device was removed.")
                 if error.status == 429:
-                    return self._record("syncing", "Waiting for the Hub.", code="rate_limited")
+                    return self._record("syncing", str(error), code="rate_limited")
                 raise
+            finally:
+                self.engine.listing_fresh = False
             if only_app is None:
+                self._listing = listing
                 # Our own writes raised the sequence; the next cycle sees them once and is then idle.
                 self.local.put("cycle_seq", seq_at_start)
                 self.local.put("cycle_local", self.local_fingerprint())
             if time.time() - self.local.get("pruned", 0) > 86400:
                 self.appdata.prune_versions()
                 self.local.put("pruned", int(time.time()))
-            return self._record("up_to_date", "", seconds=round(time.time() - started, 2))
+            requests = self.hub.requests - requests_at_start
+            if requests > 40:
+                log.info("A full cycle took %d Hub requests in %.1f s", requests, time.time() - started)
+            return self._record("up_to_date", "", seconds=round(time.time() - started, 2), requests=requests)
+
+    def _light(self, *, listing: dict, seq: int, started: float, requests_at_start: int) -> dict:
+        self.engine.listing_fresh = True
+        try:
+            self.sessions.refresh()
+            if self.sessions.take_arrived():
+                self.emit("ContinueOfferChanged")
+        except Offline as error:
+            return self._record("offline", str(error))
+        except HubError as error:
+            if error.status == 429:
+                return self._record("syncing", str(error), code="rate_limited")
+            raise
+        finally:
+            self.engine.listing_fresh = False
+        self.local.put("cycle_seq", seq)
+        self._listing = listing
+        return self._record("up_to_date", "", seconds=round(time.time() - started, 2),
+                            requests=self.hub.requests - requests_at_start)
+
+    def _only_light_zones_changed(self) -> bool:
+        """Every zone with something new since this device last read it is the Continue zone or a settings zone,
+        nothing changed here, and the sequence moved because of one (not a join, a device or a key change)."""
+        if self.idle_local_changed():
+            return False
+        if self._listing is None:
+            return False                    # the first cycle of this process looks at everything
+        light = {self.engine.zone_id(sessions.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
+                                                       for k in ("shared", *settings_sync.CLASSES)}
+        changed = {zone for zone, seq in self._listed().items() if self._listing.get(zone) != seq}
+        changed |= set(self._listing) - set(self._listed())
+        return bool(changed) and changed <= light
+
+    def _listed(self) -> dict[str, object]:
+        return {zone: info.get("seq") for zone, info in self.engine._zones.items()}
+
+    def idle_local_changed(self) -> bool:
+        if self.apps_cycle is not None and self.apps_cycle.has_work():
+            return True
+        if self.waiting_and_quiet():
+            return True
+        return self.local_fingerprint() != self.local.get("cycle_local")
 
     def _cameras(self) -> None:
         """Continuity Camera (camera.py): this device's offer and the asks for it; never fails the cycle."""
@@ -352,15 +443,34 @@ class Sync:
             self.watcher.wait_for(waiting)      # applied when each is quiet, whether or not its close is seen
 
     # ------------------------------------------------------------ settings, appearance, wallpaper, keyboard
-    def sync_settings(self) -> None:
+    # The states a full cycle records for a member device with Sync on: settings may then go out between cycles.
+    SETTINGS_ALONE = {"up_to_date", "syncing"}
+
+    def cycle_settings(self, names: set[str] | None = None, seq: int | None = None) -> dict | None:
+        """Settings alone, without the apps, app data or sessions: a change made here (``names``, "schema/key") or
+        one another device made (None: every category that is on). Runs beside a full cycle, never inside it."""
+        if not self.account.activated() or not self.settings()["enabled"] or self.last.get("state") not in self.SETTINGS_ALONE:
+            return None                     # the full cycle decides first (signed out, paused, removed, offline)
+        categories = self._setting_categories()
+        if names is not None:
+            categories &= self.system_settings.categories_of(names)
+        if not categories:
+            return None
+        # The zones as listed for the sequence the Hub last answered: while that wait is still open nothing changed on
+        # the Hub since, so a change made here goes out with one request (the save) and no second listing.
+        return self.sync_settings(categories, listed=self._listed_for(seq))
+
+    def sync_settings(self, categories: set[str] | None = None, listed: bool = False) -> dict | None:
         try:
-            counts = self.system_settings.run(self._setting_categories())
+            with self._settings_lock:
+                counts = self.system_settings.run(categories if categories is not None else self._setting_categories(), listed=listed)
         except ImportError as error:            # pragma: no cover - an image without PyGObject
             log.warning("Settings don't sync on this device: %s", error)
             return
         if counts["applied"] or counts["sent"]:
             log.info("Settings: %d from other devices, %d sent", counts["applied"], counts["sent"])
         self.local.put("settings_last", {**counts, "at": int(time.time())})
+        return counts
 
     def _remember_devices(self) -> None:
         devices = {d["device"]: {"name": d.get("name", ""), "class": d.get("class", "computer"), "last_seen": d.get("last_seen_at") or 0}
@@ -453,10 +563,10 @@ class Sync:
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
                 "join_requests_held": self.local.get("join_requests_held", 0)}
 
-    def devices(self) -> list[dict]:
+    def devices(self, fresh: bool = True) -> list[dict]:
         if not self.account.activated():
             return []
-        hub = self.account.state()
+        hub = self.account.state(fresh=fresh)
         return [{"device": d["device"], "name": d["name"], "class": d.get("class", "computer"), "state": d["state"],
                  "this_device": d["device"] == self.hub.device, "last_sync": (d.get("last_seen_at") or 0) // 1000 or None}
                 for d in hub["devices"] if d["state"] != "revoked"]
@@ -466,11 +576,21 @@ class Sync:
         for app, target in sorted(appdata.targets(self.hub.device).items()):
             info = self.appdata.info(app)
             out.append({"app": app, "name": target.name or app, "kind": target.kind,
-                        "size": appdata.folder_bytes(target.folder, self.appdata.patterns),
+                        "size": self._size(app, target.folder),
                         "enabled": self.appdata.enabled(app), "denied": appdata.denied(app), "uses_api": False,
                         "state": info.get("state", "waiting"), "last_synced": info.get("last_synced"),
                         "syncs_when_closed": True})
         return out
+
+    SIZE_SECONDS = 600
+
+    def _size(self, app: str, folder: Path) -> int:
+        """An app's synced bytes, read again at most every 10 minutes: Settings asks for the list on every change."""
+        now = time.monotonic()
+        cached = self._sizes.get(app)
+        if cached is None or now - cached[0] > self.SIZE_SECONDS:
+            cached = self._sizes[app] = (now, appdata.folder_bytes(folder, self.appdata.patterns))
+        return cached[1]
 
     def restore(self) -> list[dict]:
         rows = []

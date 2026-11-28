@@ -105,6 +105,7 @@ class Engine:
         self.local = local
         self._zones: dict[str, dict] = {}
         self._keys: dict[tuple[str, int, int], bytes] = {}
+        self.listing_fresh = False          # set by a cycle that listed the zones at its start, for its length
 
     # ------------------------------------------------------------ zones
     def bundle(self):
@@ -126,6 +127,10 @@ class Engine:
         if grown:
             self.local.put("zone_generations", {**seen, **grown})
         return self._zones
+
+    def known(self, label: str) -> dict | None:
+        """The zone as last listed, without asking the Hub."""
+        return self._zones.get(self.zone_id(label))
 
     def zone(self, label: str, create: bool = True, owner: str | None = None) -> dict | None:
         zone = self.zone_id(label)
@@ -211,6 +216,8 @@ class Engine:
         zone = info["zone"]
         changed = []
         after = self.local.token(zone)
+        if self.listing_fresh and isinstance(info.get("seq"), int) and after >= info["seq"]:
+            return changed      # nothing newer in the zone as listed at the start of this cycle
         while True:
             page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=200")
             for row in page["records"]:

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# Test receiver: install into LUMA_CAST_BACKEND_DIRS only, never /usr/share/luma-cast/backends.
+[Backend]
+Name=loopback
+BusName=org.projectluma.Cast1.Backend.Loopback
+Protocols=loopback

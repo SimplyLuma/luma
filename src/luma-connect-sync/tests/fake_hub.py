@@ -404,6 +404,7 @@ class FakeHub:
                            "deleted": bool(record.get("deleted")), "ciphertext": record.get("ciphertext"),
                            "writer": device, "updated_at": int(time.time() * 1000)}
                     zone["records"][record["name"]] = row
+                    zone["seq"] = row["seq"]                # as the Hub does: a zone's newest change
                     saved.append({"name": row["name"], "version": row["version"], "seq": row["seq"]})
                 return 200, {"saved": saved, "conflicts": conflicts}
             if sub == "blobs/check":

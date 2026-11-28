@@ -1,0 +1,5 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MPL-2.0
+from luma_cast.cli import main
+
+raise SystemExit(main())
