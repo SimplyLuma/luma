@@ -6,7 +6,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Name:           gnome-shell
  Version:        50.3
 -Release:        %autorelease
-+Release:        1.luma.223%{?dist}
++Release:        1.luma.224%{?dist}
  Summary:        Window management and application launching for GNOME
  
 -License:        GPL-2.0-or-later
@@ -637,7 +637,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %{_datadir}/glib-2.0/schemas/*.xml
  
  %changelog
-+* Fri Nov 27 2026 Project Luma <builds@project-luma.local> - 50.3-@RELEASE@
++* Fri Nov 27 2026 Project Luma <builds@project-luma.local> - 50.3-1.luma.224
 +- Universal Clipboard: the newest copy reaches the account's other computers
 +  and handhelds through Connect Sync for two minutes; secrets and password
 +  apps stay on the device, and a copy from elsewhere applies only when newer.
