@@ -5,7 +5,7 @@
 
 Name:           luma-glide
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Keyboard and mouse across a person's own Luma devices
 # luma-glide: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
 # MIT OR Apache-2.0; curve25519-dalek and subtle BSD-3-Clause; memchr
