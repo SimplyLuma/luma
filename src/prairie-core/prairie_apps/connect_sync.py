@@ -591,9 +591,10 @@ def source_stamp(environment: dict[str, str] | None = None) -> int:
         pass
     # The Photos catalog (albums, favourites, edits, Recently Deleted): its database and WAL,
     # never -shm, which every reader writes.
-    from .connect_photo_library import catalog_path
+    from .connect_photo_library import catalog_path, trash_folders
     catalog = catalog_path(environment)
-    for path in (catalog, catalog.with_name(catalog.name + "-wal")):
+    # Emptying or restoring from a Trash changes only the folder itself.
+    for path in (catalog, catalog.with_name(catalog.name + "-wal"), *trash_folders(environment)):
         try:
             newest = max(newest, path.stat().st_mtime_ns)
         except OSError:
@@ -1171,9 +1172,10 @@ class LocalChanges:
         from .connect_tide import source_marker
         found = [(directory, None) for directory in source_directories(self.environment)]
         found.append((library_directory(self.environment) / "Screenshots", None))
-        from .connect_photo_library import catalog_path
+        from .connect_photo_library import catalog_path, trash_folders
         catalog = catalog_path(self.environment)
         found.append((catalog.parent, frozenset({catalog.name, catalog.name + "-wal"})))
+        found += [(folder, None) for folder in trash_folders(self.environment)]
         try:
             marker = source_marker(self.environment)
             found.append((marker.parent, marker.name))
