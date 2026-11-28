@@ -1197,9 +1197,10 @@ class LocalChanges:
 
 
 def _local_pushes(environment: dict[str, str] | None, stream, stop, monitor=None,
-                  refresh_seconds: float = 30.0) -> None:
+                  refresh_seconds: float = 30.0, stamp=None) -> None:
     """Push local edits from inside the watch process: --debounce 2 and the
     --spacing 15 budget, as the push service does."""
+    stamp = stamp or (lambda: source_stamp(environment))
     try:
         monitor = monitor or LocalChanges(environment)
     except OSError as error:
@@ -1207,15 +1208,21 @@ def _local_pushes(environment: dict[str, str] | None, stream, stop, monitor=None
         return
     delay = 60.0
     pending = False
+    # A sync opens the Notes store too (SQLite makes and removes its -wal and
+    # -shm files): an event that left the sources as the last push did is not
+    # an edit, or every push would start the next one.
+    last = stamp()
     while not stop.is_set():
         monitor.refresh()
-        pending = monitor.wait(refresh_seconds) or pending
+        if monitor.wait(refresh_seconds) and stamp() != last:
+            pending = True
         if not pending or stop.is_set():
             continue
         try:
             push(environment=environment, out=stream, debounce=LOCAL_DEBOUNCE_SECONDS,
                  spacing=LOCAL_SPACING_SECONDS)
             pending, delay = False, 60.0
+            last = stamp()
         except AuthorisationError as error:
             print(f"luma-connect-sync: {error}", file=sys.stderr)
             return
