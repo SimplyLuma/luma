@@ -2,7 +2,7 @@
 # Private experiment only. No composed pin or enabled service until Class D gates.
 Name:           luma-continuity
 Version:        0.1.0
-Release:        0.69.experiment%{?dist}
+Release:        0.70.experiment%{?dist}
 Summary:        Luma Connect experimental native device boundary
 License:        Apache-2.0
 BuildArch:      noarch
@@ -139,6 +139,11 @@ node shell/test-notification-export.mjs
 %{_datadir}/icons/hicolor/scalable/actions/lumaui-external-link-symbolic.svg
 
 %changelog
+* Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.70.experiment
+- Connect redesign: an account page, an overview of what syncs to each
+  device, and a page for every device; LumaUI's external-link glyph ships
+  with Connect until the Prairie theme carries it.
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-0.69.experiment
 - Callers are held by their pidfd; a ProcessFD the bus names but doesn't
   deliver is refused; only a bus that offers none falls back to the pid and
