@@ -1,0 +1,273 @@
+{
+ "app": "tv-clock",
+ "title": "Clock on TV",
+ "about": "Clock (prairie_apps/clock.py) in TV posture (prairie_apps/clock_tv.py) through LumaUI's TV parts, against the Design Center's TV mockup at 1920x1080. The fixture (tools/lumaui-conform/fixtures/clock_tv.py) runs Clock's own in-memory sample (tests/fixtures/clock-tv.json) at a pinned time. The timer's ring is a drawing and is left out on both sides. Dark only.",
+ "spec": {
+  "root": "design-center",
+  "url": "mockups/luma-tv-clock.html",
+  "window": "#stage",
+  "ready": "#nav",
+  "viewport": {
+   "width": 1920,
+   "height": 1080
+  },
+  "clock": "2026-09-25T16:11:47",
+  "exclude": [
+   ".room",
+   "#clock",
+   ".tv-toast",
+   ".ring"
+  ]
+ },
+ "gtk": {
+  "module": "clock_tv",
+  "pythonpath": [
+   "tools/lumaui-conform/fixtures"
+  ],
+  "app_id": "org.projectluma.Clock",
+  "env": {
+   "LUMA_POSTURE": "tv",
+   "GSETTINGS_BACKEND": "memory",
+   "LUMAUI_CONFORM_IGNORE_FADE": "1",
+   "LUMA_TV_IDLE_MS": "0",
+   "LUMA_CLOCK_FIXTURE": "{run}/fixtures/clock-tv.json",
+   "LUMA_CLOCK_NOW": "2026-09-25T16:11:47-07:00",
+   "LUMA_CLOCK_CAPTURE_TIME": "1",
+   "XDG_DATA_HOME": "{run}/fixtures/clock-v70-data",
+   "LUMAUI_CONFORM_GSETTINGS": "[[\"org.gnome.desktop.background\", \"picture-uri\", \"'file://{run}/fixtures/room-prism.png'\"], [\"org.gnome.desktop.background\", \"picture-uri-dark\", \"'file://{run}/fixtures/room-prism.png'\"]]"
+  },
+  "monitor": "1920x1080",
+  "fixtures": [
+   "tests/fixtures/clock-tv.json",
+   "tests/fixtures/clock-v70-data",
+   "tests/fixtures/tv/room-prism.png"
+  ],
+  "exclude": [
+   ".tv-cluster",
+   ".ck-tv-ring"
+  ]
+ },
+ "pairs": [],
+ "states": [
+  {
+   "name": "world",
+   "about": "World: the time here, five cities and Add a city; the remote on the World tab",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ckState('world')",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CLOCK_STATE": "world"
+     }
+    }
+   ]
+  },
+  {
+   "name": "add",
+   "about": "Add a city: the sheet, the field focused, five suggestions",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ckState('add')",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CLOCK_STATE": "add"
+     }
+    }
+   ]
+  },
+  {
+   "name": "remove",
+   "about": "OK on New York: the remove question dropped above its card",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ckState('remove')",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CLOCK_STATE": "remove"
+     }
+    }
+   ]
+  },
+  {
+   "name": "alarms",
+   "about": "Alarms: the next alarm, New alarm, three alarms with their switches",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ckState('alarms')",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CLOCK_STATE": "alarms"
+     }
+    }
+   ]
+  },
+  {
+   "name": "edit",
+   "about": "Wake up's editor: wheels, days, Label, Snooze, Hold to Delete, Cancel, Save",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ckState('edit')",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CLOCK_STATE": "edit"
+     }
+    }
+   ]
+  },
+  {
+   "name": "new",
+   "about": "New alarm's editor at 7:00 AM",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ckState('new')",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CLOCK_STATE": "new"
+     }
+    }
+   ]
+  },
+  {
+   "name": "empty",
+   "about": "No alarms: LumaUI's empty state",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ckState('empty')",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CLOCK_STATE": "empty"
+     }
+    }
+   ]
+  },
+  {
+   "name": "sw",
+   "about": "Stopwatch stopped at 1:24.56 with three laps",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ckState('sw')",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CLOCK_STATE": "sw"
+     }
+    }
+   ]
+  },
+  {
+   "name": "timer",
+   "about": "Timer ready at five minutes, the quick timers",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ckState('timer')",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CLOCK_STATE": "timer"
+     }
+    }
+   ]
+  },
+  {
+   "name": "timer-run",
+   "about": "Timer running: 3:42 left, rings at 4:15 PM, Pause focused",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ckState('timer-run')",
+     "wait": 600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CLOCK_STATE": "timer-run"
+     }
+    }
+   ]
+  },
+  {
+   "name": "idle",
+   "about": "The calm view: the time, the date, the cities in a line",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "ckState('idle')",
+     "wait": 1600
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CLOCK_STATE": "idle"
+     }
+    }
+   ]
+  }
+ ]
+}
