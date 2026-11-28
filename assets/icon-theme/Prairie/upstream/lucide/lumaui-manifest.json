@@ -1199,6 +1199,15 @@
       "gtk_symbolic_sha256": "9af31ef76bf623b0b99885e55a32796db5b2f3f51619b655d55e11c0eb35e1f1"
     },
     {
+      "lucide": "images",
+      "icon": "lumaui-images-symbolic",
+      "source": "upstream/lucide/lumaui/images.svg",
+      "sha256": "7f2d8fd7aae1b8c5001da787ee880e8b3ae20165ebc1c5420fa112dc45c24f78",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "ad6e12f77b112cbf251a859ab69d62a0cba452a1e99c331ca61261b8b0859069",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/images.svg"
+    },
+    {
       "lucide": "inbox",
       "icon": "lumaui-inbox-symbolic",
       "source": "upstream/lucide/lumaui/inbox.svg",
@@ -3029,6 +3038,14 @@
       "source": "upstream/lucide/status/wifi-zero-symbolic.svg",
       "sha256": "6c4d19f5e92b43b238419fab3b086fffb9ad18bf49527f1fd01bfb3bc6406f05",
       "derivation": "Lucide 1.48.0 wifi-zero (upstream/lucide/status/wifi-zero.svg) adapted by import-lumaui-icons.py; named outside lumaui-, which the desktop toolkit pins, for the Shell status glyphs.",
+      "license": "upstream/lucide/LICENSE.txt"
+    },
+    {
+      "name": "sd-card",
+      "icon": "lumaui-sd-card-symbolic",
+      "source": "upstream/lucide/derived/sd-card.svg",
+      "sha256": "55d81bc3262eaafc179ed219ca74bc89490ff344382c8d4e274d769f9473a535",
+      "derivation": "Lucide 1.48.0 card-sim outline with its cut corner moved to the left and three contact strokes in place of the chip, as the Design Center's TV mockups draw a memory card; Lucide has no SD card glyph.",
       "license": "upstream/lucide/LICENSE.txt"
     }
   ]

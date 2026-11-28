@@ -19,6 +19,11 @@ the home's padding while focused; its clock never moves.
 `TvActionBar` is the TV action bar (tv.action_bar): the desktop's floating bar
 grown for the couch, centred on the bottom safe line, its items quiet until the
 remote reaches one (then the key).
+`TvTransportBar` is a full-screen activity's bar (tv.transport): the action bar
+grown to two rows, where you are (title, a quiet note, a track, a count) over
+what you can do; it comes up on demand and can grow a section on top.
+`TvPick` is a picker pill (what a list shows) and `TvDrop` the list of choices
+it drops under itself (tv.drop).
 """
 from __future__ import annotations
 
@@ -28,12 +33,13 @@ from typing import Sequence
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gio, Gtk  # noqa: E402
+from gi.repository import GLib, Gio, Gtk, Pango  # noqa: E402
 
 from . import icons  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 
-__all__ = ["TvTopBar", "TvTab", "TvButton", "TvField", "TvSwitchRow", "TvActionBar", "top_bars"]
+__all__ = ["TvTopBar", "TvTab", "TvButton", "TvField", "TvSwitchRow", "TvActionBar", "TvTransportBar", "TvPick",
+           "TvDrop", "top_bars"]
 
 TV = tokens.TV
 # Every TV bar alive, for TvFocus to adopt its cluster.
@@ -457,3 +463,234 @@ class TvActionBar(Gtk.Box):
                 found.append(child)
             child = child.get_next_sibling()
         return found
+
+
+def _ab_item(label: str = "", *, icon: str | Gtk.Widget | None = None, label_for: str = "") -> Gtk.Box:
+    """An action bar item: an icon (a glyph name or a widget), a label or both."""
+    item = Gtk.Box(valign=Gtk.Align.CENTER, accessible_role=Gtk.AccessibleRole.BUTTON)
+    item.add_css_class("tv-ab-item")
+    if not label:
+        item.add_css_class("tv-ab-icon")
+    inner = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, hexpand=True)
+    item.icon = icons.image(icon) if isinstance(icon, str) else icon
+    if item.icon is not None:
+        inner.append(item.icon)
+    item.label = Gtk.Label(label=label, visible=bool(label))
+    inner.append(item.label)
+    item.append(inner)
+    item.update_property([Gtk.AccessibleProperty.LABEL], [label or label_for])
+    item.set_tv_focus = lambda on, i=item: _set(i, "tv-key", on)
+    item.set_on = lambda on, i=item: _set(i, "tv-ab-on", on)
+    return item
+
+
+class TvTransportBar(Gtk.Box):
+    """A full-screen activity's bar: the action bar grown to two rows (tv.transport).
+
+    The top row says where you are: a title, a quiet note, then whatever the
+    activity adds (`set_status`), a track when there is one, and a count or a
+    time. The row under it holds the items, centred. With a track the bar spans
+    the safe width; without one it is as wide as it needs, at least `min_width`.
+    `set_section(widget)` grows the bar a section on top of both rows (Photos'
+    Where it lives). It is down until `set_shown(True)`: it rises and fades in,
+    and leaves the same way. Place it with `stage.place(bar, **TvTransportBar.PIN)`.
+
+        bar = TvTransportBar("Slideshow")
+        bar.set_title("Writing at home"); bar.set_note("Saturday 22 August"); bar.set_time("1 of 35")
+        focus_item = bar.add_item(icon=MediaGlyph("play", 44, filled=True), main=True, label_for="Play")
+    """
+
+    __gtype_name__ = "LumaUITvTransportBar"
+
+    PIN = {"bottom": TV["action_bar"]["bottom"], "left": TV["layout"]["safe_x"], "right": TV["layout"]["safe_x"]}
+
+    def __init__(self, label: str = "") -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.END, halign=Gtk.Align.CENTER,
+                         accessible_role=Gtk.AccessibleRole.TOOLBAR)
+        for name in ("tv-ab", "tv-bar", "tv-transport"):
+            self.add_css_class(name)
+        if label:
+            self.update_property([Gtk.AccessibleProperty.LABEL], [label])
+        self.section_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)
+        self.section_slot.add_css_class("tv-transport-section")
+        self.top = Gtk.Box(valign=Gtk.Align.CENTER)
+        self.top.add_css_class("tv-ab-row")
+        self.top.add_css_class("tv-transport-top")
+        self.title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, valign=Gtk.Align.CENTER)
+        self.title.add_css_class("tv-transport-title")
+        self.note = Gtk.Label(xalign=0, valign=Gtk.Align.CENTER, visible=False)
+        self.note.add_css_class("tv-transport-note")
+        self.spacer = Gtk.Box(hexpand=True)
+        self.status = Gtk.Box(valign=Gtk.Align.CENTER, visible=False)
+        self.track = Gtk.Box(hexpand=True, valign=Gtk.Align.CENTER, visible=False, overflow=Gtk.Overflow.HIDDEN)
+        self.track.add_css_class("tv-transport-track")
+        self.track.add_css_class("tv-well")
+        self.fill = Gtk.Box(halign=Gtk.Align.START)
+        self.fill.add_css_class("tv-transport-fill")
+        self.track.append(self.fill)
+        self.time = Gtk.Label(valign=Gtk.Align.CENTER, visible=False)
+        self.time.add_css_class("tv-transport-time")
+        for part in (self.title, self.note, self.spacer, self.status, self.track, self.time):
+            self.top.append(part)
+        self.acts = Gtk.Box(halign=Gtk.Align.CENTER)
+        self.acts.add_css_class("tv-ab-row")
+        for part in (self.section_slot, self.top, self.acts):
+            self.append(part)
+        self._fraction = 0.0
+        self.shown = False
+        self.set_opacity(0.0)
+        self.set_can_target(False)
+        self.connect("map", lambda *_a: self._layout_track())
+
+    # where you are
+    def set_title(self, text: str) -> None:
+        self.title.set_label(text)
+
+    def set_note(self, text: str) -> None:
+        self.note.set_label(text)
+        self.note.set_visible(bool(text))
+
+    def set_time(self, text: str) -> None:
+        self.time.set_label(text)
+        self.time.set_visible(bool(text))
+
+    def set_status(self, widget: Gtk.Widget | None) -> None:
+        while child := self.status.get_first_child():
+            self.status.remove(child)
+        if widget is not None:
+            self.status.append(widget)
+        self.status.set_visible(widget is not None)
+
+    def set_track(self, fraction: float | None) -> None:
+        """A track filled to `fraction` (0 to 1); None has no track (the bar is as wide as it needs)."""
+        has = fraction is not None
+        self.track.set_visible(has)
+        self.spacer.set_visible(not has)
+        self.set_halign(Gtk.Align.FILL if has else Gtk.Align.CENTER)
+        (self.add_css_class if has else self.remove_css_class)("tv-transport-wide")
+        self._fraction = max(0.0, min(1.0, fraction or 0.0))
+        self._layout_track()
+
+    def _layout_track(self) -> None:
+        width = self.track.get_width()
+        if width <= 0:
+            GLib.idle_add(lambda: (self.track.get_width() > 0 and self._apply_fill(), False)[1])
+            return
+        self._apply_fill()
+
+    def _apply_fill(self) -> None:
+        self.fill.set_size_request(int(round(self.track.get_width() * self._fraction)), -1)
+
+    def set_section(self, widget: Gtk.Widget | None) -> None:
+        """Grow the bar a section above both rows (None takes it away)."""
+        while child := self.section_slot.get_first_child():
+            self.section_slot.remove(child)
+        if widget is not None:
+            self.section_slot.append(widget)
+        self.section_slot.set_visible(widget is not None)
+
+    # what you can do
+    def add_item(self, label: str = "", *, icon: str | Gtk.Widget | None = None, label_for: str = "",
+                 round: bool = False, main: bool = False) -> Gtk.Box:
+        """An item in the lower row; `round` is the 76 round button, `main` the 96 one (play)."""
+        item = _ab_item(label, icon=icon, label_for=label_for)
+        if round:
+            item.add_css_class("tv-ab-round")
+        if main:
+            item.add_css_class("tv-ab-main")
+        self.acts.append(item)
+        return item
+
+    def add_divider(self) -> Gtk.Widget:
+        divider = Gtk.Box(valign=Gtk.Align.CENTER, accessible_role=Gtk.AccessibleRole.SEPARATOR)
+        divider.add_css_class("tv-ab-divider")
+        self.acts.append(divider)
+        return divider
+
+    def clear_items(self) -> None:
+        while child := self.acts.get_first_child():
+            self.acts.remove(child)
+
+    def set_shown(self, shown: bool) -> None:
+        """Up (rises 40 and fades in) or down; it takes no pointer while down."""
+        if shown == self.shown:
+            return
+        self.shown = shown
+        self.set_can_target(shown)
+        from .tv_stage import tv_fade
+        tv_fade(self, 1.0 if shown else 0.0, TV["transport"]["fade_ms"])
+
+
+class TvPick(Gtk.Box):
+    """A picker pill: what a list is showing (a glyph and words, a chevron); OK drops a `TvDrop` under it."""
+
+    __gtype_name__ = "LumaUITvPick"
+
+    def __init__(self, label: str = "", *, icon: str | None = None) -> None:
+        super().__init__(valign=Gtk.Align.CENTER, accessible_role=Gtk.AccessibleRole.COMBO_BOX)
+        for name in ("tv-pick", "tv-well"):
+            self.add_css_class(name)
+        self.icon = icons.image(icon) if icon else Gtk.Image(visible=False)
+        self.icon.add_css_class("tv-pick-icon")
+        self.label = Gtk.Label(label=label)
+        self.chevron = icons.image("chevron-down")
+        self.chevron.add_css_class("tv-pick-chevron")
+        for part in (self.icon, self.label, self.chevron):
+            self.append(part)
+        self.update_property([Gtk.AccessibleProperty.LABEL], [label])
+
+    def set_choice(self, label: str, icon: str | None = None) -> None:
+        self.label.set_label(label)
+        if icon:
+            self.icon.set_from_icon_name(icons.icon_name(icon))
+        self.icon.set_visible(bool(icon))
+        self.update_property([Gtk.AccessibleProperty.LABEL], [label])
+
+    def set_tv_focus(self, on: bool) -> None:
+        _set(self, "tv-key", on)
+        _set(self, "tv-well", not on)
+
+
+class TvDrop(Gtk.Box):
+    """The choices a picker drops under itself (tv.drop): options with a glyph, words, a count and a
+    tick on the one in use, in groups split by a line. The remote walks them with Up and Down; OK
+    chooses, Back closes. Place it under its picker: `stage.place(drop, left=x, top=y)`."""
+
+    __gtype_name__ = "LumaUITvDrop"
+
+    def __init__(self) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.START, valign=Gtk.Align.START,
+                         accessible_role=Gtk.AccessibleRole.LIST_BOX)
+        for name in ("tv-drop", "tv-bar"):
+            self.add_css_class(name)
+        self.options: list[Gtk.Box] = []
+
+    def add_option(self, label: str, *, icon: str | None = None, count: str = "", selected: bool = False) -> Gtk.Box:
+        row = Gtk.Box(accessible_role=Gtk.AccessibleRole.OPTION)
+        row.add_css_class("tv-drop-opt")
+        lead = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        lead.add_css_class("tv-drop-ic")
+        if icon:
+            lead.append(icons.image(icon))
+        row.append(lead)
+        words = Gtk.Label(label=label, xalign=0, hexpand=True)
+        row.append(words)
+        if count:
+            number = Gtk.Label(label=count)
+            number.add_css_class("tv-drop-n")
+            row.append(number)
+        tick = icons.image("check")
+        tick.add_css_class("tv-drop-tick")
+        tick.set_opacity(1.0 if selected else 0.0)
+        row.append(tick)
+        row.update_property([Gtk.AccessibleProperty.LABEL], [label])
+        row.update_state([Gtk.AccessibleState.SELECTED], [int(selected)])
+        row.set_tv_focus = lambda on, r=row: _set(r, "tv-key", on)
+        self.append(row)
+        self.options.append(row)
+        return row
+
+    def add_separator(self) -> None:
+        line = Gtk.Box(accessible_role=Gtk.AccessibleRole.SEPARATOR)
+        line.add_css_class("tv-drop-sep")
+        self.append(line)

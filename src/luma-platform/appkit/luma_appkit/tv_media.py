@@ -57,7 +57,7 @@ from . import lumaui_tokens as tokens  # noqa: E402
 
 __all__ = [
     "TvCover", "TvTransportButton", "TvNowPlayingPill", "TvEqualizer", "TvProgress", "TvRoom", "TvSlide", "TvGrid",
-    "cover_size", "room_pixels", "box_blur", "grade", "hue_sleeve_pixels", "hues_for",
+    "cover_size", "room_pixels", "box_blur", "grade", "grade_matrix", "hue_sleeve_pixels", "hues_for",
 ]
 
 TV = tokens.TV
@@ -257,6 +257,22 @@ def _lift_ms() -> int:
 
 # ── Covers ───────────────────────────────────────────────────────────────────
 
+def grade_matrix(saturation: float = 1.0, brightness: float = 1.0) -> tuple[Graphene.Matrix, Graphene.Vec4]:
+    """CSS `saturate(s) brightness(b)` as a GSK colour matrix and offset (sRGB, as browsers apply
+    filter functions): for `Gtk.Snapshot.push_color_matrix`."""
+    s, b = saturation, brightness
+    rows = ((0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s),
+            (0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s),
+            (0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s))
+    # Graphene's colour matrix multiplies a column vector by the transpose of the
+    # array as written (row-major): each written row is one input channel.
+    values = [rows[0][0] * b, rows[1][0] * b, rows[2][0] * b, 0.0,
+              rows[0][1] * b, rows[1][1] * b, rows[2][1] * b, 0.0,
+              rows[0][2] * b, rows[1][2] * b, rows[2][2] * b, 0.0,
+              0.0, 0.0, 0.0, 1.0]
+    return Graphene.Matrix().init_from_float(values), Graphene.Vec4().init(0, 0, 0, 0)
+
+
 class TvCover(_UnitFollower, Gtk.Widget):
     """A cover: art (square, portrait or landscape) and an optional caption under it.
 
@@ -264,6 +280,11 @@ class TvCover(_UnitFollower, Gtk.Widget):
     sleeve from `hues` (and `name` on it, as a playlist's). `width` (TV units)
     overrides the shape's width, for a hero or a page's large sleeve; `radius`
     the corner. `set_tv_focus(True)` lifts it 1.08 with a white ring on the art.
+
+    `add_overlay(widget)` lays a widget over the art (a badge, a mark, a scrim),
+    placed by its own halign, valign and margins, clipped to the art's corners
+    and lifted with it. `set_grade(saturation, brightness)` grades the picture
+    only (never the ring, the shadow or an overlay): a photograph out of reach.
     """
 
     __gtype_name__ = "LumaUITvCover"
@@ -287,6 +308,8 @@ class TvCover(_UnitFollower, Gtk.Widget):
         self._scale, self._focus, self._focused = 1.0, 0.0, False
         self._animation: Adw.Animation | None = None
         self._reveal, self._reveal_animation = 1.0, None  # the picture's cross-fade over its placeholder
+        self._overlays: list[Gtk.Widget] = []
+        self._grade: tuple[float, float] | None = None
         self.name_label = self._label(name, "tv-cover-name", wrap=True) if name else None
         self.title_label = self._label(title, "tv-caption") if title is not None else None
         self.subtitle_label = self._label(subtitle, "tv-caption-meta") if subtitle is not None else None
@@ -328,6 +351,20 @@ class TvCover(_UnitFollower, Gtk.Widget):
         if subtitle is not None and self.subtitle_label is not None:
             self.subtitle_label.set_label(subtitle)
 
+    def add_overlay(self, widget: Gtk.Widget) -> Gtk.Widget:
+        """Lay `widget` over the art, placed by its halign, valign and margins (FILL covers it)."""
+        widget.set_parent(self)
+        self._overlays.append(widget)
+        self.queue_resize()
+        return widget
+
+    def set_grade(self, saturation: float = 1.0, brightness: float = 1.0) -> None:
+        """Grade the picture (CSS saturate() then brightness()); 1, 1 is the picture as it is."""
+        grade = None if (saturation, brightness) == (1.0, 1.0) else (float(saturation), float(brightness))
+        if grade != self._grade:
+            self._grade = grade
+            self.queue_draw()
+
     def set_tv_focus(self, on: bool) -> None:
         if on == self._focused:
             return
@@ -360,10 +397,11 @@ class TvCover(_UnitFollower, Gtk.Widget):
 
     def do_dispose(self) -> None:
         self._cancel()
-        for label in (self.name_label, self.title_label, self.subtitle_label):
+        for label in (self.name_label, self.title_label, self.subtitle_label, *self._overlays):
             if label is not None and label.get_parent() is self:
                 label.unparent()
         self.name_label = self.title_label = self.subtitle_label = None
+        self._overlays = []
 
     def do_get_request_mode(self) -> Gtk.SizeRequestMode:
         return Gtk.SizeRequestMode.CONSTANT_SIZE
@@ -392,6 +430,8 @@ class TvCover(_UnitFollower, Gtk.Widget):
             inner = max(1, int(art_w - 2 * inset))
             nat = min(self.name_label.measure(Gtk.Orientation.VERTICAL, inner)[1], int(art_h - 2 * inset))
             self.name_label.allocate(inner, max(1, nat), -1, _at(inset, art_h - inset - nat))
+        for overlay in self._overlays:
+            overlay.allocate(int(round(art_w)), int(round(art_h)), -1, None)
         y = art_h + MEDIA["cover"]["caption_gap"] * u
         for label in (self.title_label, self.subtitle_label):
             if label is None:
@@ -476,10 +516,16 @@ class TvCover(_UnitFollower, Gtk.Widget):
             ratio = texture.get_width() / max(1.0, target.get_width() * self._scale)
             if self._reveal < 0.999:
                 snapshot.push_opacity(self._reveal)
+            if self._grade is not None:
+                snapshot.push_color_matrix(*grade_matrix(*self._grade))
             snapshot.append_scaled_texture(texture, Gsk.ScalingFilter.TRILINEAR if ratio > 1.6
                                            else Gsk.ScalingFilter.LINEAR, target)
+            if self._grade is not None:
+                snapshot.pop()
             if self._reveal < 0.999:
                 snapshot.pop()
+        for overlay in self._overlays:
+            self.snapshot_child(overlay, snapshot)
         snapshot.pop()
         for label in (self.name_label, self.title_label, self.subtitle_label):
             if label is not None:

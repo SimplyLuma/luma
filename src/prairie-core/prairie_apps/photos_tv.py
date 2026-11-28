@@ -1,237 +1,502 @@
 # SPDX-License-Identifier: Apache-2.0
 """Photos on a television: the same app, browsed from the sofa with a remote.
 
-Design: the tv-luma/ Photos board and its handoff (9 Nov 2026). Terminal keeps
-its subject on screen and hides its rail; Photos hides everything, because the
-television is where photographs want to be.
+Design: Design Center mockups/luma-tv-photos.html (9 Nov 2026), on the shared TV
+system (mockups/tv/): the top strip, the key material for focus, covers, the
+transport bar. What each desktop part became:
 
-* Days are rows, photographs are columns: Left/Right walk a day, Up/Down change
-  day. The day you stand in grows and shows its full header; the rest go quiet.
+* The sidebar is the strip's tabs: Library, Favourites, People, Places, Albums,
+  Where they live. Moving along the strip opens the page; Up from the first row
+  returns to it.
+* No search: the destinations are the search, and the Library's picker
+  (Everywhere, On <a source>, Only on <a source out of reach>) says where to
+  look. [ and ] (a remote's channel keys) step it from anywhere on the page.
+* Days are rows, photographs are columns. The day you stand in shows its full
+  header (date, place, count, out of reach); the others are quiet. The room
+  takes its colour from the focused photograph.
 * Reachability is the subject. A photograph whose copies are all out of reach
-  stays in the grid, dimmed and badged with where it lives, and every count says
-  how many. Every number is derived from the photographs' copies, never stored.
-* The rail is every destination flattened: Library, smart albums, albums,
-  places, "Only on <a source that is out of reach>", "Where they live".
-* The viewer is full bleed and contain; its chrome leaves after four seconds.
-  One write: favourite. No delete, no album editing, no adjustments.
-* The slideshow skips what it cannot open, and says how many first.
-* No search field: the destinations are the search.
+  stays, dimmed and badged with where it lives; every count says how many. One
+  availability index decides it; nothing is written down twice.
+* The viewer is full bleed and contain, never cover. Its bar is the shared
+  transport (where you are over what you can do): any press shows it for 4 s;
+  Up, M or a held OK puts the remote in it (Favourite, Where it lives |
+  Slideshow). Where it lives grows the bar and the photograph takes the room
+  above it. A short OK on the picture is Favourite, the one write.
+* No edit, share or delete: Photos browses, Darkroom develops.
+* The slideshow says what it will skip before it starts, shows only what it can
+  open, and pauses; its drift stays inside the contained frame.
+* Left alone on a page, the screen becomes the day's photographs, one at a time,
+  whole, with only where and when and the clock.
 """
 from __future__ import annotations
 
 import threading
+from collections import Counter
 from datetime import datetime
+from pathlib import Path
 
 import gi
 
 gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, GLib, Graphene, Gtk, Pango  # noqa: E402
+gi.require_version("Gsk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
+from luma_appkit import icons  # noqa: E402
 from luma_appkit import lumaui_tokens  # noqa: E402
+from luma_appkit.media_transport import MediaGlyph  # noqa: E402
 from luma_appkit.tv_focus import TvFocus  # noqa: E402
-from luma_appkit.tv_media import TvSlide  # noqa: E402
-from luma_appkit.tv_parts import TvTopBar  # noqa: E402
-from luma_appkit.tv_stage import TvStage, add_tv_style  # noqa: E402
+from luma_appkit.tv_idle import TvIdle  # noqa: E402
+from luma_appkit.tv_media import TvCover, TvRoom, TvSlide, grade_matrix  # noqa: E402
+from luma_appkit.tv_parts import TvButton, TvDrop, TvPick, TvTab, TvTopBar, TvTransportBar  # noqa: E402
+from luma_appkit.tv_stage import TvStage, add_tv_style, tv_fade, tv_material  # noqa: E402
+from luma_appkit.tv_toast import TvToast  # noqa: E402
 
-from .photos_content import decode_photo  # noqa: E402
 from .photos_state import source_from_environment  # noqa: E402
 
-# Ten-foot measures and colours (TV units on a 1920x1080 stage): tv.photos in
-# config/shared/design-tokens.json.
-T = lumaui_tokens.TV["photos"]
-SAFE_X, CONTENT_TOP = lumaui_tokens.TV["layout"]["safe_x"], T["content_top"]
-DAY_TILE, QUIET_TILE, GAP = tuple(T["day_tile"]), tuple(T["quiet_tile"]), T["gap"]
-GRID_COLUMNS, GRID_TILE, GRID_GAP = T["grid_columns"], tuple(T["grid_tile"]), T["grid_gap"]
-RAIL_H, CHROME_SECONDS, SLIDE_SECONDS, INFO_PANEL = T["rail_height"], T["chrome_seconds"], T["slide_seconds"], T["info_panel"]
+TV = lumaui_tokens.TV
+SAFE_X = TV["layout"]["safe_x"]
+
+# Photos' own measures (TV units on the 1920x1080 stage), the mockup's: the head of
+# the page, the day rows and the grid, the source cards, the viewer's Where it
+# lives, the slideshow's panel and captions, the idle view.
+TOOLS_TOP, TOOLS_HEIGHT = 166, 66
+SCROLL_TOP, SCROLL_PAD = 236, 40
+DAY_GAP, HEAD_HEIGHT, HEAD_GAP, STRIP_GAP = 46, 44, 18, 36
+GRID_COLUMNS, GRID_ROW_GAP = 4, 48
+SOURCES_TOP, SOURCES_GAP, SOURCE_NOTE_TOP = 276, 28, 744
+WHERE_HEIGHT = 228
+WHERE_BAR = 514          # the bar grown by Where it lives, from the screen's foot: the photograph stops there
+PEEK = 207               # a strip slides only as far as the focused photograph needs, with this much of the next
+SLIDE_SECONDS, CHROME_SECONDS, IDLE_SECONDS, CALM_SECONDS = 6.0, 4, 60, 9.0
+SHEET_WIDTH = 1080
+GONE_GRADE = (0.28, 0.42)        # grayscale(.72) brightness(.42): out of reach, never hidden
+GONE_VIEW_GRADE = (0.28, 0.46)   # the viewer's thumbnail of one out of reach
+
 OK_KEYS = (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter, Gdk.KEY_Select)
-PLAY_KEYS = (Gdk.KEY_AudioPlay, Gdk.KEY_AudioPause, Gdk.KEY_p, Gdk.KEY_P)
+BACK_KEYS = (Gdk.KEY_Escape, Gdk.KEY_Back, Gdk.KEY_BackSpace)
+PLAY_KEYS = (Gdk.KEY_AudioPlay, Gdk.KEY_AudioPause, Gdk.KEY_p, Gdk.KEY_P, Gdk.KEY_space)
+MENU_KEYS = (Gdk.KEY_Menu, Gdk.KEY_MenuKB, Gdk.KEY_m, Gdk.KEY_M)
+INFO_KEYS = (Gdk.KEY_i,)
+ARROWS = {Gdk.KEY_Left: "left", Gdk.KEY_Right: "right", Gdk.KEY_Up: "up", Gdk.KEY_Down: "down"}
+
+TABS = (("lib", "Library"), ("fav", "Favourites"), ("people", "People"), ("places", "Places"),
+        ("albums", "Albums"), ("src", "Where they live"))
 
 
-def _sheet(_opaque: bool) -> str:
+def _sheet(opaque: bool) -> str:
+    m = lambda name: tv_material(name, opaque=opaque)  # noqa: E731
     return f"""
-.phtv {{ background-color: {T['panel']}; }}
-.phtv-title {{ font-size: 40tv; font-weight: 700; color: {T['ink']}; }}
-.phtv-sub {{ font-size: 24tv; color: {T['quiet']}; }}
-.phtv-day-date {{ font-size: 34tv; font-weight: 700; color: {T['ink']}; }}
-.phtv-day-place {{ font-size: 26tv; color: {T['ink_soft']}; }}
-.phtv-quiet-date {{ font-size: 24tv; font-weight: 650; color: {T['quiet']}; }}
-.phtv label.phtv-chip {{ font-size: 21tv; font-weight: 650; padding: 4tv 14tv; border-radius: 14tv;
-  background-color: {T['chip']}; color: {T['warn']}; }}
-.phtv-tile {{ border-radius: 16tv; }}
-.phtv-tile picture {{ border-radius: 16tv; }}
-.phtv-tile.phtv-gone picture {{ opacity: {T['gone_opacity']}; }}
-.phtv-tile.phtv-focused {{ outline: 5tv solid {T['pick']}; outline-offset: 5tv; }}
-.phtv label.phtv-badge {{ font-size: 19tv; font-weight: 700; color: {T['ink']}; background-color: {T['badge']};
-  padding: 4tv 12tv; border-radius: 12tv; margin: 10tv; }}
-.phtv label.phtv-star {{ font-size: 26tv; color: {T['star']}; margin: 8tv 12tv; }}
-.phtv-dest {{ background-color: {T['card']}; border-radius: 22tv; padding: 16tv 22tv; min-width: 250tv; }}
-.phtv-dest.phtv-focused {{ background-color: {T['card_focus']}; outline: 4tv solid {T['pick']}; outline-offset: 4tv; }}
-.phtv-dest-name {{ font-size: 26tv; font-weight: 700; color: {T['ink']}; }}
-.phtv-dest-sub {{ font-size: 20tv; color: {T['quiet']}; }}
-.phtv-card {{ background-color: {T['card']}; border-radius: 28tv; padding: 28tv; border-spacing: 10tv; }}
-.phtv-card.phtv-focused {{ background-color: {T['card_focus']}; outline: 5tv solid {T['pick']}; outline-offset: 5tv; }}
-.phtv-card-name {{ font-size: 32tv; font-weight: 700; color: {T['ink']}; }}
-.phtv-card-path {{ font-size: 21tv; color: {T['quiet']}; }}
-.phtv label.phtv-ok {{ color: {T['ok']}; }} .phtv label.phtv-warn {{ color: {T['warn']}; }} .phtv label.phtv-off {{ color: {T['off']}; }}
-.phtv-card-count {{ font-size: 24tv; color: {T['ink_2']}; }}
-.phtv-black {{ background-color: {T['black']}; }}
-.phtv-caption {{ background-image: linear-gradient(to top, {T['caption']}, transparent); padding: 60tv 96tv 48tv 96tv; }}
-.phtv-cap-title {{ font-size: 36tv; font-weight: 700; color: {T['white']}; }}
-.phtv-cap-meta {{ font-size: 24tv; color: {T['ink_2']}; }}
-.phtv-cap-hint {{ font-size: 21tv; color: {T['quiet']}; }}
-.phtv-panel {{ background-color: {T['info']}; padding: 40tv 96tv; border-spacing: 14tv; }}
-.phtv-panel-title {{ font-size: 30tv; font-weight: 700; color: {T['ink']}; }}
-.phtv-copy {{ font-size: 25tv; color: {T['copy']}; }}
-.phtv-copy-gone {{ font-size: 25tv; color: {T['quiet']}; }}
-.phtv-reassure {{ font-size: 23tv; color: {T['ink_soft']}; }}
-.phtv-intro {{ background-color: {T['intro']}; border-radius: 36tv; padding: 40tv 48tv; border-spacing: 14tv; }}
-.phtv-intro-title {{ font-size: 44tv; font-weight: 700; color: {T['white']}; }}
-.phtv-intro-body {{ font-size: 26tv; color: {T['ink_2']}; }}
-.phtv-hair trough {{ min-height: 4tv; background-color: {T['hair']}; border-radius: 0; }}
-.phtv-hair progress {{ min-height: 4tv; background-color: {T['pick']}; border-radius: 0; }}
-.phtv-empty {{ font-size: 30tv; color: {T['quiet']}; }}
+.phtv-room-dim {{ background-image: linear-gradient(180deg, rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.08) 35%, rgba(0, 0, 0, 0.5)); }}
+.phtv-tools {{ border-spacing: 16tv; }}
+.phtv-tools .tv-h1 {{ margin-right: 6tv; }}
+.phtv-pick image.tv-pick-icon {{ -gtk-icon-size: 26tv; color: {m('ink_2')}; }}
+.phtv-pick image.tv-pick-chevron {{ -gtk-icon-size: 22tv; color: {m('ink_3')}; }}
+.phtv-pick.tv-key image.tv-pick-icon, .phtv-pick.tv-key image.tv-pick-chevron {{ color: alpha({m('key_ink')}, .6); }}
+.phtv-oor {{ min-height: 44tv; padding: 0 16tv; border-radius: 14tv; border-spacing: 10tv; background-color: alpha(white, 0.08);
+  font-size: 20tv; font-weight: 650; color: {m('ink_2')}; }}
+.phtv-oor.sm {{ min-height: 36tv; padding: 0 13tv; border-radius: 12tv; font-size: 19tv; }}
+.phtv-oor.bar {{ min-height: 40tv; }}
+.phtv-dot {{ min-width: 11tv; min-height: 11tv; border-radius: 6tv; background-color: rgb(126, 135, 146); }}
+.phtv-dot.ok {{ background-color: rgb(103, 210, 131); }}
+.phtv-dot.sync {{ background-color: rgb(233, 180, 82); }}
+.phtv-dot.off {{ background-color: rgb(120, 129, 140); }}
+.phtv-day-head {{ min-height: {HEAD_HEIGHT}tv; margin-bottom: {HEAD_GAP}tv; border-spacing: 18tv; color: {m('ink_3')}; }}
+.phtv-day-date {{ font-size: 24tv; font-weight: 650; color: {m('ink_3')}; }}
+.phtv-day-place {{ font-size: 22tv; font-weight: 500; color: {m('ink_3')}; }}
+.phtv-day.on .phtv-day-date {{ font-size: 30tv; font-weight: 700; color: {m('ink')}; letter-spacing: -0.3tv; }}
+.phtv-day.on .phtv-day-place {{ font-size: 26tv; color: {m('ink_2')}; }}
+.phtv-day-count {{ font-size: 21tv; font-weight: 600; color: {m('ink_3')}; }}
+.phtv-badge {{ min-height: 38tv; margin: 14tv; padding: 0 14tv 0 11tv; border-radius: 12tv; border-spacing: 8tv;
+  background-color: rgba(8, 9, 12, 0.86); font-size: 18tv; font-weight: 650; color: {m('ink')}; }}
+.phtv-badge image {{ -gtk-icon-size: 20tv; color: {m('ink_2')}; }}
+.phtv-star {{ margin: 14tv; -gtk-icon-size: 30tv; color: white; -gtk-icon-shadow: 0 2tv 5tv rgba(0, 0, 0, 0.7); }}
+.phtv-dur {{ min-height: 34tv; margin: 14tv; padding: 0 12tv; border-radius: 11tv; background-color: rgba(8, 9, 12, 0.8);
+  font-size: 18tv; font-weight: 650; font-feature-settings: "tnum"; color: {m('ink')}; }}
+.phtv-scrim {{ background-image: linear-gradient(180deg, transparent 40%, rgba(3, 3, 5, 0.8)); }}
+.phtv-empty {{ margin-top: 30tv; }}
+.phtv-src {{ min-height: 370tv; padding: 30tv; border-radius: 30tv; border-spacing: 8tv; color: {m('ink')}; }}
+.phtv-src-lead {{ min-width: 64tv; min-height: 64tv; margin-bottom: 14tv; border-radius: 18tv; background-color: alpha(white, 0.08);
+  color: {m('ink_2')}; }}
+.phtv-src-lead image {{ -gtk-icon-size: 32tv; }}
+.phtv-src-name {{ font-size: 30tv; font-weight: 700; letter-spacing: -0.3tv; }}
+.phtv-src-where {{ font-size: 19tv; font-weight: 600; color: {m('ink_3')}; }}
+.phtv-src-state {{ margin-top: 6tv; border-spacing: 10tv; font-size: 21tv; font-weight: 650; color: {m('ink_2')}; }}
+.phtv-src-big {{ font-size: 64tv; font-weight: 750; letter-spacing: -1.92tv; font-feature-settings: "tnum"; }}
+.phtv-src-unit {{ margin-top: 8tv; font-size: 19tv; font-weight: 650; letter-spacing: 0.95tv; color: {m('ink_3')}; }}
+.phtv-src-only {{ margin-top: 10tv; font-size: 21tv; font-weight: 600; color: {m('ink_2')}; }}
+.phtv-src.tv-key .phtv-src-where, .phtv-src.tv-key .phtv-src-state, .phtv-src.tv-key .phtv-src-unit,
+.phtv-src.tv-key .phtv-src-only {{ color: alpha({m('key_ink')}, .62); }}
+.phtv-src.tv-key .phtv-src-lead {{ background-color: alpha(black, 0.08); color: {m('key_ink')}; }}
+.phtv-black {{ background-color: #050506; }}
+.phtv-where {{ min-height: {WHERE_HEIGHT - 24}tv; padding: 8tv 18tv 16tv; border-spacing: 14tv; }}
+.phtv-where-title {{ font-size: 20tv; font-weight: 650; letter-spacing: 1tv; color: {m('ink_3')}; }}
+.phtv-copies {{ border-spacing: 14tv; }}
+.phtv-copy {{ min-height: 96tv; padding: 0 20tv; border-radius: 22tv; border-spacing: 16tv; background-color: alpha(white, 0.06); }}
+.phtv-copy.off {{ background-color: alpha(white, 0.03); }}
+.phtv-copy-lead {{ min-width: 52tv; min-height: 52tv; border-radius: 15tv; background-color: alpha(white, 0.08); color: {m('ink_2')}; }}
+.phtv-copy-lead image {{ -gtk-icon-size: 28tv; }}
+.phtv-copy-name {{ font-size: 24tv; font-weight: 650; color: {m('ink')}; }}
+.phtv-copy.off .phtv-copy-name, .phtv-copy.off .phtv-copy-lead {{ color: {m('ink_3')}; }}
+.phtv-copy-state {{ border-spacing: 8tv; font-size: 19tv; font-weight: 600; color: {m('ink_3')}; }}
+.phtv-where-words {{ font-size: 22tv; font-weight: 500; color: {m('ink_2')}; }}
+.phtv-sheet-scrim {{ background-color: rgba(0, 0, 0, 0.6); }}
+.phtv-ssp {{ padding: 52tv 60tv 48tv; border-radius: 44tv; background-color: rgba(32, 34, 38, 0.9);
+  box-shadow: inset 0 1.5tv 0 {m('bar_glint')}, 0 0 0 1.5tv {m('bar_rim')}, 0 18tv 44tv -10tv {m('bar_drop')}; }}
+.phtv-thumbs {{ border-spacing: 14tv; margin-bottom: 34tv; }}
+.phtv-kick {{ font-size: 20tv; font-weight: 650; letter-spacing: 1.2tv; color: {m('ink_3')}; }}
+.phtv-ssp .tv-h1 {{ margin-top: 12tv; }}
+.phtv-ssp .tv-body {{ margin-top: 16tv; }}
+.phtv-acts {{ border-spacing: 14tv; margin-top: 36tv; }}
+.phtv-ssp .tv-btn.tv-accent.tv-key {{ background-image: linear-gradient(180deg, rgb(109, 182, 255), rgb(54, 144, 227)); color: white; }}
+.phtv-scap-title {{ font-size: 40tv; font-weight: 750; letter-spacing: -0.8tv; color: {m('ink')};
+  text-shadow: 0 2tv 16tv rgba(0, 0, 0, 0.6); }}
+.phtv-scap-meta {{ font-size: 24tv; font-weight: 600; color: {m('ink_2')}; text-shadow: 0 2tv 16tv rgba(0, 0, 0, 0.6); }}
+.phtv-scap {{ border-spacing: 6tv; }}
+.phtv-scount {{ font-size: 24tv; font-weight: 650; color: {m('ink_2')}; font-feature-settings: "tnum";
+  text-shadow: 0 2tv 16tv rgba(0, 0, 0, 0.6); }}
+.phtv-ccap {{ border-spacing: 6tv; }}
+.phtv-ccap-title {{ font-size: 52tv; font-weight: 750; letter-spacing: -1.56tv; color: {m('ink')};
+  text-shadow: 0 2tv 18tv rgba(0, 0, 0, 0.7); }}
+.phtv-ccap-meta {{ font-size: 26tv; font-weight: 600; color: {m('ink_2')}; text-shadow: 0 2tv 18tv rgba(0, 0, 0, 0.7); }}
+.phtv-calm .tv-clock {{ text-shadow: 0 2tv 14tv rgba(0, 0, 0, 0.6); }}
+.phtv-drop {{ min-width: {560 - 24}tv; }}
 """
 
 
+# ── words ─────────────────────────────────────────────────────────────────
+
 def local_moment(photo) -> datetime:
-    """When a photograph was taken, on this TV's clock: days are the room's days,
-    not UTC's (a photograph from 8 PM is tonight's, not tomorrow's)."""
+    """When a photograph was taken, on this TV's clock: days are the room's days, not UTC's."""
     moment = photo.captured or photo.modified
     return moment.astimezone() if moment.tzinfo is not None else moment
 
 
-def _day_title(moment: datetime) -> str:
+def day_title(moment: datetime) -> str:
     return f"{moment:%A} {moment.day} {moment:%B}"
 
 
-def _short(moment: datetime) -> str:
+def short_day(moment: datetime) -> str:
     return f"{moment.day} {moment:%B}"
 
 
-def _plural(n: int, word: str) -> str:
-    return f"{n} {word}{'' if n == 1 else 's'}"
+def photographs(n: int) -> str:
+    return f"{n} photograph{'' if n == 1 else 's'}"
 
 
-class _Textures:
-    """Decoded pictures, by path and size: decoded in a worker, made textures on the GTK thread."""
+def _clock_24h() -> bool:
+    source = Gio.SettingsSchemaSource.get_default()
+    schema = source.lookup("org.gnome.desktop.interface", True) if source else None
+    if schema is None or not schema.has_key("clock-format"):
+        return True
+    return Gio.Settings.new("org.gnome.desktop.interface").get_string("clock-format") != "12h"
+
+
+def clock_time(moment: datetime) -> str:
+    """A time of day as the desktop's clock writes it (its 12/24-hour choice)."""
+    if _clock_24h():
+        return f"{moment.hour}:{moment.minute:02d}"
+    return f"{moment.hour % 12 or 12}:{moment.minute:02d} {'AM' if moment.hour < 12 else 'PM'}"
+
+
+def duration(ms: int | None) -> str:
+    seconds = round((ms or 0) / 1000)
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def _label(text: str = "", *classes: str, **props) -> Gtk.Label:
+    label = Gtk.Label(label=text, xalign=props.pop("xalign", 0), **props)
+    for name in classes:
+        label.add_css_class(name)
+    return label
+
+
+def _box(*classes: str, vertical: bool = False, **props) -> Gtk.Box:
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, **props)
+    for name in classes:
+        box.add_css_class(name)
+    return box
+
+
+def _set(widget: Gtk.Widget, name: str, on: bool) -> None:
+    (widget.add_css_class if on else widget.remove_css_class)(name)
+
+
+# ── the model: one availability index ─────────────────────────────────────
+
+class Source:
+    """A place photographs live, as the TV says it: name, glyph, where, its state and the words for it."""
+
+    def __init__(self, record, *, pictures: Path | None) -> None:
+        self.record = record
+        self.id = record.id
+        local = record.kind == "local"
+        here = local and pictures is not None and Path(record.root) == pictures
+        self.name = getattr(record, "label", None) or ("This TV" if here else record.name)
+        self.glyph = getattr(record, "glyph", None) or {"local": "tv", "removable": "sd-card"}.get(record.kind, "server")
+        self.reachable = bool(record.reachable)
+        seen = record.last_seen.astimezone() if getattr(record, "last_seen", None) else None
+        self.seen = getattr(record, "seen", None) or (f"Last seen {seen:%A}" if seen and not self.reachable else "")
+        self.state = getattr(record, "state", None) or ("ok" if self.reachable else "off")
+        self.word = getattr(record, "word", None) or (
+            "Out of reach" if not self.reachable else "Always here" if local else "Reachable")
+        root = Path(str(record.root))
+        self.where = getattr(record, "where", None) or (
+            f"{root.name or root}, on this TV" if local else
+            (f"Last in this TV on {seen:%A}" if seen else "Not in this TV") if not self.reachable else str(root))
+
+
+class Library:
+    """The photographs and every count the TV shows, derived from their copies (never stored)."""
+
+    def __init__(self, source, photos, albums, sources) -> None:
+        self.source = source
+        try:
+            from .photos_backend import pictures_directory
+            pictures = pictures_directory().resolve(strict=False)
+        except Exception:  # noqa: BLE001 - only names This TV
+            pictures = None
+        self.sources = {record.id: Source(record, pictures=pictures) for record in sources}
+        when = local_moment
+        newest = sorted(photos, key=when, reverse=True)
+        days: dict = {}
+        for photo in newest:
+            days.setdefault(when(photo).date(), []).append(photo)
+        # Newest day first; within a day, the newest first (a row starts with its newest photograph).
+        self.days = [(when(items[0]), items) for items in days.values()]
+        self.photos = [p for _moment, items in self.days for p in items]
+        self.albums = albums
+        self.people = list(getattr(source, "people", lambda: [])())
+
+    def reachable(self, photo) -> bool:
+        if not photo.copies:
+            return photo.available
+        return any(self.sources[c.source_id].reachable if c.source_id in self.sources else c.reachable
+                   for c in photo.copies)
+
+    def gone(self, items) -> int:
+        return sum(not self.reachable(p) for p in items)
+
+    def held_by(self, source_id: str) -> list:
+        return [p for p in self.photos if any(c.source_id == source_id for c in p.copies)]
+
+    def only_on(self, source_id: str) -> list:
+        return [p for p in self.photos if p.copies and all(c.source_id == source_id for c in p.copies)]
+
+    def home(self, photo) -> Source | None:
+        """Where an out of reach photograph lives (its first copy's source)."""
+        for copy in photo.copies:
+            if copy.source_id in self.sources:
+                return self.sources[copy.source_id]
+        return None
+
+    def copy_sources(self, photo) -> list[Source]:
+        return list(dict.fromkeys(self.sources[c.source_id] for c in photo.copies if c.source_id in self.sources))
+
+    def place(self, items) -> str:
+        places = Counter(p.place for p in items if p.place)
+        return places.most_common(1)[0][0] if places else ""
+
+    def day_of(self, photo):
+        day = local_moment(photo).date()
+        return next(((moment, items) for moment, items in self.days if moment.date() == day), (local_moment(photo), [photo]))
+
+    def path(self, photo) -> str:
+        """The picture to show: a reachable copy, else the thumbnail Photos kept, else the record's own path."""
+        for copy in photo.copies:
+            if self.reachable_copy(copy):
+                return str(copy.path)
+        try:
+            from .photos_backend import ThumbnailCache
+            cache = ThumbnailCache(size="large")
+            for copy in photo.copies:
+                found = cache.lookup(copy)
+                if found:
+                    return str(found)
+        except Exception:  # noqa: BLE001 - no cache: the record's path
+            pass
+        return str(photo.copies[0].path if photo.copies else photo.path)
+
+    def reachable_copy(self, copy) -> bool:
+        source = self.sources.get(copy.source_id)
+        return source.reachable if source is not None else copy.reachable
+
+    def title(self, photo) -> str:
+        return photo.caption or photo.display_name or Path(str(photo.path)).stem
+
+    def labels(self, photo) -> dict:
+        labels = getattr(self.source, "labels", None)
+        try:
+            return dict(labels(photo.id)) if labels else {}
+        except Exception:  # noqa: BLE001 - labels are optional
+            return {}
+
+    # the sets: Favourites, albums, smart albums, people, places
+    def sets(self) -> list[tuple[str, str, str, list]]:
+        """(key, name, kind, photographs) for every set the pages list."""
+        out = []
+        for album, members in self.albums:
+            ids = {m.id for m in members}
+            out.append(("a:" + album.id, album.name, "Album", [p for p in self.photos if p.id in ids]))
+        videos = [p for p in self.photos if p.is_video]
+        if videos:
+            out.append(("a:videos", "Videos", "Smart album", videos))
+        out.append(("a:recent", "Recents", "Smart album", self.photos[:14]))
+        for person in self.people:
+            ids = set(person["photos"])
+            out.append(("p:" + person["id"], person["name"], "Person", [p for p in self.photos if p.id in ids]))
+        for place in dict.fromkeys(p.place for p in self.photos if p.place):
+            out.append(("l:" + place, place, "Place", [p for p in self.photos if p.place == place]))
+        out.append(("fav", "Favourites", "Favourites", [p for p in self.photos if p.favorite]))
+        return out
+
+    def set(self, key: str):
+        return next((s for s in self.sets() if s[0] == key), None)
+
+    def filters(self) -> list:
+        """The Library picker: where to look. None separates groups."""
+        out = [("all", "Everywhere", "images", lambda: self.photos), None]
+        for source in self.sources.values():
+            name = "this TV" if source.name == "This TV" else source.name
+            out.append(("on:" + source.id, f"On {name}", source.glyph, lambda s=source.id: self.held_by(s)))
+        only = [s for s in self.sources.values() if not s.reachable and self.only_on(s.id)]
+        if only:
+            out.append(None)
+            out += [("only:" + s.id, f"Only on {s.name}", s.glyph, lambda s=s.id: self.only_on(s)) for s in only]
+        return out
+
+
+# ── parts ─────────────────────────────────────────────────────────────────
+
+def _dot(state: str = "") -> Gtk.Box:
+    dot = _box("phtv-dot", valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
+    if state:
+        dot.add_css_class(state)
+    return dot
+
+
+def _oor(count: int, *extra: str) -> Gtk.Widget | None:
+    """'N out of reach': a statement, not an alarm, with the slate dot every unreachable thing carries."""
+    if not count:
+        return None
+    chip = _box("phtv-oor", *extra, valign=Gtk.Align.CENTER)
+    chip.append(_dot("off"))
+    chip.append(_label(f"{count} out of reach", valign=Gtk.Align.CENTER))
+    return chip
+
+
+class PhotoTile(TvCover):
+    """A photograph: the shared landscape cover, its favourite star, a video's length and, out of
+    reach, dimmed and badged with where it lives."""
+
+    def __init__(self, library: Library, photo, *, title: str | None = None, subtitle: str | None = None,
+                 artwork: str | None = None) -> None:
+        super().__init__(shape="landscape", artwork=artwork or library.path(photo), title=title, subtitle=subtitle,
+                         accessible=title or library.title(photo))
+        self.photo = photo
+        if title is not None:   # a set's cover: its picture, its name and count under it
+            return
+        if not library.reachable(photo):
+            self.set_grade(*GONE_GRADE)
+            self.add_overlay(_box("phtv-scrim", halign=Gtk.Align.FILL, valign=Gtk.Align.FILL))
+            home = library.home(photo)
+            badge = _box("phtv-badge", halign=Gtk.Align.START, valign=Gtk.Align.END)
+            badge.append(icons.image(home.glyph if home else "cloud-off"))
+            badge.append(_label(home.name if home else "Out of reach", valign=Gtk.Align.CENTER))
+            self.add_overlay(badge)
+        if photo.favorite:
+            star = icons.image("star-filled")
+            star.add_css_class("phtv-star")
+            star.set_halign(Gtk.Align.END)
+            star.set_valign(Gtk.Align.START)
+            self.add_overlay(star)
+        if photo.is_video:
+            length = _label(duration(photo.duration_ms), "phtv-dur", halign=Gtk.Align.END, valign=Gtk.Align.END)
+            self.add_overlay(length)
+
+
+STILL_SIDE = 2560
+_DECODED: dict[tuple[str, int], Gdk.Texture] = {}
+
+
+def _decode(path: str, side: int, callback) -> None:
+    """A photograph decoded whole (up to `side` on its long edge) off the main loop; the last few kept."""
+    key = (path, side)
+    if key in _DECODED:
+        callback(path, _DECODED[key])
+        return
+
+    def work() -> None:
+        try:
+            from .photos_content import decode_photo
+            pixbuf = decode_photo(path, side)
+        except Exception:  # noqa: BLE001 - unreadable or gone: nothing to show
+            pixbuf = None
+        GLib.idle_add(done, pixbuf)
+
+    def done(pixbuf) -> bool:
+        texture = Gdk.Texture.new_for_pixbuf(pixbuf) if pixbuf is not None else None
+        if texture is not None:
+            _DECODED[key] = texture
+            while len(_DECODED) > 6:
+                _DECODED.pop(next(iter(_DECODED)))
+        callback(path, texture)
+        return GLib.SOURCE_REMOVE
+    threading.Thread(target=work, daemon=True).start()
+
+
+class Still(Gtk.Widget):
+    """A photograph shown whole (contain, never cover), optionally graded and drifting inside its frame."""
+
+    __gtype_name__ = "PhotosTVStill"
 
     def __init__(self) -> None:
-        self._done: dict[tuple[str, int], Gdk.Texture] = {}
-        self._waiting: dict[tuple[str, int], list] = {}
+        super().__init__(can_target=False, hexpand=True, vexpand=True)
+        self.texture: Gdk.Texture | None = None
+        self.path: str | None = None
+        self.grade: tuple[float, float] | None = None
+        self.scale = 1.0
 
-    def get(self, path, side: int, callback) -> None:
-        key = (str(path), side)
-        if key in self._done:
-            callback(self._done[key])
+    def show_path(self, path: str | None, *, grade: tuple[float, float] | None = None) -> None:
+        self.grade = grade
+        if path == self.path:
+            self.queue_draw()
             return
-        if key in self._waiting:
-            self._waiting[key].append(callback)
-            return
-        self._waiting[key] = [callback]
+        self.path, self.texture = path, None
+        if path:
+            _decode(path, STILL_SIDE, self._arrived)
+        self.queue_draw()
 
-        def work():
-            try:
-                pixbuf = decode_photo(path, side)
-            except Exception:  # unreadable or vanished: the tile keeps its plate
-                pixbuf = None
-            GLib.idle_add(done, pixbuf)
+    def _arrived(self, path: str, texture: Gdk.Texture | None) -> None:
+        if texture is not None and path == self.path:
+            self.texture = texture
+            self.queue_draw()
 
-        def done(pixbuf):
-            texture = Gdk.Texture.new_for_pixbuf(pixbuf) if pixbuf is not None else None
-            if texture is not None:
-                self._done[key] = texture
-            for waiting in self._waiting.pop(key, []):
-                if texture is not None:
-                    waiting(texture)
-            return GLib.SOURCE_REMOVE
+    def set_scale(self, scale: float) -> None:
+        self.scale = scale
+        self.queue_draw()
 
-        threading.Thread(target=work, daemon=True).start()
-
-
-class KenBurns(Gtk.Widget):
-    """A still that is not a still screen: a slow drift and push over its time."""
-
-    def __init__(self) -> None:
-        super().__init__(hexpand=True, vexpand=True)
-        self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True)
-        self.picture.set_parent(self)
-        self.t = 0.0
-        self.direction = 1
-
-    def do_size_allocate(self, width, height, baseline):
-        self.picture.allocate(width, height, baseline, None)
-
-    def do_measure(self, orientation, for_size):
+    def do_measure(self, _orientation, _for_size):
         return 0, 0, -1, -1
 
-    def do_snapshot(self, snapshot):
-        width, height = self.get_width(), self.get_height()
-        scale = 1.0 + 0.06 * self.t
-        drift = self.direction * 0.018 * width * self.t
-        snapshot.save()
-        snapshot.translate(Graphene.Point().init(width / 2 + drift, height / 2))
-        snapshot.scale(scale, scale)
-        snapshot.translate(Graphene.Point().init(-width / 2, -height / 2))
-        self.snapshot_child(self.picture, snapshot)
-        snapshot.restore()
+    def do_snapshot(self, snapshot) -> None:
+        texture = self.texture
+        if texture is None:
+            return
+        w, h = self.get_width(), self.get_height()
+        tw, th = texture.get_width(), texture.get_height()
+        fit = min(w / tw, h / th) * self.scale
+        dw, dh = tw * fit, th * fit
+        rect = Graphene.Rect().init((w - dw) / 2, (h - dh) / 2, dw, dh)
+        if self.grade is not None:
+            snapshot.push_color_matrix(*grade_matrix(*self.grade))
+        snapshot.append_scaled_texture(texture, Gsk.ScalingFilter.TRILINEAR, rect)
+        if self.grade is not None:
+            snapshot.pop()
 
-    def do_dispose(self):
-        if self.picture is not None:
-            self.picture.unparent()
-            self.picture = None
 
-
-class PhotoTile(Gtk.Widget):
-    """A photograph in a row or a set, at exactly its tile size.
-
-    A plain widget around the overlay (picture, badge, star), as KenBurns is: a
-    picture's natural size is its pixels, and a row would otherwise give a large
-    photograph all of them.
-    """
-
-    def __init__(self, tv: "PhotosTV", photo, size: tuple[int, int]) -> None:
-        super().__init__()
-        self.photo = photo
-        self.add_css_class("phtv-tile")
-        width, height = (round(v * tv.unit) for v in size)
-        self._size = (width, height)
-        self.overlay = Gtk.Overlay()
-        self.overlay.set_parent(self)
-        self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True,
-                                   overflow=Gtk.Overflow.HIDDEN)  # clipped to its rounded corners
-        self.overlay.set_child(self.picture)
-        if not tv.reachable(photo):
-            self.add_css_class("phtv-gone")
-            badge = Gtk.Label(label="● " + tv.where(photo), halign=Gtk.Align.START, valign=Gtk.Align.END)
-            badge.add_css_class("phtv-badge")
-            self.overlay.add_overlay(badge)
-        if photo.favorite:
-            star = Gtk.Label(label="★", halign=Gtk.Align.END, valign=Gtk.Align.START)
-            star.add_css_class("phtv-star")
-            self.overlay.add_overlay(star)
-        tv.textures.get(tv.thumbnail_path(photo), 512, self._loaded)
-
-    def do_measure(self, orientation, _for_size):
-        size = self._size[0 if orientation == Gtk.Orientation.HORIZONTAL else 1]
-        return size, size, -1, -1
-
-    def do_size_allocate(self, width, height, baseline):
-        self.overlay.allocate(width, height, baseline, None)
-
-    def do_dispose(self):
-        if self.overlay is not None:
-            self.overlay.unparent()
-            self.overlay = None
-            self.picture = None
-
-    def _loaded(self, texture) -> None:
-        if self.picture is not None:
-            self.picture.set_paintable(texture)
-
-    def set_focused(self, on: bool) -> None:
-        (self.add_css_class if on else self.remove_css_class)("phtv-focused")
-
+# ── the presentation ──────────────────────────────────────────────────────
 
 class PhotosTV:
     def __init__(self, window, library=None) -> None:
@@ -239,58 +504,53 @@ class PhotosTV:
         add_tv_style(_sheet)
         self.stage = TvStage()
         self.stage.add_css_class("phtv")
-        self.textures = _Textures()
-        self.source = library
-        self.photos: list = []
-        self.sources: dict = {}
-        self.albums: list = []
-        self.days: list = []
-        self.dests: list = []
-        self.screen = "library"     # library | set | sources | viewer | slides
-        self.rail_open = False
-        self.day = self.col = 0
-        self.rail_index = 0
-        self.set_list: list = []
-        self.set_title = ""
-        self.set_index = 0
-        self.card_index = 0
-        self.viewer = None
-        self.slides = None
-        self._came_from = "library"
-        self._set_back = "library"
+        self.room = TvRoom()
+        self.room.add_css_class("phtv-room")
+        self.stage.place(self.room, fill=True)
+        dim = _box("phtv-room-dim", "phtv-room", can_target=False)
+        self.stage.place(dim, fill=True)
         self.bar = TvTopBar()
-        self.bar.track.set_visible(False)
-        head = Gtk.Box(spacing=20, valign=Gtk.Align.CENTER)
-        self.title = Gtk.Label(label="Photos", xalign=0)
-        self.title.add_css_class("phtv-title")
-        self.subtitle = Gtk.Label(xalign=0)
-        self.subtitle.add_css_class("phtv-sub")
-        head.append(self.title)
-        head.append(self.subtitle)
-        self.bar.prepend(head)
+        self.tabs = [TvTab(title) for _key, title in TABS]
+        self.bar.set_tabs(self.tabs)
         self.stage.place(self.bar, **TvTopBar.PIN)
-        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.stage.place(self.content, left=0, right=0, top=CONTENT_TOP, bottom=0)
-        self.rail = Gtk.Box(spacing=18)
-        self.rail_slide = TvSlide(self.rail, orientation=Gtk.Orientation.HORIZONTAL, clip=False, peek=160)
-        self.rail_slide.set_visible(False)
-        self.stage.place(self.rail_slide, left=SAFE_X, right=SAFE_X, top=CONTENT_TOP, height=RAIL_H)
-        self.overlay = Gtk.Box()  # the viewer and the slideshow, full bleed
-        self.overlay.set_visible(False)
-        self.stage.place(self.overlay, fill=True)
-        self.focus = TvFocus(self.stage, on_back=self.back)
+        self.focus = TvFocus(self.stage, on_back=self.back, on_change=self._focus_changed)
+        for index, (key, _title) in enumerate(TABS):
+            self.tabs[index].tv_key = "tab:" + key
+            self.focus.add(self.tabs[index], group="tabs", on_focus=lambda k=key: self.open_tab(k))
+        self.focus.set_group_entry("tabs", lambda: self.tabs[self._tab_index()])
         self.focus.add_filter(self._key)
-        self.stage.connect("notify::unit", lambda *_a: self.render())
-        self._loading = Gtk.Label(label="Opening your library…", xalign=0)
-        self._loading.add_css_class("phtv-empty")
-        self.content.append(self._loading)
+        key_up = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        key_up.connect("key-released", self._released)
+        self.stage.connect("realize", lambda *_a: self.stage.get_root().add_controller(key_up))
+        self.lib: Library | None = None
+        self.source = library
+        self.tab, self.set_key, self.filter = "lib", None, "all"
+        self.day_index = 0
+        self.page_widgets: list[Gtk.Widget] = []
+        self.registered: list[Gtk.Widget] = []
+        self.days: list[dict] = []
+        self.drop: dict | None = None
+        self.view: dict | None = None
+        self.slides: dict | None = None
+        self.sheet: dict | None = None
+        self.calm: dict | None = None
+        self.bar_on = False
+        self.bar_index = 0
+        self.peek = False
+        self.where = False
+        self._peek_source = 0
+        self._hold_source = 0
+        self._held: str | None = None
+        self._idle_hold = None
+        self._build_layers()
+        self.idle = TvIdle(self.focus, seconds=IDLE_SECONDS, on_idle=self.go_idle, on_wake=self.end_calm)
+        self._loading = _label("Opening your library…", "tv-body")
+        self.stage.place(self._loading, left=SAFE_X, top=TOOLS_TOP)
+        self.page_widgets.append(self._loading)
+        self.focus.focus(self.tabs[0])
         threading.Thread(target=self._load, daemon=True).start()
 
-    @property
-    def unit(self) -> float:
-        return self.stage.unit or 1.0
-
-    # ── the model: every number derived from the photographs' copies ─────
+    # ── loading ─────────────────────────────────────────────────────────
 
     def _load(self) -> None:
         source = self.source or source_from_environment()
@@ -311,610 +571,1144 @@ class PhotosTV:
                 if not page or offset >= total:
                     break
             albums.append((album, members))
-        sources = {s.id: s for s in source.sources()}
+        sources = tuple(source.sources())
         GLib.idle_add(self._loaded, source, photos, albums, sources)
 
     def _loaded(self, source, photos, albums, sources) -> bool:
         self.source = source
-        self.sources = sources
-        when = local_moment
-        # Newest day first; within a day, in the order it happened (left to right).
-        newest = sorted(photos, key=when, reverse=True)
-        days: dict = {}
-        for p in newest:
-            days.setdefault(when(p).date(), []).append(p)
-        self.days = [(when(items[0]), sorted(items, key=when)) for items in days.values()]
-        self.photos = [p for _moment, items in self.days for p in items]
-        self.albums = albums
-        self._build_dests()
+        self.lib = Library(source, photos, albums, sources)
+        if self.lib.photos:
+            self.room.set_artwork(self.lib.path(self.lib.photos[0]))
         self.render()
         return GLib.SOURCE_REMOVE
 
-    def reachable(self, photo) -> bool:
-        return photo.available
+    # ── layers over the pages ────────────────────────────────────────────
 
-    def where(self, photo) -> str:
-        """Where an out-of-reach photograph's only copies are."""
-        names = [self.sources[c.source_id].name for c in photo.copies if c.source_id in self.sources]
-        return names[0] if names else "Out of reach"
+    def _build_layers(self) -> None:
+        stage = self.stage
+        self.drop_widget: TvDrop | None = None
+        # the viewer: the photograph whole, the blurred copy behind it filling the pillarbox
+        self.viewer = Gtk.Overlay(visible=False)
+        self.viewer.add_css_class("phtv-black")
+        self.viewer_room = TvRoom()
+        self.viewer_room.add_css_class("phtv-room")
+        self.viewer.set_child(self.viewer_room)
+        self.viewer_still = Still()
+        self.viewer.add_overlay(self.viewer_still)
+        stage.place(self.viewer, fill=True)
+        # the slideshow
+        self.slides_layer = Gtk.Overlay(visible=False)
+        self.slides_layer.add_css_class("phtv-black")
+        self.slides_room = TvRoom()
+        self.slides_room.add_css_class("phtv-room")
+        self.slides_layer.set_child(self.slides_room)
+        self.slides_still = Still()
+        self.slides_layer.add_overlay(self.slides_still)
+        stage.place(self.slides_layer, fill=True)
+        self.scap = _box("phtv-scap", vertical=True)
+        self.scap_title = _label("", "phtv-scap-title", ellipsize=Pango.EllipsizeMode.END)
+        self.scap_meta = _label("", "phtv-scap-meta")
+        self.scap.append(self.scap_title)
+        self.scap.append(self.scap_meta)
+        self.scap.set_visible(False)
+        stage.place(self.scap, left=SAFE_X, bottom=50, right=480)
+        self.scount = _label("", "phtv-scount", xalign=1)
+        self.scount.set_visible(False)
+        stage.place(self.scount, right=SAFE_X, bottom=56)
+        # the bar over a photograph
+        self.vab = TvTransportBar("Photograph")
+        stage.place(self.vab, **TvTransportBar.PIN)
+        # the floating panel before a slideshow
+        self.sheet_layer = Gtk.CenterBox(visible=False)
+        self.sheet_layer.add_css_class("phtv-sheet-scrim")
+        stage.place(self.sheet_layer, fill=True)
+        # calm: the day's photographs, one at a time, whole
+        self.calm_layer = Gtk.Overlay(visible=False)
+        self.calm_layer.add_css_class("phtv-black")
+        self.calm_layer.add_css_class("phtv-calm")
+        self.calm_room = TvRoom()
+        self.calm_room.add_css_class("phtv-room")
+        self.calm_layer.set_child(self.calm_room)
+        self.calm_stills = [Still(), Still()]
+        for still in self.calm_stills:
+            self.calm_layer.add_overlay(still)
+        self.calm_ccap = _box("phtv-ccap", vertical=True, halign=Gtk.Align.START, valign=Gtk.Align.END)
+        self.calm_ccap.set_margin_start(SAFE_X)
+        self.calm_ccap.set_margin_bottom(50)
+        self.calm_title = _label("", "phtv-ccap-title")
+        self.calm_meta = _label("", "phtv-ccap-meta")
+        self.calm_ccap.append(self.calm_title)
+        self.calm_ccap.append(self.calm_meta)
+        self.calm_layer.add_overlay(self.calm_ccap)
+        stage.place(self.calm_layer, fill=True)
+        self.calm_bar = TvTopBar()
+        self.calm_bar.track.set_visible(False)
+        self.calm_bar.set_visible(False)
+        self.calm_bar.add_css_class("phtv-calm")
+        stage.place(self.calm_bar, **TvTopBar.PIN)
+        self.stage.connect("notify::unit", lambda *_a: self._unit_changed())
 
-    def thumbnail_path(self, photo):
-        """The picture a tile shows: the thumbnail Photos kept, else a reachable copy, else the record's path."""
-        try:
-            from .photos_backend import ThumbnailCache
-            cache = ThumbnailCache(size="large")
-            for copy in photo.copies:
-                found = cache.lookup(copy)
-                if found:
-                    return found
-        except Exception:
-            pass
-        for copy in photo.copies:
-            if copy.reachable:
-                return copy.path
-        return photo.path
+    def _unit_changed(self) -> None:
+        """Sizes made in pixels follow the stage's unit (a 4K TV is two pixels to a unit)."""
+        u = self.stage.unit or 1.0
+        self.calm_ccap.set_margin_start(round(SAFE_X * u))
+        self.calm_ccap.set_margin_bottom(round(50 * u))
+        if self.lib is not None:
+            self.render()
+            if self.view is not None or self.slides is not None:
+                self._draw_bar()
+            if self.sheet is not None:
+                self._draw_sheet()
 
-    def gone(self, items) -> int:
-        return sum(not self.reachable(p) for p in items)
+    # ── pages ───────────────────────────────────────────────────────────
 
-    def _build_dests(self) -> None:
-        dests = [("Library", "All photographs", lambda: self.photos, None),
-                 ("Favourites", "Smart", lambda: [p for p in self.photos if p.favorite], None),
-                 ("Recents", "Smart", lambda: self.photos[:14], None)]
-        for album, members in self.albums:
-            ids = {m.id for m in members}
-            dests.append((album.name, "Album", lambda ids=ids: [p for p in self.photos if p.id in ids], None))
-        for place in dict.fromkeys(p.place for p in self.photos if p.place):
-            dests.append((place, "Place", lambda pl=place: [p for p in self.photos if p.place == pl], None))
-        for source in self.sources.values():
-            if not source.reachable:
-                only = lambda s=source: [p for p in self.photos  # noqa: E731
-                                         if p.copies and all(c.source_id == s.id for c in p.copies)]
-                dests.append((f"Only on {source.name}", "Not backed up anywhere else", only, None))
-        dests.append(("Where they live", _plural(len(self.sources), "source"), None, "sources"))
-        self.dests = dests
+    def _tab_index(self) -> int:
+        return next(i for i, (key, _t) in enumerate(TABS) if key == self.tab)
 
-    # ── drawing ─────────────────────────────────────────────────────────
-
-    def render(self) -> None:
-        if not self.days and not self.photos:
-            if self.source is not None:
-                self._clear(self.content)
-                empty = Gtk.Label(label="No photographs yet. Add some to Photos on a computer.", xalign=0)
-                empty.add_css_class("phtv-empty")
-                empty.set_margin_start(round(SAFE_X * self.unit))
-                self.content.append(empty)
+    def open_tab(self, key: str) -> None:
+        if key == self.tab and self.set_key is None:
             return
-        self.rail_slide.set_visible(self.rail_open)
-        top = CONTENT_TOP + (RAIL_H + 30 if self.rail_open else 0)
-        self.stage.place(self.content, left=0, right=0, top=top, bottom=0)
-        if self.rail_open:
-            self._render_rail()
-        if self.screen == "library":
-            self._render_library()
-        elif self.screen == "set":
-            self._render_set()
-        elif self.screen == "sources":
-            self._render_sources()
+        self.tab, self.set_key = key, None
+        self.render()
 
-    @staticmethod
-    def _clear(box) -> None:
-        while child := box.get_first_child():
-            box.remove(child)
+    def _clear_page(self) -> None:
+        self.focus.clear("page")
+        self.focus.clear("tools")
+        self.registered = []
+        for widget in self.page_widgets:
+            self.stage.remove(widget)
+        self.page_widgets = []
+        self.days = []
 
-    def _head(self, title: str, sub: str) -> None:
-        self.title.set_label(title)
-        self.subtitle.set_label(sub)
+    def _place(self, widget: Gtk.Widget, **pin) -> Gtk.Widget:
+        self.stage.place(widget, **pin)
+        self.page_widgets.append(widget)
+        return widget
 
-    def _render_library(self) -> None:
-        n, g = len(self.photos), self.gone(self.photos)
-        self._head("Photos", f"{_plural(n, 'photograph')}" + (f" · {g} out of reach" if g else ""))
-        self._clear(self.content)
-        u = self.unit
-        first = max(0, self.day - 1)
-        for index in range(first, min(len(self.days), self.day + 4)):
-            moment, items = self.days[index]
-            current = index == self.day
-            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=round(14 * u))
-            row.set_margin_bottom(round(40 * u))
-            header = Gtk.Box(spacing=round(16 * u))
-            header.set_margin_start(round(SAFE_X * u))
-            places = ", ".join(dict.fromkeys(p.place for p in items if p.place))
-            if current:
-                date = Gtk.Label(label=_day_title(moment), xalign=0)
-                date.add_css_class("phtv-day-date")
-                header.append(date)
-                if places:
-                    place = Gtk.Label(label=places, xalign=0)
-                    place.add_css_class("phtv-day-place")
-                    header.append(place)
-                count = Gtk.Label(label=_plural(len(items), "photo"), xalign=0)
-                count.add_css_class("phtv-day-place")
-                header.append(count)
-                gone = self.gone(items)
-                if gone:
-                    chip = Gtk.Label(label=f"● {gone} out of reach")
-                    chip.add_css_class("phtv-chip")
-                    header.append(chip)
-            else:
-                date = Gtk.Label(label=_short(moment) + (f" · {places}" if places else ""), xalign=0)
-                date.add_css_class("phtv-quiet-date")
-                header.append(date)
-            row.append(header)
-            strip = Gtk.Box(spacing=round(GAP * u))
-            strip.set_margin_start(round(SAFE_X * u))
-            focused = None
-            for col, photo in enumerate(items):
-                tile = PhotoTile(self, photo, DAY_TILE if current else QUIET_TILE)
-                if current and col == self.col and not self.rail_open:
-                    tile.set_focused(True)
-                    focused = tile
-                strip.append(tile)
-            slide = TvSlide(strip, orientation=Gtk.Orientation.HORIZONTAL, clip=False, peek=200)
-            row.append(slide)
-            if focused is not None:
-                GLib.idle_add(lambda s=slide, f=focused: (s.reveal(f, animate=False), False)[1])
-            self.content.append(row)
+    def _add(self, widget: Gtk.Widget, key: str, *, group: str = "page", on_activate=None, on_key=None) -> Gtk.Widget:
+        widget.tv_key = key
+        self.focus.add(widget, group=group, on_activate=on_activate, on_key=on_key)
+        self.registered.append(widget)
+        return widget
 
-    def _render_set(self) -> None:
-        items = self.set_list
-        g = self.gone(items)
-        self._head(self.set_title, _plural(len(items), "photo") + (f" · {g} out of reach" if g else ""))
-        self._clear(self.content)
-        u = self.unit
-        grid = Gtk.Grid(column_spacing=round(GRID_GAP * u), row_spacing=round(GRID_GAP * u))
-        grid.set_margin_start(round(SAFE_X * u))
-        grid.set_margin_top(round(10 * u))
-        focused = None
-        for index, photo in enumerate(items):
-            tile = PhotoTile(self, photo, GRID_TILE)
-            if index == self.set_index and not self.rail_open:
-                tile.set_focused(True)
-                focused = tile
-            grid.attach(tile, index % GRID_COLUMNS, index // GRID_COLUMNS, 1, 1)
-        slide = TvSlide(grid, orientation=Gtk.Orientation.VERTICAL, lead=60)
-        slide.set_vexpand(True)
-        self.content.append(slide)
-        if focused is not None:
-            GLib.idle_add(lambda: (slide.reveal(focused, animate=False), False)[1])
-        if not items:
-            empty = Gtk.Label(label="Nothing here yet.", xalign=0)
-            empty.add_css_class("phtv-empty")
-            empty.set_margin_start(round(SAFE_X * u))
-            self.content.append(empty)
+    def find(self, key: str) -> Gtk.Widget | None:
+        if not key:
+            return None
+        return next((w for w in self.registered + self.tabs if getattr(w, "tv_key", "") == key), None)
 
-    def _source_counts(self, source):
-        held = [p for p in self.photos if any(c.source_id == source.id for c in p.copies)]
-        only = [p for p in held if all(c.source_id == source.id for c in p.copies)]
-        return held, only
+    def first(self) -> Gtk.Widget | None:
+        return next((w for w in self.registered if w.tv_key.startswith(("p:", "c:", "src:"))), None)
 
-    def _render_sources(self) -> None:
-        self._head("Where they live", _plural(len(self.sources), "source"))
-        self._clear(self.content)
-        u = self.unit
-        row = Gtk.Box(spacing=round(24 * u), homogeneous=True)
-        row.set_margin_start(round(SAFE_X * u))
-        row.set_margin_end(round(SAFE_X * u))
-        row.set_margin_top(round(30 * u))
-        for index, source in enumerate(self.sources.values()):
-            held, only = self._source_counts(source)
-            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            card.add_css_class("phtv-card")
-            if index == self.card_index and not self.rail_open:
-                card.add_css_class("phtv-focused")
-            name = Gtk.Label(label=source.name, xalign=0)
-            name.add_css_class("phtv-card-name")
-            path = Gtk.Label(label=str(source.root), xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
-            path.add_css_class("phtv-card-path")
-            state = Gtk.Label(label="● " + ("Reachable" if source.reachable else "Out of reach"), xalign=0)
-            state.add_css_class("phtv-card-count")
-            state.add_css_class("phtv-ok" if source.reachable else "phtv-off")
-            holds = Gtk.Label(label=f"Holds {_plural(len(held), 'photo')}", xalign=0)
-            holds.add_css_class("phtv-card-count")
-            alone = Gtk.Label(label=(f"{len(only)} only here" if only else "Nothing only here"), xalign=0)
-            alone.add_css_class("phtv-card-count")
-            if only and not source.reachable:
-                alone.add_css_class("phtv-warn")
-            for widget in (name, path, state, holds, alone):
-                card.append(widget)
+    def render(self, focus_key: str | None = None) -> None:
+        lib = self.lib
+        if lib is None:
+            return
+        focused = self.focus.focused
+        key = focus_key or (getattr(focused, "tv_key", "") if focused is not None else "")
+        self._clear_page()
+        self.bar.set_open(self._tab_index())
+        if not lib.photos:
+            self._place(_label("No photographs yet. Add some to Photos on a computer.", "tv-body",
+                               wrap=True, max_width_chars=40), left=SAFE_X, top=TOOLS_TOP)
+        elif self.set_key:
+            s = lib.set(self.set_key)
+            if s is None:
+                self.set_key = None
+                return self.render(focus_key)
+            self._draw_set(s, sub=True)
+        elif self.tab == "lib":
+            self._draw_library()
+        elif self.tab == "fav":
+            self._draw_set(lib.set("fav"), sub=False)
+        elif self.tab in ("people", "places", "albums"):
+            kinds = {"people": ("People", ("Person",), "people"), "places": ("Places", ("Place",), "places"),
+                     "albums": ("Albums", ("Album", "Smart album"), "albums")}[self.tab]
+            self._draw_covers(kinds[0], [s for s in lib.sets() if s[2] in kinds[1]], kinds[2])
+        else:
+            self._draw_sources()
+        self.stage.raise_child(self.bar)
+        for layer in (self.viewer, self.slides_layer, self.scap, self.scount, self.vab, self.sheet_layer,
+                      self.calm_layer, self.calm_bar):
+            self.stage.raise_child(layer)
+        if self.view is not None or self.slides is not None:
+            self._page_visible(False)
+        target = self.find(key) if key else None
+        if target is not None and not key.startswith("tab:"):
+            self.focus.focus(target)
+        elif key.startswith("tab:") or focused is None:
+            self.focus.focus(self.tabs[self._tab_index()])
+        elif target is None:
+            self.focus.focus(self.first() or self.tabs[self._tab_index()])
+        self.paint()
+
+    def _tools(self) -> Gtk.Box:
+        tools = _box("phtv-tools", valign=Gtk.Align.CENTER)
+        self._place(tools, left=SAFE_X, right=SAFE_X, top=TOOLS_TOP, height=TOOLS_HEIGHT)
+        return tools
+
+    def _slideshow_button(self, tools: Gtk.Box) -> None:
+        button = TvButton("Slideshow", icon="play-filled")
+        button.set_valign(Gtk.Align.CENTER)
+        tools.append(self._add(button, "slide", group="tools", on_activate=self._slide_from_tools))
+
+    def _scroll(self, inner: Gtk.Widget) -> TvSlide:
+        slide = TvSlide(inner, orientation=Gtk.Orientation.VERTICAL, lead=0, fade_top=False)
+        slide.set_margin_top(0)
+        self._place(slide, left=0, right=0, top=SCROLL_TOP, bottom=0)
+        self.scroll = slide
+        return slide
+
+    def library_list(self) -> list:
+        lib = self.lib
+        f = next((f for f in lib.filters() if f and f[0] == self.filter), None)
+        if f is None:
+            self.filter = "all"
+            return lib.photos
+        return f[3]()
+
+    def _draw_library(self) -> None:
+        lib = self.lib
+        listed = self.library_list()
+        f = next(f for f in lib.filters() if f and f[0] == self.filter)
+        tools = self._tools()
+        pick = TvPick(f[1], icon=f[2])
+        pick.add_css_class("phtv-pick")
+        tools.append(self._add(pick, "pick", group="tools", on_activate=self.open_drop))
+        self._slideshow_button(tools)
+        tools.append(Gtk.Box(hexpand=True))
+        if self.filter == "all":
+            oldest, newest = lib.days[-1][0], lib.days[0][0]
+            meta = f"{photographs(len(listed))} · {short_day(oldest)} – {short_day(newest)}"
+        else:
+            meta = f"{len(listed)} of {photographs(len(lib.photos))}"
+        tools.append(_label(meta, "tv-meta", valign=Gtk.Align.CENTER, ellipsize=Pango.EllipsizeMode.END))
+        chip = _oor(lib.gone(listed))
+        if chip:
+            tools.append(chip)
+        inner = _box(vertical=True, margin_top=SCROLL_PAD, margin_start=SAFE_X, margin_end=SAFE_X)
+        self.inner = inner
+        ids = {p.id for p in listed}
+        for moment, items in lib.days:
+            own = [p for p in items if p.id in ids]
+            if own:
+                inner.append(self._day(moment, own))
+        if not self.days:
+            inner.append(_label("Nothing here.", "tv-body", "phtv-empty"))
+        self._scroll(inner)
+        self._apply_unit_margins()
+
+    def _apply_unit_margins(self) -> None:
+        u = self.stage.unit or 1.0
+        inner = getattr(self, "inner", None)
+        if inner is not None and inner.get_parent() is not None:
+            inner.set_margin_top(round(SCROLL_PAD * u))
+            inner.set_margin_start(round(SAFE_X * u))
+            inner.set_margin_end(round(SAFE_X * u))
+
+    def _day(self, moment: datetime, own: list) -> Gtk.Widget:
+        lib = self.lib
+        u = self.stage.unit or 1.0
+        day = _box("phtv-day", vertical=True)
+        day.set_margin_bottom(round(DAY_GAP * u))
+        head = _box("phtv-day-head")
+        long_date = _label(day_title(moment), "phtv-day-date", valign=Gtk.Align.CENTER)
+        short_date = _label(short_day(moment), "phtv-day-date", valign=Gtk.Align.CENTER)
+        place = _label(lib.place(own), "phtv-day-place", valign=Gtk.Align.CENTER, ellipsize=Pango.EllipsizeMode.END)
+        count = _label(photographs(len(own)), "phtv-day-count", valign=Gtk.Align.CENTER)
+        for widget in (long_date, short_date, place, count):
+            head.append(widget)
+        chip = _oor(lib.gone(own), "sm")
+        if chip:
+            head.append(chip)
+        day.append(head)
+        strip = _box(spacing=round(STRIP_GAP * u))
+        slide = TvSlide(strip, orientation=Gtk.Orientation.HORIZONTAL, clip=False, peek=PEEK)
+        day.append(slide)
+        tiles = []
+        for photo in own:
+            tile = PhotoTile(lib, photo)
+            tiles.append(self._add(tile, "p:" + photo.id, on_key=lambda d, t=tile: self._row_key(t, d)))
+            strip.append(tile)
+        record = {"widget": day, "head": head, "long": long_date, "short": short_date, "count": count, "chip": chip,
+                  "slide": slide, "tiles": tiles, "key": moment.date().isoformat()}
+        for tile in tiles:
+            tile.day = record
+        self.days.append(record)
+        return day
+
+    def _row_key(self, tile: Gtk.Widget, direction: str) -> bool:
+        """Left and Right stay on their row (a day's strip, a grid row)."""
+        row = getattr(tile, "row", None) or (tile.day["tiles"] if getattr(tile, "day", None) else None)
+        if row is None or direction not in ("left", "right"):
+            return False
+        index = row.index(tile) + (1 if direction == "right" else -1)
+        if 0 <= index < len(row):
+            self.focus.focus(row[index])
+        return True
+
+    def _grid(self, items: list, make) -> Gtk.Widget:
+        u = self.stage.unit or 1.0
+        width = 1920 - 2 * SAFE_X
+        cover = TV["cover"]["landscape"]
+        gap = (width - GRID_COLUMNS * cover) / (GRID_COLUMNS - 1)
+        grid = Gtk.Grid(column_spacing=round(gap * u), row_spacing=round(GRID_ROW_GAP * u))
+        rows: list[list] = []
+        for index, item in enumerate(items):
+            widget = make(item)
+            if index % GRID_COLUMNS == 0:
+                rows.append([])
+            rows[-1].append(widget)
+            widget.row = rows[-1]
+            grid.attach(widget, index % GRID_COLUMNS, index // GRID_COLUMNS, 1, 1)
+        return grid
+
+    def _draw_set(self, s, *, sub: bool) -> None:
+        lib = self.lib
+        key, name, kind, items = s
+        tools = self._tools()
+        tools.append(_label(name, "tv-h1", valign=Gtk.Align.CENTER))
+        tools.append(_label((f"{kind} · " if sub else "") + photographs(len(items)), "tv-meta", valign=Gtk.Align.CENTER))
+        tools.append(Gtk.Box(hexpand=True))
+        chip = _oor(lib.gone(items))
+        if chip:
+            tools.append(chip)
+        if items:
+            self._slideshow_button(tools)
+        inner = _box(vertical=True)
+        self.inner = inner
+        if items:
+            def make(photo):
+                tile = PhotoTile(lib, photo)
+                return self._add(tile, "p:" + photo.id, on_key=lambda d, t=tile: self._row_key(t, d))
+            inner.append(self._grid(items, make))
+        else:
+            inner.append(_label("No favourites yet. Press OK on a photograph while you look at it, and it is one.",
+                                "tv-body", "phtv-empty", wrap=True, max_width_chars=50))
+        self._scroll(inner)
+        self._apply_unit_margins()
+
+    def _draw_covers(self, title: str, sets: list, noun: str) -> None:
+        lib = self.lib
+        tools = self._tools()
+        tools.append(_label(title, "tv-h1", valign=Gtk.Align.CENTER))
+        tools.append(_label(f"{len(sets)} {noun}", "tv-meta", valign=Gtk.Align.CENTER))
+        inner = _box(vertical=True)
+        self.inner = inner
+
+        def make(s):
+            key, name, _kind, items = s
+            cover_photo = next((p for p in items if lib.reachable(p)), items[0] if items else None)
+            gone = lib.gone(items)
+            tile = PhotoTile(lib, cover_photo, title=name,
+                             subtitle=photographs(len(items)) + (f" · {gone} out of reach" if gone else ""),
+                             artwork=lib.path(cover_photo) if cover_photo else None) if cover_photo else \
+                TvCover(shape="landscape", title=name, subtitle=photographs(0))
+            tile.cover_photo = cover_photo
+            return self._add(tile, "c:" + key, on_activate=lambda k=key: self.open_set(k),
+                             on_key=lambda d, t=tile: self._row_key(t, d))
+        inner.append(self._grid(sets, make))
+        self._scroll(inner)
+        self._apply_unit_margins()
+
+    def _draw_sources(self) -> None:
+        lib = self.lib
+        tools = self._tools()
+        tools.append(_label("Where they live", "tv-h1", valign=Gtk.Align.CENTER))
+        gone = lib.gone(lib.photos)
+        tools.append(_label(f"{photographs(len(lib.photos))} in {len(lib.sources)} places · {gone} can’t be reached "
+                            "right now", "tv-meta", valign=Gtk.Align.CENTER))
+        row = Gtk.Box(homogeneous=True, spacing=round(SOURCES_GAP * (self.stage.unit or 1.0)))
+        cards = []
+        for source in lib.sources.values():
+            card = _box("phtv-src", "tv-bar", vertical=True, valign=Gtk.Align.START,
+                        accessible_role=Gtk.AccessibleRole.BUTTON)
+            lead = _box("phtv-src-lead", halign=Gtk.Align.START, hexpand=False)
+            glyph = icons.image(source.glyph)
+            glyph.set_hexpand(True)
+            glyph.set_halign(Gtk.Align.CENTER)
+            lead.append(glyph)
+            card.append(lead)
+            card.append(_label(source.name, "phtv-src-name"))
+            card.append(_label(source.where, "phtv-src-where", ellipsize=Pango.EllipsizeMode.END))
+            state = _box("phtv-src-state")
+            state.append(_dot(source.state))
+            state.append(_label(f"{source.word} · {source.seen}" if source.seen else source.word, valign=Gtk.Align.CENTER))
+            card.append(state)
+            card.append(Gtk.Box(vexpand=True))
+            card.append(_label(str(len(lib.held_by(source.id))), "phtv-src-big"))
+            card.append(_label("PHOTOGRAPHS", "phtv-src-unit"))
+            own = len(lib.only_on(source.id))
+            card.append(_label(f"{own} live only here" if own else "Every one has a copy elsewhere", "phtv-src-only",
+                               ellipsize=Pango.EllipsizeMode.END))
+            card.set_tv_focus = lambda on, c=card: (_set(c, "tv-key", on), _set(c, "tv-bar", not on))
+            card.row = cards
+            cards.append(self._add(card, "src:" + source.id, on_activate=lambda s=source.id: self.show_source(s),
+                                   on_key=lambda d, c=card: self._row_key(c, d)))
             row.append(card)
-        self.content.append(row)
+        self.source_row = row
+        self._place(row, left=SAFE_X, right=SAFE_X, top=SOURCES_TOP)
+        out = [s for s in lib.sources.values() if not s.reachable and lib.only_on(s.id)]
+        if out:
+            s = out[0]
+            n = len(lib.only_on(s.id))
+            note = _label(f"Plug {s.name} in and the {n} that live only on it open like the rest. Until then they "
+                          "stay in the library, dimmed, with their thumbnails.", "tv-body", wrap=True)
+            self._place(note, left=SAFE_X, right=SAFE_X, top=SOURCE_NOTE_TOP)
 
-    def _render_rail(self) -> None:
-        self._clear(self.rail)
-        focused = None
-        for index, (name, sub, listing, special) in enumerate(self.dests):
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
-            box.add_css_class("phtv-dest")
-            title = Gtk.Label(label=name, xalign=0)
-            title.add_css_class("phtv-dest-name")
-            if listing is not None:
-                items = listing()
-                g = self.gone(items)
-                sub = _plural(len(items), "photo") + (f" · {g} out of reach" if g else "")
-            caption = Gtk.Label(label=sub, xalign=0)
-            caption.add_css_class("phtv-dest-sub")
-            box.append(title)
-            box.append(caption)
-            if index == self.rail_index:
-                box.add_css_class("phtv-focused")
-                focused = box
-            self.rail.append(box)
-        if focused is not None:
-            GLib.idle_add(lambda: (self.rail_slide.reveal(focused, animate=False), False)[1])
+    def show_source(self, source_id: str) -> None:
+        """A source's card opens the Library on what it holds."""
+        self.tab, self.set_key, self.filter = "lib", None, "on:" + source_id
+        self.render()
+        self.focus.focus(self.first() or self.tabs[0])
+        self.paint()
+
+    def open_set(self, key: str) -> None:
+        self.set_key = key
+        self.render()
+        self.focus.focus(self.first() or self.tabs[self._tab_index()])
+        self.paint()
+
+    # ── one bright thing; the day you stand in ───────────────────────────
+
+    def _focus_changed(self, widget) -> None:
+        if widget is None:
+            return
+        if self.focus.group_of(widget) == "tabs":
+            self.bar.set_open(self._tab_index())
+        node = widget.get_parent()
+        while node is not None and node is not self.stage:
+            if isinstance(node, TvSlide):
+                node.reveal(widget)
+            node = node.get_parent()
+        photo = getattr(widget, "photo", None) or getattr(widget, "cover_photo", None)
+        if photo is not None and self.lib is not None:
+            self.room.set_artwork(self.lib.path(photo))
+        if getattr(widget, "day", None):
+            self.day_index = self.days.index(widget.day) if widget.day in self.days else 0
+        self.paint()
+
+    def paint(self) -> None:
+        if not self.days:
+            return
+        focused = self.focus.focused
+        on = focused.day if getattr(focused, "day", None) in self.days else self.days[min(self.day_index, len(self.days) - 1)]
+        for day in self.days:
+            current = day is on
+            _set(day["widget"], "on", current)
+            day["long"].set_visible(current)
+            day["short"].set_visible(not current)
+            day["count"].set_visible(current)
+            if day["chip"] is not None:
+                day["chip"].set_visible(current)
+            if not current:
+                day["slide"].slide_to(0, animate=False)
+
+    # ── the Library picker ──────────────────────────────────────────────
+
+    def open_drop(self) -> None:
+        lib = self.lib
+        options = [f for f in lib.filters()]
+        keys = [f[0] for f in options if f]
+        self.drop = {"keys": keys, "index": max(0, keys.index(self.filter)) if self.filter in keys else 0}
+        drop = TvDrop()
+        drop.add_css_class("phtv-drop")
+        rows = []
+        for f in options:
+            if f is None:
+                drop.add_separator()
+                continue
+            rows.append(drop.add_option(f[1], icon=f[2], count=str(len(f[3]())), selected=f[0] == self.filter))
+        self.drop["rows"] = rows
+        pick = self.find("pick")
+        x, y = SAFE_X, TOOLS_TOP + TOOLS_HEIGHT - 2
+        if pick is not None:
+            ok, point = pick.compute_point(self.stage, Graphene.Point().init(0, pick.get_height()))
+            if ok:
+                u = self.stage.unit or 1.0
+                x, y = point.x / u, point.y / u + 12
+        self.drop_widget = drop
+        self.stage.place(drop, left=x, top=y)
+        self.stage.raise_child(drop)
+        self._idle_hold = self.idle.hold()
+        if pick is not None:
+            pick.set_tv_focus(False)
+        self._paint_drop()
+
+    def _paint_drop(self) -> None:
+        for index, row in enumerate(self.drop["rows"]):
+            row.set_tv_focus(index == self.drop["index"])
+
+    def close_drop(self, choose: bool) -> None:
+        drop = self.drop
+        self.drop = None
+        if self.drop_widget is not None:
+            self.stage.remove(self.drop_widget)
+            self.drop_widget = None
+        self._release_idle()
+        if choose:
+            self.filter = drop["keys"][drop["index"]]
+            self.render("pick")
+        else:
+            focused = self.focus.focused
+            if focused is not None and hasattr(focused, "set_tv_focus"):
+                focused.set_tv_focus(True)
+
+    def step_filter(self, delta: int) -> None:
+        keys = [f[0] for f in self.lib.filters() if f]
+        index = keys.index(self.filter) if self.filter in keys else 0
+        self.filter = keys[(index + delta) % len(keys)]
+        focused = self.focus.focused
+        key = getattr(focused, "tv_key", "") if focused is not None else ""
+        self.render(None if key.startswith("p:") else key)
+
+    def _release_idle(self) -> None:
+        if self._idle_hold is not None:
+            hold, self._idle_hold = self._idle_hold, None
+            hold()
 
     # ── the viewer ──────────────────────────────────────────────────────
 
-    def open_viewer(self, items, index) -> None:
-        self.viewer = {"items": items, "index": index, "panel": False, "chrome": True, "hide": 0}
-        self.screen = "viewer"
+    def list_for(self, photo) -> tuple[list, int]:
+        if self.set_key or self.tab == "fav":
+            s = self.lib.set(self.set_key or "fav")
+            items = s[3] if s else []
+        else:
+            items = self.library_list()
+        ids = [p.id for p in items]
+        return items, ids.index(photo.id) if photo.id in ids else 0
+
+    def open_viewer(self, items: list, index: int, with_bar: bool = False) -> None:
+        focused = self.focus.focused
+        self.view = {"items": items, "index": index, "back": getattr(focused, "tv_key", "")}
+        self.where = False
+        self.bar_on = with_bar
+        self.bar_index = 0
+        if self._idle_hold is None:
+            self._idle_hold = self.idle.hold()
+        self.viewer.set_visible(True)
+        self._page_visible(False)
         self._draw_viewer()
+        self.wake()
+
+    def _page_visible(self, shown: bool) -> None:
+        for widget in [self.bar, self.room, *self.page_widgets]:
+            widget.set_visible(shown)
+        if self.drop_widget is not None:
+            self.drop_widget.set_visible(shown)
 
     def _draw_viewer(self) -> None:
-        v = self.viewer
+        v = self.view
         photo = v["items"][v["index"]]
-        u = self.unit
-        self._clear(self.overlay)
-        self.overlay.set_visible(True)
-        frame = Gtk.Overlay(hexpand=True, vexpand=True)
-        frame.add_css_class("phtv-black")
-        stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
-        picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, hexpand=True, vexpand=True)
-        gone = not self.reachable(photo)
-        if gone:
-            picture.set_opacity(0.45)
-            self.textures.get(self.thumbnail_path(photo), 512, picture.set_paintable)
+        lib = self.lib
+        gone = not lib.reachable(photo)
+        path = lib.path(photo)
+        self.viewer_room.set_artwork(path)
+        self.viewer_still.show_path(path, grade=GONE_VIEW_GRADE if gone else None)
+        self._draw_bar()
+
+    def _avail(self, photo) -> Gtk.Widget:
+        lib = self.lib
+        chip = _box("phtv-oor", "bar", valign=Gtk.Align.CENTER)
+        if not lib.reachable(photo):
+            home = lib.home(photo)
+            chip.append(_dot("off"))
+            chip.append(_label(f"Only on {home.name if home else 'a source'} · out of reach", valign=Gtk.Align.CENTER))
         else:
-            path = next((c.path for c in photo.copies if c.reachable), photo.path)
-            self.textures.get(path, 2560, picture.set_paintable)
-        stack.append(picture)
-        if v["panel"]:
-            stack.append(self._info_panel(photo))
-        frame.set_child(stack)
-        if v["chrome"] and not v["panel"]:
-            frame.add_overlay(self._caption(photo, gone))
-        self.overlay.append(frame)
-        self._arm_chrome()
+            source = next((lib.sources[c.source_id] for c in photo.copies
+                           if c.source_id in lib.sources and lib.sources[c.source_id].reachable), None)
+            chip.append(_dot("ok"))
+            chip.append(_label("On this TV" if source is None or source.name == "This TV" else f"On {source.name}",
+                               valign=Gtk.Align.CENTER))
+        return chip
 
-    def _caption(self, photo, gone: bool) -> Gtk.Widget:
-        moment = local_moment(photo)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.END, spacing=6)
-        box.add_css_class("phtv-caption")
-        title = Gtk.Label(label=(("★  " if photo.favorite else "") + (photo.place or photo.display_name)), xalign=0)
-        title.add_css_class("phtv-cap-title")
-        meta = f"{_day_title(moment)} · {moment:%-I:%M %p}"
-        if gone:
-            meta += f" · Out of reach: only on {self.where(photo)}"
-        info = Gtk.Label(label=meta, xalign=0)
-        info.add_css_class("phtv-cap-meta")
-        hint = Gtk.Label(label="OK " + ("remove from Favourites" if photo.favorite else "favourite")
-                         + "   ·   ▲ where it lives   ·   ◀ ▶ previous / next   ·   ⏯ slideshow", xalign=0)
-        hint.add_css_class("phtv-cap-hint")
-        for widget in (title, info, hint):
-            box.append(widget)
-        return box
-
-    def _info_panel(self, photo) -> Gtk.Widget:
-        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        panel.add_css_class("phtv-panel")
-        panel.set_size_request(-1, round(INFO_PANEL * self.unit))
-        title = Gtk.Label(label="Where it lives", xalign=0)
-        title.add_css_class("phtv-panel-title")
-        panel.append(title)
-        for copy in photo.copies:
-            source = self.sources.get(copy.source_id)
-            name = source.name if source else copy.source_id
-            line = Gtk.Label(label=(f"●  {name}   {source.root if source else ''}" if copy.reachable
-                                    else f"○  {name}   Out of reach"), xalign=0)
-            line.add_css_class("phtv-copy" if copy.reachable else "phtv-copy-gone")
-            panel.append(line)
-        reachable = sum(c.reachable for c in photo.copies)
-        if reachable == 0:
-            words = (f"No copy of this photograph is reachable right now, so it cannot be opened: this is the "
-                     f"thumbnail Photos kept. {self.where(photo)} has the only one.")
-        elif len(photo.copies) == 1:
-            words = "This is the only copy. It is safe here, and nowhere else."
+    def _where_section(self, photo) -> Gtk.Widget:
+        lib = self.lib
+        moment, _items = lib.day_of(photo)
+        sources = lib.copy_sources(photo)
+        n = len(sources)
+        section = _box("phtv-where", vertical=True)
+        section.append(_label(f"WHERE IT LIVES · {n} COP{'Y' if n == 1 else 'IES'}", "phtv-where-title"))
+        copies = _box("phtv-copies")
+        u = self.stage.unit or 1.0
+        for source in sources:
+            card = _box("phtv-copy", hexpand=True)
+            if not source.reachable:
+                card.add_css_class("off")
+            card.set_size_request(-1, -1)
+            lead = _box("phtv-copy-lead", valign=Gtk.Align.CENTER, hexpand=False)
+            glyph = icons.image(source.glyph)
+            glyph.set_hexpand(True)
+            glyph.set_halign(Gtk.Align.CENTER)
+            lead.append(glyph)
+            card.append(lead)
+            words = _box(vertical=True, valign=Gtk.Align.CENTER)
+            words.append(_label(source.name, "phtv-copy-name", ellipsize=Pango.EllipsizeMode.END))
+            state = _box("phtv-copy-state")
+            state.append(_dot(source.state))
+            seen = source.seen[:1].lower() + source.seen[1:] if source.seen else ""
+            state.append(_label(source.word if source.reachable else f"Out of reach · {seen}".rstrip(" ·"),
+                                valign=Gtk.Align.CENTER))
+            words.append(state)
+            card.append(words)
+            copies.append(card)
+        self._cap_copies(copies, u)
+        section.append(copies)
+        if not lib.reachable(photo):
+            home = lib.home(photo)
+            name = home.name if home else "Its source"
+            words = (f"No copy can be reached right now, so this is the thumbnail Photos kept; {name} has the only "
+                     "one. Plug it in and it opens.")
         else:
-            words = f"{len(photo.copies)} copies, {reachable} reachable now."
-        reassure = Gtk.Label(label=words, xalign=0, wrap=True)
-        reassure.add_css_class("phtv-reassure")
-        panel.append(reassure)
-        return panel
+            labels = lib.labels(photo)
+            words = f"Taken {day_title(moment)}, {clock_time(local_moment(photo))}"
+            if labels.get("camera"):
+                words += f" · {labels['camera']}"
+            if photo.is_video:
+                words += f" · Video, {duration(photo.duration_ms)}, shown as a still on this TV"
+            if photo.edited:
+                words += " · Edited in Darkroom, original kept"
+        section.append(_label(words, "phtv-where-words", wrap=True))
+        return section
 
-    def _arm_chrome(self) -> None:
-        v = self.viewer
-        if v is None:
+    @staticmethod
+    def _cap_copies(copies: Gtk.Box, u: float) -> None:
+        """A copy is at most 540 wide (the row stops growing past three)."""
+        cards = []
+        child = copies.get_first_child()
+        while child is not None:
+            cards.append(child)
+            child = child.get_next_sibling()
+        if len(cards) <= 2:
+            for card in cards:
+                card.set_hexpand(False)
+                card.set_size_request(round(540 * u), -1)
+
+    def _draw_bar(self) -> None:
+        vab = self.vab
+        lib = self.lib
+        vab.clear_items()
+        ss = self.slides
+        if ss is not None:
+            photo = ss["list"][ss["i"]]
+            moment, items = lib.day_of(photo)
+            vab.set_section(None)
+            vab.set_title(lib.title(photo))
+            vab.set_note(f"{day_title(moment)} · {lib.place(items) or photo.place}")
+            vab.set_status(None)
+            vab.set_track((ss["i"] + 1) / len(ss["list"]))
+            vab.set_time(f"{ss['i'] + 1} of {len(ss['list'])}")
+            items_ = [vab.add_item(icon=MediaGlyph("skip-back", TV["action_bar"]["icon"], filled=True),
+                                   label_for="Previous", round=True),
+                      vab.add_item(icon=MediaGlyph("pause" if ss["playing"] else "play", TV["action_bar"]["icon"],
+                                                   filled=True), label_for="Pause" if ss["playing"] else "Play",
+                                   main=True),
+                      vab.add_item(icon=MediaGlyph("skip-forward", TV["action_bar"]["icon"], filled=True),
+                                   label_for="Next", round=True)]
+        elif self.view is not None:
+            v = self.view
+            photo = v["items"][v["index"]]
+            moment, items = lib.day_of(photo)
+            vab.set_section(self._where_section(photo) if self.where else None)
+            vab.set_title(lib.title(photo))
+            vab.set_note(f"{day_title(moment)} · {clock_time(local_moment(photo))} · {lib.place(items) or photo.place}")
+            vab.set_status(self._avail(photo))
+            vab.set_track(None)
+            vab.set_time(f"{v['index'] + 1} of {len(v['items'])}")
+            fav = vab.add_item("Favourite", icon="star-filled" if photo.favorite else "star")
+            fav.set_on(photo.favorite)
+            where = vab.add_item("Where it lives", icon="map-pin")
+            where.set_on(self.where)
+            vab.add_divider()
+            slide = vab.add_item("Slideshow", icon=MediaGlyph("play", TV["button"]["icon"] + 6, filled=True))
+            items_ = [fav, where, slide]
+        else:
+            vab.set_shown(False)
             return
-        if v["hide"]:
-            GLib.source_remove(v["hide"])
-            v["hide"] = 0
-        if v["chrome"] and not v["panel"]:
-            def hide():
-                if self.viewer is v:
-                    v["hide"] = 0
-                    v["chrome"] = False
-                    self._draw_viewer()
-                return False
-            v["hide"] = GLib.timeout_add_seconds(CHROME_SECONDS, hide)
+        for index, item in enumerate(items_):
+            item.set_tv_focus(self.bar_on and index == self.bar_index and self.sheet is None)
+        up = self.bar_on or self.peek or self.where or (ss is not None and not ss["playing"])
+        vab.set_shown(bool(up))
+        u = self.stage.unit or 1.0
+        if self.where and ss is None:
+            self.viewer_still.set_margin_top(round(56 * u))
+            self.viewer_still.set_margin_bottom(round(WHERE_BAR * u))
+        else:
+            self.viewer_still.set_margin_top(0)
+            self.viewer_still.set_margin_bottom(0)
+        caption = ss is not None and not up
+        self.scap.set_visible(caption)
+        self.scount.set_visible(caption)
 
-    def close_viewer(self) -> None:
-        if self.viewer and self.viewer["hide"]:
-            GLib.source_remove(self.viewer["hide"])
-        self.viewer = None
-        self._clear(self.overlay)
-        self.overlay.set_visible(False)
-        self.screen = self._came_from
-        self.render()
+    def wake(self) -> None:
+        """A press shows the bar for 4 s, never while the remote is in it, Where it lives is open or a
+        slideshow is paused."""
+        self.peek = True
+        self._draw_bar()
+        if self._peek_source:
+            GLib.source_remove(self._peek_source)
 
-    def _favourite(self) -> None:
-        v = self.viewer
-        photo = v["items"][v["index"]]
+        def leave() -> bool:
+            self._peek_source = 0
+            self.peek = False
+            if not self.bar_on and not self.where:
+                self._draw_bar()
+            return GLib.SOURCE_REMOVE
+        self._peek_source = GLib.timeout_add_seconds(CHROME_SECONDS, leave)
+
+    def hide_bar(self) -> None:
+        self.bar_on = self.where = self.peek = False
+        if self._peek_source:
+            GLib.source_remove(self._peek_source)
+            self._peek_source = 0
+        self._draw_bar()
+
+    def enter_bar(self, index: int) -> None:
+        self.bar_on = True
+        self.bar_index = index
+        self._draw_bar()
+
+    def favourite(self, photo) -> None:
+        """The one write."""
         try:
             self.source.set_favorite(photo.id, not photo.favorite)
             fresh = self.source.asset(photo.id)
-        except Exception:
+        except Exception:  # noqa: BLE001 - a read-only library: nothing changes
+            TvToast.show(self.stage, "Favourites can’t be changed here", lead="star")
             return
-        for listing in (self.photos, v["items"], self.set_list):
+        lib = self.lib
+        lib.photos = [fresh if p.id == photo.id else p for p in lib.photos]
+        lib.days = [(m, [fresh if p.id == photo.id else p for p in items]) for m, items in lib.days]
+        for listing in (self.view["items"] if self.view else [],):
             for i, p in enumerate(listing):
                 if p.id == photo.id:
                     listing[i] = fresh
-        self.days = [(m, [fresh if p.id == photo.id else p for p in items]) for m, items in self.days]
-        v["chrome"] = True
-        self._draw_viewer()
-        from luma_appkit.tv_toast import TvToast
-        TvToast.show(self.stage, "Added to Favourites" if fresh.favorite else "Removed from Favourites", lead="star")
 
-    # ── the slideshow ───────────────────────────────────────────────────
+    def step_view(self, delta: int) -> None:
+        v = self.view
+        to = max(0, min(len(v["items"]) - 1, v["index"] + delta))
+        if to != v["index"]:
+            v["index"] = to
+            self._draw_viewer()
 
-    def start_slides(self, items, index) -> None:
-        live = [p for p in items if self.reachable(p)]
-        if not live:
-            from luma_appkit.tv_toast import TvToast
-            TvToast.show(self.stage, "None of these can be opened right now", lead="image")
-            return
-        # From here: this photograph, or the next one that can be opened.
-        index = max(0, min(index, len(items) - 1))
-        following = [p for p in items[index:] if self.reachable(p)] or live
-        at = live.index(following[0])
-        skipped = len(items) - len(live)
-        back = self.screen if self.screen != "viewer" else "viewer"
-        self.slides = {"list": live, "i": at, "skipped": skipped, "back": back, "viewer": self.viewer,
-                       "tick": 0, "elapsed": 0.0, "intro": True}
-        self.screen = "slides"
-        self._clear(self.overlay)
-        self.overlay.set_visible(True)
-        frame = Gtk.Overlay(hexpand=True, vexpand=True)
-        frame.add_css_class("phtv-black")
-        self.burns = KenBurns()
-        frame.set_child(self.burns)
-        self.slide_caption = Gtk.Label(xalign=0, valign=Gtk.Align.END, halign=Gtk.Align.START)
-        self.slide_caption.add_css_class("phtv-cap-meta")
-        self.slide_caption.set_margin_start(round(SAFE_X * self.unit))
-        self.slide_caption.set_margin_bottom(round(48 * self.unit))
-        frame.add_overlay(self.slide_caption)
-        self.hair = Gtk.ProgressBar(valign=Gtk.Align.END)
-        self.hair.add_css_class("phtv-hair")
-        frame.add_overlay(self.hair)
-        intro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        intro.add_css_class("phtv-intro")
-        intro.set_size_request(round(1100 * self.unit), -1)
-        heading = Gtk.Label(label=_plural(len(live), "photograph"), xalign=0)
-        heading.add_css_class("phtv-intro-title")
-        if skipped:
-            where = self.where(next(p for p in items if not self.reachable(p)))
-            body = (f"{skipped} more {'is' if skipped == 1 else 'are'} in this set and will be skipped: the only "
-                    f"copies are on {where}, which is out of reach. Photos has their thumbnails, not the photographs.")
+    def close_viewer(self) -> None:
+        v = self.view
+        photo = v["items"][v["index"]]
+        self.view = None
+        self.hide_bar()
+        self.viewer.set_visible(False)
+        self._page_visible(True)
+        self._release_idle()
+        self.render("p:" + photo.id)
+        if getattr(self.focus.focused, "tv_key", "") != "p:" + photo.id:
+            self.render(v["back"])   # (one un-favourited in Favourites has left the set)
+
+    def bar_act(self) -> None:
+        v = self.view
+        photo = v["items"][v["index"]]
+        if self.bar_index == 0:
+            self.favourite(photo)
+        elif self.bar_index == 1:
+            self.where = not self.where
         else:
-            body = "Every one of them is reachable, so none will be skipped."
-        text = Gtk.Label(label=body, xalign=0, wrap=True)
-        text.add_css_class("phtv-intro-body")
-        intro.append(heading)
-        intro.append(text)
-        self.slide_intro = intro
-        frame.add_overlay(intro)
-        self.overlay.append(frame)
-        self._show_slide()
+            return self.open_before(v["items"], v["index"])
+        self._draw_bar()
+
+    # ── the slideshow: only what it can open, and it says what it leaves out first ──
+
+    def open_before(self, items: list, start: int) -> None:
+        lib = self.lib
+        live = [p for p in items if lib.reachable(p)]
+        skipped = [p for p in items if not lib.reachable(p)]
+        if not live:
+            home = lib.home(skipped[0]) if skipped else None
+            TvToast.show(self.stage, f"Nothing here can be opened until {home.name if home else 'it'} is plugged in",
+                         lead="sd-card")
+            return
+        begin = live.index(items[start]) if 0 <= start < len(items) and items[start] in live else 0
+        self.sheet = {"items": items, "live": live, "skipped": skipped, "from": begin, "i": 0}
+        if self._idle_hold is None:
+            self._idle_hold = self.idle.hold()
+        self._draw_sheet()
+
+    def _draw_sheet(self) -> None:
+        sh = self.sheet
+        self._draw_bar()
+        if sh is None:
+            self.sheet_layer.set_visible(False)
+            self.sheet_layer.set_center_widget(None)
+            focused = self.focus.focused
+            if self.view is None and self.slides is None and focused is not None and hasattr(focused, "set_tv_focus"):
+                focused.set_tv_focus(True)
+            return
+        focused = self.focus.focused
+        if focused is not None and hasattr(focused, "set_tv_focus"):
+            focused.set_tv_focus(False)
+        lib = self.lib
+        u = self.stage.unit or 1.0
+        panel = _box("phtv-ssp", vertical=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        panel.set_size_request(round(SHEET_WIDTH * u), -1)
+        thumbs = _box("phtv-thumbs", halign=Gtk.Align.CENTER)
+        shown = sh["live"][sh["from"]:sh["from"] + 4] + sh["skipped"][:1]
+        for photo in shown[:5]:
+            thumb = TvCover(shape="landscape", width=150, artwork=lib.path(photo), radius=14, lift=False)
+            if not lib.reachable(photo):
+                thumb.set_grade(*GONE_GRADE)
+            thumbs.append(thumb)
+        panel.append(thumbs)
+        panel.append(_label("SLIDESHOW", "phtv-kick", xalign=0.5))
+        skipped = len(sh["skipped"])
+        panel.append(_label(photographs(len(sh["live"])) + (f" · {skipped} will be skipped" if skipped else ""),
+                            "tv-h1", xalign=0.5))
+        if skipped:
+            homes = " and ".join(dict.fromkeys((lib.home(p).name if lib.home(p) else "a source") for p in sh["skipped"]))
+            body = (f"Their only copies are on {homes}, which is out of reach. Photos has their thumbnails, not "
+                    "the photographs.")
+        else:
+            body = "Every one can be opened, so none will be skipped."
+        words = _label(body, "tv-body", xalign=0.5, justify=Gtk.Justification.CENTER, wrap=True, max_width_chars=1)
+        words.set_size_request(round(860 * u), -1)
+        words.set_halign(Gtk.Align.CENTER)
+        panel.append(words)
+        acts = _box("phtv-acts", halign=Gtk.Align.CENTER)
+        start = TvButton("Start", icon="play-filled", accent=True)
+        cancel = TvButton("Cancel")
+        start.set_tv_focus(sh["i"] == 0)
+        cancel.set_tv_focus(sh["i"] == 1)
+        acts.append(start)
+        acts.append(cancel)
+        panel.append(acts)
+        self.sheet_layer.set_center_widget(panel)
+        self.sheet_layer.set_visible(True)
+        self.stage.raise_child(self.sheet_layer)
+
+    def begin_slides(self) -> None:
+        sh = self.sheet
+        self.sheet = None
+        self._draw_sheet()
+        self.slides = {"list": sh["live"], "source": sh["items"], "i": sh["from"], "playing": True, "at": 0.0,
+                       "since": GLib.get_monotonic_time(), "tick": 0}
+        self.bar_on = self.peek = self.where = False
+        self.bar_index = 1
+        self.slides_layer.set_visible(True)
+        self._page_visible(False)
+        self.viewer.set_visible(False)
+        self._draw_slide()
         self.slides["tick"] = GLib.timeout_add(33, self._slide_tick)
 
-    def _show_slide(self) -> None:
+    def _elapsed(self) -> float:
         s = self.slides
+        return s["at"] + ((GLib.get_monotonic_time() - s["since"]) / 1e6 if s["playing"] else 0.0)
+
+    def _draw_slide(self) -> None:
+        s = self.slides
+        lib = self.lib
         photo = s["list"][s["i"]]
-        path = next((c.path for c in photo.copies if c.reachable), photo.path)
-        self.burns.picture.set_paintable(None)
-        self.textures.get(path, 2560, lambda t, b=self.burns: b.picture is not None and b.picture.set_paintable(t))
-        self.burns.direction = 1 if s["i"] % 2 == 0 else -1
-        moment = local_moment(photo)
-        self.slide_caption.set_label(f"{photo.place or photo.display_name} · {_short(moment)}")
-        self.slide_caption.set_opacity(1.0)
-        s["elapsed"] = 0.0
+        moment, items = lib.day_of(photo)
+        path = lib.path(photo)
+        self.slides_room.set_artwork(path)
+        self.slides_still.show_path(path)
+        self.slides_still.set_scale(0.955)
+        self.scap_title.set_label(lib.title(photo))
+        self.scap_meta.set_label(f"{lib.place(items) or photo.place} · {day_title(moment)}")
+        self.scount.set_label(f"{s['i'] + 1} of {len(s['list'])}")
+        self._draw_bar()
 
     def _slide_tick(self) -> bool:
         s = self.slides
         if s is None:
-            return False
-        s["elapsed"] += 0.033
-        if s["intro"]:
-            if s["elapsed"] > 4.0:
-                s["intro"] = False
-                self.slide_intro.set_visible(False)
-                s["elapsed"] = 0.0
-            return True
-        t = min(1.0, s["elapsed"] / SLIDE_SECONDS)
-        self.burns.t = t
-        self.burns.queue_draw()
-        self.hair.set_fraction(t)
-        # the caption introduces itself, then gets out of the way
-        self.slide_caption.set_opacity(max(0.0, min(1.0, (3.0 - s["elapsed"]) / 0.8)))
-        if t >= 1.0:
-            s["i"] = (s["i"] + 1) % len(s["list"])
-            self._show_slide()
-        return True
+            return GLib.SOURCE_REMOVE
+        t = self._elapsed()
+        if s["playing"] and t >= SLIDE_SECONDS:
+            self.slide_by(1)
+            return GLib.SOURCE_CONTINUE
+        self.slides_still.set_scale(0.955 + 0.045 * min(1.0, t / SLIDE_SECONDS))
+        # the caption introduces the photograph and gets out of the way
+        p = t / SLIDE_SECONDS
+        fade = p / 0.08 if p < 0.08 else 1.0 if p <= 0.45 else max(0.0, 1 - (p - 0.45) / 0.15)
+        self.scap.set_opacity(fade)
+        return GLib.SOURCE_CONTINUE
+
+    def slide_by(self, delta: int) -> None:
+        s = self.slides
+        s["i"] = (s["i"] + delta) % len(s["list"])
+        s["at"], s["since"] = 0.0, GLib.get_monotonic_time()
+        self._draw_slide()
+
+    def toggle_play(self) -> None:
+        s = self.slides
+        if s["playing"]:
+            s["at"], s["playing"] = self._elapsed(), False
+        else:
+            s["since"], s["playing"] = GLib.get_monotonic_time(), True
+        self._draw_bar()
 
     def stop_slides(self) -> None:
         s = self.slides
-        if s is None:
-            return
         if s["tick"]:
             GLib.source_remove(s["tick"])
         self.slides = None
-        self._clear(self.overlay)
-        self.overlay.set_visible(False)
-        current = s["list"][s["i"]]
-        if s["back"] == "viewer" and s["viewer"] is not None:
-            items = s["viewer"]["items"]
-            index = next((i for i, p in enumerate(items) if p.id == current.id), s["viewer"]["index"])
-            self.screen = "viewer"
-            self.viewer = dict(s["viewer"], index=index, chrome=True, hide=0)
+        self.bar_on = False
+        self.slides_layer.set_visible(False)
+        self.scap.set_visible(False)
+        self.scount.set_visible(False)
+        at = s["source"].index(s["list"][s["i"]])
+        if self.view is not None:
+            self.view["items"], self.view["index"] = s["source"], at
+            self.viewer.set_visible(True)
             self._draw_viewer()
+            self.wake()
         else:
-            self.screen = s["back"]
-            self.render()
+            self.open_viewer(s["source"], at)
 
-    # ── keys ────────────────────────────────────────────────────────────
-
-    def _key(self, keyval: int, _state) -> bool:
-        ok, play = keyval in OK_KEYS, keyval in PLAY_KEYS
-        left, right = keyval == Gdk.KEY_Left, keyval == Gdk.KEY_Right
-        up, down = keyval == Gdk.KEY_Up, keyval == Gdk.KEY_Down
-        if not (ok or play or left or right or up or down):
-            return False
-        if not self.photos:
-            return True
-        if self.screen == "slides":
-            s = self.slides
-            if ok or play:
-                self.stop_slides()
-            elif left or right:
-                s["i"] = (s["i"] + (1 if right else -1)) % len(s["list"])
-                s["intro"] = False
-                self.slide_intro.set_visible(False)
-                self._show_slide()
-            return True
-        if self.screen == "viewer":
-            v = self.viewer
-            if left or right:
-                v["index"] = max(0, min(len(v["items"]) - 1, v["index"] + (1 if right else -1)))
-                v["chrome"] = True
-            elif up:
-                v["panel"] = True
-            elif down:
-                if v["panel"]:
-                    v["panel"] = False
-                v["chrome"] = True
-            elif ok:
-                self._favourite()
-                return True
-            elif play:
-                self.start_slides(v["items"], v["index"])
-                return True
-            self._draw_viewer()
-            return True
-        if self.rail_open:
-            if left or right:
-                self.rail_index = max(0, min(len(self.dests) - 1, self.rail_index + (1 if right else -1)))
-                self._render_rail()
-            elif down:
-                self.rail_open = False
-                self.render()
-            elif ok:
-                self._go(self.rail_index)
-            return True
-        if self.screen == "library":
-            items = self.days[self.day][1]
-            if left or right:
-                self.col = max(0, min(len(items) - 1, self.col + (1 if right else -1)))
-            elif up:
-                if self.day == 0:
-                    self.rail_open = True
-                else:
-                    self.day -= 1
-                    self.col = min(self.col, len(self.days[self.day][1]) - 1)
-            elif down:
-                if self.day < len(self.days) - 1:
-                    self.day += 1
-                    self.col = min(self.col, len(self.days[self.day][1]) - 1)
-            elif ok or play:
-                flat = self.photos
-                index = flat.index(items[self.col])
-                self._came_from = "library"
-                (self.start_slides if play else self.open_viewer)(flat, index)
-                return True
-            self.render()
-            return True
-        if self.screen == "set":
-            n = len(self.set_list)
-            if left or right:
-                self.set_index = max(0, min(n - 1, self.set_index + (1 if right else -1)))
-            elif up:
-                if self.set_index < GRID_COLUMNS:
-                    self.rail_open = True
-                else:
-                    self.set_index -= GRID_COLUMNS
-            elif down:
-                self.set_index = min(n - 1, self.set_index + GRID_COLUMNS)
-            elif (ok or play) and n:
-                self._came_from = "set"
-                (self.start_slides if play else self.open_viewer)(self.set_list, self.set_index)
-                return True
-            self.render()
-            return True
-        if self.screen == "sources":
-            sources = list(self.sources.values())
-            if left or right:
-                self.card_index = max(0, min(len(sources) - 1, self.card_index + (1 if right else -1)))
-            elif up:
-                self.rail_open = True
-            elif ok:
-                source = sources[self.card_index]
-                held, _only = self._source_counts(source)
-                self._open_set(f"On {source.name}", held, back="sources")
-                return True
-            self.render()
-            return True
-        return False
-
-    def _go(self, index: int) -> None:
-        name, _sub, listing, special = self.dests[index]
-        self.rail_open = False
-        if special == "sources":
-            self.screen = "sources"
-            self.card_index = 0
-        elif name == "Library":
-            self.screen = "library"
+    def slide_act(self) -> None:
+        if self.bar_index == 0:
+            self.slide_by(-1)
+        elif self.bar_index == 2:
+            self.slide_by(1)
         else:
-            self._open_set(name, listing())
+            self.toggle_play()
+
+    # ── calm ────────────────────────────────────────────────────────────
+
+    def go_idle(self) -> None:
+        if self.view or self.slides or self.sheet or self.drop or self.calm or self.lib is None:
             return
-        self.render()
+        focused = self.focus.focused
+        photo = getattr(focused, "photo", None)
+        lib = self.lib
+        if photo is not None:
+            day = [p for p in lib.day_of(photo)[1] if lib.reachable(p)]
+            listing = day[day.index(photo):] + day[:day.index(photo)] if photo in day else day
+        else:
+            listing = [p for p in lib.photos if lib.reachable(p)]
+        if not listing:
+            return
+        self.calm = {"list": listing, "i": 0, "flip": 0, "source": 0}
+        self._calm_show()
+        self.calm_layer.set_opacity(0.0)
+        self.calm_layer.set_visible(True)
+        self.calm_bar.set_visible(True)
+        self.calm_bar.set_opacity(0.0)
+        tv_fade(self.calm_layer, 1.0, TV["motion"]["idle_in_ms"])
+        tv_fade(self.calm_bar, 1.0, TV["motion"]["idle_in_ms"])
+        self.calm["source"] = GLib.timeout_add(int(CALM_SECONDS * 1000), self._calm_next)
 
-    def _open_set(self, title, items, back="library") -> None:
-        self.set_title, self.set_list, self.set_index = title, list(items), 0
-        self._set_back = back
-        self.screen = "set"
-        self.rail_open = False
-        self.render()
+    def _calm_show(self) -> None:
+        c = self.calm
+        lib = self.lib
+        photo = c["list"][c["i"]]
+        moment, items = lib.day_of(photo)
+        on, off = self.calm_stills[c["flip"]], self.calm_stills[1 - c["flip"]]
+        c["flip"] = 1 - c["flip"]
+        path = lib.path(photo)
+        self.calm_room.set_artwork(path)
+        on.show_path(path)
+        on.set_scale(0.955)
+        tv_fade(on, 1.0, 1600)
+        tv_fade(off, 0.0, 1600)
+        self.calm_title.set_label(lib.place(items) or photo.place)
+        self.calm_meta.set_label(day_title(moment))
 
-    def back(self) -> bool:
-        if self.screen == "slides":
-            self.stop_slides()
+    def _calm_next(self) -> bool:
+        c = self.calm
+        if c is None:
+            return GLib.SOURCE_REMOVE
+        c["i"] = (c["i"] + 1) % len(c["list"])
+        self._calm_show()
+        return GLib.SOURCE_CONTINUE
+
+    def end_calm(self) -> None:
+        c = self.calm
+        if c is None:
+            return
+        self.calm = None
+        if c["source"]:
+            GLib.source_remove(c["source"])
+        tv_fade(self.calm_layer, 0.0, TV["motion"]["idle_fade_ms"], done=lambda: self.calm_layer.set_visible(False))
+        tv_fade(self.calm_bar, 0.0, TV["motion"]["idle_fade_ms"], done=lambda: self.calm_bar.set_visible(False))
+
+    # ── keys: what each press means here; tv_focus reads the remote ─────
+
+    def _slide_from_tools(self) -> None:
+        s = self.lib.set(self.set_key or "fav") if (self.set_key or self.tab == "fav") else None
+        items = s[3] if s else self.library_list()
+        if items:
+            self.open_before(items, 0)
+
+    def slide_from_here(self) -> None:
+        focused = self.focus.focused
+        key = getattr(focused, "tv_key", "") if focused is not None else ""
+        if key.startswith("c:"):
+            s = self.lib.set(key[2:])
+            items = s[3] if s else []
+        elif self.set_key or self.tab == "fav":
+            s = self.lib.set(self.set_key or "fav")
+            items = s[3] if s else []
+        elif self.tab == "lib":
+            items = self.library_list()
+        else:
+            return
+        if not items:
+            return
+        photo = getattr(focused, "photo", None)
+        ids = [p.id for p in items]
+        self.open_before(items, ids.index(photo.id) if photo is not None and photo.id in ids else 0)
+
+    def _ok(self, held: bool) -> None:
+        """OK, short or held: a hold means something on a photograph and in the full-screen views (it puts
+        the remote in the bar); anywhere else a held OK is an OK."""
+        if self.sheet is not None:
+            if self.sheet["i"] == 0:
+                return self.begin_slides()
+            self.sheet = None
+            return self._draw_sheet()
+        if self.slides is not None:
+            if self.bar_on:
+                return self.slide_act()
+            if held:
+                return self.enter_bar(1)
+            self.toggle_play()
+            return self.wake()
+        if self.view is not None:
+            if self.bar_on:
+                return self.bar_act()
+            if held:
+                return self.enter_bar(0)
+            v = self.view
+            self.favourite(v["items"][v["index"]])
+            return self.wake()
+        if self.drop is not None:
+            return self.close_drop(True)
+        focused = self.focus.focused
+        photo = getattr(focused, "photo", None)
+        if photo is not None:
+            items, index = self.list_for(photo)
+            return self.open_viewer(items, index, held)
+
+    def _taking_ok(self) -> bool:
+        focused = self.focus.focused
+        return bool(self.sheet or self.slides or self.view or self.drop or getattr(focused, "photo", None))
+
+    def _key(self, keyval: int, state) -> bool:
+        if self.lib is None or self.calm is not None:
+            return False
+        if keyval in OK_KEYS and self._taking_ok():
+            if not self._hold_source and self._held is None:
+                self._held = "down"
+
+                def held() -> bool:
+                    self._hold_source = 0
+                    self._held = "fired"
+                    self._ok(True)
+                    return GLib.SOURCE_REMOVE
+                self._hold_source = GLib.timeout_add(TV["focus"]["hold_ms"], held)
             return True
-        if self.screen == "viewer":
-            if self.viewer["panel"]:
-                self.viewer["panel"] = False
-                self.viewer["chrome"] = True
-                self._draw_viewer()
-            else:
+        direction = ARROWS.get(keyval)
+        if self.sheet is not None:
+            if direction in ("left", "right"):
+                self.sheet["i"] = 1 if direction == "right" else 0
+                self._draw_sheet()
+            elif keyval in BACK_KEYS:
+                self.sheet = None
+                self._draw_sheet()
+            return True
+        if self.slides is not None:
+            if self.bar_on:
+                if direction in ("left", "right"):
+                    self.bar_index = max(0, min(2, self.bar_index + (1 if direction == "right" else -1)))
+                    self._draw_bar()
+                elif keyval in PLAY_KEYS:
+                    self.toggle_play()
+                elif direction == "down" or keyval in BACK_KEYS:
+                    self.hide_bar()
+                return True
+            if direction in ("left", "right"):
+                self.slide_by(1 if direction == "right" else -1)
+            elif direction == "up" or keyval in MENU_KEYS:
+                self.enter_bar(1)
+            elif keyval in PLAY_KEYS:
+                self.toggle_play()
+                self.wake()
+            elif keyval in BACK_KEYS:
+                self.stop_slides()
+            return True
+        if self.view is not None:
+            v = self.view
+            if self.bar_on:
+                if direction in ("left", "right"):
+                    self.bar_index = max(0, min(2, self.bar_index + (1 if direction == "right" else -1)))
+                    self._draw_bar()
+                elif keyval in INFO_KEYS:
+                    self.where = not self.where
+                    self.bar_index = 1
+                    self._draw_bar()
+                elif keyval in PLAY_KEYS:
+                    self.open_before(v["items"], v["index"])
+                elif direction == "down":
+                    self.hide_bar()
+                elif keyval in BACK_KEYS:
+                    if self.where:
+                        self.where = False
+                        self._draw_bar()
+                    else:
+                        self.hide_bar()
+                return True
+            if direction in ("left", "right"):
+                self.step_view(1 if direction == "right" else -1)
+                self.wake()
+            elif direction == "up" or keyval in MENU_KEYS:
+                self.enter_bar(0)
+            elif keyval in INFO_KEYS:
+                self.where = True
+                self.enter_bar(1)
+            elif keyval in PLAY_KEYS:
+                self.open_before(v["items"], v["index"])
+            elif keyval in BACK_KEYS:
                 self.close_viewer()
             return True
-        if self.rail_open:
-            self.rail_open = False
-            self.render()
+        if self.drop is not None:
+            if direction in ("up", "down"):
+                d = self.drop
+                d["index"] = max(0, min(len(d["keys"]) - 1, d["index"] + (1 if direction == "down" else -1)))
+                self._paint_drop()
+            elif keyval in BACK_KEYS:
+                self.close_drop(False)
             return True
-        if self.screen == "set":
-            self.screen = getattr(self, "_set_back", "library")
-            self.render()
+        # the pages: tv_focus moves; these are Photos' own
+        if keyval in (Gdk.KEY_Page_Up, Gdk.KEY_Page_Down, Gdk.KEY_bracketleft, Gdk.KEY_bracketright):
+            if self.tab == "lib" and not self.set_key:
+                self.step_filter(1 if keyval in (Gdk.KEY_Page_Down, Gdk.KEY_bracketright) else -1)
             return True
-        if self.screen == "sources":
-            self.screen = "library"
-            self.render()
+        focused = self.focus.focused
+        photo = getattr(focused, "photo", None)
+        if keyval in MENU_KEYS and photo is not None:
+            items, index = self.list_for(photo)
+            self.open_viewer(items, index, True)
+            return True
+        if keyval in PLAY_KEYS:
+            self.slide_from_here()
             return True
         return False
+
+    def _released(self, _controller, keyval: int, _code: int, _state) -> None:
+        if keyval not in OK_KEYS or self._held is None:
+            return
+        fired = self._held == "fired"
+        self._held = None
+        if self._hold_source:
+            GLib.source_remove(self._hold_source)
+            self._hold_source = 0
+        if not fired:
+            self._ok(False)
+
+    def back(self) -> bool:
+        if self.set_key:
+            key = self.set_key
+            self.set_key = None
+            self.render("c:" + key)
+            return True
+        focused = self.focus.focused
+        if focused is not None and self.focus.group_of(focused) != "tabs":
+            self.focus.focus(self.tabs[self._tab_index()])
+            return True
+        return False   # the window minimises: back to the TV home

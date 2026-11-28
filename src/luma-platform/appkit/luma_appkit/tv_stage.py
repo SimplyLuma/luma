@@ -66,7 +66,7 @@ def tv_material(name: str, *, opaque: bool = False) -> str:
 def _sheet(opaque: bool) -> str:
     m = lambda name: tv_material(name, opaque=opaque)  # noqa: E731
     ty, bar, btn, sheet, qp = TV["type"], TV["bar"], TV["button"], TV["sheet"], TV["quick_panel"]
-    focus, ab = TV["focus"], TV["action_bar"]
+    focus, ab, tp, dr = TV["focus"], TV["action_bar"], TV["transport"], TV["drop"]
     return f"""
 .lumaui-tv-stage {{ font-family: Figtree, sans-serif; color: {m('ink')}; }}
 .lumaui-tv-stage label {{ color: inherit; }}
@@ -176,6 +176,44 @@ def _sheet(opaque: bool) -> str:
 .tv-ab-item.tv-key {{ color: {m('key_ink')}; }}
 .tv-ab-divider {{ min-width: {ab['divider_width']}tv; min-height: {ab['divider_height']}tv; margin: 0 {ab['divider_margin']}tv;
   background-color: {m('divider')}; opacity: 0.4; }}
+.tv-ab-row {{ min-height: {ab['item_height']}tv; border-spacing: {ab['gap']}tv; }}
+.tv-ab-item.tv-ab-on {{ background-color: {m('chip')}; color: {m('ink')};
+  box-shadow: inset 0 1.5tv 0 {m('chip_glint')}, 0 0 0 1.5tv {m('chip_rim')}, 0 2tv 5tv {m('chip_drop')}; }}
+.tv-ab-item.tv-ab-round {{ min-width: {tp['round_size']}tv; padding: 0; border-radius: {tp['round_size'] / 2}tv; }}
+.tv-ab-item.tv-ab-main {{ min-width: {tp['main_size']}tv; padding: 0; }}
+
+/* a full-screen activity's bar (tv_parts.TvTransportBar): two rows, where you are over what you can do */
+.tv-ab.tv-transport {{ min-height: 0; border-spacing: 0; min-width: {tp['min_width']}tv; }}
+.tv-transport-section {{ margin-bottom: {tp['top_gap']}tv; border-bottom: {tp['top_rule']}tv solid alpha(white, 0.1); }}
+.tv-transport-top {{ min-height: {tp['top_height'] - tp['top_padding'][2]}tv; border-spacing: {tp['row_gap']}tv;
+  padding: {tp['top_padding'][0]}tv {tp['top_padding'][1]}tv {tp['top_padding'][2]}tv; margin-bottom: {tp['top_gap']}tv;
+  border-bottom: {tp['top_rule']}tv solid alpha(white, 0.1); }}
+.tv-transport-title {{ font-size: {tp['title_size']}tv; font-weight: {tp['title_weight']}; color: {m('ink')}; }}
+.tv-transport-note {{ font-size: {tp['time_size']}tv; font-weight: {tp['note_weight']}; color: {m('ink_3')}; }}
+.tv-transport-time {{ font-size: {tp['time_size']}tv; font-weight: {tp['time_weight']}; color: {m('ink_2')};
+  font-feature-settings: "tnum"; }}
+.tv-transport-track {{ min-width: {tp['track_min']}tv; min-height: {tp['track_height']}tv;
+  border-radius: {tp['track_height'] / 2}tv; }}
+.tv-transport-fill {{ min-height: {tp['track_height']}tv; border-radius: {tp['track_height'] / 2}tv;
+  background-color: {m('ink')}; }}
+
+/* a picker pill and the choices it drops (tv_parts.TvPick, TvDrop) */
+.tv-pick {{ min-height: {dr['pick_height']}tv; padding: 0 {dr['pick_padding'][0]}tv 0 {dr['pick_padding'][1]}tv;
+  border-radius: {dr['pick_radius']}tv; border-spacing: {dr['pick_gap']}tv; font-size: {dr['pick_size']}tv;
+  font-weight: {dr['pick_weight']}; color: {m('ink')}; }}
+.tv-pick image {{ -gtk-icon-size: {dr['pick_icon']}tv; color: {m('ink_3')}; }}
+.tv-pick.tv-key image {{ color: alpha({m('key_ink')}, .6); }}
+.tv-drop {{ min-width: {dr['min_width'] - 2 * dr['padding']}tv; padding: {dr['padding']}tv; border-radius: {dr['radius']}tv;
+  border-spacing: {dr['row_gap']}tv; background-color: rgba(32, 34, 38, 0.95); }}
+.tv-drop-opt {{ min-height: {dr['row_height']}tv; padding: 0 {dr['row_padding_x']}tv; border-radius: {dr['row_radius']}tv;
+  border-spacing: {dr['gap']}tv; font-size: {dr['row_size']}tv; font-weight: {dr['row_weight']}; color: {m('ink')}; }}
+.tv-drop-ic {{ min-width: {dr['lead']}tv; min-height: {dr['lead']}tv; color: {m('ink_2')}; }}
+.tv-drop-ic image {{ -gtk-icon-size: {dr['icon']}tv; }}
+.tv-drop-n {{ font-size: {dr['count_size']}tv; color: {m('ink_3')}; font-feature-settings: "tnum"; }}
+.tv-drop-tick {{ -gtk-icon-size: {dr['tick']}tv; }}
+.tv-drop-opt.tv-key {{ color: {m('key_ink')}; }}
+.tv-drop-opt.tv-key .tv-drop-ic, .tv-drop-opt.tv-key .tv-drop-n {{ color: alpha({m('key_ink')}, .6); }}
+.tv-drop-sep {{ min-height: 1.5tv; margin: {dr['sep_margin'][0]}tv {dr['sep_margin'][1]}tv; background-color: alpha(white, 0.1); }}
 """
 
 

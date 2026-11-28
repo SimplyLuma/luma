@@ -2462,6 +2462,55 @@
 #define LUMA_UI_TV_ACTION_BAR_DIVIDER_WIDTH 1.5
 #define LUMA_UI_TV_ACTION_BAR_DIVIDER_HEIGHT 48
 #define LUMA_UI_TV_ACTION_BAR_DIVIDER_MARGIN 10
+#define LUMA_UI_TV_TRANSPORT__DOC "A full-screen activity's bar (Design Center mockups/tv/lumaui-tv.css .tv-ab.transport; Python tv_parts.TvTransportBar): the action bar (tv.action_bar) grown to two rows. The top row, top_height tall with top_padding (top, x, bottom) and a top_rule line under it (top_gap to the row below), says where you are: the title (title_size/title_weight, at most title_max wide), a quiet note, the activity's own status, a track (track_height, round, the well) and a count (time_size); the lower row holds the items, centred, round ones round_size, the main one main_size. With no track the bar is as wide as it needs, at least min_width. It comes up on demand: fade_ms, rising rise."
+#define LUMA_UI_TV_TRANSPORT_FADE_MS 400
+#define LUMA_UI_TV_TRANSPORT_RISE 40
+#define LUMA_UI_TV_TRANSPORT_TOP_HEIGHT 86
+#define LUMA_UI_TV_TRANSPORT_TOP_PADDING_0 0
+#define LUMA_UI_TV_TRANSPORT_TOP_PADDING_1 18
+#define LUMA_UI_TV_TRANSPORT_TOP_PADDING_2 10
+#define LUMA_UI_TV_TRANSPORT_TOP_PADDING_LEN 3
+#define LUMA_UI_TV_TRANSPORT_TOP_GAP 10
+#define LUMA_UI_TV_TRANSPORT_TOP_RULE 1.5
+#define LUMA_UI_TV_TRANSPORT_ROW_GAP 20
+#define LUMA_UI_TV_TRANSPORT_TITLE_SIZE 26
+#define LUMA_UI_TV_TRANSPORT_TITLE_WEIGHT 700
+#define LUMA_UI_TV_TRANSPORT_TITLE_MAX 620
+#define LUMA_UI_TV_TRANSPORT_TIME_SIZE 22
+#define LUMA_UI_TV_TRANSPORT_TIME_WEIGHT 650
+#define LUMA_UI_TV_TRANSPORT_NOTE_WEIGHT 600
+#define LUMA_UI_TV_TRANSPORT_TRACK_HEIGHT 12
+#define LUMA_UI_TV_TRANSPORT_TRACK_MIN 120
+#define LUMA_UI_TV_TRANSPORT_ROUND_SIZE 76
+#define LUMA_UI_TV_TRANSPORT_MAIN_SIZE 96
+#define LUMA_UI_TV_TRANSPORT_MIN_WIDTH 960
+#define LUMA_UI_TV_DROP__DOC "The choices a picker drops under itself (mockups/tv/lumaui-tv.css .tv-drop; tv_parts.TvDrop, under a tv_parts.TvPick): the bar material, padding and radius, at least min_width; options row_height tall (row_padding_x, row_radius, row_gap between, row_size/row_weight words), each with a glyph column (lead, glyph icon), a count (count_size, ink_3) and a tick (tick) on the one in use; a separator (sep_margin) between groups. pick is the picker pill: pick_height, pick_padding (end, start), pick_radius, pick_gap, pick_size/pick_weight, its glyphs pick_icon."
+#define LUMA_UI_TV_DROP_PADDING 12
+#define LUMA_UI_TV_DROP_RADIUS 30
+#define LUMA_UI_TV_DROP_MIN_WIDTH 400
+#define LUMA_UI_TV_DROP_ROW_HEIGHT 68
+#define LUMA_UI_TV_DROP_ROW_PADDING_X 22
+#define LUMA_UI_TV_DROP_ROW_RADIUS 20
+#define LUMA_UI_TV_DROP_ROW_GAP 2
+#define LUMA_UI_TV_DROP_ROW_SIZE 24
+#define LUMA_UI_TV_DROP_ROW_WEIGHT 600
+#define LUMA_UI_TV_DROP_LEAD 38
+#define LUMA_UI_TV_DROP_ICON 28
+#define LUMA_UI_TV_DROP_GAP 16
+#define LUMA_UI_TV_DROP_COUNT_SIZE 20
+#define LUMA_UI_TV_DROP_TICK 24
+#define LUMA_UI_TV_DROP_SEP_MARGIN_0 6
+#define LUMA_UI_TV_DROP_SEP_MARGIN_1 18
+#define LUMA_UI_TV_DROP_SEP_MARGIN_LEN 2
+#define LUMA_UI_TV_DROP_PICK_HEIGHT 62
+#define LUMA_UI_TV_DROP_PICK_PADDING_0 20
+#define LUMA_UI_TV_DROP_PICK_PADDING_1 16
+#define LUMA_UI_TV_DROP_PICK_PADDING_LEN 2
+#define LUMA_UI_TV_DROP_PICK_RADIUS 20
+#define LUMA_UI_TV_DROP_PICK_GAP 12
+#define LUMA_UI_TV_DROP_PICK_SIZE 24
+#define LUMA_UI_TV_DROP_PICK_WEIGHT 650
+#define LUMA_UI_TV_DROP_PICK_ICON 24
 #define LUMA_UI_TV_TERMINAL__DOC "Terminal on a TV is the same Terminal (luma_terminal/tv.py; Design Center mockups/luma-tv-terminal.html): its sessions' shell straight on the room, no card, read across the room and typed into with the system keyboard or a keyboard plugged into the TV. text_size is the shell's text at 1080 (the desktop's mono is scaled to it); the text sits inside the safe area from text_top, and above the action bar by text_bottom (the bar's 96 on its 56 line, and a gap); while the system keyboard is up it stops keyboard_gap above it. shade holds the room down behind the text (top and bottom alpha of black). ink and ansi are the colours the shell draws with: the desktop's hues lifted to read over a dimmed picture at distance (no dim blue)."
 #define LUMA_UI_TV_TERMINAL_TEXT_SIZE 28
 #define LUMA_UI_TV_TERMINAL_TEXT_TOP 150
@@ -2473,46 +2522,6 @@
 #define LUMA_UI_TV_TERMINAL_INK "#e8eaed"
 #define LUMA_UI_TV_TERMINAL_ANSI { "#3a4049", "#ff6f6b", "#49c68e", "#e3a53c", "#64a4f2", "#c58af9", "#4dd0e1", "#d7dbe0", "#6b737e", "#ff8f8b", "#6fd9a6", "#f0bd62", "#8bbcf6", "#d6a9fb", "#7fe0ec", "#f2f4f6" }
 #define LUMA_UI_TV_TERMINAL_ANSI_LEN 16
-#define LUMA_UI_TV_PHOTOS__DOC "Photos on a TV (prairie_apps/photos_tv.py; Design Center tv-luma/ Photos board). Days are rows: the focused day's photographs at day_tile with its full header, the others quiet at quiet_tile; sets and albums in grid_columns of grid_tile. A photograph out of reach is dimmed (gone_opacity) and badged with where it lives, never hidden. The viewer is full bleed and contain, its chrome leaving after chrome_seconds; Up shows where it lives in a panel of info_panel. The slideshow holds each photograph for slide_seconds. pick is the ember focus ring."
-#define LUMA_UI_TV_PHOTOS_CONTENT_TOP 150
-#define LUMA_UI_TV_PHOTOS_DAY_TILE_0 300
-#define LUMA_UI_TV_PHOTOS_DAY_TILE_1 200
-#define LUMA_UI_TV_PHOTOS_DAY_TILE_LEN 2
-#define LUMA_UI_TV_PHOTOS_QUIET_TILE_0 200
-#define LUMA_UI_TV_PHOTOS_QUIET_TILE_1 133
-#define LUMA_UI_TV_PHOTOS_QUIET_TILE_LEN 2
-#define LUMA_UI_TV_PHOTOS_GAP 20
-#define LUMA_UI_TV_PHOTOS_GRID_COLUMNS 6
-#define LUMA_UI_TV_PHOTOS_GRID_TILE_0 264
-#define LUMA_UI_TV_PHOTOS_GRID_TILE_1 176
-#define LUMA_UI_TV_PHOTOS_GRID_TILE_LEN 2
-#define LUMA_UI_TV_PHOTOS_GRID_GAP 28
-#define LUMA_UI_TV_PHOTOS_RAIL_HEIGHT 132
-#define LUMA_UI_TV_PHOTOS_CHROME_SECONDS 4
-#define LUMA_UI_TV_PHOTOS_SLIDE_SECONDS 6.4
-#define LUMA_UI_TV_PHOTOS_INFO_PANEL 524
-#define LUMA_UI_TV_PHOTOS_GONE_OPACITY 0.38
-#define LUMA_UI_TV_PHOTOS_PANEL "#0e1013"
-#define LUMA_UI_TV_PHOTOS_INK "#f2f4f6"
-#define LUMA_UI_TV_PHOTOS_INK_2 "#d7dbe0"
-#define LUMA_UI_TV_PHOTOS_INK_SOFT "#c7ccd2"
-#define LUMA_UI_TV_PHOTOS_QUIET "#9ba2aa"
-#define LUMA_UI_TV_PHOTOS_COPY "#e8eaed"
-#define LUMA_UI_TV_PHOTOS_CHIP "#1c2026"
-#define LUMA_UI_TV_PHOTOS_CARD "#1a1d22"
-#define LUMA_UI_TV_PHOTOS_CARD_FOCUS "#2a2f36"
-#define LUMA_UI_TV_PHOTOS_INFO "#14171b"
-#define LUMA_UI_TV_PHOTOS_BLACK "#000000"
-#define LUMA_UI_TV_PHOTOS_WHITE "#ffffff"
-#define LUMA_UI_TV_PHOTOS_BADGE "rgba(14, 16, 19, 0.82)"
-#define LUMA_UI_TV_PHOTOS_INTRO "rgba(14, 16, 19, 0.9)"
-#define LUMA_UI_TV_PHOTOS_CAPTION "rgba(0, 0, 0, 0.78)"
-#define LUMA_UI_TV_PHOTOS_HAIR "rgba(255, 255, 255, 0.12)"
-#define LUMA_UI_TV_PHOTOS_OK "#49c68e"
-#define LUMA_UI_TV_PHOTOS_WARN "#e3a53c"
-#define LUMA_UI_TV_PHOTOS_OFF "#ff6f6b"
-#define LUMA_UI_TV_PHOTOS_STAR "#ffd34d"
-#define LUMA_UI_TV_PHOTOS_PICK "#ff7a2e"
 #define LUMA_UI_TV_SHEET_RADIUS 44
 #define LUMA_UI_TV_SHEET_PADDING 40
 #define LUMA_UI_TV_SHEET_GAP 22

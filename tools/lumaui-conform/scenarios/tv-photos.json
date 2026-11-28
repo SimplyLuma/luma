@@ -1,0 +1,365 @@
+{
+ "app": "tv-photos",
+ "title": "Photos on TV",
+ "about": "Photos (prairie_apps/photos_tv.py) in TV posture on LumaUI's TV parts, against the Design Center's TV mockup at 1920x1080. The fixture (tools/lumaui-conform/fixtures/photos_tv.py) is the mockup's model: four sources, six days, forty-four of the Design Center's sample photographs, nine held only on a card that is out of reach. The pictures are excluded (the mockup grades each sample photograph so repeats differ); everything around them is measured. Dark only.",
+ "spec": {
+  "root": "design-center",
+  "url": "mockups/luma-tv-photos.html",
+  "window": "#stage",
+  "ready": "#nav",
+  "viewport": {
+   "width": 1920,
+   "height": 1080
+  },
+  "clock": "2026-11-01T21:12:00",
+  "exclude": [
+   ".room",
+   ".dim",
+   ".vblur",
+   "#clock",
+   "#cClock",
+   ".tv-toast"
+  ]
+ },
+ "gtk": {
+  "module": "photos_tv",
+  "pythonpath": [
+   "tools/lumaui-conform/fixtures"
+  ],
+  "app_id": "org.projectluma.Photos",
+  "env": {
+   "LUMA_POSTURE": "tv",
+   "GSETTINGS_BACKEND": "memory",
+   "LUMAUI_CONFORM_IGNORE_FADE": "1"
+  },
+  "monitor": "1920x1080",
+  "fixtures": [],
+  "exclude": [
+   ".tv-clock",
+   ".phtv-room"
+  ]
+ },
+ "pairs": [],
+ "states": [
+  {
+   "name": "lib",
+   "about": "The Library: Everywhere, days as rows, the remote on the strip's open tab",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "S.focus='tab:lib';paint(true)",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "lib"
+     }
+    }
+   ]
+  },
+  {
+   "name": "card",
+   "about": "The Library picker on Only on Field Card, the remote on the first photograph",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "S.filter='only:card';S.day=null;show();S.focus=firstFocus();paint(true)",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "card"
+     }
+    }
+   ]
+  },
+  {
+   "name": "fav",
+   "about": "Favourites",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "goTab('fav')",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "fav"
+     }
+    }
+   ]
+  },
+  {
+   "name": "people",
+   "about": "People: a cover for each person",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "goTab('people')",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "people"
+     }
+    }
+   ]
+  },
+  {
+   "name": "places",
+   "about": "Places: a cover for each place",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "goTab('places')",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "places"
+     }
+    }
+   ]
+  },
+  {
+   "name": "albums",
+   "about": "Albums and smart albums",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "goTab('albums')",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "albums"
+     }
+    }
+   ]
+  },
+  {
+   "name": "set",
+   "about": "An album (Field trips) open, the remote on its first photograph",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "S.tab='albums';S.set='a:field';show();S.focus=firstFocus();paint(true)",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "set"
+     }
+    }
+   ]
+  },
+  {
+   "name": "src",
+   "about": "Where they live: one card per source",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "goTab('src')",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "src"
+     }
+    }
+   ]
+  },
+  {
+   "name": "viewer",
+   "about": "The viewer on the newest photograph, its bar shown by the press that opened it",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "openViewer(PHOTOS,0)",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "viewer"
+     }
+    }
+   ]
+  },
+  {
+   "name": "bar",
+   "about": "The viewer with the remote in its bar (Favourite)",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "openViewer(PHOTOS,0,true)",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "bar"
+     }
+    }
+   ]
+  },
+  {
+   "name": "where",
+   "about": "Where it lives open over a reachable photograph",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "openViewer(PHOTOS,1,true);S.where=true;S.bi=1;drawBar()",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "where"
+     }
+    }
+   ]
+  },
+  {
+   "name": "gone",
+   "about": "Where it lives over a photograph whose only copy is on the card",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "openViewer(PHOTOS,PHOTOS.findIndex(isGone),true);S.where=true;S.bi=1;drawBar()",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "gone"
+     }
+    }
+   ]
+  },
+  {
+   "name": "before",
+   "about": "The slideshow says what it will skip before it starts",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "openBefore(PHOTOS,0)",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "before"
+     }
+    }
+   ]
+  },
+  {
+   "name": "slides",
+   "about": "The slideshow playing: the caption and the count",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "openBefore(PHOTOS,0);beginSlides()",
+     "wait": 1500
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "slides"
+     }
+    }
+   ]
+  },
+  {
+   "name": "paused",
+   "about": "The slideshow paused, the remote on play",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "openBefore(PHOTOS,0);beginSlides();togglePlay();enterBar(1)",
+     "wait": 900
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "paused"
+     }
+    }
+   ]
+  },
+  {
+   "name": "idle",
+   "about": "Left alone on the newest photograph: the day's photographs, one at a time",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "S.focus='p:d1-0';paint(true);goIdle()",
+     "wait": 2000
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_PHOTOS_STATE": "idle"
+     }
+    }
+   ]
+  }
+ ]
+}
