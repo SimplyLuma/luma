@@ -1179,7 +1179,7 @@ class BlindAuditRules(unittest.TestCase):
                         "/usr/share/dbus-1/services/org.knopwob.dunst.service",
                         fields={"Description": "dmenu-ish notification-daemon"},
                         session_services=(("/usr/share/dbus-1/services/org.knopwob.dunst.service", "/usr/bin/dunst"),))
-        self.assertIn(c.SYSTEM_MODULE, run(dunst).choices)
+        self.assertEqual(run(dunst).kind, c.SYSTEM_MODULE)  # its only command is the daemon itself
         agent = package("gcr4", "/usr/bin/gcr-viewer-gtk4", "/usr/lib/systemd/user/gcr-ssh-agent.service",
                         "/usr/libexec/gcr-ssh-agent")
         self.assertIn(c.SYSTEM_MODULE, run(agent).choices)
@@ -1337,6 +1337,95 @@ class AuditRoundSeven(unittest.TestCase):
         self.assertEqual((result.kind, result.add_on_of), (c.APPLICATION, "vlc"))
         self.assertIsNone(c._application_served(c.Request(package("vlc-bin", "/usr/bin/vlc", fields={"Source": "vlc"})),
                                                 ["/usr/bin/vlc"]))
+
+
+
+class AuditRoundEight(unittest.TestCase):
+    """ADR-052 classes from the round-7 audit made rules, and the narrowed system-configuration rule."""
+
+    def test_library_configuration_and_network_tables_alone_are_not_system_configuration(self):
+        semanage = package("libsemanage-common", "/etc/selinux/semanage.conf")
+        netbase = package("netbase", "/etc/services", "/etc/protocols", "/etc/ethertypes", "/etc/rpc")
+        policy_module = package("adcli-selinux", "/usr/share/selinux/packages/targeted/adcli.pp", family="rpm")
+        for top in (semanage, netbase, policy_module):
+            result = run(top)
+            self.assertNotEqual(result.kind, c.SYSTEM_MODULE, top.name)
+            self.assertFalse(any("system-wide configuration" in reason for reason in result.reasons), top.name)
+
+    def test_host_parts_are_add_ons_of_the_host_never_workspace(self):
+        kcm = package("kgamma5", "/usr/lib/x86_64-linux-gnu/qt5/plugins/plasma/kcms/systemsettings/kcm_kgamma.so",
+                      "/usr/lib/x86_64-linux-gnu/qt5/plugins/plasma/kcminit/kcm_kgamma_init.so",
+                      "/usr/share/kgamma/pics/greyscale.png", "/usr/share/kgamma/pics/background.png",
+                      "/usr/share/kgamma/pics/rgbscale.png")
+        theme = package("lxqt-qtplugin", "/usr/lib64/qt6/plugins/platformthemes/libqtlxqt.so", family="rpm")
+        applet = package("mate-menu", "/usr/bin/mate-menu", "/usr/lib/mate-menu/mate-menu.py",
+                         "/usr/lib/python3.15/site-packages/mate_menu/__init__.py",
+                         "/usr/lib/python3.15/site-packages/mate_menu/plugins/applications.py",
+                         "/usr/share/dbus-1/services/org.mate.panel.applet.MateMenuAppletFactory.service",
+                         "/usr/share/mate-panel/applets/org.mate.panel.MateMenuApplet.mate-panel-applet",
+                         depends=("python3", "mate-panel"), family="rpm")
+        for top in (kcm, theme, applet):
+            result = run(top)
+            self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "session"), top.name)
+        hacks = package("xscreensaver-data", "/usr/libexec/xscreensaver/galaxy", "/usr/libexec/xscreensaver/deco",
+                        "/usr/share/applications/screensavers/galaxy.desktop",
+                        desktop=(DesktopEntry("/usr/share/applications/screensavers/galaxy.desktop",
+                                              "/usr/libexec/xscreensaver/galaxy -root", categories=("Screensaver",)),))
+        result = run(hacks)
+        self.assertEqual(result.kind, c.CHOICE)
+        self.assertEqual(set(result.choices), {c.APPLICATION, c.DEVICE_ADD_ON})
+        tool = package("kded-tool", "/usr/bin/othertool", "/usr/lib/x86_64-linux-gnu/qt5/plugins/kcms/kcm_x.so",
+                       "/usr/lib/x86_64-linux-gnu/libother.so.1")
+        self.assertNotEqual(run(tool).add_on, "session")  # libraries and other commands: not only a host part
+
+    def test_session_role_daemons_are_desktop_components(self):
+        kanshi = package("kanshi", "/usr/bin/kanshi", "/usr/bin/kanshictl", "/usr/lib/systemd/user/kanshi.service",
+                         fields={"Description": "Dynamic display configuration for Wayland"}, family="rpm")
+        xsettings = package("lxde-settings-daemon", "/usr/bin/lxsettings-daemon",
+                            fields={"Description": "xsettings compliant configuration manager for LXDE"})
+        for top in (kanshi, xsettings):
+            result = run(top)
+            self.assertEqual(result.kind, c.SYSTEM_MODULE, top.name)
+            self.assertIn(c.DESKTOP_COMPONENT, result.flags)
+        plain = package("hello", "/usr/bin/hello", fields={"Description": "prints a greeting"})
+        self.assertEqual(run(plain).kind, c.WORKSPACE)
+
+    def test_sugar_activities_are_applications(self):
+        read = package("sugar-read", "/usr/share/sugar/activities/Read.activity/activity/activity.info",
+                       "/usr/share/sugar/activities/Read.activity/readactivity.py",
+                       "/usr/share/sugar/activities/Read.activity/icons/read.svg",
+                       depends=("python3", "sugar-toolkit-gtk3"), family="rpm")
+        result = run(read)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertFalse(result.add_on_of)
+
+    def test_an_add_on_for_several_applications_lists_them_all(self):
+        lib = "/usr/lib/x86_64-linux-gnu/"
+        pim = package("kdepim-addons", "/usr/bin/kmail_antivir", f"{lib}libkmailmarkdown.so.5",
+                      f"{lib}qt5/plugins/pim5/kmail/plugineditor/kmail_autocorrectioneditorplugin.so",
+                      f"{lib}qt5/plugins/pim5/kmail/mainview/kmail_checkbeforedeletingplugin.so",
+                      f"{lib}qt5/plugins/pim5/kaddressbook/mainview/kaddressbook_mergecontactsplugin.so",
+                      f"{lib}qt5/plugins/pim5/kaddressbook/importexportplugin/kaddressbook_importexportvcardplugin.so",
+                      f"{lib}qt5/plugins/pim5/korganizer/datenums.so", f"{lib}qt5/plugins/pim5/korganizer/lunarphases.so",
+                      f"{lib}qt5/plugins/pim5/messageviewer/headerstyle/messageviewer_grantleeheaderstyleplugin.so",
+                      depends=("kaddressbook",))
+        result = run(pim)
+        self.assertEqual(result.kind, c.APPLICATION)
+        self.assertEqual(c.add_on_hosts(result.add_on_of), ("kaddressbook", "kmail", "korganizer"))
+        self.assertEqual(result.to_json()["add_on_of"], ["kaddressbook", "kmail", "korganizer"])
+        other = package("kmail-extra", *pim.files[2:], "/usr/bin/mailtool")
+        self.assertNotIsInstance(run(other).add_on_of, tuple)  # a command of its own: not only an add-on
+
+    def test_add_on_of_reads_every_stored_form(self):
+        self.assertEqual(c.add_on_hosts("vlc"), ("vlc",))
+        self.assertEqual(c.add_on_hosts("kmail, korganizer"), ("kmail", "korganizer"))
+        self.assertEqual(c.add_on_hosts(["kmail", "korganizer"]), ("kmail", "korganizer"))
+        self.assertEqual(c.add_on_hosts(""), ())
+        single = c._from_curated({"kind": c.APPLICATION, "add_on_of": "vlc"})
+        self.assertEqual(single.add_on_of, "vlc")  # a plain string stays as written
+        self.assertEqual(single.to_json()["add_on_of"], "vlc")
+        several = c._from_curated({"kind": c.APPLICATION, "add_on_of": ["kmail", "korganizer"]})
+        self.assertEqual(several.add_on_of, ("kmail", "korganizer"))
 
 
 if __name__ == "__main__":

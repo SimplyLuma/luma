@@ -63,5 +63,17 @@ class ArchiveHost(unittest.TestCase):
         self.assertIs(curate.with_archive_host(item, choice, LAUNCHERS, BY_SOURCE), choice)
 
 
+
+class AddOnOfForms(unittest.TestCase):
+    def test_entry_writes_one_host_as_a_string_and_several_as_a_list(self) -> None:
+        row = {"package": {"version": "1"}}
+        opinion = {"class": ""}
+        single = c.Classification(c.APPLICATION, ("r",), add_on_of="vlc", default=c.APPLICATION)
+        several = c.Classification(c.APPLICATION, ("r",), add_on_of=("kmail", "korganizer"), default=c.APPLICATION)
+        self.assertEqual(curate.entry(row, single, opinion)["add_on_of"], "vlc")
+        self.assertEqual(curate.entry(row, several, opinion)["add_on_of"], ["kmail", "korganizer"])
+        self.assertEqual(c._from_curated(curate.entry(row, several, opinion)).add_on_of, ("kmail", "korganizer"))
+
+
 if __name__ == "__main__":
     unittest.main()

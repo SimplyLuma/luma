@@ -476,7 +476,7 @@ ubuntu:libtdb1	workspace	-
 ubuntu:libfont-afm-perl	workspace	-	
 ubuntu:libauthen-sasl-perl	workspace	-	
 ubuntu:libhtml-format-perl	workspace	-	
-ubuntu:dracut-install	workspace	-	
+ubuntu:dracut-install	system-module	-	relabelled 2026-11-28 (was workspace): dracut's installer helper is part of the boot chain; the round-7 audit adjudication agrees
 ubuntu:libgdbm6t64	workspace	-	
 ubuntu:libpng16-16t64	workspace	-	
 ubuntu:libhtml-form-perl	workspace	-	

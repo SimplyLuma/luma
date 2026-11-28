@@ -54,7 +54,7 @@ KINDS = (APPLICATION, CONSOLE_APPLICATION, WORKSPACE, SYSTEM_MODULE, SYSTEM_TOOL
          DEVICE_REQUEST, SOURCE, CHOICE)
 
 # The rules' version: recorded in curated lists, reports and records.
-CLASSIFIER_VERSION = "2026.11.28.1"
+CLASSIFIER_VERSION = "2026.11.28.2"
 
 # How the request arrived (section 2, rule 7).
 COMMAND = "command"            # apt/dnf typed or run by the person's own script
@@ -161,7 +161,9 @@ class Classification:
     parts: tuple[tuple[str, tuple[str, ...]], ...] = ()  # split: (kind, packages)
     module: str = ""          # kmod map: "image:v4l2loopback", "module:nvidia"
     add_on: str = ""          # device add-ons: "data", "fonts", "codecs", "drivers", "session"
-    add_on_of: str = ""       # an application add-on: added to this application's tree
+    # An application add-on: added to this application's tree; a tuple when it serves several
+    # applications (added to every one, no entry of its own). Read it through add_on_hosts().
+    add_on_of: str | tuple[str, ...] = ""
     device_rules: tuple[str, ...] = ()
     refused: str = ""         # non-empty: refused, with the reason
     fallback: str = ""        # the alternative when the kind cannot be completed
@@ -297,15 +299,20 @@ STRONG_MARKERS = ("system service", "kernel modules", "DKMS", "firmware", "boot 
 SYSTEM_CONFIGURATION = ("/etc/krb5.conf", "/etc/krb5.conf.d/*", "/etc/security/*", "/etc/ssh/*",
                         "/etc/issue.d/*", "/etc/motd.d/*", "/usr/lib/motd.d/*",
                         "/etc/environment.d/*", "/usr/lib/environment.d/*", "/etc/ld.so.conf.d/*", "/etc/login.defs",
-                        "/etc/selinux/*", "/usr/share/selinux/*", "/var/lib/selinux/*",
+                        "/etc/selinux/*/*", "/var/lib/selinux/*/*",  # installed SELinux policy stores
                         "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/gshadow", "/etc/subuid", "/etc/subgid",
-                        "/etc/shells", "/etc/services", "/etc/protocols", "/etc/profile", "/etc/bashrc",
-                        "/usr/lib/sysusers.d/*", "/usr/lib/motd", "/root/*")
+                        "/etc/shells", "/etc/profile", "/etc/bashrc", "/root/*")
+# Beside system-wide configuration these are part of it; alone they are not: a library's own
+# configuration (/etc/selinux/semanage.conf), shared network tables (netbase), policy module
+# packages an application ships for itself (adcli-selinux), sysusers and motd snippets.
+SYSTEM_CONFIGURATION_COMPANIONS = ("/etc/selinux/*", "/usr/share/selinux/*", "/var/lib/selinux/*",
+                                   "/etc/services", "/etc/protocols", "/usr/lib/sysusers.d/*", "/usr/lib/motd")
 # Login-shell snippets: every shell reads them, the workspace's too. Alone (a prompt, completion
 # loading, a default editor) they configure the person's shell; beside system state (tmpfiles.d)
 # or other system-wide configuration they are part of it.
 SHELL_CONFIGURATION = ("/etc/profile.d/*",)
 WEB_CODE = (".php", ".py", ".pl", ".cgi", ".rb")
+SUGAR_ACTIVITIES = ("/usr/share/sugar/activities/*.activity/*",)
 # Plugin folders of the package managers: a plugin takes its manager's choice (ADR rule 2).
 PACKAGE_MANAGER_PLUGINS = re.compile(r"^/usr/lib(64)?/(lib)?(dnf5?|zypp|apt)/plugins?/|/dnf-plugins/")
 # Files that never change what a package is: documentation and licences.
@@ -656,6 +663,7 @@ def _system_markers(package: PackageInfo, facts: "_Facts | None" = None, owner: 
     state = [path for path in config if path.startswith("/usr/lib/tmpfiles.d/")]
     if (system or (shell and state)) and \
             all(path.startswith(("/etc/", "/run/", "/usr/lib/tmpfiles.d/")) or _matches(path, SYSTEM_CONFIGURATION)
+                or _matches(path, SYSTEM_CONFIGURATION_COMPANIONS)
                 or _matches(path, PACKAGE_MANAGER_CONFIG) or Path(path).name.startswith(".")
                 or (path.startswith("/usr/share/") and path.endswith(".sh")) for path in config):
         first = (system or shell)[0]
@@ -1187,6 +1195,24 @@ def curated_list(release: str) -> dict:
         return {}
 
 
+def add_on_hosts(value: object) -> tuple[str, ...]:
+    """The applications an add-on is added to, from ``add_on_of`` in any form it is stored in:
+    a plain string (one host; curated lists before 2026.11.28.2 and single-host add-ons), a
+    comma-separated string, or a list."""
+    if not value:
+        return ()
+    if isinstance(value, str):
+        return tuple(name.strip() for name in value.split(",") if name.strip())
+    return tuple(str(name).strip() for name in value if str(name).strip())
+
+
+def _stored_add_on_of(value: object) -> str | tuple[str, ...]:
+    """``add_on_of`` as Classification keeps it: a string stays as written, a list becomes a tuple."""
+    if isinstance(value, str) or not value:
+        return value or ""
+    return add_on_hosts(value)
+
+
 def curated_entry(release: str, name: str) -> dict | None:
     return curated_list(release).get("entries", {}).get(name)
 
@@ -1196,7 +1222,7 @@ def _from_curated(entry: dict) -> Classification:
     choices = tuple(entry.get("choices", ()))
     return Classification(kind, (f"curated list ({entry.get('source', 'curated')}): {kind}",) +
                           tuple(entry.get("reasons", ())), tuple(entry.get("flags", ())) + ("curated",),
-                          add_on=entry.get("add_on", ""), add_on_of=entry.get("add_on_of", ""),
+                          add_on=entry.get("add_on", ""), add_on_of=_stored_add_on_of(entry.get("add_on_of", "")),
                           refused=entry.get("refused", ""), choices=choices, notice=entry.get("notice", ""),
                           source="curated:" + entry.get("source", "curated"))
 
@@ -1430,11 +1456,31 @@ def _classify(request: Request) -> Classification:
         facts.because(f"data or plugins for the application {name}: added to that application's tree")
         return result(APPLICATION, add_on_of=name)
 
+    # Sugar activities are applications, started from the Sugar shell without a launcher (ADR rule 6).
+    activities = [path for path in own_payload if _matches(path, SUGAR_ACTIVITIES)]
+    if not application and activities and 2 * len(activities) >= len(own_payload):
+        facts.because(f"a Sugar activity ({activities[0].split('.activity/')[0]}.activity): an application")
+        return result(APPLICATION)
+
+    # An add-on for several applications (kdepim-addons): added to every one of them, no entry of its own.
+    hosts = () if application or native_scope or own_signals else _applications_served(own_payload)
+    if hosts:
+        facts.flag(APPLICATION_ADD_ON)
+        facts.because(f"plugins for the applications {', '.join(hosts)}: added to each of their trees")
+        return result(APPLICATION, add_on_of=hosts)
+
     # Rules 4 and 5 come before the application rule: an add-on's own files decide,
     # whatever application its dependencies bring (a Files extension needs Files).
     scope, payload = _add_on_scope(_files(own[1:]) if meta else top.files)
     if not scope and not meta and len(own) > 1:  # an add-on split over packages of one source
         scope, payload = _add_on_scope(files)
+    # A part of the shell or desktop that hosts it (panel applet, KCM, Qt platform theme, screensaver
+    # module) with nothing to link and no command but its own: an add-on of that host, never workspace.
+    parts = [] if scope or meta else _any(own_payload, data_sections("addon-paths.txt").get("host-parts", ()))
+    if parts and not any(SHARED_LIBRARY.match(path) for path in own_payload) and not any(
+            path.startswith(BIN_DIRECTORIES) and not Path(path).name.startswith(top.name) for path in own_payload):
+        facts.because(f"a part of the desktop that hosts it ({parts[0]}): never a workspace package")
+        scope, payload = "session", parts
     member_count = {kind: len(names) for kind, names in members}
     add_on_members = member_count.get(DEVICE_ADD_ON, 0) + member_count.get(APPLICATION_ADD_ON, 0)
     if not scope and meta and members and 2 * add_on_members >= sum(member_count.values()) and \
@@ -1455,8 +1501,9 @@ def _classify(request: Request) -> Classification:
 
     # A desktop component: a session daemon of the desktop (an autostart entry or session
     # D-Bus service running a helper that is not the package's window, a kded plugin).
-    daemon = _session_daemon(own, programs) or _session_role([top] + [package for package in own[1:]
-                                                                      if package.name in members_named])
+    daemon = _session_daemon(own, programs)
+    role = "" if daemon else _session_role([top] + [package for package in own[1:] if package.name in members_named])
+    daemon = daemon or role
     if daemon and not any(_strength(reason) in ("strong", "ask") for package in own for reason in markers[package.name]):
         facts.flag(DESKTOP_COMPONENT)
         facts.because(f"a desktop component ({daemon}): it changes the desktop for everyone")
@@ -1470,7 +1517,13 @@ def _classify(request: Request) -> Classification:
         if daemon.startswith("/usr/share/dbus-1/services/"):
             facts.because("a session service started on demand, not with every session: the person chooses")
             return result(CHOICE, choices=(SYSTEM_MODULE, WORKSPACE))
-        if _user_payload(own) or _any(files, ("/usr/lib*/gio/modules/*", "/usr/lib/*/gio/modules/*")):
+        # a session-role daemon's own commands (dunst, kanshictl) are the daemon's; other commands and
+        # libraries a person links are not (gcr4's viewer beside its SSH agent)
+        stems = (top.name, Path(role).name.split(".")[0]) if role else ()
+        role_only = bool(role) and all(path.startswith(BIN_DIRECTORIES) and Path(path).name.startswith(stems)
+                                       for path in _user_payload(own))
+        if (_user_payload(own) and not role_only) or \
+                _any(files, ("/usr/lib*/gio/modules/*", "/usr/lib/*/gio/modules/*")):
             facts.because("a desktop component that also holds what a person uses directly: the person chooses")
             return result(CHOICE, choices=(SYSTEM_MODULE, WORKSPACE))
         return result(SYSTEM_MODULE, fallback="layering, labelled and asked")
@@ -1819,6 +1872,24 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
     return None
 
 
+def _applications_served(payload: list[str]) -> tuple[str, ...]:
+    """The applications a plugin pack serves when its files lie in the plugin folders of two or
+    more of them (addon-paths.txt [application]; kdepim-addons: kmail, kaddressbook, korganizer).
+    Commands named for a served application (kmail_antivir) are that application's; any other
+    command makes the package more than an add-on."""
+    found: dict[str, int] = {}
+    for line in data_sections("addon-paths.txt").get("application", ()):
+        pattern, _, owner = line.rpartition(" ")
+        count = sum(1 for path in payload if fnmatch.fnmatchcase(path, pattern.strip()))
+        if count:
+            found[owner.strip()] = found.get(owner.strip(), 0) + count
+    hosts = tuple(sorted(name for name, count in found.items() if count >= 2))
+    if len(hosts) < 2 or any(path.startswith(BIN_DIRECTORIES) and not Path(path).name.startswith(
+            tuple(f"{host}{sep}" for host in hosts for sep in "_-")) for path in payload):
+        return ()
+    return hosts
+
+
 def _window_of(request: Request, root: str) -> bool | None:
     """Whether the packages named ``root`` (or of that source) in the request have a launcher a
     person sees: None when none of them is in the request."""
@@ -1869,10 +1940,14 @@ def _session_role(packages: Iterable[PackageInfo]) -> str:
     for package in packages:
         files = [path for path in package.files if _USER_UNIT.match(path)] + \
             [path for path, _ in package.session_services] + [path for path, _ in package.autostart]
+        described = _matches((package.fields.get("Description") or "").lower(), roles) or \
+            _matches(package.name.lower(), roles)
+        if not files and described:  # a daemon the desktop's session starts itself (lxsettings-daemon)
+            files = [path for path in package.files if path.startswith(BIN_DIRECTORIES)]
         if not files:
             continue
         hit = next((path for path in files if _matches(Path(path).name.lower(), roles)), "")
-        if hit or _matches((package.fields.get("Description") or "").lower(), roles):
+        if hit or described:
             return hit or files[0]
     return ""
 

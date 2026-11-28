@@ -20,11 +20,14 @@
 #            application's add-on, added to its tree (kind application, add_on_of)
 # [session]  native code loaded into the session (input-method engines,
 #            Files and Shell extensions, portal backends). Toolkit modules
-#            (GTK, GIO, pixbuf loaders, Qt platform plugins) are not: they load into
-#            applications, which have their own trees, so a typed request for
-#            one is a workspace package:
+#            (GTK, GIO, pixbuf loaders) are not: they load into applications,
+#            which have their own trees, so a typed request for one is a
+#            workspace package:
 #            device-wide only as an image-signed system module after an
 #            interactive yes, otherwise refused with the reason
+# [host-parts] parts of the shell or desktop hosting them (panel applets, KCMs,
+#            Qt platform themes, screensaver modules): a session add-on of that host
+# [session-roles] a daemon filling a session role of the host shell: a desktop component
 #
 # One fnmatch pattern per line, matched against absolute paths; "*" also
 # matches "/". /usr/lib*/ covers the multiarch and lib64 directories.
@@ -169,6 +172,12 @@
 /usr/share/vlc/* vlc
 /usr/lib*/qt*/plugins/kf*/kfileitemaction/* dolphin
 /usr/lib/*/qt*/plugins/kf*/kfileitemaction/* dolphin
+/usr/lib*/qt*/plugins/pim*/kmail/* kmail
+/usr/lib/*/qt*/plugins/pim*/kmail/* kmail
+/usr/lib*/qt*/plugins/pim*/korganizer/* korganizer
+/usr/lib/*/qt*/plugins/pim*/korganizer/* korganizer
+/usr/lib*/qt*/plugins/pim*/kaddressbook/* kaddressbook
+/usr/lib/*/qt*/plugins/pim*/kaddressbook/* kaddressbook
 
 [system]
 # Plugin, module and configuration folders of system daemons: a package with files here
@@ -248,6 +257,12 @@ org.freedesktop.*notifications*.service
 *globalaccel*
 *authentication agent*
 *polkit*agent*
+# output configuration and XSettings (kanshi, lxsettings-daemon, xsettingsd)
+*display configuration*
+*output configuration*
+*output management*
+*xsettings*
+*settings-daemon*
 
 [window-managers]
 # Code of standalone window managers, their decorators and plugins: a desktop component.
@@ -265,3 +280,30 @@ org.freedesktop.*notifications*.service
 /usr/lib/*/qt*/plugins/kwin/*
 /usr/lib*/qt*/plugins/kpackage/packagestructure/kwin_*
 /usr/lib/*/qt*/plugins/kpackage/packagestructure/kwin_*
+
+[host-parts]
+# Parts of the shell or desktop that hosts them (ADR rule 4): panel applets, KDE settings
+# modules (KCM), Qt platform plugins and screensaver modules. Without a window, libraries or
+# system markers of their own: an add-on of that host (session), never a workspace package.
+/usr/share/dbus-1/services/org.mate.panel.applet.*
+/usr/share/mate-panel/applets/*
+/usr/lib*/mate-panel/*
+/usr/libexec/mate-panel/*
+/usr/lib*/gnome-panel/modules/*
+/usr/lib/*/gnome-panel/modules/*
+/usr/lib*/lxpanel/plugins/*
+/usr/lib/*/lxpanel/plugins/*
+/usr/lib*/lxqt-panel/*
+/usr/lib/*/lxqt-panel/*
+/usr/lib*/qt*/plugins/plasma/kcms/*
+/usr/lib/*/qt*/plugins/plasma/kcms/*
+/usr/lib*/qt*/plugins/plasma/kcminit/*
+/usr/lib/*/qt*/plugins/plasma/kcminit/*
+/usr/lib*/qt*/plugins/kcms/*
+/usr/lib/*/qt*/plugins/kcms/*
+/usr/lib*/qt*/plugins/platformthemes/*
+/usr/lib/*/qt*/plugins/platformthemes/*
+/usr/libexec/xscreensaver/*
+/usr/lib/xscreensaver/*
+/usr/lib*/mate-screensaver/*
+/usr/libexec/mate-screensaver/*
