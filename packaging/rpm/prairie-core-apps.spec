@@ -634,6 +634,14 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 
 %posttrans
 systemctl --global enable prairie-messages-daemon.service >/dev/null 2>&1 || :
+# The preset is only read when it is applied: without this, images and fresh
+# installs never start Connect sync for Notes, Photos, Contacts and the rest.
+systemctl --no-reload --global preset luma-connect-sync.timer luma-connect-sync.path luma-connect-sync-watch.service >/dev/null 2>&1 || :
+
+%preun
+if [ $1 -eq 0 ]; then
+  systemctl --no-reload --global disable luma-connect-sync.timer luma-connect-sync.path luma-connect-sync-watch.service >/dev/null 2>&1 || :
+fi
 
 %postun
 %systemd_user_postun_with_restart luma-app-host.service
@@ -727,6 +735,14 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
   has is replaced only by a newer copy.
 - Connect: Tide playlists and favourite songs follow (tide-library); Notes
   page details (formatting, icon, place) and folders follow on Luma devices.
+- Connect: sync starts on every install: the package applies its preset, so
+  the path, watch and timer units are enabled in images too.
+- Connect: Notes pictures are read and kept beside the Notes library in use
+  (the Flatpak's), so pictures added on one device reach the others.
+- Connect: one edit goes out about 2 s after the sources go quiet (was a
+  fixed 20 s), passes stay 15 s apart while edits continue, and a change the
+  hub names as Notes or Photos only fetches that service.
+- Connect: new photos in ~/Photos and ~/Photos/Screenshots start a sync.
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.139
 - Photos: the photo is the edit bar's target (ActionEditor target=, this
   platform release), so dragging the crop frame works and keeps the editor open.

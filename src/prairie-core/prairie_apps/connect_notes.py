@@ -59,7 +59,7 @@ from typing import Callable
 
 from .connect_guard import mass_drop
 from .notes_attachments import (
-    MIME_TYPES, STORAGE_FULL, TOO_LARGE, PictureError, attachments_directory, picture_digest,
+    MIME_TYPES, STORAGE_FULL, TOO_LARGE, PictureError, picture_digest,
     referenced_pictures, store_picture, write_sync_status,
 )
 from .notes_backend import Note, NoteChangedError, NotesStore, _clean_note_title
@@ -141,7 +141,9 @@ class NotesDeltaSync:
         self.store_path = store_path
         self.observed_at = observed_at
         self.clock = clock
-        self.attachments = attachments or attachments_directory()
+        # Pictures live beside the store they belong to: the Flatpak keeps both
+        # in its sandbox, not in the host data directory.
+        self.attachments = attachments or Path(store_path).parent / "attachments"
         self.revision: int | None = None
 
     # ------------------------------------------------------------ capability

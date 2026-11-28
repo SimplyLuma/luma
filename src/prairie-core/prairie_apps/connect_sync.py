@@ -84,6 +84,11 @@ EXIT_REENROL = 3
 MAX_SETTLE_ROUNDS = 5
 # How long the watcher lets a burst of changes on the hub gather before it syncs.
 WATCH_COALESCE_SECONDS = 0.25
+# --debounce never holds edits back longer than this, however busy the sources.
+DEBOUNCE_LONGEST_SECONDS = 20.0
+# Services the hub may name in a change event that a pass can fetch on their
+# own. Any other name, or none, means a whole pass.
+TARGETED_SERVICES = frozenset({"notes", "notes-layout", "photos"})
 
 
 class HubResponseError(ConnectError):
@@ -583,13 +588,20 @@ def source_stamp(environment: dict[str, str] | None = None) -> int:
 def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | None = None,
          transport=send_json, contacts_loader=None, notes_path: Path | None = None,
          out=None, force: bool = False, settle: float = 0.0, sleep=time.sleep,
-         stamp=None, http=None, observed_revision=None, collaboration_only=False) -> int:
+         stamp=None, http=None, observed_revision=None, collaboration_only=False,
+         debounce: float = 0.0, spacing: float = 0.0, clock=time.time,
+         only: frozenset | None = None) -> int:
     """Push Contacts and Notes snapshots that changed since the last success.
 
-    ``settle`` waits for a burst of edits to finish before reading. If the
-    sources are written again while a push is under way, the push repeats
-    (a bounded number of times) so the last edit is never left behind until
-    the next timer. Prints counts and field names only.
+    ``settle`` waits a fixed time for a burst of edits to finish before
+    reading. ``debounce`` instead waits until the sources have been quiet that
+    long (at most DEBOUNCE_LONGEST_SECONDS), and ``spacing`` keeps passes that
+    far apart, so one edit goes out in seconds while steady typing costs a
+    pass every ``spacing`` seconds. If the sources are written again while a
+    push is under way, the push repeats (a bounded number of times) so the
+    last edit is never left behind until the next timer. ``only`` limits the
+    pass to the services the hub said moved (TARGETED_SERVICES). Prints
+    counts and field names only.
     """
     stamp = stamp or (lambda: source_stamp(environment))
     # Shared lists and photos need more than a JSON POST; they run with the
@@ -603,20 +615,60 @@ def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | 
     for _round in range(MAX_SETTLE_ROUNDS):
         if settle > 0:
             sleep(settle)
+        if debounce > 0 and not dry_run:
+            _debounce(stamp, debounce, spacing, sleep, clock, environment)
         before = stamp()
         with _sync_lock(environment):
+            if not dry_run:
+                _mark_pass(environment)
             _push_once(hub=hub, dry_run=dry_run, environment=environment, transport=transport,
                        contacts_loader=contacts_loader, notes_path=notes_path, out=out, force=force,
                        http=http, observed_revision=observed_revision,
-                       collaboration_only=collaboration_only)
-        if dry_run or settle <= 0 or stamp() == before:
+                       collaboration_only=collaboration_only, only=only)
+        if dry_run or (settle <= 0 and debounce <= 0) or stamp() == before:
             return 0
     return 0
 
 
+def _pass_marker(environment: dict[str, str] | None) -> Path:
+    return connect_data_directory(environment) / "pass-started"
+
+
+def _mark_pass(environment: dict[str, str] | None) -> None:
+    """When the last pass began, for --spacing. Not a source: never retriggers."""
+    marker = _pass_marker(environment)
+    try:
+        marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        marker.touch(mode=0o600)
+    except OSError:
+        pass
+
+
+def _debounce(stamp, quiet: float, spacing: float, sleep, clock, environment) -> None:
+    """Wait until the sources stop changing for ``quiet`` seconds, and until
+    ``spacing`` seconds have passed since the previous pass began."""
+    waited = 0.0
+    try:
+        gap = spacing - (clock() - _pass_marker(environment).stat().st_mtime)
+    except OSError:
+        gap = 0.0
+    if gap > 0:
+        gap = min(gap, spacing)
+        sleep(gap)
+        waited += gap
+    previous = stamp()
+    while waited < DEBOUNCE_LONGEST_SECONDS:
+        sleep(quiet)
+        waited += quiet
+        current = stamp()
+        if current == previous:
+            return
+        previous = current
+
+
 def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, transport,
                contacts_loader, notes_path: Path | None, out, force: bool, http=None,
-               observed_revision=None, collaboration_only=False) -> None:
+               observed_revision=None, collaboration_only=False, only: frozenset | None = None) -> None:
     stream = sys.stdout if out is None else out
     identity = load_identity(environment)
     if identity is None:
@@ -656,9 +708,17 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     if not profile_ready(NOTES, environment):
         enabled['notes'] = False
         print('Notes: open the app to finish the native profile handoff before syncing.', file=stream)
+    if only is not None:
+        # The hub named what moved; everything else is as this device left it.
+        notes_moved = bool(only & {"notes", "notes-layout"})
+        enabled = {name: on and (name in only or (name == "notes" and notes_moved))
+                   for name, on in enabled.items()}
+        enabled.setdefault("notes", notes_moved)
+        enabled.setdefault("contacts", False)
     # Collaboration uses the same live-change owner and local file invalidation
     # as personal sync; memberships are rechecked on every operation.
-    if http is not None and not dry_run and enabled.get("notes", True) and transport is send_json:
+    if (http is not None and not dry_run and enabled.get("notes", True) and transport is send_json
+            and only is None):
         from .collaboration import sync_notes_collaboration
         try:
             result = sync_notes_collaboration(environment=environment, http=http, store_path=notes_store)
@@ -676,7 +736,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
                 problems.append(error)
         except ConnectError as error:
             problems.append(error)
-    if http is not None and not dry_run and transport is send_json:
+    if http is not None and not dry_run and transport is send_json and only is None:
         from .tasks_collaboration import sync_tasks_collaboration
         try:
             count = sync_tasks_collaboration(environment=environment, http=http)
@@ -840,7 +900,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     if http is not None:
         _sync_shared(identity=identity, address=address, http=http, state=state, scope=scope,
                      environment=environment, stream=stream, problems=problems, own_bumps=own_bumps,
-                     observed_revision=observed_revision, force=force)
+                     observed_revision=observed_revision, force=force, only=only)
     if problems:
         if observed_revision is not None:
             raise PartialSyncError(problems[0], observed_revision)
@@ -958,7 +1018,8 @@ def _remote_changed(state: dict, scope: str, revision: int, own_bumps: int) -> b
 
 def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, scope: str,
                  environment: dict[str, str] | None, stream, problems: list, own_bumps: int = 0,
-                 observed_revision=_UNOBSERVED_REVISION, force: bool = False) -> None:
+                 observed_revision=_UNOBSERVED_REVISION, force: bool = False,
+                 only: frozenset | None = None) -> None:
     """World clocks, Weather places and Photos. Each stands alone."""
     from .connect_collections import active_collections, sync_collection
     from .connect_photos import PhotoSyncError, sync_photos
@@ -1019,6 +1080,8 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
         address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
         scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force)))
     for label, task in tasks:
+        if only is not None and label not in only:
+            continue
         if not enabled.get(SERVICE_OF.get(label, label), True):
             continue
         try:
@@ -1040,9 +1103,19 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
         # The revision read before pulling, so a change made meanwhile is
         # still seen as new next time.
         state[f"{scope}|revision"] = revision
-        if remote_changed:
+        if remote_changed and only is None:
             state[f"{scope}|pulled-at"] = time.time()
         _save_state(state, environment)
+
+
+def _targeted(services, state: dict, scope: str) -> frozenset | None:
+    """The services a pass fetches when the hub named only these, or None
+    for a whole pass. The quarter-hourly full pull still happens."""
+    if not services or not set(services) <= TARGETED_SERVICES:
+        return None
+    if time.time() - float(state.get(f"{scope}|pulled-at", 0) or 0) > FULL_PULL_SECONDS:
+        return None
+    return frozenset(services)
 
 
 def wake_aware_sleep(seconds: float, *, clock=time.time, monotonic=time.monotonic, step=time.sleep) -> bool:
@@ -1079,6 +1152,7 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
         if rounds is not None:
             rounds -= 1
         try:
+            services = None
             if after < 0:
                 revision = -2
                 collaboration_only = False
@@ -1089,21 +1163,30 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
                 # Existing Hub protocol identifies cross-account document
                 # changes. They do not need a personal-library or DAV pass.
                 collaboration_only = event.get('services') == ['collaboration']
+                services = event.get('services') if isinstance(event.get('services'), list) else None
             if revision != after or retry_pending:
                 if after >= 0:
                     # Changes come in bursts (another device typing, or this
                     # device's own push still finishing); let them gather.
                     sleep(WATCH_COALESCE_SECONDS)
-                    known = _load_state(environment).get(f"{scope}|revision")
+                    state = _load_state(environment)
+                    known = state.get(f"{scope}|revision")
                     if not retry_pending and not collaboration_only and isinstance(known, int) and known >= revision:
                         # The change was this device's own, or the push service
                         # already brought this device up to it: nothing to fetch.
                         after = known
                         delay = 5.0
                         continue
+                    if not retry_pending and services == [] and revision > after:
+                        # Every change since was this device's own (the hub
+                        # leaves those out): nothing to fetch.
+                        after = revision
+                        delay = 5.0
+                        continue
+                only = _targeted(services, state if after >= 0 else {}, scope) if not retry_pending else None
                 push(environment=environment, http=http, out=stream,
                      observed_revision=revision if revision >= 0 else None,
-                     collaboration_only=collaboration_only)
+                     collaboration_only=collaboration_only, only=only)
                 after = max(after, revision if collaboration_only else
                             int(_load_state(environment).get(f"{scope}|revision", max(revision, 0))))
                 if not collaboration_only:
@@ -1419,6 +1502,10 @@ def build_parser() -> argparse.ArgumentParser:
                          help="send every snapshot even if it has not changed")
     pushing.add_argument("--settle", type=float, default=0.0, metavar="SECONDS",
                          help="wait for edits to settle, and repeat if they continue")
+    pushing.add_argument("--debounce", type=float, default=0.0, metavar="SECONDS",
+                         help="wait until the sources are quiet this long, and repeat if they change")
+    pushing.add_argument("--spacing", type=float, default=0.0, metavar="SECONDS",
+                         help="with --debounce, keep passes at least this far apart")
     return parser
 
 
@@ -1483,7 +1570,8 @@ def main(argv: list[str] | None = None) -> int:
             sign_out(device_id=arguments.device)
             return 0
         return push(hub=arguments.hub, dry_run=arguments.dry_run, force=arguments.force,
-                    settle=max(0.0, arguments.settle))
+                    settle=max(0.0, arguments.settle), debounce=max(0.0, arguments.debounce),
+                    spacing=max(0.0, arguments.spacing))
     except AuthorisationError as error:
         print(f"luma-connect-sync: {error}", file=sys.stderr)
         return EXIT_REENROL

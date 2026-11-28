@@ -352,6 +352,21 @@ class PictureSyncTests(DeltaCase):
                          "an edit to a page with a picture does not send the picture again")
         self.assertEqual(self.host.notes[first.id]["attachments"], [hashlib.sha256(PNG).hexdigest()])
 
+    def test_pictures_are_read_beside_a_store_kept_in_the_flatpak_sandbox(self) -> None:
+        store_path = self.home / ".var/app/org.projectluma.Notes/data/luma/notes/notes.sqlite3"
+        sandbox = NotesStore(store_path)
+        try:
+            name = store_picture(PNG, store_path.parent / "attachments")
+            note = sandbox.create_note(title="A")
+            sandbox.update_note(note.id, title="A", body="￼",
+                                runs=({"start": 0, "end": 1, "style": "image", "src": name},))
+        finally:
+            sandbox.close()
+        self.store_path = store_path
+        self.assertIn("uploaded 1 picture", self.sync())
+        self.assertTrue(self.puts()[0].endswith(hashlib.sha256(PNG).hexdigest()))
+        self.assertFalse(attachments_directory().exists(), "nothing is read from the host data directory")
+
 
 class FallbackAndPacingTests(DeltaCase):
     def test_a_host_without_the_protocol_gets_snapshots_and_is_asked_once(self) -> None:
