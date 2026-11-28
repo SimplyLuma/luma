@@ -1082,3 +1082,14 @@ was over before a frame of it showed (a hard flip). The old wallpaper goes to
 opacity 254 for that frame, so it stops culling the new one beneath it. On a
 fast GPU the fade starts one frame later and is otherwise unchanged. The TV
 home's backdrop uses the same `BackgroundManager`.
+
+`0411-tv-login-screen-remote.patch`: in greeter mode `main.js` builds
+`TvGreeter` (`lumaPresentation/tv.js`) when the device declares itself a
+television (`tv` in `/run/luma/experience` or `/etc/luma-device-class`). The
+greeter builds no Presentation, so TV posture never reached it and a TV
+showing the login screen needed a keyboard and mouse. `TvGreeter` maps every
+remote and gamepad onto the TV's keys (`TvInput`), gives the password field
+the TV keyboard with a Sign In action key, gives the greeter's dialogs the TV
+sheet (`TvDialogs`) and hides the pointer while the remote is in use
+(`TvPointer`). Desktops and handhelds are unchanged
+(docs/developer-platform/tv-mode.md, "The login screen").
