@@ -23,7 +23,7 @@ class HuskyProfile(unittest.TestCase):
         self.assertEqual(device["soc"], "google/zuma")
         self.assertEqual(device["fastboot_product"], "husky")
         self.assertEqual(soc["boot"]["format"], "android-boot-v4")
-        self.assertIn("google,husky", device["kit"]["compatible"])
+        self.assertIn("google,zuma-husky", device["kit"]["compatible"])
 
     def test_no_published_release_is_invented(self):
         device = load("device.toml")

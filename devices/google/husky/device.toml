@@ -76,7 +76,7 @@ preserve = ["efs", "efs_backup", "modem_userdata", "persist", "devinfo", "vbmeta
 ostree_ref = "luma/1/aarch64/nightly"
 
 [kit]
-compatible = ["google,husky"]
+compatible = ["google,zuma-husky"]
 # The boot image is started from RAM, never written to boot_a/boot_b.
 flash = [
   "flash userdata {userdata}",
