@@ -5,7 +5,7 @@
 
 Name:           luma-android-runtime
 Version:        0.1.0
-Release:        1.luma.122%{?dist}
+Release:        1.luma.123%{?dist}
 Summary:        Project Luma integration for Android applications
 License:        Apache-2.0 AND GPL-3.0-or-later
 URL:            https://project-luma.local/android
@@ -225,6 +225,10 @@ update-desktop-database %{_datadir}/luma/desktop-overrides/applications >/dev/nu
 %{_unitdir}/luma-android-recover@.service
 
 %changelog
+* Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.123
+- A Waydroid initialized on a binderfs kernel uses the built-in Binder nodes:
+  luma-waydroid-binder-compat repoints waydroid.cfg and config_nodes
+
 * Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.119
 - Android starts in the background at sign-in only once an Android app is
   installed; launchers for the image's own apps no longer count. A fresh
