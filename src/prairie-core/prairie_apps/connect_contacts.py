@@ -50,11 +50,13 @@ def source_uid(device_id: str) -> str:
     return "luma-connect-contacts-" + re.sub(r"[^a-z0-9]", "", device_id.lower())[:12]
 
 
-def _client(registry, uid: str, book):
+def _client(registry, uid: str, book, wait: int = 30):
     source = registry.ref_source(uid)
     if source is None:
         raise ContactsSyncError(f"The address book {uid} is not available.")
-    return book.BookClient.connect_sync(source, 30, None)
+    # EDS waits the whole time when the CardDAV backend never reports itself
+    # connected (it is online all the same); 0 waits for ever.
+    return book.BookClient.connect_sync(source, wait, None)
 
 
 def _vcard(contacts, card) -> str:
@@ -185,7 +187,8 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
 
     if remote_changed:
         try:
-            _client(registry, uid, book).refresh_sync(None)
+            # Only asks the backend to fetch: no need to wait for it to connect.
+            _client(registry, uid, book, wait=1).refresh_sync(None)
             status += ", refreshed"
         except Exception as error:
             status += f", refresh deferred ({getattr(error, 'message', error)})"
