@@ -109,6 +109,27 @@ def _hidden(found: Mapping[str, Any]) -> bool:
     return None in (found.get("flatpak"), found.get("same_root"), found.get("same_mnt"), found.get("exe"))
 
 
+def flatpak_app(pid: int, proc: Path = PROC) -> str:
+    """The Flatpak app id a sandboxed caller runs as, from the .flatpak-info Flatpak mounts read-only into every
+    sandbox (what the portals trust), checked against the app's own scope; "" when it isn't one."""
+    import configparser
+    base = proc / str(pid)
+    before = start_time(pid, proc)
+    text = _read_text(base / "root/.flatpak-info")
+    if not text or before <= 0:
+        return ""
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read_string(text)
+    except configparser.Error:
+        return ""
+    app = parser.get("Application", "name", fallback="")
+    cgroup = _read_text(base / "cgroup") or ""
+    if not app or f"/app-flatpak-{app}-" not in cgroup or start_time(pid, proc) != before:
+        return ""
+    return app
+
+
 def sandbox_reason(found: Mapping[str, Any]) -> str:
     """Why the caller is (or must be taken for) an app in a sandbox, or ""."""
     cgroup = "/".join(part for part in (found.get("cgroup") or "").split("/") if not part.startswith(PREPARED_SCOPE))

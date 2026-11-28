@@ -48,6 +48,10 @@ TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "Acknowledg
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
 # Continuity Camera: only the Shell and Settings turn a camera on another device on.
 TRUSTED_ONLY |= {"ListCameras", "UseCamera", "StopCamera", "SetCameraOffer"}
+# Depot runs in its own sandbox and shows apps follow you: the account's devices, the offers here, one tap on one,
+# and its Install button's chips. Nothing else, and no other sandboxed app.
+SANDBOXED_CALLERS = {"org.projectluma.Depot": {"GetState", "ListDevices", "GetDevices", "GetOffers", "InstallOffer",
+                                              "GetAppTargets", "SetAppTargets"}}
 
 
 def introspection() -> str:
@@ -296,6 +300,8 @@ class Service(OverviewMethods):
             return
         kind, why, pid = callers.refusal(lambda: callers.broker_credentials(connection, sender), trusted_only=method in TRUSTED_ONLY,
                                          name_owner=lambda name: callers.name_owner(connection, name), sender=sender, extra=self.extra_callers)
+        if kind == "sandbox" and pid > 0 and method in SANDBOXED_CALLERS.get(callers.flatpak_app(pid), ()):
+            kind = ""
         if kind:
             if (sender, method) not in self.refusals_logged and len(self.refusals_logged) < 256:
                 self.refusals_logged.add((sender, method))
@@ -510,6 +516,34 @@ class Service(OverviewMethods):
     # Restore
     def m_GetRestore(self, _sender):
         return self._json(self.sync.restore())
+
+    # Apps follow you
+    def m_GetOffers(self, _sender):
+        return self._json(self.sync.offers())
+
+    def m_InstallOffer(self, _sender, app):
+        result = self.sync.take_offer(app)
+        self.wake.set()
+        return self._json(result)
+
+    def m_SetAppsFollow(self, _sender, mode):
+        self.sync.set_setting(apps_follow=mode)
+        self.wake.set()
+        return None
+
+    def m_GetAppTargets(self, _sender, app, arches):
+        return self._json(self.sync.app_targets(app, list(arches)))
+
+    def m_SetAppTargets(self, _sender, app, choices):
+        try:
+            value = json.loads(choices)
+        except ValueError:
+            value = None
+        if not isinstance(value, dict):
+            raise SyncStateError("bad_choices", "Choices are {device: true|false}.")
+        self.sync.set_app_targets(app, {str(device): bool(on) for device, on in value.items()})
+        self.wake.set()
+        return None
 
     def m_GetAppState(self, _sender, app):
         row = next((r for r in self.sync.restore() if r["app"] == app), None)
