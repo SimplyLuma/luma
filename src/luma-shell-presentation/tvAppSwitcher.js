@@ -8,11 +8,13 @@
 // opened. Up or a held OK drops the card's menu: Close asks the app to quit
 // (an app's own save prompts keep their meaning); an app still running after
 // tv.app_switcher.force_after_ms offers Force Close, which ends its windows as
-// the desktop's "not responding" dialog does. TvItemMenu is the TV item menu
+// the desktop's "not responding" dialog does. An app that stops answering
+// after Close is ended on its own (SIGTERM, then SIGKILL; endIfHung). TvItemMenu is the TV item menu
 // (tv.menu) the TV home's tiles share. Rules in tvAppSwitcherModel.js;
 // docs/developer-platform/tv-mode.md ("Closing apps").
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
@@ -25,7 +27,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {tv as TOKENS} from './tvTokens.js';
 import {remoteAction, repeatAllowed} from './tvModel.js';
 import {okGate, okPress, okRelease} from './tvQuickPanelModel.js';
-import {afterRemoval, cardMenu, closeState, rowScroll, shownApp, stepCard, switcherApps} from './tvAppSwitcherModel.js';
+import {KILL_AFTER_MS, TERMINATE_AFTER_MS, afterRemoval, cardMenu, closeEscalation, closeState, rowScroll, shownApp, stepCard, switcherApps} from './tvAppSwitcherModel.js';
 import {gettext as _} from 'gettext';
 
 // Presses closer than this to the last one belong to the same held OK.
@@ -56,6 +58,53 @@ export function requestQuit(app) {
     } catch (error) {
         console.warn(`TV: quit ${app.get_id()} failed (${error.message})`);
     }
+    endIfHung(app);
+}
+
+// Close on an app whose main loop hangs must still close it, without waiting
+// for the desktop's not-responding dialog (closeEscalation). The windows are
+// pinged now; Mutter marks one not alive when its ping goes unanswered.
+const _ending = new Map();
+const WATCH_CLOSE_MS = 60000;
+function endIfHung(app) {
+    if (_ending.has(app)) return;
+    const windows = () => app.get_windows().filter(window => !window.is_override_redirect());
+    const ping = global.get_current_time();
+    for (const window of windows()) window.check_alive?.(ping);
+    const state = {requestedAt: now(), terminatedAt: null};
+    const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+        const open = windows();
+        if (open.length === 0) {
+            _ending.delete(app);
+            return GLib.SOURCE_REMOVE;
+        }
+        const alive = open.every(window => window.is_alive !== false);
+        if (alive && state.terminatedAt === null && now() - state.requestedAt > WATCH_CLOSE_MS) {
+            _ending.delete(app);  // it answers: its own prompt, or the person's Wait
+            return GLib.SOURCE_REMOVE;
+        }
+        const step = closeEscalation(state.requestedAt, state.terminatedAt, now(), alive,
+            TERMINATE_AFTER_MS, KILL_AFTER_MS);
+        if (step === 'terminate') {
+            const pids = new Set(open.map(window => window.get_pid()).filter(pid => pid > 0));
+            for (const pid of pids) {
+                try {
+                    Gio.Subprocess.new(['kill', '-TERM', String(pid)], Gio.SubprocessFlags.NONE);
+                } catch (error) {
+                    console.warn(`TV: ending ${app.get_id()} failed (${error.message})`);
+                }
+            }
+            console.log(`TV: ${app.get_id()} stopped answering after Close; ended it`);
+            state.terminatedAt = now();
+        } else if (step === 'kill') {
+            // The desktop's Force Quit.
+            for (const window of open) window.kill();
+            _ending.delete(app);
+            return GLib.SOURCE_REMOVE;
+        }
+        return GLib.SOURCE_CONTINUE;
+    });
+    _ending.set(app, id);
 }
 
 // An app people open: never a system prompt (shownApp).

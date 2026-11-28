@@ -33,6 +33,18 @@ assert(s.force_after_ms >= 2000 && s.force_after_ms <= 5000, 'Force Close only a
 assert(3 * s.card_width + 2 * s.card_gap <= tokens.layout.base_width - 2 * tokens.layout.safe_x, 'three cards in the safe area');
 assert(s.row_top > tokens.bar.top + tokens.bar.height, 'the row starts under the bar');
 
+// Close on an app that stops answering: SIGTERM, then SIGKILL; never on one that answers.
+assert(M.TERMINATE_AFTER_MS >= 1000 && M.TERMINATE_AFTER_MS <= 3000 && M.KILL_AFTER_MS >= 1000,
+    'a hung app is ended within seconds of Close');
+assert(M.closeEscalation(0, null, 5000, true, 2000, 2000) === 'wait', 'an app that answers keeps its save prompt');
+assert(M.closeEscalation(0, null, 1999, false, 2000, 2000) === 'wait', 'Close gets its grace time first');
+assert(M.closeEscalation(0, null, 2000, false, 2000, 2000) === 'terminate', 'then a hung app is ended');
+assert(M.closeEscalation(0, 2000, 3999, false, 2000, 2000) === 'wait', 'SIGTERM gets its own time');
+assert(M.closeEscalation(0, 2000, 4000, true, 2000, 2000) === 'kill', 'then SIGKILL, answering or not');
+assert(M.closeEscalation(null, null, 9000, false, 2000, 2000) === 'wait', 'nothing without a Close');
+assert(/export function requestQuit[\s\S]*?endIfHung\(app\)/.test(switcher), 'every Close watches for a hung app');
+assert(/kill', '-TERM'/.test(switcher) && /check_alive/.test(switcher), 'pings, then SIGTERM before Force Quit');
+
 // Home twice.
 assert(M.homeSecondPress(1000, 1300, 350) && M.homeSecondPress(1000, 1350, 350), 'a second press in time');
 assert(!M.homeSecondPress(1000, 1351, 350) && !M.homeSecondPress(null, 1100, 350), 'too late, or no first press');
@@ -70,8 +82,9 @@ assert(M.afterRemoval(2, 0, 3) === 1 && M.afterRemoval(1, 1, 2) === 1 && M.after
 assert(/Shell\.AppSystem\.get_default\(\)/.test(switcher) && /get_tab_list\(Meta\.TabList\.NORMAL_ALL/.test(switcher) &&
     /Shell\.WindowTracker\.get_default\(\)/.test(switcher), "the shell's running apps, in Alt+Tab order");
 assert(/sessionApplications\.requestQuit\(app\) : app\.request_quit\(\)/.test(switcher), "Close is the desktop's Quit");
-assert((switcher.match(/\.kill\(\)/g) ?? []).length === 1 && /key === 'force'\) \{[\s\S]*?window\.kill\(\)/.test(switcher),
-    'only Force Close ends windows');
+assert((switcher.match(/\.kill\(\)/g) ?? []).length === 2 && /key === 'force'\) \{[\s\S]*?window\.kill\(\)/.test(switcher) &&
+    /step === 'kill'\) \{[\s\S]*?window\.kill\(\)/.test(switcher),
+    'only Force Close, and a hung app after Close, end windows');
 assert(/new Clutter\.Clone\(\{source: actor\}\)/.test(switcher), "a card is the window's own picture");
 assert(/Main\.pushModal\(this\._actor/.test(switcher) && /Main\.popModal\(this\._grab\)/.test(switcher), 'it holds the remote while open');
 assert(/Main\.modalCount > 0\) return false/.test(switcher), 'never over a dialog that holds the grab');

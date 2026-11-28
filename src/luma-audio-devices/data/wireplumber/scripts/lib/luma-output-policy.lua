@@ -207,4 +207,16 @@ function M.push_recent (recent, name, limit)
   return result
 end
 
+-- The playback half of a role loopback (media.role "Loopback", from the
+-- role-based loopback configuration a phone package such as feedbackd ships)
+-- carries one role's mix to a device. It must never play into another role's
+-- sink: with no usable device (an HDMI port whose display sleeps) the stock
+-- hooks pick the next sink, which is another role loopback, and that link
+-- outlives the device's return. The higher role then counts as playing, so
+-- the role policy corks every Multimedia stream on the system for good.
+function M.loopback_into_role_sink (stream_props, target_props)
+  return (stream_props or {}) ["media.role"] == "Loopback"
+      and M.truthy ((target_props or {}) ["policy.role-based.target"])
+end
+
 return M
