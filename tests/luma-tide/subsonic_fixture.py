@@ -65,6 +65,8 @@ class FakeSubsonic:
         self.search_started = threading.Event()
         self.not_subsonic = False
         self.artwork_status = 200
+        # Cover IDs answered like Navidrome answers an album with no picture.
+        self.no_artwork: set[str] = set()
         self.artwork_requests = 0
         fixture = self
 
@@ -148,8 +150,19 @@ class FakeSubsonic:
             self.artwork_requests += 1
             if self.artwork_status != 200:
                 self.body(handler, self.artwork_status, "text/plain", b"Too Many Requests")
+            elif query.get("id") in self.no_artwork:
+                handler.send_response(200)
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
             else:
-                self.body(handler, 200, "image/png", PNG)
+                # Like Navidrome: conditions ignored, cached "forever".
+                handler.send_response(200)
+                handler.send_header("Content-Type", "image/png")
+                handler.send_header("Content-Length", str(len(PNG)))
+                handler.send_header("Last-Modified", "Wed, 04 Jun 2025 16:49:00 -0500")
+                handler.send_header("Cache-Control", "public, max-age=315360000")
+                handler.end_headers()
+                handler.wfile.write(PNG)
         elif endpoint in ("download", "stream"):
             if endpoint == "download" and self.forbid_download:
                 self.respond(handler, error=(50, "User not authorized"))
