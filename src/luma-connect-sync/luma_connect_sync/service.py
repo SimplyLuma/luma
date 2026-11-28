@@ -384,9 +384,8 @@ class Service(OverviewMethods):
 
     def m_SetCategory(self, _sender, category, on):
         if category == "dock":
-            self.sync.set_dock(on)          # turning it back on asks which dock to keep when they differ
-        else:
-            self.sync.set_setting(category=category, on=on)
+            return self.m_SetDock(_sender, on, "")    # turning it back on asks which dock to keep when they differ
+        self.sync.set_setting(category=category, on=on)
         self.wake.set()
         return None
 
@@ -395,7 +394,7 @@ class Service(OverviewMethods):
 
     def m_SetDock(self, _sender, on, keep):
         self.sync.set_dock(on, keep)
-        self.wake.set()
+        self._settings_changed(None)                   # a settings pass now, not after a full cycle
         return None
 
     def m_SyncNow(self, _sender):
