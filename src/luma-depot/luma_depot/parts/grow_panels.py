@@ -18,7 +18,7 @@ from luma_appkit import Button, Checkbox, IconOnlyButton, Switch, icons, lumaui
 from ..model.world import Item, World
 from ..pages.base import label
 
-__all__ = ["install_on_panel", "install_word", "uninstall_panel"]
+__all__ = ["app_data_panel", "install_on_panel", "install_word", "uninstall_panel"]
 
 
 def install_word(count: int) -> str:
@@ -109,5 +109,58 @@ def uninstall_panel(item: Item, device_name: str, *, on_cancel: Callable[[], Non
     cancel = Button("Cancel", variant=Button.FILL, size=Button.LG, on_click=on_cancel)
     buttons.append(cancel)
     buttons.append(Button("Uninstall", variant=Button.DANGER, size=Button.LG, icon="trash-2", on_click=on_confirm))
+    panel.append(buttons)
+    return panel
+
+
+def _data_side(title: str, side: dict) -> Gtk.Widget:
+    """One copy, in the owning app's words: "3 world clocks", their names, when it last changed."""
+    import time
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+    box.add_css_class("dq-gdata-side")
+    box.append(label(title, "dq-gdata-side-title"))
+    entries, noun = side.get("entries") or [], side.get("noun")
+    if noun:
+        count = len(entries)
+        box.append(label(f"{count} {noun}{'' if count == 1 else 's'}", "dq-gdata-count"))
+        if entries:
+            box.append(label(", ".join(entries[:6]) + (" \u2026" if len(entries) > 6 else ""),
+                             "dq-gdata-entries", wrap=True))
+    else:
+        files = side.get("files", 0)
+        box.append(label(f"{files} file{'' if files == 1 else 's'}", "dq-gdata-count"))
+    if side.get("modified_unix"):
+        stamp = time.localtime(side["modified_unix"])
+        box.append(label(f"Changed {stamp.tm_mday} {time.strftime('%b', stamp)}", "dq-gdata-entries"))
+    return box
+
+
+def app_data_panel(name: str, review: dict, *, on_cancel: Callable[[], None],
+                   on_choose: Callable[[str], None]) -> Gtk.Widget:
+    """Both copies of an app's data side by side, and the choice; nothing is deleted either way."""
+    from ..app_data_review import CHOICE_WORDS
+    panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, accessible_role=Gtk.AccessibleRole.ALERT_DIALOG)
+    panel.add_css_class("dq-gunin")
+    panel.add_css_class("dq-gdata")
+    title = f"Which {name} data do you want?"
+    body = "The copy you don't use is kept on this device."
+    panel.append(label(title, "dq-gunin-title", wrap=True))
+    panel.append(label(body, "dq-gunin-body", wrap=True))
+    panel.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [title, body])
+    for item in review.get("items", []):
+        sides = Gtk.Box(homogeneous=True)
+        sides.add_css_class("dq-gdata-sides")
+        sides.append(_data_side(f"This version of {name}", item.get("sandbox", {})))
+        sides.append(_data_side(f"Older {name}", item.get("native", {})))
+        panel.append(sides)
+    buttons = Gtk.Box(homogeneous=True)
+    buttons.add_css_class("dq-gunin-buttons")
+    buttons.append(Button("Cancel", variant=Button.FILL, size=Button.LG, on_click=on_cancel))
+    choices = review.get("choices", [])
+    for choice in ("import-native", "keep-both", "keep-sandbox"):
+        if choice in choices:
+            primary = choice == "keep-sandbox"
+            buttons.append(Button(CHOICE_WORDS[choice], variant=Button.KEY if primary else Button.FILL,
+                                  size=Button.LG, on_click=lambda *_a, c=choice: on_choose(c)))
     panel.append(buttons)
     return panel

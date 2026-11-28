@@ -1,0 +1,5 @@
+{"schema": "org.projectluma.app-data-review/v1", "app_id": "org.projectluma.Clock", "state": "conflict",
+ "choices": ["keep-sandbox", "import-native", "keep-both"],
+ "items": [{"source": ".local/share/prairie/clock", "destination": "data/prairie/clock", "mergeable": true,
+   "sandbox": {"files": 1, "bytes": 290, "modified_unix": 1794247380, "noun": "world clock", "entries": ["Chicago", "Tokyo", "Kansas City"]},
+   "native": {"files": 1, "bytes": 140, "modified_unix": 1793642580, "noun": "world clock", "entries": ["Lisbon", "Chicago"]}}]}

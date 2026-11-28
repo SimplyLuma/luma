@@ -13,6 +13,18 @@ from gi.repository import Gio, GLib
 
 BUS = 'org.projectluma.AppData1'
 PATH = '/org/projectluma/AppData1'
+REVIEW_ERROR = BUS + '.ReviewRequired'
+
+
+class ReviewNeeded(RuntimeError):
+    """Both copies hold data; Depot's review screen lets the person choose."""
+    def __init__(self, message, app_id):
+        super().__init__(message)
+        self.app_id = app_id
+
+    @property
+    def link(self):
+        return 'luma-depot://app-data/' + self.app_id
 
 def prepare():
     info = configparser.ConfigParser(interpolation=None)
@@ -26,6 +38,9 @@ def prepare():
             GLib.VariantType.new('(s)'), Gio.DBusCallFlags.NONE, 120000, None).unpack()[0]
         if result != 'ready': raise RuntimeError('The host did not confirm application data preparation.')
     except GLib.Error as error:
+        if Gio.DBusError.is_remote_error(error) and Gio.DBusError.get_remote_error(error) == REVIEW_ERROR:
+            raise ReviewNeeded('You have data in this app and in its older version. '
+                               'Both are kept until you choose in Depot.', app_id) from error
         missing = Gio.DBusError.is_remote_error(error) and Gio.DBusError.get_remote_error(error) in {
             'org.freedesktop.DBus.Error.ServiceUnknown', 'org.freedesktop.DBus.Error.NameHasNoOwner'}
         host = Path('/run/host/os-release')
@@ -59,7 +74,14 @@ def repair_application():
         flags=Gio.ApplicationFlags.NON_UNIQUE)
 
 
-def review_window(application, message):
+def open_review(application, link):
+    """Hand the review to Depot through the URI portal, then leave."""
+    from gi.repository import Gtk
+    window = application.get_active_window()
+    Gtk.UriLauncher.new(link).launch(window, None, lambda *_: application.quit(), None)
+
+
+def review_window(application, message, link=None):
     """Build the real repair screen without replacing the shared frame."""
     from luma_appkit import AppWindow, CommandRegistry, EmptyState, install_appkit
     install_appkit()
@@ -68,18 +90,19 @@ def review_window(application, message):
         title='Keep your application data', icon_name='dialog-warning-symbolic',
         commands=CommandRegistry(()), minimum_width=360, default_width=560,
         default_height=380)
-    state = EmptyState('Your data is safe', message, 'dialog-warning-symbolic',
-                       primary=('Close', lambda *_: application.quit()))
+    primary = (('Review in Depot', lambda *_: open_review(application, link)) if link else
+               ('Close', lambda *_: application.quit()))
+    state = EmptyState('Your data is safe', message, 'dialog-warning-symbolic', primary=primary)
     window.set_body(state)
     return window, state
 
 
-def show_failure(message):
+def show_failure(message, link=None):
     import gi
     gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
     application = repair_application()
     def activate(app):
-        window, _state = review_window(app, message)
+        window, _state = review_window(app, message, link)
         window.present()
     application.connect('activate', activate)
     application.run([])
@@ -94,7 +117,7 @@ if __name__ == '__main__':
             # prepare tries again, and opening the app shows the screen.
             print(f'Not prepared: {error}', file=sys.stderr)
             raise SystemExit(75)
-        show_failure(str(error))
+        show_failure(str(error), getattr(error, 'link', None))
         raise SystemExit(1)
     command = sys.argv[1:]
     if not command: raise SystemExit('A sandbox application command is required.')

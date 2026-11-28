@@ -9,9 +9,23 @@ from unittest.mock import patch
 gi.require_version('Gtk','4.0'); gi.require_version('Adw','1')
 from gi.repository import Adw, GLib, Gio
 from luma_appkit import AppWindow
+from luma_appkit import migration_startup
 from luma_appkit.migration_startup import review_window, repair_application_id, repair_application
 
 class RepairScreen(unittest.TestCase):
+    def test_review_required_names_the_depot_review_link(self):
+        error = Gio.DBusError.new_for_dbus_error(migration_startup.REVIEW_ERROR, 'Review migration in Depot.')
+        class Bus:
+            def call_sync(self, *args):
+                if args[3] == 'Prepare': raise error
+        def read(parser, _path):
+            parser.read_string('[Application]\nname=org.projectluma.Clock\n')
+        with patch('configparser.ConfigParser.read', read), \
+                patch('luma_appkit.migration_startup.Gio.bus_get_sync', return_value=Bus()):
+            with self.assertRaises(migration_startup.ReviewNeeded) as raised:
+                migration_startup.prepare()
+        self.assertEqual(raised.exception.link, 'luma-depot://app-data/org.projectluma.Clock')
+
     def test_repair_registration_keeps_actual_sandbox_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             info=Path(directory)/'info'

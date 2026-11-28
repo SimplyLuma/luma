@@ -13,6 +13,8 @@ class Links(unittest.TestCase):
         self.assertEqual(parse('luma-depot://collection/office'), Link('collection', 'office'))
         self.assertEqual(parse('LUMA-DEPOT://App/canvas/'), Link('app', 'canvas'))
         self.assertEqual(parse('luma-depot:///app/canvas'), Link('app', 'canvas'))
+        self.assertEqual(parse('luma-depot://app-data/org.projectluma.Clock'), Link('app-data', 'org.projectluma.Clock'))
+        self.assertIsNone(parse('luma-depot://app-data/../x'))
         self.assertEqual(parse('luma-depot://app/org.gimp.GIMP.desktop?from=web#top'), Link('app', 'org.gimp.GIMP'))
         self.assertEqual(parse(uri_for('install', 'canvas')), Link('install', 'canvas'))
 

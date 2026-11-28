@@ -75,6 +75,7 @@ def main() -> int:
     parser.add_argument("--size", default="1180x740")
     parser.add_argument("--place", default="today")
     parser.add_argument("--item", default="")
+    parser.add_argument("--link", default="", help="open a luma-depot:// link, e.g. luma-depot://app-data/<id>")
     parser.add_argument("--scroll", type=float, default=0.0)
     parser.add_argument("--demo", default="")
     parser.add_argument("--query", default="")
@@ -119,6 +120,8 @@ def main() -> int:
             if options.item:
                 kind, item_id = options.item.split(":", 1)
                 window.open_item(kind, item_id)
+            if options.link:
+                window.open_uri(options.link)
             if options.query:
                 window._search_changed(options.query)
             if options.demo:
