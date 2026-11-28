@@ -582,6 +582,8 @@ static const char *const tv_sheet =
 ".lumaui-tv-frame > .luma-island .lumaui-part-hero label.lumaui-t-hero-title, .lumaui-tv-frame > .luma-island .lumaui-part-hero label.lumaui-t-hero,\n"
 ".lumaui-tv-frame > .luma-island .lumaui-part-hero label.lumaui-t-title-1 { font-size: 34tv; font-weight: 700; letter-spacing: -0.68tv; }\n"
 ".lumaui-tv-frame > .luma-island .lumaui-part-hero image { -gtk-icon-size: 46tv; min-width: 46tv; min-height: 46tv; }\n"
+/* a switch in a hero (Sync's) is a row's switch, 72x42: its hidden on/off glyphs are not hero glyphs */
+".lumaui-tv-frame > .luma-island .lumaui-part-hero switch image { -gtk-icon-size: 26tv; min-width: 0; min-height: 0; }\n"
 /* libadwaita's rows and groups, named by the frame */
 ".lumaui-tv-frame row.lumaui-part-row, .lumaui-tv-frame .lumaui-part-row { min-height: 60tv; }\n"
 ".lumaui-tv-frame .lumaui-part-row label.title { font-size: 25tv; font-weight: 600; color: inherit; }\n"

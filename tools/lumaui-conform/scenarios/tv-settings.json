@@ -1,7 +1,7 @@
 {
  "app": "tv-settings",
  "title": "Settings on TV",
- "about": "Settings in TV posture (LUMA_POSTURE=tv, LumaUI's TV frame) against the Design Center's TV mockup at 1920x1080: the floating island open and folded to its rail, grouped rows, chip rows, a choice list and a field taking the TV keyboard (the keyboard is the Shell's). The island must be as tall as its rows (pair \"island\"). Dark only: a TV is always dark. Luma account (27 Nov, 0117): the account card heads the island; signed in, out and locked; Sign in with your phone (device code), waiting and expired.",
+ "about": "Settings in TV posture (LUMA_POSTURE=tv, LumaUI's TV frame) against the Design Center's TV mockup at 1920x1080: the floating island open and folded to its rail, grouped rows, chip rows, a choice list and a field taking the TV keyboard (the keyboard is the Shell's). The island must be as tall as its rows (pair \"island\"). Dark only: a TV is always dark. Luma account (27 Nov, 0117): the account card heads the island; signed in, out and locked; Sign in with your phone (device code), waiting and expired. Sync (0111's page in TV posture, 0117's TV hero) in dark and light: a TV stays dark whatever the theme.",
  "spec": {
   "root": "design-center",
   "url": "mockups/luma-tv-settings.html",
@@ -53,7 +53,9 @@
    "tests/fixtures/settings-tv.json",
    "tests/fixtures/tv/blue-fog.png",
    "tests/fixtures/tv/luma-favicon.svg",
-   "tests/fixtures/tv/room-prism.png"
+   "tests/fixtures/tv/room-prism.png",
+   "tests/fixtures/connect-sync/luma-v4-diskord.svg",
+   "tests/fixtures/connect-sync/luma-v4-music.svg"
   ],
   "env": {
    "LUMA_SETTINGS_FIXTURE": "{run}/fixtures/settings-tv.json",
@@ -696,6 +698,28 @@
      }
     }
    ]
+  },
+  {
+   "name": "sync",
+   "about": "Luma account › Sync opened from the account page (0111's page in TV posture): the hero with its switch, What syncs; the remote on the account row",
+   "themes": [
+    "dark",
+    "light"
+   ],
+   "spec": [
+    {
+     "eval": "ACCT.st = 'in'; ACCT.sync = true; S.page = 'sync'; S.zone = 'island'; S.focus = 'me'; draw()",
+     "wait": 300
+    }
+   ],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_SETTINGS_PAGE": "sync",
+      "LUMA_SETTINGS_ACCOUNT": "in"
+     }
+    }
+   ]
   }
  ],
  "text_aliases": {
@@ -711,6 +735,7 @@
   "chevron-down": "down",
   "refresh-cw": "refresh",
   "key-round": "key",
-  "chevron-left": "back"
+  "chevron-left": "back",
+  "sliders-horizontal": "sliders"
  }
 }
