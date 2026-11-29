@@ -62,6 +62,46 @@ fn auto_sink() -> Result<(gst::Element, String)> {
     Ok((e, name.to_string()))
 }
 
+/// Marks from a DMA_DRM picture: linear NV12 through its video meta, or the
+/// Pi's SAND128 columns. The column height is not in the caps; the first
+/// candidate that yields a mark with a valid check is kept.
+fn read_dma_drm(pad: &gst::Pad, buf: &gst::BufferRef, sand_lines: &Mutex<Option<usize>>) -> Option<marks::Mark> {
+    let caps = pad.current_caps()?;
+    let drm = caps.structure(0)?.get::<String>("drm-format").ok()?;
+    let meta = buf.meta::<gst_video::VideoMeta>();
+    let (off0, stride0, off1) = match &meta {
+        Some(m) => (m.offset()[0], m.stride()[0] as usize, m.offset().get(1).copied().unwrap_or(0)),
+        None => (0, 0, 0),
+    };
+    let map = buf.map_readable().ok()?;
+    let y = map.as_slice().get(off0..)?;
+    let Some((_, modifier)) = drm.split_once(':') else {
+        return marks::read(y, stride0);
+    };
+    // DRM_FORMAT_MOD_BROADCOM_SAND128 with any column-height parameter.
+    let m = u64::from_str_radix(modifier.trim_start_matches("0x"), 16).ok()?;
+    if m & 0xff00_0000_0000_00ff != 0x0700_0000_0000_0004 {
+        return None;
+    }
+    let param = ((m >> 8) & 0xffff_ffff) as usize;
+    let mut known = sand_lines.lock().unwrap();
+    if let Some(lines) = *known {
+        return marks::read_sand128(y, lines);
+    }
+    let y_lines = off1.saturating_sub(off0) / 128;
+    for lines in [param, stride0, y_lines + y_lines / 2, y_lines] {
+        if lines == 0 {
+            continue;
+        }
+        if let Some(mark) = marks::read_sand128(y, lines) {
+            log::info!("SAND128 column height {lines} lines (modifier {modifier}, stride {stride0}, plane 1 at {off1})");
+            *known = Some(lines);
+            return Some(mark);
+        }
+    }
+    None
+}
+
 impl VideoReceiver {
     pub fn new(cfg: &ReceiverConfig) -> Result<Self> {
         let spec = match &cfg.decoder {
@@ -86,8 +126,10 @@ impl VideoReceiver {
         codecs::configure_decoder(&decoder);
         let probe = make("identity")?;
         let mut chain: Vec<gst::Element> = vec![src.clone().upcast(), parser, decoder];
-        if cfg.read_marks {
-            // System-memory pictures, so the probe can read the luma plane.
+        // Stateless V4L2 decoders hand out DMA-BUFs (SAND128 on the Pi);
+        // the probe reads those in place. Others decode to system memory for
+        // the probe.
+        if cfg.read_marks && !spec.element.starts_with("v4l2sl") {
             let caps = make("capsfilter")?;
             caps.set_property("caps", gst::Caps::new_empty_simple("video/x-raw"));
             chain.push(caps);
@@ -101,7 +143,9 @@ impl VideoReceiver {
         chain.push(queue);
         let (sink, sink_name) = match &cfg.sink {
             Sink::Auto => auto_sink()?,
-            Sink::Fake => (make("fakesink")?, "fakesink".to_string()),
+            // fakevideosink proposes GstVideoMeta, which DMA-BUF decoders
+            // (the Pi's SAND128 output) need to negotiate at all.
+            Sink::Fake => (make("fakevideosink")?, "fakesink".to_string()),
             Sink::Named(n) => (make(n)?, n.clone()),
         };
         // Render each picture as soon as it is decoded.
@@ -115,6 +159,7 @@ impl VideoReceiver {
         let (tx, rx) = mpsc::unbounded_channel();
         let read_marks = cfg.read_marks;
         let info: Arc<Mutex<Option<gst_video::VideoInfo>>> = Arc::new(Mutex::new(None));
+        let sand_lines: Mutex<Option<usize>> = Mutex::new(None);
         probe.static_pad("src").expect("identity src").add_probe(gst::PadProbeType::BUFFER, move |pad, p| {
             let at_us = now_us();
             if let Some(gst::PadProbeData::Buffer(ref buf)) = p.data {
@@ -123,11 +168,17 @@ impl VideoReceiver {
                 if read_marks {
                     let mut g = info.lock().unwrap();
                     if g.is_none() {
-                        *g = pad.current_caps().and_then(|c| gst_video::VideoInfo::from_caps(&c).ok());
+                        // DMA_DRM caps parse to a format with no planes.
+                        *g = pad
+                            .current_caps()
+                            .and_then(|c| gst_video::VideoInfo::from_caps(&c).ok())
+                            .filter(|vi| vi.n_planes() > 0);
                     }
                     if let (Some(vi), Ok(map)) = (g.as_ref(), buf.map_readable()) {
                         let off = vi.offset()[0];
                         mark = map.as_slice().get(off..).and_then(|y| marks::read(y, vi.stride()[0] as usize));
+                    } else if g.is_none() {
+                        mark = read_dma_drm(pad, buf, &sand_lines);
                     }
                 }
                 let _ = tx.send(Decoded { capture_us, at_us, mark });

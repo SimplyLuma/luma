@@ -59,6 +59,17 @@ pub struct VideoSender {
     _fd: Option<OwnedFd>,
 }
 
+impl VideoSource {
+    /// Another handle on the same source (the PipeWire fd is duplicated), for
+    /// retrying with another encoder.
+    pub fn try_clone(&self) -> std::io::Result<Self> {
+        Ok(match self {
+            Self::Test { marks } => Self::Test { marks: *marks },
+            Self::PipeWire { fd, node_id } => Self::PipeWire { fd: fd.try_clone()?, node_id: *node_id },
+        })
+    }
+}
+
 impl VideoSender {
     pub fn new(source: VideoSource, cfg: &VideoConfig) -> Result<Self> {
         let spec = match &cfg.encoder {
@@ -72,7 +83,7 @@ impl VideoSender {
 
         let mut chain: Vec<gst::Element> = Vec::new();
         let mut fd_keep = None;
-        let mut marker = None;
+        let marker;
         match source {
             VideoSource::Test { marks: with_marks } => {
                 let src = make("videotestsrc")?;
@@ -82,8 +93,10 @@ impl VideoSender {
                 let caps = make("capsfilter")?;
                 caps.set_property(
                     "caps",
+                    // NV12: what hardware encoders take; some VA drivers fail
+                    // to upload three-plane I420.
                     gst::Caps::builder("video/x-raw")
-                        .field("format", "I420")
+                        .field("format", "NV12")
                         .field("width", cfg.width as i32)
                         .field("height", cfg.height as i32)
                         .field("framerate", gst::Fraction::new(cfg.fps as i32, 1))
@@ -91,11 +104,9 @@ impl VideoSender {
                 );
                 chain.push(src);
                 chain.push(caps);
-                if with_marks && marks::fits(cfg.width as usize, cfg.height as usize) {
-                    let id = make("identity")?;
-                    marker = Some(id.clone());
-                    chain.push(id);
-                }
+                let id = make("identity")?;
+                marker = Some((id.clone(), with_marks && marks::fits(cfg.width as usize, cfg.height as usize)));
+                chain.push(id);
             }
             VideoSource::PipeWire { fd, node_id } => {
                 let src = make("pipewiresrc")?;
@@ -117,6 +128,9 @@ impl VideoSender {
                 );
                 chain.push(src);
                 chain.push(caps);
+                let id = make("identity")?;
+                marker = Some((id.clone(), false));
+                chain.push(id);
                 fd_keep = Some(fd);
             }
         }
@@ -186,8 +200,8 @@ impl VideoSender {
         pipeline.add_many(&chain)?;
         gst::Element::link_many(&chain)?;
 
-        if let Some(id) = marker {
-            install_marker(&id);
+        if let Some((id, paint)) = marker {
+            install_stamp(&id, paint);
         }
 
         let (tx, rx) = mpsc::channel(8);
@@ -200,7 +214,14 @@ impl VideoSender {
                     let Some(buf) = sample.buffer() else { return Ok(gst::FlowSuccess::Ok) };
                     let map = buf.map_readable().map_err(|_| gst::FlowError::Error)?;
                     let base = s.base_time().map(|t| t.nseconds()).unwrap_or(0);
-                    let capture_us = buf.pts().map(|p| (base + p.nseconds()) / 1000).unwrap_or_else(now_us);
+                    // The capture stamp travels as a meta: encoders copy it to
+                    // their output whatever they do to timestamps.
+                    let capture_us = buf
+                        .iter_meta::<gst::ReferenceTimestampMeta>()
+                        .find(|m| m.reference().structure(0).is_some_and(|s| s.name() == STAMP_CAPS))
+                        .map(|m| m.timestamp().useconds())
+                        .or_else(|| buf.pts().map(|p| (base + p.nseconds()) / 1000))
+                        .unwrap_or_else(now_us);
                     let now = now_us();
                     let frame = EncodedFrame {
                         data: map.as_slice().to_vec(),
@@ -259,22 +280,32 @@ impl Drop for VideoSender {
     }
 }
 
-fn install_marker(identity: &gst::Element) {
+const STAMP_CAPS: &str = "timestamp/x-luma-beam-capture";
+
+/// Stamp every frame with its capture time (sender CLOCK_MONOTONIC) as a
+/// reference timestamp meta, and optionally paint the frame mark.
+fn install_stamp(identity: &gst::Element, paint: bool) {
     let pad = identity.static_pad("src").expect("identity has a src pad");
     let frame = AtomicU32::new(0);
     let info: Mutex<Option<gst_video::VideoInfo>> = Mutex::new(None);
+    let reference = gst::Caps::new_empty_simple(STAMP_CAPS);
     pad.add_probe(gst::PadProbeType::BUFFER, move |pad, probe| {
-        let mut guard = info.lock().unwrap();
-        if guard.is_none() {
-            *guard = pad.current_caps().and_then(|c| gst_video::VideoInfo::from_caps(&c).ok());
-        }
-        let Some(vi) = guard.as_ref() else { return gst::PadProbeReturn::Ok };
+        let capture_us = now_us();
         if let Some(gst::PadProbeData::Buffer(ref mut buffer)) = probe.data {
             let buffer = buffer.make_mut();
+            gst::ReferenceTimestampMeta::add(buffer, &reference, gst::ClockTime::from_useconds(capture_us), gst::ClockTime::NONE);
+            if !paint {
+                return gst::PadProbeReturn::Ok;
+            }
+            let mut guard = info.lock().unwrap();
+            if guard.is_none() {
+                *guard = pad.current_caps().and_then(|c| gst_video::VideoInfo::from_caps(&c).ok());
+            }
+            let Some(vi) = guard.as_ref() else { return gst::PadProbeReturn::Ok };
             if let Ok(mut map) = buffer.map_writable() {
                 let off = vi.offset()[0];
                 let stride = vi.stride()[0] as usize;
-                let mark = marks::Mark { capture_us: now_us(), frame: frame.fetch_add(1, Ordering::Relaxed) };
+                let mark = marks::Mark { capture_us, frame: frame.fetch_add(1, Ordering::Relaxed) };
                 marks::write(&mut map.as_mut_slice()[off..], stride, &mark);
             }
         }

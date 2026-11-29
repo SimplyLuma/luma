@@ -65,6 +65,22 @@ pub fn read(y: &[u8], stride: usize) -> Option<Mark> {
     ok.then_some(m)
 }
 
+/// Read a mark from a luma plane in Broadcom SAND128 layout (Raspberry Pi
+/// HEVC decoder output): 128-byte-wide columns, each `column_lines` lines
+/// tall, stored one after another.
+pub fn read_sand128(y: &[u8], column_lines: usize) -> Option<Mark> {
+    // Gather the 64x32 marked region into a linear buffer, then read it.
+    let (w, h) = (64 * BLOCK, 2 * BLOCK);
+    let mut lin = vec![0u8; w * h];
+    for row in 0..h {
+        for col in 0..w / 128 {
+            let src = col * 128 * column_lines + row * 128;
+            lin[row * w + col * 128..row * w + col * 128 + 128].copy_from_slice(y.get(src..src + 128)?);
+        }
+    }
+    read(&lin, w)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +97,23 @@ mod tests {
             *v = (*v as i32 + n).clamp(0, 255) as u8;
         }
         assert_eq!(read(&y, w), Some(m));
+    }
+
+    #[test]
+    fn sand128_layout() {
+        let (w, h, lines) = (1920usize, 64usize, 1632usize);
+        let mut linear = vec![128u8; w * h];
+        let m = Mark { capture_us: 42, frame: 9 };
+        write(&mut linear, w, &m);
+        let cols = w.div_ceil(128);
+        let mut sand = vec![0u8; cols * 128 * lines];
+        for y in 0..h {
+            for x in 0..w {
+                sand[(x / 128) * 128 * lines + y * 128 + x % 128] = linear[y * w + x];
+            }
+        }
+        assert_eq!(read_sand128(&sand, lines), Some(m));
+        assert_eq!(read_sand128(&sand, lines - 8), None);
     }
 
     #[test]

@@ -260,7 +260,40 @@ async fn run_inner<C: Connection>(
         bitrate: opts.bitrate,
         screen: !matches!(opts.source, SourceSpec::Test { .. }),
     };
-    let mut video = VideoSender::new(source, &vcfg)?;
+    // Some drivers accept a pipeline and then fail every frame without an
+    // error message: an encoder that yields nothing in 3 s is replaced by the
+    // next candidate.
+    let candidates: Vec<String> = match &opts.encoder {
+        Some(e) => vec![e.clone()],
+        None => codecs::encoders(codec, opts.allow_hw, opts.allow_sw).iter().map(|s| s.element.to_string()).collect(),
+    };
+    let mut chosen = None;
+    for name in &candidates {
+        let cfg = VideoConfig { encoder: Some(name.clone()), ..vcfg.clone() };
+        let mut v = match VideoSender::new(source.try_clone()?, &cfg) {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("{name}: {e}");
+                continue;
+            }
+        };
+        v.start()?;
+        match tokio::time::timeout(Duration::from_secs(3), v.frames.recv()).await {
+            Ok(Some(first)) => {
+                chosen = Some((v, first));
+                break;
+            }
+            _ => {
+                if opts.verbose {
+                    eprintln!("send: {name} produced no frames; trying the next encoder");
+                }
+                v.stop();
+            }
+        }
+    }
+    let (mut video, first_frame) = chosen.ok_or_else(|| anyhow!("no {} encoder produced frames", codec.name()))?;
+    drop(source);
+    let mut first_frame = Some(first_frame);
     report.encoder = video.encoder_name().into();
     report.encoder_hw = video.hardware();
     let audio = match (&opts.audio, want_audio) {
@@ -276,7 +309,6 @@ async fn run_inner<C: Connection>(
         }
         None => (None, None),
     };
-    video.start()?;
     if opts.verbose {
         eprintln!("send: {} {}x{}@{} via {} ({}), audio {}", codec.name(), opts.width, opts.height, opts.fps, report.encoder, if report.encoder_hw { "hw" } else { "sw" }, if audio_keep.is_some() { "opus" } else { "off" });
     }
@@ -309,7 +341,7 @@ async fn run_inner<C: Connection>(
 
     loop {
         tokio::select! {
-            Some(frame) = video.frames.recv() => {
+            Some(frame) = async { match first_frame.take() { Some(f) => Some(f), None => video.frames.recv().await } } => {
                 let s = stale.load(Ordering::Relaxed);
                 if s != seen_stale {
                     report.frames_stale += s - seen_stale;
