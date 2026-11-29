@@ -73,7 +73,10 @@ class SettingsWindow(Adw.PreferencesWindow):
 
         self.applications = Adw.PreferencesGroup(
             title="Installed Android applications",
-            description="Permissions remain separate for each application.",
+            description=(
+                "Permissions remain separate for each application. "
+                "The switch shows or hides an application in the app grid."
+            ),
         )
         page.add(self.applications)
         self.application_rows: list[Adw.ActionRow] = []
@@ -143,6 +146,20 @@ class SettingsWindow(Adw.PreferencesWindow):
             row = Adw.ActionRow(title=application.name, subtitle=application.package)
             actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             actions.set_valign(Gtk.Align.CENTER)
+            shown = Gtk.Switch(
+                active=not self.engine.launcher_hidden(application.package),
+                valign=Gtk.Align.CENTER,
+                tooltip_text="Show in app grid",
+            )
+            shown.update_property(
+                [Gtk.AccessibleProperty.LABEL], [f"Show {application.name} in app grid"]
+            )
+            shown.connect(
+                "state-set",
+                lambda _switch, state, package=application.package:
+                    self.set_shown(package, state),
+            )
+            actions.append(shown)
             permissions = Gtk.Button(
                 icon_name="preferences-system-privacy-symbolic",
                 valign=Gtk.Align.CENTER,
@@ -172,6 +189,14 @@ class SettingsWindow(Adw.PreferencesWindow):
             row.add_suffix(actions)
             self.applications.add(row)
             self.application_rows.append(row)
+        return False
+
+    def set_shown(self, package: str, shown: bool) -> bool:
+        try:
+            self.engine.set_launcher_hidden(package, not shown)
+        except (LumaAndroidError, OSError) as error:
+            self.state.set_subtitle(str(error))
+            return True  # keep the switch where it was
         return False
 
     def confirm_remove(self, name: str, package: str) -> None:
