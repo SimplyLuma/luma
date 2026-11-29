@@ -281,7 +281,7 @@ private data class Feature(
 )
 
 private enum class Direction { ToComputer, FromComputer, Both }
-private enum class Need { None, NotificationAccess, Accessibility, NotificationPolicy, Keyboard, Sms }
+private enum class Need { None, NotificationAccess, Accessibility, NotificationPolicy, Keyboard, Sms, CallLog, Contacts }
 
 private val FEATURES = listOf(
     Feature(Capabilities.NOTIFICATIONS_MIRROR, "Notifications on your computer", "Read, reply to and dismiss phone notifications there.", Direction.ToComputer, Need.NotificationAccess),
@@ -298,6 +298,8 @@ private val FEATURES = listOf(
     Feature(Capabilities.INPUT_CONTROL, "Trackpad", "Use this phone as a trackpad and keyboard for your computer.", Direction.ToComputer),
     Feature(Capabilities.DND_SET, "Do Not Disturb together", "Turn Do Not Disturb on or off on either device and the other follows.", Direction.Both, Need.NotificationPolicy),
     Feature("messages.read", "Text messages on your computer", "Read and send this phone's text messages in Messages on your computer. Picture messages and RCS chats stay on the phone.", Direction.FromComputer, Need.Sms),
+    Feature("calls.read", "Recent calls on your computer", "Show this phone's call history in Phone on your computer.", Direction.FromComputer, Need.CallLog),
+    Feature("contacts.read", "Contacts on your computer", "Look up this phone's contacts from your computer, for names in calls and messages.", Direction.FromComputer, Need.Contacts),
     Feature(Capabilities.BLUETOOTH_BOND, "Calls on your computer", "Answer and make phone calls on your computer over Bluetooth. Call audio stays on this phone until you choose the computer.", Direction.FromComputer),
     Feature(Capabilities.HOTSPOT_REQUEST, "Hotspot", "Your computer can ask to use this phone's mobile connection. You turn it on with one tap.", Direction.FromComputer),
     Feature(Capabilities.AUTH_REQUEST, "Approve with your phone", "Confirm requests from your computer with your fingerprint, face or screen lock.", Direction.FromComputer),
@@ -334,10 +336,14 @@ private fun Home(linkRevision: Int, onTrackpad: () -> Unit, onUnpaired: () -> Un
         // "Allow restricted settings" is chosen in App info, and after "Don't allow" twice.
         if (results.filterKeys { it != Manifest.permission.READ_CONTACTS }.values.any { !it }) smsBlocked = true
     }
+    // Call log and contacts: a refusal leaves the step in the checklist; App info is the way back.
+    val phonePermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { resumed++ }
     val grant: (Need) -> Unit = { need ->
         when (need) {
             Need.Accessibility, Need.Keyboard -> disclosure = need
             Need.Sms -> smsPermissions.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS))
+            Need.CallLog -> phonePermissions.launch(arrayOf(Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS))
+            Need.Contacts -> phonePermissions.launch(arrayOf(Manifest.permission.READ_CONTACTS))
             else -> openGrant(context, need)
         }
     }
@@ -394,7 +400,7 @@ private fun Home(linkRevision: Int, onTrackpad: () -> Unit, onUnpaired: () -> Un
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Island {
-            FEATURES.filter { it.needs != Need.Sms || org.projectluma.connect.messages.SmsAdapter.available(context) }.forEach { feature ->
+            FEATURES.filter { buildHas(context, it.needs) }.forEach { feature ->
                 val granted = when (feature.direction) {
                     Direction.ToComputer -> feature.capability in desktop.outgoing
                     Direction.FromComputer -> feature.capability in desktop.incoming
@@ -442,6 +448,8 @@ private fun FeatureRow(context: Context, feature: Feature, granted: Boolean, nee
                     missing && feature.needs == Need.NotificationPolicy -> "Needs Do Not Disturb access."
                     missing && feature.needs == Need.Keyboard -> "Needs Luma Keyboard turned on."
                     missing && feature.needs == Need.Sms -> "Needs permission to read and send text messages."
+                    missing && feature.needs == Need.CallLog -> "Needs permission to read the call log."
+                    missing && feature.needs == Need.Contacts -> "Needs permission to read contacts."
                     missing -> "Needs the Luma Connect remote control setting."
                     feature.needs == Need.Keyboard && !isKeyboardCurrent(context) -> feature.detail + " Luma Keyboard isn't your keyboard right now."
                     else -> feature.detail
@@ -469,7 +477,17 @@ private fun missing(context: Context, need: Need): Boolean = when (need) {
     Need.NotificationPolicy -> !DndSync.hasAccess(context)
     Need.Keyboard -> !isKeyboardEnabled(context)
     Need.Sms -> listOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS).any { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    Need.CallLog -> context.checkSelfPermission(Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED
+    Need.Contacts -> context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED
     Need.None -> false
+}
+
+/** SMS, call log and contacts exist only in the direct-download build. */
+private fun buildHas(context: Context, need: Need): Boolean = when (need) {
+    Need.Sms -> org.projectluma.connect.messages.SmsAdapter.available(context)
+    Need.CallLog -> org.projectluma.connect.calls.PhoneDataAdapter.declared(context, Manifest.permission.READ_CALL_LOG)
+    Need.Contacts -> org.projectluma.connect.calls.PhoneDataAdapter.declared(context, Manifest.permission.READ_CONTACTS)
+    else -> true
 }
 
 private class SetupStep(val title: String, val detail: String, val action: String, val onClick: () -> Unit)
@@ -491,10 +509,10 @@ private fun Setup(context: Context, desktop: Peer, revision: Int, grant: (Need) 
         }
         granted && Connect.featureEnabled(feature.preference) && feature.needs != Need.Keyboard &&
             (feature.needs != Need.NotificationPolicy || feature.capability in desktop.incoming) &&
-            (feature.needs != Need.Sms || org.projectluma.connect.messages.SmsAdapter.available(context))
+            buildHas(context, feature.needs)
     }.map { it.needs }.filter { it != Need.None && missing(context, it) }.toSet()
     val steps = buildList {
-        if (Build.VERSION.SDK_INT >= 33 && installedFromFile(context) && needed.any { it == Need.NotificationAccess || it == Need.Accessibility || it == Need.Sms }) {
+        if (Build.VERSION.SDK_INT >= 33 && installedFromFile(context) && needed.any { it == Need.NotificationAccess || it == Need.Accessibility || it == Need.Sms || it == Need.CallLog }) {
             add(SetupStep(
                 "Allow restricted settings",
                 "Android holds back some access for apps installed from a file. In App info, tap ⋮ at the top right and choose Allow restricted settings. If it isn't there, skip this.",
@@ -503,6 +521,8 @@ private fun Setup(context: Context, desktop: Peer, revision: Int, grant: (Need) 
         }
         if (Need.NotificationAccess in needed) add(SetupStep("Notification access", "For notifications and what's playing on your computer.", "Allow") { grant(Need.NotificationAccess) })
         if (Need.Sms in needed) add(SetupStep("Text messages", "So Messages on your computer can read and send your texts.", "Allow") { grant(Need.Sms) })
+        if (Need.CallLog in needed) add(SetupStep("Call history", "So Phone on your computer can show your recent calls.", "Allow") { grant(Need.CallLog) })
+        if (Need.Contacts in needed && Need.CallLog !in needed && Need.Sms !in needed) add(SetupStep("Contacts", "So your computer can show who is calling or texting.", "Allow") { grant(Need.Contacts) })
         if (Need.Accessibility in needed) add(SetupStep("Remote control", "So your computer can tap and type while you share this screen.", "Allow") { grant(Need.Accessibility) })
         if (Need.NotificationPolicy in needed) add(SetupStep("Do Not Disturb", "So Do Not Disturb follows your computer.", "Allow") { grant(Need.NotificationPolicy) })
         if (!context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)) {
@@ -631,7 +651,7 @@ private fun openGrant(context: Context, need: Need) {
         Need.Accessibility -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         Need.NotificationPolicy -> DndSync.accessIntent()
         Need.Keyboard -> Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
-        Need.Sms, Need.None -> return
+        Need.Sms, Need.CallLog, Need.Contacts, Need.None -> return
     }
     runCatching { context.startActivity(intent) }
 }

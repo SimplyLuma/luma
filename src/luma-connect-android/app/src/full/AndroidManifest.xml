@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Direct-download build only: SMS for Prairie Messages on the paired computer (ADR-021). -->
+<!-- Direct-download build only (ADR-021): SMS for Prairie Messages, and the call log and contacts for the
+     paired computer. Google Play restricts SMS and call log access to default handler apps. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
 </manifest>

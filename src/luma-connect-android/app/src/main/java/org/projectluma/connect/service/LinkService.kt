@@ -147,7 +147,7 @@ class LinkService : Service() {
     private fun startListener() {
         val receiver = Receiver(
             Connect.journal,
-            PhoneAdapters(this).all() + StreamAdapters(this).all() + org.projectluma.connect.messages.SmsAdapter(this).all() + (Capabilities.DEVICE_ROTATE to Rotation.adapter(Connect.journal) { Connect.identity().pin }) +
+            PhoneAdapters(this).all() + StreamAdapters(this).all() + org.projectluma.connect.messages.SmsAdapter(this).all() + org.projectluma.connect.calls.PhoneDataAdapter(this).all() + (Capabilities.DEVICE_ROTATE to Rotation.adapter(Connect.journal) { Connect.identity().pin }) +
                 (Capabilities.BLUETOOTH_BOND to org.projectluma.connect.calls.BluetoothBondAdapter.adapter(this)),
         )
         val preferred = runCatching { Listener(Connect.identity(), Connect.journal, receiver, Connect.PHONE_PORT).also { it.start() } }

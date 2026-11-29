@@ -41,9 +41,10 @@ object Connect {
         Capabilities.BLUETOOTH_BOND,
     )
 
-    /** [OFFERED] plus text messages in builds that declare SMS access. */
-    fun offered(): Set<String> =
-        if (org.projectluma.connect.messages.SmsAdapter.available(app)) OFFERED + setOf("messages.read", "messages.send") else OFFERED
+    /** [OFFERED] plus text messages, call history and contacts in builds that declare those permissions. */
+    fun offered(): Set<String> = OFFERED +
+        (if (org.projectluma.connect.messages.SmsAdapter.available(app)) setOf("messages.read", "messages.send") else emptySet()) +
+        org.projectluma.connect.calls.PhoneDataAdapter(app).all().keys
 
     lateinit var app: Context
         private set

@@ -21,7 +21,8 @@ from luma_continuity.companion_desktop import (DEFAULT_DESKTOP_TO_PHONE, DEFAULT
                                                PLAYER_INTERFACE, REMOTE_DESKTOP_SESSION, ROOT_INTERFACE,
                                                AvahiPublisher, Cancelled, CompanionService, FreedesktopNotifier,
                                                InputInjector, MprisBridge, ShellClipboard, mpris_bus_name,
-                                               select_addresses, send_file, validate_invoke)
+                                               select_addresses, send_file, validate_invoke,
+                                               validate_read, validate_read_result)
 from luma_continuity.local import bounded_stream
 from luma_continuity.policy import Journal
 from luma_continuity.session import Receiver
@@ -320,6 +321,38 @@ class InvokeAllowlistTest(unittest.TestCase):
                 validate_invoke(capability, raw)
 
 
+class ReadQueryTest(unittest.TestCase):
+    CALL = {'uid': 'android-call:7', 'address': '+12025550123', 'display_name': 'Synthetic Contact',
+            'direction': 'incoming', 'started': 1764400000, 'duration': 42, 'outcome': 'answered'}
+    CONTACT = {'uid': 'android-contact:x', 'name': 'Synthetic Contact', 'phone': '+12025550123', 'email': '',
+               'organization': '', 'role': '', 'categories': []}
+
+    def test_queries_are_strict(self):
+        self.assertEqual(validate_read('calls.read', '{"operation":"history","limit":20}')['limit'], 20)
+        self.assertEqual(validate_read('contacts.read', '{"search":"syn","limit":5}')['search'], 'syn')
+        with self.assertRaises(PermissionError): validate_read('messages.read', '{"limit":1}')
+        for capability, raw in [('calls.read', '{"operation":"snapshot","limit":1}'), ('calls.read', '{"operation":"history","limit":0}'),
+                                ('calls.read', '{"operation":"history","limit":101}'), ('contacts.read', '{"search":1,"limit":1}'),
+                                ('contacts.read', json.dumps({'search': 'x' * 129, 'limit': 1})), ('contacts.read', '{"limit":1}')]:
+            with self.subTest(raw=raw[:40]), self.assertRaises(ValueError): validate_read(capability, raw)
+
+    def test_answers_are_bounded_copies(self):
+        result = validate_read_result('calls.read', 5, {'calls': [self.CALL], 'truncated': False})
+        self.assertEqual(result, {'calls': [self.CALL], 'truncated': False})
+        self.assertIsNot(result['calls'][0], self.CALL)
+        self.assertEqual(validate_read_result('contacts.read', 5, {'contacts': [self.CONTACT], 'truncated': True})['contacts'][0]['name'],
+                         'Synthetic Contact')
+        for capability, answer in [('calls.read', {'calls': [self.CALL] * 6, 'truncated': False}),
+                                   ('calls.read', {'calls': [{**self.CALL, 'outcome': 'weird'}], 'truncated': False}),
+                                   ('calls.read', {'calls': [{**self.CALL, 'extra': 1}], 'truncated': False}),
+                                   ('calls.read', {'calls': [{**self.CALL, 'started': -1}], 'truncated': False}),
+                                   ('contacts.read', {'contacts': [{**self.CONTACT, 'name': 'x' * 513}], 'truncated': False}),
+                                   ('contacts.read', {'contacts': [{**self.CONTACT, 'categories': [1]}], 'truncated': False}),
+                                   ('contacts.read', {'contacts': [], 'truncated': 'no'})]:
+            with self.subTest(answer=str(answer)[:60]), self.assertRaises(ValueError):
+                validate_read_result(capability, 5, answer)
+
+
 class FakePhone:
     """A phone endpoint: the real Receiver and journal with DesktopAdapters as its effects."""
 
@@ -439,6 +472,18 @@ class CompanionServiceTest(unittest.TestCase):
             self.service.invoke(phone, 'files.write', '{}', receipts.append)
         self.service.invoke(phone, 'links.open', '{"url":"https://example.org"}', receipts.append)
         self.assertIsNone(receipts[1])  # not granted on the pairing: refused before transmission
+        with self.assertRaises(PermissionError):  # call history was not granted on this pairing
+            self.service.read(phone, 'calls.read', '{"operation":"history","limit":5}', receipts.append)
+        answers, original = [], self.service.call
+        self.service.call = lambda directory, fingerprint, capability, payload: {
+            'state': 'complete', 'result': {'calls': [ReadQueryTest.CALL], 'truncated': False}}
+        self.service.outgoing = lambda fingerprint: {'calls.read'}
+        self.service.read(phone, 'calls.read', '{"operation":"history","limit":5}', answers.append)
+        self.service.call = lambda *_: {'state': 'complete', 'result': {'calls': [{'uid': 1}], 'truncated': False}}
+        self.service.read(phone, 'calls.read', '{"operation":"history","limit":5}', answers.append)
+        self.assertEqual(answers, [{'calls': [ReadQueryTest.CALL], 'truncated': False}, None])
+        self.service.call = original
+        del self.service.outgoing
         self.service.cancel_pairing()
         self.assertIsNone(self.service.snapshot()['companion_pairing'])
         self.service.remove(phone)

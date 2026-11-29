@@ -47,12 +47,16 @@ PHONE_TO_DESKTOP = frozenset({'device.status', 'device.ring', 'clipboard.write',
 DESKTOP_TO_PHONE = frozenset({'device.ring', 'clipboard.write', 'links.open', 'files.write', 'notifications.act',
                               'media.control', 'dnd.set', 'hotspot.request', 'auth.request', 'input.control',
                               'camera.stream', 'screen.view', 'screen.control', 'messages.read', 'messages.send',
-                              'bluetooth.bond', 'device.rotate'})
+                              'calls.read', 'contacts.read', 'bluetooth.bond', 'device.rotate'})
 from .companion_contract import DEFAULT_PHONE_TO_DESKTOP, DEFAULT_DESKTOP_TO_PHONE
 # CompanionInvoke is not a generic forwarder: files use CompanionSendFile, and
 # anything else needs its own reviewed method.
 INVOKE_CAPABILITIES = frozenset({'device.ring', 'clipboard.write', 'links.open', 'notifications.act', 'media.control'})
 MAX_INVOKE_PAYLOAD = 64 * 1024
+# CompanionRead: the phone's call history and contacts, answered in Prairie's CallRecord and
+# ContactRecord shapes. Results are re-validated here; nothing the phone sends passes through raw.
+READ_CAPABILITIES = frozenset({'calls.read', 'contacts.read'})
+CALL_OUTCOMES = frozenset({'answered', 'missed', 'declined', 'blocked', 'voicemail', 'unanswered'})
 FILE_CHUNK = 512 * 1024
 REPLY_TTL = 300
 
@@ -1147,6 +1151,58 @@ def validate_invoke(capability, raw):
     return payload
 
 
+def validate_read(capability, raw):
+    """Parses and checks a CompanionRead query. Raises ValueError or PermissionError."""
+    if capability not in READ_CAPABILITIES: raise PermissionError('capability is not readable from this computer')
+    payload = _object(raw)
+    limit = payload.get('limit')
+    if type(limit) is not int or not 1 <= limit <= 100: raise ValueError('invalid limit')
+    if capability == 'calls.read':
+        if payload != {'operation': 'history', 'limit': limit}: raise ValueError('invalid call query')
+    elif (set(payload) != {'search', 'limit'} or not isinstance(payload['search'], str)
+            or len(payload['search']) > 128):
+        raise ValueError('invalid contacts query')
+    return payload
+
+
+def _bounded(row, fields):
+    if not isinstance(row, dict) or set(row) != set(fields): raise ValueError('unexpected row')
+    for name, (kind, limit) in fields.items():
+        value = row[name]
+        if kind is str and (not isinstance(value, str) or len(value) > limit): raise ValueError('invalid ' + name)
+        if kind is int and (type(value) is not int or not 0 <= value <= limit): raise ValueError('invalid ' + name)
+    return row
+
+
+_CALL_FIELDS = {'uid': (str, 256), 'address': (str, 64), 'display_name': (str, 512), 'direction': (str, 16),
+                'started': (int, 2 ** 40), 'duration': (int, 2 ** 31), 'outcome': (str, 16)}
+_CONTACT_FIELDS = {'uid': (str, 256), 'name': (str, 512), 'phone': (str, 64), 'email': (str, 320),
+                   'organization': (str, 256), 'role': (str, 256)}
+
+
+def validate_read_result(capability, limit, result):
+    """Checks the phone's answer to a CompanionRead query; returns a fresh, bounded copy."""
+    key = 'calls' if capability == 'calls.read' else 'contacts'
+    if (not isinstance(result, dict) or set(result) != {key, 'truncated'} or type(result['truncated']) is not bool
+            or not isinstance(result[key], list) or len(result[key]) > limit):
+        raise ValueError('unexpected answer')
+    rows = []
+    for row in result[key]:
+        if key == 'calls':
+            row = _bounded(row, _CALL_FIELDS)
+            if row['direction'] not in {'incoming', 'outgoing'} or row['outcome'] not in CALL_OUTCOMES:
+                raise ValueError('invalid call')
+        else:
+            categories = row.get('categories') if isinstance(row, dict) else None
+            if (not isinstance(categories, list) or len(categories) > 32
+                    or any(not isinstance(c, str) or len(c) > 128 for c in categories)):
+                raise ValueError('invalid categories')
+            row = {**_bounded({k: v for k, v in row.items() if k != 'categories'}, _CONTACT_FIELDS),
+                   'categories': list(categories)}
+        rows.append(dict(row))
+    return {key: rows, 'truncated': result['truncated']}
+
+
 def _file_name(path):
     name = ''.join(character for character in Path(path).name if character.isprintable() and character != '/')
     if len(name) > 128:
@@ -1637,6 +1693,21 @@ class CompanionService:
             except Exception as error:  # never return transport or phone error text
                 LOG.info('Companion request was not delivered (%s)', type(error).__name__)
             self.dispatch(lambda: done(receipt))
+        self.submit(work)
+
+    def read(self, fingerprint, capability, raw, done):
+        """CompanionRead: `done(result | None)` on the main loop; None when refused or unreachable."""
+        payload = validate_read(capability, raw)
+        if capability not in self.outgoing(fingerprint): raise PermissionError('this phone has not allowed it')
+        def work():
+            result = None
+            try:
+                receipt = self.call(self.directory, fingerprint, capability, payload)
+                if isinstance(receipt, dict) and receipt.get('state') == 'complete':
+                    result = validate_read_result(capability, payload['limit'], receipt.get('result'))
+            except Exception as error:  # never return transport or phone error text
+                LOG.info('Companion read was not answered (%s)', type(error).__name__)
+            self.dispatch(lambda: done(result))
         self.submit(work)
 
     def effect_call(self, fingerprint, capability, payload):

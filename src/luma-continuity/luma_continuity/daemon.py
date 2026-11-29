@@ -30,7 +30,7 @@ def wait_event_owners(daemons,timeout=35):
 
 
 COMPANION_METHODS=frozenset({'StartCompanionPairing','CancelCompanionPairing','CompanionDevices','RemoveCompanion',
-    'SetCompanionGrants','CompanionInvoke','CompanionSendFile','CancelCompanionTransfer','CancelCompanionReply',
+    'SetCompanionGrants','CompanionInvoke','CompanionRead','CompanionSendFile','CancelCompanionTransfer','CancelCompanionReply',
     'CompanionRequestHotspot','CompanionApprove','CompanionSelectForMessages','CompanionStartCamera',
     'CompanionShowScreen','CompanionStopMedia','CompanionPowerModePair','CompanionPowerModeOpen','CompanionSetUpCalls'})
 
@@ -81,6 +81,7 @@ XML=f'''<node><interface name="{BUS}">
   <method name="CompanionDevices"><arg name="devices" type="s" direction="out"/></method>
   <method name="RemoveCompanion"><arg name="fingerprint" type="s" direction="in"/></method>
   <method name="SetCompanionGrants"><arg name="fingerprint" type="s" direction="in"/><arg name="incoming" type="as" direction="in"/></method>
+  <method name="CompanionRead"><arg name="fingerprint" type="s" direction="in"/><arg name="capability" type="s" direction="in"/><arg name="query" type="s" direction="in"/><arg name="result" type="s" direction="out"/></method>
   <method name="CompanionInvoke"><arg name="fingerprint" type="s" direction="in"/><arg name="capability" type="s" direction="in"/><arg name="payload" type="s" direction="in"/><arg name="receipt" type="s" direction="out"/></method>
   <method name="CompanionSendFile"><arg name="fingerprint" type="s" direction="in"/><arg name="path" type="s" direction="in"/><arg name="transfer" type="s" direction="out"/></method>
   <method name="CancelCompanionTransfer"><arg name="transfer" type="s" direction="in"/></method>
@@ -416,6 +417,10 @@ class Daemon:
             if method=='CompanionInvoke':
                 service.invoke(*values,lambda receipt:invocation.return_value(GLib.Variant('(s)',(json.dumps(receipt),)))
                                if receipt is not None else fail())
+                return
+            if method=='CompanionRead':
+                service.read(*values,lambda result:invocation.return_value(GLib.Variant('(s)',(json.dumps(result,allow_nan=False),)))
+                             if result is not None else fail())
                 return
             if method=='CompanionRequestHotspot':
                 service.request_hotspot(values[0],lambda result:invocation.return_value(GLib.Variant('(s)',(result,))));return
