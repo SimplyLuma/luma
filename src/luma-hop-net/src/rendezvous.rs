@@ -193,6 +193,8 @@ async fn handle(cfg: &Arc<RvConfig>, state: &Arc<Mutex<RvState>>, sock: &Arc<Udp
             let _ = sock.send_to(&fwd.encode(), to).await;
             None
         }
+        // A reflector and mailbox without a relay (`--no-relay`: relay ports 0-0).
+        (stun::RELAY_OPEN, stun::CLASS_REQUEST) if cfg.relay_ports.0 == 0 => Some(error(m, 403, "no relay here")),
         (stun::RELAY_OPEN, stun::CLASS_REQUEST) => {
             let key = PeerKey(m.get32(stun::ATTR_KEY)?);
             let account = m.get32(stun::ATTR_ACCOUNT)?;
