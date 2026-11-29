@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, apps_used, appdata, camera, clipboard, glide, hop, passwords, portal_secrets, profile, sessions, settings_sync, wifi
+from . import apps, apps_used, appdata, camera, clipboard, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -135,6 +135,7 @@ class Sync:
         self.cameras = camera.Cameras(self.engine, self.account, self.local, registration.device, self.devices, self.keystore)
         self.glide = glide.Glide(self.engine, self.account, registration.device, self.devices)
         self.hop = hop.Hop(self.engine, self.account, registration.device, self.devices)
+        self.nearby = nearby.Nearby(self.engine, self.account, registration.device, self.devices)
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
         self.wifi = wifi.Wifi(self.engine, self.local, registration.device)
         self.passwords = passwords.Passwords(self.engine, self.local, registration.device, self.device_class)
@@ -385,6 +386,9 @@ class Sync:
         hop_zone = self.engine.zone_id(hop.ZONE)
         if self._listing is not None and listing.get(hop_zone) != self._listing.get(hop_zone):
             self.emit("HopPeersChanged")       # luma-hop reads the offers itself (HopPeers)
+        nearby_zone = self.engine.zone_id(nearby.ZONE)
+        if self._listing is not None and listing.get(nearby_zone) != self._listing.get(nearby_zone):
+            self.emit("NearbyPeersChanged")    # luma-nearbyd reads the offers itself (NearbyPeers)
         self.engine.listing_fresh = True
         try:
             self.sessions.refresh()
@@ -404,13 +408,13 @@ class Sync:
                             requests=self.hub.requests - requests_at_start)
 
     def _only_light_zones_changed(self) -> bool:
-        """Every zone with something new since this device last read it is the Continue zone, the Glide zone or a settings zone,
+        """Every zone with something new since this device last read it is the Continue, Glide, Hop or Nearby zone or a settings zone,
         nothing changed here, and the sequence moved because of one (not a join, a device or a key change)."""
         if self.idle_local_changed():
             return False
         if self._listing is None:
             return False                    # the first cycle of this process looks at everything
-        light = {self.engine.zone_id(sessions.ZONE), self.engine.zone_id(glide.ZONE), self.engine.zone_id(hop.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
+        light = {self.engine.zone_id(sessions.ZONE), self.engine.zone_id(glide.ZONE), self.engine.zone_id(hop.ZONE), self.engine.zone_id(nearby.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
                                                        for k in ("shared", *settings_sync.CLASSES, *settings_sync.DOCK_GROUPS)}
         changed = {zone for zone, seq in self._listed().items() if self._listing.get(zone) != seq}
         changed |= set(self._listing) - set(self._listed())

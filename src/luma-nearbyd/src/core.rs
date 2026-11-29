@@ -788,6 +788,44 @@ impl Core {
         }
         Ok(())
     }
+    /// My devices from Connect Sync's nearby offers (connect.rs): exactly these transport keys are trust "mine".
+    /// Devices in view that joined or left the set change trust at once.
+    pub async fn set_mine(&self, members: Vec<Peer>) -> std::io::Result<()> {
+        let changed = {
+            let mut s = self.state.lock().await;
+            let before: Vec<String> = s.trust.peers().filter(|p| p.source == "connect-sync").map(|p| p.id()).collect();
+            let mut after: Vec<String> = members.iter().map(|p| p.id()).collect();
+            after.sort();
+            let mut was = before.clone();
+            was.sort();
+            if was == after && members.iter().all(|m| s.trust.get(&m.id()).map(|p| p.token_keys == m.token_keys && p.name == m.name).unwrap_or(false)) {
+                return Ok(());
+            }
+            s.trust.replace_mine(members)?;
+            let mut changed = vec![];
+            let ids: Vec<String> = s.devices.keys().cloned().collect();
+            for id in ids {
+                let (trust, name) = match s.trust.get(&id) {
+                    Some(p) => (p.trust, Some(p.name.clone())),
+                    None => (Trust::Everyone, None),
+                };
+                let d = s.devices.get_mut(&id).unwrap();
+                if d.trust != trust && (trust == Trust::Mine || d.trust == Trust::Mine) {
+                    d.trust = trust;
+                    d.verified = trust != Trust::Everyone;
+                    if let Some(n) = name {
+                        d.name = n;
+                    }
+                    changed.push(d.clone());
+                }
+            }
+            changed
+        };
+        if !changed.is_empty() {
+            self.notify(Notice::DevicesChanged { changed, removed: vec![] });
+        }
+        Ok(())
+    }
 }
 
 /// Forget `instance`: (the device, updated, when other instances still map to it; its id when none do).

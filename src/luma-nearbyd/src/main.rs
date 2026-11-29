@@ -3,6 +3,7 @@
 //! Run as `luma-nearbyd` (the service) or as `luma-nearby <command>` (the client).
 
 mod cli;
+mod connect;
 mod core;
 mod dbus;
 mod discovery;
@@ -38,7 +39,7 @@ async fn service() -> i32 {
             return 1;
         }
     };
-    let _conn = match dbus::serve(core.clone(), rx).await {
+    let conn = match dbus::serve(core.clone(), rx).await {
         Ok(c) => c,
         Err(e) => {
             eprintln!("luma-nearbyd: D-Bus: {e}");
@@ -46,11 +47,13 @@ async fn service() -> i32 {
         }
     };
     eprintln!("luma-nearbyd: serving {} on UDP {}", core.state.lock().await.keys.id(), core.port());
+    tokio::spawn(connect::run(core.clone(), conn.clone()));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
     tokio::select! {
         _ = term.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
     }
+    connect::withdraw(&conn).await;
     core.endpoint.close(0u32.into(), b"bye");
     0
 }

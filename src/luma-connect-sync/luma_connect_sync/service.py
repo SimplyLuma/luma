@@ -285,7 +285,7 @@ class Service(OverviewMethods):
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
-                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()", "HopPeersChanged": "()",
+                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()", "HopPeersChanged": "()", "NearbyPeersChanged": "()",
                      "SettingsApplied": "(s)"}[name]
         if name == "SettingsApplied":
             self._settings_toast(json.loads(args[0]))
@@ -782,6 +782,18 @@ class Service(OverviewMethods):
 
     def m_HopPeers(self, _sender):
         return self._json(self.sync.hop.peers())
+
+    # Nearby (nearby.py, ADR-059/060): luma-nearbyd offers its transport and token keys and reads which devices are
+    # "mine". Same gate as Glide.
+    def m_PublishNearbyOffer(self, _sender, port, key, token):
+        return GLib.Variant("(s)", (self.sync.nearby.publish(int(port), bytes(key), token=bytes(token)),))
+
+    def m_WithdrawNearbyOffer(self, _sender):
+        self.sync.nearby.withdraw()
+        return None
+
+    def m_NearbyPeers(self, _sender):
+        return self._json(self.sync.nearby.peers())
 
     # Continuity Camera (camera.py)
     def _cameras_changed(self) -> None:

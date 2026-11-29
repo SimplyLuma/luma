@@ -224,5 +224,15 @@
     <!-- HopPeers: the same shape as GlidePeers, from the hop zone. -->
     <method name="HopPeers"><arg name="json" type="s" direction="out"/></method>
     <signal name="HopPeersChanged"/>
+    <!-- Nearby (ADR-059/060), for luma-nearbyd: offer this device's QUIC port, Ed25519 transport public key and its
+         "my devices" token key (32 bytes each), sealed to the account's other devices for ten minutes; renew every
+         five. Returns published|unchanged|no_readers. -->
+    <method name="PublishNearbyOffer"><arg name="port" type="u" direction="in"/><arg name="key" type="ay" direction="in"/><arg name="token" type="ay" direction="in"/><arg name="status" type="s" direction="out"/></method>
+    <method name="WithdrawNearbyOffer"/>
+    <!-- NearbyPeers: [{device, name, class, addresses: [ip], port, key (base64), token (base64), expires, same_network}],
+         current members only. luma-nearbyd marks exactly these transport keys as trust "mine". -->
+    <method name="NearbyPeers"><arg name="json" type="s" direction="out"/></method>
+    <!-- Another device's Nearby offer changed: ask NearbyPeers again. -->
+    <signal name="NearbyPeersChanged"/>
   </interface>
 </node>
