@@ -428,8 +428,9 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
             _ = input_tick.tick(), if opts.synthetic_input && granted & input_class::POINTER != 0 => {
                 input_phase += 1;
                 let a = input_phase as f64 / 30.0;
-                let input = if input_phase % 120 == 0 && granted & input_class::KEYBOARD != 0 {
-                    Input::Key { keycode: 30, pressed: true }
+                // A key press every 2 s, released on the next tick.
+                let input = if input_phase % 120 < 2 && granted & input_class::KEYBOARD != 0 {
+                    Input::Key { keycode: 30, pressed: input_phase % 120 == 0 }
                 } else {
                     Input::PointerMotion { x: (32768.0 + 16000.0 * a.cos()) as u64, y: (32768.0 + 16000.0 * a.sin()) as u64 }
                 };
