@@ -1,0 +1,856 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: Apache-2.0
+"""LocalSend 2 bridge for Luma Nearby (ADR-059 section 6, docs/nearby/bridges.md, bridge/1).
+
+Clean implementation of the public LocalSend protocol v2 (github.com/localsend/protocol):
+multicast UDP announce on 224.0.0.167:53317 and an HTTPS REST server on 53317 with a
+self-signed certificate. bridge/1 messages are JSON lines on stdin/stdout; stderr is the log.
+"""
+import argparse
+import hashlib
+import http.client
+import http.server
+import json
+import os
+import select
+import shutil
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import uuid
+
+VERSION = '0.1.0'
+PROTOCOL_VERSION = '2.1'
+API = '/api/localsend/v2/'
+MULTICAST_GROUP = '224.0.0.167'
+DEFAULT_PORT = 53317
+ANNOUNCE_EVERY = 15.0
+PEER_TTL = 50.0
+ANSWER_TIMEOUT = 600.0
+PREPARE_TIMEOUT = ANSWER_TIMEOUT + 30.0
+MAX_LINE = 1 << 20
+MAX_JSON_BODY = 4 << 20
+CHUNK = 64 * 1024
+KIND_TO_TYPE = {'phone': 'mobile', 'tablet': 'mobile', 'computer': 'desktop', 'tv': 'desktop'}
+TYPE_TO_KIND = {'mobile': 'phone', 'desktop': 'computer', 'headless': 'computer', 'server': 'computer'}
+
+
+def log(*parts):
+    print('luma-nearby-bridge-localsend:', *parts, file=sys.stderr, flush=True)
+
+
+class Cancelled(Exception):
+    pass
+
+
+def safe_relpath(name):
+    """A sender-chosen file name as a path inside the staging directory, or None."""
+    parts = []
+    for part in str(name).replace('\\', '/').split('/'):
+        part = ''.join(ch for ch in part if ch >= ' ' and ch != '\x7f').strip()
+        if part in ('', '.', '..'):
+            continue
+        parts.append(part[:255])
+    return '/'.join(parts) if parts else None
+
+
+def text_item(entry):
+    """A LocalSend message: text/plain whose preview carries the whole content."""
+    preview = entry.get('preview')
+    if not isinstance(preview, str) or not str(entry.get('fileType', '')).startswith('text/plain'):
+        return None
+    return preview if len(preview.encode('utf-8')) == entry.get('size') else None
+
+
+def read_body(rfile, headers, limit, sink=None, check=None):
+    """Read a request body (Content-Length or chunked) into sink(bytes); returns bytes read."""
+    total = 0
+    if headers.get('Transfer-Encoding', '').lower() == 'chunked':
+        while True:
+            size = int(rfile.readline(1024).split(b';')[0].strip() or b'0', 16)
+            if size == 0:
+                while rfile.readline(1024) not in (b'\r\n', b'\n', b''):
+                    pass
+                return total
+            while size:
+                data = rfile.read(min(size, CHUNK))
+                if not data:
+                    raise ValueError('body ended early')
+                size -= len(data)
+                total += len(data)
+                if total > limit:
+                    raise ValueError('body larger than declared')
+                if check:
+                    check()
+                sink(data)
+            rfile.readline(1024)
+    length = int(headers.get('Content-Length') or 0)
+    if length > limit:
+        raise ValueError('body larger than declared')
+    while total < length:
+        data = rfile.read(min(length - total, CHUNK))
+        if not data:
+            raise ValueError('body ended early')
+        total += len(data)
+        if check:
+            check()
+        sink(data)
+    return total
+
+
+class Offer:
+    def __init__(self, oid, peer, ip, files, texts):
+        self.id = oid
+        self.peer = peer
+        self.ip = ip
+        self.files = files            # fileId -> {name, rel, mime, size, sha256}
+        self.texts = texts
+        self.decision = None
+        self.decided = threading.Event()
+        self.session = None
+        self.tokens = {}
+        self.written = {}             # fileId -> relpath once complete
+        self.partials = set()
+        self.done_bytes = 0
+        self.total = sum(f['size'] for f in files.values())
+        self.cancelled = False
+        self.finished = False
+        self.last_progress = 0.0
+
+
+class Send:
+    def __init__(self, sid):
+        self.id = sid
+        self.cancelled = False
+        self.conn = None
+        self.session = None
+
+
+class Bridge:
+    def __init__(self, args):
+        self.args = args
+        self.staging = os.path.realpath(args.staging)
+        self.out_lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.started = False
+        self.receive = False
+        self.discover = False
+        self.name = 'Luma'
+        self.kind = 'computer'
+        self.peers = {}               # fingerprint -> dict
+        self.offers = {}
+        self.sessions = {}            # sessionId -> Offer
+        self.sends = {}
+        self.offer_seq = 0
+        self.tmp = tempfile.mkdtemp(prefix='luma-localsend-')
+        self.cert, self.key, self.fingerprint = self.make_certificate()
+        self.wake = threading.Event()
+
+    # ---- output -------------------------------------------------------------------------------
+    def emit(self, **event):
+        line = json.dumps(event, ensure_ascii=False, separators=(',', ':'))
+        with self.out_lock:
+            sys.stdout.write(line + '\n')
+            sys.stdout.flush()
+
+    # ---- identity ------------------------------------------------------------------------------
+    def make_certificate(self):
+        cert = os.path.join(self.tmp, 'cert.pem')
+        key = os.path.join(self.tmp, 'key.pem')
+        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256',
+                        '-days', '3650', '-subj', '/CN=LocalSend User', '-keyout', key, '-out', cert],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.chmod(key, 0o600)
+        with open(cert) as f:
+            der = ssl.PEM_cert_to_DER_cert(f.read())
+        return cert, key, hashlib.sha256(der).hexdigest().upper()
+
+    def info(self, announce=None):
+        body = {'alias': self.name, 'version': PROTOCOL_VERSION, 'deviceModel': 'Luma',
+                'deviceType': KIND_TO_TYPE.get(self.kind, 'desktop'), 'fingerprint': self.fingerprint,
+                'port': self.args.port, 'protocol': 'https', 'download': False}
+        if announce is not None:
+            body['announce'] = announce
+            body['announcement'] = announce
+        return body
+
+    # ---- peers ---------------------------------------------------------------------------------
+    def peer_event(self, p):
+        peer = {'id': 'localsend:' + p['fingerprint'], 'name': p['alias'], 'kind': p['kind'],
+                'addr': p['addr']}
+        if p.get('model'):
+            peer['hint'] = {'model': p['model']}
+        return peer
+
+    def learn(self, data, addr, port=None, protocol=None):
+        fp = data.get('fingerprint')
+        if not isinstance(fp, str) or not fp or fp.upper() == self.fingerprint:
+            return None
+        with self.lock:
+            old = self.peers.get(fp, {})
+            p = {'fingerprint': fp, 'alias': str(data.get('alias') or 'LocalSend')[:120],
+                 'kind': TYPE_TO_KIND.get(data.get('deviceType'), 'unknown'),
+                 'model': data.get('deviceModel') if isinstance(data.get('deviceModel'), str) else None,
+                 'addr': addr,
+                 'port': int(port or data.get('port') or old.get('port') or DEFAULT_PORT),
+                 'protocol': protocol or data.get('protocol') or old.get('protocol') or 'https',
+                 'seen': time.monotonic()}
+            changed = any(old.get(k) != p[k] for k in ('alias', 'kind', 'addr', 'port', 'protocol', 'model'))
+            self.peers[fp] = p
+            show = self.discover
+        if changed and show:
+            self.emit(ev='peer', peer=self.peer_event(p))
+        return p
+
+    def expire(self):
+        now = time.monotonic()
+        with self.lock:
+            lost = [fp for fp, p in self.peers.items() if now - p['seen'] > PEER_TTL]
+            for fp in lost:
+                del self.peers[fp]
+            show = self.discover
+        if show:
+            for fp in lost:
+                self.emit(ev='peer-lost', id='localsend:' + fp)
+
+    # ---- multicast -----------------------------------------------------------------------------
+    def open_udp(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, 'SO_REUSEPORT'):
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        s.bind(('', self.args.udp_port))
+        iface = socket.inet_aton(self.args.interface)
+        try:
+            s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                         socket.inet_aton(MULTICAST_GROUP) + iface)
+        except OSError as e:
+            log('multicast join failed:', e)
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, struct.pack('b', 1))
+        if self.args.interface != '0.0.0.0':
+            s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, iface)
+        self.udp = s
+
+    def announce(self, announce=True):
+        data = json.dumps(self.info(announce)).encode()
+        targets = self.args.announce_to or [(MULTICAST_GROUP, self.args.udp_port)]
+        for target in targets:
+            try:
+                self.udp.sendto(data, target)
+            except OSError as e:
+                log('announce failed:', target, e)
+
+    def udp_loop(self):
+        while True:
+            try:
+                data, (ip, _) = self.udp.recvfrom(65536)
+                msg = json.loads(data)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(msg, dict) or not self.visible():
+                continue
+            p = self.learn(msg, ip)
+            if p and (msg.get('announce') or msg.get('announcement')):
+                threading.Thread(target=self.answer_announce, args=(p,), daemon=True).start()
+
+    def answer_announce(self, p):
+        try:
+            status, body, _ = self.request(p, 'register', body=self.info(), timeout=5)
+            if status == 200 and isinstance(body, dict):
+                self.learn(body, p['addr'], p['port'], p['protocol'])
+                return
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            log('register with', p['addr'], 'failed:', e)
+        self.announce(False)
+
+    def visible(self):
+        with self.lock:
+            return self.started and (self.receive or self.discover)
+
+    def ticker(self):
+        while True:
+            self.wake.wait(ANNOUNCE_EVERY)
+            self.wake.clear()
+            with self.lock:
+                on = self.started and self.discover
+            if on:
+                self.announce(True)
+            self.expire()
+
+    # ---- client --------------------------------------------------------------------------------
+    def connect(self, p, timeout, holder=None):
+        if p['protocol'] == 'https':
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            # Receivers identify the sender by its certificate (the official clients require one).
+            ctx.load_cert_chain(self.cert, self.key)
+            conn = http.client.HTTPSConnection(p['addr'], p['port'], timeout=timeout, context=ctx)
+        else:
+            conn = http.client.HTTPConnection(p['addr'], p['port'], timeout=timeout)
+        if holder is not None:
+            holder.conn = conn
+        conn.connect()
+        if p['protocol'] == 'https':
+            # The announced fingerprint is the SHA-256 of the peer's certificate: pin it.
+            der = conn.sock.getpeercert(binary_form=True)
+            if hashlib.sha256(der).hexdigest().upper() != p['fingerprint'].upper():
+                conn.close()
+                raise ssl.SSLError('peer certificate does not match its fingerprint')
+        return conn
+
+    def request(self, p, path, query=None, body=None, timeout=10, holder=None):
+        conn = self.connect(p, timeout, holder)
+        try:
+            url = API + path + ('?' + urllib.parse.urlencode(query) if query else '')
+            data = json.dumps(body).encode() if body is not None else b''
+            conn.request('POST', url, body=data, headers={'Content-Type': 'application/json'})
+            resp = conn.getresponse()
+            raw = resp.read(MAX_JSON_BODY)
+            try:
+                parsed = json.loads(raw) if raw else None
+            except ValueError:
+                parsed = None
+            return resp.status, parsed, raw
+        finally:
+            conn.close()
+
+    # ---- sending -------------------------------------------------------------------------------
+    def send(self, msg):
+        sid = str(msg.get('id', ''))
+        peer_id = str(msg.get('peer', ''))
+        s = Send(sid)
+        with self.lock:
+            if not sid or sid in self.sends:
+                self.emit(ev='error', reason='send needs a new id')
+                return
+            self.sends[sid] = s
+        threading.Thread(target=self.send_worker, args=(s, peer_id, msg.get('items') or []),
+                         daemon=True).start()
+
+    def send_worker(self, s, peer_id, items):
+        outcome, reason = 'failed', None
+        try:
+            outcome, reason = self.do_send(s, peer_id, items)
+        except Cancelled:
+            outcome = 'cancelled'
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            outcome, reason = ('cancelled', None) if s.cancelled else ('failed', str(e) or type(e).__name__)
+        if outcome == 'cancelled' and s.session:
+            try:
+                self.request(self.peers_for(peer_id), 'cancel', {'sessionId': s.session}, timeout=5)
+            except Exception as e:  # best effort; the peer may already be gone
+                log('cancel notice failed:', e)
+        with self.lock:
+            self.sends.pop(s.id, None)
+        event = {'ev': 'done', 'id': s.id, 'outcome': outcome}
+        if reason:
+            event['reason'] = reason
+        self.emit(**event)
+
+    def peers_for(self, peer_id):
+        fp = peer_id.split(':', 1)[1] if peer_id.startswith('localsend:') else None
+        with self.lock:
+            p = self.peers.get(fp) if fp else None
+            return dict(p) if p else None
+
+    def do_send(self, s, peer_id, items):
+        p = self.peers_for(peer_id)
+        if not p:
+            return 'failed', 'unknown peer'
+        files, payload = {}, {}
+        for item in items:
+            fid = uuid.uuid4().hex
+            if 'text' in item:
+                data = str(item['text']).encode('utf-8')
+                files[fid] = {'id': fid, 'fileName': fid[:8] + '.txt', 'size': len(data),
+                              'fileType': 'text/plain', 'sha256': hashlib.sha256(data).hexdigest(),
+                              'preview': str(item['text'])}
+                payload[fid] = ('text', data)
+            else:
+                path = str(item.get('path', ''))
+                if not os.path.isabs(path) or not os.path.isfile(path):
+                    return 'failed', 'not a file: ' + path
+                size = os.path.getsize(path)
+                files[fid] = {'id': fid, 'fileName': str(item.get('name') or os.path.basename(path)),
+                              'size': size, 'fileType': str(item.get('mime') or 'application/octet-stream'),
+                              'sha256': None, 'preview': None,
+                              'metadata': {'modified': None, 'accessed': None}}
+                payload[fid] = ('path', path)
+        if not files:
+            return 'failed', 'nothing to send'
+        status, body, _ = self.request(p, 'prepare-upload', body={'info': self.info(), 'files': files},
+                                       timeout=PREPARE_TIMEOUT, holder=s)
+        if s.cancelled:
+            raise Cancelled()
+        if status == 204:
+            return 'sent', None
+        if status in (403,):
+            return 'declined', None
+        if status != 200 or not isinstance(body, dict):
+            return 'failed', {401: 'peer asks for a PIN', 409: 'peer is busy',
+                              429: 'peer is busy'}.get(status, 'prepare-upload: HTTP %d' % status)
+        s.session = body.get('sessionId')
+        tokens = body.get('files') or {}
+        total = sum(files[f]['size'] for f in tokens if f in files)
+        sent = [0]
+        last = [0.0]
+
+        def progress(n):
+            sent[0] += n
+            now = time.monotonic()
+            if now - last[0] >= 0.2 or sent[0] == total:
+                last[0] = now
+                self.emit(ev='progress', id=s.id, done=sent[0], total=total)
+
+        for fid, token in tokens.items():
+            if fid not in files:
+                continue
+            if s.cancelled:
+                raise Cancelled()
+            kind, src = payload[fid]
+            conn = self.connect(p, 60, s)
+            try:
+                url = API + 'upload?' + urllib.parse.urlencode(
+                    {'sessionId': s.session, 'fileId': fid, 'token': token})
+                conn.putrequest('POST', url)
+                conn.putheader('Content-Type', files[fid]['fileType'])
+                conn.putheader('Content-Length', str(files[fid]['size']))
+                conn.endheaders()
+                if kind == 'text':
+                    conn.send(src)
+                    progress(len(src))
+                else:
+                    with open(src, 'rb') as f:
+                        while True:
+                            if s.cancelled:
+                                raise Cancelled()
+                            data = f.read(CHUNK)
+                            if not data:
+                                break
+                            conn.send(data)
+                            progress(len(data))
+                resp = conn.getresponse()
+                resp.read()
+                if resp.status != 200:
+                    if s.cancelled:
+                        raise Cancelled()
+                    return ('cancelled', None) if resp.status == 403 and s.cancelled else \
+                        ('failed', 'upload: HTTP %d' % resp.status)
+            finally:
+                conn.close()
+        return 'sent', None
+
+    def cancel(self, oid):
+        with self.lock:
+            s = self.sends.get(oid)
+            o = self.offers.get(oid)
+        if s:
+            s.cancelled = True
+            conn = s.conn
+            if conn is not None and conn.sock is not None:
+                try:
+                    conn.sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        elif o:
+            if not o.decided.is_set():
+                o.decision = 'decline'
+                o.decided.set()
+            else:
+                self.finish_offer(o, 'cancelled')
+        else:
+            self.emit(ev='error', reason='cancel: no transfer ' + oid)
+
+    # ---- receiving -----------------------------------------------------------------------------
+    def finish_offer(self, o, outcome, reason=None):
+        with self.lock:
+            if o.finished:
+                return
+            o.finished = True
+            o.cancelled = outcome != 'received'
+            self.offers.pop(o.id, None)
+            if o.session:
+                self.sessions.pop(o.session, None)
+        if outcome == 'received':
+            files = [{'path': o.written[fid], 'name': os.path.basename(o.written[fid]),
+                      'mime': o.files[fid]['mime'], 'size': o.files[fid]['size']}
+                     for fid in o.files if fid in o.written]
+            self.emit(ev='received', id=o.id, files=files, texts=o.texts)
+            return
+        for rel in list(o.written.values()) + list(o.partials):
+            try:
+                os.unlink(os.path.join(self.staging, rel))
+            except OSError:
+                pass
+        event = {'ev': 'done', 'id': o.id, 'outcome': outcome}
+        if reason:
+            event['reason'] = reason
+        self.emit(**event)
+
+    def unique(self, rel):
+        base, ext = os.path.splitext(rel)
+        n = 1
+        while True:
+            full = os.path.join(self.staging, rel)
+            if not os.path.lexists(full) and rel not in self.reserved:
+                self.reserved.add(rel)
+                return rel
+            n += 1
+            rel = '%s (%d)%s' % (base, n, ext)
+
+    def prepare_upload(self, h, body):
+        with self.lock:
+            receive = self.receive and self.started
+            busy = any(not o.finished for o in self.offers.values())
+        if not receive:
+            return h.reply(403)
+        if busy:
+            return h.reply(409)
+        info, entries = body.get('info'), body.get('files')
+        if not isinstance(info, dict) or not isinstance(entries, dict) or not entries:
+            return h.reply(400)
+        ip = h.client_address[0]
+        p = self.learn(info, ip) or {'fingerprint': str(info.get('fingerprint') or ip),
+                                    'alias': str(info.get('alias') or 'LocalSend'),
+                                    'kind': TYPE_TO_KIND.get(info.get('deviceType'), 'unknown'),
+                                    'addr': ip}
+        files, texts, items = {}, [], []
+        for fid, e in entries.items():
+            if not isinstance(e, dict) or not isinstance(e.get('size'), int) or e['size'] < 0:
+                return h.reply(400)
+            mime = str(e.get('fileType') or 'application/octet-stream')
+            text = text_item(e)
+            if text is not None:
+                texts.append(text)
+                items.append({'name': str(e.get('fileName') or 'message.txt'), 'mime': 'text/plain',
+                              'size': e['size']})
+                continue
+            rel = safe_relpath(e.get('fileName'))
+            if rel is None:
+                return h.reply(400)
+            files[str(fid)] = {'rel': rel, 'mime': mime, 'size': e['size'],
+                               'sha256': e.get('sha256') if isinstance(e.get('sha256'), str) else None}
+            items.append({'name': rel, 'mime': mime, 'size': e['size']})
+        with self.lock:
+            self.offer_seq += 1
+            o = Offer('o%d' % self.offer_seq, self.peer_event(p), ip, files, texts)
+            self.offers[o.id] = o
+        event = {'ev': 'offer', 'id': o.id, 'peer': o.peer, 'items': items}
+        if texts:
+            event['preview'] = {'text': texts[0][:1000]}
+        self.emit(**event)
+        deadline = time.monotonic() + ANSWER_TIMEOUT
+        while not o.decided.wait(1.0):
+            # The sender waits on this request; a readable socket means it went away.
+            if select.select([h.connection], [], [], 0)[0]:
+                self.finish_offer(o, 'cancelled', 'sender cancelled')
+                h.close_connection = True
+                return
+            if time.monotonic() > deadline:
+                self.finish_offer(o, 'failed', 'no answer')
+                return h.reply(403)
+        if o.decision != 'accept':
+            self.finish_offer(o, 'declined')
+            return h.reply(403)
+        if not files:
+            self.finish_offer(o, 'received')
+            return h.reply(204)
+        with self.lock:
+            o.session = uuid.uuid4().hex
+            o.tokens = {fid: uuid.uuid4().hex for fid in files}
+            self.sessions[o.session] = o
+        return h.reply(200, {'sessionId': o.session, 'files': o.tokens})
+
+    def upload(self, h, q):
+        with self.lock:
+            o = self.sessions.get(q.get('sessionId', ''))
+        fid = q.get('fileId', '')
+        if not o or not q.get('token') or o.tokens.get(fid) != q.get('token') or h.client_address[0] != o.ip:
+            return h.reply(403)
+        if fid in o.written:
+            return h.reply(409)
+        f = o.files[fid]
+        with self.lock:
+            rel = self.unique(f['rel'])
+        full = os.path.join(self.staging, rel)
+        os.makedirs(os.path.dirname(full), mode=0o700, exist_ok=True)
+        if os.path.commonpath([os.path.realpath(os.path.dirname(full)), self.staging]) != self.staging:
+            with self.lock:
+                self.reserved.discard(rel)
+            return h.reply(403)
+        part = rel + '.part'
+        o.partials.add(part)
+        digest = hashlib.sha256()
+
+        def check():
+            if o.cancelled:
+                raise Cancelled()
+
+        def sink(data):
+            out.write(data)
+            digest.update(data)
+            with self.lock:
+                o.done_bytes += len(data)
+                now = time.monotonic()
+                if now - o.last_progress >= 0.2 or o.done_bytes == o.total:
+                    o.last_progress = now
+                    self.emit(ev='progress', id=o.id, done=o.done_bytes, total=o.total)
+        try:
+            fd = os.open(os.path.join(self.staging, part), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'wb') as out:
+                n = read_body(h.rfile, h.headers, f['size'], sink, check)
+            if n != f['size']:
+                raise ValueError('size mismatch')
+            if f['sha256'] and digest.hexdigest().lower() != f['sha256'].lower():
+                os.unlink(os.path.join(self.staging, part))
+                o.partials.discard(part)
+                self.finish_offer(o, 'failed', 'checksum mismatch')
+                return h.reply(422)
+            os.rename(os.path.join(self.staging, part), full)
+            o.partials.discard(part)
+            o.written[fid] = rel
+        except Cancelled:
+            h.close_connection = True
+            return h.reply(409)
+        except (OSError, ValueError) as e:
+            self.finish_offer(o, 'failed', str(e))
+            h.close_connection = True
+            return h.reply(500)
+        finally:
+            with self.lock:
+                self.reserved.discard(rel)
+        h.reply(200)
+        if len(o.written) == len(o.files):
+            self.finish_offer(o, 'received')
+
+    def peer_cancel(self, h, q):
+        with self.lock:
+            o = self.sessions.get(q.get('sessionId', ''))
+        if o and h.client_address[0] == o.ip:
+            self.finish_offer(o, 'cancelled', 'sender cancelled')
+            return h.reply(200)
+        return h.reply(403)
+
+    # ---- host ops ------------------------------------------------------------------------------
+    def start(self, msg):
+        if self.started:
+            return self.emit(ev='error', reason='already started')
+        self.name = str(msg.get('name') or 'Luma')[:120]
+        self.kind = str(msg.get('kind') or 'computer')
+        self.receive = bool(msg.get('receive'))
+        self.reserved = set()
+        try:
+            self.open_udp()
+            self.server = Server(('0.0.0.0', self.args.port), Handler, self)
+        except OSError as e:
+            self.emit(ev='error', reason='cannot listen on %d: %s' % (self.args.port, e))
+            raise SystemExit(1)
+        for target in (self.udp_loop, self.server.serve_forever, self.ticker):
+            threading.Thread(target=target, daemon=True).start()
+        with self.lock:
+            self.started = True
+        self.emit(ev='ready', v=1, bridge='localsend', version=VERSION, caps=['send', 'receive'])
+        if self.receive:
+            self.announce(True)
+
+    def handle(self, msg):
+        op = msg.get('op')
+        if op == 'start':
+            return self.start(msg)
+        if not self.started:
+            return self.emit(ev='error', reason='not started')
+        if op == 'reach':
+            with self.lock:
+                self.receive = bool(msg.get('receive'))
+            if self.receive:
+                self.announce(True)
+        elif op == 'discover':
+            with self.lock:
+                was, self.discover = self.discover, bool(msg.get('on'))
+                peers = [dict(p) for p in self.peers.values()]
+            if self.discover and not was:
+                for p in peers:
+                    self.emit(ev='peer', peer=self.peer_event(p))
+                self.announce(True)
+                self.wake.set()
+        elif op == 'send':
+            self.send(msg)
+        elif op == 'answer':
+            with self.lock:
+                o = self.offers.get(str(msg.get('id')))
+            decision = msg.get('decision')
+            if not o or o.decided.is_set() or decision not in ('accept', 'decline', 'block'):
+                return self.emit(ev='error', reason='answer: no pending offer %s' % msg.get('id'))
+            o.decision = decision
+            o.decided.set()
+        elif op == 'cancel':
+            self.cancel(str(msg.get('id')))
+        else:
+            self.emit(ev='error', reason='unknown op %r' % op)
+
+    def cleanup(self):
+        with self.lock:
+            offers = list(self.offers.values())
+        for o in offers:
+            o.decision = 'decline'
+            o.decided.set()
+            for rel in o.partials:
+                try:
+                    os.unlink(os.path.join(self.staging, rel))
+                except OSError:
+                    pass
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run(self):
+        stdin = sys.stdin.buffer
+        while True:
+            line = stdin.readline(MAX_LINE + 1)
+            if not line:
+                break
+            if len(line) > MAX_LINE:
+                self.emit(ev='error', reason='line too long')
+                while line and not line.endswith(b'\n'):
+                    line = stdin.readline(MAX_LINE)
+                continue
+            if not line.strip():
+                continue
+            try:
+                msg = json.loads(line)
+                if not isinstance(msg, dict):
+                    raise ValueError('not an object')
+            except ValueError as e:
+                self.emit(ev='error', reason='bad message: %s' % e)
+                continue
+            self.handle(msg)
+        self.cleanup()
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, addr, handler, bridge):
+        self.bridge = bridge
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.tls.load_cert_chain(bridge.cert, bridge.key)
+        super().__init__(addr, handler)
+
+    def finish_request(self, request, client_address):
+        # TLS handshake in the per-connection thread, so a slow client never stalls accept().
+        request.settimeout(60)
+        try:
+            request = self.tls.wrap_socket(request, server_side=True)
+        except (OSError, ssl.SSLError):
+            request.close()
+            return
+        super().finish_request(request, client_address)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    server_version = 'Luma'
+    sys_version = ''
+
+    def log_message(self, fmt, *args):
+        log('%s %s' % (self.client_address[0], fmt % args))
+
+    def reply(self, status, body=None):
+        data = json.dumps(body).encode() if body is not None else b''
+        self.send_response(status)
+        self.send_header('Content-Length', str(len(data)))
+        if body is not None:
+            self.send_header('Content-Type', 'application/json')
+        if self.close_connection:
+            self.send_header('Connection', 'close')
+        self.end_headers()
+        if data:
+            self.wfile.write(data)
+
+    def json_body(self):
+        chunks = []
+        read_body(self.rfile, self.headers, MAX_JSON_BODY, chunks.append)
+        return json.loads(b''.join(chunks) or b'{}')
+
+    def route(self):
+        url = urllib.parse.urlsplit(self.path)
+        q = dict(urllib.parse.parse_qsl(url.query))
+        name = url.path[len(API):] if url.path.startswith(API) else None
+        return name, q
+
+    def do_GET(self):
+        name, _ = self.route()
+        b = self.server.bridge
+        if name == 'info' and b.visible():
+            info = b.info()
+            del info['port'], info['protocol']
+            return self.reply(200, info)
+        self.reply(404)
+
+    def do_POST(self):
+        name, q = self.route()
+        b = self.server.bridge
+        try:
+            if name == 'upload':
+                return b.upload(self, q)
+            if name == 'cancel':
+                return b.peer_cancel(self, q)
+            if name not in ('register', 'prepare-upload'):
+                self.close_connection = True
+                return self.reply(404)
+            body = self.json_body()
+            if not isinstance(body, dict):
+                return self.reply(400)
+        except (ValueError, OSError):
+            self.close_connection = True
+            return self.reply(400)
+        if name == 'register':
+            if not b.visible():
+                return self.reply(403)
+            b.learn(body, self.client_address[0])
+            info = b.info()
+            del info['port'], info['protocol']
+            return self.reply(200, info)
+        return b.prepare_upload(self, body)
+
+
+def parse_args(argv):
+    ap = argparse.ArgumentParser(prog='luma-nearby-bridge-localsend')
+    ap.add_argument('--staging', required=True)
+    # Test and diagnostics only; the host passes --staging alone.
+    ap.add_argument('--port', type=int, default=DEFAULT_PORT, help=argparse.SUPPRESS)
+    ap.add_argument('--udp-port', type=int, default=None, help=argparse.SUPPRESS)
+    ap.add_argument('--interface', default='0.0.0.0', help=argparse.SUPPRESS)
+    ap.add_argument('--announce-to', action='append', default=[], help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+    if args.udp_port is None:
+        args.udp_port = args.port
+    targets = []
+    for t in args.announce_to:
+        host, _, port = t.rpartition(':')
+        targets.append((host, int(port)))
+    args.announce_to = targets
+    return args
+
+
+def main(argv=None):
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    if not os.path.isdir(args.staging):
+        log('staging directory missing:', args.staging)
+        return 2
+    try:
+        Bridge(args).run()
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        print(json.dumps({'ev': 'error', 'reason': 'cannot create certificate: %s' % e}), flush=True)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
