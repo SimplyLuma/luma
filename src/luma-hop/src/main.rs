@@ -88,7 +88,13 @@ async fn daemon() -> i32 {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
             loop {
                 tokio::select! { _ = s.next() => {}, _ = tick.tick() => {} }
+                let before = dir.list();
                 dir.refresh(Some(&bus)).await;
+                if dir.list() != before {
+                    if let Ok(i) = bus.object_server().interface::<_, service::Hop>(service::PATH).await {
+                        let _ = service::Hop::peers_changed(i.signal_emitter()).await;
+                    }
+                }
             }
         });
     }

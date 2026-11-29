@@ -17,7 +17,13 @@ const APPROVAL_WAIT: Duration = Duration::from_secs(30);
 pub struct Session {
     pub id: String, pub direction: &'static str, pub device: String, pub name: String,
     pub state: &'static str, pub route: Route, pub rtt_ms: f64, pub started: i64,
+    /// Outgoing sessions: what the auth box shows (docs/hop/api.md).
+    pub auth: AuthInfo,
 }
+
+/// `target`: `unlocked`, `locked`, `login`, or empty when unknown. `error`: `wrong-password` while a retry is open.
+#[derive(Clone, Debug, Default)]
+pub struct AuthInfo { pub target: String, pub error: String, pub attempts_left: i32, pub retry_after: i32 }
 
 pub enum Event { Changed(Session), Ended(String, &'static str), Approval(String, String, String), Withdrawn(String) }
 
@@ -25,6 +31,8 @@ pub enum Event { Changed(Session), Ended(String, &'static str), Approval(String,
 pub struct State {
     pub sessions: Mutex<HashMap<String, (Session, Arc<Notify>)>>,
     pub approvals: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    /// Outgoing sessions waiting for Hop1.Authenticate.
+    pub passwords: Mutex<HashMap<String, tokio::sync::mpsc::Sender<String>>>,
     pub events: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Event>>>,
     busy: tokio::sync::Mutex<()>,
     pub cert_sha256: Mutex<String>,
@@ -47,6 +55,7 @@ impl State {
         stop
     }
     pub fn end(&self, id: &str, reason: &'static str) {
+        self.passwords.lock().unwrap().remove(id);
         if self.sessions.lock().unwrap().remove(id).is_some() { self.emit(Event::Ended(id.into(), reason)); }
     }
     pub fn stop(&self, id: &str) { if let Some((_, n)) = self.sessions.lock().unwrap().get(id) { n.notify_one(); } }
@@ -84,13 +93,17 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
         _ => return,
     }
     let stop = state.add(Session { id: id.clone(), direction: "incoming", device: dev.clone(), name: peer.name.clone(),
-                                   state: "authenticating", route, rtt_ms: rtt.as_ref().and_then(|f| f()).unwrap_or(0.0), started: now_us() });
+                                   state: "authenticating", route, rtt_ms: rtt.as_ref().and_then(|f| f()).unwrap_or(0.0), started: now_us(),
+                                   auth: AuthInfo::default() });
     crate::auth::audit("tunnel-open", &ids, "").await;
     let user = user_name();
     let mut verified = false;
     let result = async {
         // Password first, on every connection (P-1).
-        send(&mut io, &Msg::Auth { method: "password".into(), user: user.clone() }).await?;
+        let target = match crate::auth::request(&[("op", "state")], None).await.ok().and_then(|r| r.get("target").cloned()).as_deref() {
+            Some("locked") => "locked", Some("signed-out") => "login", Some("active" | "attended") => "unlocked", _ => "",
+        };
+        send(&mut io, &Msg::Auth { method: "password".into(), user: user.clone(), target: target.into() }).await?;
         let mut tries = 0;
         let presence = loop {
             let Msg::Password { password } = tokio::time::timeout(Duration::from_secs(120), recv(&mut io)).await
@@ -116,7 +129,7 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
         // Someone is at this device: they allow it as well (A-1), default Deny after 30 s.
         if presence == "attended" {
             state.update(&id, |s| s.state = "awaiting-approval");
-            send(&mut io, &Msg::Auth { method: "approval".into(), user: user.clone() }).await?;
+            send(&mut io, &Msg::Auth { method: "approval".into(), user: user.clone(), target: String::new() }).await?;
             let (tx, rx) = oneshot::channel();
             state.approvals.lock().unwrap().insert(id.clone(), tx);
             state.emit(Event::Approval(id.clone(), dev.clone(), peer.name.clone()));

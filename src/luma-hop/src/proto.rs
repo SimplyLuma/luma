@@ -16,7 +16,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 #[serde(tag = "t", rename_all = "kebab-case")]
 pub enum Msg {
     Hello { v: u32, name: String },
-    Auth { method: String, user: String },
+    Auth { method: String, user: String, #[serde(default)] target: String },
     Password { password: String },
     Retry { left: u32 },
     Approved,
