@@ -2,6 +2,7 @@
 //! luma-nearbyd: nearby trust, discovery and sessions for Hand and Beam (ADR-059, ADR-060).
 //! Run as `luma-nearbyd` (the service) or as `luma-nearby <command>` (the client).
 
+mod beam;
 mod cli;
 mod connect;
 mod core;
@@ -47,6 +48,10 @@ async fn service() -> i32 {
         }
     };
     eprintln!("luma-nearbyd: serving {} on UDP {}", core.state.lock().await.keys.id(), core.port());
+    if let Err(e) = beam::service::serve(core.clone(), conn.clone()).await {
+        eprintln!("luma-nearbyd: Beam1: {e}");
+        return 1;
+    }
     tokio::spawn(connect::run(core.clone(), conn.clone()));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
     tokio::select! {

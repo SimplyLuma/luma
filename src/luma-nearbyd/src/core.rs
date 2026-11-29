@@ -84,6 +84,8 @@ pub struct Core {
     discovery: Mutex<Radios>,
     pub lan_available: bool,
     notices: mpsc::UnboundedSender<Notice>,
+    /// Bumped on every devices (.0) and settings (.1) notice; Beam follows it.
+    pub changes: tokio::sync::watch::Sender<(u64, u64)>,
 }
 
 pub fn now() -> i64 {
@@ -173,6 +175,7 @@ impl Core {
             discovery: Mutex::new(backend),
             lan_available,
             notices,
+            changes: tokio::sync::watch::channel((0, 0)).0,
         });
         core.republish().await;
         tokio::spawn(Core::discovery_loop(core.clone(), disc_rx));
@@ -182,6 +185,11 @@ impl Core {
     }
 
     fn notify(&self, n: Notice) {
+        match &n {
+            Notice::DevicesChanged { .. } => self.changes.send_modify(|c| c.0 += 1),
+            Notice::SettingsChanged => self.changes.send_modify(|c| c.1 += 1),
+            _ => {}
+        }
         let _ = self.notices.send(n);
     }
 

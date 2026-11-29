@@ -67,7 +67,7 @@ pub fn device_dict(d: &Device) -> HashMap<String, OwnedValue> {
 }
 
 /// Who is calling: refuse sandboxed apps everywhere; `restricted` methods also need a system UI or our CLI.
-async fn check_caller(conn: &zbus::Connection, hdr: &Header<'_>, restricted: bool) -> Result<String, NearbyError> {
+pub async fn check_caller(conn: &zbus::Connection, hdr: &Header<'_>, restricted: bool) -> Result<String, NearbyError> {
     let sender = hdr.sender().map(|s| s.to_string()).unwrap_or_default();
     let dbus = zbus::fdo::DBusProxy::new(conn).await?;
     let bus_name = zbus::names::BusName::try_from(sender.as_str()).map_err(|e| NearbyError::Failed(e.to_string()))?;

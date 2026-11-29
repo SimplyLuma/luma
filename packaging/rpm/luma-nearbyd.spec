@@ -37,7 +37,9 @@ transport key and the keys of the person's devices and saved devices, enforces
 the reach setting, advertises rotating keyed tokens over DNS-SD
 (_luma-nearby._udp), pairs strangers with a six-digit code over SPAKE2, and runs
 QUIC sessions authenticated with TLS 1.3 raw public keys. It serves
-org.projectluma.Nearby1 on the session bus; luma-nearby is its command line.
+org.projectluma.Nearby1 and org.projectluma.Beam1 (screens merged from route
+plug-ins, casting sessions, receiver approvals) on the session bus; luma-nearby
+is its command line.
 
 %prep
 %autosetup -n luma-nearbyd
@@ -53,6 +55,8 @@ ln -s ../libexec/luma-nearbyd %{buildroot}%{_bindir}/luma-nearby
 install -D -m 0644 data/luma-nearbyd.service %{buildroot}%{_userunitdir}/luma-nearbyd.service
 install -D -m 0644 data/85-luma-nearbyd.preset %{buildroot}%{_userpresetdir}/85-luma-nearbyd.preset
 install -D -m 0644 data/org.projectluma.Nearby1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Nearby1.service
+%{_datadir}/dbus-1/services/org.projectluma.Beam1.service
+install -D -m 0644 data/org.projectluma.Beam1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Beam1.service
 for xml in data/dbus/*.xml; do
   install -D -m 0644 "$xml" %{buildroot}%{_datadir}/dbus-1/interfaces/$(basename "$xml")
 done
@@ -64,12 +68,12 @@ found=$(find licenses/vendor -type f | wc -l)
 
 %check
 export CARGO_HOME=$PWD/.cargo-home
-# Unit tests and the two-daemon loopback test (find, pair, reconnect). "0 passed"
+# Unit tests, the two-daemon loopback test (find, pair, reconnect) and the Beam route-host test. "0 passed"
 # from a runner that reached nothing is a failure.
 cargo test --release --offline --locked 2>&1 | tee cargo-test.log
 passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' cargo-test.log | awk '{s+=$1} END {print s+0}')
 failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
-[ "$failed" -eq 0 ] && [ "$passed" -ge 12 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 12" >&2; exit 1; }
+[ "$failed" -eq 0 ] && [ "$passed" -ge 21 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 21" >&2; exit 1; }
 # Without a session bus the client fails with an error, not a panic or a hang.
 rc=0
 env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=$PWD/no-runtime timeout 20 target/release/luma-nearbyd status >status.log 2>&1 || rc=$?

@@ -236,4 +236,15 @@ an engine started with `transport` `webrtc`.
 
 `luma-nearby` (shipped with the daemon) wraps the API for tests and support:
 `luma-nearby devices`, `luma-nearby reach everyone`, `luma-nearby pair <device>`,
-`luma-nearby screens`, `luma-nearby cast <screen> mirror`, `luma-nearby receiver --room-mode on`.
+`luma-nearby screens [SECONDS]`, `luma-nearby probe <screen>`,
+`luma-nearby cast <screen> <mode> [route]` (prints the session and its states until it ends;
+Ctrl-C stops it), `luma-nearby stop <session>`,
+`luma-nearby receiver on|off|room-mode on|off|code on|off|new-code`, `luma-nearby requests`,
+`luma-nearby respond <request> allow|allow-always|deny|block`.
+
+Implementation notes (luma-nearbyd 0.1): a session to a screen that is not `ended` makes
+`Cast` to the same screen return `Busy`; ended sessions stay exported for the last eight.
+Until `/usr/libexec/luma-beam-engine` is installed, `beam`-route casts open the nearby
+session (so reach, trust and pairing are enforced) and then end `unsupported`, and
+`ReceiverModes` is empty. `ProbeScreen` returns the screen dictionary (probe keys are
+folded into `modes`, `audio`, `input`, `needs_code`).

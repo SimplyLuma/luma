@@ -44,3 +44,9 @@ base64 = "0.22"
 sha2 = "0.10"
 serde_json = "1"
 ed25519-dalek = "2"
+
+# Test-only route plug-in (tests/beam.rs); not packaged.
+[[bin]]
+name = "luma-nearby-loopback-route"
+path = "tests/support/loopback_route.rs"
+test = false
