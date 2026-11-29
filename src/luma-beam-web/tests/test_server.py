@@ -47,6 +47,41 @@ class ServerTest(unittest.TestCase):
         self.gw.stop()
         self.web.server.disconnect()
 
+    def request(self, path, method="GET", body=None):
+        result = {}
+
+        def fetch():
+            request = urllib.request.Request(self.base + path, data=body, method=method)
+            try:
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    result.update(status=response.status, headers=response.headers, body=response.read())
+            except urllib.error.HTTPError as error:
+                result.update(status=error.code, headers=error.headers, body=b"")
+                error.close()
+            GLib.idle_add(self.loop.quit)
+
+        threading.Thread(target=fetch, daemon=True).start()
+        self.loop.run()
+        return result
+
+    def test_hls_and_remote_need_the_token(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "index.m3u8").write_text("#EXTM3U\n")
+            token = "t" * 32
+            path = self.web.enable_hls(Path(directory), token)
+            remote = []
+            self.web.on_remote = remote.append
+            ok = self.request(path)
+            self.assertEqual(ok["status"], 200)
+            self.assertEqual(ok["headers"]["Content-Type"], "application/vnd.apple.mpegurl")
+            self.assertEqual(self.request(path.replace(token, "u" * 32))["status"], 404)
+            self.assertEqual(self.request(f"/beam/hls/{token}/../../etc/passwd")["status"], 404)
+            self.assertEqual(self.request(f"/beam/remote/{token}", "POST", b'{"key": "select"}')["status"], 204)
+            self.assertEqual(self.request(f"/beam/remote/{token}", "POST", b'{"key": "power"}')["status"], 400)
+            self.assertEqual(self.request(f"/beam/remote/{'u' * 32}", "POST", b'{"key": "up"}')["status"], 404)
+            self.assertEqual(remote, [{"k": "remote", "key": "select"}])
+
     def get(self, path):
         """GET from a thread while the main loop serves (a synchronous Soup request
         on this thread would block the server)."""
