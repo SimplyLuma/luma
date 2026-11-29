@@ -119,6 +119,7 @@ class Service(OverviewMethods):
         self._monitor: Gio.NetworkMonitor | None = None
         # A Hub wake reads the clipboard zone at once, apart from the full cycle (clipboard.py).
         self.clipboard_wake = threading.Event()
+        self._sign_in_lock = threading.Lock()     # the sync thread and a D-Bus call may both notice a sign-in
 
     # ------------------------------------------------------------ background work
     def _closed(self, apps: set[str]) -> None:
@@ -187,8 +188,11 @@ class Service(OverviewMethods):
                 # Signed out: nothing reaches the network, the registry included.
             except Exception:  # noqa: BLE001 - logged once; the next cycle starts clean
                 log.exception("Sync cycle failed")
-            self._flush_events()
-            self.portal.flush()
+            try:
+                self._flush_events()
+                self.portal.flush()
+            except Exception:  # noqa: BLE001 - the sync thread outlives any one pass
+                log.exception("Sending sync signals failed")
             # Woken by the Hub (another device changed something), an app closing,
             # an install or removal here, or a D-Bus call; otherwise a local look every 5 minutes.
             # Couldn't reach the Hub: try again soon, further apart each time (10 s, 20 s ... 5 min, with jitter),
@@ -269,7 +273,10 @@ class Service(OverviewMethods):
                 GLib.idle_add(self._signal, "ClipboardChanged", (json.dumps(offer),))
 
     def _flush_events(self) -> None:
-        events, self.sync.events = self.sync.events, []
+        sync = self.sync
+        if sync is None:                    # signed out: no Sync, nothing to announce
+            return
+        events, sync.events = sync.events, []
         for name, args in events:
             GLib.idle_add(self._signal, name, args)
 
@@ -335,12 +342,12 @@ class Service(OverviewMethods):
             invocation.return_dbus_error(f"{ERROR}.NotAuthorized", "Apps in a sandbox can't use Luma Connect Sync." if kind == "sandbox"
                                          else "Only the Shell or Settings may do this.")
             return
-        if self.sync is None:
-            invocation.return_dbus_error(f"{ERROR}.SignedOut", "Sign in to Luma Connect first.")
-            return
 
         def run() -> None:
+            # Signed in since the last look (Settings asks right after the sign-in): Sync starts now, not at the next cycle.
             try:
+                if self.sync is None and not self._try_sign_in():
+                    raise SyncStateError("signed_out", "Sign in to Luma Connect first.")
                 result = handler(sender, *parameters.unpack())
             except SyncStateError as error:
                 GLib.idle_add(invocation.return_dbus_error, f"{ERROR}.{_camel(error.code)}", str(error))
@@ -794,14 +801,23 @@ class Service(OverviewMethods):
         self.wake.set()
         return None
 
-    def _try_sign_in(self) -> None:
-        try:
-            self.sync = Sync(apps=self.apps)
-        except SyncStateError:
-            return
-        self.sync.watcher = self.watcher
-        self.sync.sessions.may_withdraw = self.handoff.may_withdraw
+    def _try_sign_in(self) -> bool:
+        """Sync once the Connect registration exists; True when signed in. Cheap while signed out: one stat."""
+        with self._sign_in_lock:
+            if self.sync is not None:
+                return True
+            try:
+                sync = Sync(apps=self.apps)
+            except SyncStateError as error:
+                if error.code != "signed_out":
+                    log.warning("Sync can't start yet: %s", error)
+                return False
+            sync.watcher = self.watcher
+            sync.sessions.may_withdraw = self.handoff.may_withdraw
+            self.sync = sync                # published last: other threads only see a ready Sync
         log.info("Signed in to Luma Connect: Sync is ready")
+        self.wake.set()                     # the first cycle runs now
+        return True
 
     def reporter(self) -> None:
         """Daily usage reports, each at its own random time, never alongside a sync request (§10.5)."""
@@ -871,6 +887,8 @@ class Service(OverviewMethods):
             return                              # only the notification server answers a notice
 
         def run() -> None:
+            if self.sync is None:
+                return
             try:
                 self.sync.undo_settings(pass_id, keep_here=action == "keep-here")
             except SyncStateError:
