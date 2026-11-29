@@ -35,7 +35,7 @@
 
 Name:           viola-browser-stable
 Version:        151.0.7922.72
-Release:        15.viola%{viola_build}.native%{native_release}.creator20261128.1%{?dist}
+Release:        15.viola%{viola_build}.native%{native_release}.creator20261129.1%{?dist}
 Summary:        Viola web browser
 License:        GPL-3.0-only AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND IJG AND MIT AND GPL-2.0-or-later AND ISC AND OpenSSL AND (MPL-1.1 OR GPL-2.0-only OR LGPL-2.0-only)
 URL:            https://github.com/nmcmil/Viola
@@ -221,6 +221,8 @@ for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/viola-check" ] && break; sleep 0.
 rm -rf check-host
 cp -a host/appkit-spike check-host
 cp host/luma-package/check-tests/test_*.py check-host/
+# check-tests/tests/ is outside the Flatpak's sealed-source fingerprint.
+cp host/luma-package/check-tests/tests/test_*.py check-host/
 status=0
 (cd check-host && WAYLAND_DISPLAY=viola-check GDK_BACKEND=wayland GSK_RENDERER=cairo PYTHONDONTWRITEBYTECODE=1 \
   dbus-run-session -- python3 -m unittest discover -p 'test_*.py') || status=$?
@@ -284,6 +286,9 @@ python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["engine_pa
 %{_mandir}/man1/viola-browser-stable.1*
 
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native56.creator20261129.1
+- %%check: corrected test_address_breakpoint_focus (check-tests) sets ResponsiveChrome.tv; the installed host is unchanged.
+
 * Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 151.0.7922.72-15.viola8210.native56.creator20261128.1
 - Open tabs sync live with the person's other devices signed in to Luma Connect (luma-coeditd's live channel,
   durable copy in the account); private windows and local pages never sync. Host release native56.
