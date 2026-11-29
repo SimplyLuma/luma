@@ -251,6 +251,12 @@
         "patches/gdm/"
       ]
     },
+    "gnome-remote-desktop": {
+      "recipe": "scripts/packages/build-gnome-remote-desktop.sh",
+      "paths": [
+        "patches/gnome-remote-desktop/"
+      ]
+    },
     "libmanette": {
       "recipe": "scripts/packages/build-libmanette.sh",
       "paths": [
