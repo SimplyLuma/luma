@@ -55,6 +55,8 @@ export CFLAGS="%{optflags}"
 
 %install
 %pyproject_install
+# Upstream's API-documentation generator (a maintainer tool); only the library is shipped.
+rm %{buildroot}%{_bindir}/miniaudio-documentation
 %pyproject_save_files -l %{pypi_name} _miniaudio
 
 %check
