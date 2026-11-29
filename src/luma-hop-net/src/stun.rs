@@ -38,6 +38,16 @@ pub const ATTR_TICKET: u16 = 0xC007;
 pub const ATTR_PORT: u16 = 0xC008;
 pub const ATTR_SESSION: u16 = 0xC009;
 pub const ATTR_MAC: u16 = 0xC00A;
+/// RFC 5780 PADDING: makes a Binding request as long as the largest answer (IPv6 XOR-MAPPED-ADDRESS),
+/// so a reflector that never answers a shorter request can't amplify.
+pub const ATTR_PADDING: u16 = 0x0026;
+/// The longest Binding success a reflector sends: header + XOR-MAPPED-ADDRESS for IPv6.
+pub const MAX_BINDING_ANSWER: usize = 20 + 4 + 20;
+
+/// A Binding request padded to `MAX_BINDING_ANSWER` bytes.
+pub fn binding_request(txid: [u8; 12]) -> Vec<u8> {
+    Msg::new(BINDING, CLASS_REQUEST, txid).with(ATTR_PADDING, vec![0u8; MAX_BINDING_ANSWER - 24]).encode()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Msg {

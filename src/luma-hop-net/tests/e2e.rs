@@ -115,7 +115,7 @@ async fn relay_route_when_no_direct_path() {
 async fn stranger_is_refused() {
     let _serial = SERIAL.lock().await;
     let (a, b) = pair(true, 43000).await;
-    let stranger = Node::bind(Identity::generate(), trust(vec![b.key()]), Config { port_mapping: false, ..Default::default() }).await.unwrap();
+    let stranger = Node::bind(Identity::generate(), trust(vec![b.key()]), Config { port_mapping: false, reflector: None, ..Default::default() }).await.unwrap();
     tokio::spawn(echo_server(b.clone()));
     // The trust check refuses before anything goes on the wire.
     assert!(a.connect(Identity::generate().public()).await.is_err());
@@ -143,7 +143,7 @@ async fn direct_lan_dial_without_rendezvous() {
     let _serial = SERIAL.lock().await;
     let (a, b) = (Identity::generate(), Identity::generate());
     let keys = vec![a.public(), b.public()];
-    let cfg = Config { port_mapping: false, ..Default::default() };
+    let cfg = Config { port_mapping: false, reflector: None, ..Default::default() };
     let na = Node::bind(a, trust(keys.clone()), cfg.clone()).await.unwrap();
     let nb = Node::bind(b, trust(keys), cfg).await.unwrap();
     tokio::spawn(echo_server(nb.clone()));
@@ -181,7 +181,7 @@ async fn external_signals_and_replay_refusal() {
     let _serial = SERIAL.lock().await;
     let (a, b) = (Identity::generate(), Identity::generate());
     let keys = vec![a.public(), b.public()];
-    let cfg = Config { port_mapping: false, account: ACCOUNT, ..Default::default() };
+    let cfg = Config { port_mapping: false, reflector: None, account: ACCOUNT, ..Default::default() };
     let na = Node::bind(a, trust(keys.clone()), cfg.clone()).await.unwrap();
     let nb = Node::bind(b, trust(keys), cfg).await.unwrap();
     let mut a_out = na.signal_channel();
@@ -200,4 +200,56 @@ async fn external_signals_and_replay_refusal() {
     // The same offer again: refused, so no second answer.
     nb.handle_signal(&offer);
     assert!(tokio::time::timeout(Duration::from_millis(500), b_out.recv()).await.is_err(), "a replayed offer was answered");
+}
+
+/// Luma's deployment: a reflector-only server (no mailbox, no relay) and signals over another channel.
+/// The reflector answers padded Binding requests only; with direct paths off, `connect` reports
+/// `Unreachable::NoDirectRoute` instead of waiting for a relay that isn't there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reflector_only_and_no_direct_route() {
+    let _serial = SERIAL.lock().await;
+    let port = free_pair();
+    tokio::spawn(luma_hop_net::rendezvous::run_reflector(format!("127.0.0.1:{port}").parse().unwrap()));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // A bare 20-byte request gets no answer (it would be amplified); a padded one does.
+    let s = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let bare = luma_hop_net::stun::Msg::new(luma_hop_net::stun::BINDING, luma_hop_net::stun::CLASS_REQUEST, [3; 12]).encode();
+    s.send_to(&bare, ("127.0.0.1", port)).await.unwrap();
+    let mut buf = [0u8; 128];
+    assert!(tokio::time::timeout(Duration::from_millis(300), s.recv_from(&mut buf)).await.is_err(), "bare request answered");
+    for p in [port, port + 1] {
+        s.send_to(&luma_hop_net::stun::binding_request([4; 12]), ("127.0.0.1", p)).await.unwrap();
+        let (n, _) = tokio::time::timeout(Duration::from_secs(1), s.recv_from(&mut buf)).await.unwrap().unwrap();
+        let m = luma_hop_net::stun::Msg::decode(&buf[..n]).unwrap();
+        let a = luma_hop_net::stun::parse_xor_addr(m.get(luma_hop_net::stun::ATTR_XOR_MAPPED).unwrap(), &m.txid).unwrap();
+        assert_eq!(a, s.local_addr().unwrap());
+    }
+    // A REGISTER (mailbox) is not served.
+    let reg = luma_hop_net::stun::Msg::new(luma_hop_net::stun::REGISTER, luma_hop_net::stun::CLASS_REQUEST, [5; 12]).with(luma_hop_net::stun::ATTR_PADDING, vec![0u8; 64]).encode();
+    s.send_to(&reg, ("127.0.0.1", port)).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(300), s.recv_from(&mut buf)).await.is_err(), "register answered");
+
+    let (a, b) = (Identity::generate(), Identity::generate());
+    let keys = vec![a.public(), b.public()];
+    let cfg = Config { port_mapping: false, direct: false, reflector: Some(format!("127.0.0.1:{port}")), account: ACCOUNT, ..Default::default() };
+    let na = Node::bind(a, trust(keys.clone()), cfg.clone()).await.unwrap();
+    let nb = Node::bind(b, trust(keys), cfg).await.unwrap();
+    let (mut a_out, mut b_out) = (na.signal_channel(), nb.signal_channel());
+    let (na2, nb2) = (na.clone(), nb.clone());
+    tokio::spawn(async move {
+        while let Some((_, s)) = a_out.recv().await {
+            nb2.handle_signal(&s);
+        }
+    });
+    tokio::spawn(async move {
+        while let Some((_, s)) = b_out.recv().await {
+            na2.handle_signal(&s);
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(na.local().mapping, "endpoint-independent", "the node asked the reflector on both ports");
+    let t = std::time::Instant::now();
+    let e = na.connect(nb.key()).await.err().expect("connected without a direct path or relay");
+    assert_eq!(luma_hop_net::unreachable(&e), Some(luma_hop_net::Unreachable::NoDirectRoute), "{e}");
+    assert!(t.elapsed() < Duration::from_secs(9), "took {:?}", t.elapsed());
 }

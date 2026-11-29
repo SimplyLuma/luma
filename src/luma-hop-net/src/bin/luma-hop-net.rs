@@ -2,14 +2,17 @@
 //! luma-hop-net: run a node, dial a device, or forward a local port to one (Hop H1's tunnel transport).
 //!
 //!   luma-hop-net key     --key PATH
-//!   luma-hop-net serve   --key PATH --trust FILE [--rendezvous HOST:PORT --account HEX] [--port N]
+//!   luma-hop-net serve   --key PATH --trust FILE [--reflector HOST:PORT|off] [--account HEX] [--port N]
+//!                        [--signal-in PATH --signal-out PATH] [--rendezvous HOST:PORT]
 //!                        [--forward HOST:PORT|unix:PATH] [--no-port-mapping] [--no-relay] [--no-direct]
 //!   luma-hop-net dial    ... --peer HEX [--pings N] [--watch SECONDS]
 //!   luma-hop-net forward ... --peer HEX --listen 127.0.0.1:PORT [--status PATH]
 //!   luma-hop-net local   ...
 //!
 //! Streams start with one byte: `e` echo (latency probes), `f` forward to the serve side's --forward
-//! target. The trust file lists the account's device transport keys, one hex key a line; it is read again
+//! target. Without --rendezvous, the reflector (default luma_hop_net::DEFAULT_REFLECTOR) gives the public
+//! address and signals travel as hex lines: written to --signal-out, read from --signal-in (files, FIFOs,
+//! /dev/stdin, /dev/stdout; whatever carries them, like an SSH session). The trust file lists the account's device transport keys, one hex key a line; it is read again
 //! on every check, so a device removed from it is refused from the next connection on.
 use luma_hop_net::{Config, Conn, Identity, Node, PeerKey, Trust};
 use std::collections::HashMap;
@@ -69,11 +72,42 @@ async fn node(a: &Args) -> Node {
     if let Some(acct) = a.opts.get("account") {
         cfg.account = hex::decode(acct).ok().and_then(|v| v.try_into().ok()).unwrap_or_else(|| die("--account is 32 bytes of hex"));
     }
+    match a.opts.get("reflector").map(String::as_str) {
+        Some("off") => cfg.reflector = None,
+        Some(r) => cfg.reflector = Some(r.to_string()),
+        None => {}
+    }
     cfg.port_mapping = !a.flags.iter().any(|f| f == "no-port-mapping");
     cfg.relay = !a.flags.iter().any(|f| f == "no-relay");
     cfg.direct = !a.flags.iter().any(|f| f == "no-direct");
     let trust = trust_from(a.opts.get("trust").map(PathBuf::from));
-    Node::bind(id, trust, cfg).await.unwrap_or_else(|e| die(&format!("bind: {e}")))
+    let n = Node::bind(id, trust, cfg).await.unwrap_or_else(|e| die(&format!("bind: {e}")));
+    if let Some(out) = a.opts.get("signal-out").cloned() {
+        let mut rx = n.signal_channel();
+        tokio::task::spawn_blocking(move || {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().write(true).open(&out).unwrap_or_else(|e| die(&format!("--signal-out: {e}")));
+            while let Some((_, sig)) = rx.blocking_recv() {
+                if writeln!(f, "{}", hex::encode(sig)).and_then(|_| f.flush()).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    if let Some(inp) = a.opts.get("signal-in").cloned() {
+        let n2 = n.clone();
+        tokio::task::spawn_blocking(move || {
+            use std::io::BufRead;
+            let f = std::fs::File::open(&inp).unwrap_or_else(|e| die(&format!("--signal-in: {e}")));
+            for line in std::io::BufReader::new(f).lines() {
+                let Ok(line) = line else { return };
+                if let Ok(sig) = hex::decode(line.trim()) {
+                    n2.handle_signal(&sig);
+                }
+            }
+        });
+    }
+    n
 }
 
 fn peer(a: &Args) -> PeerKey {
@@ -190,7 +224,13 @@ async fn main() {
             let c = match n.connect(p).await {
                 Ok(c) => c,
                 Err(e) => {
-                    println!("{}", serde_json::json!({"ok": false, "error": e.to_string(), "after_ms": t.elapsed().as_secs_f64()*1000.0}));
+                    let why = luma_hop_net::unreachable(&e);
+                    let message = match why {
+                        Some(luma_hop_net::Unreachable::NoDirectRoute) => format!("Can't reach {} directly from this network.", &p.to_hex()[..8]),
+                        Some(luma_hop_net::Unreachable::NoAnswer) => format!("{} didn't answer.", &p.to_hex()[..8]),
+                        None => e.to_string(),
+                    };
+                    println!("{}", serde_json::json!({"ok": false, "unreachable": why, "error": message, "after_ms": t.elapsed().as_secs_f64()*1000.0, "local": n.local()}));
                     std::process::exit(1);
                 }
             };
