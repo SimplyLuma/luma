@@ -54,11 +54,14 @@ dconf update
 # device packages.
 # luma_journal lets the services Fedora allows only a kernel_t journal socket
 # log when PID 1 labels the socket itself (a phone's busybox initramfs).
+# luma_tuned runs bootc from TuneD in bootc's own domain (install_t); luma_snapd
+# grants what snapd needs to install a snap. A fresh install logs no denial.
 # The rebuild regenerates the home-directory contexts from useradd's HOME; give
 # it /var/home so the image ships /var/home rules (luma-selinux-homedirs repairs
 # the same thing at boot for later local rebuilds).
 sed -i 's|^HOME=.*|HOME=/var/home|' /etc/default/useradd
-semodule -i "$src/config/desktop/selinux/luma_esim.cil" "$src/config/desktop/selinux/luma_journal.cil"
+semodule -i "$src/config/desktop/selinux/luma_esim.cil" "$src/config/desktop/selinux/luma_journal.cil" \
+  "$src/config/desktop/selinux/luma_tuned.cil" "$src/config/desktop/selinux/luma_snapd.cil"
 install -D -m 0644 "$src/config/desktop/useradd" /etc/default/useradd
 grep -q '^/var/home' /etc/selinux/targeted/contexts/files/file_contexts.homedirs ||
   fail 'the policy rebuild lost the /var/home home-directory contexts'
