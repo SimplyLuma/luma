@@ -69,6 +69,12 @@ list only when LUMA_CAST_BACKEND_DIRS points there. Not for everyday systems.
 %check
 PYTHONPATH=$PWD %{python3} -m unittest discover -s tests -p "test_*.py" -v
 glib-compile-schemas --strict --dry-run data/glib-2.0
+# The first-boot setup session runs Cast (ADR-034); the greeter and system accounts do not.
+conf=%{buildroot}%{_userunitdir}/luma-cast.service.d/10-luma-person-session.conf
+grep -qxF 'ConditionUser=!@system' "$conf"
+grep -qxF 'ConditionGroup=!gdm' "$conf"
+! grep -q 'gnome-initial-setup' "$conf"
+test "$(readlink -f %{buildroot}%{_userunitdir}/luma-cast-.service.d/10-luma-person-session.conf)" = "$(readlink -f "$conf")"
 
 %post
 %systemd_user_post luma-cast.service
@@ -85,6 +91,10 @@ glib-compile-schemas --strict --dry-run data/glib-2.0
 %{_datadir}/dbus-1/interfaces/org.projectluma.Cast1.Backend.xml
 %{_datadir}/dbus-1/services/org.projectluma.Cast1.service
 %{_userunitdir}/luma-cast.service
+%dir %{_userunitdir}/luma-cast.service.d
+%{_userunitdir}/luma-cast.service.d/10-luma-person-session.conf
+%dir %{_userunitdir}/luma-cast-.service.d
+%{_userunitdir}/luma-cast-.service.d/10-luma-person-session.conf
 %{_datadir}/glib-2.0/schemas/org.projectluma.cast.gschema.xml
 %dir %{_datadir}/luma-cast
 %dir %{_datadir}/luma-cast/backends
@@ -98,6 +108,11 @@ glib-compile-schemas --strict --dry-run data/glib-2.0
 %{_datadir}/dbus-1/services/org.projectluma.Cast1.Backend.Loopback.service
 
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- luma-cast.service and the backend units (luma-cast-.service.d) replace Luma's
+  person-session drop-in: Cast runs in GDM's first-boot setup session again
+  (ADR-034), still not for the greeter or system accounts
+
 * Tue Sep 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.4
 - Write one journal line per cast naming the video encoder, whether it is
   hardware (VA-API) or a software fallback, and why each other candidate was

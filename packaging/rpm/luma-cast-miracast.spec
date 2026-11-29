@@ -40,8 +40,13 @@ Requires:       gstreamer1-plugins-bad-free%{?_isa}
 Requires:       NetworkManager-libnm%{?_isa}
 Recommends:     NetworkManager-wifi
 Recommends:     avahi
-# AAC for receiver sound when the core sends PCM
+# AAC for receiver sound when the core sends PCM. Not on aarch64: Raspberry Pi 5
+# replaces bad-free and bad-free-libs with its own build, and Fedora's -extras
+# requires the libs of its own release, so a generic ARM image carrying it cannot
+# take the Pi override.
+%ifnarch aarch64
 Recommends:     gstreamer1-plugins-bad-free-extras
+%endif
 # The pipewire transport encodes here (VA-API, then OpenH264)
 Recommends:     gstreamer1-plugin-openh264
 
@@ -82,6 +87,10 @@ install -Dpm0644 gnd/MODIFICATIONS.md %{buildroot}%{_docdir}/%{name}/GND-MODIFIC
 %{_prefix}/lib/firewalld/zones/Luma-WiFi-Display.xml
 
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- aarch64: no gstreamer1-plugins-bad-free-extras recommendation; it conflicts
+  with the Raspberry Pi 5 bad-free override
+
 * Tue Sep 15 2026 Project Luma <dev@projectluma.org> - 0.1.0-1.luma.1
 - Miracast over Wi-Fi Direct and MS-MICE backend for Luma Cast (ADR-034),
   built on GNOME Network Displays 0.98.0-4-g8c6a4de.
