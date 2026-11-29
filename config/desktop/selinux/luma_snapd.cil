@@ -1,0 +1,22 @@
+; SPDX-License-Identifier: Apache-2.0
+; What snapd needs to install a snap, which Fedora's snapd-selinux policy
+; (2.77.1) does not grant. Its domains are permissive, so nothing was blocked,
+; but every snap install logged these denials. Each rule is one observed
+; access (20261129.5 media, `snap install firefox` with the mesa-2604 content
+; snap):
+;
+; - snapd and snap-update-ns look into /etc/cups (the cups and cups-control
+;   interfaces find the CUPS socket from cupsd.conf).
+; - snap-update-ns bind-mounts over /usr/share/man inside the snap's private
+;   mount namespace.
+; - snapd starts snap service units and lists units; `snap run --hook`
+;   starts a transient scope for each hook (systemd checks: class system).
+(optional luma_snapd_snapd
+  (allow snappy_t cupsd_etc_t (dir (search)))
+  (allow snappy_t cupsd_rw_etc_t (file (getattr)))
+  (allow snappy_t init_t (system (start status))))
+(optional luma_snapd_mount
+  (allow snappy_mount_t cupsd_etc_t (dir (search)))
+  (allow snappy_mount_t man_t (dir (mounton))))
+(optional luma_snapd_cli
+  (allow snappy_cli_t init_t (system (start))))

@@ -1,0 +1,20 @@
+; SPDX-License-Identifier: Apache-2.0
+; TuneD runs bootc in bootc's own domain.
+;
+; TuneD 2.28 on an image-mode system calls `bootc loader-entries
+; set-options-for-source --source tuned` on every profile apply and removal
+; (power mode changes included), even for profiles without a [bootloader]
+; section. /usr/bin/bootc is install_exec_t, but the base policy has no
+; transition from tuned_t, so bootc ran as tuned_t. bootc first probes whether
+; it may set an unknown label (chcon -t invalid_bootcinstall_testlabel_t on a
+; temporary file), which needs capability2 mac_admin: tuned_t is refused and
+; every apply logged two denials. In install_t, where systemd already runs
+; bootc's own units, the probe passes and bootc can write the boot entries
+; when a profile does set kernel arguments.
+(optional luma_tuned_bootc
+  (typetransition tuned_t install_exec_t process install_t)
+  (allow tuned_t install_exec_t (file (getattr open read execute map)))
+  (allow tuned_t install_t (process (transition)))
+  (allow install_t tuned_t (process (sigchld)))
+  (allow install_t tuned_t (fd (use)))
+  (allow install_t tuned_t (fifo_file (getattr read write append ioctl))))
