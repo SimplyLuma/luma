@@ -1196,3 +1196,19 @@ the display was off. Beam is not sized without a work area. The presentation
 (`src/luma-shell-presentation`: Tablet's side-by-side pair, the TV app
 switcher and quick panel) waits for a monitor in the same way. Tested by
 `tests/gnome-shell/monitor-hotplug/run.sh`.
+
+`0416-hop-devices-auth-and-host-indicator.patch` (Hop, working name): the
+Shell's part of opening the screen of one of the person's own devices
+(luma-hop, `org.projectluma.Hop1`, docs/hop/api.md and docs/hop/shell.md).
+Quick Options gains a Devices pill whose page lists the account's other
+devices from Connect Sync, each with where it is and, opened in place, its
+verbs: Hop in, Glide and Beam to, each only when it can work. Glide's card
+gets Hop in at each row's end (Tab or the right arrow; the row stays Glide),
+search finds a device by name, the password for the target account is asked
+for in a Shell box (open, locked and signed-out targets; asking someone at
+the device; wrong password and lockout; a bottom drawer on a phone), and the
+host shows "Being viewed from <device>" with Stop in the lip, ahead of
+Glide's pill, plus a resident notification. `NotificationLip.setStatus()`
+takes an owner and a priority. tests/gnome-shell/hop-surfacing runs every
+surface in a headless Shell against stand-ins for Connect Sync, Glide and
+luma-hop and checks what each service received.
