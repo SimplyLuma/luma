@@ -1,0 +1,5 @@
+#%PAM-1.0
+# Hop (luma-hop-auth): another of the account's devices proves the person with this account's password.
+# password-auth carries pam_faillock, so failures here count toward the same lockout as other sign-ins.
+auth       substack     password-auth
+account    include      password-auth

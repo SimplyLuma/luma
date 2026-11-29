@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Which devices may Hop to and from this one: the account's own devices with a current Hop offer.
+//!
+//! Source of truth is Luma Connect Sync (`hop` zone): offers sealed to every member and signed with the writer's
+//! identity key, read through `org.projectluma.ConnectSync1.HopPeers`; each carries the device's Hop key, port
+//! and LAN addresses. For bring-up without Connect, `$XDG_CONFIG_HOME/luma-hop/peers.json` lists peers by hand
+//! (development only; it holds public keys, nothing secret).
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Peer {
+    pub device: String,
+    pub name: String,
+    pub class: String,
+    pub addrs: Vec<SocketAddr>,
+    pub key: [u8; 32],
+    pub same_network: bool,
+}
+
+pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+pub fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 { return None; }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+}
+
+/// Standard or URL-safe base64, padded or not.
+pub fn b64(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let (mut acc, mut bits) = (0u32, 0);
+    for c in s.bytes() {
+        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52,
+                          b'+' | b'-' => 62, b'/' | b'_' => 63, b'=' => break, b'\n' | b'\r' => continue, _ => return None } as u32;
+        acc = (acc << 6) | v; bits += 6;
+        if bits >= 8 { bits -= 8; out.push((acc >> bits) as u8); acc &= (1 << bits) - 1; }
+    }
+    Some(out)
+}
+
+pub fn config_dir() -> std::path::PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME").map(Into::into)
+        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
+        .join("luma-hop")
+}
+
+#[derive(Clone, Default)]
+pub struct Directory { peers: Arc<Mutex<Vec<Peer>>> }
+
+impl Directory {
+    pub fn set(&self, v: Vec<Peer>) { *self.peers.lock().unwrap() = v; }
+    pub fn list(&self) -> Vec<Peer> { self.peers.lock().unwrap().clone() }
+    pub fn find(&self, device: &str) -> Option<Peer> {
+        self.list().into_iter().find(|p| p.device == device || p.name.eq_ignore_ascii_case(device))
+    }
+    pub fn by_key(&self, key: &[u8; 32]) -> Option<Peer> { self.list().into_iter().find(|p| &p.key == key) }
+
+    /// Connect Sync's offers, else the hand-written file. Called at start and whenever Connect says the zone changed.
+    pub async fn refresh(&self, bus: Option<&zbus::Connection>) {
+        if let Some(bus) = bus {
+            if let Ok(reply) = bus.call_method(Some("org.projectluma.ConnectSync1"), "/org/projectluma/ConnectSync1",
+                                               Some("org.projectluma.ConnectSync1"), "HopPeers", &()).await {
+                if let Ok(json) = reply.body().deserialize::<String>() {
+                    self.set(from_connect(&json));
+                    return;
+                }
+            }
+        }
+        if let Ok(text) = std::fs::read_to_string(config_dir().join("peers.json")) {
+            self.set(from_file(&text));
+        }
+    }
+}
+
+/// Offers as Connect Sync's HopPeers returns them.
+pub fn from_connect(json: &str) -> Vec<Peer> {
+    #[derive(serde::Deserialize)]
+    struct P { device: String, name: String, #[serde(default)] class: String, addresses: Vec<String>, port: u16, key: String,
+               #[serde(default = "yes")] same_network: bool }
+    fn yes() -> bool { true }
+    let Ok(list) = serde_json::from_str::<Vec<P>>(json) else { return vec![] };
+    list.into_iter().filter_map(|p| {
+        let key: [u8; 32] = b64(&p.key)?.try_into().ok()?;
+        let addrs: Vec<SocketAddr> = p.addresses.iter().filter_map(|a| a.parse::<std::net::IpAddr>().ok())
+            .map(|ip| SocketAddr::new(ip, p.port)).collect();
+        Some(Peer { device: p.device, name: p.name, class: if p.class.is_empty() { "computer".into() } else { p.class },
+                    addrs, key, same_network: p.same_network })
+    }).collect()
+}
+
+/// `{"peers":[{"device","name","addr":"ip:port","key":"<hex>"}]}`
+pub fn from_file(text: &str) -> Vec<Peer> {
+    #[derive(serde::Deserialize)]
+    struct P { device: String, name: String, #[serde(default)] class: String, addr: String, key: String }
+    #[derive(serde::Deserialize)]
+    struct F { #[serde(default)] peers: Vec<P> }
+    let Ok(f) = serde_json::from_str::<F>(text) else { return vec![] };
+    f.peers.into_iter().filter_map(|p| Some(Peer {
+        addrs: vec![p.addr.parse().ok()?], key: unhex(&p.key)?.try_into().ok()?, device: p.device, name: p.name,
+        class: if p.class.is_empty() { "computer".into() } else { p.class }, same_network: true,
+    })).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn connect_and_file() {
+        let j = r#"[{"device":"d1","name":"Surface","class":"computer","addresses":["192.168.1.71","fe80::1"],"port":47130,
+                    "key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","expires":1,"same_network":false}]"#;
+        let p = super::from_connect(j);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].key.to_vec(), (0u8..32).collect::<Vec<_>>());
+        assert_eq!(p[0].addrs[0].to_string(), "192.168.1.71:47130");
+        assert!(!p[0].same_network);
+        let f = format!(r#"{{"peers":[{{"device":"d2","name":"Pi","addr":"192.168.1.228:47130","key":"{}"}},
+                         {{"device":"bad","name":"x","addr":"nope","key":"00"}}]}}"#, super::hex(&[7u8; 32]));
+        let p = super::from_file(&f);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].key, [7u8; 32]);
+    }
+}
