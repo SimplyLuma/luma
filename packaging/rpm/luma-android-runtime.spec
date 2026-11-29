@@ -222,6 +222,11 @@ update-desktop-database %{_datadir}/luma/desktop-overrides/applications >/dev/nu
 %{_unitdir}/luma-android-recover@.service
 
 %changelog
+* Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Android starts in the background at sign-in only once an Android app is
+  installed; launchers for the image's own apps no longer count. A fresh
+  system no longer holds about 1 GB at idle for an unused Android
+
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.118
 - The graphics watchdog re-reads only the two processes it already found
   while both live on, instead of walking every process every 2 s (~2% of a
