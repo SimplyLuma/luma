@@ -11,7 +11,7 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 package=gnome-remote-desktop
 srpm_name=gnome-remote-desktop-50.2-2.fc44.src.rpm
 srpm_url=https://kojipkgs.fedoraproject.org/packages/gnome-remote-desktop/50.2/2.fc44/src/gnome-remote-desktop-50.2-2.fc44.src.rpm
-srpm_sha256=2843b1b797791bcdeeed95eb141e0c538fd08ec5db9e37a61306d50fbc1f7da0
+srpm_sha256=2fe5e65c5f171b134f665c826def5ddbf0703fc231b144da5edf2a1779cb09d9
 
 for tool in cpio curl git mktemp podman rpm2cpio sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || {
