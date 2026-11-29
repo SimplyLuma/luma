@@ -74,7 +74,7 @@ should say both.
 
 | Route | Video | Audio | Input back-channel | Latency (measured) |
 |---|---|---|---|---|
-| Browser, Chromecast, Fire TV (WebRTC) | H.264 constrained baseline, or VP8; up to the sender's size | Opus | pointer, wheel, keys, touch, remote keys | headless Chromium, LAN loopback, 720p30: median 21–28 ms, p95 31–59 ms (VP8 and OpenH264); see src/luma-beam-web/README.md |
+| Browser, Chromecast, Fire TV (WebRTC) | H.264 constrained baseline, or VP8; up to the sender's size | Opus | pointer, wheel, keys, touch, remote keys | 720p30 to headless Chromium: median 21–43 ms, p95 36–73 ms (loopback, Dell over Wi-Fi, Pi 5); src/luma-beam-web/README.md |
 | Roku (HLS) | H.264 Main, 1 s GOP | AAC when an AAC encoder is installed | remote keys | segment-bound, 3–5 s |
 
 ## Building and testing

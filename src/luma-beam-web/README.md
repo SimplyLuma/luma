@@ -168,3 +168,13 @@ removed. The gateway validates and clamps them (`inputs.py`) and prints them as
   headless Chromium (Playwright) in one container: joins with the code, measures
   capture-to-display latency from the probe source, checks a click and a key arrive
   as input events and that a wrong code is refused.
+
+Measured capture-to-display latency (probe source, 1280x720 at 30 fps, headless
+Chromium receiver, clock offset from the data-channel ping), 29 November 2026:
+
+| Sender | Path | Encoder | Median | p95 |
+|---|---|---|---|---|
+| luma-build container | loopback | vp8enc | 21–28 ms | 31–59 ms |
+| luma-build container | loopback | openh264enc | 23 ms | 36 ms |
+| Dell XPS (x86_64), Wi-Fi | LAN to luma-build | openh264enc | 30 ms | 40 ms |
+| Raspberry Pi 5 (aarch64) | LAN to luma-build | openh264enc | 43 ms | 73 ms |
