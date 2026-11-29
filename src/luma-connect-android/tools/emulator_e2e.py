@@ -52,14 +52,14 @@ def step(name, ok, detail=''):
     return ok
 
 
-def wait(events, kind, timeout=20):
+def wait(events, kind, timeout=20, match=lambda event: True):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             event = events.get(timeout=max(.1, deadline - time.monotonic()))
         except queue.Empty:
             break
-        if event[0] == kind:
+        if event[0] == kind and match(event):
             return event
     return None
 
@@ -141,7 +141,10 @@ def main():
 
             if mirrored:
                 receipt = call(directory, fingerprint, 'notifications.act', {'key': mirrored['key'], 'action': 'dismiss'})
-                removed = wait(events, 'notification', timeout=15)
+                # Other apps' notifications may post meanwhile; wait for this key's removal.
+                removed = wait(events, 'notification', timeout=15,
+                               match=lambda event: event[1].get('op') == 'remove' and event[1].get('key') == mirrored['key'])
+                if removed is None: print('  events seen instead:', [event[1].get('op') for event in list(events.queue)][:8])
                 results.append(step('desktop dismisses phone notification (notifications.act)',
                                     receipt['result'] == {'state': 'complete'} and removed is not None and removed[1].get('op') == 'remove',
                                     json.dumps(receipt)))
