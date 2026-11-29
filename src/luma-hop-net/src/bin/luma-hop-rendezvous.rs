@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! luma-hop-rendezvous --listen [::]:3478 --admit FILE [--relay-ports 40000-40199 | --no-relay] [--relay-rate BYTES]
-//! Reflector on the listen port and the next one, sealed-signal mailbox, and relay sessions.
-use luma_hop_net::rendezvous::{parse_admit_file, run, RvConfig};
+//! luma-hop-rendezvous --listen [::]:3478 --reflector-only
+//! Reflector on the listen port and the next one, sealed-signal mailbox, and relay sessions; or the
+//! reflector alone, rate limited and without amplification (`rendezvous::run_reflector`).
+use luma_hop_net::rendezvous::{parse_admit_file, run, run_reflector, RvConfig};
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).format_timestamp_millis().init();
     let mut listen = "[::]:3478".to_string();
@@ -12,7 +14,8 @@ async fn main() {
     let mut rate = 4u64 << 20;
     let a: Vec<String> = std::env::args().skip(1).collect();
     let no_relay = a.iter().any(|x| x == "--no-relay");
-    let a: Vec<String> = a.into_iter().filter(|x| {
+    let reflector_only = a.iter().any(|x| x == "--reflector-only");
+    let a: Vec<String> = a.into_iter().filter(|x| x != "--reflector-only").filter(|x| {
         if x == "--no-relay" {
             ports = (0, 0);
             false
@@ -30,10 +33,17 @@ async fn main() {
             }
             ("--relay-rate", Some(v)) => rate = v.parse().expect("bytes a second"),
             _ => {
-                eprintln!("usage: luma-hop-rendezvous --listen ADDR --admit FILE [--relay-ports LO-HI] [--relay-rate BYTES]");
+                eprintln!("usage: luma-hop-rendezvous --listen ADDR (--reflector-only | --admit FILE [--relay-ports LO-HI | --no-relay] [--relay-rate BYTES])");
                 std::process::exit(2);
             }
         }
+    }
+    if reflector_only {
+        if let Err(e) = run_reflector(listen.parse().expect("--listen")).await {
+            eprintln!("luma-hop-rendezvous: {e}");
+            std::process::exit(1);
+        }
+        return;
     }
     let admit = admit.unwrap_or_else(|| {
         eprintln!("--admit FILE is required");

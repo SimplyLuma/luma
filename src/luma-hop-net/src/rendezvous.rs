@@ -8,7 +8,8 @@ use crate::node::verify_msg;
 use crate::stun::{self, Msg};
 use std::collections::HashMap;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::UdpSocket;
@@ -112,6 +113,136 @@ pub async fn run(cfg: RvConfig) -> io::Result<()> {
     }
 }
 
+// Reflector-only limits: answers a second per source (an IPv4 address or an IPv6 /64), its burst, all
+// sources together, and how many sources are tracked at once (about 3 MB at the cap).
+const SOURCE_RATE: f32 = 5.0;
+const SOURCE_BURST: f32 = 20.0;
+const GLOBAL_RATE: f64 = 2000.0;
+const MAX_SOURCES: usize = 65_536;
+const COUNTERS_EVERY: Duration = Duration::from_secs(3600);
+
+/// Per-source and global token buckets for the reflector.
+pub struct Limiter {
+    per: HashMap<IpAddr, (f32, Instant)>,
+    global: f64,
+    at: Instant,
+}
+
+impl Default for Limiter {
+    fn default() -> Self {
+        Limiter { per: HashMap::new(), global: GLOBAL_RATE, at: Instant::now() }
+    }
+}
+
+impl Limiter {
+    fn source(ip: IpAddr) -> IpAddr {
+        match ip {
+            IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none() => {
+                let s = v6.segments();
+                IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+            }
+            IpAddr::V6(v6) => IpAddr::V4(v6.to_ipv4_mapped().unwrap()),
+            v4 => v4,
+        }
+    }
+
+    /// Whether one more answer to `ip` is allowed now.
+    pub fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
+        self.global = (self.global + now.duration_since(self.at).as_secs_f64() * GLOBAL_RATE).min(GLOBAL_RATE);
+        self.at = now;
+        if self.global < 1.0 {
+            return false;
+        }
+        let ip = Self::source(ip);
+        if !self.per.contains_key(&ip) && self.per.len() >= MAX_SOURCES {
+            self.prune(now);
+            if self.per.len() >= MAX_SOURCES {
+                return false;
+            }
+        }
+        let e = self.per.entry(ip).or_insert((SOURCE_BURST, now));
+        e.0 = (e.0 + now.duration_since(e.1).as_secs_f32() * SOURCE_RATE).min(SOURCE_BURST);
+        e.1 = now;
+        if e.0 < 1.0 {
+            return false;
+        }
+        e.0 -= 1.0;
+        self.global -= 1.0;
+        true
+    }
+
+    /// Forgets sources whose bucket is full again (idle for a whole burst).
+    pub fn prune(&mut self, now: Instant) {
+        let full = Duration::from_secs_f32(SOURCE_BURST / SOURCE_RATE);
+        self.per.retain(|_, (_, t)| now.duration_since(*t) < full);
+    }
+}
+
+#[derive(Default)]
+struct Counters {
+    answered: AtomicU64,
+    limited: AtomicU64,
+    short: AtomicU64,
+    ignored: AtomicU64,
+}
+
+/// A reflector and nothing else (`--reflector-only`): STUN Binding on the listen port and the next one.
+/// No mailbox, no relay, no admission list. Abuse limits: a request shorter than its answer gets none (no
+/// byte amplification; Luma clients pad theirs, `stun::binding_request`), each source gets `SOURCE_RATE`
+/// answers a second (burst `SOURCE_BURST`), all sources together `GLOBAL_RATE`. It never logs an address,
+/// only hourly totals.
+pub async fn run_reflector(listen: SocketAddr) -> io::Result<()> {
+    let main = bind(listen).await?;
+    let alt = bind(SocketAddr::new(listen.ip(), listen.port() + 1)).await?;
+    log::info!("reflector on ports {} and {}", listen.port(), listen.port() + 1);
+    let lim = Arc::new(Mutex::new(Limiter::default()));
+    let c = Arc::new(Counters::default());
+    let (lim2, c2) = (lim.clone(), c.clone());
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(COUNTERS_EVERY);
+        every.tick().await;
+        loop {
+            every.tick().await;
+            let sources = {
+                let mut l = lim2.lock().unwrap();
+                l.prune(Instant::now());
+                l.per.len()
+            };
+            log::info!(
+                "last hour: answered {}, rate-limited {}, shorter than the answer {}, not a Binding request {}; sources tracked {sources}",
+                c2.answered.swap(0, Relaxed),
+                c2.limited.swap(0, Relaxed),
+                c2.short.swap(0, Relaxed),
+                c2.ignored.swap(0, Relaxed)
+            );
+        }
+    });
+    tokio::spawn(reflect(alt, lim.clone(), c.clone()));
+    reflect(main, lim, c).await;
+    Ok(())
+}
+
+async fn reflect(sock: UdpSocket, lim: Arc<Mutex<Limiter>>, c: Arc<Counters>) {
+    let mut buf = [0u8; 576];
+    loop {
+        let Ok((n, from)) = sock.recv_from(&mut buf).await else { continue };
+        let Some(r) = binding_response(&buf[..n], from) else {
+            c.ignored.fetch_add(1, Relaxed);
+            continue;
+        };
+        if r.len() > n {
+            c.short.fetch_add(1, Relaxed);
+            continue;
+        }
+        if !lim.lock().unwrap().allow(from.ip(), Instant::now()) {
+            c.limited.fetch_add(1, Relaxed);
+            continue;
+        }
+        c.answered.fetch_add(1, Relaxed);
+        let _ = sock.send_to(&r, from).await;
+    }
+}
+
 async fn bind(addr: SocketAddr) -> io::Result<UdpSocket> {
     UdpSocket::from_std(bind_std(addr)?)
 }
@@ -144,6 +275,7 @@ fn error(m: &Msg, code: u16, why: &str) -> Msg {
 
 async fn handle(cfg: &Arc<RvConfig>, state: &Arc<Mutex<RvState>>, sock: &Arc<UdpSocket>, from: SocketAddr, m: &Msg) -> Option<Msg> {
     match (m.method, m.class) {
+        (stun::BINDING, stun::CLASS_REQUEST) if m.encode().len() < stun::MAX_BINDING_ANSWER => None,
         (stun::BINDING, stun::CLASS_REQUEST) => Some(Msg::new(stun::BINDING, stun::CLASS_SUCCESS, m.txid).with(stun::ATTR_XOR_MAPPED, stun::xor_addr(from, &m.txid))),
         (stun::REGISTER, stun::CLASS_REQUEST) => {
             let key = PeerKey(m.get32(stun::ATTR_KEY)?);
@@ -287,5 +419,34 @@ async fn relay_port(cfg: Arc<RvConfig>, state: Arc<Mutex<RvState>>, ticket: [u8;
         if let Some(r) = state.lock().unwrap().relays.get_mut(&ticket) {
             r.seen = now;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limiter_per_source_and_ipv6_prefix() {
+        let mut l = Limiter::default();
+        let t = Instant::now();
+        let a: IpAddr = "203.0.113.7".parse().unwrap();
+        assert_eq!((0..40).filter(|_| l.allow(a, t)).count(), SOURCE_BURST as usize);
+        assert!(l.allow("203.0.113.8".parse().unwrap(), t));
+        // One second later the source has SOURCE_RATE more.
+        assert_eq!((0..40).filter(|_| l.allow(a, t + Duration::from_secs(1))).count(), SOURCE_RATE as usize);
+        // Addresses inside one IPv6 /64 share a bucket.
+        let n = (0..40u16).filter(|i| l.allow(format!("2001:db8:1:2::{i:x}").parse().unwrap(), t)).count();
+        assert_eq!(n, SOURCE_BURST as usize);
+    }
+
+    #[test]
+    fn no_answer_longer_than_the_request() {
+        let from: SocketAddr = "[2001:db8::1]:4000".parse().unwrap();
+        let bare = Msg::new(stun::BINDING, stun::CLASS_REQUEST, [1; 12]).encode();
+        assert!(binding_response(&bare, from).unwrap().len() > bare.len());
+        let padded = stun::binding_request([1; 12]);
+        assert_eq!(padded.len(), stun::MAX_BINDING_ANSWER);
+        assert!(binding_response(&padded, from).unwrap().len() <= padded.len());
     }
 }

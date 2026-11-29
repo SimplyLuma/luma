@@ -20,6 +20,11 @@ const RELAY_AFTER: Duration = Duration::from_millis(1500);
 /// After the first working path, how long to wait for a better route class before dialling.
 const BETTER_ROUTE_GRACE: Duration = Duration::from_millis(200);
 const SETUP_TIMEOUT: Duration = Duration::from_secs(15);
+/// With no relay, how long after the offer an answered session may look for a direct path. Checks run every
+/// 100 ms for the first 3 s; a hole that hasn't opened by then won't.
+const DIRECT_GIVE_UP: Duration = Duration::from_secs(6);
+const REFLECTOR_LOOKUP_EVERY: Duration = Duration::from_secs(600);
+const REFLECTOR_RETRY: Duration = Duration::from_secs(30);
 const REGISTER_EVERY: Duration = Duration::from_secs(20);
 const SIGNAL_MAX_AGE_MS: u64 = 60_000;
 const REGISTER_CONTEXT: &[u8] = b"luma-hop-register-v1";
@@ -29,8 +34,13 @@ const RELAY_CONTEXT: &[u8] = b"luma-hop-relay-v1";
 pub struct Config {
     /// UDP port of the shared socket; 0 picks one.
     pub port: u16,
-    /// The rendezvous (signals, reflector and relay), `host:port` of its UDP socket.
+    /// The rendezvous (signals, reflector and relay), `host:port` of its UDP socket. When set it is also
+    /// the reflector and `reflector` is not used.
     pub rendezvous: Option<SocketAddr>,
+    /// The address-check reflector (STUN Binding on this port and the next), `host:port`, looked up again
+    /// every 10 minutes and on network changes. Default: Luma's, `DEFAULT_REFLECTOR`. Signals then travel
+    /// over another channel (`Node::signal_channel`, Connect Sync's live relay in production).
+    pub reflector: Option<String>,
     /// Opaque account tag the rendezvous admits by (ADR-054 account; HMAC of the account id in production).
     pub account: [u8; 32],
     /// Ask the router for a port mapping (PCP, NAT-PMP, UPnP-IGD).
@@ -44,8 +54,40 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { port: 0, rendezvous: None, account: [0; 32], port_mapping: true, relay: true, direct: true }
+        Config { port: 0, rendezvous: None, reflector: Some(DEFAULT_REFLECTOR.into()), account: [0; 32], port_mapping: true, relay: true, direct: true }
     }
+}
+
+/// Luma's address-check reflector, on the Hub. It answers only padded STUN Binding requests, rate limited.
+/// Hop has no Luma relay: devices that can't reach each other directly get `Unreachable::NoDirectRoute`.
+pub const DEFAULT_REFLECTOR: &str = "hub.simplyluma.com:3478";
+
+/// Why `connect` found no route. `unreachable(&err)` reads it back from the `io::Error`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unreachable {
+    /// The device didn't answer the offer: it is off, asleep, offline, or Hop is off there.
+    NoAnswer,
+    /// The device answered, but no direct path works between the two networks (both NATs map per
+    /// destination, or a firewall drops UDP), and there is no relay. Say: "Can't reach <device> directly
+    /// from this network."
+    NoDirectRoute,
+}
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Unreachable::NoAnswer => "the device didn't answer",
+            Unreachable::NoDirectRoute => "can't reach the device directly from this network",
+        })
+    }
+}
+
+impl std::error::Error for Unreachable {}
+
+/// The `Unreachable` reason inside an error from `Node::connect`, if that is why it failed.
+pub fn unreachable(e: &io::Error) -> Option<Unreachable> {
+    e.get_ref()?.downcast_ref::<Unreachable>().copied()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -105,6 +147,7 @@ struct Peer {
 
 enum Pending {
     Register,
+    Reflect1,
     Reflect2,
     Check { peer: PeerKey, addr: SocketAddr, sent: Instant },
     RelayOpen { peer: PeerKey },
@@ -156,6 +199,8 @@ struct Inner {
     endpoint: quinn::Endpoint,
     state: Mutex<State>,
     signal_out: Mutex<Option<mpsc::UnboundedSender<(PeerKey, Vec<u8>)>>>,
+    /// The reflector's resolved address and when it was last looked up.
+    reflector: Mutex<(Option<SocketAddr>, Option<Instant>)>,
 }
 
 #[derive(Clone)]
@@ -216,7 +261,7 @@ impl Node {
             Arc::new(HopSocket(shared.clone())),
             Arc::new(quinn::TokioRuntime),
         )?;
-        let inner = Arc::new(Inner { id, trust, cfg, shared, endpoint, state: Mutex::new(State::default()), signal_out: Mutex::new(None) });
+        let inner = Arc::new(Inner { id, trust, cfg, shared, endpoint, state: Mutex::new(State::default()), signal_out: Mutex::new(None), reflector: Mutex::new((None, None)) });
         refresh_host(&inner);
         let w = Arc::downgrade(&inner);
         tokio::spawn(control_loop(w.clone(), ctl_rx));
@@ -308,8 +353,17 @@ impl Node {
                     None => Duration::from_millis(250),
                 }
             };
+            let answered = inner.state.lock().unwrap().peers[&peer].session.map(|s| s.answered).unwrap_or(false);
+            let relay = inner.cfg.relay && inner.cfg.rendezvous.is_some();
+            if answered && !relay && start.elapsed() > DIRECT_GIVE_UP {
+                return Err(io::Error::new(io::ErrorKind::HostUnreachable, Unreachable::NoDirectRoute));
+            }
             if start.elapsed() > SETUP_TIMEOUT {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "no route to the device"));
+                return Err(if answered {
+                    io::Error::new(io::ErrorKind::HostUnreachable, Unreachable::NoDirectRoute)
+                } else {
+                    io::Error::new(io::ErrorKind::TimedOut, Unreachable::NoAnswer)
+                });
             }
             let _ = tokio::time::timeout(wait, changed.notified()).await;
         };
@@ -430,7 +484,19 @@ fn refresh_host(inner: &Inner) -> bool {
 }
 
 fn register(inner: &Inner) {
-    let Some(rv) = inner.cfg.rendezvous else { return };
+    let Some(rv) = inner.cfg.rendezvous else {
+        // No rendezvous: ask the reflector on both ports (the second tells symmetric NAT apart).
+        let Some(refl) = inner.reflector.lock().unwrap().0 else { return };
+        let (tx1, tx2) = (keys::random(), keys::random());
+        {
+            let mut st = inner.state.lock().unwrap();
+            st.pending.insert(tx1, Pending::Reflect1);
+            st.pending.insert(tx2, Pending::Reflect2);
+        }
+        inner.shared.send_raw(refl, &stun::binding_request(tx1));
+        inner.shared.send_raw(SocketAddr::new(refl.ip(), refl.port() + 1), &stun::binding_request(tx2));
+        return;
+    };
     let tx = keys::random();
     let m = Msg::new(stun::REGISTER, stun::CLASS_REQUEST, tx)
         .with(stun::ATTR_KEY, inner.id.public().0.to_vec())
@@ -447,7 +513,7 @@ fn register(inner: &Inner) {
     inner.shared.send_raw(rv, &m.encode());
     // A second reflector port tells endpoint-independent mapping from symmetric NAT.
     let alt = SocketAddr::new(rv.ip(), rv.port() + 1);
-    inner.shared.send_raw(alt, &Msg::new(stun::BINDING, stun::CLASS_REQUEST, tx2).encode());
+    inner.shared.send_raw(alt, &stun::binding_request(tx2));
 }
 
 pub fn sign_msg(id: &Identity, context: &[u8], m: Msg) -> Msg {
@@ -653,6 +719,15 @@ fn on_response(inner: &Inner, from: SocketAddr, m: &Msg) {
                 log::warn!("rendezvous refused registration");
             }
         }
+        Pending::Reflect1 => {
+            if let Some(a) = m.get(stun::ATTR_XOR_MAPPED).and_then(|v| stun::parse_xor_addr(v, &m.txid)) {
+                if st.srflx != Some(a) {
+                    log::info!("reflexive address {a}");
+                }
+                st.srflx = Some(a);
+                st.registered = Some(Instant::now());
+            }
+        }
         Pending::Reflect2 => {
             st.srflx2 = m.get(stun::ATTR_XOR_MAPPED).and_then(|v| stun::parse_xor_addr(v, &m.txid));
         }
@@ -762,6 +837,36 @@ async fn tick_loop(w: Weak<Inner>) {
         // registration would otherwise leave this device unreachable for 20 s).
         let registered = inner.state.lock().unwrap().registered.map(|t| now.duration_since(t) < REGISTER_EVERY + Duration::from_secs(5)).unwrap_or(false);
         let every = if registered { REGISTER_EVERY } else { Duration::from_secs(1) };
+        if inner.cfg.rendezvous.is_none() {
+            if let Some(name) = inner.cfg.reflector.clone() {
+                let mut r = inner.reflector.lock().unwrap();
+                let due = match r.1 {
+                    None => true,
+                    Some(t) => now.duration_since(t) > if r.0.is_some() { REFLECTOR_LOOKUP_EVERY } else { REFLECTOR_RETRY },
+                };
+                if due {
+                    r.1 = Some(now);
+                    let w2 = w.clone();
+                    tokio::spawn(async move {
+                        let found = tokio::net::lookup_host(name.as_str()).await.ok().map(|a| a.collect::<Vec<_>>()).unwrap_or_default();
+                        // IPv4 first: the reflexive IPv4 address is the one hole punching needs.
+                        let pick = found.iter().find(|a| a.is_ipv4()).or(found.first()).copied();
+                        let Some(inner) = w2.upgrade() else { return };
+                        let fresh = {
+                            let mut r = inner.reflector.lock().unwrap();
+                            let fresh = pick.is_some() && r.0 != pick;
+                            if pick.is_some() {
+                                r.0 = pick;
+                            }
+                            fresh
+                        };
+                        if fresh {
+                            register(&inner);
+                        }
+                    });
+                }
+            }
+        }
         if now.duration_since(last_register) > every {
             last_register = now;
             register(&inner);
@@ -863,6 +968,8 @@ fn open_relay(inner: &Inner, peer: PeerKey) {
 
 fn network_changed(inner: &Inner) {
     refresh_host(inner);
+    // Look the reflector up again on the new network (the next tick does it).
+    inner.reflector.lock().unwrap().1 = None;
     register(inner);
     let peers: Vec<PeerKey> = {
         let mut st = inner.state.lock().unwrap();
