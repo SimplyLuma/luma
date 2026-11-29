@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+# Beam route descriptor (docs/beam/routes.md section 1), installed to /usr/share/luma-nearbyd/routes/.
+[Route]
+Name=airplay
+BusName=org.projectluma.Beam1.Route.airplay
+Exec=/usr/libexec/luma-cast/luma-cast-airplay
+Direction=out
+Class=media
+Priority=40
+Protocols=airplay
+Modes=media

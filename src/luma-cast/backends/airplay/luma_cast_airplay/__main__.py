@@ -5,7 +5,7 @@
 Run standalone for diagnostics:
 
     python3 -m luma_cast_airplay --discover        # list receivers, then exit
-    python3 -m luma_cast_airplay --serve           # run as the backend service
+    python3 -m luma_cast_airplay [--serve]         # run as the backend service
 
 As the backend service it implements ``org.projectluma.Cast1.Backend``
 (docs/architecture/luma-cast-backends.md) on the session bus. Codes a receiver
@@ -49,7 +49,7 @@ def _discover(timeout: float) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="luma-cast-airplay")
     parser.add_argument("--discover", action="store_true", help="list receivers and exit")
-    parser.add_argument("--serve", action="store_true", help="run as backend service")
+    parser.add_argument("--serve", action="store_true", help="run as backend service (the default)")
     parser.add_argument("--timeout", type=float, default=4.0)
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
@@ -61,12 +61,9 @@ def main(argv=None) -> int:
 
     if args.discover:
         return _discover(args.timeout)
-    if args.serve:
-        from .dbus_service import run_service
+    from .dbus_service import run_service
 
-        return run_service()
-    parser.print_help()
-    return 1
+    return run_service()
 
 
 if __name__ == "__main__":

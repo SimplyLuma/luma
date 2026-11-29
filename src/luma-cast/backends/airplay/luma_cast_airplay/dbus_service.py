@@ -22,12 +22,14 @@ channel, `/play`) is shared with `tools/airplay_probe.py`. It runs on an
 asyncio loop in a worker thread; everything that touches D-Bus is marshalled
 back to the GLib main loop.
 
-The screen is presented through the counsel-safe `/play` route
-(`presenter.py`). The core's H.264 is repackaged as CMAF parts of a
-low-latency HLS stream, served from this computer to the receiver only, and
-the receiver's player is pointed at it with `POST /play`. There is no FairPlay
-and no mirroring protocol. The package is held out of images pending counsel
-either way.
+Media sessions (options `purpose` = `media`, the Beam `media` mode) run on
+pyatv (`atv.py`): HAP PIN pairing or transient pair-verify, `/play` for video
+URLs and AirPlay 2 / RAOP for audio URLs, with MediaControl and MediaStatus.
+
+Showing the screen is gated with the mirror path (LUMA_CAST_AIRPLAY_MIRROR=1,
+off in shipped builds): the core's H.264 is repackaged as CMAF parts of a
+low-latency HLS stream served to the receiver only and played with `POST /play`
+(`presenter.py`, hand-written `session.py`). There is no FairPlay anywhere.
 
 Environment for tests only (ignored unless LUMA_CAST_AIRPLAY_TESTING=1):
 
@@ -50,10 +52,22 @@ CODE_ATTEMPTS = 3
 PROMPT_TIMEOUT_S = 120
 
 TESTING = os.environ.get("LUMA_CAST_AIRPLAY_TESTING") == "1"
+# Screen sources (the /play LL-HLS presenter and type-110 mirroring) stay behind the mirror gate.
+MIRROR = os.environ.get("LUMA_CAST_AIRPLAY_MIRROR") == "1"
+CREDENTIAL_PREFIX = "pyatv:"
+
+
+def media_kind(mime: str, caps) -> str:
+    """How a media URI is played: "audio" (AirPlay 2 / RAOP) or "video" (/play)."""
+    if mime.startswith("audio/") and caps.supports_audio:
+        return "audio"
+    return "video"
 
 
 def endpoint_info(receiver) -> dict:
     """Backend-contract endpoint dictionary for one discovered receiver."""
+    from .info import identifiers_for
+
     caps = receiver.caps
     txt = receiver.txt
     model = receiver.model or ""
@@ -66,10 +80,12 @@ def endpoint_info(receiver) -> dict:
         "model": model,
         "manufacturer": txt.get("manufacturer", "Apple" if model.lower().startswith(("appletv", "audioaccessory")) else ""),
         "kind": kind,
-        "sources": ["screen", "display", "app"],
+        "sources": ["screen", "display", "app", "media"] if MIRROR else ["media"],
         "audio": bool(caps.can_play_audio),
-        # /play presentation is a player about 1-2 s behind (ADR-034).
-        "latency-class": "buffered",
+        # /play and AirPlay 2 audio are players seconds behind (ADR-034).
+        "high-latency": True,
+        "latency-class": "high",
+        "identifiers": identifiers_for({}, txt),
         # AirPlay 2 TVs may ask for a code even when they advertise transient pairing.
         "may-ask-for-code": True,
     }
@@ -106,11 +122,20 @@ def _make_classes():
             self.prompt_count = 0
             self.task = None
             self.presenter = None
+            self.media_mode = options.get("purpose") == "media"
+            self.credentials_text: Optional[str] = None
+            self.player = None
+            self.player_kind = ""
 
         # -- helper hooks (GLib thread) ---------------------------------------------------
 
         def on_connect(self) -> None:
-            self.task = asyncio.run_coroutine_threadsafe(self._run(), self.backend.aloop)
+            if self.media_mode:
+                self.task = asyncio.run_coroutine_threadsafe(self._run_media(), self.backend.aloop)
+            elif not MIRROR:
+                self.ended("unsupported-source", "AirPlay carries media here; showing the screen is not enabled")
+            else:
+                self.task = asyncio.run_coroutine_threadsafe(self._run(), self.backend.aloop)
 
         def on_submit_auth(self, prompt_id: str, response: Dict[str, Any]) -> None:
             future = self.prompt_future
@@ -173,6 +198,89 @@ def _make_classes():
                 on_main(lambda s=stats: self.stats({"sent-bitrate": 0, "receiver-latency-ms": 1500,
                                                     "frames-dropped": 0}) if s else None)
 
+        # -- media (Beam media mode, pyatv) ------------------------------------------------
+
+        def on_load_media(self, media: Dict[str, Any]) -> None:
+            from urllib.parse import urlparse
+
+            if not self.media_mode or self.state not in ("connected", "streaming"):
+                raise DBusError("Unavailable", "LoadMedia is only valid for a connected media session")
+            uri = str(media.get("uri", ""))
+            if urlparse(uri).scheme not in ("http", "https"):
+                raise DBusError("InvalidArgs", "media URIs must be http or https")
+            receiver = self.receiver_record
+            mime = str(media.get("mime-type") or "")
+            kind = media_kind(mime, receiver.caps)
+            if kind == "video" and not receiver.caps.supports_hls_video and not receiver.caps.supports_audio:
+                raise DBusError("NotSupported", "this receiver plays neither video nor audio URLs")
+            title = str(media.get("title") or "")
+            position = float(media.get("position", 0) or 0)
+            _LOGGER.info("session %d: loading %s media (%s)", self.number, kind, mime or "unknown type")
+            self._close_player()
+            self.set_state("connected")
+            self.media_status({"state": "buffering"})
+            asyncio.run_coroutine_threadsafe(self._play_media(kind, uri, title, position), self.backend.aloop)
+
+        async def _play_media(self, kind: str, uri: str, title: str, position: float) -> None:
+            from . import atv
+
+            receiver = self.receiver_record
+
+            def status(update: Dict[str, Any]) -> None:
+                def apply():
+                    if self.state == "ended" or player is not self.player:
+                        return
+                    if update.get("state") == "playing" and self.state == "connected":
+                        self.set_state("streaming")
+                    self.media_status(update)
+                on_main(apply)
+            if kind == "audio":
+                player = atv.AudioStream(receiver.host, receiver.name, receiver.port, receiver.txt,
+                                         self.credentials_text, status)
+                run = player.play(uri, title, self.backend.storage)
+            else:
+                player = atv.MediaPlayer(receiver.host, receiver.port, receiver.txt, self.credentials_text, status)
+                run = player.play(uri, position)
+            self.player, self.player_kind = player, kind
+            try:
+                await run
+                _LOGGER.info("session %d: media finished", self.number)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:  # noqa: BLE001 - a failed load keeps the session
+                _LOGGER.warning("session %d: playing media failed: %s: %s", self.number, type(error).__name__, error)
+            if self.player is player:
+                on_main(lambda: self.state != "ended" and self.media_status({"state": "idle"}))
+
+        def on_media_control(self, action: str, arguments: Dict[str, Any]) -> None:
+            player = self.player
+            if player is None:
+                raise DBusError("Unavailable", "nothing is playing")
+            if action == "stop":
+                self._close_player()
+                self.media_status({"state": "idle"})
+                return
+            audio = self.player_kind == "audio"
+            if action == "play":
+                call = player.resume() if audio else player.set_rate(1.0)
+            elif action == "pause":
+                call = player.pause() if audio else player.set_rate(0.0)
+            elif action == "seek" and not audio:
+                call = player.seek(float(arguments.get("position", 0)))
+            elif action == "volume" and audio:
+                call = player.set_volume(float(arguments.get("level", 0.0)))
+            else:
+                raise DBusError("NotSupported", f"{action} is not available for AirPlay {self.player_kind}")
+            _LOGGER.info("session %d: media %s %s", self.number, action, arguments or "")
+            future = asyncio.run_coroutine_threadsafe(call, self.backend.aloop)
+            future.add_done_callback(lambda f: f.exception() and _LOGGER.warning(
+                "session %d: %s failed: %s", self.number, action, f.exception()))
+
+        def _close_player(self) -> None:
+            player, self.player = self.player, None
+            if player is not None:
+                self.backend.aloop.call_soon_threadsafe(player.close)
+
         def on_update_stream(self, stream: Dict[str, Any]) -> None:
             if str(stream.get("video", {}).get("codec", "h264")) != "h264":
                 raise DBusError("NotSupported", "AirPlay presentation carries H.264 only")
@@ -191,6 +299,7 @@ def _make_classes():
             _LOGGER.info("session %d ended (%s): %s", self.number, code or "clean", message)
             if self.task is not None and not self.task.done():
                 self.backend.aloop.call_soon_threadsafe(self.task.cancel)
+            self._close_player()
             presenter, self.presenter = self.presenter, None
             if presenter is not None:
                 threading.Thread(target=presenter.stop, name="airplay-present-stop", daemon=True).start()
@@ -218,6 +327,69 @@ def _make_classes():
             finally:
                 self.prompt_future = None
                 on_main(lambda: self.set_state("connecting") if self.state == "waiting" else None)
+
+        async def _run_media(self) -> None:
+            """Pair (PIN, stored or transient) and check the receiver accepts us; media loads later."""
+            from . import atv
+            from .info import pairing_for
+            from .features import parse_flags
+
+            receiver = self.receiver_record
+            if receiver is None:
+                self._end_from_worker("no-answer", "the receiver is no longer present")
+                return
+            store = self.backend.credentials
+            stored = store.load(self.endpoint_id) or ""
+            credentials = stored[len(CREDENTIAL_PREFIX):] if stored.startswith(CREDENTIAL_PREFIX) else None
+            if stored and credentials is None:
+                store.forget(self.endpoint_id)  # written by the earlier hand-written pairing
+            flags = parse_flags(receiver.txt.get("flags", receiver.txt.get("sf", "0x0")))
+            needs_pin = pairing_for(flags) != "none"
+            paired = False
+            while True:
+                try:
+                    if credentials is None and needs_pin:
+                        raise atv.NeedsPairing("the receiver asks for a code")
+                    await atv.verify(receiver.host, receiver.port, receiver.txt, credentials)
+                    break
+                except atv.NeedsPairing as error:
+                    if credentials is not None:
+                        _LOGGER.info("%s: stored pairing refused (%s); asking for a new code", receiver.name, error)
+                        store.forget(self.endpoint_id)
+                        credentials, needs_pin = None, True
+                        continue
+                    if paired:
+                        self._end_from_worker("backend-failed", f"the receiver refused the new pairing: {error}")
+                        return
+                    if not needs_pin:
+                        _LOGGER.info("%s: transient pairing refused (%s); asking for a code", receiver.name, error)
+                        needs_pin = True
+                        continue
+                    config = atv.make_config(receiver.host, receiver.name, receiver.port, receiver.txt)
+                    try:
+                        credentials = await atv.pair_with_pin(config, self.backend.storage, self._ask_for_code,
+                                                              CODE_ATTEMPTS)
+                    except PromptCancelled:
+                        self._end_from_worker("", "pairing cancelled")
+                        return
+                    except asyncio.TimeoutError:
+                        self._end_from_worker("no-answer", "no code entered or no answer from the receiver")
+                        return
+                    except atv.WrongCode as wrong:
+                        self._end_from_worker("code-rejected", str(wrong))
+                        return
+                    store.save(self.endpoint_id, CREDENTIAL_PREFIX + credentials)
+                    paired, needs_pin = True, False
+                except (OSError, ConnectionError, asyncio.TimeoutError) as error:
+                    self._end_from_worker("no-answer", f"cannot reach {receiver.host}: {error}")
+                    return
+                except Exception as error:  # noqa: BLE001 - every failure must end the session cleanly
+                    _LOGGER.exception("session %d failed", self.number)
+                    self._end_from_worker("backend-failed", f"{type(error).__name__}: {error}")
+                    return
+            self.credentials_text = credentials
+            details = {"name": receiver.name, "render-latency-ms": 2000}
+            on_main(lambda: self.state != "ended" and self.connected(details))
 
         async def _connect_once(self, credentials, retry: bool):
             from .session import PlaySession
@@ -315,6 +487,7 @@ def _make_classes():
             self.receivers: Dict[str, object] = {}
             self.discovery = None
             self.static = False
+            self._storage = None
             self.aloop = asyncio.new_event_loop()
             threading.Thread(target=self.aloop.run_forever, name="airplay-protocol", daemon=True).start()
             if TESTING:
@@ -326,9 +499,31 @@ def _make_classes():
                     self._found_main(receiver)
                     self.static = True
 
+        @property
+        def storage(self):
+            """pyatv settings storage (in memory; pairings live in the keyring)."""
+            if self._storage is None:
+                from pyatv.storage.memory_storage import MemoryStorage
+
+                self._storage = MemoryStorage()
+            return self._storage
+
         def capabilities(self) -> Dict[str, Any]:
-            return {"transports": ["fd"], "video-codecs": ["h264"], "audio-codecs": [], "media": False,
-                    "needs-wifi-direct": False}
+            return {"transports": ["fd"] if MIRROR else [], "video-codecs": ["h264"] if MIRROR else [],
+                    "audio-codecs": ["pcm"], "media": True, "needs-wifi-direct": False}
+
+        def on_probe(self, endpoint_id: str, options: Dict[str, Any], reply) -> None:
+            from luma_cast_backend import netprobe
+
+            from . import info
+
+            receiver = self.receivers.get(endpoint_id)
+            if receiver is None:
+                reply({"ready": False, "reason": "unreachable"})
+                return
+            timeout_ms = int(options.get("timeout_ms") or options.get("timeout-ms") or 3000)
+            timeout = max(0.3, timeout_ms / 1000 - 0.2)
+            netprobe.probe_reply(lambda: info.probe(receiver.host, receiver.port, timeout, mirror=MIRROR), reply)
 
         def _found_main(self, receiver) -> None:
             self.receivers[receiver.id] = receiver

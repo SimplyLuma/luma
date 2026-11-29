@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Beam1.Route.airplay
+Exec=/usr/libexec/luma-cast/luma-cast-airplay
+SystemdService=luma-nearby-route-airplay.service

@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: MPL-2.0
 [Unit]
-Description=Luma Cast: AirPlay backend
+Description=Luma Cast AirPlay backend
 Documentation=https://projectluma.org/developer/platform/cast
 PartOf=graphical-session.target
 
 [Service]
 Type=dbus
 BusName=org.projectluma.Cast1.Backend.AirPlay
-ExecStart=/usr/bin/luma-cast-airplay --serve
+ExecStart=/usr/libexec/luma-cast/luma-cast-airplay
 # luma-cast decides about restarts (backend contract section 1).
 Restart=no
 Slice=luma-background-essential.slice

@@ -1,4 +1,4 @@
 [D-BUS Service]
 Name=org.projectluma.Cast1.Backend.AirPlay
-Exec=/usr/bin/luma-cast-airplay --serve
+Exec=/usr/libexec/luma-cast/luma-cast-airplay
 SystemdService=luma-cast-backend-airplay.service
