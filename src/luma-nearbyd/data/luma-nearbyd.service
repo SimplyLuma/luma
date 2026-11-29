@@ -1,0 +1,26 @@
+[Unit]
+Description=Luma Nearby: trust, discovery and sessions for Nearby sharing and Beam
+PartOf=graphical-session.target
+After=graphical-session.target luma-connect-syncd.service avahi-daemon.service
+# Only in a person's own session: never the greeter or first-boot setup (the luma-.service.d
+# drop-in from luma-shell-state says the same; repeated so the unit holds without it).
+ConditionUser=!@system
+ConditionGroup=!gdm
+ConditionGroup=!gnome-initial-setup
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Nearby1
+ExecStart=/usr/libexec/luma-nearbyd --service
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=graphical-session.target

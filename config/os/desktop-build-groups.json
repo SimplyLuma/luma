@@ -119,6 +119,14 @@
         "scripts/packages/build-python-pycrdt-source.sh"
       ]
     },
+    "nearbyd": {
+      "recipe": "scripts/packages/build-luma-nearbyd.sh",
+      "paths": [
+        "src/luma-nearbyd/",
+        "packaging/rpm/luma-nearbyd.spec",
+        "scripts/packages/build-luma-nearbyd-source.sh"
+      ]
+    },
     "glide": {
       "recipe": "scripts/packages/build-luma-glide.sh",
       "paths": [

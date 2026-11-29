@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+//! This device's Ed25519 transport key and token keys (ADR-059 §2, ADR-054 §1.1).
+
+use std::path::Path;
+use std::sync::Arc;
+
+use ed25519_dalek::pkcs8::EncodePrivateKey;
+use ed25519_dalek::SigningKey;
+use rand::RngCore;
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, SubjectPublicKeyInfoDer};
+use rustls::sign::CertifiedKey;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::store;
+
+/// DER prefix of an Ed25519 SubjectPublicKeyInfo (RFC 8410).
+const SPKI_PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+
+pub fn spki(public: &[u8; 32]) -> Vec<u8> {
+    let mut der = SPKI_PREFIX.to_vec();
+    der.extend_from_slice(public);
+    der
+}
+
+/// The raw Ed25519 key inside an SPKI, if it is one.
+pub fn public_from_spki(der: &[u8]) -> Option<[u8; 32]> {
+    if der.len() == 44 && der[..12] == SPKI_PREFIX {
+        der[12..].try_into().ok()
+    } else {
+        None
+    }
+}
+
+/// `nd-` + the first 16 hex characters of SHA-256 over the public key.
+pub fn device_id(public: &[u8; 32]) -> String {
+    let digest = Sha256::digest(public);
+    format!("nd-{}", hex(&digest[..8]))
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    v: u32,
+    transport: String,
+    mine_token: String,
+    contacts_token: String,
+}
+
+pub struct Keys {
+    signing: SigningKey,
+    pub mine_token: [u8; 32],
+    pub contacts_token: [u8; 32],
+}
+
+fn random32() -> [u8; 32] {
+    let mut b = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    b
+}
+
+impl Keys {
+    /// Load the keys from `dir/keys.json` (0600), creating them on first use.
+    pub fn load_or_create(dir: &Path) -> std::io::Result<Keys> {
+        let path = dir.join("keys.json");
+        if let Some(stored) = store::read_json::<Stored>(&path)? {
+            let t = store::unb64_32(&stored.transport);
+            let m = store::unb64_32(&stored.mine_token);
+            let c = store::unb64_32(&stored.contacts_token);
+            if let (Some(t), Some(m), Some(c)) = (t, m, c) {
+                return Ok(Keys { signing: SigningKey::from_bytes(&t), mine_token: m, contacts_token: c });
+            }
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "keys.json is damaged"));
+        }
+        let keys = Keys { signing: SigningKey::from_bytes(&random32()), mine_token: random32(), contacts_token: random32() };
+        keys.save(dir)?;
+        Ok(keys)
+    }
+
+    fn save(&self, dir: &Path) -> std::io::Result<()> {
+        let stored = Stored {
+            v: 1,
+            transport: store::b64(self.signing.as_bytes()),
+            mine_token: store::b64(&self.mine_token),
+            contacts_token: store::b64(&self.contacts_token),
+        };
+        store::write_json_private(&dir.join("keys.json"), &stored)
+    }
+
+    pub fn public(&self) -> [u8; 32] {
+        self.signing.verifying_key().to_bytes()
+    }
+
+    pub fn id(&self) -> String {
+        device_id(&self.public())
+    }
+
+    /// The rustls key for RFC 7250 raw public key authentication.
+    pub fn certified(&self) -> Arc<CertifiedKey> {
+        let pkcs8 = self.signing.to_pkcs8_der().expect("Ed25519 PKCS#8");
+        let der = PrivatePkcs8KeyDer::from(pkcs8.as_bytes().to_vec());
+        let signer = rustls::crypto::ring::sign::any_eddsa_type(&der).expect("Ed25519 signer");
+        let spki = SubjectPublicKeyInfoDer::from(spki(&self.public()));
+        Arc::new(CertifiedKey::new(vec![CertificateDer::from(spki.to_vec())], signer))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spki_round_trip_and_id() {
+        let k = [7u8; 32];
+        assert_eq!(public_from_spki(&spki(&k)), Some(k));
+        assert_eq!(public_from_spki(&[0u8; 44]), None);
+        let id = device_id(&k);
+        assert!(id.starts_with("nd-") && id.len() == 19);
+    }
+
+    #[test]
+    fn keys_persist() {
+        let dir = std::env::temp_dir().join(format!("nearby-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = Keys::load_or_create(&dir).unwrap();
+        let b = Keys::load_or_create(&dir).unwrap();
+        assert_eq!(a.public(), b.public());
+        assert_eq!(a.mine_token, b.mine_token);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.join("keys.json")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -80,7 +80,7 @@ reach is `everyone`, except in room mode.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `id` | s | Stable id: `nd-` + first 16 hex of SHA-256 of the device's transport public key. Unverified devices of *everyone* get a per-session random id |
+| `id` | s | Stable id: `nd-` + first 16 hex of SHA-256 of the device's transport public key (learned from a token match, or from `hello` for *everyone* devices) |
 | `name` | s | Verified name for my devices and contacts; self-declared otherwise |
 | `verified` | b | The key is known to trust (my device, contact, saved device) |
 | `trust` | s | `mine`, `contact`, `known`, `everyone`, `blocked` (fallback `everyone`) |
