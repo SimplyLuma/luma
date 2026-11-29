@@ -6,6 +6,9 @@ use std::io::Write;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
+use crate::host::{AuthInfo, Session, State};
+use std::sync::Arc;
+use tokio::sync::Notify;
 
 pub struct Options { pub password_stdin: bool, pub client: Option<String>, pub extra: Vec<String>, pub no_client: bool }
 
@@ -32,15 +35,61 @@ fn read_password(prompt: &str, from_stdin: bool) -> std::io::Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
+/// A session the daemon runs for Hop1.Connect: progress goes to `state`, passwords come from Hop1.Authenticate.
+struct Ctl { state: Arc<State>, id: String, passwords: tokio::sync::mpsc::Receiver<String>, stop: Arc<Notify> }
+
+impl Ctl {
+    fn set(&self, f: impl FnOnce(&mut Session)) { self.state.update(&self.id, f) }
+}
+
+/// Hop1.Connect: start an outgoing session in the daemon and return its id at once.
+pub fn start(state: Arc<State>, peer: crate::peers::Peer) -> String {
+    let id = crate::host::session_id();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    state.passwords.lock().unwrap().insert(id.clone(), tx);
+    let stop = state.add(Session { id: id.clone(), direction: "outgoing", device: peer.device.clone(), name: peer.name.clone(),
+                                   state: "authenticating", route: crate::transport::Route::Local, rtt_ms: 0.0,
+                                   started: crate::host::now_us(), auth: AuthInfo::default() });
+    let ctl = Ctl { state: state.clone(), id: id.clone(), passwords: rx, stop };
+    let opts = Options { password_stdin: false, client: None, extra: vec![], no_client: false };
+    tokio::spawn(async move {
+        let (state, id) = (ctl.state.clone(), ctl.id.clone());
+        let reason = match session(peer, opts, Some(ctl)).await { Ok(()) => "closed", Err(e) => reason_of(&e) };
+        state.end(&id, reason);
+    });
+    id
+}
+
+/// SessionEnded reasons (api.md); anything else is `error`.
+fn reason_of(e: &str) -> &'static str {
+    let tail = e.rsplit(": ").next().unwrap_or(e);
+    ["stopped", "closed", "auth-failed", "denied", "locked-out", "paused", "off", "busy"].into_iter().find(|r| *r == tail).unwrap_or("error")
+}
+
 pub async fn run(device: &str, opts: Options) -> Result<(), String> {
-    let (key, _) = crate::keys::load_or_create().await;
     let bus = zbus::Connection::session().await.ok();
     let dir = crate::peers::Directory::default();
     dir.refresh(bus.as_ref()).await;
     let peer = dir.find(device).ok_or_else(|| format!("{device} does not offer Hop (luma-hop peers lists who does)"))?;
+    session(peer, opts, None).await
+}
+
+async fn password(ctl: &mut Option<Ctl>, prompt: &str, stdin: bool) -> Result<String, String> {
+    match ctl {
+        Some(c) => tokio::select! {
+            p = c.passwords.recv() => p.ok_or_else(|| "stopped".to_string()),
+            _ = c.stop.notified() => Err("stopped".into()),
+        },
+        None => read_password(prompt, stdin).map_err(|e| e.to_string()),
+    }
+}
+
+async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) -> Result<(), String> {
+    let (key, _) = crate::keys::load_or_create().await;
     let t0 = Instant::now();
     let link = crate::transport::Dialer::dial(&crate::transport::Lan, &peer).await.map_err(|e| format!("cannot reach {}: {e}", peer.name))?;
     let (rtt_fd, route) = (link.fd, link.route);
+    if let Some(c) = &ctl { c.set(|s| s.route = route); }
     let con = tokio_rustls::TlsConnector::from(crate::tls::client(&key, peer.key));
     let name = rustls::pki_types::ServerName::try_from("hop.invalid").unwrap();
     let tls = tokio::time::timeout(Duration::from_secs(10), con.connect(name, link.stream)).await
@@ -50,15 +99,25 @@ pub async fn run(device: &str, opts: Options) -> Result<(), String> {
     let me = crate::host::user_name();
     send(&mut io, &Msg::Hello { v: 1, name: me }).await.map_err(|e| e.to_string())?;
     let creds = loop {
-        match recv(&mut io).await.map_err(|e| format!("{} closed the connection: {e}", peer.name))? {
-            Msg::Auth { method, .. } if method == "approval" => eprintln!("Waiting for someone at {} to allow it...", peer.name),
-            Msg::Approved => eprintln!("Allowed on {}.", peer.name),
-            Msg::Auth { user, .. } => {
-                let pw = read_password(&format!("Password for {user} on {}: ", peer.name), opts.password_stdin).map_err(|e| e.to_string())?;
+        let stop = ctl.as_ref().map(|c| c.stop.clone());
+        let m = match &stop {
+            Some(n) => tokio::select! { m = recv(&mut io) => m, _ = n.notified() => return Err("stopped".into()) },
+            None => recv(&mut io).await,
+        };
+        match m.map_err(|e| format!("{} closed the connection: {e}", peer.name))? {
+            Msg::Auth { method, .. } if method == "approval" => match &ctl {
+                Some(c) => c.set(|s| { s.state = "awaiting-approval"; s.auth.error.clear(); }),
+                None => eprintln!("Waiting for someone at {} to allow it...", peer.name),
+            },
+            Msg::Approved => if ctl.is_none() { eprintln!("Allowed on {}.", peer.name) },
+            Msg::Auth { user, target, .. } => {
+                if let Some(c) = &ctl { c.set(|s| { s.state = "authenticating"; s.auth.target = target.clone(); }); }
+                let pw = password(&mut ctl, &format!("Password for {user} on {}: ", peer.name), opts.password_stdin).await?;
                 send(&mut io, &Msg::Password { password: pw }).await.map_err(|e| e.to_string())?;
             }
             Msg::Retry { left } => {
-                let pw = read_password(&format!("Wrong password, {left} tries left: "), opts.password_stdin).map_err(|e| e.to_string())?;
+                if let Some(c) = &ctl { c.set(|s| { s.auth.error = "wrong-password".into(); s.auth.attempts_left = left as i32; }); }
+                let pw = password(&mut ctl, &format!("Wrong password, {left} tries left: "), opts.password_stdin).await?;
                 send(&mut io, &Msg::Password { password: pw }).await.map_err(|e| e.to_string())?;
             }
             Msg::Ready { rdp_user, rdp_password, cert_sha256 } => break (rdp_user, rdp_password, cert_sha256),
@@ -67,6 +126,7 @@ pub async fn run(device: &str, opts: Options) -> Result<(), String> {
         }
     };
     let rtt = rtt_fd.and_then(crate::transport::tcp_rtt);
+    if let Some(c) = &ctl { c.state.passwords.lock().unwrap().remove(&c.id); c.set(|s| { s.auth.error.clear(); s.rtt_ms = rtt.unwrap_or(0.0); }); }
     eprintln!("Hop into {}: route {}, handshake {} ms, rtt {}", peer.name, route.as_str(), shake.as_millis(),
               rtt.map(|r| format!("{r:.1} ms")).unwrap_or_else(|| "?".into()));
 
@@ -97,18 +157,25 @@ pub async fn run(device: &str, opts: Options) -> Result<(), String> {
     let (mut local, _) = tokio::time::timeout(Duration::from_secs(30), listener.accept()).await
         .map_err(|_| "the RDP client did not connect".to_string())?.map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&sock);
+    if let Some(c) = &ctl { c.set(|s| s.state = "active"); }
     let pending = io.buffer().to_vec();
     let mut tls = io.into_inner();
     if !pending.is_empty() { local.write_all(&pending).await.map_err(|e| e.to_string())?; }
     let pump = tokio::io::copy_bidirectional(&mut local, &mut tls);
     tokio::pin!(pump);
-    let mut tick = tokio::time::interval(Duration::from_secs(5));
+    let mut tick = tokio::time::interval(Duration::from_secs(if ctl.is_some() { 1 } else { 5 }));
+    let stop = ctl.as_ref().map(|c| c.stop.clone()).unwrap_or_default();
+    let mut stopped = false;
     loop {
         tokio::select! {
             r = &mut pump => { let _ = r; break; }
-            _ = tick.tick() => if let Some(r) = rtt_fd.and_then(crate::transport::tcp_rtt) { eprintln!("route {} rtt {r:.1} ms", route.as_str()); },
+            _ = stop.notified() => { stopped = true; break; }
+            _ = tick.tick() => if let Some(r) = rtt_fd.and_then(crate::transport::tcp_rtt) {
+                match &ctl { Some(c) => c.set(|s| s.rtt_ms = r), None => eprintln!("route {} rtt {r:.1} ms", route.as_str()) }
+            },
         }
     }
+    if stopped { if let Some(c) = child.as_mut() { let _ = c.kill().await; } return Err("stopped".into()); }
     if let Some(mut c) = child { let _ = c.wait().await; }
     Ok(())
 }

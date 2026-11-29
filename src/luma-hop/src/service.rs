@@ -23,6 +23,10 @@ pub fn dict(s: &Session) -> Dict {
     d.insert("route".into(), Value::from(s.route.as_str().to_string()));
     d.insert("rtt_ms".into(), Value::from(s.rtt_ms));
     d.insert("started".into(), Value::from(s.started));
+    d.insert("target".into(), Value::from(s.auth.target.clone()));
+    d.insert("error".into(), Value::from(s.auth.error.clone()));
+    d.insert("attempts_left".into(), Value::from(s.auth.attempts_left));
+    d.insert("retry_after".into(), Value::from(s.auth.retry_after));
     d
 }
 
@@ -75,13 +79,22 @@ impl Hop {
     }
     async fn connect(&self, device: String, #[zbus(connection)] c: &zbus::Connection, #[zbus(header)] h: zbus::message::Header<'_>) -> zbus::fdo::Result<String> {
         if sandboxed(c, &h).await { return Err(denied()); }
-        if self.dir.find(&device).is_none() { return Err(zbus::fdo::Error::InvalidArgs("no such device offers Hop".into())); }
-        // The viewer window asks for the password and shows the session; it registers itself as an outgoing session.
-        let exe = std::env::current_exe().map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
-        std::process::Command::new(exe).args(["view", &device]).spawn().map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
-        Ok(String::new())
+        let Some(peer) = self.dir.find(&device) else { return Err(zbus::fdo::Error::InvalidArgs("no such device offers Hop".into())) };
+        // The session runs here; the Shell's auth box answers with Authenticate and the RDP client opens once in.
+        Ok(crate::viewer::start(self.state.clone(), peer))
+    }
+    /// The password for an outgoing session's target, from the Shell's auth box. It goes into the tunnel only.
+    async fn authenticate(&self, id: String, password: String, #[zbus(connection)] c: &zbus::Connection, #[zbus(header)] h: zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        if sandboxed(c, &h).await { return Err(denied()); }
+        let tx = self.state.passwords.lock().unwrap().get(&id).cloned();
+        match tx {
+            Some(tx) => tx.try_send(password).map_err(|_| zbus::fdo::Error::Failed("no password is being asked for".into())),
+            None => Err(zbus::fdo::Error::InvalidArgs("no such session".into())),
+        }
     }
 
+    #[zbus(signal)]
+    pub async fn peers_changed(e: &SignalEmitter<'_>) -> zbus::Result<()>;
     #[zbus(signal)]
     async fn session_changed(e: &SignalEmitter<'_>, session: Dict) -> zbus::Result<()>;
     #[zbus(signal)]

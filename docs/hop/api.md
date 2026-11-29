@@ -19,6 +19,10 @@ may appear; readers ignore them.
 | `route` | s | `local`, `direct`, `relayed` |
 | `rtt_ms` | d | Last measured round trip in the tunnel, 0 when unknown |
 | `started` | x | When the tunnel came up |
+| `target` | s | Outgoing: the target's state when the password is asked: `unlocked`, `locked`, `login`, or empty when unknown |
+| `error` | s | Outgoing: `wrong-password` while a retry is open, else empty |
+| `attempts_left` | i | Outgoing: tries left on this connection after a wrong password |
+| `retry_after` | i | Seconds before luma-hop-auth takes another password from this device, 0 when not locked out |
 
 ## Properties
 
@@ -38,16 +42,23 @@ may appear; readers ignore them.
 | `StopAll()` | End every session. |
 | `Approve(s request, b allow)` | Answer an `ApprovalRequested` signal. Only the first answer counts; a late one is ignored. |
 | `Peers() → aa{sv}` | The account's devices that offer Hop: `device` s, `name` s, `class` s (`computer`, `handheld`, `tv`), `same_network` b. |
-| `Connect(s device) → s id` | Open an outgoing session (the viewer). Returns at once; progress arrives as `SessionChanged`. |
+| `Connect(s device) → s id` | Open an outgoing session. luma-hop runs it: it dials, then waits in `authenticating` for `Authenticate`. Returns at once; progress arrives as `SessionChanged`. Once in, it starts the RDP client window and the session turns `active`. |
+| `Authenticate(s id, s password)` | The target account's password for an outgoing session in `authenticating`, from the Shell's auth box. It goes only into the tunnel, and on the target only to luma-hop-auth. A wrong one keeps the session in `authenticating` with `error` and `attempts_left`; the third wrong one ends it with `auth-failed`. Fails for an unknown id or when no password is being asked for. |
 
 ## Signals
 
 | Signal | Meaning |
 |---|---|
 | `SessionChanged(a{sv} session)` | A session started or changed state, route or rtt (rtt changes at most once a second). |
-| `SessionEnded(s id, s reason)` | `stopped` (Stop on either side), `closed`, `auth-failed`, `denied`, `locked-out`, `error`. |
-| `ApprovalRequested(s request, a{sv} who)` | Someone is at this device and another of the account's devices wants in: `device`, `name`. The shell shows "<name> wants to Hop in" with Allow and Deny and calls `Approve`. Unanswered for 30 s it lapses and the viewer is asked for the password instead. |
+| `SessionEnded(s id, s reason)` | `stopped` (Stop on either side), `closed`, `auth-failed`, `denied`, `locked-out`, `paused` (the target paused Hop after too many failures), `off` (Hop is off on the target), `busy` (the target already has a Hop session), `error`. |
+| `PeersChanged()` | The result of `Peers()` changed. |
+| `ApprovalRequested(s request, a{sv} who)` | Someone is at this device and another of the account's devices wants in: `device`, `name`. The shell shows "<name> wants to Hop in" with Allow and Deny and calls `Approve`. It comes after the viewer gave the right password. Unanswered for 30 s it lapses as Deny. |
 | `ApprovalWithdrawn(s request)` | The request lapsed or the viewer gave up: close the card. |
+
+Not offered, by design: approval instead of the password (`AskApproval`;
+security.md A-1: approval is in addition, never instead), and the target state
+in `Peers()` (it is known only inside an authenticated tunnel, so it arrives as
+the session's `target`).
 
 ## Host indicator contract
 
