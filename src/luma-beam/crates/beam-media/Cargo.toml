@@ -8,7 +8,7 @@ description = "Beam media pipeline: portal capture, hardware encode and decode, 
 [dependencies]
 gst = { package = "gstreamer", version = "0.24", features = ["v1_22"] }
 gst-app = { package = "gstreamer-app", version = "0.24" }
-gst-video = { package = "gstreamer-video", version = "0.24" }
+gst-video = { package = "gstreamer-video", version = "0.24", features = ["v1_22"] }
 ashpd = { version = "0.12", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 libc = "0.2"

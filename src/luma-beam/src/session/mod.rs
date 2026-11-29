@@ -1,5 +1,6 @@
 //! Beam sessions over any `Connection`: framing, control stream, dispatch.
 
+pub mod media;
 pub mod receiver;
 pub mod sender;
 pub mod stats;

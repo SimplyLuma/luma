@@ -35,6 +35,7 @@ fn sender_opts_with(codec: Codec, seconds: f64, input: bool, carriage: Carriage)
         carriage,
         max_inflight: 6,
         deadline: Duration::from_millis(250),
+        input_control: None,
         input_offered: if input { input_class::POINTER | input_class::KEYBOARD } else { 0 },
         verbose: false,
     }
@@ -53,6 +54,8 @@ fn receiver_opts(codec: Codec, input: bool) -> ReceiverOptions {
         native: None,
         input_wanted: input_class::POINTER | input_class::KEYBOARD,
         synthetic_input: input,
+        media: false,
+        media_files: false,
         verbose: false,
         warmup: Duration::from_millis(500),
     }

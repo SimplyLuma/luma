@@ -10,19 +10,24 @@ use beam_media::portal::CaptureKind;
 use beam_media::video_recv::Sink;
 use beam_proto::{input_class, Input, Mode, Resolution};
 use beam_transport::quic;
+use luma_beam::session::media::{self, MediaCommand};
 use luma_beam::session::receiver::{self, ReceiverOptions};
 use luma_beam::session::sender::{self, Carriage, InputSink, SenderOptions, SourceSpec};
 
 const USAGE: &str = "usage:
   luma-beam probe
   luma-beam receive [--listen ADDR:PORT] [--sink auto|fake|ELEMENT] [--marks] [--decoder NAME] [--sw-only|--hw-only]
-                    [--codecs hevc,h264] [--audio-sink none|ELEMENT] [--native WxH] [--input-test] [--once] [-q]
+                    [--codecs hevc,h264] [--audio-sink none|ELEMENT] [--native WxH] [--input-test] [--no-media] [--once] [-q]
   luma-beam send --to ADDR:PORT [--pin FINGERPRINT] [SENDER OPTIONS]
+  luma-beam send --to ADDR:PORT [--pin FINGERPRINT] --media URL [--mime TYPE] [--paused] [--start SECONDS]
+      media mode: the receiver plays URL; stdin lines play|pause|seek S|volume V|mute|unmute|rate R|stop,
+      one STATE line per receiver state on stdout
   luma-beam bench [SENDER OPTIONS] [--sink ...] [--decoder NAME]
 sender options:
   --source test|monitor|window|virtual  --mode mirror|extend|window|stage  --codecs hevc,h264
   --encoder NAME  --sw-only|--hw-only  --size WxH  --fps N  --bitrate N[k|M]  --fixed-bitrate
   --audio test|system|none  --duration SECONDS  --carriage streams|datagrams  --max-inflight N  --deadline-ms N  --allow-input  -q
+  with --allow-input, stdin lines 'input off' / 'input on' withdraw and restore the grant
 ";
 
 struct Args(Vec<String>);
@@ -142,6 +147,7 @@ fn sender_options(a: &mut Args) -> anyhow::Result<(SenderOptions, f64)> {
         },
         max_inflight: a.value("--max-inflight")?.map(|v| v.parse()).transpose()?.unwrap_or(6),
         deadline: Duration::from_millis(a.value("--deadline-ms")?.map(|v| v.parse()).transpose()?.unwrap_or(250)),
+        input_control: None,
         input_offered: if a.flag("--allow-input") {
             input_class::POINTER | input_class::KEYBOARD | input_class::REMOTE_KEYS
         } else {
@@ -175,6 +181,8 @@ fn receiver_options(a: &mut Args) -> anyhow::Result<ReceiverOptions> {
             .map(|(w, h)| Resolution { width: w as u64, height: h as u64 }),
         input_wanted: input_class::POINTER | input_class::KEYBOARD | input_class::REMOTE_KEYS,
         synthetic_input: a.flag("--input-test"),
+        media: !a.flag("--no-media"),
+        media_files: false,
         verbose: !a.flag("-q"),
         warmup: Duration::from_secs(1),
     })
@@ -198,6 +206,51 @@ fn probe() {
             }
         }
     }
+}
+
+/// Read stdin lines on a thread; EOF just stops reading.
+fn stdin_lines(mut f: impl FnMut(&str) + Send + 'static) {
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
+            f(&line);
+            line.clear();
+        }
+    });
+}
+
+fn fmt_state(st: &beam_proto::PlaybackState) -> String {
+    let f = |v: Option<f64>| v.map(|x| format!("{x:.2}")).unwrap_or_else(|| "-".into());
+    let b = |v: Option<bool>| v.map(|x| x.to_string()).unwrap_or_else(|| "-".into());
+    format!(
+        "STATE position={} duration={} paused={} ended={} stalled={} volume={} muted={} rate={}",
+        f(st.position), f(st.duration), b(st.paused), b(st.ended), b(st.stalled), f(st.volume), b(st.muted), f(st.playback_rate)
+    )
+}
+
+async fn send_media(to: SocketAddr, pin: Option<[u8; 32]>, url: String, mime: String, paused: bool, start: Option<f64>) -> anyhow::Result<()> {
+    let conn = quic::connect(to, beam_proto::ALPN, pin).await?;
+    let (ctx, crx) = tokio::sync::mpsc::unbounded_channel();
+    let keep = ctx.clone();
+    stdin_lines(move |l| match MediaCommand::parse(l) {
+        Some(c) => { let _ = ctx.send(c); }
+        None if l.trim().is_empty() => {}
+        None => eprintln!("send: unknown command {:?}", l.trim()),
+    });
+    let (stx, mut srx) = tokio::sync::mpsc::unbounded_channel();
+    let printer = tokio::spawn(async move {
+        while let Some(st) = srx.recv().await {
+            println!("{}", fmt_state(&st));
+        }
+    });
+    let initial = beam_proto::PlaybackControls { paused: Some(paused), seek: start, ..Default::default() };
+    let source = beam_proto::PlaybackSource { url, mime };
+    let r = media::run_sender(conn, source, Some(initial), crx, Some(stx)).await;
+    drop(keep);
+    let _ = printer.await;
+    let r = r?;
+    println!("MEDIA states={} end={:?}", r.states, r.end_reason);
+    Ok(())
 }
 
 #[tokio::main]
@@ -242,8 +295,25 @@ async fn main() -> anyhow::Result<()> {
                 .value("--pin")?
                 .map(|p| quic::parse_fingerprint(&p).ok_or_else(|| anyhow!("bad fingerprint")))
                 .transpose()?;
-            let (opts, _) = sender_options(&mut a)?;
+            if let Some(url) = a.value("--media")? {
+                let mime = a.value("--mime")?.unwrap_or_default();
+                let paused = a.flag("--paused");
+                let start: Option<f64> = a.value("--start")?.map(|v| v.parse()).transpose()?;
+                a.done()?;
+                return send_media(to, pin, url, mime, paused, start).await;
+            }
+            let (mut opts, _) = sender_options(&mut a)?;
             a.done()?;
+            if opts.input_offered != 0 {
+                let (tx, rx) = tokio::sync::watch::channel(opts.input_offered);
+                opts.input_control = Some(rx);
+                let all = opts.input_offered;
+                stdin_lines(move |l| match l.trim() {
+                    "input off" => { let _ = tx.send(0); }
+                    "input on" => { let _ = tx.send(all); }
+                    _ => {}
+                });
+            }
             let conn = quic::connect(to, beam_proto::ALPN, pin).await?;
             let r = sender::run(conn, opts, Some(Box::new(LogInput(0)))).await?;
             println!(

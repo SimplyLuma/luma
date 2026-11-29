@@ -32,6 +32,8 @@ pub enum Carriage {
 
 pub trait InputSink: Send {
     fn input(&mut self, input: &Input);
+    /// The grant shrank: release anything held down.
+    fn revoked(&mut self) {}
 }
 
 pub struct SenderOptions {
@@ -56,6 +58,9 @@ pub struct SenderOptions {
     pub max_inflight: usize,
     pub deadline: Duration,
     pub input_offered: u64,
+    /// The sender's live permission for input (a class mask); granted input
+    /// is offered & wanted & allowed by the portal & this. None = offered.
+    pub input_control: Option<tokio::sync::watch::Receiver<u64>>,
     pub verbose: bool,
 }
 
@@ -177,7 +182,7 @@ async fn run_inner<C: Connection>(
         input_offered: opts.input_offered,
     })
     .await?;
-    let granted = match wait_for(&mut incoming, &mut ctl, Duration::from_secs(120), |m| {
+    let wanted = match wait_for(&mut incoming, &mut ctl, Duration::from_secs(120), |m| {
         matches!(m, Message::BeamStartResponse { request_id, .. } if *request_id == rid)
     })
     .await?
@@ -194,6 +199,10 @@ async fn run_inner<C: Connection>(
         }
         _ => unreachable!(),
     };
+    // Input the portal session allows; a test source injects nowhere real.
+    let mut portal_allowed = if matches!(opts.source, SourceSpec::Test { .. }) { u64::MAX } else { 0 };
+    let permitted = |c: &Option<tokio::sync::watch::Receiver<u64>>| c.as_ref().map(|r| *r.borrow()).unwrap_or(u64::MAX);
+    let mut granted = wanted & portal_allowed & permitted(&opts.input_control);
     if granted != 0 {
         ctl.send(&Message::InputGrantEvent { session_id: SESSION, granted }).await?;
     }
@@ -252,9 +261,18 @@ async fn run_inner<C: Connection>(
     let source = match &opts.source {
         SourceSpec::Test { marks } => VideoSource::Test { marks: *marks },
         SourceSpec::Portal(kind) => {
-            let mut c = Capture::start(*kind, None).await.context("screen capture")?;
+            let devices = crate::input::devices_for(wanted);
+            let mut c = Capture::start(*kind, None, devices).await.context("screen capture")?;
             let fd = c.fd.take().expect("fresh capture has a fd");
             let node_id = c.node_id;
+            if let Some(remote) = c.remote.take() {
+                portal_allowed = crate::input::classes_for(remote.devices);
+                input_sink = Some(Box::new(crate::input::PortalInput::spawn(remote, opts.mode, (opts.width, opts.height))));
+                granted = wanted & portal_allowed & permitted(&opts.input_control);
+                if granted != 0 {
+                    ctl.send(&Message::InputGrantEvent { session_id: SESSION, granted }).await?;
+                }
+            }
             _capture = Some(c);
             VideoSource::PipeWire { fd, node_id }
         }
@@ -348,9 +366,21 @@ async fn run_inner<C: Connection>(
     tokio::pin!(end);
     let closed = conn.closed();
     tokio::pin!(closed);
+    let mut control = opts.input_control.clone();
 
     loop {
         tokio::select! {
+            changed = async { match control.as_mut() { Some(r) => r.changed().await, None => std::future::pending().await } } => {
+                if changed.is_err() { control = None; continue; }
+                let now = wanted & portal_allowed & permitted(&control);
+                if now != granted {
+                    if granted & !now != 0 {
+                        if let Some(s) = input_sink.as_mut() { s.revoked(); }
+                    }
+                    granted = now;
+                    ctl.send(&Message::InputGrantEvent { session_id: SESSION, granted }).await?;
+                }
+            }
             Some(frame) = async { match first_frame.take() { Some(f) => Some(f), None => video.frames.recv().await } } => {
                 let s = stale.load(Ordering::Relaxed);
                 if s != seen_stale {

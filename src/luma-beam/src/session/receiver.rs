@@ -33,6 +33,10 @@ pub struct ReceiverOptions {
     pub input_wanted: u64,
     /// Send synthetic input (pointer circle, a key) to exercise the back-channel.
     pub synthetic_input: bool,
+    /// Accept media mode (the receiver plays a sender's URL).
+    pub media: bool,
+    /// Let media mode open file:// URLs (tests only).
+    pub media_files: bool,
     pub verbose: bool,
     /// Seconds of start-up excluded from latency figures.
     pub warmup: Duration,
@@ -106,6 +110,14 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
     let mut errors_rx: Option<tokio::sync::watch::Receiver<Option<String>>> = None;
     let closed = conn.closed();
     tokio::pin!(closed);
+    let policy = super::media::MediaPolicy {
+        allow: opts.media,
+        allow_files: opts.media_files,
+        sink: if opts.sink == Sink::Fake { beam_media::player::PlayerSink::Fake } else { beam_media::player::PlayerSink::Auto },
+    };
+    let mut playback: Option<super::media::Playback> = None;
+    let mut media_events: Option<tokio::sync::mpsc::UnboundedReceiver<beam_media::player::PlayerEvent>> = None;
+    let mut nav_rx: Option<tokio::sync::mpsc::UnboundedReceiver<beam_media::navigation::NavEvent>> = None;
 
     macro_rules! request_keyframe {
         () => {
@@ -146,6 +158,12 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
         tokio::select! {
             inc = incoming.recv() => {
                 let Some(inc) = inc else { break };
+                if super::media::handle_receiver(&inc.msg, &policy, &mut playback, &mut ctl, opts.verbose).await? {
+                    if matches!(inc.msg, Message::RemotePlaybackStartRequest { .. }) {
+                        media_events = playback.as_mut().map(|p| std::mem::replace(&mut p.player.events, tokio::sync::mpsc::unbounded_channel().1));
+                    }
+                    continue;
+                }
                 match inc.msg {
                     Message::AgentInfoRequest { request_id } => {
                         ctl.send(&Message::AgentInfoResponse { request_id, info: super::sender::agent_info(&opts.name, true) }).await?;
@@ -221,6 +239,9 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                         report.sink = rv.sink_name.clone();
                         decoded_rx = Some(std::mem::replace(&mut rv.decoded, tokio::sync::mpsc::unbounded_channel().1));
                         errors_rx = Some(rv.errors.clone());
+                        if opts.sink != Sink::Fake && opts.input_wanted != 0 {
+                            nav_rx = Some(rv.navigation());
+                        }
                         video = Some(rv);
                         let audio_offer = offers.iter().find_map(|o| o.audio.iter().find(|a| a.codec_name == "opus").map(|a| a.encoding_id));
                         let audio_id = match (audio_offer, opts.audio_sink.as_deref()) {
@@ -384,6 +405,26 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                 iv_owd.clear();
                 let _ = send_unordered(&conn, &msg, i32::MAX - 2).await;
             }
+            ev = async { match media_events.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
+                match ev {
+                    Some(ev) => super::media::on_player_event(ev, &mut playback, &mut ctl).await?,
+                    None => media_events = None,
+                }
+                if playback.is_none() { media_events = None; }
+            }
+            ev = async { match nav_rx.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
+                let Some(ev) = ev else { nav_rx = None; continue };
+                let inputs = crate::input::from_nav(&ev, granted);
+                let motion_only = inputs.len() == 1 && matches!(inputs[0], Input::PointerMotion { .. } | Input::Touch { phase: 1, .. });
+                for input in inputs {
+                    let msg = Message::InputEvent { session_id, time_us: now_us(), input };
+                    if motion_only {
+                        let _ = send_unordered(&conn, &msg, i32::MAX - 3).await;
+                    } else {
+                        ctl.send(&msg).await?;
+                    }
+                }
+            }
             _ = input_tick.tick(), if opts.synthetic_input && granted & input_class::POINTER != 0 => {
                 input_phase += 1;
                 let a = input_phase as f64 / 30.0;
@@ -417,6 +458,12 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                         }],
                     }).await;
                 }
+                if let Some(p) = playback.as_ref() {
+                    let st = p.state();
+                    if st.paused == Some(false) {
+                        let _ = ctl.send(&Message::RemotePlaybackStateEvent { remote_playback_id: p.id, state: st }).await;
+                    }
+                }
                 sec_decoded = 0;
                 sec_lat.clear();
             }
@@ -442,6 +489,7 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
         }
     }
     report.seconds = started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
+    drop(playback);
     drop(video);
     drop(audio);
     conn.close(code::DONE, "done");
