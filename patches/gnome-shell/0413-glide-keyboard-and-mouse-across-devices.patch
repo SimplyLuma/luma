@@ -16,7 +16,9 @@ it crosses at once. The session rests in the status island ("Using
 <device>" with x, "<device> is controlling this" with Stop) through a
 new NotificationLip.setStatus(), or in the TV bar; a halo marks both
 ends of every crossing, where the pointer leaves one device and where it
-arrives on the other.
+arrives on the other. While the pointer is on the other device, this
+one's pointer is hidden (a cursor visibility inhibition held while
+luma-glide reports it away) and shows again where it comes home.
 
 Without the daemon there are no barriers and nothing is logged; the
 Shell watches the name and starts when it appears.
@@ -24,10 +26,10 @@ Shell watches the name and starts when it appears.
  data/gnome-shell-theme.gresource.xml |    1 +
  data/theme/luma-glide.css            |  130 +++
  js/js-resources.gresource.xml        |    1 +
- js/ui/lumaGlide.js                   | 1487 ++++++++++++++++++++++++++
+ js/ui/lumaGlide.js                   | 1519 ++++++++++++++++++++++++++
  js/ui/lumaNotificationBeacon.js      |   33 +-
  js/ui/main.js                        |   13 +
- 6 files changed, 1660 insertions(+), 5 deletions(-)
+ 6 files changed, 1692 insertions(+), 5 deletions(-)
  create mode 100644 data/theme/luma-glide.css
  create mode 100644 js/ui/lumaGlide.js
 
@@ -193,10 +195,10 @@ index a189aa1..9b9cc82 100644
      <file>ui/lumaConnectSyncRestore.js</file>
 diff --git a/js/ui/lumaGlide.js b/js/ui/lumaGlide.js
 new file mode 100644
-index 0000000..4539e1a
+index 0000000..ac4692d
 --- /dev/null
 +++ b/js/ui/lumaGlide.js
-@@ -0,0 +1,1487 @@
+@@ -0,0 +1,1519 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Glide (ADR-063): keyboard and mouse across the person's own Luma devices.
 +//
@@ -216,6 +218,10 @@ index 0000000..4539e1a
 +//   controlled one (the notification lip; the TV bar). A halo marks both
 +//   ends of every crossing: where the pointer leaves a device and where it
 +//   arrives on the other, both ways.
++// - While the pointer is away on another device, this device's pointer is
++//   hidden: Mutter holds it at the capture barrier until it comes home, by
++//   crossing back, a held Esc, the fail-safe, Stop, a lock or the daemon
++//   going away, and it shows again there.
 +//
 +// Without the daemon on the bus nothing here exists: no barriers, no pills,
 +// no errors. The edge luma-glide has armed keeps no barrier of ours: Mutter's
@@ -1407,6 +1413,9 @@ index 0000000..4539e1a
 +        this._pointer = null;
 +        this._phoneCardId = 0;
 +        this._refreshId = 0;
++        this._stateSerial = 0;
++        this._cursorTracker = global.backend.get_cursor_tracker();
++        this._pointerHidden = false;
 +        this._watchId = Gio.bus_watch_name(Gio.BusType.SESSION, BUS_NAME,
 +            Gio.BusNameWatcherFlags.NONE,
 +            () => this._appeared(),
@@ -1434,8 +1443,10 @@ index 0000000..4539e1a
 +                return;
 +            }
 +            this._proxy = proxy;
-+            proxy.connectSignal('StateChanged', (_p, _s, [state, device, name, edge]) =>
-+                this._onState({state, device, name, edge}));
++            proxy.connectSignal('StateChanged', (_p, _s, [state, device, name, edge]) => {
++                this._stateSerial++;
++                this._onState({state, device, name, edge});
++            });
 +            proxy.connectSignal('Crossed', (_p, _s, [kind, x, y]) => this._onCrossed(kind, x, y));
 +            this._push ??= new Push((edge, along) => this._pop(edge, along));
 +            this._refresh();
@@ -1457,12 +1468,14 @@ index 0000000..4539e1a
 +        this._push?.reset();
 +        this._syncBarriers();
 +        this._syncPill();
++        this._syncPointer();
 +    }
 +
 +    async _refresh() {
 +        const proxy = this._proxy;
 +        if (!proxy)
 +            return;
++        const serial = this._stateSerial;
 +        try {
 +            const [[peers], [status], [options]] = await Promise.all([
 +                proxy.PeersAsync(), proxy.StatusAsync(),
@@ -1471,9 +1484,12 @@ index 0000000..4539e1a
 +                return;
 +            this._peers = peers.map(([device, name, cls]) => ({device, name, cls}));
 +            this._options = {use_others: true, ...JSON.parse(options || '{}')};
++            // A StateChanged that came while Status was in flight is newer.
 +            const session = JSON.parse(status || '{}');
-+            this._onState({state: session.state ?? 'idle', device: session.device ?? '',
-+                name: session.name ?? '', edge: session.edge ?? ''});
++            if (serial === this._stateSerial) {
++                this._onState({state: session.state ?? 'idle', device: session.device ?? '',
++                    name: session.name ?? '', edge: session.edge ?? ''});
++            }
 +        } catch (e) {
 +            log(`could not read the devices: ${e.message}`);
 +        }
@@ -1488,6 +1504,7 @@ index 0000000..4539e1a
 +            return;
 +        this._syncBarriers();
 +        this._syncPill();
++        this._syncPointer();
 +        if (session.state === 'idle')
 +            this._refresh();
 +    }
@@ -1514,6 +1531,23 @@ index 0000000..4539e1a
 +        }
 +        this._syncBarriers();
 +        this._syncPill();
++        this._syncPointer();
++    }
++
++    // ── The pointer while it is away ──
++
++    // Hidden only while luma-glide is on the bus and says the pointer is on
++    // the other device; every other state, the name vanishing and a lock
++    // show it again. Mutter counts inhibitions, this holds at most one.
++    _syncPointer() {
++        const hide = !!this._proxy && this._open && this._session.state === 'away';
++        if (hide === this._pointerHidden)
++            return;
++        this._pointerHidden = hide;
++        if (hide)
++            this._cursorTracker.inhibit_cursor_visibility();
++        else
++            this._cursorTracker.uninhibit_cursor_visibility();
 +    }
 +
 +    _syncBarriers() {
