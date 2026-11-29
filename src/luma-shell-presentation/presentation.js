@@ -297,6 +297,9 @@ export class Presentation {
         this._connect(Gio.AppInfoMonitor.get(), 'changed', () => this._queueRebuild());
         this._connect(Main.layoutManager, 'monitors-changed', () => {
             this._editor.cancel();
+            // No display (a TV switched off or on another input): nothing is
+            // laid out until a monitor is back, which runs all of this again.
+            if (!Main.layoutManager.primaryMonitor) return;
             this._refreshDisplayGeometry();
             this._refreshDensity();
             this._tasks.layout();

@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sat, 28 Nov 2026 22:00:00 -0600
+Subject: [PATCH] window: Give a window without a monitor an empty work area
+
+With every monitor unplugged, window->monitor is NULL and any monitor
+number is stale. meta_window_get_work_area_current_monitor() and
+meta_window_get_work_area_for_monitor() are introspected, so a Shell
+caller hit g_assert (logical_monitor) and aborted the compositor. Store
+an empty rectangle instead.
+---
+ src/core/window.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/core/window.c b/src/core/window.c
+index cda9dda..df3e821 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -6256,7 +6256,13 @@ meta_window_get_work_area_for_logical_monitor (MetaWindow         *window,
+ {
+   GList *tmp;
+ 
+-  g_assert (logical_monitor);
++  /* With every monitor unplugged a window has no logical monitor, and
++   * neither has a stale monitor number: there is no work area. */
++  if (!logical_monitor)
++    {
++      *area = (MtkRectangle) { 0 };
++      return;
++    }
+ 
+   /* Initialize to the whole monitor */
+   *area = logical_monitor->rect;
+-- 
+2.55.0
+
