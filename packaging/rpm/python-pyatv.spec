@@ -96,7 +96,8 @@ EOF
 
 %check
 %pyproject_check_import
-%{py3_test_envvars} %{buildroot}%{_bindir}/atvremote --version
+# The command starts (upstream exits 1 after printing the version).
+test "$(%{py3_test_envvars} %{buildroot}%{_bindir}/atvremote --version || :)" = "atvremote %{version}"
 # test_zeroconf_service_published asserts zeroconf >= 0.129's bytes property keys
 # (upstream 0da3258); 0.118 hands back the registered str key and value unchanged.
 %pytest -v -p no:cacheprovider tests \
