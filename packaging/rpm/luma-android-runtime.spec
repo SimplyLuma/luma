@@ -16,6 +16,7 @@ Source1:        LICENSE.md
 Source2:        counted-unittest.py
 
 BuildRequires:  desktop-file-utils
+BuildRequires:  glib2
 BuildRequires:  python3-devel
 BuildRequires:  shared-mime-info
 BuildRequires:  systemd-rpm-macros
@@ -88,6 +89,8 @@ install -D -m 0644 data/org.projectluma.AndroidInstaller.desktop \
 # Keep the provider-owned Waydroid entry intact; removal restores its visibility.
 install -D -m 0644 data/Waydroid.desktop \
   %{buildroot}%{_datadir}/luma/desktop-overrides/applications/Waydroid.desktop
+install -D -m 0644 data/org.projectluma.android.gschema.xml \
+  %{buildroot}%{_datadir}/glib-2.0/schemas/org.projectluma.android.gschema.xml
 install -D -m 0644 data/org.projectluma.AndroidSettings.desktop \
   %{buildroot}%{_datadir}/applications/org.projectluma.AndroidSettings.desktop
 install -D -m 0644 data/org.projectluma.AndroidSettings.svg \
@@ -140,6 +143,7 @@ install -D -m 0644 config/fp6-software-weston.ini \
 
 %check
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 %{SOURCE2} tests 158
+glib-compile-schemas --strict --dry-run %{buildroot}%{_datadir}/glib-2.0/schemas
 desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop %{buildroot}%{_datadir}/luma/desktop-overrides/applications/*.desktop
 
 %post
@@ -202,6 +206,7 @@ update-desktop-database %{_datadir}/luma/desktop-overrides/applications >/dev/nu
 %{_datadir}/applications/org.projectluma.AndroidInstaller.desktop
 %{_datadir}/applications/org.projectluma.AndroidSettings.desktop
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.AndroidSettings.svg
+%{_datadir}/glib-2.0/schemas/org.projectluma.android.gschema.xml
 %{_datadir}/luma/desktop-overrides/applications/Waydroid.desktop
 %{_datadir}/mime/packages/luma-android.xml
 %{_datadir}/dbus-1/services/org.projectluma.Android1.service
