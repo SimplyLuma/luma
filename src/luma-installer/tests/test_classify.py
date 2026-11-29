@@ -1514,5 +1514,54 @@ class AuditRoundNine(unittest.TestCase):
         self.assertEqual(run(policy).kind, c.SYSTEM_MODULE)
 
 
+class AuditRoundTen(unittest.TestCase):
+    """The round-10 regression sample: a plugin of a same-source session service, an applet's own folder."""
+
+    SERVICE = "/usr/share/dbus-1/services/com.intel.dleyna-server.service"
+    CONNECTOR = "/usr/lib/x86_64-linux-gnu/dleyna-1.0/connectors/libdleyna-connector-dbus.so"
+
+    def dleyna(self, source: str = "dleyna", session_services: bool = True) -> tuple[PackageInfo, PackageInfo]:
+        plugin = package("libdleyna-connector-dbus-1.0-1", self.CONNECTOR, fields={"Source": "dleyna"})
+        server = package("dleyna-server", "/usr/libexec/dleyna-server-service", self.SERVICE,
+                         "/usr/lib/x86_64-linux-gnu/dleyna-server/libdleyna-server-1.0.so.1",
+                         depends=("libdleyna-connector-dbus-1.0-1",), fields={"Source": source},
+                         session_services=((self.SERVICE, "/usr/libexec/dleyna-server-service"),)
+                         if session_services else ())
+        return plugin, server
+
+    def test_a_plugin_of_a_same_source_session_service_takes_its_outcome(self):
+        plugin, server = self.dleyna()
+        self.assertEqual((run(server).kind, run(server).choices), (c.CHOICE, (c.SYSTEM_MODULE, c.WORKSPACE)))
+        result = run(plugin, dependents=(server,))
+        self.assertEqual((result.kind, result.choices, result.default),
+                         (c.CHOICE, (c.SYSTEM_MODULE, c.WORKSPACE), c.WORKSPACE))
+        self.assertIn(c.DESKTOP_COMPONENT, result.flags)
+
+    def test_a_plugin_of_another_source_or_an_unread_service_stays_workspace(self):
+        plugin, server = self.dleyna(source="other")
+        self.assertEqual(run(plugin, dependents=(server,)).kind, c.WORKSPACE)
+        plugin, server = self.dleyna(session_services=False)
+        self.assertEqual(run(plugin, dependents=(server,)).kind, c.WORKSPACE)
+        # a library a person links beside the module is more than a plugin
+        plugin, server = self.dleyna()
+        linked = package(plugin.name, self.CONNECTOR, "/usr/lib/x86_64-linux-gnu/libdleyna-core-1.0.so.6",
+                         fields={"Source": "dleyna"})
+        self.assertEqual(run(linked, dependents=(server,)).kind, c.WORKSPACE)
+
+    def test_an_applet_s_own_module_folder_is_not_a_host(self):
+        folder = "/usr/lib64/mate-sensors-applet/"
+        applet = package("mate-sensors-applet", "/usr/lib64/libmate-sensors-applet-plugin.so.0",
+                         "/usr/lib64/libmate-sensors-applet-plugin.so.0.0.0", folder + "libmate-sensors-applet.so",
+                         folder + "plugins/libacpi.so", folder + "plugins/libudisks2.so",
+                         "/usr/share/mate-panel/applets/org.mate.applets.SensorsApplet.mate-panel-applet",
+                         "/usr/share/mate-sensors-applet/ui/SensorsApplet.xml", family="rpm")
+        result = run(applet)
+        self.assertEqual((result.kind, result.add_on), (c.DEVICE_ADD_ON, "session"))
+        # a panel shipping its program keeps its own plugin folder (lxqt-panel, as lxpanel above)
+        panel = package("lxqt-panel", "/usr/bin/lxqt-panel", "/usr/lib64/lxqt-panel/libmainmenu.so",
+                        "/usr/lib64/lxqt-panel/libclock.so", family="rpm")
+        self.assertNotEqual(run(panel).add_on, "session")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -54,7 +54,7 @@ KINDS = (APPLICATION, CONSOLE_APPLICATION, WORKSPACE, SYSTEM_MODULE, SYSTEM_TOOL
          DEVICE_REQUEST, SOURCE, CHOICE)
 
 # The rules' version: recorded in curated lists, reports and records.
-CLASSIFIER_VERSION = "2026.11.28.3"
+CLASSIFIER_VERSION = "2026.11.28.4"
 
 # How the request arrived (section 2, rule 7).
 COMMAND = "command"            # apt/dnf typed or run by the person's own script
@@ -1440,6 +1440,14 @@ def _classify(request: Request) -> Classification:
     native_scope = bool(_add_on_scope(top.files)[0])  # a device add-on by its paths stays one (themes, Files extensions)
     own_signals = markers.get(top.name) or _session_daemon([top], []) or _any(top.files, UNIT_FILES)
     borrowed = application and not any(entry.no_display is not True and not entry.terminal for entry in top.desktop)
+    # A plugin module that only a session service of its source loads (dleyna's D-Bus connector,
+    # loaded by dleyna-server and dleyna-renderer): it takes that service's outcome.
+    service = None if application or native_scope or own_signals else _service_plugin_of(request, own_payload)
+    if service is not None:
+        name, outcome = service
+        facts.flag(DESKTOP_COMPONENT)
+        facts.because(f"a plugin of {name}, a session service of its source: it takes that service's outcome")
+        return result(outcome.kind, choices=outcome.choices, fallback=outcome.fallback)
     host_app = None if (application and not borrowed) or native_scope or own_signals else \
         _application_served(request, own_payload)
     if host_app is None and not application and not native_scope and not markers.get(top.name) and \
@@ -1492,7 +1500,10 @@ def _classify(request: Request) -> Classification:
     own_daemon = _session_daemon([top], [])
     parts = [] if scope or meta or (own_markers and own_daemon and not _matches(
         own_daemon, data_sections("addon-paths.txt").get("host-parts", ()))) else _host_parts(top, own_payload)
-    if parts and not any(SHARED_LIBRARY.match(path) for path in own_payload) and not any(
+    # a library named for the part itself is its own plugin interface (libmate-sensors-applet-plugin)
+    own_library = re.compile(rf"^lib{re.escape(top.name)}[-_.]")
+    if parts and not any(SHARED_LIBRARY.match(path) and not own_library.match(Path(path).name)
+                         for path in own_payload) and not any(
             path.startswith(BIN_DIRECTORIES) and not Path(path).name.startswith(top.name) for path in own_payload):
         facts.because(f"a part of the desktop that hosts it ({parts[0]}): never a workspace package")
         scope, payload = "session", parts
@@ -1891,15 +1902,37 @@ def _application_served(request: Request, payload: list[str]) -> tuple[str, str]
     return None
 
 
+def _service_plugin_of(request: Request, payload: list[str]) -> tuple[str, Classification] | None:
+    """(service, its outcome) when the top-level package is only plugin modules (no commands, no
+    library a person links) and a package of its source that depends on it is a session D-Bus
+    service of the desktop (a desktop component started on demand)."""
+    top = request.package
+    modules = [path for path in payload if ".so" in Path(path).name]
+    if not modules or 2 * len(modules) < len(payload) or any(
+            path.startswith(BIN_DIRECTORIES) or SHARED_LIBRARY.match(path) for path in payload):
+        return None
+    for dependent in request.dependents:
+        if top.name not in dependent.depends or _source(dependent) != _source(top) or \
+                not _session_daemon([dependent], []).startswith("/usr/share/dbus-1/services/"):
+            continue
+        outcome = classify(Request(dependent, (top, *request.dependencies), request.arrival, request.release,
+                                   request.origin, curated=request.curated))
+        if DESKTOP_COMPONENT in outcome.flags and outcome.kind in (CHOICE, SYSTEM_MODULE):
+            return dependent.name, outcome
+    return None
+
+
 def _host_parts(top: PackageInfo, payload: list[str]) -> list[str]:
     """Files of ``payload`` that are parts of a desktop host (addon-paths.txt [host-parts]), or []
-    when the package is a host itself: its plugins lie in its own /usr/lib*/<name>/ folder (lxpanel,
-    lxqt-panel, gnome-panel), or it runs a program of its own in the session, a user unit, an
+    when the package is a host itself: it ships the host program and its plugins lie in its own
+    /usr/lib*/<name>/ folder (lxpanel, lxqt-panel, gnome-panel; an applet's own module folder is
+    no host: mate-sensors-applet), or it runs a program of its own in the session, a user unit, an
     autostart entry, a session D-Bus service or a helper in libexec that is not one of the parts
     (gnome-flashback, krdp, kscreen, mate-screensaver)."""
     patterns = data_sections("addon-paths.txt").get("host-parts", ())
+    host_program = any(path.startswith(BIN_DIRECTORIES) and Path(path).name == top.name for path in top.files)
     own_folder = re.compile(rf"^/usr/lib[^/]*/([^/]+-linux-gnu/)?{re.escape(top.name)}/")
-    parts = [path for path in _any(payload, patterns) if not own_folder.match(path)]
+    parts = [path for path in _any(payload, patterns) if not (host_program and own_folder.match(path))]
     if not parts:
         return []
     services = [path for path, _ in top.session_services] + [path for path, _ in top.autostart]

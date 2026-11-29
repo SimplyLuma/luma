@@ -316,13 +316,22 @@ def with_archive_host(package: c.PackageInfo, result: c.Classification, launcher
                                         "added to that application's tree",) + result.reasons)
 
 
+SESSION_BUS = "/usr/share/dbus-1/services/*.service"
+
+
 def needs_file(row: dict, result: c.Classification) -> bool:
+    """Whether the package file decides: an unsure result, or files whose contents the indices do
+    not hold (launchers, policies, units, session D-Bus services and their Exec), in the package or
+    in a package of its source that depends on it (the service whose plugin it is)."""
     files = row["package"]["files"]
+    source = c._source(info(row["package"]))
+    same_source = [dependent for dependent in row.get("dependents", ()) if c._source(info(dependent)) == source]
     return result.kind in (c.CHOICE, c.SYSTEM_TOOL, c.APPLICATION) or any(
         fnmatchcase(path, pattern) for path in files for pattern in (
             "/usr/share/applications/*.desktop", "/usr/share/polkit-1/actions/*", "/etc/xdg/autostart/*",
             "*/systemd/system/*.service", "*/systemd/system/*.socket", "*/systemd/user/*.service",
-            "/usr/sbin/*", "/sbin/*"))
+            "/usr/sbin/*", "/sbin/*", SESSION_BUS)) or any(
+        fnmatchcase(path, SESSION_BUS) for dependent in same_source for path in dependent["files"])
 
 
 def entry(row: dict, result: c.Classification, opinion: dict) -> dict:

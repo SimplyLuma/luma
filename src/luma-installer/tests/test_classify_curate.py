@@ -75,5 +75,27 @@ class AddOnOfForms(unittest.TestCase):
         self.assertEqual(c._from_curated(curate.entry(row, several, opinion)).add_on_of, ("kmail", "korganizer"))
 
 
+class PackageFileReads(unittest.TestCase):
+    """Rows whose session D-Bus service Exec only the package file holds are read (round 11)."""
+
+    WORKSPACE = c.Classification(c.WORKSPACE, (), ())
+
+    @staticmethod
+    def row(name: str, files: list[str], source: str, dependents: list[dict] = ()) -> dict:
+        return {"package": {"name": name, "family": "deb", "fields": {"Source": source}, "files": files},
+                "dependencies": [], "dependents": list(dependents)}
+
+    def test_a_session_service_or_a_plugin_of_one_reads_the_package(self) -> None:
+        service = self.row("dleyna-server", ["/usr/libexec/dleyna-server-service",
+                                             "/usr/share/dbus-1/services/com.intel.dleyna-server.service"], "dleyna")
+        self.assertTrue(curate.needs_file(service, self.WORKSPACE))
+        connector = ["/usr/lib/x86_64-linux-gnu/dleyna-1.0/connectors/libdleyna-connector-dbus.so"]
+        plugin = self.row("libdleyna-connector-dbus-1.0-1", connector, "dleyna", [service["package"]])
+        self.assertTrue(curate.needs_file(plugin, self.WORKSPACE))
+        # a service of another source that depends on it does not make a library worth reading
+        other = self.row("libfoo1", ["/usr/lib/x86_64-linux-gnu/libfoo.so.1"], "foo", [service["package"]])
+        self.assertFalse(curate.needs_file(other, self.WORKSPACE))
+
+
 if __name__ == "__main__":
     unittest.main()
