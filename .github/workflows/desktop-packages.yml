@@ -24,16 +24,22 @@ on:
       - 'scripts/packages/build-libcamera.sh'
       - 'packaging/rpm/libcamera.spec'
       - 'patches/libcamera-fedora/**'
+      - 'scripts/packages/build-luma-cast-dial.sh'
       - 'scripts/packages/build-luma-cast-dlna.sh'
       - 'scripts/packages/build-luma-cast-googlecast.sh'
       - 'scripts/packages/build-luma-cast-miracast.sh'
+      - 'scripts/packages/build-luma-cast-roku.sh'
       - 'src/luma-cast/backends/common/**'
+      - 'src/luma-cast/backends/dial/**'
       - 'src/luma-cast/backends/dlna/**'
       - 'src/luma-cast/backends/googlecast/**'
       - 'src/luma-cast/backends/miracast/**'
+      - 'src/luma-cast/backends/roku/**'
+      - 'packaging/rpm/luma-cast-dial.spec'
       - 'packaging/rpm/luma-cast-dlna.spec'
       - 'packaging/rpm/luma-cast-googlecast.spec'
       - 'packaging/rpm/luma-cast-miracast.spec'
+      - 'packaging/rpm/luma-cast-roku.spec'
       - 'config/desktop/inputs.env'
   workflow_dispatch:
 
@@ -209,6 +215,10 @@ jobs:
         run: bash scripts/packages/build-luma-cast-googlecast.sh
       - name: Build and check the Miracast backend
         run: bash scripts/packages/build-luma-cast-miracast.sh
+      - name: Build and check the Roku ECP backend
+        run: bash scripts/packages/build-luma-cast-roku.sh
+      - name: Build and check the DIAL backend
+        run: bash scripts/packages/build-luma-cast-dial.sh
       - name: Retain checked packages and source RPMs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -217,5 +227,7 @@ jobs:
             build/packages/luma-cast-dlna/
             build/packages/luma-cast-googlecast/
             build/packages/luma-cast-miracast/
+            build/packages/luma-cast-roku/
+            build/packages/luma-cast-dial/
           if-no-files-found: error
           retention-days: 30
