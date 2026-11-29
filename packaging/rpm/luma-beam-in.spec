@@ -74,6 +74,17 @@ Appears as a cast target in Jellyfin apps after a Quick Connect sign-in from
 the person's own account, and plays in mpv, as a sandboxed bridge under Beam's
 receiver settings.
 
+%package spotify
+Summary:        Beam Spotify Connect receiver bridge (librespot)
+Requires:       %{name} = %{version}-%{release}
+Requires:       librespot
+Supplements:    %{name}
+
+%description spotify
+A Spotify Connect receiver (librespot) run as a sandboxed bridge. In room mode
+anyone on the network can pick it in their Spotify app; otherwise it appears
+only on the person's own account, signed in with spotify-sign-in.
+
 %prep
 %autosetup -n %{name}-%{version}
 
@@ -92,6 +103,14 @@ from luma_beam_in.__main__ import main
 sys.exit(main())
 PYEOF
 chmod 0755 %{buildroot}%{_libexecdir}/luma-beam-in/luma-beam-in
+cat > %{buildroot}%{_libexecdir}/luma-beam-in/spotify-sign-in <<'PYEOF'
+#!/usr/bin/python3 -sP
+import sys
+sys.path.insert(0, "%{moddir}")
+from luma_beam_in.bridges.spotify import main
+sys.exit(main())
+PYEOF
+chmod 0755 %{buildroot}%{_libexecdir}/luma-beam-in/spotify-sign-in
 install -Dpm0644 data/config/receiver.conf %{buildroot}%{_datadir}/luma/beam/receiver.conf
 install -d %{buildroot}%{_sysconfdir}/luma/beam
 for unit in luma-beam-in@.service luma-beam-in.target luma-beam-in-settings.path \
@@ -100,7 +119,7 @@ for unit in luma-beam-in@.service luma-beam-in.target luma-beam-in-settings.path
 done
 install -Dpm0644 data/systemd/80-luma-beam-in.preset %{buildroot}%{_userpresetdir}/80-luma-beam-in.preset
 install -d %{buildroot}%{_userunitdir}/luma-beam-in.target.wants
-for bridge in airplay dlna youtube jellyfin; do
+for bridge in airplay dlna youtube jellyfin spotify; do
   ln -s ../luma-beam-in@.service %{buildroot}%{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@$bridge.service
 done
 %py_byte_compile %{python3} %{buildroot}%{moddir}
@@ -145,6 +164,10 @@ done
 
 %files jellyfin
 %{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@jellyfin.service
+
+%files spotify
+%{_libexecdir}/luma-beam-in/spotify-sign-in
+%{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@spotify.service
 
 %changelog
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.3

@@ -10,6 +10,7 @@ ecosystems through separate, sandboxed processes that never see Luma keys
 | dlna | Rygel Playbin renderer (Fedora `rygel`) | none possible: room mode only |
 | youtube | Luma lounge screen (`luma_beam_in.ytlounge`), Fedora `mpv` + `yt-dlp` | YouTube "Link with TV code" code shown on screen |
 | jellyfin | Jellyfin cast target playing in mpv (Fedora `mpv`) | the person's own account (Quick Connect code shown on screen) |
+| spotify | librespot (`librespot`, Luma package) | the person's own account (`spotify-sign-in`) |
 
 ## Runtime
 
