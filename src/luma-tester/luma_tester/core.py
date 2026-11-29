@@ -414,7 +414,7 @@ class Session:
         gpu = 'virtio-gpu-gl-pci' if accelerated else 'virtio-gpu-pci'
         arch = self.manifest['arch']
         native = platform.machine() in ({'aarch64', 'arm64'} if arch == 'aarch64' else {'x86_64', 'AMD64'})
-        kvm = native and not software and platform.system() == 'Linux' and os.access('/dev/kvm', os.R_OK | os.W_OK)
+        kvm = native and not software and platform.system() == 'Linux' and host.kvm_unavailable() is None
         hvf = native and not software and platform.system() == 'Darwin'
         whpx = native and not software and host.whpx_available()
         accelerator = 'whpx' if whpx else 'hvf' if hvf else 'kvm' if kvm else 'tcg,thread=multi'
@@ -426,7 +426,8 @@ class Session:
             # ARM EDK2 needs an 80-column console; 432px can assert before GRUB.
             width, height = 864, 1920
         argv = ['qemu-system-' + arch, '-name', 'Luma ' + experiences.LABELS[experience],
-                '-machine', 'virt,gic-version=3' if arch == 'aarch64' else 'q35',
+                # KVM can only expose the host's GIC (GICv2 on Raspberry Pi 5).
+                '-machine', ('virt,gic-version=host' if kvm else 'virt,gic-version=3') if arch == 'aarch64' else 'q35',
                 '-accel', accelerator, '-cpu', 'host' if kvm or hvf else 'max',
                 '-m', str(memory), '-smp', str(cpus), '-nic',
                 f'user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{port}-:22',
@@ -489,7 +490,8 @@ class Session:
         if not display.startswith('egl-headless'):
             render = self.render_device()
             display = 'egl-headless,rendernode=' + render
-        machine = ','.join(option for option in command[command.index('-machine') + 1].split(',')
+        machine = ','.join('gic-version=3' if option == 'gic-version=host' else option
+                           for option in command[command.index('-machine') + 1].split(',')
                            if not option.startswith(('pflash0=', 'pflash1=')))
         probe = [command[0], '-machine', machine,
                  '-cpu', 'max', '-accel', 'tcg', '-m', '256', '-nodefaults', '-vga', 'none',
@@ -538,6 +540,10 @@ class Session:
             self.display_path.unlink(missing_ok=True)
             (self.directory / 'connection.json').write_text(json.dumps({'port': options.get('port', 2228)}))
             (self.directory / 'command.json').write_text(json.dumps(command, indent=2))
+            from .downloads import host_arch
+            if (command[command.index('-accel') + 1].startswith('tcg') and not options.get('software')
+                    and self.manifest['arch'] == host_arch() and host.kvm_unavailable()):
+                print(host.kvm_unavailable(), flush=True)
             print('Starting ' + self.manifest['build'] + '; acceleration: ' + command[command.index('-accel') + 1], flush=True)
             # Preserve the lease in QEMU if the supervisor dies unexpectedly.
             try:

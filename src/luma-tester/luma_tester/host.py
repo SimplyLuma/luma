@@ -222,6 +222,20 @@ def whpx_available():
         return False
 
 
+def kvm_unavailable(path='/dev/kvm'):
+    """Return why a Linux host cannot use KVM, or None when it can."""
+    if platform.system() != 'Linux':
+        return None
+    if not os.path.exists(path):
+        return ('KVM is not available (/dev/kvm is missing). Luma will run with software '
+                'emulation, which is much slower. Enable virtualization in the firmware, '
+                'or load the kvm module.')
+    if not os.access(path, os.R_OK | os.W_OK):
+        return ('KVM is not available (no access to /dev/kvm). Luma will run with software '
+                'emulation, which is much slower. Add your user to the kvm group and sign in again.')
+    return None
+
+
 def free_port():
     with socket.socket() as stream:
         stream.bind(('127.0.0.1', 0))

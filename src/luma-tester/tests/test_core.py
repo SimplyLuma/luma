@@ -86,6 +86,34 @@ class SessionTests(unittest.TestCase):
                 command=session.command(headless=True,graphics='software',software=True)
                 self.assertEqual(command[command.index('-accel')+1],'tcg,thread=multi')
 
+    def test_linux_arm_kvm_uses_host_gic_and_falls_back_to_tcg(self):
+        self.m.update(arch='aarch64', boot='uefi')
+        with patch('luma_tester.core.platform.system', return_value='Linux'), \
+             patch('luma_tester.core.platform.machine', return_value='aarch64'):
+            session = self.save()
+            with patch.object(session, 'firmware', return_value='/test/firmware.fd'):
+                with patch('luma_tester.host.kvm_unavailable', return_value=None):
+                    command = session.command(headless=True, graphics='software')
+                self.assertEqual(command[command.index('-accel')+1], 'kvm')
+                self.assertEqual(command[command.index('-cpu')+1], 'host')
+                self.assertTrue(command[command.index('-machine')+1].startswith('virt,gic-version=host'))
+                with patch('luma_tester.host.kvm_unavailable', return_value='KVM is not available'):
+                    command = session.command(headless=True, graphics='software')
+                self.assertEqual(command[command.index('-accel')+1], 'tcg,thread=multi')
+                self.assertEqual(command[command.index('-cpu')+1], 'max')
+                self.assertTrue(command[command.index('-machine')+1].startswith('virt,gic-version=3'))
+
+    def test_kvm_unavailable_explains_missing_and_denied_device(self):
+        from luma_tester import host
+        with patch('luma_tester.host.platform.system', return_value='Linux'):
+            self.assertIn('/dev/kvm is missing', host.kvm_unavailable(str(self.root / 'absent')))
+            device = self.root / 'kvm'
+            device.write_text('')
+            device.chmod(0o600)
+            self.assertIsNone(host.kvm_unavailable(str(device)))
+            with patch('luma_tester.host.os.access', return_value=False):
+                self.assertIn('kvm group', host.kvm_unavailable(str(device)))
+
     def test_https_redirect_cannot_downgrade(self):
         from urllib.request import Request
         from luma_tester.core import HTTPSRedirects
@@ -208,6 +236,11 @@ class SessionTests(unittest.TestCase):
         probe = execute.call_args.args[0]
         self.assertEqual(probe[probe.index('-machine')+1], 'virt,gic-version=3')
         self.assertEqual(probe[probe.index('-L')+1], '/bundled/qemu')
+        command[command.index('-machine')+1] = 'virt,gic-version=host,pflash0=fwcode,pflash1=fwvars'
+        with patch('luma_tester.core.subprocess.run', return_value=SimpleNamespace(returncode=0, stdout='{"status":"prelaunch"}', stderr='')) as execute:
+            self.save().probe_graphics(command)
+        probe = execute.call_args.args[0]
+        self.assertEqual(probe[probe.index('-machine')+1], 'virt,gic-version=3')
 
     def test_no_gpu_and_explicit_software_work_without_render_device(self):
         with patch.object(Session, 'render_device', return_value=None):

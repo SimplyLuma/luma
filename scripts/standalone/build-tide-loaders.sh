@@ -1,6 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Run inside the qualified Luma SDK; the output is a DESTDIR prefix.
+# With LUMA_CROSS_SYSROOT set, cross-build for aarch64 with clang/lld against
+# that aarch64 root (it needs glib2, libpng, libjpeg-turbo and librsvg2 headers).
 set -euo pipefail
 if [ "$#" != 2 ]; then
     echo "Usage: $0 INPUT_DIRECTORY OUTPUT_DIRECTORY" >&2
@@ -20,7 +22,33 @@ for filename,digest in (
 PY
 mkdir "$output/source"
 tar -xf "$inputs/gdk-pixbuf-2.44.8.tar.xz" --strip-components=1 -C "$output/source"
-meson setup "$output/build" "$output/source" --prefix=/usr --libdir=lib64 --wrap-mode=nofallback \
+cross=()
+compiler=(cc)
+if [ -n "${LUMA_CROSS_SYSROOT:-}" ]; then
+    sysroot=$(realpath "$LUMA_CROSS_SYSROOT")
+    export PKG_CONFIG_SYSROOT_DIR="$sysroot"
+    export PKG_CONFIG_LIBDIR="$sysroot/usr/lib64/pkgconfig:$sysroot/usr/share/pkgconfig"
+    cat > "$output/cross.ini" <<EOF
+[binaries]
+c = ['clang', '--target=aarch64-redhat-linux', '--sysroot=$sysroot']
+ar = 'llvm-ar'
+strip = 'llvm-strip'
+pkg-config = 'pkg-config'
+[built-in options]
+c_link_args = ['-fuse-ld=lld']
+[properties]
+sys_root = '$sysroot'
+pkg_config_libdir = '$PKG_CONFIG_LIBDIR'
+[host_machine]
+system = 'linux'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
+EOF
+    cross=(--cross-file "$output/cross.ini")
+    compiler=(clang --target=aarch64-redhat-linux --sysroot="$sysroot" -fuse-ld=lld)
+fi
+meson setup "${cross[@]}" "$output/build" "$output/source" --prefix=/usr --libdir=lib64 --wrap-mode=nofallback \
     -Dglycin=disabled -Dpng=enabled -Djpeg=enabled -Dgif=enabled -Dtiff=disabled \
     -Dothers=disabled -Dbuiltin_loaders=png,jpeg,gif -Drelocatable=true \
     -Dintrospection=disabled -Dtests=false -Dinstalled_tests=false -Dman=false -Dthumbnailer=disabled
@@ -28,7 +56,7 @@ meson compile -C "$output/build" -j2
 DESTDIR="$output/install" meson install -C "$output/build"
 prefix="$output/install/usr"
 mkdir -p "$prefix/lib64/gdk-pixbuf-2.0/2.10.0/loaders"
-cc -shared -fPIC -O2 -DGDK_PIXBUF_ENABLE_BACKEND -I"$prefix/include/gdk-pixbuf-2.0" \
+"${compiler[@]}" -shared -fPIC -O2 -DGDK_PIXBUF_ENABLE_BACKEND -I"$prefix/include/gdk-pixbuf-2.0" \
     $(pkg-config --cflags librsvg-2.0 gdk-pixbuf-2.0) "$inputs/io-svg.c" \
     -o "$prefix/lib64/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-svg.so" \
     -L"$prefix/lib64" $(pkg-config --libs librsvg-2.0 gdk-pixbuf-2.0)

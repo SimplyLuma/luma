@@ -37,7 +37,7 @@ except (ImportError, ValueError) as exc:
 from .core import Session, TesterError, data_root, read_manifest
 from .display import GuestDisplay
 from .downloads import architecture_notice, host_arch
-from . import presets, vm, experiences, device_profiles, image_library, image_storage, host_devices, updates
+from . import presets, vm, experiences, device_profiles, image_library, image_storage, host_devices, updates, host
 
 
 class ImageMenu(Menu):
@@ -491,6 +491,8 @@ def launch(state=None):
             notice=architecture_notice(architectures)
             if selected and read_manifest(selected)['arch']!=host_arch():
                 notice=('ARM64' if read_manifest(selected)['arch']=='aarch64' else 'x86-64')+' runs with emulation on this computer.'
+            elif selected and host.kvm_unavailable():
+                notice=host.kvm_unavailable()
             if self.target in ('tv','smart-device'):
                 notice=(notice+' ' if notice else '')+'Uses the shared image’s current interface until OS mode support is available.'
             self.arch_notice.set_label(notice)
