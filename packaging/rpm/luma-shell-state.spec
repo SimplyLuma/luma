@@ -2,7 +2,7 @@
 
 Name:           luma-shell-state
 Version:        0.2.0
-Release:        1.luma.44%{?dist}
+Release:        1.luma.45%{?dist}
 Summary:        Shared Project Luma shell-state contract
 License:        Apache-2.0
 URL:            https://project-luma.local/
@@ -200,7 +200,7 @@ PYTHONPYCACHEPREFIX=%{_builddir}/luma-state-check-pycache python3 -m py_compile 
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
-* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.45
 - Luma user units (luma-*, prairie-*, ari-daemon) run only in a person's
   session: skipped for system accounts and for GDM's greeter and
   initial-setup users, where about 20 of them ran at the login screen (app

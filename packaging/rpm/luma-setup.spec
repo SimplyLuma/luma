@@ -2,7 +2,7 @@
 
 Name:           luma-setup
 Version:        0.2.0
-Release:        1.luma.5%{?dist}
+Release:        1.luma.6%{?dist}
 Summary:        Set up this Luma: language, network, your account and the device's name
 License:        Apache-2.0
 URL:            https://projectluma.org/setup
@@ -112,7 +112,7 @@ cd tests && PYTHONPATH=$PWD/.. LUMA_SETUP_FIXTURE=1 %{python3} -m unittest disco
 %{_datadir}/applications/org.projectluma.Setup.desktop
 
 %changelog
-* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.6
 - luma-setup.service is exempt from Luma's person-session condition: it runs
   as GDM's initial-setup user
 
