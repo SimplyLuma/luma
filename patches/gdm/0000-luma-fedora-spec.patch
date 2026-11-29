@@ -10,7 +10,7 @@ diff --git a/gdm.spec b/gdm.spec
  Summary:        The GNOME Display Manager
  
  License:        GPL-2.0-or-later
-@@ -41,6 +41,10 @@
+@@ -41,6 +41,12 @@
  Patch:          0001-Honor-initial-setup-being-disabled-by-distro-install.patch
  Patch:          0001-data-add-system-dconf-databases-to-gdm-profile.patch
  Patch:          0001-Add-headless-session-files.patch
@@ -18,28 +18,39 @@ diff --git a/gdm.spec b/gdm.spec
 +Patch:          0001-luma-setup-handover-vt.patch
 +# Luma: a display that registers late keeps the splash rather than dropping to a login screen (patches/gdm).
 +Patch:          0002-luma-plymouth-timeout-keeps-splash.patch
++# Luma: a session whose shell crashed signs in again under automatic login (patches/gdm).
++Patch:          0003-luma-autologin-again-after-a-crash.patch
  
  BuildRequires:  dconf
  BuildRequires:  desktop-file-utils
-@@ -152,6 +156,9 @@
+@@ -152,6 +158,16 @@
  ln -sf ../X11/xinit/Xsession %{buildroot}%{_sysconfdir}/gdm/
  %endif
  
 +# Luma setup asks for the hand-over only where gdm waits for it (luma_setup/handover.py).
 +touch %{buildroot}%{_datadir}/gdm/luma-setup-handover
 +
++# The Shell's unit result, read by gdm to sign in again after a crash (0003).
++install -d %{buildroot}%{_userunitdir}/org.gnome.Shell@.service.d
++cat > %{buildroot}%{_userunitdir}/org.gnome.Shell@.service.d/luma-gdm-shell-result.conf <<'EOF'
++[Service]
++ExecStopPost=-/usr/bin/sh -c 'echo "$$SERVICE_RESULT" > "%%t/gdm-shell-result"'
++EOF
++
  %find_lang gdm --with-gnome
  
  %post
-@@ -201,6 +208,7 @@
+@@ -201,6 +216,9 @@
  %{_datadir}/gdm/greeter-dconf-defaults
  %{_datadir}/gdm/locale.alias
  %{_datadir}/gdm/gdb-cmd
 +%{_datadir}/gdm/luma-setup-handover
++%dir %{_userunitdir}/org.gnome.Shell@.service.d
++%{_userunitdir}/org.gnome.Shell@.service.d/luma-gdm-shell-result.conf
  %{_datadir}/gnome-session/sessions/gnome-login.session
  %{_datadir}/polkit-1/rules.d/20-gdm.rules
  %{_datadir}/polkit-1/actions/org.gnome.displaymanager.policy
-@@ -241,6 +249,10 @@
+@@ -241,6 +259,10 @@
  %{_libdir}/pkgconfig/gdm-pam-extensions.pc
  
  %changelog
