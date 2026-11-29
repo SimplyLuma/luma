@@ -37,6 +37,19 @@ case "$DEPOT_TOOLS_ARCH" in
   aarch64) image=${DEPOT_TOOLS_IMAGE:-$FEDORA_RPM_BUILD_CONTAINER_AARCH64} ;;
   *) depot_die "unsupported Depot architecture: $DEPOT_ARCH" ;;
 esac
+# Builders install Luma's flatpak (depot_flatpak_pins, patches/flatpak) from
+# DEPOT_FLATPAK_RPMS, by default the output of scripts/packages/build-flatpak.sh.
+# Signers are committed builder images and are checked the same way below.
+flatpak_pins=$(depot_flatpak_pins) || exit 1
+flatpak_rpms=()
+if [ "$signing" = 0 ]; then
+  flatpak_rpm_dir=${DEPOT_FLATPAK_RPMS:-$depot_repo_root/build/packages/flatpak/$DEPOT_TOOLS_ARCH/RPMS}
+  for nevra in $flatpak_pins; do
+    [ -f "$flatpak_rpm_dir/$nevra.rpm" ] ||
+      depot_die "Luma's flatpak $flatpak_rpm_dir/$nevra.rpm is missing (scripts/packages/build-flatpak.sh, or set DEPOT_FLATPAK_RPMS)"
+    flatpak_rpms+=("$flatpak_rpm_dir/$nevra.rpm")
+  done
+fi
 
 if podman container exists "$DEPOT_TOOLS_CONTAINER"; then
   if [ "$recreate" != 1 ]; then
@@ -116,6 +129,17 @@ podman run --detach --init "${isolation[@]}" --security-opt label=disable \
 actual_arch=$(podman exec "$DEPOT_TOOLS_CONTAINER" uname -m)
 depot_validate_actual_tools_cpu "$actual_arch"
 if [ "$signing" = 0 ]; then
-podman exec --interactive "$DEPOT_TOOLS_CONTAINER" bash -s < "$depot_repo_root/scripts/depot/install-tools-packages.sh"
+podman exec "$DEPOT_TOOLS_CONTAINER" install -d -m 0700 /var/tmp/luma-flatpak
+container_rpms=()
+for rpm in "${flatpak_rpms[@]}"; do
+  podman cp "$rpm" "$DEPOT_TOOLS_CONTAINER:/var/tmp/luma-flatpak/"
+  container_rpms+=("/var/tmp/luma-flatpak/${rpm##*/}")
+done
+podman exec --interactive "$DEPOT_TOOLS_CONTAINER" bash -s -- "${container_rpms[@]}" \
+  < "$depot_repo_root/scripts/depot/install-tools-packages.sh"
 fi
+( depot_require_patched_flatpak "$DEPOT_TOOLS_CONTAINER" ) || {
+  podman rm -f "$DEPOT_TOOLS_CONTAINER" >/dev/null
+  exit 1
+}
 depot_log "$DEPOT_TOOLS_CONTAINER ready ($image)"

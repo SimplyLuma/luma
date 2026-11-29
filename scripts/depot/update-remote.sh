@@ -25,6 +25,7 @@ site="$DEPOT_ROOT/site"
 depot_in_signer python3 -B scripts/depot/retire-remote-apps.py \
   --repo "$depot_repo" --gpg-sign "$fingerprint" --gpg-homedir "$DEPOT_KEYS/gnupg"
 
+depot_require_patched_flatpak "$DEPOT_SIGNING_CONTAINER"
 depot_log "updating summary, appstream and static deltas"
 depot_in_signer flatpak build-update-repo \
   --gpg-sign="$fingerprint" --gpg-homedir="$DEPOT_KEYS/gnupg" \

@@ -1,0 +1,32 @@
+From 505ec9295cfac49a3f950e193d8b27427ef1c39f Mon Sep 17 00:00:00 2001
+From: Sebastian Wick <sebastian.wick@redhat.com>
+Date: Mon, 29 Jun 2026 21:59:36 +0000
+Subject: [PATCH 1/2] prune: Fix object equality check comparing a to itself
+
+_ostree_object_name_equal() derived both refs from parameter a,
+so any two objects in the same hash bucket were considered equal.
+This caused g_hash_table_add() to evict previously inserted objects
+on hash collision, shrinking the reachable set below its true size
+and potentially pruning objects that are still in use.
+
+(cherry picked from commit e12088103aeb8f2b3c45d62b000e2a4051d6a1de)
+---
+ common/flatpak-prune.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/common/flatpak-prune.c b/common/flatpak-prune.c
+index 948f020..8813801 100644
+--- a/common/flatpak-prune.c
++++ b/common/flatpak-prune.c
+@@ -130,7 +130,7 @@ _ostree_object_name_equal (gconstpointer a,
+                            gconstpointer b)
+ {
+   VarObjectNameRef ref_a = var_object_name_from_gvariant ((GVariant *)a);
+-  VarObjectNameRef ref_b = var_object_name_from_gvariant ((GVariant *)a);
++  VarObjectNameRef ref_b = var_object_name_from_gvariant ((GVariant *)b);
+ 
+   return
+     g_str_equal (var_object_name_get_checksum (ref_a), var_object_name_get_checksum (ref_b)) &&
+-- 
+2.55.0
+

@@ -59,6 +59,30 @@ depot_validate_actual_tools_cpu() {
     depot_die "Depot tools CPU $1 differs from declared tools CPU $DEPOT_TOOLS_ARCH"
 }
 
+# Fedora's flatpak 1.18.4 build-update-repo --prune deletes objects that kept
+# commits still reference (patches/flatpak). Depot tools and signers carry the
+# Luma build pinned in config/desktop/inputs.env, and nothing signs or prunes
+# with another.
+depot_flatpak_pins() {
+  (
+    . "$depot_repo_root/config/desktop/inputs.env"
+    case "$DEPOT_TOOLS_ARCH" in
+      x86_64) printf '%s\n' "$FLATPAK_NEVRA" "$FLATPAK_LIBS_NEVRA" "$FLATPAK_SESSION_HELPER_NEVRA" ;;
+      aarch64) printf '%s\n' "$FLATPAK_AARCH64_NEVRA" "$FLATPAK_LIBS_AARCH64_NEVRA" \
+                 "$FLATPAK_SESSION_HELPER_AARCH64_NEVRA" ;;
+      *) exit 1 ;;
+    esac
+  ) || depot_die "no Luma flatpak pin for tools CPU $DEPOT_TOOLS_ARCH"
+}
+
+depot_require_patched_flatpak() {
+  local container=$1 expected actual
+  expected=$(depot_flatpak_pins) || exit 1
+  actual=$(podman exec "$container" rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+    flatpak flatpak-libs flatpak-session-helper 2>&1) || true
+  [ "$actual" = "$expected" ] || depot_die "$container carries ${actual//$'\n'/ } instead of Luma's flatpak (${expected//$'\n'/ }); its build-update-repo --prune deletes referenced objects (patches/flatpak)"
+}
+
 depot_gpg_fingerprint() {
   local file="$DEPOT_KEYS/gpg-fingerprint.txt"
   [ -s "$file" ] || depot_die "no Depot signing key; run scripts/depot/generate-keys.sh"
