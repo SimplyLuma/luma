@@ -31,8 +31,12 @@ Requires:       gstreamer1-plugins-base
 Requires:       gstreamer1-plugins-bad-free
 Requires:       gstreamer1-plugins-good
 Requires:       luma-cast-backend-common = %{version}-%{release}
-# AAC encoding when the core sends PCM
-Recommends:     gstreamer1-plugins-bad-free-extras
+# AAC encoding when the core sends PCM. x86_64 only: Raspberry Pi 5 replaces
+# bad-free and bad-free-libs with its own build, and Fedora's -extras requires
+# the libs of its own release, so a generic ARM image carrying it cannot take the
+# Pi override. A rich dependency, not %ifnarch: this package is noarch. Without
+# -extras the backend picks another AAC encoder or sends PCM.
+Recommends:     (gstreamer1-plugins-bad-free-extras if glibc(x86-64))
 
 %description
 The DLNA fallback backend for Luma Cast. It finds UPnP/DLNA media renderers
@@ -102,6 +106,10 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m pytest -q -p no:cachepro
 %{python3_sitelib}/luma_cast_backend/
 
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- gstreamer1-plugins-bad-free-extras is recommended on x86_64 only; on aarch64
+  it conflicts with the Raspberry Pi 5 bad-free override
+
 * Tue Sep 15 2026 Project Luma <dev@projectluma.org> - 0.1.0-1.luma.1
 - DLNA fallback backend for Luma Cast (ADR-034): SSDP discovery, media
   playback and live MPEG-TS screen streaming.

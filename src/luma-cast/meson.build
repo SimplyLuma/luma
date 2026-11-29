@@ -19,6 +19,12 @@ install_data('data/dbus/org.projectluma.Cast1.xml', 'data/dbus/org.projectluma.C
              install_dir: datadir / 'dbus-1/interfaces')
 install_data('data/dbus-services/org.projectluma.Cast1.service', install_dir: datadir / 'dbus-1/services')
 install_data('data/systemd/luma-cast.service', install_dir: get_option('prefix') / 'lib/systemd/user')
+# Same name as luma-shell-state's person-session drop-in, which it replaces: the core and every
+# backend (luma-cast-.service.d) run in the first-boot setup session, not for the greeter.
+userunitdir = get_option('prefix') / 'lib/systemd/user'
+install_data('data/systemd/10-luma-person-session.conf', install_dir: userunitdir / 'luma-cast.service.d')
+install_symlink('10-luma-person-session.conf', install_dir: userunitdir / 'luma-cast-.service.d',
+                pointing_to: '../luma-cast.service.d/10-luma-person-session.conf')
 install_data('data/glib-2.0/org.projectluma.cast.gschema.xml', install_dir: datadir / 'glib-2.0/schemas')
 install_emptydir(datadir / 'luma-cast/backends')
 
