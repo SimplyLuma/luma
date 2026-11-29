@@ -6,7 +6,7 @@ import os
 import tempfile
 
 from luma_android.waydroid_hardware import (
-    GuardedGbinder, GuardedServiceManager, INTERFACE, EX_SECURITY,
+    GuardedGbinder, GuardedServiceManager, INTERFACE, EX_SECURITY, RetryBackoff,
     SERVICE_NAME, install_guard, install_session_guards,
     verify_confinement, EX_UNSUPPORTED_OPERATION,
     VideoNodeGlob, host_owned_camera, install_video_node_policy, video_node_caps,
@@ -170,6 +170,47 @@ class HardwareAdmission(TestCase):
         install_guard(hardware)
         with self.assertRaises(RuntimeError):
             install_guard(hardware, allowed_uids=(1000,))
+
+
+class RegistrationBackoff(TestCase):
+    def provider(self, presence, registration):
+        manager = mock.Mock()
+        manager.add_presence_handler.side_effect = presence
+        manager.add_service_sync.side_effect = registration
+        backend = SimpleNamespace(ServiceManager=mock.Mock(return_value=manager))
+        guarded = GuardedGbinder(backend)
+        sleeps = []
+        guarded.backoff.sleep = sleeps.append
+        return guarded, manager, sleeps
+
+    def test_a_lost_servicemanager_paces_the_providers_retry_loop(self):
+        # Waydroid rebuilds the ServiceManager on every retry; the pace must
+        # survive that, or each attempt starts again from no delay.
+        guarded, _, sleeps = self.provider([0] * 8, [])
+        for _ in range(8):
+            self.assertEqual(guarded.ServiceManager('/dev/binder').add_presence_handler(
+                mock.Mock()), 0)
+        self.assertEqual(sleeps, [0.5, 1.0, 2.0, 4.0, 8.0, 10.0, 10.0, 10.0])
+
+    def test_a_working_registration_never_waits_and_resets_the_pace(self):
+        guarded, manager, sleeps = self.provider([0, 0, 7, 7], [-1, 0])
+        for _ in range(2):
+            guarded.ServiceManager().add_presence_handler(mock.Mock())
+        manager_view = guarded.ServiceManager()
+        self.assertEqual(manager_view.add_presence_handler(mock.Mock()), 7)
+        self.assertEqual(manager_view.add_service_sync('waydroidhardware', 'local'), -1)
+        self.assertEqual(sleeps, [0.5, 1.0, 2.0])
+        self.assertEqual(manager_view.add_presence_handler(mock.Mock()), 7)
+        self.assertEqual(manager_view.add_service_sync('waydroidhardware', 'local'), 0)
+        self.assertEqual(sleeps, [0.5, 1.0, 2.0])
+        self.assertEqual(guarded.backoff.delay, guarded.backoff.initial)
+        manager.add_service_sync.assert_called_with('waydroidhardware', 'local')
+
+    def test_the_default_pace_is_bounded(self):
+        backoff = RetryBackoff(sleep=lambda _: None)
+        for _ in range(20):
+            backoff.failed()
+        self.assertEqual(backoff.delay, 10.0)
 
 
 class LegacyClipboardSelection(TestCase):
