@@ -1,0 +1,73 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<node>
+  <!--
+    org.projectluma.Nearby1.Hand: sharing (ADR-059 §5), on luma-nearbyd's object /org/projectluma/Nearby1.
+
+    Until luma-nearbyd hosts the Hand crate, `luma-nearby-hand daemon` owns the session bus name
+    org.projectluma.Nearby1.Hand and serves this interface (plus Reach/AskFirst, which move to
+    org.projectluma.Nearby1 when nearbyd lands). Wire protocol: docs/nearby/protocol.md. Bridges:
+    docs/nearby/bridges.md.
+
+    Peer dictionary: "id" s, "name" s, "kind" s (phone|tablet|computer|tv|unknown), "trust" s
+    (my-device|contact|everyone), "verified" b, "route" s (hand|quickshare|localsend|airdrop),
+    "routes" as.
+    Offer dictionary: "id" s, "peer" a{sv}, "items" aa{sv} ("name" s, "mime" s, "size" t),
+    "total" t, "preview" s, "count" u.
+    Item dictionary for Send: "path" s | "text" s | "uri" s; optional "name" s, "mime" s.
+  -->
+  <interface name="org.projectluma.Nearby1.Hand">
+    <property name="Version" type="u" access="read"/>
+    <!-- nobody | my-devices | contacts | everyone -->
+    <property name="Reach" type="s" access="read"/>
+    <property name="ReachRevertsAt" type="x" access="read"/>
+    <property name="AskFirst" type="b" access="read"/>
+    <property name="DeviceName" type="s" access="read"/>
+
+    <method name="SetReach"><arg name="reach" type="s" direction="in"/></method>
+    <method name="SetAskFirst"><arg name="ask_first" type="b" direction="in"/></method>
+
+    <!-- Reference counted per caller (the share sheet holds it while open). -->
+    <method name="StartDiscovery"/>
+    <method name="StopDiscovery"/>
+    <method name="GetPeers"><arg name="peers" type="aa{sv}" direction="out"/></method>
+
+    <method name="Send">
+      <arg name="peer_id" type="s" direction="in"/>
+      <arg name="items" type="aa{sv}" direction="in"/>
+      <arg name="transfer_id" type="s" direction="out"/>
+    </method>
+    <method name="Cancel"><arg name="id" type="s" direction="in"/></method>
+
+    <!-- decision: accept | decline | block -->
+    <method name="Answer">
+      <arg name="offer_id" type="s" direction="in"/>
+      <arg name="decision" type="s" direction="in"/>
+    </method>
+
+    <!-- One-time code: this device shows a 6-digit code for 2 minutes; the other side enters it. -->
+    <method name="ShowCode"><arg name="code" type="s" direction="out"/></method>
+    <method name="EnterCode">
+      <arg name="peer_id" type="s" direction="in"/>
+      <arg name="code" type="s" direction="in"/>
+      <!-- save: "" (session only) | device | contact -->
+      <arg name="save" type="s" direction="in"/>
+    </method>
+
+    <signal name="PeersChanged"><arg name="peers" type="aa{sv}"/></signal>
+    <signal name="OfferReceived"><arg name="offer" type="a{sv}"/></signal>
+    <!-- id is a transfer id (sending) or an offer id (receiving). -->
+    <signal name="Progress">
+      <arg name="id" type="s"/>
+      <arg name="done" type="t"/>
+      <arg name="total" type="t"/>
+    </signal>
+    <!-- outcome: sent | received | declined | cancelled | failed; receipt: "paths" as, "landed" s, "reason" s -->
+    <signal name="Finished">
+      <arg name="id" type="s"/>
+      <arg name="outcome" type="s"/>
+      <arg name="receipt" type="a{sv}"/>
+    </signal>
+  </interface>
+</node>
