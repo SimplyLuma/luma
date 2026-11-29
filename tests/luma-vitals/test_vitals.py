@@ -8,6 +8,8 @@ from luma_vitals.detectors import GIB, Detectors, friendly
 from luma_vitals.sampler import MachineSample, UnitSample
 from luma_vitals.store import Store
 
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
 
 def sample(t, units, *, available=8 * GIB, swap_free=8 * GIB, memory_stall=0.0, celsius=None):
     return MachineSample(time=t, memory_total=16 * GIB, memory_available=available, swap_total=8 * GIB,
@@ -69,9 +71,47 @@ class Detection(unittest.TestCase):
             (path / "memory.current").write_text(str(3 * GIB))
             (path / "memory.stat").write_text(f"anon {GIB}\nfile {2 * GIB}\nshmem {GIB // 4}\nkernel 1\n")
             found = sampler._unit_sample(path, "x.service")
-        self.assertEqual(found.owned, GIB + GIB // 4, "anonymous and shared memory")
+        self.assertEqual(found.owned, GIB + GIB // 4 + 1, "anonymous, shared and kernel memory")
         self.assertEqual(found.file, 2 * GIB - GIB // 4, "the cache, without shmem")
         self.assertEqual(UnitSample("y", 0, 5, 5, 0, 0, 0).owned, 5, "without memory.stat, memory.current")
+
+    def test_a_real_memory_stat(self):
+        """rsyslog on Fedora 44 (kernel 7.3): 900 MB charged, almost all of it its log files' page cache."""
+        text = (FIXTURES / "memory.stat-rsyslog").read_text()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            (path / "memory.current").write_text("946639872\n")
+            (path / "memory.stat").write_text(text)
+            found = sampler._unit_sample(path, "rsyslog.service")
+        self.assertEqual(found.anon, 4395008)
+        self.assertEqual(found.kernel, 3567616 - 2057968, "kernel less reclaimable slab")
+        self.assertEqual(found.owned, 4395008 + 3567616 - 2057968)
+        self.assertEqual(found.file, 938676224)
+        older = sampler._keyed("\n".join(line for line in text.splitlines() if not line.startswith("kernel ")))
+        self.assertAlmostEqual(sampler.kernel_held(older), found.kernel, delta=64 << 10,
+                               msg="without the kernel total (before 5.18), its parts")
+
+    def test_android_cache_is_not_a_quarter_of_memory(self):
+        """lxc.payload.waydroid in a fresh-install VM: 2.38 GiB charged, 584 MiB anon, 1.67 GiB file cache."""
+        mib = 2**20
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            (path / "memory.current").write_text(str(2437 * mib))
+            (path / "memory.stat").write_text(
+                f"anon {584 * mib}\nfile {1710 * mib}\nkernel {143 * mib}\nshmem 0\n"
+                f"active_file {610 * mib}\ninactive_file {1100 * mib}\nslab_reclaimable {40 * mib}\n")
+            android = sampler._unit_sample(path, "waydroid.lxc")
+        self.assertEqual(android.owned, (584 + 143 - 40) * mib)
+
+        def events(units):
+            found, _cpu = Detectors().observe(MachineSample(time=0.0, memory_total=8 * GIB, memory_available=4 * GIB,
+                                                            swap_total=0, swap_free=0, units=units))
+            return [e for e in found if e.kind == "memory-share"]
+        self.assertFalse(events([android]), "a quarter of 8 GB is 2 GB; Android holds 0.7 GB")
+        held = UnitSample("waydroid.lxc", 0, 3 * GIB, 0, 0, 0, 0, anon=int(2.5 * GIB), file=GIB // 2)
+        share = events([held])
+        self.assertEqual(len(share), 1)
+        self.assertIn("Android apps holds 2.5 GB", share[0].summary)
 
     def test_growth_and_an_idle_hog(self):
         grow = self.run_minutes(12, lambda t: [unit("localsearch-3.service", t * 0.01, int(GIB * (0.2 + t / 300)))])

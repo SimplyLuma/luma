@@ -241,6 +241,20 @@ class Plans(unittest.TestCase):
                 {"ifname": "wlan0", "flags": ["UP"], "addr_info": [{"family": "inet6", "local": "2001:db8::1", "scope": "global"},
                                                                   {"family": "inet", "local": "192.168.10.68", "scope": "global"}]}]
         self.assertEqual(camera.local_addresses(rows), ["192.168.10.68", "2001:db8::1"])
+        # A phone on Wi-Fi with USB networking and cellular data up (seen on the Fairphone 6): only Wi-Fi is offered.
+        phone = [{"ifname": "usb0", "flags": ["UP"], "addr_info": [{"family": "inet", "local": "172.16.42.1", "prefixlen": 16, "scope": "global"}]},
+                 {"ifname": "qmapmux0.0", "flags": ["UP"], "addr_info": [{"family": "inet", "local": "192.0.0.2", "prefixlen": 27, "scope": "global"},
+                                                                       {"family": "inet6", "local": "2607:fb91::1", "prefixlen": 64, "scope": "global"}]},
+                 {"ifname": "rmnet_data0", "flags": ["UP"], "addr_info": [{"family": "inet", "local": "10.20.30.40", "prefixlen": 30, "scope": "global"}]},
+                 {"ifname": "br0", "flags": ["UP"], "addr_info": [{"family": "inet", "local": "100.80.1.2", "prefixlen": 10, "scope": "global"},
+                                                                {"family": "inet", "local": "10.0.0.5", "prefixlen": 24, "scope": "global"}]},
+                 {"ifname": "wlan0", "flags": ["UP"], "addr_info": [{"family": "inet6", "local": "2001:db8:1::5", "prefixlen": 64, "scope": "global"},
+                                                                  {"family": "inet", "local": "192.168.1.166", "prefixlen": 24, "scope": "global"}]}]
+        self.assertEqual(camera.local_addresses(phone), ["192.168.1.166", "10.0.0.5", "2001:db8:1::5"])
+        networks = camera.local_networks(phone)
+        self.assertTrue(camera.on_my_networks(["172.16.42.2", "192.168.1.71"], networks))
+        self.assertTrue(camera.on_my_networks(["2001:db8:1::9"], networks))
+        self.assertFalse(camera.on_my_networks(["172.16.42.2", "192.168.2.71", "bogus"], networks))
 
 
 class PinnedTls(unittest.TestCase):

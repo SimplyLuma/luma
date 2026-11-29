@@ -98,7 +98,7 @@ class Detectors:
                 average = sum(h[1] for h in recent) / len(recent)
                 self._fire(events, now, "runaway-cpu", unit.unit,
                            f"{name} has used {average:.0f}% of a core for {RUNAWAY_SECONDS // 60} minutes",
-                           cpu_percent=round(average, 1), memory=unit.memory)
+                           cpu_percent=round(average, 1), memory=unit.owned)
 
             window = [h for h in history if now - h[0] <= GROWTH_SECONDS]
             if window and now - window[0][0] >= GROWTH_SECONDS * 0.9:
@@ -108,17 +108,17 @@ class Detectors:
                     self._fire(events, now, "memory-growth", unit.unit,
                                f"{name} grew by {grown / GIB:.1f} GB in {GROWTH_SECONDS // 60} minutes "
                                f"to {unit.owned / GIB:.1f} GB{cache}", grown=grown, memory=unit.owned, cache=unit.file)
-            if sample.memory_total and unit.memory > sample.memory_total / 4:
+            if sample.memory_total and unit.owned > sample.memory_total / 4:
                 self._fire(events, now, "memory-share", unit.unit,
-                           f"{name} holds {unit.memory / GIB:.1f} GB, a quarter of this computer's memory",
-                           memory=unit.memory)
+                           f"{name} holds {unit.owned / GIB:.1f} GB, a quarter of this computer's memory",
+                           memory=unit.owned, cache=unit.file)
 
             idle = [h for h in history if now - h[0] <= IDLE_HOG_SECONDS]
-            if idle and now - idle[0][0] >= IDLE_HOG_SECONDS * 0.9 and unit.memory > IDLE_HOG_BYTES and \
+            if idle and now - idle[0][0] >= IDLE_HOG_SECONDS * 0.9 and unit.owned > IDLE_HOG_BYTES and \
                     max(h[1] for h in idle) < IDLE_HOG_CPU_PERCENT:
                 self._fire(events, now, "idle-hog", unit.unit,
-                           f"{name} has held {unit.memory / GIB:.1f} GB for {IDLE_HOG_SECONDS // 60} minutes "
-                           f"without doing anything", memory=unit.memory)
+                           f"{name} has held {unit.owned / GIB:.1f} GB for {IDLE_HOG_SECONDS // 60} minutes "
+                           f"without doing anything", memory=unit.owned, cache=unit.file)
 
         for gone in set(self.history) - present:
             del self.history[gone]
@@ -126,13 +126,13 @@ class Detectors:
         swap_used = sample.swap_total - sample.swap_free
         memory_some = sample.pressure.get("memory", {}).get("some", 0.0)
         if memory_some > PRESSURE_MEMORY_SOME or (sample.swap_total and swap_used > sample.swap_total * SWAP_FULL_RATIO):
-            top = sorted(sample.units, key=lambda u: u.memory + u.swap, reverse=True)[:3]
+            top = sorted(sample.units, key=lambda u: u.owned + u.swap, reverse=True)[:3]
             self._fire(events, now, "memory-pressure", "machine",
                        f"Memory is short ({sample.memory_available / GIB:.1f} GB free, swap "
                        f"{swap_used / GIB:.1f} of {sample.swap_total / GIB:.1f} GB); most held by "
-                       + ", ".join(f"{friendly(u.unit)} {(u.memory + u.swap) / GIB:.1f} GB" for u in top),
+                       + ", ".join(f"{friendly(u.unit)} {(u.owned + u.swap) / GIB:.1f} GB" for u in top),
                        available=sample.memory_available, swap_used=swap_used, stall_percent=memory_some,
-                       top=[(u.unit, u.memory, u.swap) for u in top])
+                       top=[(u.unit, u.owned, u.swap) for u in top])
 
         if sample.temperature_c is not None and sample.temperature_c >= HOT_CELSIUS:
             self.hot_since = self.hot_since or now

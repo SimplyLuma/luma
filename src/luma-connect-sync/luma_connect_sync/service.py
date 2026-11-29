@@ -95,6 +95,7 @@ class Service(OverviewMethods):
         if self.sync is not None:
             self.sync.watcher = self.watcher
         self.offers: dict[int, str] = {}
+        self.settings_toasts: dict[int, str] = {}     # notification id -> the settings pass it offers to undo
         self.extra_callers = callers.extra_callers()
         self.refusals_logged: set[tuple[str, str]] = set()
         # Continue: the session goes out as it changes and before sleep (handoff.py).
@@ -277,7 +278,10 @@ class Service(OverviewMethods):
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
-                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()"}[name]
+                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()",
+                     "SettingsApplied": "(s)"}[name]
+        if name == "SettingsApplied":
+            self._settings_toast(json.loads(args[0]))
         self.connection.emit_signal(None, OBJECT_PATH, INTERFACE, name, GLib.Variant(signature, tuple(args)))
         return False
 
@@ -470,6 +474,23 @@ class Service(OverviewMethods):
         return None
 
     # Approving (other devices)
+    # Settings from other devices: the one question at join, and undo
+    def m_SetJoinChoice(self, _sender, choice):
+        self.sync.set_join_choice(choice)
+        self.wake.set()
+        return None
+
+    def m_UndoSettings(self, _sender, pass_id, keep_here):
+        return GLib.Variant("(u)", (self.sync.undo_settings(pass_id, keep_here=keep_here),))
+
+    def m_ListDeviceOnlySettings(self, _sender):
+        return self._json(self.sync.device_only_settings())
+
+    def m_SetSettingDeviceOnly(self, _sender, name, on):
+        self.sync.set_setting_device_only(name, on)
+        self.wake.set()
+        return None
+
     def m_ListJoinRequests(self, _sender):
         return self._json(self.sync.account.join_requests())
 
@@ -819,8 +840,49 @@ class Service(OverviewMethods):
         except GLib.Error as error:
             log.info("The sync offer couldn't be shown: %s", error.message)
 
+    def _settings_toast(self, shown: dict) -> None:
+        """One quiet notification for a pass that changed something visible here: Undo or Keep on this device only.
+        A newer pass replaces the last one's notification."""
+        if self.connection is None:
+            return
+        previous = next((n for n, p in self.settings_toasts.items()), 0)
+        try:
+            reply = self.connection.call_sync(
+                "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
+                GLib.Variant("(susssasa{sv}i)", ("Luma Connect", previous, "emblem-synchronizing-symbolic", shown["headline"], "",
+                                                 ["undo", "Undo", "keep-here", "Keep on this device only"],
+                                                 {"urgency": GLib.Variant("y", 0), "transient": GLib.Variant("b", True),
+                                                  "desktop-entry": GLib.Variant("s", "org.projectluma.Settings")}, -1)),
+                GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
+            self.settings_toasts = {int(reply.unpack()[0]): shown["id"]}
+        except GLib.Error as error:
+            log.info("The settings notice couldn't be shown: %s", error.message)
+
+    def _settings_toast_answered(self, sender: str, pass_id: str, action: str) -> None:
+        if action not in {"undo", "keep-here"} or self.sync is None:
+            return
+        try:
+            owner = self.connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
+                                              GLib.Variant("(s)", ("org.freedesktop.Notifications",)), GLib.VariantType("(s)"),
+                                              Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+        except GLib.Error:
+            return
+        if sender != owner:
+            return                              # only the notification server answers a notice
+
+        def run() -> None:
+            try:
+                self.sync.undo_settings(pass_id, keep_here=action == "keep-here")
+            except SyncStateError:
+                return
+            self._flush_events()
+        self.pool.submit(run)
+
     def _offer_answered(self, _conn, sender, _path, _iface, _signal, params) -> None:
         notification, action = params.unpack()
+        if int(notification) in self.settings_toasts:
+            self._settings_toast_answered(sender, self.settings_toasts.pop(int(notification)), action)
+            return
         app = self.offers.pop(int(notification), None)
         api = self.apps[0]
         if app is None or api is None:

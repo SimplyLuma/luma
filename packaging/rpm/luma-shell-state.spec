@@ -2,7 +2,7 @@
 
 Name:           luma-shell-state
 Version:        0.2.0
-Release:        1.luma.44%{?dist}
+Release:        1.luma.45%{?dist}
 Summary:        Shared Project Luma shell-state contract
 License:        Apache-2.0
 URL:            https://project-luma.local/
@@ -30,6 +30,7 @@ Source20:       luma-device-class-environment
 Source21:       luma-tv-cec
 Source22:       luma-tv-cec@.service
 Source23:       70-luma-tv-cec.rules
+Source24:       luma-person-session.conf
 BuildArch:      noarch
 BuildRequires:  glib2
 BuildRequires:  python3
@@ -128,6 +129,17 @@ install -d -m 0755 \
   %{buildroot}%{_userunitdir}/graphical-session.target.wants
 ln -s ../luma-shell-state.service \
   %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-shell-state.service
+# Luma user units (luma-*, prairie-*, ari-daemon) run only in a person's session.
+install -D -m 0644 %{SOURCE24} \
+  %{buildroot}%{_userunitdir}/luma-.service.d/10-luma-person-session.conf
+for dir in luma-.timer.d luma-.path.d luma-.socket.d prairie-.service.d ari-daemon.service.d; do
+  install -d %{buildroot}%{_userunitdir}/$dir
+  ln -s ../luma-.service.d/10-luma-person-session.conf %{buildroot}%{_userunitdir}/$dir/
+done
+# The login screen follows the presentation (phone, tablet, TV) too: shell state
+# runs for GDM's greeter user.
+install -d %{buildroot}%{_userunitdir}/luma-shell-state.service.d
+ln -s /dev/null %{buildroot}%{_userunitdir}/luma-shell-state.service.d/10-luma-person-session.conf
 
 %check
 glib-compile-schemas --strict --dry-run %{buildroot}%{_datadir}/glib-2.0/schemas
@@ -145,6 +157,12 @@ for entry in gtk-3.0/gtk.css gtk-3.0/luma-base.css gtk-3.0/luma-common.css \
   test -s "%{buildroot}%{_datadir}/themes/Luma-translucent/$entry" ||
     { echo "Luma-translucent is missing $entry"; exit 1; }
 done
+for dir in luma-.service.d luma-.timer.d luma-.path.d luma-.socket.d prairie-.service.d ari-daemon.service.d; do
+  for line in 'ConditionUser=!@system' 'ConditionGroup=!gdm' 'ConditionGroup=!gnome-initial-setup'; do
+    grep -qxF "$line" %{buildroot}%{_userunitdir}/$dir/10-luma-person-session.conf
+  done
+done
+test "$(readlink %{buildroot}%{_userunitdir}/luma-shell-state.service.d/10-luma-person-session.conf)" = /dev/null
 PYTHONPYCACHEPREFIX=%{_builddir}/luma-state-check-pycache python3 -m py_compile %{buildroot}%{_libexecdir}/luma-shell-state/luma_shell_state.py \
   %{buildroot}%{_libexecdir}/luma-shell-state-service %{buildroot}%{_bindir}/luma-shell-statectl \
   %{buildroot}%{_libexecdir}/luma-tv-cec
@@ -165,6 +183,14 @@ PYTHONPYCACHEPREFIX=%{_builddir}/luma-state-check-pycache python3 -m py_compile 
 %{_datadir}/glib-2.0/schemas/org.project_luma.shell-state.gschema.xml
 %{_userunitdir}/luma-shell-state.service
 %{_userunitdir}/graphical-session.target.wants/luma-shell-state.service
+%dir %{_userunitdir}/luma-.service.d
+%dir %{_userunitdir}/luma-.timer.d
+%dir %{_userunitdir}/luma-.path.d
+%dir %{_userunitdir}/luma-.socket.d
+%dir %{_userunitdir}/prairie-.service.d
+%dir %{_userunitdir}/ari-daemon.service.d
+%dir %{_userunitdir}/luma-shell-state.service.d
+%{_userunitdir}/*.d/10-luma-person-session.conf
 %{_datadir}/dbus-1/services/org.project_luma.ShellState1.service
 %{_datadir}/themes/Luma/
 %{_datadir}/themes/Luma-dark/
@@ -174,6 +200,13 @@ PYTHONPYCACHEPREFIX=%{_builddir}/luma-state-check-pycache python3 -m py_compile 
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.45
+- Luma user units (luma-*, prairie-*, ari-daemon) run only in a person's
+  session: skipped for system accounts and for GDM's greeter and
+  initial-setup users, where about 20 of them ran at the login screen (app
+  updates, agents, Messages and Phone daemons). luma-shell-state itself
+  still runs there: the login screen follows the presentation
+
 * Thu Nov 26 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.44
 - /usr/bin/gnome-control-center is admitted only on a connection that owns
   org.gnome.Settings, as the shells must own theirs.

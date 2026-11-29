@@ -101,6 +101,17 @@ print (a ["port.type"], a ["device.product.name"], b ["port.type"])
 ''')
         self.assertEqual(output.split(), ["hdmi", "LG", "speaker"])
 
+    def test_role_loopback_never_into_a_role_sink(self):
+        output = self.run_lua('''
+local loop = { ["media.role"] = "Loopback", ["node.name"] = "output.loopback.sink.role.multimedia" }
+local role_sink = { ["policy.role-based.target"] = "true", ["node.name"] = "input.loopback.sink.role.ringtone" }
+local device = { ["node.name"] = "alsa_output.hdmi" }
+local app = { ["media.role"] = "Music" }
+print (policy.loopback_into_role_sink (loop, role_sink), policy.loopback_into_role_sink (loop, device),
+       policy.loopback_into_role_sink (app, role_sink), policy.loopback_into_role_sink (nil, nil))
+''')
+        self.assertEqual(output.split(), ["true", "false", "false", "false"])
+
 
 if __name__ == "__main__":
     unittest.main()

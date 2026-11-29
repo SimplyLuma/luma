@@ -1,0 +1,44 @@
+# Apps whose folder is this device's own sign-in or identity with a service. A copy makes two devices one: the
+# service signs both out, or breaks the encryption sessions it keeps per device. Each signs in on its own and syncs
+# through its own service (ADR-054 §3: device identity and sessions never sync).
+# Chat and calls
+org.signal.Signal
+im.riot.Riot
+chat.schildi.desktop
+in.cinny.Cinny
+org.gnome.Fractal
+io.github.NhekoReborn.Nheko
+im.dino.Dino
+org.gajim.Gajim
+de.schmidhuberj.Flare
+org.telegram.desktop
+com.discordapp.Discord
+com.discordapp.DiscordCanary
+dev.vencord.Vesktop
+com.slack.Slack
+us.zoom.Zoom
+com.github.IsmaelMartinez.teams_for_linux
+com.github.eneshecan.WhatsAppForLinux
+io.github.mimbrero.WhatsAppDesktop
+com.ktechpit.whatsie
+com.skype.Client
+# Remote access and device links: their keys name this device
+com.anydesk.Anydesk
+com.rustdesk.RustDesk
+com.parsecgaming.parsec
+me.kozec.syncthingtk
+com.github.zocker_160.SyncThingy
+com.github.Martchus.syncthingtray
+# Services that sync themselves, with a device id or per-device credential in the folder
+com.spotify.Client
+com.bitwarden.desktop
+com.proton.www
+me.proton.Pass
+com.visualstudio.code
+com.jetbrains.*
+md.obsidian.Obsidian
+# Game launchers: their own libraries, sign-ins and Windows prefixes built for this device's CPU
+com.usebottles.bottles
+net.lutris.Lutris
+com.heroicgameslauncher.hgl
+org.prismlauncher.PrismLauncher

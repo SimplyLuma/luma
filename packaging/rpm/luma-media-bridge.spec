@@ -2,7 +2,7 @@
 
 Name:           luma-media-bridge
 Version:        0.1.0
-Release:        1.luma.2%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        Players without MPRIS on the desktop's media controls
 License:        Apache-2.0
 URL:            https://projectluma.org/media
@@ -35,9 +35,10 @@ cp %{SOURCE1} LICENSE.md
 
 %install
 %meson_install
-# Enabled by the package itself: a preset only applies on first install.
+# Enabled by the package itself: a preset only applies on first install. The path
+# unit starts the bridge once Kodi is installed.
 install -d %{buildroot}%{_userunitdir}/graphical-session.target.wants
-ln -s ../luma-media-bridge.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-media-bridge.service
+ln -s ../luma-media-bridge.path %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-media-bridge.path
 install -D -m 0644 data/mpris-proxy-session-only.conf \
   %{buildroot}%{_userunitdir}/mpris-proxy.service.d/10-luma-session-only.conf
 
@@ -49,11 +50,15 @@ PYTHONPATH=$PWD %{python3} -m unittest discover -s tests -p "test_*.py" -v
 %{_libexecdir}/luma-media-bridge
 %{python3_sitelib}/luma_media_bridge/
 %{_userunitdir}/luma-media-bridge.service
-%{_userunitdir}/graphical-session.target.wants/luma-media-bridge.service
+%{_userunitdir}/luma-media-bridge.path
+%{_userunitdir}/graphical-session.target.wants/luma-media-bridge.path
 %dir %{_userunitdir}/mpris-proxy.service.d
 %{_userunitdir}/mpris-proxy.service.d/10-luma-session-only.conf
 
 %changelog
+* Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.3
+- Start only once Kodi is installed (luma-media-bridge.path): no resident
+  process and no reconnect every 5 seconds on systems without Kodi
 * Tue Sep 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
 - Do not start the bridge or BlueZ's mpris-proxy in the login screen's greeter session
 * Mon Sep 14 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.1

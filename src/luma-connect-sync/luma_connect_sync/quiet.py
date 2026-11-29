@@ -89,8 +89,47 @@ def installed_stamp() -> tuple:
     return tuple(out)
 
 
+_NATIVE: dict[str, str] | None = None
+
+
+def _native_programs() -> dict[str, str]:
+    """Program name -> app id for Luma's native apps whose data syncs (read once: the list ships in the image)."""
+    global _NATIVE
+    if _NATIVE is None:
+        from .appdata import native_apps
+        _NATIVE = {program: spec["id"] for spec in native_apps() for program in spec["process"]}
+    return _NATIVE
+
+
+def running_native(proc: Path = Path("/proc")) -> set[str]:
+    """Luma's native apps running for this person: argv[0], or the script Python runs, by basename."""
+    programs = _native_programs()
+    out: set[str] = set()
+    if not programs:
+        return out
+    uid = os.getuid()
+    try:
+        entries = [entry for entry in os.scandir(proc) if entry.name.isdigit()]
+    except OSError:
+        return out
+    for entry in entries:
+        try:
+            if entry.stat(follow_symlinks=False).st_uid != uid:
+                continue
+            argv = (Path(entry.path) / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        names = [os.path.basename(word.decode("utf-8", "replace")) for word in argv[:2]]
+        if len(names) > 1 and not names[0].startswith(("python", "pypy")):
+            names = names[:1]                       # argv[1] names the program only under an interpreter
+        app = next((programs[name] for name in names if name in programs), None)
+        if app:
+            out.add(app)
+    return out
+
+
 def running() -> set[str]:
-    return running_flatpaks() | running_store_apps()
+    return running_flatpaks() | running_store_apps() | running_native()
 
 
 class Helpers:
@@ -264,6 +303,7 @@ class Watcher:
             ran: set[str] = set()
             self._scan_flatpaks(now, live, ran)
             self._scan_store(live, ran)
+            live |= running_native()
             for app in live | ran:
                 self.last_running[app] = now
             closed = (self.current - live) | (ran - live)

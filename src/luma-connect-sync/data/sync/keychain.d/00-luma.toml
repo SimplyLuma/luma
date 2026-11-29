@@ -1,0 +1,28 @@
+# Keyring items that sync between a person's devices (luma_connect_sync/passwords.py).
+# An app can also mark an item itself with the attribute luma:sync = "1". Items listed here or marked
+# still never sync when they are device credentials, SSH/GPG passphrases or Wi-Fi secrets.
+# classes: "computer" and "handheld" by default; "tv" only for a TV app's own sign-in (with app = its id).
+# match: more attributes an item must carry to be listed (the schema alone may hold per-device items too).
+
+# Ari's OpenRouter key: one key for the person's account, the same on every device.
+[[items]]
+schema = "org.projectluma.Ari.OpenRouter"
+app = "org.projectluma.Ari"
+
+# AirPlay receivers' passwords, by receiver: the same speaker asks every device for the same password.
+[[items]]
+schema = "org.projectluma.AudioDevices.AirPlay"
+
+# Streamy's stream keys: the person's key for a channel, the same wherever they go live. Its Twitch and YouTube
+# sign-ins (kind "oauth") are this device's own and stay.
+[[items]]
+schema = "org.projectluma.Streamy"
+app = "org.projectluma.Streamy"
+classes = ["computer"]
+match = { kind = "stream-key" }
+
+[[items]]
+schema = "org.projectluma.Streamy.Destination"
+app = "org.projectluma.Streamy"
+classes = ["computer"]
+match = { kind = "stream-key" }

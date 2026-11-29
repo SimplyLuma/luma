@@ -56,6 +56,7 @@ for source in \
   luma-tv-cec \
   luma-tv-cec@.service \
   70-luma-tv-cec.rules \
+  luma-person-session.conf \
   README.md; do
   install -m 0644 "$repo_root/src/luma-shell-state/$source" \
     "$rpmbuild_dir/SOURCES/$source"

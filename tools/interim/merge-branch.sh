@@ -70,8 +70,16 @@ fi
 # package builds). Phase B takes the global lock only to move main. If main moved meanwhile, the
 # branch is merged again onto the new main, rules and Source checks rerun on that merge, and the
 # package builds of the first merge are reused (GitHub, too, merges on checks from an older base).
-exec 7> "$ROOT/locks/branch-$(printf '%s' "$branch" | tr '/' '_').lock"
-flock -n 7 || die "another merge-branch.sh is running for $branch"
+# One run per branch. The lock is held by run-locked.sh around a second run of this script, never by a file
+# descriptor the jobs inherit (a daemon a test left behind kept a branch locked after its job ended).
+lock="$ROOT/locks/branch-$(printf '%s' "$branch" | tr '/' '_').lock"
+if [ "${LUMA_INTERIM_BRANCH_LOCK:-}" != "$lock" ]; then
+  set +e
+  LUMA_INTERIM_BRANCH_LOCK=$lock "$HERE/run-locked.sh" "$lock" "$0" "${args[@]}"; rc=$?
+  set -e
+  [ $rc = 75 ] && die "another merge-branch.sh is running for $branch"
+  exit $rc
+fi
 umask 022
 W=$WORK/merge-$$; rm -rf "$W"; mkdir -p "$W"; trap 'rm -rf "$W"' EXIT
 git clone -q --no-checkout "$REPO" "$W/src"; cd "$W/src"
@@ -222,7 +230,7 @@ while :; do
   exec 8> "$ROOT/locks/merge.lock"
   flock -w 7200 8 || die "main lock busy for 2 h"
   [ -e "$ROOT/FROZEN" ] && die "interim merges are frozen ($ROOT/FROZEN: GitHub re-sync)"
-  git fetch -q origin main
+  git fetch -q origin main 8>&-
   now=$(git rev-parse FETCH_HEAD)
   [ "$now" = "$base" ] && break
   exec 8>&-
@@ -230,8 +238,8 @@ while :; do
   first=$merge base=$now
 done
 # Move main (the repo's hook accepts only this path, and only fast-forward).
-LUMA_INTERIM_MERGE=1 git push -q origin "$merge:refs/heads/main" || die "main push refused"
+LUMA_INTERIM_MERGE=1 git push -q origin "$merge:refs/heads/main" 8>&- || die "main push refused"
 printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$merge" "$branch" "$head" "${pr:--}" "${owed:-none}" >> "$ROOT/merged.tsv"
 # Keep the server tools checkout on main.
-[ -d "$ROOT/tools/.git" ] && git -C "$ROOT/tools" pull -q --ff-only origin main || true
+[ -d "$ROOT/tools/.git" ] && git -C "$ROOT/tools" pull -q --ff-only origin main 8>&- || true
 say "MERGED $branch as ${merge:0:8} on interim main${owed:+ (ARM owed: $owed)}"

@@ -29,8 +29,14 @@ the Luma Connect Hub's `/api/sync/v1/` (website repo,
   themselves are on `data/sync/deny.d`. 2 GB per folder unless opted in.
   Each app has a switch; turning it off keeps local data.
 
-Not in Phase 1: settings, appearance, keyboard, Wi-Fi, passwords, browser
-(their switches are stored), the third-party API, phones and TVs.
+Wi-Fi networks (`wifi.py`, through NetworkManager) and keyring items that apps
+mark syncable (`passwords.py`: the `luma:sync` = `1` attribute, or a schema in
+`data/sync/keychain.d`) sync too. Wi-Fi is on for every class; passwords are
+off on a TV, which never reads the computers' and handhelds' items. Networks
+marked `luma-sync wifi this-device-only NAME` stay on their device.
+
+Not in Phase 1: browser (its switch is stored), the third-party API, phones
+and TVs.
 
 ## Live co-editing (luma-coeditd)
 

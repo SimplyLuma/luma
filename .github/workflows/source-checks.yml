@@ -87,6 +87,9 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tests/os -p test_release_at_merge.py
           python3 -B scripts/os/release-at-merge.py check --base HEAD^1 --head HEAD
+      # The interim forge's branch lock ends with its job, whatever the job leaves running.
+      - name: Check the interim merge lock
+        run: python3 -B -m unittest discover -s tests/interim -p test_run_locked.py
       # Images ship the offline app baseline pinned in config/os/app-baseline-lock.json;
       # an app whose source changed needs a rebuilt bundle in a resealed baseline.
       - name: Check first-party apps against their baseline bundles

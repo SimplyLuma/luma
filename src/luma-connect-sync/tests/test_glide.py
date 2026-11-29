@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Glide (ADR-063): the glide zone's offers decide which devices may control one another."""
+import ipaddress
 import json
 import os
+import tempfile
 import time
+from pathlib import Path
 
 from test_sync import Base
 
@@ -25,7 +28,7 @@ class GlideZone(Base):
             d.account.refresh()
             d.glide = glide.Glide(d.engine, d.account, d.hub.device,
                                   lambda d=d: [{**row, "class": classes.get(row["device"], "computer")} for row in d.account.state()["devices"]],
-                                  addresses=lambda: ["192.0.2.10"])
+                                  networks=lambda: [ipaddress.ip_interface("192.0.2.10/24")])
 
     def test_offer_reaches_every_member_tv_included(self) -> None:
         self.assertEqual(self.surface.glide.publish(47120, KEY), "published")
@@ -35,6 +38,7 @@ class GlideZone(Base):
             self.assertEqual(unb64(peers[0]["key"]), KEY)
             self.assertEqual(peers[0]["port"], 47120)
             self.assertEqual(peers[0]["addresses"], ["192.0.2.10"])
+            self.assertTrue(peers[0]["same_network"])
         self.assertEqual(self.surface.glide.peers(), [], "a device never lists itself")
 
     def test_hub_sees_no_key_or_address(self) -> None:
@@ -86,3 +90,56 @@ class GlideZone(Base):
         members.pop(self.surface.hub.device)
         self.dell.account.members = lambda: members
         self.assertEqual(self.dell.glide.peers(), [], "an offer from a device that is no longer a member is ignored")
+
+    def test_same_network_flag(self) -> None:
+        self.surface.glide.networks = lambda: [ipaddress.ip_interface("10.1.2.3/24")]
+        self.surface.glide.publish(47120, KEY)
+        self.assertFalse(self.dell.glide.peers()[0]["same_network"], "a peer with no address in one of my subnets")
+        self.dell.glide.networks = lambda: [ipaddress.ip_interface("10.1.2.99/24")]
+        self.assertTrue(self.dell.glide.peers()[0]["same_network"])
+
+    def test_same_offer_is_not_written_again(self) -> None:
+        self.assertEqual(self.surface.glide.publish(47120, KEY), "published")
+        self.assertEqual(self.surface.glide.publish(47120, KEY), "unchanged")
+        self.surface.glide.networks = lambda: [ipaddress.ip_interface("192.168.1.71/24")]
+        self.assertEqual(self.surface.glide.publish(47120, KEY), "published", "a new address is offered at once")
+        self.assertEqual(self.dell.glide.peers()[0]["addresses"], ["192.168.1.71"])
+        self.surface.glide._offered = (self.surface.glide._offered[0], time.time() + glide.OFFER_TTL / 2)
+        self.assertEqual(self.surface.glide.publish(47120, KEY), "published", "renewed past half its lifetime")
+        self.surface.glide.withdraw()
+        self.assertEqual(self.surface.glide.publish(47120, KEY), "published")
+
+    def test_default_host_name_is_offered_as_the_model(self) -> None:
+        hub_name = self.dell.glide._listed()[self.surface.hub.device]["name"]
+        self.surface.glide.name = lambda connect: "Fairphone (Gen. 6)"
+        self.surface.glide.publish(47120, KEY)
+        self.assertEqual(self.dell.glide.peers()[0]["name"], "Fairphone (Gen. 6)")
+        renamed = lambda: [{**row, "name": "Nick's phone"} if row["device"] == self.surface.hub.device else row
+                           for row in self.dell.account.state()["devices"]]
+        self.dell.glide.devices = renamed
+        self.assertEqual(self.dell.glide.peers()[0]["name"], "Nick's phone", "a rename on the Hub shows at once")
+        self.assertTrue(hub_name)
+
+    def test_display_name(self) -> None:
+        none = lambda: ""
+        self.assertEqual(glide.display_name("nicks-surface", model=lambda: "Surface", pretty=none), "nicks-surface")
+        self.assertEqual(glide.display_name("lumas-computer", model=lambda: "Fairphone (Gen. 6)",
+                                            pretty=lambda: "Luma\u2019s Computer"), "Fairphone (Gen. 6)")
+        self.assertEqual(glide.display_name("", model=lambda: "Fairphone (Gen. 6)", pretty=lambda: "Kitchen phone"), "Kitchen phone")
+        self.assertEqual(glide.display_name("localhost", model=none, pretty=none, hostname="h"), "localhost")
+        self.assertEqual(glide.display_name("", model=none, pretty=none, hostname="h"), "h")
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "model").write_bytes(b"The Fairphone (Gen. 6)\x00")
+            self.assertEqual(glide.model_name(root / "model", root), "Fairphone (Gen. 6)")
+            (root / "model").write_bytes(b"Raspberry Pi 5 Model B Rev 1.0\x00")
+            self.assertEqual(glide.model_name(root / "model", root), "Raspberry Pi 5 Model B")
+            for f, v in (("sys_vendor", "Dell Inc."), ("product_name", "XPS 14 9440"), ("product_version", "")):
+                (root / f).write_text(v + "\n")
+            self.assertEqual(glide.model_name(root / "none", root), "Dell XPS 14 9440")
+            for f, v in (("sys_vendor", "LENOVO"), ("product_name", "21HM0042US"), ("product_version", "ThinkPad X1 Carbon Gen 11")):
+                (root / f).write_text(v + "\n")
+            self.assertEqual(glide.model_name(root / "none", root), "Lenovo ThinkPad X1 Carbon Gen 11")
+            (root / "product_name").write_text("To Be Filled By O.E.M.\n")
+            (root / "sys_vendor").write_text("ACME\n")
+            self.assertEqual(glide.model_name(root / "none", root), "")

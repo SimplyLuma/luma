@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import weakref
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -74,6 +75,13 @@ def owner(remote_url: str, fingerprints: list[str]) -> str:
 
 # ---------------------------------------------------------------- OpenPGP via gpg in a throwaway home
 
+def _kill_agent(home: str) -> None:
+    try:
+        subprocess.run(["gpgconf", "--homedir", home, "--kill", "all"], capture_output=True, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 class Gpg:
     def __init__(self, home: Path | None = None) -> None:
         self._tmp = None
@@ -82,6 +90,9 @@ class Gpg:
             home = Path(self._tmp.name)
         self.home = home
         os.chmod(home, 0o700)
+        # gpg starts an agent for the secret keys it makes; it outlives the test (and holds whatever the test
+        # inherited, a CI job's lock included) unless it is told to go.
+        weakref.finalize(self, _kill_agent, str(home))
 
     def run(self, *args: str, data: bytes | None = None) -> bytes:
         result = subprocess.run(["gpg", "--homedir", str(self.home), "--batch", "--no-tty", "--pinentry-mode", "loopback",
