@@ -670,6 +670,12 @@ def main():
                         manual_browsing=args.interactive or args.qualify_manual_identity, reuse_profile=bool(args.profile),
                         on_closed=lambda: GLib.idle_add(lambda: loop.quit() or False))
     windows.engine = engine
+    tab_sync = None
+    if args.profile and os.environ.get('VIOLA_TAB_SYNC', '1') != '0':
+        # Live tab sync with the person's other devices (Luma Connect); silent when not signed in.
+        from tab_sync import TabSync
+        tab_sync = TabSync(args.profile, windows)
+        windows.on_window_state = tab_sync.observe
     from native_clipboard import EngineClipboard
     clipboard_bridge = EngineClipboard(engine.display)
     services = window.services
@@ -716,6 +722,8 @@ def main():
                 if not window.address_focused():
                     window._focus_address()
             timeout_policy.ready = True
+            if tab_sync:
+                tab_sync.start()
             (args.work_root / 'native-ready').write_text('ready\n')
             if os.environ.get('VIOLA_QA_WINDOWS') == '1':
                 from qualify_native_windows import WindowQualification
@@ -852,6 +860,11 @@ def main():
     try:
         loop.run()
     finally:
+        if tab_sync:
+            try:
+                tab_sync.close()
+            except Exception as exception:      # quitting must never fail on sync
+                print('VIOLA_TAB_SYNC close: ' + str(exception), flush=True)
         if diagnostics_timer:
             GLib.source_remove(diagnostics_timer)
         receiver.stop()

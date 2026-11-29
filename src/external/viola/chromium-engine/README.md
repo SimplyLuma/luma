@@ -121,6 +121,22 @@ returned request handle; releasing the lock calls `Request.Close` on it. The
 app needs no `org.gnome.SessionManager` access. Outside a sandbox, or if the
 portal call fails, the GNOME and Freedesktop paths run as before.
 
+`0013-luma-organization-sync.patch` applies after `0012` (it
+touches only the Viola WebUI bridge and organization store). The native host
+syncs the open tabs with the person's other devices (Luma Connect) through two
+sidebar invoke channels: `sync:export` answers
+`ViolaOrganizationStore::ExportOrganizationForSync()` with the store's
+revision, and `sync:apply` takes a merged organization with the revision it was
+merged against and calls `ApplyOrganizationFromSync()` (which closes the pages
+of tabs named in a workspace's `syncRemovedTabIds`, navigates moved URLs and
+keeps the window's active tab, lens and device-local settings). A revision
+that moved since the export answers `stale` and changes nothing, so a tab
+closed a moment earlier is never brought back by an older merge. The render
+state carries `organizationRevision`, which moves with every organization
+change, so the host exports only after a change. A private window's profile
+has no organization store and answers neither channel.
+`ViolaUIBrowserTest.SidebarBridgeExportsAndAppliesOrganization` covers both.
+
 Do not replace a released engine merely because these inputs build successfully;
 its native rendering, input, resize and window lifecycle checks must also pass.
 

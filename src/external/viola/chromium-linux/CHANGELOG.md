@@ -1,5 +1,21 @@
 # Viola Linux changes
 
+## 2026-11-28
+
+- Open tabs sync live between the person's devices signed in to Luma
+  Connect: opening, closing, navigating, reordering and pinning a tab, and
+  workspaces, show up on the others within about half a second. Window
+  layout, the active tab, split views and settings stay on each device;
+  private windows never sync. The host folds the engine's organization
+  (engine patch 0013: sync:export, sync:apply, organizationRevision) into a
+  state CRDT (tab_sync_model.py): every field is a register with a hybrid
+  logical clock, a closed tab stays closed (only reopening it brings it
+  back), order is a fractional key per section. Changes go out as frames on
+  luma-coeditd's live channel (room "tabs") and as a durable copy a few
+  seconds after the last change, so offline edits merge when a device comes
+  back. Pages on this device (files, internal pages) stay local. Host
+  release native56, engines native58 (x86) and native59 (ARM).
+
 ## 2026-11-27
 
 - Typing into the address bar at an ordinary pace no longer selects the

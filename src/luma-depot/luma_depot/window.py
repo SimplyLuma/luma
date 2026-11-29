@@ -142,7 +142,11 @@ class Job:
 
 
 class DepotWindow(UpdatesPage, AppWindow):
-    def __init__(self, application: Adw.Application) -> None:
+    def __init__(self, application: Adw.Application, *, background_runner: bool = False) -> None:
+        #: The hidden window a background app update runs in behind the redesigned shell
+        #: (autoupdate._runner_window). It is never shown, so it loads no catalogue, views,
+        #: media, system updates or system tools; the run asks for the installed list itself.
+        self.background_runner = background_runner
         self.faults = FaultInjector()
         self.fixture = os.environ.get("LUMA_DEPOT_FIXTURE", "")
         self.preview = bool(self.fixture) or os.environ.get("LUMA_DEPOT_PREVIEW") == "1"
@@ -180,10 +184,11 @@ class DepotWindow(UpdatesPage, AppWindow):
             # ADR-030: the update agent and fwupd own the work; Depot shows it.
             # Neither may keep the window off the screen: a service that is
             # missing or refuses leaves its own section empty, nothing more.
+            self.system = None
             try:
-                self.system = SystemUpdates(self._updates_changed)
+                if not background_runner:
+                    self.system = SystemUpdates(self._updates_changed)
             except Exception as error:  # noqa: BLE001
-                self.system = None
                 lifecycle("degraded", detail=f"the update agent could not be reached: {error}")
             try:
                 if self.host_client is not None:
@@ -284,13 +289,15 @@ class DepotWindow(UpdatesPage, AppWindow):
         self.add_breakpoint(phone)
 
         self._inventory_refresh = 0
-        self._app_monitor = Gio.AppInfoMonitor.get() if not self.preview else None
+        self._app_monitor = Gio.AppInfoMonitor.get() if not (self.preview or background_runner) else None
         self._app_monitor_handler = (self._app_monitor.connect('changed', self._applications_changed)
                                      if self._app_monitor else 0)
         self._metadata_monitors: list = []
         self._metadata_refresh = 0
         self.connect('close-request', self._close_requested)
         self.connect('unmap', lambda *_args: self._cancel_pending_open())
+        if background_runner:
+            return
         self._watch_for_app_metadata()
         self._ask_for_app_metadata()
         self.reload()
@@ -752,6 +759,8 @@ class DepotWindow(UpdatesPage, AppWindow):
     # ── Rendering ────────────────────────────────────────────────────────
 
     def render(self, *, restore=None) -> None:
+        if self.background_runner:
+            return
         position = self.content_scroll.get_vadjustment().get_value() if restore is None else restore
         self._render_serial += 1
         serial = self._render_serial

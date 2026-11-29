@@ -845,8 +845,21 @@ class RealImage(unittest.TestCase):
 
     def test_every_scoped_luma_service_says_why(self):
         scoped = flatpak_guard.narrow_grants()["session_bus"]["talk_scoped_to_caller"]["names"]
-        self.assertEqual(sorted(scoped), ["org.project_luma.ShellState1", "org.projectluma.AppData1"])
+        self.assertEqual(sorted(scoped), ["org.project_luma.ShellState1", "org.projectluma.AppData1",
+                                          "org.projectluma.Coedit1"])
         self.assertTrue(all(isinstance(why, str) and len(why) > 80 for why in scoped.values()))
+
+    def test_coedit_is_narrow_only_where_the_installed_service_has_it(self):
+        viola = self.metadata("com.rhyme.viola")
+        viola.set("Session Bus Policy", "org.projectluma.Coedit1", "talk")
+        def reasons(version):
+            with mock.patch.dict(flatpak_guard._VERSIONS, {"luma-connect-sync": version}):
+                return flatpak_guard.full_control_reasons(viola, "com.rhyme.viola", with_luma_flatpak=True,
+                                                          first_party=True)
+        for version in ("", "0.2.1-1.luma.9.fc44", "0.2.1-1.luma.21.fc44"):  # absent, or before luma-coeditd
+            self.assertIn("session bus talk org.projectluma.Coedit1", reasons(version), version)
+        for version in ("0.2.1-1.luma.22.fc44", "0.2.1-1.luma.24.fc44", "0.3.0-1.luma.1.fc44"):
+            self.assertNotIn("session bus talk org.projectluma.Coedit1", reasons(version), version)
 
     def test_shell_state_is_narrow_only_where_the_installed_service_checks_its_callers(self):
         monitor = self.metadata("io.luma.Monitor")

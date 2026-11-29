@@ -27,10 +27,12 @@ case "$architecture" in
   x86_64)
     platform_nevra=$LUMA_DEVELOPER_PLATFORM_X86_64_NEVRA
     apk_nevra=$LUMA_APK_METADATA_X86_64_NEVRA
+    portal_nevra=$XDG_DESKTOP_PORTAL_NEVRA
     builder_container=$FEDORA_RPM_BUILD_CONTAINER ;;
   aarch64)
     platform_nevra=$LUMA_DEVELOPER_PLATFORM_AARCH64_NEVRA
     apk_nevra=$LUMA_APK_METADATA_AARCH64_NEVRA
+    portal_nevra=$XDG_DESKTOP_PORTAL_AARCH64_NEVRA
     builder_container=$FEDORA_RPM_BUILD_CONTAINER_AARCH64 ;;
   *) printf 'error: unsupported Core build architecture: %s\n' "$architecture" >&2; exit 1 ;;
 esac
@@ -65,6 +67,13 @@ installer_rpm="$repo_root/build/packages/luma-application-installer/RPMS/noarch/
   exit 1
 }
 install -m 0644 "$installer_rpm" "$rpmbuild_dir/SOURCES/dependencies/"
+# The installer requires Luma's xdg-desktop-portal build; stage the pinned one.
+portal_rpm="$repo_root/build/packages/xdg-desktop-portal/$architecture/RPMS/$portal_nevra.rpm"
+[ -f "$portal_rpm" ] || {
+  printf 'error: build the pinned xdg-desktop-portal first: %s\n' "$portal_rpm" >&2
+  exit 1
+}
+install -m 0644 "$portal_rpm" "$rpmbuild_dir/SOURCES/dependencies/"
 # The installer's two non-Fedora runtime dependencies and the native test
 # font are pinned prerequisites too; admit their complete local closure.
 for prerequisite in \

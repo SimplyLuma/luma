@@ -1,0 +1,240 @@
+diff --git a/chrome/browser/resources/viola/host-bootstrap.js b/chrome/browser/resources/viola/host-bootstrap.js
+--- a/chrome/browser/resources/viola/host-bootstrap.js
++++ b/chrome/browser/resources/viola/host-bootstrap.js
+@@ -7,8 +7,8 @@
+   if (globalThis.vela) return;
+   if (location.protocol !== 'chrome:' || location.hostname !== 'viola') return;
+ 
+-  const policies = {"sidebar.html":{"send":["app:menu","browser:menu","cast:menu","download:dragFile","download:manager","file:openDropped","ext:openControl","media:menu","media:mute","media:next","media:pip","media:playpause","media:prev","media:seek","nav:back","nav:forward","nav:reload","notification:clear","notification:dismiss","notification:menu","notification:open","palette:open","permission:respond","settings:open","sidebar:collapsedGroups","sidebar:collapsedWorkspaceSections","sidebar:dragEnd","sidebar:dragStart","sidebar:modal","sidebar:peekStart","sidebar:setWidth","sidebar:toggle","siteProtection:failed","siteProtection:menu","space:create","space:delete","space:menu","space:switch","space:update","split:dragEnd","split:dragStart","split:resize","tab:activate","tab:bookmark","tab:close","tab:dragDropped","tab:menu","tab:moveToSpace","tab:new","tab:rename","tab:reorder","tab:toggleMute","tabGroup:close","tabGroup:dragDropped","tabGroup:groupTab","tabGroup:menu","tabGroup:moveToSpace","tabGroup:openSaved","tabGroup:rename","tabGroup:reorder","tabs:menu","tabs:selectionAction","ui:ready","url:copy","window:control"],"invoke":[],"receive":["cast:state","download:update","extension:activate-action","favorite:activateIndex","media:preview","media:progress","permission:prompt","render","sidebar:collapsed","sidebar:peek","space:confirmDelete","space:startCreate","space:startRename","split:layout","tabGroup:startRename","toast","window:chromeState","workspace:cycle"]},"overlay.html":{"send":["download:cancel","download:clear","download:dragFile","download:open","download:pause","download:remove","download:resume","download:reveal","find:close","find:query","notification:historyClear","notification:historyOpen","overlay:blurred","palette:close","palette:commit","ui:ready"],"invoke":["palette:query"],"receive":["download:update","find:result","notification:historyUpdate","overlay:open","split:hint"]},"settings.html":{"send":["browser:openPage","download:cancel","download:clear","download:open","download:pause","download:remove","download:resume","download:reveal","ext:openStore","ext:remove","library:clearHistory","library:open","library:removeBookmark","library:removeHistory","library:updateBookmark","media:setSiteBlocked","profile:clearPermissions","profile:delete","profile:openManager","profile:update","settings:open","settings:set","space:create","space:delete","space:update","ui:ready","window:control"],"invoke":["account:continueWithGoogle","account:emailComplete","account:emailResetLegacy","account:emailStart","account:emailVerify","account:remove","account:update","ext:list","ext:setEnabled","library:data","profile:create","settings:data","settings:exportAppearance","settings:exportBackup","settings:importAppearance","settings:importBackup","settings:makeDefaultBrowser","settings:resetAdvancedAppearance","settings:sleepInactiveTabs","updates:check"],"receive":["download:update","library:changed","settings:changed","settings:section","window:chromeState"]},"library.html":{"send":["download:cancel","download:clear","download:open","download:pause","download:remove","download:resume","download:reveal","library:clearHistory","library:open","library:removeBookmark","library:removeHistory","library:updateBookmark","window:control"],"invoke":["library:data"],"receive":["download:update","library:changed","library:section","window:chromeState"]},"little.html":{"send":["little:adopt","little:back","little:copy","little:forward","little:navigate","little:reload","ui:ready","window:control"],"invoke":[],"receive":["little:focus-input","little:render","window:chromeState"]},"dimmer.html":{"send":["ui:ready"],"invoke":[],"receive":["dimmer:set"]},"history-gesture.html":{"send":[],"invoke":[],"receive":["history:gesture"]},"window-chrome.html":{"send":["window:control"],"invoke":[],"receive":["window:chromeState"]}};
+-  const implementedPolicies = {"sidebar.html":{"send":["app:menu","browser:menu","ext:openControl","download:manager","download:dragFile","media:menu","media:mute","media:next","media:pip","media:playpause","media:prev","media:seek","nav:back","nav:forward","nav:reload","notification:clear","notification:dismiss","notification:menu","notification:open","permission:respond","palette:open","settings:open","sidebar:collapsedGroups","sidebar:collapsedWorkspaceSections","sidebar:dragEnd","sidebar:dragStart","sidebar:modal","sidebar:peekStart","sidebar:setWidth","sidebar:toggle","space:menu","split:dragEnd","split:dragStart","space:create","space:delete","space:switch","space:update","tab:activate","tab:bookmark","tab:close","tab:dragDropped","tab:menu","tab:moveToSpace","tab:new","tab:reorder","tab:toggleMute","tabGroup:close","tabGroup:groupTab","tabGroup:menu","tabGroup:moveToSpace","tabGroup:openSaved","tabGroup:rename","tabGroup:reorder","tabs:menu","tabs:selectionAction","ui:ready","url:copy","window:control"],"invoke":[],"receive":["download:update","media:progress","media:preview","permission:prompt","render","sidebar:collapsed","sidebar:peek","space:confirmDelete","space:startRename","tabGroup:startRename","window:chromeState","workspace:cycle"]},"overlay.html":{"send":["download:cancel","download:clear","download:open","download:pause","download:remove","download:resume","download:reveal","find:close","find:query","overlay:blurred","palette:close","palette:commit","ui:ready"],"invoke":["palette:query"],"receive":["download:update","find:result","overlay:open","split:hint"]},"dimmer.html":{"send":["ui:ready"],"invoke":[],"receive":["dimmer:set"]},"little.html":{"send":["little:adopt","little:back","little:copy","little:forward","little:navigate","little:reload","ui:ready","window:control"],"invoke":[],"receive":["little:focus-input","little:render","window:chromeState"]},"settings.html":{"send":["browser:openPage","download:cancel","download:clear","download:open","download:pause","download:remove","download:resume","download:reveal","ext:remove","library:clearHistory","library:open","library:removeBookmark","library:removeHistory","library:updateBookmark","profile:openManager","settings:open","settings:set","space:create","space:delete","space:update","ui:ready","window:control"],"invoke":["account:continueWithGoogle","account:emailComplete","account:emailResetLegacy","account:emailStart","account:emailVerify","account:remove","account:update","ext:list","ext:setEnabled","library:data","settings:data","updates:check"],"receive":["download:update","library:changed","settings:changed","settings:section","window:chromeState"]}};
++  const policies = {"sidebar.html":{"send":["app:menu","browser:menu","cast:menu","download:dragFile","download:manager","file:openDropped","ext:openControl","media:menu","media:mute","media:next","media:pip","media:playpause","media:prev","media:seek","nav:back","nav:forward","nav:reload","notification:clear","notification:dismiss","notification:menu","notification:open","palette:open","permission:respond","settings:open","sidebar:collapsedGroups","sidebar:collapsedWorkspaceSections","sidebar:dragEnd","sidebar:dragStart","sidebar:modal","sidebar:peekStart","sidebar:setWidth","sidebar:toggle","siteProtection:failed","siteProtection:menu","space:create","space:delete","space:menu","space:switch","space:update","split:dragEnd","split:dragStart","split:resize","tab:activate","tab:bookmark","tab:close","tab:dragDropped","tab:menu","tab:moveToSpace","tab:new","tab:rename","tab:reorder","tab:toggleMute","tabGroup:close","tabGroup:dragDropped","tabGroup:groupTab","tabGroup:menu","tabGroup:moveToSpace","tabGroup:openSaved","tabGroup:rename","tabGroup:reorder","tabs:menu","tabs:selectionAction","ui:ready","url:copy","window:control"],"invoke":["sync:apply","sync:export"],"receive":["cast:state","download:update","extension:activate-action","favorite:activateIndex","media:preview","media:progress","permission:prompt","render","sidebar:collapsed","sidebar:peek","space:confirmDelete","space:startCreate","space:startRename","split:layout","tabGroup:startRename","toast","window:chromeState","workspace:cycle"]},"overlay.html":{"send":["download:cancel","download:clear","download:dragFile","download:open","download:pause","download:remove","download:resume","download:reveal","find:close","find:query","notification:historyClear","notification:historyOpen","overlay:blurred","palette:close","palette:commit","ui:ready"],"invoke":["palette:query"],"receive":["download:update","find:result","notification:historyUpdate","overlay:open","split:hint"]},"settings.html":{"send":["browser:openPage","download:cancel","download:clear","download:open","download:pause","download:remove","download:resume","download:reveal","ext:openStore","ext:remove","library:clearHistory","library:open","library:removeBookmark","library:removeHistory","library:updateBookmark","media:setSiteBlocked","profile:clearPermissions","profile:delete","profile:openManager","profile:update","settings:open","settings:set","space:create","space:delete","space:update","ui:ready","window:control"],"invoke":["account:continueWithGoogle","account:emailComplete","account:emailResetLegacy","account:emailStart","account:emailVerify","account:remove","account:update","ext:list","ext:setEnabled","library:data","profile:create","settings:data","settings:exportAppearance","settings:exportBackup","settings:importAppearance","settings:importBackup","settings:makeDefaultBrowser","settings:resetAdvancedAppearance","settings:sleepInactiveTabs","updates:check"],"receive":["download:update","library:changed","settings:changed","settings:section","window:chromeState"]},"library.html":{"send":["download:cancel","download:clear","download:open","download:pause","download:remove","download:resume","download:reveal","library:clearHistory","library:open","library:removeBookmark","library:removeHistory","library:updateBookmark","window:control"],"invoke":["library:data"],"receive":["download:update","library:changed","library:section","window:chromeState"]},"little.html":{"send":["little:adopt","little:back","little:copy","little:forward","little:navigate","little:reload","ui:ready","window:control"],"invoke":[],"receive":["little:focus-input","little:render","window:chromeState"]},"dimmer.html":{"send":["ui:ready"],"invoke":[],"receive":["dimmer:set"]},"history-gesture.html":{"send":[],"invoke":[],"receive":["history:gesture"]},"window-chrome.html":{"send":["window:control"],"invoke":[],"receive":["window:chromeState"]}};
++  const implementedPolicies = {"sidebar.html":{"send":["app:menu","browser:menu","ext:openControl","download:manager","download:dragFile","media:menu","media:mute","media:next","media:pip","media:playpause","media:prev","media:seek","nav:back","nav:forward","nav:reload","notification:clear","notification:dismiss","notification:menu","notification:open","permission:respond","palette:open","settings:open","sidebar:collapsedGroups","sidebar:collapsedWorkspaceSections","sidebar:dragEnd","sidebar:dragStart","sidebar:modal","sidebar:peekStart","sidebar:setWidth","sidebar:toggle","space:menu","split:dragEnd","split:dragStart","space:create","space:delete","space:switch","space:update","tab:activate","tab:bookmark","tab:close","tab:dragDropped","tab:menu","tab:moveToSpace","tab:new","tab:reorder","tab:toggleMute","tabGroup:close","tabGroup:groupTab","tabGroup:menu","tabGroup:moveToSpace","tabGroup:openSaved","tabGroup:rename","tabGroup:reorder","tabs:menu","tabs:selectionAction","ui:ready","url:copy","window:control"],"invoke":["sync:apply","sync:export"],"receive":["download:update","media:progress","media:preview","permission:prompt","render","sidebar:collapsed","sidebar:peek","space:confirmDelete","space:startRename","tabGroup:startRename","window:chromeState","workspace:cycle"]},"overlay.html":{"send":["download:cancel","download:clear","download:open","download:pause","download:remove","download:resume","download:reveal","find:close","find:query","overlay:blurred","palette:close","palette:commit","ui:ready"],"invoke":["palette:query"],"receive":["download:update","find:result","overlay:open","split:hint"]},"dimmer.html":{"send":["ui:ready"],"invoke":[],"receive":["dimmer:set"]},"little.html":{"send":["little:adopt","little:back","little:copy","little:forward","little:navigate","little:reload","ui:ready","window:control"],"invoke":[],"receive":["little:focus-input","little:render","window:chromeState"]},"settings.html":{"send":["browser:openPage","download:cancel","download:clear","download:open","download:pause","download:remove","download:resume","download:reveal","ext:remove","library:clearHistory","library:open","library:removeBookmark","library:removeHistory","library:updateBookmark","profile:openManager","settings:open","settings:set","space:create","space:delete","space:update","ui:ready","window:control"],"invoke":["account:continueWithGoogle","account:emailComplete","account:emailResetLegacy","account:emailStart","account:emailVerify","account:remove","account:update","ext:list","ext:setEnabled","library:data","settings:data","updates:check"],"receive":["download:update","library:changed","settings:changed","settings:section","window:chromeState"]}};
+   const pathSurface = decodeURIComponent(location.pathname).split('/').pop().toLowerCase();
+   const surface = pathSurface || 'sidebar.html';
+   const policy = policies[surface] || { send: [], invoke: [], receive: [] };
+diff --git a/chrome/browser/ui/webui/viola/viola_host_contract.generated.cc b/chrome/browser/ui/webui/viola/viola_host_contract.generated.cc
+--- a/chrome/browser/ui/webui/viola/viola_host_contract.generated.cc
++++ b/chrome/browser/ui/webui/viola/viola_host_contract.generated.cc
+@@ -252,6 +252,10 @@ std::string_view HostChannelName(HostChannel channel) {
+       return "split:layout";
+     case HostChannel::kSplitResize:
+       return "split:resize";
++    case HostChannel::kSyncApply:
++      return "sync:apply";
++    case HostChannel::kSyncExport:
++      return "sync:export";
+     case HostChannel::kTabActivate:
+       return "tab:activate";
+     case HostChannel::kTabBookmark:
+@@ -679,6 +683,12 @@ std::optional<HostChannel> ParseHostChannel(std::string_view name) {
+   if (name == "split:resize") {
+     return HostChannel::kSplitResize;
+   }
++  if (name == "sync:apply") {
++    return HostChannel::kSyncApply;
++  }
++  if (name == "sync:export") {
++    return HostChannel::kSyncExport;
++  }
+   if (name == "tab:activate") {
+     return HostChannel::kTabActivate;
+   }
+@@ -838,7 +848,8 @@ bool IsHostChannelAllowed(std::string_view surface,
+                    channel == HostChannel::kUrlCopy ||
+                    channel == HostChannel::kWindowControl;
+       case HostTransport::kInvoke:
+-        return false;
++        return channel == HostChannel::kSyncApply ||
++                   channel == HostChannel::kSyncExport;
+       case HostTransport::kReceive:
+         return channel == HostChannel::kCastState ||
+                    channel == HostChannel::kDownloadUpdate ||
+diff --git a/chrome/browser/ui/webui/viola/viola_host_contract.generated.h b/chrome/browser/ui/webui/viola/viola_host_contract.generated.h
+--- a/chrome/browser/ui/webui/viola/viola_host_contract.generated.h
++++ b/chrome/browser/ui/webui/viola/viola_host_contract.generated.h
+@@ -144,6 +144,8 @@ enum class HostChannel {
+   kSplitHint,
+   kSplitLayout,
+   kSplitResize,
++  kSyncApply,
++  kSyncExport,
+   kTabActivate,
+   kTabBookmark,
+   kTabClose,
+diff --git a/chrome/browser/ui/webui/viola/viola_message_handler.cc b/chrome/browser/ui/webui/viola/viola_message_handler.cc
+--- a/chrome/browser/ui/webui/viola/viola_message_handler.cc
++++ b/chrome/browser/ui/webui/viola/viola_message_handler.cc
+@@ -2130,6 +2130,12 @@ void ViolaMessageHandler::HandleInvoke(const base::ListValue &args) {
+     CheckForUpdates(request_id);
+     return;
+   }
++  if ((*channel == viola::HostChannel::kSyncExport ||
++       *channel == viola::HostChannel::kSyncApply) &&
++      current_surface == "sidebar.html") {
++    HandleOrganizationSync(request_id, *channel, *payload);
++    return;
++  }
+   const bool account_request =
+       *channel == viola::HostChannel::kAccountContinueWithGoogle ||
+       *channel == viola::HostChannel::kAccountEmailComplete ||
+@@ -2172,6 +2178,55 @@ void ViolaMessageHandler::HandleInvoke(const base::ListValue &args) {
+                      weak_factory_.GetWeakPtr(), request_id));
+ }
+ 
++void ViolaMessageHandler::HandleOrganizationSync(int request_id,
++                                                 viola::HostChannel channel,
++                                                 const base::Value &payload) {
++  BrowserWindowInterface *browser =
++      webui::GetBrowserWindowInterface(web_ui()->GetWebContents());
++  // A private window's profile has no organization store, so its tabs can
++  // never be exported or replaced from another device.
++  viola::ViolaOrganizationStore *store =
++      browser ? viola::ViolaOrganizationStore::Get(browser->GetProfile())
++              : nullptr;
++  if (!store || !store->loaded()) {
++    ResolveInvoke(request_id, false,
++                  base::Value("Viola organization is not ready"));
++    return;
++  }
++  if (channel == viola::HostChannel::kSyncExport) {
++    base::DictValue result;
++    result.Set("organization", store->ExportOrganizationForSync());
++    result.Set("revision", store->revision());
++    ResolveInvoke(request_id, true, base::Value(std::move(result)));
++    return;
++  }
++  const base::DictValue *request = payload.GetIfDict();
++  const base::DictValue *organization =
++      request ? request->FindDict("organization") : nullptr;
++  if (!organization) {
++    ResolveInvoke(request_id, false, base::Value("Invalid organization"));
++    return;
++  }
++  // The host merged against the export at baseRevision. A local edit since
++  // then (a tab closed a moment ago) must not be overwritten by that merge:
++  // the host exports again and merges once more.
++  const std::optional<int> base_revision = request->FindInt("baseRevision");
++  if (!base_revision || *base_revision != store->revision()) {
++    base::DictValue stale;
++    stale.Set("applied", false);
++    stale.Set("stale", true);
++    stale.Set("revision", store->revision());
++    ResolveInvoke(request_id, true, base::Value(std::move(stale)));
++    return;
++  }
++  const bool applied = store->ApplyOrganizationFromSync(
++      *organization, browser, browser->GetTabStripModel());
++  base::DictValue result;
++  result.Set("applied", applied);
++  result.Set("revision", store->revision());
++  ResolveInvoke(request_id, applied, base::Value(std::move(result)));
++}
++
+ void ViolaMessageHandler::HandleLibraryData(int request_id,
+                                             const base::Value &payload) {
+   if (!IsViolaLibrarySurface(CurrentSurface()) || !payload.is_none()) {
+diff --git a/chrome/browser/ui/webui/viola/viola_message_handler.h b/chrome/browser/ui/webui/viola/viola_message_handler.h
+--- a/chrome/browser/ui/webui/viola/viola_message_handler.h
++++ b/chrome/browser/ui/webui/viola/viola_message_handler.h
+@@ -172,6 +172,9 @@ private:
+                              history::QueryResults results);
+   void ResolvePaletteQuery(int request_id, base::ListValue suggestions);
+   void HandleLibraryData(int request_id, const base::Value &payload);
++  // Luma Connect: the host reads and applies the synced organization.
++  void HandleOrganizationSync(int request_id, viola::HostChannel channel,
++                              const base::Value &payload);
+   void OnLibraryHistoryReady(int request_id, base::DictValue data,
+                              history::QueryResults results);
+   void HandleLibraryAction(viola::HostChannel channel,
+diff --git a/chrome/browser/ui/webui/viola/viola_organization_store.cc b/chrome/browser/ui/webui/viola/viola_organization_store.cc
+--- a/chrome/browser/ui/webui/viola/viola_organization_store.cc
++++ b/chrome/browser/ui/webui/viola/viola_organization_store.cc
+@@ -4102,11 +4102,14 @@ void ViolaOrganizationStore::AppendRenderState(base::DictValue &state,
+   state.Set("today", std::move(today));
+   state.Set("tabGroups", std::move(groups));
+   state.Set("spaceIndex", space_index);
++  // The host exports the organization again only when this changes.
++  state.Set("organizationRevision", revision_);
+ }
+ 
+ void ViolaOrganizationStore::ScheduleWrite() {
+   if (loaded_ && writer_) {
+     writer_->ScheduleWrite(this);
++    ++revision_;
+     // Other native windows can display metadata-only tabs and workspace lists;
+     // those edits do not necessarily emit a TabStripModel notification. Each
+     // observer coalesces this into a read-only organization repaint.
+diff --git a/chrome/browser/ui/webui/viola/viola_organization_store.h b/chrome/browser/ui/webui/viola/viola_organization_store.h
+--- a/chrome/browser/ui/webui/viola/viola_organization_store.h
++++ b/chrome/browser/ui/webui/viola/viola_organization_store.h
+@@ -85,6 +85,8 @@ public:
+ 
+   void EnsureLoaded(base::OnceClosure callback);
+   bool loaded() const { return loaded_; }
++  // Increases with every organization change, local or applied from sync.
++  int revision() const { return revision_; }
+   bool materialized_once() const { return materialized_once_; }
+   void AddObserver(Observer *observer);
+   void RemoveObserver(Observer *observer);
+@@ -248,6 +250,7 @@ private:
+   bool materializing_ = false;
+   bool applying_sync_ = false;
+   bool restore_materialization_pending_ = false;
++  int revision_ = 0;
+   base::CallbackListSubscription session_restored_subscription_;
+   std::string workspace_lens_id_;
+   // Per window: the active tab and its workspace last written to the
+diff --git a/chrome/browser/ui/webui/viola/viola_ui_browsertest.cc b/chrome/browser/ui/webui/viola/viola_ui_browsertest.cc
+--- a/chrome/browser/ui/webui/viola/viola_ui_browsertest.cc
++++ b/chrome/browser/ui/webui/viola/viola_ui_browsertest.cc
+@@ -1157,6 +1157,50 @@ IN_PROC_BROWSER_TEST_F(ViolaUIBrowserTest, OverlayBridgeCarriesNativeFind) {
+       "sidebar.html", viola::HostTransport::kSend, viola::HostChannel::kFindQuery));
+ }
+ 
++// The native host reads the organization and writes a merged one back
++// through the sidebar bridge (Luma Connect tab sync); no other surface can.
++IN_PROC_BROWSER_TEST_F(ViolaUIBrowserTest,
++                       SidebarBridgeExportsAndAppliesOrganization) {
++  ASSERT_TRUE(
++      ui_test_utils::NavigateToURL(browser(), GURL("chrome://viola/")));
++  content::WebContents *web_contents =
++      browser()->tab_strip_model()->GetActiveWebContents();
++  ASSERT_TRUE(web_contents);
++  EXPECT_TRUE(content::EvalJs(web_contents, R"(
++    (async () => {
++      const deadline = performance.now() + 10000;
++      let exported = null;
++      while (performance.now() < deadline) {
++        try { exported = await vela.invoke('sync:export'); } catch {}
++        if (Array.isArray(exported?.organization?.spaces)) break;
++        await new Promise((resolve) => setTimeout(resolve, 50));
++      }
++      if (!Array.isArray(exported?.organization?.spaces) ||
++          typeof exported.revision !== 'number') {
++        return false;
++      }
++      const stale = await vela.invoke('sync:apply', {
++        organization: exported.organization,
++        baseRevision: exported.revision - 1});
++      if (stale?.applied !== false || stale?.stale !== true) return false;
++      const result = await vela.invoke('sync:apply', {
++        organization: exported.organization,
++        baseRevision: exported.revision});
++      return result?.applied === true && result.revision > exported.revision;
++    })()
++  )")
++                  .ExtractBool());
++  EXPECT_TRUE(viola::IsHostChannelAllowed(
++      "sidebar.html", viola::HostTransport::kInvoke,
++      viola::HostChannel::kSyncApply));
++  EXPECT_FALSE(viola::IsHostChannelAllowed(
++      "settings.html", viola::HostTransport::kInvoke,
++      viola::HostChannel::kSyncApply));
++  EXPECT_FALSE(viola::IsHostChannelAllowed(
++      "overlay.html", viola::HostTransport::kInvoke,
++      viola::HostChannel::kSyncExport));
++}
++
+ IN_PROC_BROWSER_TEST_F(ViolaUIBrowserTest,
+                        SanitizesLegacyOrganizationWithoutProfileSecrets) {
+   const std::optional<base::DictValue> organization =

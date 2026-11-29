@@ -94,7 +94,13 @@ class NotesLayoutSync:
         for key,item in remote.items():
             if local.get(key)==item:
                 continue
-            if key not in local or local[key]==known.get(key):
+            if key not in local:
+                # Removed here since the last exchange: publish the delete
+                # instead of taking the folder back from the account.
+                if key in known and item==known[key]:
+                    continue
+                incoming[key] = item
+            elif local[key]==known.get(key):
                 incoming[key] = item
             elif not row:
                 # The first layout exchange here: nothing says this device
