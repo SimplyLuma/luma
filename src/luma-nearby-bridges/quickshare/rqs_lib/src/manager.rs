@@ -5,7 +5,7 @@ use tokio::sync::mpsc::Receiver;
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
-use crate::channel::{ChannelDirection, ChannelMessage};
+use crate::channel::{ChannelDirection, ChannelMessage, TransferType};
 use crate::errors::AppError;
 use crate::hdl::{InboundRequest, OutboundPayload, OutboundRequest, State};
 use crate::utils::RemoteDeviceInfo;
@@ -56,8 +56,11 @@ impl TcpServer {
                 }
                 Some(i) = self.connect_receiver.recv() => {
                     info!("{INNER_NAME}: connect_receiver: got {:?}", i);
+                    let id = i.id.clone();
                     if let Err(e) = self.connect(cctk, i).await {
                         error!("{INNER_NAME}: error sending: {}", e.to_string());
+                        // Luma: a send that never reached the peer still ends.
+                        self.send_failed(&id);
                     }
                 }
                 r = self.tcp_listener.accept() => {
@@ -84,6 +87,7 @@ impl TcpServer {
                                                     let _ = esender.send(ChannelMessage {
                                                         id: remote_addr.to_string(),
                                                         direction: ChannelDirection::LibToFront,
+                                                        rtype: Some(TransferType::Inbound),
                                                         state: Some(State::Disconnected),
                                                         ..Default::default()
                                                     });
@@ -109,9 +113,20 @@ impl TcpServer {
     }
 
     /// To be called inside a separate task if we want to handle concurrency
+    fn send_failed(&self, id: &str) {
+        let _ = self.sender.send(ChannelMessage {
+            id: id.to_string(),
+            direction: ChannelDirection::LibToFront,
+            rtype: Some(TransferType::Outbound),
+            state: Some(State::Disconnected),
+            ..Default::default()
+        });
+    }
+
     pub async fn connect(&self, ctk: CancellationToken, si: SendInfo) -> Result<(), anyhow::Error> {
         debug!("{INNER_NAME}: Connecting to: {}", si.addr);
         let socket = TcpStream::connect(si.addr.clone()).await?;
+        let id = si.id.clone();
 
         let mut or = OutboundRequest::new(
             self.endpoint_id,
@@ -141,17 +156,10 @@ impl TcpServer {
                         match e.downcast_ref() {
                             Some(AppError::NotAnError) => break,
                             None => {
-                                if or.state.state == State::Initial {
-                                    break;
-                                }
-
+                                // Luma: report under the transfer id with its direction, also
+                                // before the handshake finished, so the front end can end it.
                                 if or.state.state != State::Finished && or.state.state != State::Cancelled {
-                                    let _ = self.sender.clone().send(ChannelMessage {
-                                        id: si.addr,
-                                        direction: ChannelDirection::LibToFront,
-                                        state: Some(State::Disconnected),
-                                        ..Default::default()
-                                    });
+                                    self.send_failed(&id);
                                 }
                                 error!("{INNER_NAME}: error while handling client: {e} ({:?})", or.state.state);
                                 break;

@@ -45,6 +45,8 @@ whole Luma diff:
 
 - `set_device_identity(name, type)`: announce the Hand device name and kind instead of the hostname and "Laptop".
 - Report a peer's refusal (reject, no space, unsupported, timed out) as `Rejected`, not `Disconnected`.
+- Report a send that fails to connect or breaks (also before the handshake ends) and a dropped incoming transfer as
+  `Disconnected` under its transfer id and direction; upstream logged these without telling the front end.
 - `build.rs`: drop the TypeScript `bindings/index.ts` generation (wrote into the source tree).
 - Remove the demo `core_bin`. Built with `default-features = false`: no BLE (BlueZ over D-Bus is outside the
   bridge sandbox), so reach is LAN mDNS (`_FC9F5ED42C8A._tcp`) only.
