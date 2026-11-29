@@ -50,6 +50,7 @@ BuildRequires:  python3-pytest
 BuildRequires:  python3-pytest-asyncio
 BuildRequires:  python3-pytest-httpserver
 BuildRequires:  python3-deepdiff
+BuildRequires:  python3-pyfakefs
 
 %global _description %{expand:
 pyatv is an asyncio client library for Apple TV and AirPlay devices: device
@@ -69,6 +70,17 @@ protoc --proto_path=. --python_out=. pyatv/protocols/mrp/protobuf/*.proto
 grep -L 'Protobuf Python Version' pyatv/protocols/mrp/protobuf/*_pb2.py | wc -l | grep -qx 77
 sed -i -e 's/^protobuf==6\.31\.1$/protobuf==3.19.0/' -e 's/^zeroconf==0\.129\.0$/zeroconf==0.118.0/' base_versions.txt
 grep -qx 'protobuf==3.19.0' base_versions.txt && grep -qx 'zeroconf==0.118.0' base_versions.txt
+# Fedora 44's pytest-asyncio 1.1 no longer provides the event_loop fixture a few
+# tests and mocks request; give them one.
+cat >> tests/conftest.py <<'EOF'
+
+
+@pytest.fixture
+def event_loop():
+    loop = asyncio.new_event_loop()
+    yield loop
+    loop.close()
+EOF
 
 %build
 %pyproject_wheel
@@ -79,7 +91,10 @@ grep -qx 'protobuf==3.19.0' base_versions.txt && grep -qx 'zeroconf==0.118.0' ba
 
 %check
 %pyproject_check_import
-%pytest -v -p no:cacheprovider tests
+# test_zeroconf_service_published asserts zeroconf >= 0.129's bytes property keys
+# (upstream 0da3258); 0.118 hands back the registered str key and value unchanged.
+%pytest -v -p no:cacheprovider tests \
+  --deselect tests/protocols/dmap/test_dmap_pairing.py::test_zeroconf_service_published
 
 %files -n python3-pyatv -f %{pyproject_files}
 %doc README.md CHANGES.md
