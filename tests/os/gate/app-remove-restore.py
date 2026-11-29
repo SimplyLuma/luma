@@ -27,6 +27,12 @@ from luma_installer.native_app_roles import installed, required, verify_deployed
 APP = 'org.projectluma.Leaf'
 BASELINE = Path('/usr/share/luma/app-baseline')
 MARKER = Path('/var/lib/luma/app-baseline/installed-v1.json')
+# luma-openh264 installs the OpenH264 extension of the baseline Platform from
+# the luma remote at boot (Cisco's licence keeps it out of the offline
+# baseline). It is the only system ref allowed beside the signed baseline.
+OPENH264_EXTENSION = 'org.projectluma.Platform.openh264'
+OPENH264_TIMER = 'luma-openh264.timer'
+OPENH264_SERVICE = 'luma-openh264.service'
 
 
 def command(*args):
@@ -47,6 +53,26 @@ def expected_identities(manifest):
         expected[key] = {'commit': row['commit'], 'origin': 'luma'}
     require(expected, 'The signed baseline is empty.')
     return expected
+
+
+def split_inventory(manifest, installed):
+    """Split installed identities into the signed baseline and online extensions."""
+    expected = expected_identities(manifest)
+    platforms = [key for key in expected if key.startswith('runtime/org.projectluma.Platform/')]
+    require(len(platforms) == 1, 'The signed baseline must carry exactly one Luma Platform.')
+    online_ref = 'runtime/' + OPENH264_EXTENSION + '/' + '/'.join(platforms[0].split('/')[2:])
+    baseline = {key: value for key, value in installed.items() if key != online_ref}
+    online = {key: value for key, value in installed.items() if key == online_ref}
+    if baseline != expected:
+        missing = sorted(set(expected) - set(baseline))
+        extra = sorted(set(baseline) - set(expected))
+        changed = sorted(key for key in set(expected) & set(baseline) if expected[key] != baseline[key])
+        raise ValueError('The fresh signed baseline is incomplete or changed: '
+                         + json.dumps({'missing': missing, 'extra': extra, 'changed': changed},
+                                      sort_keys=True))
+    require(all(value['origin'] == 'luma' for value in online.values()),
+            'The OpenH264 extension did not come from the luma remote.')
+    return baseline, online
 
 
 def fingerprint(path):
@@ -102,6 +128,19 @@ def ordinary_refs(ordinary, pre_account=False):
             'python3', '-c', query))
 
 
+def hold_openh264():
+    """Finish one luma-openh264 sync and hold its timer for the removal window."""
+    if subprocess.run(['systemctl', 'is-active', '--quiet', OPENH264_TIMER],
+                      timeout=60).returncode != 0:
+        return False
+    command('systemctl', 'stop', OPENH264_TIMER)
+    # Exit 75 (Cisco unreachable) is a success state of the unit; the extension
+    # then stays absent for the whole check.
+    subprocess.run(['systemctl', 'start', OPENH264_SERVICE], capture_output=True,
+                   text=True, timeout=600)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pre-account', action='store_true',
@@ -124,6 +163,15 @@ def main():
             == (BASELINE / 'roles.json').read_bytes(), 'The deployed OS role contract changed.')
     installation = Flatpak.Installation.new_system(None)
     validate_remote(installation.get_remote_by_name('luma', None), 'luma')
+    held = hold_openh264()
+    try:
+        run(args, manifest, completion, marker_before, installation)
+    finally:
+        if held:
+            command('systemctl', 'start', OPENH264_TIMER)
+
+
+def run(args, manifest, completion, marker_before, installation):
 
     def refs():
         installation.drop_caches(None)
@@ -152,10 +200,8 @@ def main():
                 'all_rpm_sha256': hashlib.sha256('\n'.join(packages).encode()).hexdigest()}
 
     before = identities()
-    expected = expected_identities(manifest)
-    require(len(before) == len(manifest['bundles']) and before == expected,
-            'The fresh signed baseline is incomplete or changed.')
-    require(completion.get('installed_or_preserved') == {key: value['commit'] for key, value in before.items()},
+    expected, online = split_inventory(manifest, before)
+    require(completion.get('installed_or_preserved') == {key: value['commit'] for key, value in expected.items()},
             'The first-boot completion did not record the installed baseline.')
     for key, ref in refs().items():
         verify_deployed_commit(installation, ref, exact_ref=key)
@@ -240,6 +286,7 @@ def main():
                           'same_origin_and_remotes': True, 'native_engines_and_boot_unchanged': True,
                           'durable_marker_unchanged': True, 'app_data_preserved': True,
                           'ordinary_ref_readability': True, 'baseline_ref_count': len(expected),
+                          'online_extension_refs': sorted(online),
                           'readability_phase': 'pre-account' if args.pre_account else 'installed-user',
                           'readability_uid': ordinary.pw_uid}, sort_keys=True))
     finally:
