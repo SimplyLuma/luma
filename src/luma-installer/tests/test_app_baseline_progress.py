@@ -33,6 +33,7 @@ class Progress(unittest.TestCase):
         self.assertEqual((doc['state'], doc['apps_ready'], doc['apps_total']), (progress.DONE, 2, 5))
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o644)
         self.assertEqual(self.sent.count('READY=1'), 1)
+        run.timer.join(5)  # cancel() only signals the thread; it exits asynchronously
         self.assertFalse(run.timer.is_alive())
 
     def test_login_wait_releases_the_display_manager_while_import_continues(self):
