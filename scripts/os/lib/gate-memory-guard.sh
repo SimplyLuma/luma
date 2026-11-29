@@ -18,7 +18,9 @@
 set -uo pipefail
 user=${1:?usage: gate-memory-guard.sh USER [DEADLINE_SECONDS]}
 deadline_s=${2:-600}
-unit=luma-gate-runaway
+# Not luma-*: luma-shell-state's prefix drop-in (luma-person-session.conf) skips every luma-* user unit
+# in the greeter and initial-setup user managers, where this check runs.
+unit=gate-runaway
 
 id -u "$user" >/dev/null 2>&1 || { echo "FAIL no such user: $user"; exit 1; }
 ucmd() { systemctl --user -M "$user@" "$@"; }
@@ -41,7 +43,7 @@ swapon --show
 # race: zram then holds every swapped page at full size, RAM ran out while
 # swap was still far below oomd's limit, and in 20260916.8 the kernel's OOM
 # killer ended the runaway first (in .5 and .7 oomd did, by a second or two).
-cat >/var/tmp/luma-gate-runaway.py <<'PY'
+cat >/var/tmp/gate-runaway.py <<'PY'
 import os, time
 hog = []
 while True:
@@ -50,12 +52,12 @@ while True:
     hog.append(chunk)
     time.sleep(0.25)
 PY
-chmod 0644 /var/tmp/luma-gate-runaway.py
+chmod 0644 /var/tmp/gate-runaway.py
 
 since=$(date '+%Y-%m-%d %H:%M:%S')
 ucmd reset-failed "$unit" >/dev/null 2>&1 || true
 systemd-run --user -M "$user@" --unit="$unit" --slice=app.slice \
-  /usr/bin/python3 /var/tmp/luma-gate-runaway.py ||
+  /usr/bin/python3 /var/tmp/gate-runaway.py ||
   { echo "FAIL could not start the runaway"; exit 1; }
 
 end=$((SECONDS + deadline_s))
@@ -71,13 +73,17 @@ if [ "$state" = active ] || [ "$state" = activating ]; then
 fi
 elapsed=$((deadline_s - (end - SECONDS)))
 result=$(ucmd show -p Result --value "$unit" 2>/dev/null)
+if [ "$(ucmd show -p ConditionResult --value "$unit" 2>/dev/null)" = no ]; then
+  echo "FAIL the runaway never ran: a unit condition skipped $unit"
+  ucmd reset-failed "$unit" >/dev/null 2>&1 || true; rm -f /var/tmp/gate-runaway.py; exit 1
+fi
 oomd=$(journalctl --since "$since" -q --no-pager -u systemd-oomd | grep -F "$unit" | tail -n 1)
 kernel=$(journalctl --since "$since" -q -k --no-pager | grep -E 'Out of memory|oom-kill' | tail -n 1)
 echo "runaway ended after ${elapsed}s, result: ${result:-unknown}"
 echo "systemd-oomd: ${oomd:-none}"
 echo "kernel OOM killer: ${kernel:-none}"
 ucmd reset-failed "$unit" >/dev/null 2>&1 || true
-rm -f /var/tmp/luma-gate-runaway.py
+rm -f /var/tmp/gate-runaway.py
 sleep 5
 
 ok=1
