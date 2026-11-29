@@ -72,8 +72,8 @@ install -m 0644 "$repo_root/packaging/rpm/librespot.spec" "$rpmbuild_dir/SPECS/"
           xz -9 >../../SOURCES/$vendor)
       rm -rf BUILD/librespot-$version
     fi
-    printf '%%_smp_build_ncpus ${RPM_BUILD_NCPUS:-16}\n' >\"\$HOME/.rpmmacros\"
-    rpmbuild -ba --define \"_topdir \$PWD\" SPECS/librespot.spec
+    rpmbuild -ba --define \"_topdir \$PWD\" --define \"_smp_build_ncpus ${RPM_BUILD_NCPUS:-16}\" \
+      SPECS/librespot.spec
   "
 
 [ -f "$cache_dir/$vendor" ] || install -m 0644 "$rpmbuild_dir/SOURCES/$vendor" "$cache_dir/"
