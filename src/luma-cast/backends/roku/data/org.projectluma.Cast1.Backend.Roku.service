@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Cast1.Backend.Roku
+Exec=/usr/libexec/luma-cast/luma-cast-roku
+SystemdService=luma-cast-backend-roku.service

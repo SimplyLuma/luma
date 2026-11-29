@@ -31,7 +31,7 @@ class DesktopProfiles(unittest.TestCase):
         self.assertNotIn('wine-luma-relay-explorer', names)
         # Casting is a preview capability on ARM too: every Luma Cast backend is selected.
         self.assertTrue({'luma-cast', 'luma-cast-googlecast', 'luma-cast-backend-common', 'luma-cast-dlna',
-                         'luma-cast-miracast'}.issubset(names))
+                         'luma-cast-miracast', 'luma-cast-roku', 'luma-cast-dial'}.issubset(names))
 
     def test_preview_filters_fedora_packages_and_shared_roles(self):
         fedora = t.packages(ROOT, 'aarch64', fedora=True, profile_name='arm-preview')

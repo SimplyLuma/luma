@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<apps>
+	<app id="tvinput.hdmi1" type="tvin" version="1.0.0">HDMI 1</app>
+	<app id="12" type="appl" version="5.2.59020">Netflix</app>
+	<app id="837" type="appl" version="2.1.498">YouTube</app>
+	<app id="dev" type="appl" version="0.1.0">Luma Beam</app>
+</apps>

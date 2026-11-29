@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="UTF-8"?><service xmlns="urn:dial-multiscreen-org:schemas:dial" dialVer="2.2" xmlns:atom="http://www.w3.org/2005/Atom"><name>YouTube</name><options allowStop="true"/><state>stopped</state><version>2.1.498</version><link rel="run" href="run"/></service>
