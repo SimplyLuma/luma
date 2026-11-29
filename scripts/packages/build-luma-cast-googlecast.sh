@@ -33,6 +33,7 @@ mkdir -p "$backend_dir/tests" "$backend_dir/tests-support"
 cp "$repo_root/src/luma-cast/backends/googlecast/luma_cast_googlecast.py" "$backend_dir/"
 cp -R "$repo_root/src/luma-cast/backends/googlecast/data" "$repo_root/src/luma-cast/LICENSES" "$backend_dir/"
 cp "$repo_root/tests/luma-cast/test_googlecast.py" "$backend_dir/tests/"
+cp -R "$repo_root/tests/luma-cast/fixtures" "$backend_dir/tests/"
 cp "$repo_root/src/luma-cast/data/dbus/org.projectluma.Cast1.Backend.xml" "$backend_dir/tests-support/"
 cp -R "$repo_root/src/luma-cast/backends/googlecast/sender" "$work_dir/sender-src"
 source_date_epoch=${SOURCE_DATE_EPOCH:-$(git -C "$repo_root" log -1 --format=%ct HEAD)}

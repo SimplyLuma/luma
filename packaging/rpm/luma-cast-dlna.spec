@@ -106,6 +106,12 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m pytest -q -p no:cachepro
 %{python3_sitelib}/luma_cast_backend/
 
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- luma-cast-backend-common: Probe() support for capability probes (on_probe,
+  timeout, probe-ms) and netprobe (HTTP, SSDP helpers)
+- Probe a DLNA renderer: description, GetProtocolInfo sink list, audio codecs
+  and the Wi-Fi Direct address Samsung TVs announce
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
 - gstreamer1-plugins-bad-free-extras is recommended on x86_64 only; on aarch64
   it conflicts with the Raspberry Pi 5 bad-free override

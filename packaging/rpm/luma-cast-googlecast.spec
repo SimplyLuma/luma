@@ -33,9 +33,9 @@ BuildRequires:  python3-devel
 BuildRequires:  python3-gobject
 BuildRequires:  systemd-rpm-macros
 # The backend is built on the shared helper; %check imports it.
-BuildRequires:  luma-cast-backend-common
+BuildRequires:  luma-cast-backend-common >= 0.1.0-@RELEASE:luma-cast-dlna@
 Requires:       luma-cast >= 0.1.0-1.luma.2
-Requires:       luma-cast-backend-common
+Requires:       luma-cast-backend-common >= 0.1.0-@RELEASE:luma-cast-dlna@
 Requires:       python3-gobject
 Requires:       python3-zeroconf
 # The sender is statically linked apart from glibc and libgcc.
