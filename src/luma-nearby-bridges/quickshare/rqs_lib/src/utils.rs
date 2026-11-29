@@ -19,6 +19,24 @@ use ts_rs::TS;
 
 use crate::CUSTOM_DOWNLOAD;
 
+static DEVICE_IDENTITY: std::sync::RwLock<Option<(String, DeviceType)>> = std::sync::RwLock::new(None);
+
+/// Name and type this endpoint announces; defaults to the hostname and Laptop.
+pub fn set_device_identity(name: String, device_type: DeviceType) {
+    *DEVICE_IDENTITY.write().unwrap() = Some((name, device_type));
+}
+
+pub(crate) fn device_name() -> Result<String, anyhow::Error> {
+    if let Some((name, _)) = DEVICE_IDENTITY.read().unwrap().as_ref() {
+        return Ok(name.clone());
+    }
+    Ok(sys_metrics::host::get_hostname()?)
+}
+
+pub(crate) fn device_type() -> DeviceType {
+    DEVICE_IDENTITY.read().unwrap().as_ref().map(|(_, t)| t.clone()).unwrap_or(DeviceType::Laptop)
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Serialize, TS)]
 #[ts(export)]
 #[allow(dead_code)]

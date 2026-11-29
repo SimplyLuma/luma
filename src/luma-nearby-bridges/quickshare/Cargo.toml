@@ -1,0 +1,23 @@
+[package]
+name = "luma-nearby-bridge-quickshare"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "luma-nearby-bridge-quickshare"
+path = "src/main.rs"
+
+[dependencies]
+# rquickshare core_lib at 378d8ae969941bee4bf60ad34ac9cf8bb7005eb7, see docs/nearby/provenance/quickshare.md.
+# No default features: the BLE parts need BlueZ over D-Bus, which the bridge sandbox does not have.
+rqs_lib = { path = "rqs_lib", default-features = false }
+mime_guess = "2.0"
+serde_json = "1.0"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1.43", features = ["macros", "rt-multi-thread", "io-std", "io-util", "sync", "fs"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

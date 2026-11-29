@@ -50,7 +50,7 @@ impl MDnsServer {
         visibility_sender: Arc<Mutex<watch::Sender<Visibility>>>,
         visibility_receiver: watch::Receiver<Visibility>,
     ) -> Result<Self, anyhow::Error> {
-        let service_info = Self::build_service(endpoint_id, service_port, DeviceType::Laptop)?;
+        let service_info = Self::build_service(endpoint_id, service_port, crate::utils::device_type())?;
 
         Ok(Self {
             daemon: ServiceDaemon::new()?,
@@ -138,7 +138,7 @@ impl MDnsServer {
         let name = gen_mdns_name(endpoint_id);
         let hostname = sys_metrics::host::get_hostname()?;
         info!("Broadcasting with: {hostname}");
-        let endpoint_info = gen_mdns_endpoint_info(device_type as u8, &hostname);
+        let endpoint_info = gen_mdns_endpoint_info(device_type as u8, &crate::utils::device_name()?);
 
         let properties = [("n", endpoint_info)];
         let si = ServiceInfo::new(

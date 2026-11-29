@@ -3,11 +3,8 @@ name = "rqs_lib"
 version = "0.11.5"
 edition = "2021"
 authors = ["martichou"]
+license = "GPL-3.0"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-
-[[bin]]
-name = "core_bin"
-path = "src/bin.rs"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bluer = { version = "0.17", features = ["full"], optional = true }
@@ -51,7 +48,3 @@ prost-build = "0.13"
 default = ["experimental"]
 experimental = ["bluer", "btleplug"]
 
-[profile.release]
-lto = true
-opt-level = 3
-codegen-units = 1
