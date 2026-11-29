@@ -146,3 +146,16 @@ pub fn as_array(v: &Value) -> Result<&[Value], Error> {
 pub fn integer_value(i: Integer) -> Value {
     Value::Integer(i)
 }
+
+/// A text-keyed CBOR map of unsigned integers (luma-nearbyd's local stats
+/// packets); other entries are skipped.
+pub fn text_uint_map(buf: &[u8]) -> Result<Vec<(String, u64)>, Error> {
+    let v: Value = ciborium::from_reader(buf).map_err(|_| Error::Schema("bad CBOR"))?;
+    let Value::Map(m) = v else { return Err(Error::Schema("not a map")) };
+    Ok(m.into_iter()
+        .filter_map(|(k, v)| match (k, v) {
+            (Value::Text(k), Value::Integer(i)) => u64::try_from(i128::from(i)).ok().map(|n| (k, n)),
+            _ => None,
+        })
+        .collect())
+}

@@ -133,3 +133,41 @@ async fn receiver_refuses_codec_it_cannot_decode() {
     assert!(err.to_string().contains("no codec"), "{err}");
     let _ = rx.await;
 }
+
+/// The same session over the engine socket luma-nearbyd hands the engine
+/// (SOCK_SEQPACKET channels, protocol.md §2.1), with the datagram carriage;
+/// the sender withdraws input half-way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mirror_over_engine_socket_and_input_revoke() {
+    use luma_beam::seqpacket::{pair, SeqpacketConnection};
+    let Some(codec) = software_pair() else {
+        eprintln!("skipped: no software encoder and decoder pair");
+        return;
+    };
+    let (a, b) = pair().unwrap();
+    let recv_conn = SeqpacketConnection::new(b, 1200).unwrap();
+    let rx = tokio::spawn(async move { receiver::run(recv_conn, receiver_opts(codec, true)).await });
+    let send_conn = SeqpacketConnection::new(a, 1200).unwrap();
+    let inputs = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (allow, allowed) = tokio::sync::watch::channel(input_class::POINTER | input_class::KEYBOARD);
+    let mut opts = sender_opts_with(codec, 4.0, true, Carriage::Datagrams);
+    opts.input_control = Some(allowed);
+    let counter = inputs.clone();
+    let revoke = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(2000)).await;
+        let _ = allow.send(0);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let at = counter.load(std::sync::atomic::Ordering::Relaxed);
+        (allow, at)
+    });
+    let s = sender::run(send_conn, opts, Some(Box::new(Count(inputs.clone())))).await.unwrap();
+    let r = rx.await.unwrap().unwrap();
+    let (_allow, at_revoke) = revoke.await.unwrap();
+    eprintln!("{}", r.summary("engine-socket", 0.0));
+    assert!(s.frames_sent >= 90, "sent {}", s.frames_sent);
+    assert!(r.frames_decoded as f64 >= s.frames_sent as f64 * 0.9, "decoded {} of {}", r.frames_decoded, s.frames_sent);
+    assert_eq!(r.marks.invalid, 0);
+    assert!(at_revoke > 10, "input arrived before the revoke ({at_revoke})");
+    let after = inputs.load(std::sync::atomic::Ordering::Relaxed) - at_revoke;
+    assert_eq!(after, 0, "no input is injected after the grant is withdrawn");
+}

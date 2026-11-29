@@ -24,10 +24,11 @@ BuildRequires:  gcc
 BuildRequires:  pkgconfig(gstreamer-1.0)
 BuildRequires:  pkgconfig(gstreamer-app-1.0)
 BuildRequires:  pkgconfig(gstreamer-video-1.0)
-# %%check: videotestsrc, appsrc/appsink, parsers, fakevideosink, openh264.
+# %%check: videotestsrc, appsrc/appsink, parsers, fakevideosink, openh264; wavparse for media mode.
 BuildRequires:  gstreamer1-plugins-base
 BuildRequires:  gstreamer1-plugins-bad-free
 BuildRequires:  gstreamer1-plugin-openh264
+BuildRequires:  gstreamer1-plugins-good
 Requires:       gstreamer1-plugins-base
 # h264parse/h265parse, va (VA-API), v4l2codecs (stateless V4L2), fakevideosink.
 Requires:       gstreamer1-plugins-bad-free
@@ -69,7 +70,7 @@ export CARGO_HOME=$PWD/.cargo-home
 cargo test --release --offline --locked --workspace 2>&1 | tee cargo-test.log
 passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' cargo-test.log | awk '{s+=$1} END {print s+0}')
 failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
-[ "$failed" -eq 0 ] && [ "$passed" -ge 25 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 25" >&2; exit 1; }
+[ "$failed" -eq 0 ] && [ "$passed" -ge 37 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 37" >&2; exit 1; }
 # A real session over loopback QUIC when the build root can encode and decode.
 if target/release/luma-beam probe | grep -q openh264dec; then
   timeout 60 target/release/luma-beam bench --codecs h264 --sw-only --sink fake --size 1280x720 --fps 30 --duration 3 -q >bench.log 2>&1

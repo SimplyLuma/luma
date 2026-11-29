@@ -3,4 +3,5 @@
 pub mod clock;
 pub mod input;
 pub mod rate;
+pub mod seqpacket;
 pub mod session;

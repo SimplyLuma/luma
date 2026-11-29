@@ -974,6 +974,7 @@ dependencies = [
  "beam-transport",
  "bytes",
  "env_logger",
+ "libc",
  "log",
  "tokio",
 ]
