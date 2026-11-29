@@ -33,3 +33,4 @@ luma-vitals-power-guard 0.1.0-1.luma.16.fc44 Rebuilt unchanged with luma-vitals 
 luma-vitals-energy 0.1.0-1.luma.17.fc44 Rebuilt unchanged with luma-vitals 1.luma.17; its payload is identical to 1.luma.16.
 luma-vitals-crash-evidence 0.1.0-1.luma.17.fc44 Rebuilt unchanged with luma-vitals 1.luma.17; its payload is identical to 1.luma.16.
 luma-vitals-memory-guard 0.1.0-1.luma.17.fc44 Rebuilt unchanged with luma-vitals 1.luma.17; its payload is identical to 1.luma.16.
+luma-continuity 0.1.0-0.71.experiment.fc44 Rebuilt with the pinned xdg-desktop-portal staged in its build root; its payload is unchanged from 0.70.experiment.
