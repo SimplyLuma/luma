@@ -308,6 +308,7 @@ export class TvAppSwitcher {
 
     open(returnTo = null) {
         if (this.isOpen || Main.sessionMode.isLocked || Main.sessionMode.isGreeter || Main.modalCount > 0) return false;
+        if (!Main.layoutManager.primaryMonitor) return false;
         const {parent, below} = this._host();
         if (!parent) return false;
         this._look.u = this._look.unit();

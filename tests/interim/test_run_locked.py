@@ -7,7 +7,6 @@ import shutil
 import signal
 import subprocess
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -56,16 +55,20 @@ class RunLockedTests(unittest.TestCase):
         self.assertFalse(self.free(), "the daemon still holds the lock")
 
     def test_a_second_run_is_refused_while_one_runs(self) -> None:
-        first = subprocess.Popen([str(RUN_LOCKED), str(self.lock), "sleep", "3"])
+        # The first job says when it runs (so holds the lock) and ends when its stdin closes. Probing the lock
+        # with flock -n instead raced the first run's own flock -n: the probe won, the first run exited 75.
+        first = subprocess.Popen(
+            [str(RUN_LOCKED), str(self.lock), "sh", "-c", "echo held; exec cat > /dev/null"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
         try:
-            for _ in range(50):
-                if not self.free():
-                    break
-                time.sleep(0.05)
+            self.assertEqual(first.stdout.readline(), "held\n")
             second = subprocess.run([str(RUN_LOCKED), str(self.lock), "true"])
             self.assertEqual(second.returncode, 75)
         finally:
-            first.wait(timeout=10)
+            first.stdin.close()
+            first.stdout.close()
+            self.assertEqual(first.wait(timeout=10), 0)
         self.assertEqual(subprocess.run([str(RUN_LOCKED), str(self.lock), "true"]).returncode, 0)
 
     def test_the_command_exit_status_comes_back(self) -> None:

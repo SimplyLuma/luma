@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sat, 28 Nov 2026 22:00:00 -0600
+Subject: [PATCH] Survive losing every monitor
+
+With every monitor unplugged (a TV switched off or set to another input)
+the Shell has no primary monitor and windows have no monitor (-1).
+
+- lumaSession: no snapshot without a monitor; the session stays dirty and
+  is written once a monitor is back, so the last real layout is kept. The
+  periodic snapshot called window.get_work_area_current_monitor() on
+  monitor-less windows, which asserted in Mutter and aborted the Shell.
+  windowState() and _describe() no longer ask for a work area of a window
+  without a monitor; a login without a display restores on the first
+  monitor; restore() refuses with no display.
+- shelf: no layout without a monitor. _syncGeometry() returned early and
+  kept a stale occupancy key, so every transient island change queued a
+  full sync on each idle (hundreds a second, each measuring actors
+  off the stage) for as long as the display was off.
+- lumaSearch: Beam is not sized against a missing work area.
+---
+ js/ui/lumaSearch.js  |  3 +++
+ js/ui/lumaSession.js | 35 ++++++++++++++++++++++++++++++++---
+ js/ui/shelf.js       |  9 +++++++++
+ 3 files changed, 44 insertions(+), 3 deletions(-)
+
+diff --git a/js/ui/lumaSearch.js b/js/ui/lumaSearch.js
+index ca03a5b..488c810 100644
+--- a/js/ui/lumaSearch.js
++++ b/js/ui/lumaSearch.js
+@@ -279,6 +279,9 @@ class LumaSearchDialog extends ModalDialog.ModalDialog {
+     }
+ 
+     _syncGeometry() {
++        // No display: sized when Beam opens on one.
++        if (!Main.layoutManager.primaryMonitor)
++            return;
+         const monitor = global.display.get_current_monitor();
+         const workArea = Main.layoutManager.getWorkAreaForMonitor(monitor);
+         const island = this._island;
+diff --git a/js/ui/lumaSession.js b/js/ui/lumaSession.js
+index 3807f75..180ab7d 100644
+--- a/js/ui/lumaSession.js
++++ b/js/ui/lumaSession.js
+@@ -187,7 +187,7 @@ function windowState(window) {
+     if (window.is_maximized())
+         return 'maximized';
+     const flags = window.get_maximize_flags?.() ?? 0;
+-    if (flags === Meta.MaximizeFlags.VERTICAL) {
++    if (flags === Meta.MaximizeFlags.VERTICAL && window.get_monitor() >= 0) {
+         // A window tiled to a side is maximized vertically and half wide.
+         const area = window.get_work_area_current_monitor();
+         const frame = window.get_frame_rect();
+@@ -207,6 +207,13 @@ function floatingRect(window) {
+ 
+ // The windows a person would expect back: their own application windows,
+ // not dialogs (the app re-creates those), menus or the shell's own.
++// No display connected (a TV switched off or on another input): windows have
++// no monitor and no work area, and nothing about their place can be saved
++// or restored until a monitor is back.
++function hasMonitor() {
++    return Main.layoutManager.monitors.length > 0;
++}
++
+ export function isRestorable(window) {
+     if (window.is_override_redirect() || window.get_transient_for())
+         return false;
+@@ -523,7 +530,8 @@ export class LumaSession extends Signals.EventEmitter {
+ 
+     _describe(window, monitors, focus) {
+         const monitorIndex = window.get_monitor();
+-        const area = monitors[monitorIndex]?.workArea ?? rect(window.get_work_area_current_monitor());
++        const area = monitors[monitorIndex]?.workArea ??
++            rect(monitorIndex >= 0 ? window.get_work_area_current_monitor() : window.get_frame_rect());
+         const frame = rect(window.get_frame_rect());
+         const floating = rect(floatingRect(window));
+         const workspace = window.is_on_all_workspaces() ? -1 : window.get_workspace()?.index() ?? 0;
+@@ -732,6 +740,11 @@ export class LumaSession extends Signals.EventEmitter {
+             return null;
+         if (this._restoring)
+             return null;
++        if (!hasMonitor()) {
++            // Kept dirty: written once a monitor is back.
++            this._dirty = true;
++            return null;
++        }
+         const snapshot = await this.collect(reason);
+         const current = GLib.build_filenamev([this._dir, 'current.json']);
+         const previous = GLib.build_filenamev([this._dir, 'previous.json']);
+@@ -784,8 +797,12 @@ export class LumaSession extends Signals.EventEmitter {
+         global.window_manager.connectObject(
+             'minimize', dirty, 'unminimize', dirty, 'size-changed', dirty,
+             'destroy', dirty, 'switch-workspace', dirty, this);
++        Main.layoutManager.connectObject('monitors-changed', () => {
++            if (hasMonitor() && this._dirty)
++                this._markDirty();
++        }, this);
+         global.connectObject('shutdown', () => {
+-            if (!this._frozen && this._windows().length > 0)
++            if (!this._frozen && hasMonitor() && this._windows().length > 0)
+                 this.collect('shutdown').then(s => writePrivate(
+                     GLib.build_filenamev([this._dir, 'current.json']), JSON.stringify(s))).catch(logError);
+         }, this);
+@@ -902,6 +919,16 @@ export class LumaSession extends Signals.EventEmitter {
+     // --- restore ---------------------------------------------------------
+ 
+     _restoreAtLogin() {
++        // Logged in with no display: restore when the first monitor arrives.
++        if (!hasMonitor()) {
++            const id = Main.layoutManager.connect('monitors-changed', () => {
++                if (!hasMonitor())
++                    return;
++                Main.layoutManager.disconnect(id);
++                this._restoreAtLogin();
++            });
++            return;
++        }
+         // After the local restore (if any) has started, offer another
+         // device's newer session.
+         GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 8, () => {
+@@ -941,6 +968,8 @@ export class LumaSession extends Signals.EventEmitter {
+     restore(snapshot, mode, options = {}) {
+         if (this._restoring)
+             return {ok: false, reason: 'busy'};
++        if (!hasMonitor())
++            return {ok: false, reason: 'no-display'};
+         const handheld = Boolean(options.handheld);
+         const wm = global.workspace_manager;
+         const current = this._monitors();
+diff --git a/js/ui/shelf.js b/js/ui/shelf.js
+index 410bcfa..ba65d56 100644
+--- a/js/ui/shelf.js
++++ b/js/ui/shelf.js
+@@ -1831,6 +1831,15 @@ export const Shelf = GObject.registerClass({
+             return;
+         }
+ 
++        // No display (a TV switched off or on another input, the last monitor
++        // unplugged): nothing to place or measure. The Shelf stays as it was
++        // and lays out again on the monitors-changed that brings one back.
++        if (!Main.layoutManager.primaryMonitor) {
++            this._arrange?.end({reason: 'display'});
++            this._lastOccupancyKey = this._occupancyKey();
++            return;
++        }
++
+         this._retireLegacyDesktopDock();
+         Main.panel.hide();
+         Main.layoutManager.panelBox.hide();
+-- 
+2.54.0 (Apple Git-157)
+

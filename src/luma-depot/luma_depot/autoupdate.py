@@ -44,16 +44,14 @@ def _runner_window(application):
     """The window whose update queue the run uses: Depot's TV and legacy window, or a hidden one.
 
     The redesigned window (shell.DepotShell) has no update queue of its own. Behind it the run gets
-    a DepotWindow that is never shown (DepotApplication.window passes over it), and the shell follows
-    the run through ``app_updates_changed``."""
+    a DepotWindow that is never shown (DepotApplication.window passes over it) and so loads only what
+    the run uses: installed apps, jobs, settings and firmware. The shell follows the run through
+    ``app_updates_changed``."""
     from .window import DepotWindow
     for window in application.get_windows():
         if isinstance(window, DepotWindow):
             return window
-    window = DepotWindow(application)
-    if _redesign():
-        window.background_runner = True
-    return window
+    return DepotWindow(application, background_runner=_redesign())
 
 
 def _redesign() -> bool:

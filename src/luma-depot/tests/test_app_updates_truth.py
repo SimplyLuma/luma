@@ -137,7 +137,8 @@ class BackgroundRun(unittest.TestCase):
 class RunnerWindow(unittest.TestCase):
     def test_the_redesign_gets_a_hidden_window_that_is_never_shown(self):
         class DepotWindow:
-            def __init__(self, application):
+            def __init__(self, application, *, background_runner=False):
+                self.background_runner = background_runner
                 application.windows.append(self)
 
         application = Application(object())  # the redesigned shell
@@ -146,6 +147,17 @@ class RunnerWindow(unittest.TestCase):
             window = autoupdate._runner_window(application)
             self.assertTrue(window.background_runner)
             self.assertIs(autoupdate._runner_window(application), window)
+
+    def test_the_legacy_window_runner_is_a_full_window(self):
+        class DepotWindow:
+            def __init__(self, application, *, background_runner=False):
+                self.background_runner = background_runner
+                application.windows.append(self)
+
+        application = Application(object())
+        module = SimpleNamespace(DepotWindow=DepotWindow, use_redesign=lambda: False)
+        with patch.dict(sys.modules, {'luma_depot.window': module}):
+            self.assertFalse(autoupdate._runner_window(application).background_runner)
 
 
 @unittest.skipIf(DepotApplication is None, 'needs the platform typelibs')
