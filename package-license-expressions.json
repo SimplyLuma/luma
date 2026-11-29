@@ -44,6 +44,15 @@
   ],
   "packages": [
     {
+      "source_path": "packaging/rpm/luma-beam-web.spec",
+      "package_names": [
+        "luma-beam-web"
+      ],
+      "license_expressions": [
+        "MPL-2.0 AND ISC AND MIT"
+      ]
+    },
+    {
       "source_path": "packaging/rpm/prairie-icon-theme.spec",
       "package_names": [
         "prairie-icon-theme"

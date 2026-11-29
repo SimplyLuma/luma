@@ -50,6 +50,7 @@ class WebServer:
         for path in STATIC:
             self.server.add_handler(path, self._static)
         self.server.add_handler("/beam/info", self._info)
+        self.server.add_early_handler("/beam/ws", self._ws_gate)
         self.server.add_websocket_handler("/beam/ws", None, None, self._websocket)
 
     def listen(self, address: str = "0.0.0.0") -> None:
@@ -72,6 +73,9 @@ class WebServer:
     def _static(self, _server, msg, path, _query) -> None:
         if msg.get_method() not in ("GET", "HEAD"):
             msg.set_status(405, None)
+            return
+        if path not in STATIC:
+            msg.set_status(404, None)
             return
         name, mime = STATIC[path]
         try:
@@ -97,6 +101,10 @@ class WebServer:
         if origin is None:
             return True  # native receiver apps; the room code still gates everything
         return origin == f"http://{host}" or origin in self.allowed_origins
+
+    def _ws_gate(self, _server, msg, _path, _query) -> None:
+        if not self._origin_ok(msg):
+            msg.set_status(403, None)
 
     def _websocket(self, _server, msg, _path, connection) -> None:
         if not self._origin_ok(msg):
