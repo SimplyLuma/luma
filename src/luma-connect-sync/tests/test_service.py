@@ -90,11 +90,14 @@ class ServiceTests(unittest.TestCase):
         self.server.server_close()
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def device(self, name: str):
+    def device(self, name: str, signed_in: bool = True):
         home = self.root / name
         home.mkdir()
         device, token = enrol_fake(self.url, "owner", name)
-        write_registration(home, self.url, device, token, name)
+        if signed_in:
+            write_registration(home, self.url, device, token, name)
+        else:
+            self.pending = (home, device, token)    # the test signs in later (write_registration)
         bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1", "--nopidfile"], stdout=subprocess.PIPE, text=True)
         address = bus.stdout.readline().strip()
         self.address = address
@@ -153,6 +156,32 @@ class ServiceTests(unittest.TestCase):
                 break
             time.sleep(0.3)
         self.assertEqual((state.get("attention") or {}).get("reason"), "not_enabled", state)
+
+    def test_signed_out_idles_then_signs_in(self) -> None:
+        # A fresh install: no Connect registration yet. The service starts, its sync thread idles (it used to die on
+        # the first pass), every call answers SignedOut, and the first call after a sign-in starts Sync.
+        a, _a_id = self.device("Desktop", signed_in=False)
+        time.sleep(1.5)                                 # the sync thread's first pass runs at start
+        with self.assertRaises(GLib.Error) as refused:
+            self.call(a, "GetState", None, "(s)")
+        self.assertIn("SignedOut", refused.exception.message)
+        home, device, token = self.pending
+        write_registration(home, self.url, device, token, "Desktop")
+        state = json.loads(self.call(a, "GetState", None, "(s)")[0])
+        self.assertIsInstance(state, dict)
+        words, check = self.call(a, "BeginSetup", None, "(asai)")
+        self.call(a, "FinishSetup", GLib.Variant("(a{is})", ({i: words[i - 1] for i in check},)))
+        deadline, state = time.monotonic() + 30, {}
+        while time.monotonic() < deadline and not state.get("last_sync"):
+            self.call(a, "SyncNow")
+            time.sleep(0.3)
+            state = json.loads(self.call(a, "GetState", None, "(s)")[0])
+        self.assertTrue(state.get("last_sync"), state)  # the sync thread is alive and ran a cycle
+        child = self.children[-1]
+        child.terminate()
+        _out, errors = child.communicate(timeout=30)
+        self.assertNotIn("Traceback", errors)
+        self.assertNotIn("Exception in thread", errors)
 
     def test_turn_on_join_and_lists(self) -> None:
         a, a_id = self.device("Desktop")

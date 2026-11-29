@@ -110,6 +110,10 @@ systemctl --no-reload --global preset luma-connect-syncd.service >/dev/null 2>&1
 %{_datadir}/luma/sync/
 
 %changelog
+* Sun Nov 29 2026 Project Luma <dev@projectluma.org> - 0.2.1-@RELEASE@
+- Not signed in to Luma Connect, the service idles instead of losing its sync
+  thread on the first pass, and Sync starts on the first call after a sign-in.
+
 * Sat Nov 28 2026 Project Luma <dev@projectluma.org> - 0.2.1-1.luma.29
 - An app removed on a device stays removed there; a list that can't be read,
   or every app gone at once, is not taken as removals.
