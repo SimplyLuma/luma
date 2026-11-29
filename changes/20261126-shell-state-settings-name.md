@@ -4,5 +4,5 @@ component: Desktop
 packages: [luma-shell-state]
 highlight: false
 ---
-Summary: Desktop settings check that Settings is really Settings
-Details: Only the running Settings app can change desktop settings such as the screen-lock delay, not another program that starts it.
+Summary: Other programs can no longer pose as Settings
+Details: Protected desktop settings, such as the screen-lock delay, can now be changed only by the running Settings app, not by another program that launches it.
