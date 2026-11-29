@@ -78,6 +78,7 @@ fi
 
 %files
 %license LICENSE.md licenses
+%doc README.md
 %{_bindir}/luma-beam
 
 %changelog
