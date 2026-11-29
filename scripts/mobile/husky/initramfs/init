@@ -62,27 +62,55 @@ done
 [ -b "$userdata" ] || fallback "no userdata partition"
 say "userdata is $userdata"
 
-# --- 1b. factory data stays read-only --------------------------------------
-# The modem's NV and identity data (efs, efs_backup, modem_userdata), its
-# signed images (modem_a/_b) and the factory calibration in persist exist once
-# per phone. Luma only ever reads them, through read-only loop devices, so
-# mark them read-only at the block layer before anything else runs: the
-# kernel then refuses every write (EPERM) and every read-write mount, from
-# any program. They sit on the same disk as userdata, so they exist by now.
-# A missing one is reported, never fatal.
-for name in persist efs efs_backup modem_userdata modem_a modem_b; do
+# --- 1b. everything but userdata stays read-only -----------------------------
+# Luma writes only userdata. The rest of the phone's storage is Google's and
+# exists once per phone: the modem's NV and identity data (efs, efs_backup,
+# modem_userdata), its signed images (modem_a/_b), the factory calibration in
+# persist, devinfo and mfg_data, the bootloaders on their own disks, and the
+# boot, vbmeta and super partitions the factory image restores. Mark all of
+# it read-only at the block layer before anything else runs: the kernel then
+# refuses every write (EPERM) and every read-write mount, from any program.
+# A whole disk without userdata on it is marked as one (its partitions follow
+# it); on userdata's own disk each other partition is. Only the phone's UFS is
+# touched, never a disk attached later. Luma reads the factory data through
+# read-only loop devices (6b).
+userdata_disk=$(basename "$(readlink -f "/sys/class/block/${userdata#/dev/}/..")")
+ufs_ro() {
+	[ -b "/dev/$1" ] && blockdev --setro "/dev/$1" && [ "$(blockdev --getro "/dev/$1")" = 1 ]
+}
+for b in /sys/block/sd*; do
+	case "$(readlink -f "$b")" in */*.ufs/*) ;; *) continue ;; esac
+	disk=${b##*/}
+	if [ "$disk" != "$userdata_disk" ]; then
+		ufs_ro "$disk" || say "WARNING: could not make $disk read-only"
+		continue
+	fi
+	for p in "$b/$disk"[0-9]*; do
+		[ -e "$p" ] && [ "/dev/${p##*/}" != "$userdata" ] || continue
+		ufs_ro "${p##*/}" || say "WARNING: could not make ${p##*/} read-only"
+	done
+done
+# The partitions that must never change, checked by name. A missing one is
+# reported, never fatal.
+for name in persist efs efs_backup modem_userdata modem_a modem_b devinfo mfg_data; do
 	dev=""
 	for u in /sys/class/block/sd*/uevent; do
 		grep -qx "PARTNAME=$name" "$u" 2>/dev/null || continue
 		dev=/dev/$(sed -n 's/^DEVNAME=//p' "$u")
 		break
 	done
-	if [ -b "$dev" ] && blockdev --setro "$dev" && [ "$(blockdev --getro "$dev")" = 1 ]; then
+	if [ -b "$dev" ] && [ "$(blockdev --getro "$dev")" = 1 ]; then
 		say "$name ($dev) is read-only"
 	else
-		say "WARNING: could not make $name read-only"
+		say "WARNING: $name is not read-only"
 	fi
 done
+[ "$(blockdev --getro "$userdata")" = 0 ] || fallback "userdata is read-only"
+# Files and Disks never offer the phone's own storage: udisks ignores it.
+mkdir -p /run/udev/rules.d
+cat > /run/udev/rules.d/81-luma-husky-ufs-hidden.rules <<'EOF'
+SUBSYSTEM=="block", ENV{ID_PATH}=="platform-*.ufs-*", ENV{UDISKS_IGNORE}="1"
+EOF
 
 # --- 2. LumaRoot --------------------------------------------------------------
 loop=$(losetup -f) || fallback "no free loop device"

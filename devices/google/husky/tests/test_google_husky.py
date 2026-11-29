@@ -75,6 +75,26 @@ class HuskyProfile(unittest.TestCase):
         self.assertNotIn("--set-active", guide)
         self.assertNotIn("flashing lock", guide)
 
+    def test_storage_other_than_userdata_is_read_only(self):
+        init = (ROOT / "scripts/mobile/husky/initramfs/init").read_text()
+        protect = init.index("# --- 1b.")
+        root = init.index("# --- 2. LumaRoot")
+        self.assertLess(protect, root)  # before anything mounts or writes
+        block = init[protect:root]
+        # Only the phone's UFS: other disks without userdata whole, and every
+        # other partition on userdata's disk; userdata itself stays writable.
+        self.assertIn('case "$(readlink -f "$b")" in */*.ufs/*) ;; *) continue ;; esac', block)
+        self.assertIn('ufs_ro "$disk"', block)
+        self.assertIn('[ "/dev/${p##*/}" != "$userdata" ] || continue', block)
+        self.assertIn('blockdev --setro "/dev/$1"', block)
+        self.assertIn('fallback "userdata is read-only"', block)
+        preserved = set(load("device.toml")["install"]["preserve"])
+        checked = set(re.search(r"for name in ([a-z_ ]+); do", block).group(1).split())
+        self.assertTrue(IDENTITY <= checked)
+        self.assertTrue(IDENTITY <= preserved)
+        # Files and Disks never offer the phone's own storage.
+        self.assertIn('ENV{ID_PATH}=="platform-*.ufs-*", ENV{UDISKS_IGNORE}="1"', block)
+
     def test_avb_footer_matches_husky_abl(self):
         boot = load("boot.toml")
         self.assertEqual(boot["partition_size"], 64 * 1024 * 1024)
@@ -191,10 +211,9 @@ class HuskyProfile(unittest.TestCase):
     def test_modem_data_stays_read_only_and_root_only(self):
         init = (ROOT / "scripts/mobile/husky/initramfs/init").read_text()
         self.assertIn(
-            "for name in persist efs efs_backup modem_userdata modem_a modem_b; do",
+            "for name in persist efs efs_backup modem_userdata modem_a modem_b devinfo mfg_data; do",
             init,
         )
-        self.assertIn('blockdev --setro "$dev"', init)
         self.assertIn(
             'mount -t ramfs -o mode=0700,nodev,nosuid,noexec ramfs "$modem_fw"',
             init,
