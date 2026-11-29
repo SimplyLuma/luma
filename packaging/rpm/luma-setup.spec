@@ -71,6 +71,9 @@ ln -s ../luma-setup-first-desktop.service \
   %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-setup-first-desktop.service
 ln -s ../luma-setup-cover.service \
   %{buildroot}%{_userunitdir}/graphical-session-pre.target.wants/luma-setup-cover.service
+# The setup runs as GDM's initial-setup user: exempt from Luma's person-session condition.
+install -d %{buildroot}%{_userunitdir}/luma-setup.service.d
+ln -s /dev/null %{buildroot}%{_userunitdir}/luma-setup.service.d/10-luma-person-session.conf
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.projectluma.Setup.desktop
@@ -79,6 +82,7 @@ test -s %{buildroot}%{_datadir}/gnome-session/sessions/gnome-initial-setup.sessi
 test -s %{buildroot}%{_datadir}/luma-setup/dconf-defaults
 grep -Fqx "Requires=luma-setup.service" \
   %{buildroot}%{_userunitdir}/gnome-session@gnome-initial-setup.target.d/luma-setup.conf
+test "$(readlink %{buildroot}%{_userunitdir}/luma-setup.service.d/10-luma-person-session.conf)" = /dev/null
 # No password is ever logged or put on a command line.
 ! grep -rnE "(log\.(info|warning|error)|print)\(.*password" %{buildroot}%{python3_sitelib}/luma_setup/
 cd tests && PYTHONPATH=$PWD/.. LUMA_SETUP_FIXTURE=1 %{python3} -m unittest discover -p "test_*.py" -v
@@ -91,6 +95,8 @@ cd tests && PYTHONPATH=$PWD/.. LUMA_SETUP_FIXTURE=1 %{python3} -m unittest disco
 %{_datadir}/gnome-session/sessions/gnome-initial-setup.session
 %{_userunitdir}/gnome-session@gnome-initial-setup.target.d/luma-setup.conf
 %{_userunitdir}/luma-setup.service
+%dir %{_userunitdir}/luma-setup.service.d
+%{_userunitdir}/luma-setup.service.d/10-luma-person-session.conf
 %{_userunitdir}/luma-setup-first-session.service
 %{_userunitdir}/luma-setup-first-desktop.service
 %{_userunitdir}/luma-setup-cover.service
@@ -106,6 +112,10 @@ cd tests && PYTHONPATH=$PWD/.. LUMA_SETUP_FIXTURE=1 %{python3} -m unittest disco
 %{_datadir}/applications/org.projectluma.Setup.desktop
 
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+- luma-setup.service is exempt from Luma's person-session condition: it runs
+  as GDM's initial-setup user
+
 * Tue Nov 17 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.5
 - The system locale (LANG, so language and region) is always set at Finish:
   the person's choice, else English (US); a locale localed refuses falls back
