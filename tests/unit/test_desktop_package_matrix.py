@@ -192,6 +192,7 @@ class NativeMatrix(unittest.TestCase):
                 ('GNOME_SHELL_LUMA_RELEASE', set()),
                 ('PRAIRIE_ICON_THEME_RELEASE', {'icon-theme', 'ari'}),
                 ('IIO_SENSOR_PROXY_LUMA_RELEASE', {'iio-sensor-proxy'}),
+                ('PYGOBJECT3_LUMA_RELEASE', {'pygobject3'}),
                 ('XDG_DESKTOP_PORTAL_LUMA_RELEASE', {'xdg-desktop-portal'}),
                 ('LUMA_DESKTOP_LAUNCHER_POLICY_NEVRA', {'desktop-launcher-policy'}),
                 ('NETWORKMANAGER_LUMA_RELEASE', {'networkmanager'}),

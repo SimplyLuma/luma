@@ -43,6 +43,12 @@
         "patches/wpa_supplicant/"
       ]
     },
+    "pygobject3": {
+      "recipe": "scripts/packages/build-pygobject3.sh",
+      "paths": [
+        "patches/pygobject3/"
+      ]
+    },
     "plymouth": {
       "recipe": "scripts/packages/build-plymouth.sh",
       "paths": [

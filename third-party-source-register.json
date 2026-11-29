@@ -13491,6 +13491,9 @@
     "scripts/packages/build-plymouth.sh": [
       "Apache-2.0"
     ],
+    "scripts/packages/build-pygobject3.sh": [
+      "Apache-2.0"
+    ],
     "scripts/packages/build-prairie-core-apps.sh": [
       "Apache-2.0"
     ],
