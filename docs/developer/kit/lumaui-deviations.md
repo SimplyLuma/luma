@@ -158,7 +158,9 @@ The first-boot sheet departs from the Design Center mockup where the one-session
 Depot (`depot-redesign`) against the Design Center mockup:
 
 - `depot-your-apps`: the sidebar's foot holds "Your apps" (the developer portal, code-xml) for everyone; the mockup predates it and has no foot.
-- `depot-identity-chevron`: the mockup's Depot title row drops the app menu's chevron; the kit's identity keeps the app menu every window has.
+- `connect-whole-pixel-rows`: Connect's cards, as Connect Sync's: 53.7 px rows in the mockup, 54 in GTK; at most 4.5 px at the foot of a long group (group "row groups", `#cn-page .cfgrp`).
+- `connect-switch-accent`: Connect's switches are LumaUI's own Switch, filled when on with `@luma_well_on`; v73's mockup page fills `.cfsw.on` with its accent oklch, about ΔE 4 away. Surface colour of a switch only.
+- `depot-identity-chevron`: the mockup's Depot and Connect title rows drop the app menu's chevron; the kit's identity keeps the app menu every window has (apps: depot-redesign, connect-app).
 - `depot-identity-sidebar-button`: the same row, so the sidebar button sits after the chevron, up to 23 px further right.
 - `depot-95-tahoma`: the 95 theme's specimen asks for Tahoma, then MS Sans Serif; neither is installed, so both sides draw the sans-serif fallback and the spec reports the family it asked for.
 - `depot-story-photo-capture`: the capture's Design Center copy lacks `social-luma/photos`, so the spec's Today story is its gradient alone, while Depot and the Design Center draw the blurred photo on it. Surface colour of the story and its app strip only, on Today. `conform-serve.sh` copies the photos; remove this once the service is reinstalled.

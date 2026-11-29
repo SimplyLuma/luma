@@ -1452,6 +1452,14 @@ def user_installed_packages(data_root: Path | None = None) -> set[str]:
     return packages
 
 
+def prewarm_wanted(data_root: Path | None = None) -> bool:
+    """Start Android in the background only for someone who uses it: an
+    Android app they installed, or Android already started in this sign-in
+    (a recovery restart re-warms it). Otherwise Android starts on first use
+    and a fresh system does not hold its memory at idle."""
+    return bool(user_installed_packages(data_root)) or _ready_stamp_path().exists()
+
+
 def _validate_package_name(package: str) -> None:
     allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")
     if not package or "." not in package or any(character not in allowed for character in package):

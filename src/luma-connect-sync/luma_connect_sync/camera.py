@@ -30,6 +30,7 @@ stream to whom and keeps those processes.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -60,7 +61,15 @@ READERS = {"computer", "handheld"}         # never a TV
 KEYSTORE_KIND = "camera-tls"
 CERT_DAYS = 30
 CERT_RENEW = 7 * 86400
-SKIP_INTERFACES = ("lo", "waydroid", "docker", "podman", "virbr", "veth", "br-", "tun", "tap", "wg", "tailscale")
+# Links another device on the LAN can't reach this one through: loopback, containers and VMs, tunnels, USB gadget
+# networking (a phone's usb0 is a point-to-point link to one computer) and cellular data (CGNAT, no inbound).
+SKIP_INTERFACES = ("lo", "waydroid", "docker", "podman", "cni", "lxcbr", "lxdbr", "virbr", "vnet", "veth", "br-", "tun",
+                   "tap", "wg", "tailscale", "zt", "usb", "rndis", "rmnet", "qmapmux", "wwan", "ccmni", "ppp")
+# Wi-Fi and Ethernet: the links a LAN peer most likely shares; their addresses go first.
+LAN_INTERFACES = ("wl", "en", "eth")
+# Shared address space (carrier-grade NAT, RFC 6598) and IETF protocol assignments (464XLAT's 192.0.0.0/29 on
+# cellular): never on a home or office LAN.
+SKIP_NETWORKS = tuple(ipaddress.ip_network(n) for n in ("100.64.0.0/10", "192.0.0.0/24"))
 
 
 def offer_name(device: str) -> str:
@@ -153,22 +162,48 @@ def local_cameras(dump: list | None = None) -> list[dict]:
     return sorted(out, key=lambda c: (c["facing"] != "front", c["facing"] != "back", c["name"]))
 
 
-def local_addresses(rows: list | None = None) -> list[str]:
-    """This device's LAN addresses: global IPv4 first, then global IPv6; no loopback, containers or tunnels."""
+def local_networks(rows: list | None = None) -> list[ipaddress.IPv4Interface | ipaddress.IPv6Interface]:
+    """This device's LAN addresses with their prefixes: Wi-Fi and Ethernet IPv4 first, other IPv4, then global IPv6 in
+    the same order. Only addresses another device on the LAN can reach: no loopback, containers, tunnels, USB gadget
+    links, cellular data or carrier-grade NAT."""
     if rows is None:
         try:
             rows = json.loads(subprocess.run(["ip", "-j", "addr"], capture_output=True, text=True, timeout=5).stdout or "[]")
         except (OSError, ValueError, subprocess.TimeoutExpired):
             rows = []
-    v4, v6 = [], []
+    found = []
     for link in rows:
-        if link.get("ifname", "").startswith(SKIP_INTERFACES) or "UP" not in link.get("flags", []):
+        name = link.get("ifname", "")
+        if name.startswith(SKIP_INTERFACES) or "UP" not in link.get("flags", []):
             continue
         for info in link.get("addr_info", []):
-            if info.get("scope") != "global":
+            if info.get("scope") != "global" or not info.get("local"):
                 continue
-            (v4 if info.get("family") == "inet" else v6).append(info.get("local"))
-    return [a for a in v4 + v6 if a][:6]
+            try:
+                net = ipaddress.ip_interface(f"{info['local']}/{info.get('prefixlen', 128 if ':' in info['local'] else 32)}")
+            except ValueError:
+                continue
+            if net.version == 4 and any(net.ip in skip for skip in SKIP_NETWORKS):
+                continue
+            found.append((net.version, not name.startswith(LAN_INTERFACES), len(found), net))
+    return [net for *_order, net in sorted(found, key=lambda f: f[:3])]
+
+
+def local_addresses(rows: list | None = None) -> list[str]:
+    """This device's LAN addresses (local_networks), at most six."""
+    return [str(net.ip) for net in local_networks(rows)][:6]
+
+
+def on_my_networks(addresses, networks) -> bool:
+    """True when one of ``addresses`` is in one of this device's subnets (``networks``, from local_networks)."""
+    for address in addresses:
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError:
+            continue
+        if any(ip.version == net.version and ip in net.network for net in networks):
+            return True
+    return False
 
 
 def runtime_directory() -> Path:

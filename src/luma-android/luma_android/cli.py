@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .apk import inspect_android_package, stage_android_package, staged_package_root
 from .config import device_class, load_runtime_config
-from .engine import WaydroidEngine, fp6_gate_closed
+from .engine import WaydroidEngine, fp6_gate_closed, prewarm_wanted
 from .errors import LumaAndroidError
 from .kernel import (
     ANDROID_RUNTIME_PAGE_SIZE, fp6_kernel_admission,
@@ -84,6 +84,7 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("status")
     commands.add_parser("doctor")
     commands.add_parser("gate")
+    commands.add_parser("prewarm-wanted")
     inspect = commands.add_parser("inspect-apk")
     inspect.add_argument("apk", type=Path)
     install = commands.add_parser("install")
@@ -112,6 +113,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Android stays off on this hardware: {reason}", file=sys.stderr)
             return 69
         return 0
+    if arguments.command == "prewarm-wanted":
+        # ExecCondition= of luma-android-prewarm: 69 skips it, unfailed.
+        if prewarm_wanted():
+            return 0
+        print("Android starts on first use: no Android app is installed", file=sys.stderr)
+        return 69
     config = load_runtime_config()
     engine = WaydroidEngine(config.engine)
     try:

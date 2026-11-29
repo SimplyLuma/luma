@@ -340,6 +340,17 @@ class HubClient:
             decoded = {}
         return decoded if isinstance(decoded, dict) else {}
 
+    def exists(self, url: str, *, token: str = "") -> bool:
+        """HEAD: whether the hub holds what the URL names (200) or not (404)."""
+        try:
+            with self._open(Request(url, method="HEAD", headers=self._headers(token)), None) as response:
+                response.read()
+        except HubResponseError as error:
+            if error.status == 404:
+                return False
+            raise
+        return True
+
     def download(self, url: str, destination: Path, *, token: str = "") -> None:
         with self._open(Request(url, headers=self._headers(token)), max(self.timeout, 300)) as response:
             with open(destination, "wb") as stream:
@@ -786,6 +797,17 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
                 continue
             if notes_delta.revision is not None and notes_delta.revision != before:
                 own_bumps += 1
+            try:
+                if int(state.get(f"{scope}|capabilities", {}).get("notes_layout", 0) or 0) >= 2:
+                    print(_sync_notes_layout(http, address, identity.token, notes_store), file=stream)
+            except HubResponseError as error:
+                if error.status == 401:
+                    raise _reauthorise(address) from None
+                if error.status != 404:
+                    _note_backoff(state, scope, error, environment)
+                    problems.append(ConnectError(f"The hub refused the Notes folders: {error}"))
+            except ConnectError as error:
+                problems.append(error)
             count = len(notes_delta.record["notes"])
             state[key] = {"fingerprint": state.get(key, {}).get("fingerprint", ""), "count": count,
                           "pushed_at": observed_at, "path": str(notes_store)}
@@ -794,6 +816,10 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         fingerprint = _fingerprint(payload)
         if not force and state.get(key, {}).get("fingerprint") == fingerprint:
             print(f"{service}: unchanged", file=stream)
+            continue
+        refused = None if force else _snapshot_drop(service, payload, state.get(key, {}), notes_store)
+        if refused:
+            problems.append(ConnectError(refused))
             continue
         url = f"{address}/api/hub/sync/{service}"
         try:
@@ -818,18 +844,72 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         )
         own_bumps += 1
         state[key] = {"fingerprint": fingerprint, "count": len(payload["items"]),
-                      "pushed_at": observed_at}
+                      "pushed_at": observed_at, "ids": sorted(_snapshot_ids(service, payload))}
         if service == "notes":
             state[key]["path"] = str(notes_store)
         _save_state(state, environment)
     if http is not None:
         _sync_shared(identity=identity, address=address, http=http, state=state, scope=scope,
                      environment=environment, stream=stream, problems=problems, own_bumps=own_bumps,
-                     observed_revision=observed_revision)
+                     observed_revision=observed_revision, force=force)
     if problems:
         if observed_revision is not None:
             raise PartialSyncError(problems[0], observed_revision)
         raise problems[0]
+
+
+def _sync_notes_layout(http, address: str, token: str, store_path: Path) -> str:
+    """How the person arranged Notes: folders (name, the folder they are in,
+    icon, place, favourite) and the sidebar's order, through the account's
+    ``notes-layout`` list, as the standalone Notes app keeps them."""
+    from .notes_layout_sync import NotesLayoutSync
+
+    def request(method: str, path: str, value=None):
+        url = f"{address}/api/hub/sync/{path}"
+        return http.get_json(url, token=token) if method == "GET" else http.post_json(url, value, token=token)
+
+    store = NotesStore(store_path)
+    try:
+        NotesLayoutSync(request).run(store)
+    finally:
+        store.close()
+    return "notes folders: in step"
+
+
+def _snapshot_ids(service: str, payload: dict) -> set[str]:
+    field = "uid" if service == "contacts" else "id"
+    return {str(item.get(field, "")) for item in payload["items"] if item.get(field)}
+
+
+def _snapshot_drop(service: str, payload: dict, previous: dict, notes_store: Path) -> str | None:
+    """A snapshot is this device's whole store: one that lost most of what it
+    sent last time, other than what the person deleted, is refused
+    (connect_guard.py). Contacts have no trash, so every loss counts."""
+    from .connect_guard import mass_drop, refusal
+    now = _snapshot_ids(service, payload)
+    before = set(previous.get("ids") or [])
+    if before:
+        explained = _trashed_notes(notes_store) if service == "notes" else set()
+        gone = before - now - explained
+        if mass_drop(len(before), len(before) - len(gone)):
+            return refusal(service, len(gone), len(before),
+                           "without going to Recently Deleted" if service == "notes" else "at once")
+        return None
+    count = int(previous.get("count", 0) or 0)
+    if mass_drop(count, len(payload["items"])):
+        return refusal(service, count - len(payload["items"]), count, "at once")
+    return None
+
+
+def _trashed_notes(path: Path) -> set[str]:
+    """Pages in Recently Deleted: the person deleted them."""
+    if not path.exists():
+        return set()
+    store = NotesStore(path)
+    try:
+        return {note.id for note in store.list_notes(deleted=True)}
+    finally:
+        store.close()
 
 
 def _reauthorise(address: str) -> AuthorisationError:
@@ -889,9 +969,9 @@ def _remote_changed(state: dict, scope: str, revision: int, own_bumps: int) -> b
 
 def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, scope: str,
                  environment: dict[str, str] | None, stream, problems: list, own_bumps: int = 0,
-                 observed_revision=_UNOBSERVED_REVISION) -> None:
+                 observed_revision=_UNOBSERVED_REVISION, force: bool = False) -> None:
     """World clocks, Weather places and Photos. Each stands alone."""
-    from .connect_collections import COLLECTIONS, sync_collection
+    from .connect_collections import active_collections, sync_collection
     from .connect_photos import PhotoSyncError, sync_photos
     try:
         revision = (_event_revision(http.get_json(f"{address}/api/hub/sync/events?after=0&wait=0",
@@ -907,13 +987,19 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
         return
     remote_changed = revision is None or _remote_changed(state, scope, revision, own_bumps)
     complete = revision is not None and not problems
-    from .connect_services import enabled_services
+    from .connect_services import SERVICE_OF, enabled_services
     enabled = enabled_services(connect_data_directory(environment))
     tasks = [(collection.name, lambda c=collection: sync_collection(
         c, address=address, token=identity.token, http=http, state=state, scope=scope,
-        environment=environment, remote_changed=remote_changed)) for collection in COLLECTIONS]
+        environment=environment, remote_changed=remote_changed)) for collection in active_collections(environment)]
     from .connect_calendar import CalendarSyncError, sync_calendar
     tasks.append(("calendar", lambda: sync_calendar(
+        address=address, token=identity.token, http=http, state=state, scope=scope,
+        environment=environment, remote_changed=remote_changed,
+        data_directory=connect_data_directory(environment))))
+    # Tasks share the calendar's CalDAV account and its switch (connect_tasks.py).
+    from .connect_tasks import sync_tasks
+    tasks.append(("tasks", lambda: sync_tasks(
         address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed,
         data_directory=connect_data_directory(environment))))
@@ -930,7 +1016,7 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
             if function is not None:
                 tasks.append((name, lambda run=function: run(
                     address=address, token=identity.token, http=http, state=state, scope=scope,
-                    environment=environment, remote_changed=remote_changed)))
+                    environment=environment, remote_changed=remote_changed, accept_drop=force)))
     from .connect_contacts import ContactsSyncError, sync_contacts
     tasks.append(("contacts", lambda: sync_contacts(
         address=address, token=identity.token, http=http, state=state, scope=scope,
@@ -942,9 +1028,9 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
         environment=environment, remote_changed=remote_changed)))
     tasks.append(("photos", lambda: sync_photos(
         address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
-        scope=scope, environment=environment, remote_changed=remote_changed)))
+        scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force)))
     for label, task in tasks:
-        if not enabled.get(label, True):
+        if not enabled.get(SERVICE_OF.get(label, label), True):
             continue
         try:
             print(task(), file=stream)

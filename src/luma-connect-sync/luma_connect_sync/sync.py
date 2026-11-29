@@ -19,21 +19,29 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, apps_used, appdata, camera, clipboard, glide, portal_secrets, profile, sessions, settings_sync
+from . import apps, apps_used, appdata, camera, clipboard, glide, passwords, portal_secrets, profile, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
 from .hub import OFFLINE, Hub, HubError, Offline, load_registration
 from .keystore import KeystoreError, open_keystore
+from .settings_choice import Choices
 
 log = logging.getLogger("luma-connect-sync")
 CATEGORIES = ("apps", "app_data", "settings", "appearance", "wallpaper", "keyboard", "dock", "wifi", "passwords", "browser", "clipboard")
-PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES, "clipboard"}   # the categories that sync today; Wi-Fi, passwords and the browser follow
+PHASE_ONE = {"apps", "app_data", *settings_sync.CATEGORIES, "clipboard", "wifi", "passwords"}   # the categories that sync today; the browser follows
+# Wi-Fi is on everywhere (every class shares it). Passwords are on for computers and handhelds, where only items apps mark
+# syncable go; off on a TV, which never reads that vault (turned on, a TV shares only its own apps' sign-ins with TVs).
 DEFAULT_OFF = {"wallpaper"}
 # A TV's home is drawn over the shared wallpaper (luma-shell !644): it follows the other devices' unless turned off.
 DEFAULT_ON_FOR = {("wallpaper", "tv")}
+DEFAULT_OFF_BY_CLASS = {"tv": {"passwords"}}
 # An app with no build for this CPU yet is looked for again this often (Sync installs it once one appears).
 NOT_YET_RECHECK = 12 * 3600
+# An app waiting for an update before newer data applies asks Depot to look at most this often.
+UPDATE_ASK_SECONDS = 6 * 3600
+# Each device's list of the apps it has, in the apps zone: "presence:<device id>".
+PRESENCE = "presence:"
 # "Apps follow me", per device: on (Depot apps arrive on their own, the rest are offered), ask (everything is offered)
 # or off (the apps category is off: nothing arrives and nothing is sent).
 FOLLOW_MODES = ("on", "ask", "off")
@@ -96,7 +104,6 @@ def device_class() -> str:
     return "computer"
 
 
-
 def recovery_notice(replaced: dict) -> dict:
     """The "new recovery key" notice. why: "asked" (recovery-key --replace, Settings' Replace…) or "removed" (the
     device that kept it went; older notices carry no why)."""
@@ -128,6 +135,8 @@ class Sync:
         self.cameras = camera.Cameras(self.engine, self.account, self.local, registration.device, self.devices, self.keystore)
         self.glide = glide.Glide(self.engine, self.account, registration.device, self.devices)
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
+        self.wifi = wifi.Wifi(self.engine, self.local, registration.device)
+        self.passwords = passwords.Passwords(self.engine, self.local, registration.device, self.device_class)
         self._watcher = None
         self.events: list[tuple[str, tuple]] = []
         self._sizes: dict[str, tuple[float, int]] = {}
@@ -170,7 +179,8 @@ class Sync:
     # ------------------------------------------------------------ settings on this device
     def settings(self) -> dict:
         values = self.local.get("settings", {})
-        categories = {name: values.get("categories", {}).get(name, name not in DEFAULT_OFF or (name, self.device_class) in DEFAULT_ON_FOR)
+        off = DEFAULT_OFF | DEFAULT_OFF_BY_CLASS.get(getattr(self, "device_class", ""), set())
+        categories = {name: values.get("categories", {}).get(name, name not in off or (name, self.device_class) in DEFAULT_ON_FOR)
                       for name in CATEGORIES}
         if getattr(self, "device_class", "computer") not in APP_DATA_CLASSES:
             categories["app_data"] = False      # not on this kind of device, whatever was stored
@@ -220,7 +230,7 @@ class Sync:
             if not data_on or not target.syncs or not self.appdata.enabled(app):
                 continue                    # a folder that never syncs (Steam, an app turned off) is never read
             if self.watcher is None or self.watcher.quiet(app):
-                parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns), sort_keys=True))
+                parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns_for(target)), sort_keys=True))
                 parts.append(json.dumps(portal_secrets._stamp(target.app)))   # sign-ins change without the synced folder changing
         try:
             # A new session snapshot is a local change too (Continue publishes it).
@@ -231,6 +241,11 @@ class Sync:
             parts.append(self.system_settings.fingerprint(self._setting_categories()))
         except Exception:  # noqa: BLE001 - no GSettings (a test or a broken session): nothing to compare
             pass
+        for name, part in self._parts():
+            try:
+                parts.append(name + part.fingerprint())
+            except Exception:  # noqa: BLE001 - no NetworkManager or keyring here: nothing to compare
+                pass
         return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
     def idle(self, remote_seq: int | None) -> bool:
@@ -323,6 +338,8 @@ class Sync:
                     self.sync_appdata(only_app)
                 if not only_app and self._setting_categories():
                     self.sync_settings()
+                for name, part in self._parts() if not only_app else ():
+                    self._run_part(name, part)
                 if only_app is None:
                     self._cameras()
                     self.sessions.refresh()
@@ -442,7 +459,8 @@ class Sync:
         published = self.engine.all(apps.ZONE)
         self._send_targets(published)
         used = apps_used.local_records(self.hub.device, self.device_class)
-        for name, value in {**apps.local_records(self.hub.device, self.device_class), **used}.items():
+        mine = apps.local_records(self.hub.device, self.device_class)
+        for name, value in {**mine, **used}.items():
             current = published.get(name)
             if current is None or not self._same(current[1], value):
                 self.engine.save(apps.ZONE, name, value)
@@ -451,8 +469,14 @@ class Sync:
         here = apps_used.present()
         listable = apps.listable_kinds() | {"used"}
         shipped = {f"flatpak:{app}" for app in apps.image_apps()}
+        # Every app this device had installed gone at once is an installation that couldn't be read, not removals.
+        had = {key[len("install:"):] for key, value in self._kv_prefix("install:").items() if value.get("state") == "ready"}
+        self._unreadable = len(had) > 1 and not (had & installed)
+        if not self._unreadable:
+            self._publish_presence(published, set(mine) | set(used), listable)
         follow = self.settings()["apps_follow"]
         records = self.engine.all(apps.ZONE)
+        in_use = self._apps_in_use(records)
         wanted = self._targets(records)
         everything = sorted((name, entry) for name, entry in records.items()
                             if name not in shipped and not name.startswith(NOT_APPS) and isinstance(entry[1], dict))
@@ -460,7 +484,8 @@ class Sync:
         # Valet's restore list shows every app at once: the ones not reached yet as Waiting.
         for name, (_version, value, _writer) in apps_records:
             if name not in installed and not apps_used.is_here(value, here) and follow == "on" and \
-                    value.get("class", "computer") == self.device_class and not self.local.get(f"install:{name}"):
+                    value.get("class", "computer") == self.device_class and not self.local.get(f"install:{name}") and \
+                    (in_use is None or name in in_use):
                 self._install_state(name, "waiting", value)
         handled: set[str] = set()
         for name, (_version, value, _writer) in apps_records:
@@ -473,6 +498,10 @@ class Sync:
             state = self.local.get(f"install:{name}", {})
             if self._kept_removed(name, value, state, listable):
                 continue
+            if not state.get("asked") and in_use is not None and name not in in_use:
+                # No device of the account has it any more: offered under "Previously used", never installed on its own.
+                self._install_state(name, "offered", value, reason="Not on any of your devices now", previous=True)
+                continue
             want = wanted.get(apps_used.identity(value))
             asked = bool(state.get("asked"))
             if not asked and want is False:
@@ -484,9 +513,9 @@ class Sync:
             if not asked and want is not True and follow == "ask":
                 self._install_state(name, "offered", value, reason="Waiting for you")
                 continue
-            if state.get("state") == "declined" and state.get("record") == value:
+            if state.get("state") == "declined" and self._same(state.get("record") or {}, value):
                 continue
-            if not asked and state.get("state") == "unavailable" and state.get("record") == value and \
+            if not asked and state.get("state") == "unavailable" and self._same(state.get("record") or {}, value) and \
                     not (state.get("watch", True) and time.time() - state.get("at", 0) >= NOT_YET_RECHECK):
                 # (Entries from before the watch have no flag: they are looked at once more, then carry one.)
                 continue
@@ -514,12 +543,58 @@ class Sync:
             self._install_state(name, "ready", value)
         self._offer_used([(name, entry[1]) for name, entry in everything if entry[1].get("kind") == "used"], here, handled, listable)
 
+    def _publish_presence(self, published: dict, mine: set[str], listable: set[str]) -> None:
+        """This device's own list of the apps it has (``presence:<device>``), written only when it changes.
+
+        The apps zone is a union of records that are never deleted (removing an app here must not remove it
+        elsewhere). Presence is what retires them: an app no current device lists stops installing on its own.
+        Kinds this device can't list right now keep what it said before.
+        """
+        name = PRESENCE + self.hub.device
+        before = published.get(name)
+        said = set((before[1] or {}).get("apps") or []) if before else set()
+        kept = {app for app in said if app.split(":", 1)[0] not in listable}
+        now = sorted(mine | kept)
+        if before is None or sorted(said) != now:
+            self.engine.save(apps.ZONE, name, {"apps": now})
+
+    def _member_devices(self) -> set[str] | None:
+        """The account's current devices, or None when that isn't known (nothing is retired then)."""
+        try:
+            devices = self.account.state(fresh=False).get("devices") or []
+        except Exception:  # noqa: BLE001 - no account state yet: retire nothing
+            return None
+        members = {d["device"] for d in devices if d.get("state") == "member" and d.get("device")}
+        return members or None
+
+    def _apps_in_use(self, records: dict) -> set[str] | None:
+        """Record names some current device still has: what its presence lists, or, for a device that publishes no
+        presence yet (an older version), the records it wrote. None when the account's devices aren't known."""
+        members = self._member_devices()
+        if members is None:
+            return None
+        members.add(self.hub.device)
+        in_use: set[str] = set()
+        reporting: set[str] = set()
+        for name, (_version, value, writer) in records.items():
+            if not name.startswith(PRESENCE):
+                continue
+            device = name[len(PRESENCE):]
+            # Only a device's own list counts (a record another writer put under its name is ignored).
+            if device in members and writer == device and isinstance(value, dict) and isinstance(value.get("apps"), list):
+                reporting.add(device)
+                in_use.update(str(app) for app in value["apps"])
+        for name, (_version, value, _writer) in records.items():
+            if not name.startswith(NOT_APPS) and isinstance(value, dict) and value.get("from") in members - reporting:
+                in_use.add(name)
+        return in_use
+
     def _kept_removed(self, name: str, value: dict, state: dict, listable: set[str]) -> bool:
         """It was here and isn't now: the person removed it on this device. Never put it back on our own. (A list that
         can't be read right now says nothing either way.) Asking for it again (InstallOffer) brings it back."""
         if state.get("state") == "ready":
-            if value.get("kind") in listable:
-                self._install_state(name, "removed", value)
+            if value.get("kind") in listable and not getattr(self, "_unreadable", False):
+                self._install_state(name, "removed", value, reason="Removed on this device")
             return True
         return state.get("state") == "removed"
 
@@ -647,15 +722,15 @@ class Sync:
                 if name.startswith(prefix) and isinstance(value, dict)}
 
     def _install_state(self, name: str, state: str, value: dict, reason: str = "", watch: bool = False,
-                       offer: dict | None = None, records: list | None = None) -> None:
-        previous = self.local.get(f"install:{name}", {})
+                       offer: dict | None = None, records: list | None = None, previous: bool = False) -> None:
+        before = self.local.get(f"install:{name}", {})
         entry = {"state": state, "reason": reason, "record": value, "at": int(time.time()), "id": value.get("id"),
-                 "name": value.get("name") or value.get("id"), "kind": value.get("kind"), "watch": watch}
+                 "name": value.get("name") or value.get("id"), "kind": value.get("kind"), "watch": watch, "previous": previous}
         if offer is not None:
             entry["offer"] = offer
         if records is not None:
             entry["records"] = records
-        if previous.get("state") != state or previous.get("reason") != reason or previous.get("offer") != entry.get("offer"):
+        if before.get("state") != state or before.get("reason") != reason or before.get("offer") != entry.get("offer"):
             self.local.put(f"install:{name}", entry)
             self.emit("RestoreChanged", str(value.get("id")))
         elif watch or records is not None:
@@ -683,10 +758,33 @@ class Sync:
                 continue
             if state == "waiting" and not quiet:
                 waiting.add(app)
+            if state == "waiting_update":
+                self._ask_for_update(app, target.kind)
             if state != before:
                 self.emit("RestoreChanged", app)
         if waiting and self.watcher is not None:
             self.watcher.wait_for(waiting)      # applied when each is quiet, whether or not its close is seen
+
+    def _ask_for_update(self, app: str, kind: str) -> None:
+        """Data from a newer version of the app waits for this device's app to update (an older app may not read it).
+
+        Depot owns updates and holds, so Sync only asks it to look now, at most every few hours per app, rather than
+        waiting for its six-hourly round. An app the person held at its version stays as it is and says so.
+        """
+        if kind != "flatpak":
+            return
+        held = app in apps.masked()
+        if bool(self.appdata.info(app).get("held")) != held:
+            self.appdata.set_info(app, held=held)
+            self.emit("RestoreChanged", app)
+        if held:
+            return
+        asked = float(self.local.get(f"update_asked:{app}", 0) or 0)
+        if time.time() - asked < UPDATE_ASK_SECONDS:
+            return
+        self.local.put(f"update_asked:{app}", int(time.time()))
+        if apps.request_updates():
+            log.info("%s: data from a newer version waits; asked Depot to look for updates", app)
 
     # ------------------------------------------------------------ settings, appearance, wallpaper, keyboard
     # The states a full cycle records for a member device with Sync on: settings may then go out between cycles.
@@ -707,17 +805,83 @@ class Sync:
         return self.sync_settings(categories, listed=self._listed_for(seq))
 
     def sync_settings(self, categories: set[str] | None = None, listed: bool = False) -> dict | None:
+        choices = self.system_settings.choices
+        if choices.ask_if_new(fresh=not self._kv_prefix("setting:")):
+            self.emit("StateChanged")           # Settings and Connect show the one join question
+        if choices.waiting():
+            return None
         try:
             with self._settings_lock:
                 counts = self.system_settings.run(categories if categories is not None else self._setting_categories(), listed=listed)
+                changes = list(self.system_settings.changes)
         except ImportError as error:            # pragma: no cover - an image without PyGObject
             log.warning("Settings don't sync on this device: %s", error)
-            return
+            return None
+        if categories is None and choices.seed() == "device":
+            choices.seeded()                    # the first full pass after "keep this device's" ran
+        shown = choices.record_pass(changes)
+        if shown:
+            self.emit("SettingsApplied", json.dumps(self.settings_pass_view(shown)))
         if counts["applied"] or counts["sent"]:
             log.info("Settings: %d from other devices, %d sent", counts["applied"], counts["sent"])
         self.local.put("settings_last", {**counts, "at": int(time.time())})
         return counts
 
+    # ------------------------------------------------------------ Wi-Fi and passwords
+    def _parts(self) -> list[tuple[str, object]]:
+        categories = self.settings()["categories"]
+        return [(name, getattr(self, name)) for name in ("wifi", "passwords") if categories.get(name) and hasattr(self, name)]
+
+    def _run_part(self, name: str, part) -> None:
+        try:
+            self.local.put(f"{name}_last", {**part.run(), "at": int(time.time())})
+        except HubError as error:
+            if error.code != "stale_generation":
+                raise
+            log.info("%s: waiting for its zone key to be replaced", name)
+        except Offline:
+            raise
+        except Exception as error:  # noqa: BLE001 - no NetworkManager or keyring here (ImportError, GLib.Error): the rest syncs
+            log.warning("%s doesn't sync this time: %s", name, str(error)[:200])
+
+    # ------------------------------------------------------------ settings from other devices: the choice and undo
+    def settings_pass_view(self, record: dict | None) -> dict | None:
+        """The last visible pass for the toast and the apps: {id, at, from, from_name, categories, headline, keys}."""
+        from .settings_choice import headline
+        if not record:
+            return None
+        name = (self.device_map().get(record.get("from") or "") or {}).get("name", "")
+        return {"id": record["id"], "at": record["at"], "from": record.get("from"), "from_name": name,
+                "categories": record.get("categories", []), "headline": headline(record, name),
+                "keys": [change["name"] for change in record.get("changes", [])]}
+
+    def set_join_choice(self, choice: str) -> None:
+        """The answer to the one question at join: "account" (use the account's look) or "device" (keep this one's)."""
+        with self.exclusive():
+            try:
+                self.system_settings.choices.answer(choice)
+            except ValueError as error:
+                raise SyncStateError("bad_choice", str(error)) from None
+        self.emit("StateChanged")
+
+    def undo_settings(self, pass_id: str, keep_here: bool = False) -> int:
+        """Undo the last visible pass (and with keep_here keep those keys on this device only). Sends nothing."""
+        with self.exclusive():
+            try:
+                record = self.system_settings.choices.take_pass(pass_id)
+            except KeyError:
+                raise SyncStateError("no_such_change", "That change was already undone or replaced.") from None
+            restored = self.system_settings.undo(record.get("changes", []), keep_here=keep_here)
+        self.emit("StateChanged")
+        return restored
+
+    def device_only_settings(self) -> list[str]:
+        return sorted(self.system_settings.choices.device_only())
+
+    def set_setting_device_only(self, name: str, on: bool) -> None:
+        with self.exclusive():
+            self.system_settings.choices.set_device_only({name}, on)
+        self.emit("StateChanged")
     # ------------------------------------------------------------ the dock group
     def dock(self, fresh: bool = True) -> dict:
         """Whose dock this device shares (its dock group), whether it does, the other devices in the group and, while
@@ -908,7 +1072,10 @@ class Sync:
                 "phase_one": sorted(PHASE_ONE),
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
-                "join_requests_held": self.local.get("join_requests_held", 0)}
+                "join_requests_held": self.local.get("join_requests_held", 0),
+                # The one question after joining: "pending" until answered (or 10 minutes pass), then "done".
+                "settings_join": {k: v for k, v in Choices(self.local).join_state().items() if k in {"state", "choice"}},
+                "settings_pass": Sync.settings_pass_view(self, Choices(self.local).last_pass())}
 
     def recent_conflicts(self) -> list[dict]:
         """App data conflicts of the last day, for the card. None on a device where app data doesn't sync (a card
@@ -930,7 +1097,7 @@ class Sync:
         for app, target in sorted(appdata.targets(self.hub.device).items()):
             info = self.appdata.info(app)
             out.append({"app": app, "name": target.name or app, "kind": target.kind,
-                        "size": self._size(app, target.folder),
+                        "size": self._size(app, target),
                         "enabled": self.appdata.enabled(app), "denied": appdata.denied(app), "uses_api": False,
                         "state": info.get("state", "waiting"), "last_synced": info.get("last_synced"),
                         "syncs_when_closed": True})
@@ -938,12 +1105,12 @@ class Sync:
 
     SIZE_SECONDS = 600
 
-    def _size(self, app: str, folder: Path) -> int:
+    def _size(self, app: str, target) -> int:
         """An app's synced bytes, read again at most every 10 minutes: Settings asks for the list on every change."""
         now = time.monotonic()
         cached = self._sizes.get(app)
         if cached is None or now - cached[0] > self.SIZE_SECONDS:
-            cached = self._sizes[app] = (now, appdata.folder_bytes(folder, self.appdata.patterns))
+            cached = self._sizes[app] = (now, appdata.folder_bytes(target.folder, self.appdata.patterns_for(target)))
         return cached[1]
 
     def restore(self) -> list[dict]:
@@ -954,18 +1121,23 @@ class Sync:
                 continue                      # removed here: not coming back on its own; apps you use: Depot's shelf
             app = str(entry.get("id"))
             data = self.appdata.info(app)
-            state = entry["state"]
+            state, reason = entry["state"], entry.get("reason", "")
             if state == "ready" and data.get("state") == "restoring":
                 state, progress = "restoring", data.get("progress")
-            elif state == "ready" and data.get("state") in {"waiting", "waiting_update"}:
+            elif state == "ready" and data.get("state") == "waiting_update":
+                state, progress = "waiting", None
+                reason = "Held at this version" if data.get("held") else "Waiting for an update"
+            elif state == "ready" and data.get("state") == "waiting":
                 state, progress = "waiting", None
             else:
                 progress = None
             record = entry.get("record") or {}
             rows.append({"app": app, "name": entry.get("name") or app, "kind": entry.get("kind"), "state": state,
-                         "progress": progress, "reason": entry.get("reason", ""),
+                         "progress": progress, "reason": reason,
                          # Unavailable only until this device's CPU has a build: Sync keeps looking and installs it.
                          "watching": state == "unavailable" and bool(entry.get("watch")),
+                         # Offered because a device once had it, though none does now ("Previously used").
+                         "previous": bool(entry.get("previous")),
                          # The device the app came from (ListDevices names it) and, while its data comes over, its size.
                          "from": record.get("from"), "bytes": data.get("total") if state == "restoring" else None})
         return rows
@@ -996,7 +1168,6 @@ class Sync:
 
 
 __all__ = ["Sync", "SyncStateError", "KeystoreError", "CATEGORIES"]
-
 
 
 def apps_state_directory() -> Path:

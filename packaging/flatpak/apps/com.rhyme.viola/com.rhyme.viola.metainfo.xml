@@ -15,6 +15,11 @@
   <url type="homepage">https://github.com/nmcmil/Viola</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.10.39" date="2026-11-27">
+      <description>
+        <p>Typing in the address bar no longer selects the whole address when suggestions appear, and a playing video keeps the screen awake.</p>
+      </description>
+    </release>
     <release version="0.2.10.38" date="2026-11-24">
       <description>
         <p>Find on page: Ctrl+F turns the page bar into a find field with the match count, Previous and Next.</p>

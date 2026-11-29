@@ -24,10 +24,19 @@
 -- once: a grant makes the microphones visible and the next recording links;
 -- a withdrawal hides them and ends any recording the application has open.
 --
+-- An application the person never answered (no row) is asked, never
+-- refused in silence: it sees the microphones, and its first recording is
+-- held unlinked while the "luma-application-asks" metadata (key: the
+-- application's ID) asks luma-app-permissions to show the portal's access
+-- dialog (app_media_ask.py), whose answer is stored in that row. The row
+-- changing links the recording or refuses it. One held longer than ASK_WAIT
+-- (nobody could be asked: no session, no portal) is refused, and so is one
+-- whose ask was withdrawn without an answer.
+--
 -- A refused recording is told so (an access error on its stream, which
 -- pipewire-pulse passes on as "Access denied") and is never left waiting.
 -- The refusal is also written to the "luma-application-refusals" metadata
--- (key: the application's ID) for the desktop to offer the grant.
+-- (key: the application's ID).
 --
 -- WirePlumber 0.5.18 (the desktop's) applies the view with a permission
 -- manager chosen in the select-access event; 0.5.14 (phones) has none, and
@@ -44,6 +53,9 @@ SOURCES = {
   ["Audio/Source/Virtual"] = true,
   ["Audio/Duplex"] = true,
 }
+-- Below libpulse's 30 s reply timeout, so the application gets the refusal
+-- rather than a timeout.
+ASK_WAIT = 25000
 
 -- The application a client belongs to: (kind, app ID or nil), or nil for
 -- a client that is not an installed application.
@@ -83,16 +95,35 @@ function grants ()
   return microphone
 end
 
-function allowed (app)
+-- "yes", "no", or nil when the person was never asked.
+function answer (app)
   if app == nil then
-    return false
+    return "no"
   end
-  for _, value in pairs (grants () [app] or {}) do
+  local row = grants () [app]
+  if row == nil then
+    return nil
+  end
+  for _, value in pairs (row) do
     if value == "yes" then
-      return true
+      return "yes"
     end
   end
-  return false
+  for _, value in pairs (row) do
+    if value == "no" then
+      return "no"
+    end
+  end
+  return nil
+end
+
+function allowed (app)
+  return answer (app) == "yes"
+end
+
+-- Microphones are listed to an application that may record or may be asked.
+function listed (app)
+  return answer (app) ~= "no"
 end
 
 clients_om = ObjectManager { Interest { type = "client" } }
@@ -171,7 +202,7 @@ if PermissionManager ~= nil then
     type = "node", Constraint { "factory.name", "=", "support.node.driver" } })
   application_pm:add_interest_match (function (_, client, _)
     local _, _, app = viewed (client)
-    return allowed (app) and Perm.RX or Perm.NONE
+    return listed (app) and Perm.RX or Perm.NONE
   end, Interest {
     type = "node", Constraint { "media.class", "c", "Audio/Source", "Audio/Source/Virtual", "Audio/Duplex" } })
 
@@ -225,7 +256,7 @@ else
         return "rx"
       end
       if SOURCES [class] then
-        return allowed (app) and "rx" or "-"
+        return listed (app) and "rx" or "-"
       end
       return nil
     end
@@ -298,13 +329,99 @@ refusals:activate (Features.ALL, function (_, e)
   end
 end)
 
-function refuse (client, node, kind, app, why)
-  log:info (client, string.format ("recording refused (%s, %s): %s", kind, tostring (app), why))
-  client:send_error (node ["bound-id"], -13, "recording needs the microphone permission")
+function refuse (client, node, kind, app, why, message)
+  message = message or "recording needs the microphone permission"
+  log:info (client, string.format ("recording refused (%s, %s): %s (%s)", kind, tostring (app), message, why))
+  client:send_error (node ["bound-id"], -13, message)
   if app ~= nil then
     refusals:set (0, app, "Spa:String:JSON", "{\"what\":\"microphone\"}")
   end
 end
+
+-- Recordings held for an answer, by node id: { node, client, kind, app };
+-- the applications being asked.
+held = {}
+asking = {}
+asks = ImplMetadata ("luma-application-asks")
+asks:activate (Features.ALL, function (_, e)
+  if e then
+    log:warning ("cannot create the luma-application-asks metadata: " .. tostring (e))
+  end
+end)
+
+function rescan ()
+  local source = Plugin.find ("standard-event-source")
+  if source ~= nil then
+    source:call ("schedule-rescan", "linking")
+  end
+end
+
+function release (id, message, why)
+  local entry = held [id]
+  held [id] = nil
+  if entry ~= nil and nodes_om:lookup {
+      Constraint { "bound-id", "=", id, type = "gobject" } } ~= nil then
+    refuse (entry.client, entry.node, entry.kind, entry.app, why, message)
+  end
+end
+
+function hold (client, node, kind, app)
+  local id = node ["bound-id"]
+  local first = held [id] == nil
+  held [id] = { node = node, client = client, kind = kind, app = app }
+  if not first then
+    return
+  end
+  log:info (client, string.format ("recording held (%s, %s): asking", kind, app))
+  if not asking [app] then
+    asking [app] = true
+    asks:set (0, app, "Spa:String:JSON", "{\"what\":\"microphone\"}")
+  end
+  Core.timeout_add (ASK_WAIT, function ()
+    if held [id] ~= nil and answer (app) == nil then
+      release (id, "the microphone permission could not be asked", "no answer")
+      -- The next recording asks again.
+      if asking [app] then
+        asking [app] = nil
+        asks:set (0, app, nil, nil)
+      end
+    end
+    return false
+  end)
+end
+
+-- An ask withdrawn without an answer (the dialog could not be shown)
+-- refuses what waited for it.
+asks:connect ("changed", function (_, subject, key, _, value)
+  if subject ~= 0 or key == nil or value ~= nil or not asking [key] then
+    return
+  end
+  asking [key] = nil
+  if answer (key) ~= nil then
+    return
+  end
+  for id, entry in pairs (held) do
+    if entry.app == key then
+      release (id, "the microphone permission could not be asked", "ask withdrawn")
+    end
+  end
+end)
+
+-- An answer arrived: the held recordings are linked or refused by the
+-- capture hook on the rescan, and the ask is cleared.
+function answered ()
+  for app, _ in pairs (asking) do
+    if answer (app) ~= nil then
+      asking [app] = nil
+      asks:set (0, app, nil, nil)
+    end
+  end
+  rescan ()
+end
+
+streams_om:connect ("object-removed", function (_, node)
+  held [node ["bound-id"]] = nil
+end)
 
 -- A withdrawn grant ends the recordings already open. The stream node is
 -- destroyed, not sent an error: pipewire-pulse tells its client a destroyed
@@ -314,7 +431,7 @@ function withdraw ()
     local client = client_of (node)
     if client ~= nil then
       local kind, app = identity (client.properties)
-      if kind ~= nil and not allowed (app) then
+      if kind ~= nil and not allowed (app) and held [node ["bound-id"]] == nil then
         log:info (client, string.format ("recording ended (%s, %s): permission withdrawn", kind, tostring (app)))
         node:request_destroy ()
       end
@@ -331,6 +448,7 @@ if pps ~= nil then
     microphone_loaded = true
     reapply ()
     withdraw ()
+    answered ()
   end)
 else
   log:warning ("no permission store: applications may not record")
@@ -358,11 +476,21 @@ SimpleEventHook {
       return
     end
     local kind, app = identity (client.properties)
+    local id = node ["bound-id"]
     if kind == nil or allowed (app) then
+      if held [id] ~= nil then
+        held [id] = nil
+        log:info (client, string.format ("recording allowed (%s, %s)", kind, tostring (app)))
+      end
       return
     end
     event:set_data ("target", nil)
-    refuse (client, node, kind, app, tostring (si_props ["node.name"]))
+    if app ~= nil and answer (app) == nil then
+      hold (client, node, kind, app)
+    else
+      held [id] = nil
+      refuse (client, node, kind, app, tostring (si_props ["node.name"]))
+    end
     event:stop_processing ()
   end
 }:register ()

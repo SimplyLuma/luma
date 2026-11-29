@@ -29,12 +29,14 @@ class UnitSample:
     #: (file pages less shmem; the kernel drops it when memory is wanted). -1: not read; ``memory`` stands in.
     anon: int = -1
     file: int = 0
+    #: Kernel memory charged to it that reclaim cannot free (stacks, page tables, unreclaimable slab).
+    kernel: int = 0
 
     @property
     def owned(self) -> int:
         """Memory the unit itself holds, without the disk cache its reads and writes left (an app install's cache
-        counted as a service growing by 2.5 GB)."""
-        return self.anon if self.anon >= 0 else self.memory
+        counted as a service growing by 2.5 GB, Android's as 4.4 GB of a VM's memory)."""
+        return self.anon + self.kernel if self.anon >= 0 else self.memory
 
     def __post_init__(self) -> None:
         self.systemd_unit = self.systemd_unit or self.unit
@@ -154,7 +156,19 @@ def _unit_sample(path: Path, name: str, slice_path: str = "") -> UnitSample:
     anon, shmem, file = stat.get("anon"), stat.get("shmem", 0), stat.get("file", 0)
     return UnitSample(name, cpu, _int(path / "memory.current"), _int(path / "memory.peak"),
                       _int(path / "memory.swap.current"), read, write, slice_path,
-                      anon=anon + shmem if anon is not None else -1, file=max(0, file - shmem))
+                      anon=anon + shmem if anon is not None else -1, file=max(0, file - shmem),
+                      kernel=kernel_held(stat))
+
+
+#: memory.stat parts of kernel memory, for kernels before 5.18 that have no "kernel" total.
+_KERNEL_PARTS = ("kernel_stack", "pagetables", "sec_pagetables", "percpu", "vmalloc", "slab_unreclaimable")
+
+
+def kernel_held(stat: dict) -> int:
+    """Kernel memory charged to a cgroup less reclaimable slab (dentries and inodes, dropped like the page cache)."""
+    if "kernel" in stat:
+        return max(0, stat["kernel"] - stat.get("slab_reclaimable", 0))
+    return sum(stat.get(key, 0) for key in _KERNEL_PARTS)
 
 
 def _pressure() -> dict:

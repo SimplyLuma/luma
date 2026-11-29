@@ -50,6 +50,9 @@ class Device:
         for method in ("_send_targets", "_targets", "_offer_used", "_kept_removed", "_android_instead", "_take_used",
                        "take_offer", "set_app_targets", "offers"):
             setattr(self, method, getattr(Sync, method).__get__(self))
+        self._publish_presence = lambda *a: Sync._publish_presence(self, *a)
+        self._apps_in_use = lambda records: Sync._apps_in_use(self, records)
+        self._member_devices = lambda: None
 
     def cycle(self, available: set[str], arch: str = "aarch64", now: float = 1_000_000.0,
               listable: frozenset = frozenset({"flatpak", "store"})) -> list[str]:

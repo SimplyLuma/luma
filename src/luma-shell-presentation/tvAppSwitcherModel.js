@@ -52,6 +52,21 @@ export function closeState(requestedAt, now, graceMs) {
     return now - requestedAt >= graceMs ? 'stuck' : 'closing';
 }
 
+// After Close, an app still running: 'wait', 'terminate' (SIGTERM) or 'kill'
+// (SIGKILL). An app that answers the compositor's ping keeps its say (its own
+// save prompt); one that stopped answering is ended once terminateMs have
+// passed since Close, without the desktop's not-responding dialog, and
+// killed if it is still there killMs after that.
+export const TERMINATE_AFTER_MS = 2000;
+export const KILL_AFTER_MS = 2000;
+export function closeEscalation(requestedAt, terminatedAt, now, alive, terminateMs, killMs) {
+    if (requestedAt === null || requestedAt === undefined) return 'wait';
+    if (terminatedAt !== null && terminatedAt !== undefined)
+        return now - terminatedAt >= killMs ? 'kill' : 'wait';
+    if (alive) return 'wait';
+    return now - requestedAt >= terminateMs ? 'terminate' : 'wait';
+}
+
 // A card's menu: Close; once the app has had its grace time and is still
 // there, Force Close and Wait. Force Close only when there is a window to
 // end (the desktop's Force Quit acts on windows).

@@ -237,7 +237,7 @@ class RunawayAgents:
         return events
 
     def _act(self, agent: Agent, unit: UnitSample, footprint: int, grown: int, now: float) -> list[Event]:
-        details = {"app_id": agent.app_id, "kind": agent.kind, "memory": unit.memory, "swap": unit.swap,
+        details = {"app_id": agent.app_id, "kind": agent.kind, "memory": unit.owned, "swap": unit.swap,
                    "grown": grown, "window_seconds": GROWTH_WINDOW_SECONDS}
         last = self.restarted.get(agent.app_id)
         if last is not None and now - last < RESTART_COOLDOWN_SECONDS:

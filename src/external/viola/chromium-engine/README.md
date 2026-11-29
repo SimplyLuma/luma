@@ -113,6 +113,14 @@ view (DIPs), so the native host can keep the match clear of what covers the
 page (its bar, a TV keyboard). `ViolaUIBrowserTest.
 NativeFindResultCarriesActiveRect` covers the payload.
 
+`0012-portal-wake-lock.patch` applies after `0011` (it touches only the Linux
+power save blocker). Inside a Flatpak sandbox (`/.flatpak-info` or
+`FLATPAK_ID`), a wake lock calls `org.freedesktop.portal.Inhibit.Inhibit`
+(idle for display locks, suspend for app-suspension locks) and keeps the
+returned request handle; releasing the lock calls `Request.Close` on it. The
+app needs no `org.gnome.SessionManager` access. Outside a sandbox, or if the
+portal call fails, the GNOME and Freedesktop paths run as before.
+
 Do not replace a released engine merely because these inputs build successfully;
 its native rendering, input, resize and window lifecycle checks must also pass.
 

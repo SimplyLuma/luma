@@ -15,9 +15,9 @@
 # Shell, window manager and settings (replace Fedora base packages)
 gnome-control-center-50.4-1.luma.87.fc44.x86_64
 gnome-control-center-filesystem-50.4-1.luma.87.fc44.noarch
-gnome-shell-50.3-1.luma.225.fc44.x86_64
+gnome-shell-50.3-1.luma.229.fc44.x86_64
 gdm-1:50.3-1.luma.2.fc44.x86_64
-gnome-shell-common-50.3-1.luma.225.fc44.noarch
+gnome-shell-common-50.3-1.luma.229.fc44.noarch
 gnome-settings-daemon-50.1-1.luma.3.fc44.x86_64
 gnome-shell-extension-luma-tiling-toggle-0.1.0-1.luma.15.fc44.noarch
 gnome-shell-extension-tiling-shell-17.3-1.luma.30.fc44.noarch
@@ -53,7 +53,7 @@ fwupd-2.1.7-1.luma.1.fc44.x86_64
 fwupd-plugin-modem-manager-2.1.7-1.luma.1.fc44.x86_64
 fwupd-plugin-uefi-capsule-data-2.1.7-1.luma.1.fc44.x86_64
 iio-sensor-proxy-3.8-2.luma.1.fc44.x86_64
-xdg-desktop-portal-1.22.1-1.luma.7.fc44.x86_64
+xdg-desktop-portal-1.22.1-1.luma.8.fc44.x86_64
 
 # Camera stack (replace Fedora base packages)
 libcamera-0.7.2-2.luma.2.fc44.x86_64
@@ -71,7 +71,7 @@ NetworkManager-config-connectivity-fedora-1:1.56.1-2.luma.2.fc44.noarch
 wpa_supplicant-1:2.11-9.luma.1.fc44.x86_64
 luma-keyring-0.3.0-1.luma.3.fc44.x86_64
 luma-logos-0.1.0-1.luma.2.fc44.noarch
-luma-setup-0.2.0-1.luma.5.fc44.noarch
+luma-setup-0.2.0-1.luma.6.fc44.noarch
 luma-logos-httpd-0.1.0-1.luma.2.fc44.noarch
 luma-release-1-1.luma.2.fc44.noarch
 plymouth-24.004.60-24.luma.3.fc44.x86_64
@@ -87,7 +87,7 @@ plymouth-theme-spinner-24.004.60-24.luma.3.fc44.x86_64
 # Luma platform, assets and core applications
 google-caveat-fonts-2.000-1.luma.1.fc44.noarch
 google-figtree-fonts-2.0.3-1.luma.4.fc44.noarch
-luma-audio-policy-0.1.0-1.luma.6.fc44.noarch
+luma-audio-policy-0.1.0-1.luma.7.fc44.noarch
 luma-sound-theme-0.1.0-2.luma.1.fc44.noarch
 luma-background-0.1.0-1.luma.6.fc44.noarch
 luma-backgrounds-0.2.0-1.luma.4.fc44.noarch
@@ -97,8 +97,8 @@ luma-cast-backend-common-0.1.0-1.luma.1.fc44.noarch
 luma-cast-dlna-0.1.0-1.luma.1.fc44.noarch
 luma-cast-googlecast-0.1.0-1.luma.3.fc44.x86_64
 luma-cast-miracast-0.1.0-1.luma.1.fc44.x86_64
-luma-developer-platform-0.1.0-1.luma.160.fc44.x86_64
-luma-developer-platform-sdk-0.1.0-1.luma.160.fc44.noarch
+luma-developer-platform-0.1.0-1.luma.161.fc44.x86_64
+luma-developer-platform-sdk-0.1.0-1.luma.161.fc44.noarch
 luma-mods-0.1.0-1.luma.25.fc44.noarch
 luma-monitor-0.1.0-1.luma.22.fc44.noarch
 luma-notification-policy-0.1.0-1.luma.1~preview.20260905.1.fc44.noarch
@@ -107,30 +107,30 @@ luma-rfkill-guard-0.1.0-1.luma.2.fc44.noarch
 luma-install-commands-0.1.0-1.luma.7.fc44.noarch
 luma-search-0.1.0-1.luma.10.fc44.noarch
 luma-home-widgets-0.1.0-1.luma.6.fc44.x86_64
-luma-shell-state-0.2.0-1.luma.44.fc44.noarch
+luma-shell-state-0.2.0-1.luma.45.fc44.noarch
 luma-os-remote-1.0.0-1.luma.38.fc44.noarch
 luma-update-1.0.0-1.luma.38.fc44.noarch
-prairie-core-apps-0.1.0-1.luma.139.fc44.noarch
+prairie-core-apps-0.1.0-1.luma.140.fc44.noarch
 luma-messages-bridges-0.1.0-0.11.experiment.fc44.x86_64
 prairie-icon-theme-0.1.0-1.luma.50.fc44.noarch
 
 # Luma Connect, messaging and accounts
 luma-calls-0.1.0-1.luma.3.fc44.noarch
 luma-charlie-0.2.14-1.luma.7.creator20261118.1.fc44.noarch
-luma-continuity-0.1.0-0.69.experiment.fc44.noarch
+luma-continuity-0.1.0-0.70.experiment.fc44.noarch
 # Connect Sync (ADR-054): off until the person turns it on; no Hub contact before that.
-luma-connect-sync-0.2.1-1.luma.27.fc44.noarch
-luma-media-bridge-0.1.0-1.luma.2.fc44.noarch
+luma-connect-sync-0.2.1-1.luma.29.fc44.noarch
+luma-media-bridge-0.1.0-1.luma.3.fc44.noarch
 luma-portal-0.1.0-1.luma.14.fc44.noarch
 luma-wifi-guard-0.1.0-1.luma.1.fc44.noarch
 python3-authlib-1.7.2-0.1.luma.experiment.fc44.noarch
 python3-joserfc-1.7.5-0.1.luma.experiment.fc44.noarch
 
 # Compatibility (Android and Windows applications)
-luma-android-runtime-0.1.0-1.luma.118.fc44.noarch
+luma-android-runtime-0.1.0-1.luma.119.fc44.noarch
 luma-android-images-20.0-1.luma.18.fc44.x86_64
 luma-apk-metadata-0.1.0-1.luma.2.android20261030.1.fc44.x86_64
-luma-application-installer-0.1.0-1.luma.114.fc44.noarch
+luma-application-installer-0.1.0-1.luma.115.fc44.noarch
 luma-appimage-compat-0.1.0-1.luma.1.fc44.x86_64
 luma-homebrew-0.1.0-1.luma.1.fc44.noarch
 luma-relay-0.1.0-1.luma.12.fc44.noarch
@@ -144,16 +144,17 @@ luma-display-config-0.1.0-1.luma.7.creator20261024.1.fc44.noarch
 luma-leaf-0.1.0-1.luma.13.creator20261007.1.fc44.noarch
 luma-tide-0.1.0-2.luma.40.fc44.noarch
 luma-streamy-0.1.0-1.luma.22.fc44.x86_64
-luma-viewer-0.1.0-1.luma.19.fc44.noarch
+luma-viewer-0.1.0-1.luma.20.fc44.noarch
 intel-crashlog-1.2.0-1.luma.1.fc44.x86_64
-luma-vitals-0.1.0-1.luma.18.fc44.noarch
-luma-vitals-charger-0.1.0-1.luma.18.fc44.noarch
-luma-vitals-energy-0.1.0-1.luma.18.fc44.noarch
-luma-vitals-memory-guard-0.1.0-1.luma.18.fc44.noarch
-luma-vitals-crash-evidence-0.1.0-1.luma.18.fc44.noarch
-luma-vitals-power-guard-0.1.0-1.luma.18.fc44.noarch
-viola-browser-stable-151.0.7922.72-15.viola8210.native54.creator20261125.1.fc44.x86_64
+luma-vitals-0.1.0-1.luma.19.fc44.noarch
+luma-vitals-charger-0.1.0-1.luma.19.fc44.noarch
+luma-vitals-energy-0.1.0-1.luma.19.fc44.noarch
+luma-vitals-memory-guard-0.1.0-1.luma.19.fc44.noarch
+luma-vitals-crash-evidence-0.1.0-1.luma.19.fc44.noarch
+luma-vitals-power-guard-0.1.0-1.luma.19.fc44.noarch
+viola-browser-stable-151.0.7922.72-15.viola8210.native55.creator20261127.2.fc44.x86_64
 luma-messages-e2ee-0.1.0-1.luma.2.creator20261007.1.fc44.x86_64
+luma-glide-0.1.0-1.luma.3.fc44.x86_64
 
 # Graphics drivers with hardware H.264/H.265 encode (replace Fedora's, which
 # build none): Mesa with video-codecs h264enc/h265enc (patches/mesa) on every

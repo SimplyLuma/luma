@@ -78,6 +78,28 @@ PREFERENCE_APPS = frozenset({'org.projectluma.Write', 'org.projectluma.Grid',
                            'org.projectluma.Stage', 'org.projectluma.Session', 'org.projectluma.Reel'})
 PREFERENCE_SOURCE = '@app-preferences'
 
+# What an app (or its host service) writes by itself in a native profile, per
+# approved source. A profile holding only these is not user data, so existing
+# sandbox data is kept without review and the migration is recorded.
+#   machine:    files a service rewrites on its own; never user data.
+#   defaults:   document -> the values the app writes before anyone uses it.
+#   host_owned: document -> keys the host service keeps owning after handoff.
+#   merge:      document -> list key -> stable entry id ("keep both").
+#   summary:    document -> (list key, label field, noun) shown in review.
+PROFILE_RULES = {
+    'org.projectluma.Clock': {'.local/share/prairie/clock': {
+        # Host alarm scheduler bookkeeping (clock_alarms.scheduler_path).
+        'machine': ('scheduler.json',),
+        # ClockStore's first write. Alarms and timers stay with the host
+        # alarm agent (HostClockStore); only cities live in the profile.
+        'defaults': {'state.json': {'world': [], 'world_setup_done': False}},
+        'host_owned': {'state.json': ('alarms', 'timers')},
+        'merge': {'state.json': {'world': 'uid'}},
+        'summary': {'state.json': ('world', 'label', 'world clock')},
+    }},
+}
+CHOICES = ('keep-sandbox', 'import-native', 'keep-both')
+
 def _approved(app_id):
     paths = dict(PATHS[app_id])
     if app_id in ('org.projectluma.Notes', 'org.projectluma.Tasks'):
@@ -238,6 +260,90 @@ def _depot_state_tree(source, destination, uid, cancelled, records):
 class MigrationError(ValueError):
     pass
 
+class ReviewRequired(MigrationError):
+    """Both the sandbox and the native profile hold user data."""
+
+def _files(root):
+    for path in sorted(root.rglob('*')):
+        if path.is_symlink(): raise MigrationError('Application data contains a link.')
+        if path.is_file(): yield path.relative_to(root).as_posix(), path
+
+def _document(path):
+    try: value = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError, UnicodeError): return None
+    return value if isinstance(value, dict) else None
+
+def native_is_default(app_id, relative, source):
+    """True when a native profile holds nothing a person made."""
+    if source.is_symlink() or not source.is_dir(): return False
+    rule = PROFILE_RULES.get(app_id, {}).get(relative, {})
+    machine, defaults = set(rule.get('machine', ())), rule.get('defaults', {})
+    for name, path in _files(source):
+        if name in machine: continue
+        if name not in defaults: return False
+        document = _document(path)
+        if document is None: return False
+        owned = rule.get('host_owned', {}).get(name, ())
+        if any(key not in owned and (key not in defaults[name] or value != defaults[name][key])
+               for key, value in document.items()):
+            return False
+    return True
+
+def _mergeable(app_id, relative, native, sandbox):
+    """Both sides combine when every file present on both is a mergeable document."""
+    rule = PROFILE_RULES.get(app_id, {}).get(relative, {})
+    if not rule.get('merge') or not native.is_dir() or not sandbox.is_dir(): return False
+    machine, merge = set(rule.get('machine', ())), rule['merge']
+    theirs = dict(_files(sandbox))
+    for name, path in _files(native):
+        if name in machine or name not in theirs: continue
+        if name not in merge or _document(path) is None or _document(theirs[name]) is None:
+            return False
+    return True
+
+def _merge_into(app_id, relative, sandbox, saved):
+    """Sandbox files win; listed entries from the native copy are appended."""
+    rule = PROFILE_RULES[app_id][relative]
+    machine = set(rule.get('machine', ()))
+    for name in machine:
+        if (saved / name).exists(): (saved / name).unlink()
+    for name, path in _files(sandbox):
+        target = saved / name
+        native = _document(target) if name in rule['merge'] and target.exists() else None
+        if native is None:
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if target.exists(): target.unlink()
+            shutil.copy2(path, target)
+            continue
+        merged = _document(path)
+        for key, field in rule['merge'][name].items():
+            entries = [entry for entry in merged.get(key, []) if isinstance(entry, dict)]
+            seen = {entry.get(field) for entry in entries}
+            entries += [entry for entry in native.get(key, [])
+                        if isinstance(entry, dict) and entry.get(field) not in seen]
+            merged[key] = entries
+        target.unlink()
+        with target.open('x', encoding='utf-8') as stream:
+            json.dump(merged, stream, ensure_ascii=False, separators=(',', ':'))
+            stream.flush(); os.fsync(stream.fileno())
+        target.chmod(0o600)
+
+def _summary(app_id, relative, root):
+    """Counts plus the owning app's own words for what is inside."""
+    rule = PROFILE_RULES.get(app_id, {}).get(relative, {})
+    machine = set(rule.get('machine', ()))
+    files = [(name, path) for name, path in _files(root) if name not in machine] if root.is_dir() else []
+    result = {'files': len(files), 'bytes': sum(path.stat().st_size for _, path in files),
+              'modified_unix': max((path.stat().st_mtime for _, path in files), default=None),
+              'entries': [], 'noun': None}
+    for name, (key, field, noun) in rule.get('summary', {}).items():
+        document = _document(root / name) if (root / name).is_file() else None
+        if document is not None:
+            result['entries'] += [str(entry.get(field, '')) for entry in document.get(key, [])
+                                  if isinstance(entry, dict)][:50]
+            result['noun'] = noun
+    return result
+
 def _plain(path, *, directory=False, uid=None):
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or (uid is not None and info.st_uid != uid):
@@ -389,7 +495,9 @@ def _publish_ready(state, app_id, receipt, result, uid):
                         'collaboration_cache_migrated': bool(result.get('collaboration_cache_migrated'))})
 
 
-def migrate(app_id, home=None, *, cancelled=lambda: False):
+def migrate(app_id, home=None, *, cancelled=lambda: False, decision=None):
+    if decision is not None and decision not in CHOICES:
+        raise MigrationError('Unknown review choice.')
     if app_id not in PATHS:
         raise MigrationError('This application has no approved native data mapping.')
     home = Path(home or Path.home()).absolute()
@@ -433,6 +541,7 @@ def migrate(app_id, home=None, *, cancelled=lambda: False):
             for item in plan['items']:
                 if approved.get(item['source']) != item['destination']:
                     raise MigrationError('The recovery record does not match approved paths.')
+                if item.get('kept'): continue
                 if _tree_digest(snapshot / item['destination']) != item['digest']:
                     raise MigrationError('The immutable recovery snapshot changed.')
         else:
@@ -463,11 +572,26 @@ def migrate(app_id, home=None, *, cancelled=lambda: False):
                         _plain(ancestor, directory=True, uid=uid)
                     out = target / destination
                     _parents(out.parent, home, uid)
+                    saved = snapshot / destination
+                    replaced = None
                     if out.exists() or out.is_symlink():
                         _plain(out, directory=True, uid=uid)
                         if any(out.iterdir()):
-                            raise MigrationError('Existing sandbox data is preserved. Review migration in Depot before importing native data.')
-                    saved = snapshot / destination
+                            if not is_preferences and native_is_default(app_id, relative, source):
+                                plan['items'].append({'source': relative, 'destination': destination,
+                                                      'kept': 'sandbox', 'reason': 'native-defaults'})
+                                continue
+                            if decision == 'keep-sandbox':
+                                plan['items'].append({'source': relative, 'destination': destination,
+                                                      'kept': 'sandbox', 'reason': 'person'})
+                                continue
+                            if decision == 'keep-both' and not (
+                                    not is_preferences and _mergeable(app_id, relative, source, out)):
+                                raise MigrationError('This data cannot be combined. Keep one copy instead.')
+                            if decision not in ('import-native', 'keep-both'):
+                                raise ReviewRequired('Existing sandbox data is preserved. Review migration in Depot before importing native data.')
+                            # The sandbox copy is retained beside the native snapshot, never deleted.
+                            replaced = snapshot / 'replaced-sandbox' / destination
                     saved.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                     if is_collaboration:
                         _collaboration_tree(source, saved, uid, app_id, cancelled, plan['records'])
@@ -489,8 +613,16 @@ def migrate(app_id, home=None, *, cancelled=lambda: False):
                         plan['records'].append({'path': str(source), 'native_runtime_links_retained': sorted(links)})
                     else:
                         _copy_tree(source, saved, uid, cancelled, plan['records'])
+                    if replaced is not None:
+                        if decision == 'keep-both':
+                            _merge_into(app_id, relative, out, saved)
+                        replaced.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                        shutil.copytree(out, replaced, symlinks=True)
+                        plan['records'].append({'path': str(out), 'decision': decision,
+                                                'sandbox_retained': str(replaced.relative_to(snapshot))})
                     plan['items'].append({'source': relative, 'destination': destination,
-                                          'digest': _tree_digest(saved)})
+                                          'digest': _tree_digest(saved),
+                                          **({'replaces': _tree_digest(replaced)} if replaced is not None else {})})
                 if cancelled(): raise MigrationError('Migration cancelled; native data is intact.')
                 _atomic_json(snapshot / 'MANIFEST.json', plan)
                 _atomic_json(pending, plan)
@@ -500,15 +632,20 @@ def migrate(app_id, home=None, *, cancelled=lambda: False):
         # XDG roots are already mounted by Flatpak. Publish their application
         # subdirectories, retaining those root inodes and the recovery snapshot.
         for item in plan['items']:
+            if item.get('kept'): continue
             out = target / item['destination']
             _parents(out.parent, home, uid)
             if out.exists() or out.is_symlink():
                 _plain(out, directory=True, uid=uid)
                 if _tree_digest(out) == item['digest']:
                     continue  # A prior interrupted attempt already committed this path.
-                if any(out.iterdir()):
+                if item.get('replaces') and _tree_digest(out) == item['replaces']:
+                    # The person chose the native copy; the sandbox copy is in the snapshot.
+                    retired = Path(tempfile.mkdtemp(prefix='.luma-replaced-', dir=out.parent))
+                    os.rename(out, retired / 'data'); shutil.rmtree(retired)
+                if out.exists() and any(out.iterdir()):
                     raise MigrationError('Sandbox data changed during recovery; it is preserved for review.')
-                out.rmdir()
+                if out.exists(): out.rmdir()
             if cancelled(): raise MigrationError('Migration cancelled; its recovery snapshot is retained.')
             activation = Path(tempfile.mkdtemp(prefix='.luma-activation-', dir=out.parent))
             activation.rmdir()
@@ -532,3 +669,34 @@ def migrate(app_id, home=None, *, cancelled=lambda: False):
         return result
     finally:
         os.close(fd)
+
+
+def review(app_id, home=None):
+    """Both sides of every path that needs a person's choice, read-only."""
+    if app_id not in PATHS:
+        raise MigrationError('This application has no approved native data mapping.')
+    home = Path(home or Path.home()).absolute()
+    uid = os.getuid()
+    state = home / '.local/state/luma/app-migration'
+    receipt = state / (app_id + '.json')
+    if receipt.exists():
+        _plain(receipt, uid=uid)
+        if json.loads(receipt.read_text()).get('result') == 'PASS':
+            return {'schema': 'org.projectluma.app-data-review/v1', 'app_id': app_id,
+                    'state': 'complete', 'items': [], 'choices': []}
+    items = []
+    for relative, destination in PATHS[app_id]:
+        source, out = home / relative, home / '.var/app' / app_id / destination
+        if not (source.exists() and out.is_dir() and not out.is_symlink() and any(out.iterdir())):
+            continue
+        if native_is_default(app_id, relative, source):
+            continue
+        items.append({'source': relative, 'destination': destination,
+                      'native': _summary(app_id, relative, source),
+                      'sandbox': _summary(app_id, relative, out),
+                      'mergeable': _mergeable(app_id, relative, source, out)})
+    choices = ['keep-sandbox', 'import-native'] if items else []
+    if items and all(item['mergeable'] for item in items):
+        choices.append('keep-both')
+    return {'schema': 'org.projectluma.app-data-review/v1', 'app_id': app_id,
+            'state': 'conflict' if items else 'clear', 'items': items, 'choices': choices}

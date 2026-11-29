@@ -10,7 +10,8 @@ import threading
 import gi
 gi.require_version('Gio', '2.0')
 from gi.repository import Gio, GLib
-from .app_data_migration import PATHS, MigrationError, migrate
+import json
+from .app_data_migration import CHOICES, PATHS, MigrationError, ReviewRequired, migrate, review
 from .native_app_roles import APPS
 
 BUS = 'org.projectluma.AppData1'
@@ -18,6 +19,8 @@ OBJECT = '/org/projectluma/AppData1'
 XML = '''<node><interface name="org.projectluma.AppData1">
 <method name="Prepare"><arg name="result" type="s" direction="out"/></method>
 <method name="Cancel"/>
+<method name="Review"><arg name="app_id" type="s" direction="in"/><arg name="review" type="s" direction="out"/></method>
+<method name="Resolve"><arg name="app_id" type="s" direction="in"/><arg name="choice" type="s" direction="in"/><arg name="result" type="s" direction="out"/></method>
 </interface></node>'''
 
 def _native_owner(connection, app):
@@ -310,6 +313,29 @@ def authenticate(connection, sender):
         raise MigrationError('The application process changed.')
     return app
 
+REVIEWER = 'org.projectluma.Depot'
+
+def authorize_reviewer(connection, sender):
+    """Only Depot's sandbox, or a host process of this user, reviews profiles.
+
+    A host process of the same user can already read both copies, so letting
+    it ask widens nothing. Any other sandbox is refused.
+    """
+    pid = connection.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
+        'org.freedesktop.DBus', 'GetConnectionUnixProcessID', GLib.Variant('(s)', (sender,)),
+        GLib.VariantType.new('(u)'), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+    root = Path(f'/proc/{pid}/root')
+    if (root / '.flatpak-info').exists():
+        if authenticate(connection, sender) != REVIEWER:
+            raise MigrationError('Only Depot can review application data.')
+        return
+    uid = connection.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
+        'org.freedesktop.DBus', 'GetConnectionUnixUser', GLib.Variant('(s)', (sender,)),
+        GLib.VariantType.new('(u)'), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+    mine, theirs = os.stat('/'), os.stat(root)
+    if uid != os.getuid() or (mine.st_dev, mine.st_ino) != (theirs.st_dev, theirs.st_ino):
+        raise MigrationError('Only Depot can review application data.')
+
 class Broker:
     """Prepare each application's data once, however many launches ask.
 
@@ -354,6 +380,8 @@ class Broker:
                     return
             invocation.return_dbus_error(BUS + '.Refused', 'No migration belongs to this connection.')
             return
+        if method in ('Review', 'Resolve'):
+            self._review(connection, sender, method, _args.unpack(), invocation); return
         if method != 'Prepare':
             invocation.return_dbus_error(BUS + '.Unsupported', 'Unsupported operation.'); return
         try:
@@ -383,17 +411,50 @@ class Broker:
                 with self.turn:
                     migrate(app, cancelled=job['cancelled'].is_set)
                 GLib.idle_add(finish, '')
+            except ReviewRequired as error:
+                # The app's startup screen offers luma-depot://app-data/<app>.
+                GLib.idle_add(finish, str(error), BUS + '.ReviewRequired')
             except Exception as error:
                 GLib.idle_add(finish, str(error))
-        def finish(error):
+        def finish(error, name=BUS + '.Refused'):
             del self.jobs[app]
             for invocation, watch in job['waiters'].values():
                 if watch: Gio.bus_unwatch_name(watch)
-                if error: invocation.return_dbus_error(BUS + '.Refused', error)
+                if error: invocation.return_dbus_error(name, error)
                 else: invocation.return_value(GLib.Variant('(s)', ('ready',)))
             job['waiters'].clear()
             return GLib.SOURCE_REMOVE
         threading.Thread(target=work, daemon=False, name='luma-native-data-migration').start()
+
+    def _review(self, connection, sender, method, args, invocation):
+        try:
+            authorize_reviewer(connection, sender)
+            app = args[0]
+            if app not in PATHS: raise MigrationError('This application has no native profile migration.')
+            if method == 'Resolve' and args[1] not in CHOICES: raise MigrationError('Unknown review choice.')
+            if app in self.jobs: raise MigrationError('This application is preparing its data. Try again.')
+        except Exception as error:
+            invocation.return_dbus_error(BUS + '.Refused', str(error)); return
+        if method == 'Review':
+            try: invocation.return_value(GLib.Variant('(s)', (json.dumps(review(app)),)))
+            except Exception as error: invocation.return_dbus_error(BUS + '.Refused', str(error))
+            return
+        complete = Path.home() / '.local/state/luma/app-migration' / (app + '.json')
+        if not complete.exists() and _native_owner(connection, app):
+            invocation.return_dbus_error(BUS + '.Refused', 'Close the native application before choosing its data.'); return
+        job = self.jobs[app] = {'waiters': {}, 'cancelled': threading.Event()}
+        def work():
+            try:
+                with self.turn: migrate(app, cancelled=job['cancelled'].is_set, decision=args[1])
+                GLib.idle_add(finish, '')
+            except Exception as error:
+                GLib.idle_add(finish, str(error))
+        def finish(error):
+            del self.jobs[app]
+            if error: invocation.return_dbus_error(BUS + '.Refused', error)
+            else: invocation.return_value(GLib.Variant('(s)', ('ready',)))
+            return GLib.SOURCE_REMOVE
+        threading.Thread(target=work, daemon=False, name='luma-native-data-review').start()
 
     def run(self):
         self.loop.run()

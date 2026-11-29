@@ -2,7 +2,7 @@
 
 Name:           luma-vitals
 Version:        0.1.0
-Release:        1.luma.18%{?dist}
+Release:        1.luma.19%{?dist}
 Summary:        What every application and service costs, and when one misbehaves
 License:        Apache-2.0 AND MPL-2.0
 URL:            https://projectluma.org/vitals
@@ -329,6 +329,13 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
+* Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.19
+- "Holds a quarter of memory", idle-hog and memory-pressure notices, event
+  details and the per-unit report count what a unit holds (anonymous, shared
+  and unreclaimable kernel memory), not memory.current, which includes the
+  page cache. Android's container was reported as holding 4.4 GB, mostly
+  file cache.
+
 * Thu Nov 26 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.18
 - Memory growth, "using a lot of memory" warnings and agent restarts count
   what a unit holds itself (anonymous and shared memory, and swap), not the

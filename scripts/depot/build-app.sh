@@ -194,6 +194,19 @@ if depot_in_tools ostree --repo="$out/repo" refs | grep -Fxq "$debug_ref"; then
     --repo "$out/repo" --ref "$debug_ref" >"$out/access-modes-debug.json"
 fi
 
+# The app runs on the published runtime, so every luma_appkit name it imports
+# must be in that runtime; Python finds out only when the line runs.
+app_runtime=$(depot_in_tools sed -n 's/^runtime=//p' "$out/metadata" | head -n1)
+case "$app_runtime" in
+  org.projectluma.Platform/*)
+    depot_log "checking luma_appkit imports against $app_runtime"
+    runtime_location=$(depot_in_tools flatpak --user info --show-location "runtime/$app_runtime")
+    depot_in_tools python3 -B scripts/depot/verify-app-runtime-imports.py \
+      --app "$work/build/files" --runtime "$runtime_location/files" >"$out/runtime-imports.json" ||
+      depot_die "$app_id imports luma_appkit names the published $app_runtime lacks; see $out/runtime-imports.json"
+    ;;
+esac
+
 depot_log "computing permissions"
 depot_in_tools python3 -B scripts/depot/flatpak-permissions.py "$out/metadata" >"$out/permissions.json"
 cat "$out/permissions.json"

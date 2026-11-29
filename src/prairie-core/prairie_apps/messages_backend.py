@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .cellular_modem import choose_modem
+from .connect_guard import journal_deleted, prepare_store
 
 
 @dataclass(frozen=True)
@@ -219,6 +220,8 @@ class MessageStore:
             );
             """
         )
+        # Its identity and the person's deletions, for Luma Connect (connect_guard.py).
+        prepare_store(self._connection)
         self._connection.commit()
         self._migrate_reusable_object_paths()
         if self._connection.execute(
@@ -663,6 +666,7 @@ class MessageStore:
         self._connection.commit()
 
     def delete_message(self, uid: str) -> bool:
+        journal_deleted(self._connection, [uid])
         self._connection.execute(
             """INSERT OR IGNORE INTO deleted_transport_messages
                SELECT transport_id FROM messages WHERE uid=? AND transport_id IS NOT NULL""", (uid,),
@@ -688,6 +692,8 @@ class MessageStore:
         """
         address = self.canonical_address(address)
         had_draft = bool(self.draft(address) or self.draft_attachments(address))
+        journal_deleted(self._connection, [row[0] for row in self._connection.execute(
+            "SELECT uid FROM messages WHERE address=?", (address,))])
         self._connection.execute(
             """INSERT OR IGNORE INTO deleted_transport_messages
                SELECT transport_id FROM messages WHERE address=? AND transport_id IS NOT NULL""", (address,),

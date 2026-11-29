@@ -10,6 +10,8 @@
 # calibration, hostnames, per-device paths, anything per-monitor.
 #             (dock: shared within a dock group instead, computers, phones, tablets
 #             or TVs, so across and classes don't apply)
+# Nor anything the system writes for a mode or a program rather than the
+# person (toolkit-accessibility turns on whenever an assistive program runs).
 # A schema or key this device doesn't have is skipped.
 
 # ---- Settings: language, region, clock, accessibility everywhere ----------
@@ -23,7 +25,7 @@ keys = ["region"]
 category = "settings"
 across = true
 schema = "org.gnome.desktop.interface"
-keys = ["clock-format", "toolkit-accessibility", "cursor-blink"]
+keys = ["clock-format", "cursor-blink"]
 
 [[keys]]
 category = "settings"

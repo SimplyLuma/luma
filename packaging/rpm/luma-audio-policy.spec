@@ -2,7 +2,7 @@
 
 Name:           luma-audio-policy
 Version:        0.1.0
-Release:        1.luma.6%{?dist}
+Release:        1.luma.7%{?dist}
 Summary:        Luma sound policy: outputs, per-app mixer, app audio capture, opt-in AirPlay
 License:        MPL-2.0 AND CC-BY-SA-4.0
 URL:            https://projectluma.org/sound

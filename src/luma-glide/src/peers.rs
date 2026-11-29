@@ -15,6 +15,8 @@ pub struct Peer {
     pub class: String,
     pub addrs: Vec<SocketAddr>,
     pub pubkey: Vec<u8>,
+    /// One of its addresses is in one of this device's subnets (Connect Sync's same_network): on this LAN.
+    pub same_network: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -64,7 +66,7 @@ impl Directory {
         self.me = Me { device: f.me.device, name: f.me.name };
         let v = f.peers.into_iter().filter_map(|p| Some(Peer {
             addrs: vec![p.addr.parse().ok()?], pubkey: unhex(&p.pubkey).filter(|k| k.len() == 32)?, device: p.device, name: p.name,
-            class: if p.class.is_empty() { "computer".into() } else { p.class },
+            class: if p.class.is_empty() { "computer".into() } else { p.class }, same_network: true,
         })).collect();
         *self.peers.lock().unwrap() = v;
     }
@@ -90,13 +92,16 @@ impl Directory {
 /// Peers from Connect Sync's GlidePeers JSON.
 pub fn from_connect(json: &str) -> Vec<Peer> {
     #[derive(serde::Deserialize)]
-    struct P { device: String, name: String, class: String, addresses: Vec<String>, port: u16, key: String }
+    struct P { device: String, name: String, class: String, addresses: Vec<String>, port: u16, key: String,
+               #[serde(default = "unknown")] same_network: bool }
+    // An older Connect Sync doesn't say: assume reachable rather than hide the device.
+    fn unknown() -> bool { true }
     let Ok(list) = serde_json::from_str::<Vec<P>>(json) else { return vec![] };
     list.into_iter().filter_map(|p| {
         let key = b64(&p.key).filter(|k| k.len() == 32)?;
         let addrs: Vec<SocketAddr> = p.addresses.iter().filter_map(|a| a.parse::<std::net::IpAddr>().ok())
             .map(|ip| SocketAddr::new(ip, p.port)).collect();
-        (!addrs.is_empty()).then(|| Peer { device: p.device, name: p.name, class: p.class, addrs, pubkey: key })
+        (!addrs.is_empty()).then(|| Peer { device: p.device, name: p.name, class: p.class, addrs, pubkey: key, same_network: p.same_network })
     }).collect()
 }
 
@@ -124,5 +129,8 @@ mod tests {
         assert_eq!(p[0].pubkey, (0u8..32).collect::<Vec<_>>());
         assert_eq!(p[0].addrs.len(), 2);
         assert_eq!(p[0].addrs[0].to_string(), "192.168.1.71:47120");
+        assert!(p[0].same_network, "no flag: assumed reachable");
+        let j = j.replace(r#""expires":1"#, r#""expires":1,"same_network":false"#);
+        assert!(!super::from_connect(&j)[0].same_network);
     }
 }

@@ -84,11 +84,12 @@ log = logging.getLogger("luma-connect-sync")
 @dataclass
 class Target:
     app: str
-    kind: str                         # flatpak | store
+    kind: str                         # flatpak | store | native (Luma's own, from the OS image)
     folder: Path
     name: str = ""
     owner: str = ""                   # who publishes it, resolved on this device (review H4)
     dconf: list[str] = field(default_factory=list)
+    exclude: list[str] = field(default_factory=list)      # never-sync globs of this app alone (native.d)
 
     @property
     def zone(self) -> str:
@@ -113,6 +114,49 @@ def _lines(kind: str) -> list[str]:
                 if path.suffix in {".conf", ".txt"} and not path.name.startswith(".") and path.is_file():
                     out += [line.strip() for line in path.read_text(errors="replace").splitlines() if line.strip() and not line.startswith("#")]
     return out
+
+
+NATIVE_OWNER = "image:luma"      # Luma's own native apps: the OS image names them (native.d), on every Luma device
+NATIVE_HOMES = {"data": ("XDG_DATA_HOME", ".local/share"), "config": ("XDG_CONFIG_HOME", ".config"),
+                "state": ("XDG_STATE_HOME", ".local/state")}
+APPLICATIONS = Path("/usr/share/applications")
+
+
+def native_apps() -> list[dict]:
+    """Luma's own native apps whose data folder syncs (``native.d/*.toml``), checked: a known XDG folder, a path
+    that stays inside it, a valid app id. Later files can only add apps."""
+    import tomllib
+    out: dict[str, dict] = {}
+    for root in DATA_DIRS:
+        folder = root / "native.d"
+        for path in sorted(folder.glob("*.toml")) if folder.is_dir() else []:
+            if path.name.startswith("."):
+                continue
+            try:
+                tables = tomllib.loads(path.read_text()).get("apps", [])
+            except (OSError, ValueError) as error:
+                log.warning("Native app list %s skipped: %s", path.name, error)
+                continue
+            for table in tables if isinstance(tables, list) else []:
+                app, where = table.get("id") if isinstance(table, dict) else None, str((table or {}).get("folder") or "")
+                kind, _, rel = where.partition(":")
+                if not isinstance(app, str) or app.count(".") < 2 or app in out or kind not in NATIVE_HOMES or not safe_relative(rel):
+                    continue
+                out[app] = {"id": app, "name": str(table.get("name") or app), "home": kind, "folder": rel,
+                            "process": [str(p) for p in table.get("process") or [] if isinstance(p, str) and p],
+                            "exclude": [str(p) for p in table.get("exclude") or [] if isinstance(p, str) and p]}
+        if out:
+            break                         # the image's list when it has one, else the package's own copy
+    return list(out.values())
+
+
+def native_folder(spec: dict) -> Path:
+    variable, default = NATIVE_HOMES[spec["home"]]
+    return Path(os.environ.get(variable) or Path.home() / default) / spec["folder"]
+
+
+def native_installed(spec: dict) -> bool:
+    return (APPLICATIONS / f"{spec['id']}.desktop").is_file()
 
 
 def excludes() -> list[str]:
@@ -170,6 +214,35 @@ def is_excluded(relative: str, patterns: list[str], top_only: tuple[str, ...] = 
     matcher = _matcher(patterns, top_only)
     parts = relative.split("/")
     return any(matcher.one(parts[:depth]) for depth in range(1, len(parts) + 1))
+
+
+# ---------------------------------------------------------------- native binaries (per CPU)
+
+# ELF e_machine -> the CPU names Flatpak uses.
+ELF_MACHINES = {3: "i386", 40: "arm", 62: "x86_64", 183: "aarch64", 243: "riscv64"}
+
+
+def maybe_binary(rel: str, mode: int) -> bool:
+    """Files worth a look at their first bytes: executable, or named like a library or a native module."""
+    name = rel.rsplit("/", 1)[-1]
+    return bool(mode & 0o111) or name.endswith((".so", ".node")) or ".so." in name
+
+
+def elf_arch(head: bytes) -> str | None:
+    """The CPU an ELF file is built for (from its header), or None when it isn't ELF."""
+    if len(head) < 20 or head[:4] != b"\x7fELF":
+        return None
+    machine = int.from_bytes(head[18:20], "big" if head[5] == 2 else "little")
+    return ELF_MACHINES.get(machine, f"elf-{machine}")
+
+
+def view(manifest: dict | None, arch: str) -> dict[str, dict]:
+    """The files of a manifest as a device of ``arch`` has them: native binaries of other CPUs are left out and this
+    CPU's own come from ``arch_files`` (an x86 and an ARM device keep their own build of a plugin at the same path)."""
+    files = dict((manifest or {}).get("files") or {})
+    out = {rel: entry for rel, entry in files.items() if not entry.get("arch") or entry["arch"] == arch}
+    out.update(((manifest or {}).get("arch_files") or {}).get(arch) or {})
+    return out
 
 
 def unit_of(relative: str) -> str:
@@ -264,6 +337,75 @@ def dconf_dump(path: str) -> str:
         return ""
 
 
+# ---------------------------------------------------------------- window state in an app's own settings (REVIEW row 14)
+
+# A Flatpak app's GSettings keyfile (and its dconf path) keep where and how big its windows were: that describes this
+# device's screen, so it stays here while the rest of the app's settings sync.
+SETTINGS_KEYFILES = ("config/glib-2.0/settings/keyfile",)
+WINDOW_KEY = re.compile(r"^(window-[\w-]*|[\w-]*-maximized|[\w-]*-fullscreen|is-maximized|is-fullscreen|[\w-]*-width|[\w-]*-height)$")
+
+
+def _window_line(line: str) -> bool:
+    key = line.split("=", 1)[0].strip()
+    return "=" in line and not line.lstrip().startswith(("#", "[")) and bool(WINDOW_KEY.match(key))
+
+
+def strip_window_state(text: str) -> str:
+    """The settings without window sizes and states (keyfile or dconf dump format). A group that held only those
+    goes too, with the blank lines before it."""
+    groups: list[list[str]] = [[]]
+    for line in text.splitlines(keepends=True):
+        if line.startswith("["):
+            groups.append([])
+        groups[-1].append(line)
+    out: list[str] = []
+    for lines in groups:
+        kept = [line for line in lines if not _window_line(line)]
+        if lines and lines[0].startswith("[") and len(kept) < len(lines) and not any(l.strip() for l in kept[1:]):
+            while out and not out[-1].strip():
+                out.pop()
+            continue
+        out.extend(kept)
+    return "".join(out)
+
+
+def carry_window_state(incoming: str, local: str) -> str:
+    """``incoming`` settings with this device's own window sizes and states put back, group by group."""
+    kept: dict[str, list[str]] = {}
+    group = ""
+    for line in local.splitlines(keepends=True):
+        if line.startswith("["):
+            group = line.strip()
+        elif _window_line(line):
+            kept.setdefault(group, []).append(line if line.endswith("\n") else line + "\n")
+    if not kept:
+        return incoming
+    out: list[str] = []
+    group, seen = "", set()
+
+    def flush() -> None:
+        if group in kept and group not in seen:
+            if out and not out[-1].endswith("\n"):
+                out[-1] += "\n"
+            out.extend(kept[group])
+            seen.add(group)
+    for line in incoming.splitlines(keepends=True):
+        if line.startswith("["):
+            flush()
+            group = line.strip()
+        out.append(line)
+    flush()
+    for missing, lines in kept.items():
+        if missing not in seen and missing:
+            out.append(missing + "\n")
+            out.extend(lines)
+    return "".join(out)
+
+
+def dconf_state(path: str) -> str:
+    return strip_window_state(dconf_dump(path))
+
+
 def dconf_load(path: str, dump: str) -> None:
     subprocess.run(["dconf", "reset", "-f", path], capture_output=True, timeout=20, check=False)
     if dump.strip():
@@ -320,9 +462,22 @@ def check_manifest(target: Target, manifest: dict) -> dict:
         parts = rel.split("/")
         if any("/".join(parts[:i]) in links for i in range(1, len(parts))):
             raise SnapshotAborted("the manifest puts a file below a symlink")
+    arch_files: dict[str, dict] = {}
+    for arch, entries in (manifest.get("arch_files") or {}).items():
+        if not isinstance(arch, str) or not isinstance(entries, dict) or len(arch) > 32:
+            raise SnapshotAborted("the manifest's per-CPU files are malformed")
+        for rel, entry in entries.items():
+            if not safe_relative(rel) or not isinstance(entry, dict) or entry.get("t") != "f" or not (
+                    isinstance(entry.get("s"), int) and 0 <= entry["s"] <= MAX_FILE and isinstance(entry.get("h"), str)
+                    and all(_part_ok(p) for p in entry.get("p") or []) and sum(p[3] for p in entry.get("p") or []) == entry["s"]):
+                raise SnapshotAborted("the manifest describes a file it can't hold")
+            parts = rel.split("/")
+            if any("/".join(parts[:i]) in links for i in range(1, len(parts) + 1)):
+                raise SnapshotAborted("the manifest puts a file below a symlink")
+        arch_files[arch] = dict(entries)
     allowed = allowed_dconf(target.app) if target.kind == "flatpak" else set()
     dconf = {path: dump for path, dump in (manifest.get("dconf") or {}).items() if path in allowed and isinstance(dump, str)}
-    return {**manifest, "files": clean, "dconf": dconf}
+    return {**manifest, "files": clean, "arch_files": arch_files, "dconf": dconf}
 
 
 # ---------------------------------------------------------------- opening files beneath the folder (review M3)
@@ -411,15 +566,16 @@ def quick_state(folder: Path, patterns: list[str]) -> dict[str, list]:
     return out
 
 
-def manifest_state(manifest: dict | None) -> dict[str, list]:
+def manifest_state(manifest: dict | None, arch: str | None = None) -> dict[str, list]:
     out = {}
-    for rel, entry in ((manifest or {}).get("files") or {}).items():
+    files = view(manifest, arch) if arch else ((manifest or {}).get("files") or {})
+    for rel, entry in files.items():
         if entry["t"] == "d":
             out[rel] = ["d", entry["m"]]
         elif entry["t"] == "l":
             out[rel] = ["l", entry["to"]]
         else:
-            out[rel] = ["f", entry["s"], entry["mt"], entry["m"]]
+            out[rel] = ["f", entry.get("ds", entry["s"]), entry["mt"], entry["m"]]
     return out
 
 
@@ -473,8 +629,12 @@ class AppData:
         self.root = local.path.parent
         (self.root / "manifests").mkdir(mode=0o700, exist_ok=True)
         self.patterns = excludes()
+        self.arch = apps.native_arch()
         self.versions_root = Path.home() / ".local/share/luma/connect-sync/versions"
         self.still_quiet: Callable[[str], bool] = lambda app: True    # the service sets this from its watcher
+
+    def patterns_for(self, target: Target) -> list[str]:
+        return self.patterns + target.exclude if target.exclude else self.patterns
 
     # -- local bookkeeping
     def info(self, app: str) -> dict:
@@ -521,10 +681,10 @@ class AppData:
     def local_changed(self, target: Target, base: dict | None) -> bool:
         dconf = dconf_paths(target.app) if target.kind == "flatpak" else []
         if base is None:
-            return bool(quick_state(target.folder, self.patterns)) or any(dconf_dump(p) for p in dconf)
-        if quick_state(target.folder, self.patterns) != manifest_state(base):
+            return bool(quick_state(target.folder, self.patterns_for(target))) or any(dconf_dump(p) for p in dconf)
+        if quick_state(target.folder, self.patterns_for(target)) != manifest_state(base, self.arch):
             return True
-        return any(dconf_dump(path) != dump for path, dump in (base.get("dconf") or {}).items()) or \
+        return any(dconf_state(path) != dump for path, dump in (base.get("dconf") or {}).items()) or \
             bool(set(dconf) - set((base.get("dconf") or {}).keys()))
 
     # -- snapshot (upload)
@@ -534,7 +694,7 @@ class AppData:
         if target.folder.is_symlink():
             raise SnapshotAborted("the app's data folder is a symlink")
         zone = self.engine.zone(target.zone)["zone"]  # type: ignore[index]
-        previous = {rel: entry for rel, entry in ((base or {}).get("files") or {}).items() if entry["t"] == "f"}
+        previous = {rel: entry for rel, entry in view(base, self.arch).items() if entry["t"] == "f"}
         files: dict[str, dict] = {}
         uploads = Uploads(self.engine, zone, self.root / f".spool-{secrets.token_hex(4)}")
         pack: list[tuple[str, bytes]] = []
@@ -556,7 +716,7 @@ class AppData:
         try:
             root = open_folder(target.folder) if target.folder.is_dir() else None
             units: dict[str, list[str]] = {}
-            for rel, info in walk(target.folder, self.patterns):
+            for rel, info in walk(target.folder, self.patterns_for(target)):
                 if stat.S_ISDIR(info.st_mode):
                     files[rel] = {"t": "d", "m": stat.S_IMODE(info.st_mode)}
                     continue
@@ -566,12 +726,23 @@ class AppData:
                 units.setdefault(unit_of(rel), []).append(rel)
                 old = previous.get(rel)
                 key = _stat_key(info)
-                if old and [old["s"], old["mt"], old["m"]] == key and old.get("p") is not None:
+                if old and [old.get("ds", old["s"]), old["mt"], old["m"]] == key and old.get("p") is not None:
                     files[rel] = dict(old)
+                    if "arch" not in old and maybe_binary(rel, info.st_mode):
+                        # Sent before binaries were told apart: look once, so other CPUs keep their own.
+                        fd = open_verified(root, rel, info)  # type: ignore[arg-type]
+                        try:
+                            if elf_arch(os.pread(fd, 20, 0)):
+                                files[rel]["arch"] = self.arch
+                        finally:
+                            os.close(fd)
                     continue
                 entry: dict = {"t": "f", "s": info.st_size, "mt": info.st_mtime_ns, "m": stat.S_IMODE(info.st_mode)}
                 digest = hashlib.sha256()
                 fd = open_verified(root, rel, info)  # type: ignore[arg-type]
+                if maybe_binary(rel, info.st_mode):
+                    if elf_arch(os.pread(fd, 20, 0)):
+                        entry["arch"] = self.arch      # this device's build: other CPUs keep their own
                 with os.fdopen(fd, "rb") as stream:
                     if info.st_size > LARGE:
                         parts, read = [], 0
@@ -592,6 +763,10 @@ class AppData:
                         content = stream.read(info.st_size + 1)
                         if len(content) != info.st_size:
                             raise SnapshotAborted(f"{rel} changed while it was read")
+                        if rel in SETTINGS_KEYFILES:
+                            stripped = strip_window_state(content.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+                            if stripped != content:
+                                entry["s"], entry["ds"], content = len(stripped), info.st_size, stripped
                         digest.update(content)
                         if content:
                             if pack_size + len(content) > PACK_LIMIT:
@@ -614,8 +789,14 @@ class AppData:
                         files[rel]["u"] = unit
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened while it was read")
+            # Native binaries per CPU: this device's from the walk, the other CPUs' as they were.
+            arch_files = {arch: dict(entries) for arch, entries in ((base or {}).get("arch_files") or {}).items() if arch != self.arch}
+            own = {rel: entry for rel, entry in files.items() if entry.get("arch") == self.arch}
+            if own:
+                arch_files[self.arch] = own
             manifest = {"v": 2, "app": target.app, "owner": target.owner, "kind": target.kind, "files": files,
-                        "dconf": {path: dconf_dump(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])},
+                        "arch_files": arch_files,
+                        "dconf": {path: dconf_state(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])},
                         "version_date": version_date, "version": version, "device": self.device, "created": int(time.time())}
             manifest = self.store_manifest(zone, manifest, parent, uploads)
             manifest["_uploaded"] = uploads.send()
@@ -658,6 +839,11 @@ class AppData:
         if hashlib.sha256(body).hexdigest()[:32] != head["snapshot"]:
             raise SnapshotAborted("the snapshot's manifest does not match its id")
         manifest = check_manifest(target, json.loads(body))
+        # What this device never syncs never lands here, whatever an older device's list let through (a linker
+        # cache, a keyring, a cookie): the receiver's list wins, so a newer rule protects it at once.
+        manifest["files"] = {rel: entry for rel, entry in manifest["files"].items() if not is_excluded(rel, self.patterns_for(target))}
+        manifest["arch_files"] = {arch: {rel: entry for rel, entry in entries.items() if not is_excluded(rel, self.patterns_for(target))}
+                                  for arch, entries in manifest["arch_files"].items()}
         manifest["_snapshot"] = head["snapshot"]
         return manifest
 
@@ -680,7 +866,8 @@ class AppData:
         if digest.hexdigest() != entry["h"]:
             raise SnapshotAborted("a file did not match its manifest")
 
-    def _carry_excluded(self, folder: Path, staging: Path, rel: str = "") -> None:
+    def _carry_excluded(self, folder: Path, staging: Path, rel: str = "", patterns: list[str] | None = None) -> None:
+        patterns = self.patterns if patterns is None else patterns
         base = staging.resolve()
         try:
             entries = list(os.scandir(folder / rel if rel else folder))
@@ -688,7 +875,7 @@ class AppData:
             return
         for entry in entries:
             path = f"{rel}/{entry.name}" if rel else entry.name
-            if is_excluded(path, self.patterns):
+            if is_excluded(path, patterns):
                 destination = staging / path
                 if os.path.lexists(destination):
                     continue
@@ -699,7 +886,7 @@ class AppData:
                     continue
                 os.rename(entry.path, destination)
             elif entry.is_dir(follow_symlinks=False):
-                self._carry_excluded(folder, staging, path)
+                self._carry_excluded(folder, staging, path, patterns)
 
     def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, progress=None) -> dict:
         """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied."""
@@ -711,15 +898,18 @@ class AppData:
         folder.parent.mkdir(parents=True, exist_ok=True)
         staging = folder.parent / f".{folder.name}.luma-sync-{secrets.token_hex(4)}"
         staging.mkdir(mode=0o700)
-        current = {rel: info for rel, info in walk(folder, self.patterns)}
+        current = {rel: info for rel, info in walk(folder, self.patterns_for(target))}
         root = open_folder(folder) if folder.is_dir() else None
         base = self.base_manifest(target) or {}
-        known = {rel: e for rel, e in (base.get("files") or {}).items() if e["t"] == "f"}
+        known = {rel: e for rel, e in view(base, self.arch).items() if e["t"] == "f"}
+        mine = view(manifest, self.arch)
         cache: dict[str, bytes] = {}
-        total = sum(e.get("s", 0) for e in manifest["files"].values() if e["t"] == "f") or 1
+        total = sum(e.get("s", 0) for e in mine.values() if e["t"] == "f") or 1
         done = 0
+        foreign: set[str] = set()          # another CPU's binary from a device that doesn't tag them yet
+        disk: dict[str, int] = {}          # settings keyfiles as written here (with this device's window state)
         try:
-            entries = sorted(manifest["files"].items())
+            entries = sorted(mine.items())
             for rel, entry in entries:
                 if entry["t"] == "d":
                     (staging / rel).mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -736,7 +926,7 @@ class AppData:
                 here = current.get(rel)
                 same = here is not None and stat.S_ISREG(here.st_mode) and (
                     (local_keep and rel in local_keep)
-                    or (known.get(rel, {}).get("h") == entry["h"] and [known[rel]["s"], known[rel]["mt"], known[rel]["m"]] == _stat_key(here)))
+                    or (known.get(rel, {}).get("h") == entry["h"] and [known[rel].get("ds", known[rel]["s"]), known[rel]["mt"], known[rel]["m"]] == _stat_key(here)))
                 if same and root is not None:
                     # Copied from the verified descriptor, never linked by path through the live folder.
                     source = open_verified(root, rel, here)  # type: ignore[arg-type]
@@ -744,22 +934,70 @@ class AppData:
                         shutil.copyfileobj(reader, writer, 1024 * 1024)
                 else:
                     self._assemble(zone, entry, path, cache)
+                    if not entry.get("arch") and maybe_binary(rel, int(entry["m"])):
+                        with open(path, "rb") as reader:
+                            built_for = elf_arch(reader.read(20))
+                        if built_for and built_for != self.arch:
+                            # Never run another CPU's build here: this device's own copy stays, if it has one.
+                            path.unlink()
+                            foreign.add(rel)
+                            if here is not None and stat.S_ISREG(here.st_mode) and root is not None:
+                                source = open_verified(root, rel, here)  # type: ignore[arg-type]
+                                with os.fdopen(source, "rb") as reader, open(path, "xb") as writer:
+                                    shutil.copyfileobj(reader, writer, 1024 * 1024)
+                                os.chmod(path, stat.S_IMODE(here.st_mode))
+                                os.utime(path, ns=(here.st_mtime_ns, here.st_mtime_ns))
+                            continue
+                if rel in SETTINGS_KEYFILES and not same and here is not None and stat.S_ISREG(here.st_mode) and root is not None:
+                    # The other device's settings, with this device's own window sizes and states kept.
+                    source = open_verified(root, rel, here)  # type: ignore[arg-type]
+                    with os.fdopen(source, "rb") as reader:
+                        local_text = reader.read().decode("utf-8", "surrogateescape")
+                    incoming = path.read_bytes().decode("utf-8", "surrogateescape")
+                    merged_text = carry_window_state(incoming, local_text).encode("utf-8", "surrogateescape")
+                    if merged_text != incoming.encode("utf-8", "surrogateescape"):
+                        path.unlink()
+                        with open(path, "xb") as writer:
+                            writer.write(merged_text)
+                if rel in SETTINGS_KEYFILES:
+                    disk[rel] = path.stat().st_size
                 os.chmod(path, int(entry["m"]) & 0o777)
                 os.utime(path, ns=(entry["mt"], entry["mt"]))
                 done += entry["s"]
                 if progress:
                     progress(done / total)
+            # This device's own build of a binary that another CPU's device replaced, from a device that hadn't
+            # sent this one yet: it stays (and goes out tagged at the next snapshot), never deleted.
+            for rel, entry in sorted((manifest.get("files") or {}).items()):
+                here = current.get(rel)
+                if rel in mine or not entry.get("arch") or entry["arch"] == self.arch or here is None \
+                        or not stat.S_ISREG(here.st_mode) or root is None:
+                    continue
+                path = staging / rel
+                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if path.parent.resolve() != staging.resolve() / Path(rel).parent or os.path.lexists(path):
+                    continue
+                source = open_verified(root, rel, here)  # type: ignore[arg-type]
+                with os.fdopen(source, "rb") as reader:
+                    if elf_arch(reader.read(20)) != self.arch:
+                        continue
+                    reader.seek(0)
+                    with open(path, "xb") as writer:
+                        shutil.copyfileobj(reader, writer, 1024 * 1024)
+                os.chmod(path, stat.S_IMODE(here.st_mode))
+                os.utime(path, ns=(here.st_mtime_ns, here.st_mtime_ns))
+                foreign.add(rel)
             for rel, entry in entries:
                 if entry["t"] == "d":
                     os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
             # What never syncs (caches, locks, the app's own keyring file) stays as it was on this device, at any
             # depth: data/keyrings/default.keyring holds this device's sign-ins under its own portal secret.
             if folder.is_dir():
-                self._carry_excluded(folder, staging)
+                self._carry_excluded(folder, staging, patterns=self.patterns_for(target))
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
             for path, dump in (manifest.get("dconf") or {}).items():
-                dconf_load(path, dump)
+                dconf_load(path, carry_window_state(dump, dconf_dump(path)))
             if folder.exists():
                 old = folder.parent / f".{folder.name}.luma-sync-old-{secrets.token_hex(4)}"
                 os.rename(folder, old)
@@ -774,6 +1012,15 @@ class AppData:
             if root is not None:
                 os.close(root)
         applied = {key: value for key, value in manifest.items() if not key.startswith("_")}
+        for rel, size in disk.items():
+            entry = dict(applied["files"][rel])
+            entry.pop("ds", None)
+            if size != entry["s"]:
+                entry["ds"] = size
+            applied["files"] = {**applied["files"], rel: entry}
+        if foreign:
+            # Not what the folder holds: left out of the base, so this device's own copy goes out tagged next time.
+            applied["files"] = {rel: entry for rel, entry in applied["files"].items() if rel not in foreign}
         # The folder now holds exactly the manifest (mtimes included), so it becomes the base.
         self._keep_base(target, applied, manifest["_snapshot"])
         return applied
@@ -841,8 +1088,8 @@ class AppData:
 
     def merge(self, target: Target, base: dict | None, local: dict, remote: dict, remote_name: str) -> tuple[dict, list[str]]:
         """File-by-file merge of two snapshots over their common base. Returns (merged manifest, kept versions)."""
-        base_files = (base or {}).get("files") or {}
-        lf, rf = local["files"], remote["files"]
+        # Merged as this device sees them: its own CPU's binaries from either side, other CPUs' left as they are.
+        base_files, lf, rf = view(base, self.arch), view(local, self.arch), view(remote, self.arch)
         merged: dict[str, dict] = {}
         kept: list[str] = []
 
@@ -883,6 +1130,12 @@ class AppData:
                     merged[rel] = chosen[rel]
         result = dict(local)
         result["files"] = merged
+        arch_files = {arch: dict(entries) for arch, entries in (local.get("arch_files") or {}).items() if arch != self.arch}
+        arch_files.update({arch: dict(entries) for arch, entries in (remote.get("arch_files") or {}).items() if arch != self.arch})
+        own = {rel: entry for rel, entry in merged.items() if entry.get("arch") == self.arch}
+        if own:
+            arch_files[self.arch] = own
+        result["arch_files"] = arch_files
         result["dconf"] = {**(remote.get("dconf") or {}), **(local.get("dconf") or {})}
         return result, kept
 
@@ -908,7 +1161,7 @@ class AppData:
             if remote_new:
                 log.info("%s: newer state waits until the app closes", app)
             return self._state(app, "waiting" if remote_new else info.get("state", "synced"))
-        if folder_bytes(target.folder, self.patterns) > BUDGET and not info.get("large_ok"):
+        if folder_bytes(target.folder, self.patterns_for(target)) > BUDGET and not info.get("large_ok"):
             return self._state(app, "over_budget")
         if remote_new and apps.newer_build(head, version, version_date):
             return self._state(app, "waiting_update")
@@ -1039,4 +1292,8 @@ def targets(device: str = "") -> dict[str, Target]:
         if not str(data_home) or str(data_home) == ".":
             data_home = Path.home() / ".local/share/luma/apps-data" / str(record["id"])
         out[str(record["id"])] = Target(str(record["id"]), "store", data_home, str(record["name"]), store_owner(record, device))
+    for spec in native_apps():
+        if spec["id"] not in out and native_installed(spec):
+            out[spec["id"]] = Target(spec["id"], "native", native_folder(spec), spec["name"], NATIVE_OWNER,
+                                     exclude=list(spec["exclude"]))
     return out

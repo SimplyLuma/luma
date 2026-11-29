@@ -454,11 +454,37 @@ class DepotShell(AppWindow):
         link = parse(uri)
         if link is None:
             return
-        item = self._find_app(link.target) if link.action in ("app", "install") else None
+        item = self._find_app(link.target) if link.action in ("app", "install", "app-data") else None
         if item is not None:
             self.open_item("app", item.id)
-        else:
+        elif link.action != "app-data":
             self.go("apps")
+        if link.action == "app-data":
+            self.review_app_data(link.target, item.name if item is not None else link.target.rsplit(".", 1)[-1])
+
+    def review_app_data(self, app_id: str, name: str) -> None:
+        """An app found data in both its versions: the bar grows into the choice (no dialog)."""
+        from . import app_data_review
+        from .parts.grow_panels import app_data_panel
+
+        def chosen(result, error: str) -> None:
+            self.center.fold_panel()
+            self.toast(error or f"{name} is ready to open", kind="error" if error else "done")
+
+        def choose(choice: str) -> None:
+            app_data_review.resolve(app_id, choice, chosen)
+
+        def fetched(review, error: str) -> None:
+            if error or review is None:
+                self.toast(error or "The review could not be read.", kind="error")
+                return
+            if review.get("state") != "conflict":
+                self.toast(f"{name} is ready to open", kind="done")
+                return
+            self.center.grow(f"data:{app_id}", lambda: app_data_panel(name, review, on_cancel=self.center.fold_panel,
+                                                                       on_choose=choose), wide=True)
+
+        app_data_review.fetch(app_id, fetched)
 
     def show_view(self, view: str) -> None:
         if view.startswith("app:"):

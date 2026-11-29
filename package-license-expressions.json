@@ -424,6 +424,15 @@
       ]
     },
     {
+      "source_path": "packaging/rpm/luma-glide.spec",
+      "package_names": [
+        "luma-glide"
+      ],
+      "license_expressions": [
+        "Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND Unicode-3.0 AND (Unlicense OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)"
+      ]
+    },
+    {
       "source_path": "packaging/rpm/luma-greetd-session.spec",
       "package_names": [
         "luma-greetd-session"

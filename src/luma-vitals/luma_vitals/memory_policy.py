@@ -241,7 +241,7 @@ class MemoryPolicy:
         events = [Event("memory-warning", tracked.label,
                         f"{name} holds {human(footprint)}" + (f", grew {human(grown)} in "
                                                               f"{GROWTH_SECONDS // 60} minutes" if growing else ""),
-                        {"unit": tracked.unit, "memory": unit.memory, "swap": unit.swap, "grown": grown,
+                        {"unit": tracked.unit, "memory": unit.owned, "swap": unit.swap, "grown": grown,
                          "focused": self.recent(tracked, now)})]
         return events + self._contain(tracked, unit, sample, now, growing)
 
@@ -255,7 +255,7 @@ class MemoryPolicy:
                  growing: bool) -> list[Event]:
         if not growing or tracked.contained or not self.focus_known or self.recent(tracked, now):
             return []
-        ceiling = max(unit.memory, int(sample.memory_total * CONTAIN_FLOOR_SHARE))
+        ceiling = max(unit.memory, int(sample.memory_total * CONTAIN_FLOOR_SHARE))   # memory.high limits all charged pages
         ceiling = -(-ceiling // (64 * MIB)) * 64 * MIB
         if not self.systemd.set_property(tracked.unit, MemoryHigh=str(ceiling)):
             return []

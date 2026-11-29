@@ -1,3 +1,7 @@
 # Apps whose data describes this device, not the person: never copied between devices.
 # Depot: its install history and update holds (holds already travel with each app's installed record).
 org.projectluma.Depot
+# Displays: this device's monitor layouts and scales (retired as an app, still denied wherever it lingers).
+org.projectluma.Displays
+# Imager: the images it downloaded and the drives it wrote here.
+org.projectluma.Imager

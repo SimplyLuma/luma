@@ -67,7 +67,13 @@ from the SRPM pinned in `config/desktop/inputs.env` (desktop-components group
   the portal's mount namespace, its pidfd checked or, without one, its start
   time compared before and after (from `luma.6`); a host program that took
   the name first is never asked. The verified owner is kept until
-  NameOwnerChanged or a different start time, so a lookup costs one call. Luma-specific.
+  NameOwnerChanged or a different start time, so a lookup costs one call.
+  Identify may also answer `luma-host-files` (Podman capsules,
+  whose user namespace cannot reach the document portal): permissions are
+  still stored under the application's ID, but the file chooser, screenshot,
+  account and file transfer portals give it real paths, as for the host,
+  never document portal exports (`xdp_app_info_uses_host_files`). Any other
+  kind is refused. Tests: `tests/test_luma_app_info.py`. Luma-specific.
   In the spec from release `luma.5`. The installer keeps the folders
   applications always had until `sandbox_permissions.portal_names_applications`
   is turned on.

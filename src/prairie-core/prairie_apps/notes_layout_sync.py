@@ -8,6 +8,15 @@ from .notes_backend import _validate_mark
 from .notes_sync_metadata import digest, encoded, identifier
 
 
+# The fields this version reads. A newer device's extra fields are kept as the
+# account has them and sent back unchanged, never stripped (connect_collections).
+FIELDS = {'root': ('kind','id','order'), 'folder': ('kind','id','name','parent','mark','order','favorite')}
+
+
+def _known_fields(item):
+    return {key:item[key] for key in FIELDS[item['kind']] if key in item}
+
+
 class NotesLayoutSync:
     def __init__(self, request):
         self.request = request
@@ -36,7 +45,7 @@ class NotesLayoutSync:
                 if key in result or row['uid'] != key:
                     raise ValueError()
                 if item['kind']=='root':
-                    if key!='root' or set(item)!={'kind','id','order'} or not isinstance(item['order'],list) or len(item['order'])>10000:
+                    if key!='root' or not set(FIELDS['root'])<=set(item) or not isinstance(item['order'],list) or len(item['order'])>10000:
                         raise ValueError()
                     for entry in item['order']:
                         if not isinstance(entry,str):
@@ -48,7 +57,7 @@ class NotesLayoutSync:
                     if len(set(item['order']))!=len(item['order']):
                         raise ValueError()
                 elif item['kind']=='folder':
-                    if (set(item)!={'kind','id','name','parent','mark','order','favorite'}
+                    if (not set(FIELDS['folder'])<=set(item)
                             or not isinstance(item['name'],str) or not item['name'].strip() or len(item['name'])>240
                             or type(item['order']) is not int or abs(item['order'])>2**53-1
                             or type(item['favorite']) is not bool):
@@ -74,7 +83,8 @@ class NotesLayoutSync:
 
     def run(self,store,*,publish=True):
         reply = self.request('GET','collections/notes-layout')
-        remote = self.validate(reply.get('items'))
+        account = self.validate(reply.get('items'))
+        remote = {key:_known_fields(item) for key,item in account.items()}
         if type(reply.get('revision')) is not int or reply['revision']<0:
             raise ConnectError('The cloud folder revision could not be read.')
         row = store.connection.execute("SELECT value FROM metadata WHERE key='cloud-layout'").fetchone()
@@ -91,6 +101,11 @@ class NotesLayoutSync:
                     continue
                 incoming[key] = item
             elif local[key]==known.get(key):
+                incoming[key] = item
+            elif not row:
+                # The first layout exchange here: nothing says this device
+                # changed anything since, so the account's layout is taken
+                # as it is, without copies.
                 incoming[key] = item
             elif item!=known.get(key):
                 # Keep a concurrent local folder version before taking the cloud
@@ -129,13 +144,14 @@ class NotesLayoutSync:
         if not publish:
             return
         current = self.snapshot(store)
-        changes = [{'op':'upsert','uid':key,'data':item} for key,item in current.items() if remote.get(key)!=item]
+        changes = [{'op':'upsert','uid':key,'data':{**account.get(key,{}),**item}}
+                   for key,item in current.items() if remote.get(key)!=item]
         changes += [{'op':'delete','uid':key} for key in remote if key not in current and key in known]
         if changes:
             result = self.request('POST','collections/notes-layout',{'base_revision':reply['revision'],'changes':changes})
             if result.get('conflict'):
                 raise ConnectError('Folders changed on another device during sync. The next sync will merge them.')
-            accepted = self.validate(result.get('items'))
+            accepted = {key:_known_fields(item) for key,item in self.validate(result.get('items')).items()}
             if any(accepted.get(key)!=item for key,item in current.items()):
                 raise ConnectError('The Hub did not confirm the folder layout.')
         with store.connection:

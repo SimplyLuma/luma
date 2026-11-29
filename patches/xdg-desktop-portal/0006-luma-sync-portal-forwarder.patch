@@ -1194,18 +1194,18 @@ index 0daf11c..8472d47 100644
    init_clipboard (context);
    init_input_capture (context);
 diff --git a/tests/meson.build b/tests/meson.build
-index 97499e6..67d4a2b 100644
+index cb932be..d5c8186 100644
 --- a/tests/meson.build
 +++ b/tests/meson.build
-@@ -95,6 +95,7 @@ pytest_files = [
-   'test_inhibit.py',
+@@ -96,6 +96,7 @@ pytest_files = [
    'test_inputcapture.py',
    'test_location.py',
+   'test_luma_app_info.py',
 +  'test_luma_sync.py',
    'test_notification.py',
    'test_openuri.py',
    'test_permission_store.py',
-@@ -123,6 +124,7 @@ template_files = [
+@@ -124,6 +125,7 @@ template_files = [
    'templates/inhibit.py',
    'templates/inputcapture.py',
    'templates/lockdown.py',

@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.114%{?dist}
+Release:        1.luma.115%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -43,6 +43,9 @@ Requires:       flatpak
 Requires:       gtk4
 Requires:       libadwaita
 Requires:       luma-developer-platform >= 0.1.0-1.luma.125
+# Podman capsules are named with the portal kind luma-host-files (app_identity),
+# which older portals refuse.
+Requires:       xdg-desktop-portal >= 1.22.1-1.luma.8
 Requires:       container-selinux
 Requires:       policycoreutils
 Requires:       podman

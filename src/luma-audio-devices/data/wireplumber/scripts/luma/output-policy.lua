@@ -19,6 +19,10 @@
 --
 -- Nodes whose routes are unavailable (an HDMI port without a display) are
 -- already excluded by the stock rescan hook before any of this runs.
+--
+-- It also keeps a role loopback's playback half off every role sink (see
+-- policy.loopback_into_role_sink): left without a target it waits, and the
+-- rescan that follows a device or route change links it to the device.
 
 log = Log.open_topic ("s-luma-output-policy")
 
@@ -185,6 +189,34 @@ SimpleEventHook {
       log:info (string.format ("%s: staying with %s; %s would win only by priority",
           def_node_type, chosen, selected))
       event:set_data ("selected-node", chosen)
+    end
+  end
+}:register ()
+
+SimpleEventHook {
+  name = "luma/linking/role-loopback-target",
+  after = { "linking/find-defined-target",
+            "linking/find-filter-target",
+            "linking/find-media-role-target",
+            "linking/find-default-target",
+            "linking/find-best-target" },
+  before = { "linking/get-filter-from-target", "linking/prepare-link" },
+  interests = {
+    EventInterest {
+      Constraint { "event.type", "=", "select-target" },
+    },
+  },
+  execute = function (event)
+    local target = event:get_data ("target")
+    if not target then
+      return
+    end
+    local si = event:get_subject ()
+    if policy.loopback_into_role_sink (si.properties, target.properties) then
+      log:info (si, string.format ("%s: not into another role sink (%s); waiting for a device",
+          tostring (si.properties ["node.name"]), tostring (target.properties ["node.name"])))
+      -- prepare-link removes a link it already has to that sink.
+      event:set_data ("target", nil)
     end
   end
 }:register ()
