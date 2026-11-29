@@ -360,6 +360,7 @@ tester_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 unset PYTHONHOME PYTHONPATH LD_LIBRARY_PATH LD_PRELOAD LD_AUDIT
 exec "$tester_dir/usr/lib64/''' + LOADER + '''" --inhibit-cache --library-path "$tester_dir/usr/lib64" "$tester_dir/usr/bin/python3.14" "$tester_dir/bootstrap.py" "$@"
 ''')
+(dest / 'python').chmod(0o755)
 for path in dest.rglob('*'):
     if not path.is_symlink():
         path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644)
