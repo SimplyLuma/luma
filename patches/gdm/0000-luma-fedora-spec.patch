@@ -10,7 +10,7 @@ diff --git a/gdm.spec b/gdm.spec
  Summary:        The GNOME Display Manager
  
  License:        GPL-2.0-or-later
-@@ -41,6 +41,12 @@
+@@ -41,6 +41,14 @@
  Patch:          0001-Honor-initial-setup-being-disabled-by-distro-install.patch
  Patch:          0001-data-add-system-dconf-databases-to-gdm-profile.patch
  Patch:          0001-Add-headless-session-files.patch
@@ -20,10 +20,12 @@ diff --git a/gdm.spec b/gdm.spec
 +Patch:          0002-luma-plymouth-timeout-keeps-splash.patch
 +# Luma: a session whose shell crashed signs in again under automatic login (patches/gdm).
 +Patch:          0003-luma-autologin-again-after-a-crash.patch
++# Luma: Hop signs a person in from the login screen with a password root already checked (patches/gdm).
++Patch:          0004-luma-hop-sign-in.patch
  
  BuildRequires:  dconf
  BuildRequires:  desktop-file-utils
-@@ -152,6 +158,16 @@
+@@ -152,6 +160,19 @@
  ln -sf ../X11/xinit/Xsession %{buildroot}%{_sysconfdir}/gdm/
  %endif
  
@@ -37,10 +39,21 @@ diff --git a/gdm.spec b/gdm.spec
 +ExecStopPost=-/usr/bin/sh -c 'echo "$$SERVICE_RESULT" > "%%t/gdm-shell-result"'
 +EOF
 +
++# Hop sign-in runs the gdm-password stack under its own service name (0004).
++install -m 0644 %{buildroot}%{_sysconfdir}/pam.d/gdm-password %{buildroot}%{_sysconfdir}/pam.d/gdm-luma-hop
++
  %find_lang gdm --with-gnome
  
  %post
-@@ -201,6 +216,9 @@
+@@ -170,6 +191,7 @@
+ %config(noreplace) %{_sysconfdir}/gdm/custom.conf
+ %config %{_sysconfdir}/pam.d/gdm-autologin
+ %config %{_sysconfdir}/pam.d/gdm-password
++%config %{_sysconfdir}/pam.d/gdm-luma-hop
+ # not config files
+ %if %{with x11}
+ %{_sysconfdir}/gdm/Xsession
+@@ -201,6 +223,9 @@
  %{_datadir}/gdm/greeter-dconf-defaults
  %{_datadir}/gdm/locale.alias
  %{_datadir}/gdm/gdb-cmd
@@ -50,7 +63,7 @@ diff --git a/gdm.spec b/gdm.spec
  %{_datadir}/gnome-session/sessions/gnome-login.session
  %{_datadir}/polkit-1/rules.d/20-gdm.rules
  %{_datadir}/polkit-1/actions/org.gnome.displaymanager.policy
-@@ -241,6 +259,10 @@
+@@ -241,6 +266,10 @@
  %{_libdir}/pkgconfig/gdm-pam-extensions.pc
  
  %changelog
