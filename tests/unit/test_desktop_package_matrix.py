@@ -194,6 +194,7 @@ class NativeMatrix(unittest.TestCase):
                 ('IIO_SENSOR_PROXY_LUMA_RELEASE', {'iio-sensor-proxy'}),
                 ('PYGOBJECT3_LUMA_RELEASE', {'pygobject3'}),
                 ('XDG_DESKTOP_PORTAL_LUMA_RELEASE', {'xdg-desktop-portal'}),
+                ('FLATPAK_LUMA_RELEASE', {'flatpak'}),
                 ('LUMA_DESKTOP_LAUNCHER_POLICY_NEVRA', {'desktop-launcher-policy'}),
                 ('NETWORKMANAGER_LUMA_RELEASE', {'networkmanager'}),
                 ('WPA_SUPPLICANT_LUMA_RELEASE', {'wpa-supplicant'}),
