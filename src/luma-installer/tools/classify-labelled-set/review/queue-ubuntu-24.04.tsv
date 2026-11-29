@@ -1468,286 +1468,287 @@ ubuntu-24.04	texlive-lang-european	2023.20240207-1	disagree	yes	41	5186	applicat
 ubuntu-24.04	texlive-lang-italian	2023.20240207-1	disagree	yes	42	4602	application	application			workspace	section=workspace			
 ubuntu-24.04	texlive-lang-other	2023.20240207-1	disagree	yes	43	4525	application	application			workspace	section=workspace			
 ubuntu-24.04	texlive-lang-portuguese	2023.20240207-1	disagree	yes	44	4386	application	application			workspace	section=workspace			
-ubuntu-24.04	texlive-lang-chinese	2023.20240207-1	disagree	yes	45	4350	application	application			workspace	section=workspace			
-ubuntu-24.04	texlive-lang-arabic	2023.20240207-1	disagree	yes	46	3937	application	application			workspace	section=workspace			
-ubuntu-24.04	fcitx5-frontend-gtk3	5.1.1-1build2	no-vote-harm	yes	47	3701	device-add-on	device-add-on							
-ubuntu-24.04	fcitx5-frontend-gtk4	5.1.1-1build2	no-vote-harm	yes	48	3636	device-add-on	device-add-on							
-ubuntu-24.04	fcitx5-frontend-qt6	5.1.4-1build5	disagree	yes	49	3595	device-add-on	device-add-on			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	simplescreenrecorder-lib	0.4.4-3build4	disagree	yes	50	3499	application	application			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	gimp-help-common	2.10.34-2	disagree	yes	51	3336	application	application			workspace	section=workspace			
+ubuntu-24.04	byobu	6.11-0ubuntu1.1	no-vote-harm	yes	45	4365	choice	workspace	system-module|workspace	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.					
+ubuntu-24.04	texlive-lang-chinese	2023.20240207-1	disagree	yes	46	4350	application	application			workspace	section=workspace			
+ubuntu-24.04	texlive-lang-arabic	2023.20240207-1	disagree	yes	47	3937	application	application			workspace	section=workspace			
+ubuntu-24.04	fcitx5-frontend-gtk3	5.1.1-1build2	no-vote-harm	yes	48	3701	device-add-on	device-add-on							
+ubuntu-24.04	fcitx5-frontend-gtk4	5.1.1-1build2	no-vote-harm	yes	49	3636	device-add-on	device-add-on							
+ubuntu-24.04	fcitx5-frontend-qt6	5.1.4-1build5	disagree	yes	50	3595	device-add-on	device-add-on			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	simplescreenrecorder-lib	0.4.4-3build4	disagree	yes	51	3499	application	application			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gimp-help-common	2.10.34-2	disagree	yes	52	3336	application	application			workspace	section=workspace			
 ubuntu-24.04	arduino	2:1.8.19+dfsg1-2	audit	audit		4477	choice	application	application|system-tool	Installed as an application. It also carries a tool that needs root (arduino-add-groups runs without its polkit exec.path: what needs that privilege will not work (arduino)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	application	appstream=application			
 ubuntu-24.04	atril-common	1.26.2-3build2	audit	audit		35245	application	application							
 ubuntu-24.04	autopoint	0.21-14ubuntu2	audit	audit		38769	workspace	workspace			workspace	section=workspace			
 ubuntu-24.04	bind9-host	1:9.18.39-0ubuntu0.24.04.9	audit	audit		281147	workspace	workspace			workspace	debtags=workspace			
 ubuntu-24.04	blueman	2.3.5-3build1	audit	audit		22001	choice	application	system-module|application	Installed as an application. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	application	appstream=application; debtags=application			
-ubuntu-24.04	cinnamon-desktop-data	6.0.0-2	audit	audit		14136	workspace	workspace							
-ubuntu-24.04	containernetworking-plugins	1.1.1+ds1-3ubuntu0.24.04.3	audit	audit		14319	workspace	workspace		Installed as a workspace package. It also carries a service (optional service cni-dhcp.service (containernetworking-plugins) stays inert in the workspace; to run it, install containernetworking-plugins as a system module). One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	section=workspace			
-ubuntu-24.04	context	2023.05.05.20230730+dfsg-2	audit	audit		4568	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	cpp-14-x86-64-linux-gnu	14.2.0-4ubuntu2~24.04.1	audit	audit		129193	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	debsums	3.0.2.1	audit	audit		8525	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	debtags=workspace			
-ubuntu-24.04	default-mysql-client-core	1.1.0build1	audit	audit		10223	workspace	workspace							
-ubuntu-24.04	dh-python	6.20240401	audit	audit		15002	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	dpkg-dev	1.22.6ubuntu6.6	audit	audit		154731	workspace	workspace			workspace	debtags=workspace			
-ubuntu-24.04	dwz	0.15-1build6	audit	audit		33882	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	faketime	0.9.10-2.1	audit	audit		5197	workspace	workspace							
+ubuntu-24.04	cjs	6.0.0-2build3	audit	audit		12231	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	containers-storage	1.51.0+ds1-2ubuntu0.24.04.3	audit	audit		9499	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (containers-storage, linking libdevmapper1.02.1); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
+ubuntu-24.04	coreutils	9.4-3ubuntu6.3	audit	audit		299073	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (chroot) beside user commands ([): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
+ubuntu-24.04	cpp-x86-64-linux-gnu	4:13.2.0-7ubuntu1	audit	audit		132515	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	debugedit	1:5.0-5build2	audit	audit		8285	workspace	workspace							
+ubuntu-24.04	deja-dup	45.2-1build2	audit	audit		12198	choice	application	system-module|application	Installed as an application. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	application	appstream=application; debtags=application			
+ubuntu-24.04	dh-strip-nondeterminism	1.13.1-1	audit	audit		34840	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	dput	1.1.3ubuntu3	audit	audit		7309	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	easy-rsa	3.1.7-2	audit	audit		24788	workspace	workspace							
 ubuntu-24.04	fancontrol	1:3.6.0-9build1	audit	audit		5190	system-module	system-module			system-module	debtags=system-module			
-ubuntu-24.04	feathernotes	1.1.1-1build2	audit	audit		5763	application	application			application	appstream=application			
-ubuntu-24.04	filelight	4:23.08.5-0ubuntu3	audit	audit		4777	application	application			application	appstream=application; debtags=application			
-ubuntu-24.04	fonts-dejavu	2.37-8	audit	audit		114204	device-add-on	device-add-on			device-add-on	section=device-add-on			
-ubuntu-24.04	fonts-noto-core	20201225-2	audit	audit		62806	device-add-on	device-add-on			device-add-on	section=device-add-on			
-ubuntu-24.04	fonts-paratype	20181108-3	audit	audit		7539	device-add-on	device-add-on			device-add-on	appstream=device-add-on; debtags=device-add-on; section=device-add-on			
+ubuntu-24.04	fastboot	1:34.0.4-1build3	audit	audit		5644	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (fastboot, linking libusb-1.0-0); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
+ubuntu-24.04	featherpad	1.4.1-0ubuntu4	audit	audit		6268	application	application			application	appstream=application			
+ubuntu-24.04	filezilla	3.66.5-2build2	audit	audit		9979	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	fonts-dejavu-core	2.37-8	audit	audit		234951	device-add-on	device-add-on			device-add-on	section=device-add-on			
+ubuntu-24.04	fonts-noto-extra	20201225-2	audit	audit		49783	device-add-on	device-add-on			device-add-on	section=device-add-on			
 ubuntu-24.04	fonts-quicksand	0.2016-2.1	audit	audit		134684	device-add-on	device-add-on			device-add-on	section=device-add-on			
-ubuntu-24.04	fonts-roboto-unhinted	2:0~20170802-3	audit	audit		15830	device-add-on	device-add-on			device-add-on	section=device-add-on			
-ubuntu-24.04	fonts-tlwg-loma	1:0.7.3-1	audit	audit		5601	device-add-on	device-add-on			device-add-on	debtags=device-add-on; section=device-add-on			
-ubuntu-24.04	fonts-unfonts-extra	1:1.0.2-080608+dfsg-11	audit	audit		4494	device-add-on	device-add-on			device-add-on	debtags=device-add-on; section=device-add-on			
-ubuntu-24.04	gcc-12-base	12.4.0-2ubuntu1~24.04.1	audit	audit		113871	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	gcc-9-base	9.5.0-6ubuntu2.1	audit	audit		41966	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	gdal-plugins	3.8.4+dfsg-3ubuntu3	audit	audit		37573	workspace	workspace							
-ubuntu-24.04	gedit-common	46.2-2	audit	audit		25448	application	application							
-ubuntu-24.04	gimp	2.10.36-3ubuntu0.24.04.1	audit	audit		61678	application	application			application	appstream=application; debtags=application			
-ubuntu-24.04	gir1.2-gstreamer-1.0	1.24.2-1ubuntu0.2	audit	audit		131662	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	gir1.2-lokdocview-0.1	4:24.2.7-0ubuntu0.24.04.7	audit	audit		9647	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	gir1.2-nma-1.0	1.10.6-3ubuntu0.1	audit	audit		31883	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	gir1.2-peas-1.0	1.36.0-3build4	audit	audit		85191	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	gnome-sudoku	1:46.0-1build1	audit	audit		37311	application	application			application	appstream=application; debtags=application; section=application			
-ubuntu-24.04	gnuplot-qt	6.0.0+dfsg1-1ubuntu3	audit	audit		7721	workspace	workspace							
-ubuntu-24.04	guile-3.0-libs	3.0.9-1build2	audit	audit		58345	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	handbrake	1.7.2+ds1-1build2	audit	audit		5631	application	application			application	appstream=application; debtags=application			
-ubuntu-24.04	imagemagick	8:6.9.12.98+dfsg1-5.2build2	audit	audit		79613	application	application			application	debtags=application			
-ubuntu-24.04	isympy3	1.12-7	audit	audit		28788	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	kitty	0.32.2-1ubuntu0.4	audit	audit		4436	application	application			application	appstream=application			
-ubuntu-24.04	konq-plugins	4:23.08.5-0ubuntu3.2	audit	audit		30860	application	application			application	debtags=application			
-ubuntu-24.04	kpat	4:23.08.5-0ubuntu4	audit	audit		3772	application	application			application	appstream=application; debtags=application; section=application			
-ubuntu-24.04	libamd3	1:7.6.1+dfsg-1build1	audit	audit		45345	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libany-uri-escape-perl	0.01-4	audit	audit		3391	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libao4	1.2.2+20180113-1.1ubuntu4	audit	audit		132586	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libasm-java	9.7-1	audit	audit		9272	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libasprintf0v5	0.21-14ubuntu2	audit	audit		3614	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libatk-bridge2.0-0t64	2.52.0-1build1	audit	audit		119233	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libatopology2t64	1.2.11-1ubuntu0.3	audit	audit		96438	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libattr1-dev	1:2.5.2-1ubuntu0.1	audit	audit		5845	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libauthen-sasl-perl	2.1700-1ubuntu0.1	audit	audit		176750	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libavahi-client3	0.8-13ubuntu6.2	audit	audit		221222	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libayatana-indicator3-7	0.9.4-1build1	audit	audit		98247	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libboost-graph-dev	1.83.0.1ubuntu2	audit	audit		3341	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libboost-log1.83.0	1.83.0-2.1ubuntu3.2	audit	audit		3509	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libcinnamon-menu-3-0	6.0.0-1build2	audit	audit		12644	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libcjson1	1.7.17-1	audit	audit		151449	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libclutter-1.0-0	1.26.4+git2779b932+dfsg-7build3	audit	audit		78847	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libcogl20	1.22.8-4ubuntu4	audit	audit		78539	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libcommon-sense-perl	3.75-3build3	audit	audit		59821	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libconfig9	1.5-0.4build2	audit	audit		3165	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libdazzle-1.0-0	3.44.0-1build3	audit	audit		6688	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libdbus-1-3	1.14.10-4ubuntu4.1	audit	audit		297854	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libdiodon0	1.13.0-1build2	audit	audit		4355	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libebml5	1.4.5-1	audit	audit		66652	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libegl-dev	1.7.0-1build1	audit	audit		25626	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libenchant-2-2	2.3.3-2build2	audit	audit		124189	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libexif12	0.6.24-1ubuntu0.24.04.1	audit	audit		151183	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libfcgi0t64	2.4.2-2.1ubuntu0.24.04.1	audit	audit		35217	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libfido2-1	1.14.0-1build3	audit	audit		274662	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libfile-fnmatch-perl	0.02-3build4	audit	audit		8544	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libfl-dev	2.6.4-8.2build1	audit	audit		17632	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libflashrom1	1.3.0-2.1ubuntu2	audit	audit		98327	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libfreehep-io-java	2.0.2-6	audit	audit		3741	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libfreerdp3-3	3.32.2+dfsg-0ubuntu0.24.04.1	audit	audit		62323	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libfreetype6	2.13.2+dfsg-1ubuntu0.2	audit	audit		298001	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libgcc-13-dev	13.3.0-6ubuntu2~24.04.1	audit	audit		5186	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libgdbm-dev	1.23-5.1build1	audit	audit		5794	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libgeocode-glib-2-0	3.26.3-6build3	audit	audit		77966	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libgl1	1.7.0-1build1	audit	audit		181724	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libgrantlee-templates5	5.3.1-3build2	audit	audit		10512	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libgsasl18	2.2.1-1willsync1ubuntu0.1	audit	audit		38751	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libgtk-4-1	4.14.5+ds-0ubuntu0.10	audit	audit		120892	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libguestfs-hfsplus	1:1.52.0-5ubuntu3	audit	audit		4823	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libiec61883-0	1.2.0-6build1	audit	audit		162751	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libimath-dev	3.1.9-3.1ubuntu2	audit	audit		4899	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libinput-dev	1.25.0-1ubuntu3.7	audit	audit		3207	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libinstpatch-1.0-2	1.1.6-1build2	audit	audit		127342	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libio-sessiondata-perl	1.03-3	audit	audit		9704	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libiptcdata0	1.0.5-2.3ubuntu1	audit	audit		73633	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libitext-java	2.1.7-16	audit	audit		17057	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	fonts-roboto	2:0~20170802-3	audit	audit		4835	device-add-on	device-add-on			device-add-on	section=device-add-on			
+ubuntu-24.04	fonts-sil-andika	6.200-1	audit	audit		10267	device-add-on	device-add-on			device-add-on	debtags=device-add-on; section=device-add-on			
+ubuntu-24.04	fonts-tlwg-loma-otf	1:0.7.3-1	audit	audit		7847	device-add-on	device-add-on			device-add-on	section=device-add-on			
+ubuntu-24.04	fonts-unifont	1:15.1.01-1build1	audit	audit		8273	device-add-on	device-add-on			device-add-on	section=device-add-on			
+ubuntu-24.04	gcc-12-multilib	12.4.0-2ubuntu1~24.04.1	audit	audit		3214	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	gcc-avr	1:7.3.0+Atmel3.7.0-1	audit	audit		6039	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gdb	15.1-1ubuntu1~24.04.1	audit	audit		48747	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gedit-plugin-bookmarks	46.0-2build3	audit	audit		9046	application	application			application	appstream=application			
+ubuntu-24.04	gimp-data	2.10.36-3ubuntu0.24.04.1	audit	audit		68318	application	application			application	debtags=application			
+ubuntu-24.04	gir1.2-gtk-2.0	2.24.33-4ubuntu1.1	audit	audit		4973	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gir1.2-malcontent-0	0.11.1-1ubuntu1.3	audit	audit		73278	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	gir1.2-nma4-1.0	1.10.6-3ubuntu0.1	audit	audit		50343	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	gir1.2-polkit-1.0	124-2ubuntu1.24.04.4	audit	audit		114989	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	gnome-system-monitor	46.0-1build1	audit	audit		77247	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	gnustep-base-runtime	1.29.0-7ubuntu4	audit	audit		40910	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (optional service gdomap (gnustep-base-runtime) stays inert in the workspace; to run it, install gnustep-base-runtime as a system module). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	section=workspace			
+ubuntu-24.04	gv	1:3.7.4-2build2	audit	audit		3493	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	handlebars	3:4.7.7+~4.1.0-1	audit	audit		20368	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	imagemagick-6-common	8:6.9.12.98+dfsg1-5.2build2	audit	audit		47440	workspace	workspace							
+ubuntu-24.04	jackd2-firewire	1.9.21~dfsg-3ubuntu3	audit	audit		3550	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	kitty-doc	0.32.2-1ubuntu0.4	audit	audit		4338	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	konqueror	4:23.08.5-0ubuntu3.2	audit	audit		32813	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	kpeople-vcard	0.1-3build3	audit	audit		9566	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libamdhip64-5	5.7.1-3	audit	audit		11177	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libanyevent-http-perl	2.25-2	audit	audit		4732	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libaom-dev	3.8.2-2ubuntu0.2	audit	audit		5521	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libasm1t64	0.190-1.1ubuntu0.1	audit	audit		6914	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libass9	1:0.17.1-2build1	audit	audit		159680	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libatk-bridge2.0-dev	2.52.0-1build1	audit	audit		10978	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libatrildocument3t64	1.26.2-3build2	audit	audit		23688	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libaudcore5t64	4.3.1-2.1build2	audit	audit		3479	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libautovivification-perl	0.18-2build4	audit	audit		5872	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libavahi-common-data	0.8-13ubuntu6.2	audit	audit		222230	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libb-hooks-endofscope-perl	0.28-1	audit	audit		48738	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libboost-graph-parallel-dev	1.83.0.1ubuntu2	audit	audit		3115	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libboost-math-dev	1.83.0.1ubuntu2	audit	audit		3266	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libcjs0	6.0.0-2build3	audit	audit		12243	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libclamav12	1.5.4+dfsg-0ubuntu0.24.04.1	audit	audit		9482	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libclutter-1.0-common	1.26.4+git2779b932+dfsg-7build3	audit	audit		78116	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libcoin80t64	4.0.2+ds-1.1ubuntu2	audit	audit		7478	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libcommons-cli-java	1.6.0-1	audit	audit		13453	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libconfuse-common	3.3-3build1	audit	audit		10625	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libdb-dev	1:5.3.21ubuntu2	audit	audit		4972	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libdbus-1-dev	1.14.10-4ubuntu4.1	audit	audit		23491	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libdiscid0	0.6.4-2build1	audit	audit		18934	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libebook-1.2-21t64	3.52.3-0ubuntu1.2	audit	audit		81421	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libegl-mesa0	25.2.8-0ubuntu0.24.04.5	audit	audit		161578	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libencode-detect-perl	1.01-6build4	audit	audit		4282	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libexiv2-27	0.27.6-1ubuntu0.3	audit	audit		34172	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libfcitx5-qt-data	5.1.4-1build5	audit	audit		3914	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfile-basedir-perl	0.09-2	audit	audit		155498	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfile-homedir-perl	1.006-2	audit	audit		18059	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfl2	2.6.4-8.2build1	audit	audit		22437	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libflatpak0	1.14.6-1ubuntu0.1	audit	audit		80390	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfreeimage3	3.18.0+ds2-10build4	audit	audit		10765	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfreetype-dev	2.13.2+dfsg-1ubuntu0.2	audit	audit		28946	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libfreexl1	2.0.0-1build2	audit	audit		39671	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libgcc-14-dev	14.2.0-4ubuntu2~24.04.1	audit	audit		101485	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libgdbm6t64	1.23-5.1build1	audit	audit		176619	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libgeoip1t64	1.6.12-11.1build1	audit	audit		8232	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libgl1-mesa-dev	25.2.8-0ubuntu0.24.04.5	audit	audit		10049	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libgraphene-1.0-0	1.10.8-3build2	audit	audit		140559	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libgsettings-qt1	0.2-5build3	audit	audit		34392	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libgtk-4-bin	4.14.5+ds-0ubuntu0.10	audit	audit		118421	workspace	workspace							
+ubuntu-24.04	libguestfs-perl	1:1.52.0-5ubuntu3	audit	audit		4587	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libieee1284-3t64	0.2.11-14.1build1	audit	audit		98166	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libime-bin	1.1.5-1	audit	audit		3675	workspace	workspace							
+ubuntu-24.04	libinput10	1.25.0-1ubuntu3.7	audit	audit		146011	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libintellij-annotations-java	23.0.0-2	audit	audit		5270	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libio-socket-inet6-perl	2.73-1	audit	audit		21817	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libiscsi7	1.19.0-3build4	audit	audit		34754	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libitm1	14.2.0-4ubuntu2~24.04.1	audit	audit		169035	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libjaxp1.3-java	1.3.05-6	audit	audit		20475	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libjs-bootstrap5	5.3.1+dfsg-1	audit	audit		10511	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libjson-perl	4.10000-1	audit	audit		57240	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libkf5authcore5	5.115.0-0ubuntu5	audit	audit		42484	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libkf5contacts5	5:5.115.0-0ubuntu5	audit	audit		10941	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libkf5declarative5	5.115.0-0ubuntu5	audit	audit		18007	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libkf5idletime5	5.115.0-0ubuntu5	audit	audit		11255	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libkf5networkmanagerqt6	5.115.0-0ubuntu4	audit	audit		8194	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libkf5solid5-data	5.115.0-0ubuntu5	audit	audit		41346	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libkf5texteditor-bin	5.115.0-0ubuntu4	audit	audit		11634	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libiw30t64	30~pre9-16.1ubuntu2	audit	audit		63459	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libjaylink0	0.3.1-1	audit	audit		96401	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libjs-codemirror	5.65.0+~cs5.83.9-3	audit	audit		9523	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libjsoup-java	1.15.3-1	audit	audit		9350	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libkf5baloo5	5.115.0-0ubuntu5	audit	audit		8928	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5coreaddons5	5.115.0-0ubuntu5	audit	audit		46494	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5dnssd-data	5.115.0-0ubuntu3	audit	audit		9611	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5itemmodels5	5.115.0-0ubuntu5	audit	audit		13890	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5newstuff-data	5.115.0-0ubuntu5	audit	audit		14448	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5sonnet5-data	5.115.0-0ubuntu5	audit	audit		41703	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libkf5texteditor5	5.115.0-0ubuntu4	audit	audit		11815	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libkf5unitconversion-data	5.115.0-0ubuntu4	audit	audit		7590	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libldacbt-enc2	2.0.2.3+git20200429+ed310a0-4ubuntu2	audit	audit		128678	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libldap-dev	2.6.10+dfsg-0ubuntu0.24.04.1	audit	audit		14837	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	liblttng-ust-ctl5t64	2.13.7-1.1ubuntu2	audit	audit		48774	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libmatedict6	1.26.1-1build4	audit	audit		10129	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libmath-base85-perl	0.5+dfsg-2	audit	audit		24437	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libmodbus5	3.1.10-1ubuntu1	audit	audit		10211	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libmono-system-security4.0-cil	6.8.0.105+dfsg-3.6ubuntu2	audit	audit		8144	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libmpeg2-4	0.5.1-9build1	audit	audit		137002	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libmtp-runtime	1.1.21-3.1ubuntu1	audit	audit		126180	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libmypaint-common	1.6.0-2build2	audit	audit		60660	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libnbd0	1.20.0-1	audit	audit		9515	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5textwidgets-data	5.115.0-0ubuntu4	audit	audit		41572	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libkf5unitconversion5	5.115.0-0ubuntu4	audit	audit		7564	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libldap-common	2.6.10+dfsg-0ubuntu0.24.04.1	audit	audit		281519	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libldap2	2.6.10+dfsg-0ubuntu0.24.04.1	audit	audit		172852	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	liblttng-ust1t64	2.13.7-1.1ubuntu2	audit	audit		52084	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libmatekbd4	1.26.1-1build2	audit	audit		10759	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmath-calc-units-perl	1.07-2.1	audit	audit		3354	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmodplug1	1:0.8.9.0-3build1	audit	audit		139021	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmono-system-servicemodel-internals0.0-cil	6.8.0.105+dfsg-3.6ubuntu2	audit	audit		3190	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libmpeg2encpp-2.1-0t64	1:2.1.0+debian-8.1build1	audit	audit		89378	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libmtp9t64	1.1.21-3.1ubuntu1	audit	audit		90373	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libmysofa1	1.3.2+dfsg-2ubuntu2	audit	audit		157065	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libncurses-dev	6.4+20240113-1ubuntu2.2	audit	audit		44191	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libnet-ldap-perl	1:0.6800+dfsg-1	audit	audit		8565	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libnetfilter-acct1	1.0.3-4	audit	audit		11694	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libnftnl11	1.2.6-2build1	audit	audit		285475	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libnginx-mod-http-upstream-fair	1:0.0~git20120408.a18b409-5build1	audit	audit		5727	system-module	system-module			system-module	section=system-module			
-ubuntu-24.04	libnma0	1.10.6-3ubuntu0.1	audit	audit		107349	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libntlm0	1.7-1build1	audit	audit		54111	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libnuma1	2.0.18-1ubuntu0.24.04.1	audit	audit		245179	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libodbc2	2.3.12-1ubuntu0.24.04.1	audit	audit		58449	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libodfgen-0.1-1	0.1.8-2build3	audit	audit		127212	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libofa0	0.9.3-21	audit	audit		12766	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libopenal-data	1:1.23.1-4build1	audit	audit		154383	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libopencc1.1	1.1.7+ds1-1ubuntu0.1	audit	audit		4972	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libopusfile0	0.12-4build3	audit	audit		31577	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libpangoxft-1.0-0	1.52.1+ds-1build1	audit	audit		147347	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libphysfs1	3.0.2-6build2	audit	audit		3639	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libportaudiocpp0	19.6.0-1.2build3	audit	audit		7130	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libprotobuf-dev	3.21.12-8.2ubuntu0.4	audit	audit		4447	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libqrupdate1	1.1.2-4build1	audit	audit		4439	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libqt5keychain1	0.14.2-1build5	audit	audit		9891	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libqt5virtualkeyboard5	5.15.13+dfsg-1	audit	audit		7260	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libqt6quickcontrols2-6	6.4.2+dfsg-4build3	audit	audit		45274	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libquazip5-1t64	0.9.1-3.1build2	audit	audit		5555	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libraqm0	0.10.1-1build1	audit	audit		67311	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libraw23t64	0.21.2-2.1ubuntu0.24.04.2	audit	audit		99318	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libregexp-pattern-license-perl	3.11.0-1	audit	audit		6930	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libreoffice-calc	4:24.2.7-0ubuntu0.24.04.7	audit	audit		124008	application	application			application	appstream=application; debtags=application			
-ubuntu-24.04	librngom-java	2.3.0.1-10.1	audit	audit		5631	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	librygel-renderer-2.8-0	0.42.5-1ubuntu3	audit	audit		70421	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libselinux1	3.5-2ubuntu2.1	audit	audit		299018	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libserializer-java	1.1.6-6	audit	audit		15671	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libsidplayfp6	2.6.0-1	audit	audit		11519	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libsmbios-c2	2.4.3-1build2	audit	audit		20670	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libsndfile1-dev	1.2.2-1ubuntu5.24.04.1	audit	audit		4069	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libsonic0	0.2.0-13build1	audit	audit		127594	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libspatialaudio0t64	0.3.0+git20180730+dfsg1-2.1build1	audit	audit		45001	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libsphinxbase3t64	0.8+5prealpha+1-17build2	audit	audit		102974	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	libssh2-1-dev	1.11.0-4.1ubuntu0.24.04.4	audit	audit		13523	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libstring-escape-perl	2010.002-3	audit	audit		7182	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libtesseract5	5.3.4-1build5	audit	audit		26157	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libtheora0	1.1.1+dfsg.1-16.1build3	audit	audit		155253	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libtime-duration-perl	1.21-2	audit	audit		32328	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libtimedate-perl	2.3300-2	audit	audit		201442	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libtk-img	1:1.4.16+dfsg1-1build2	audit	audit		3800	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libtommath1	1.2.1-2build1	audit	audit		51844	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libtype-tiny-perl	2.004000-1	audit	audit		12811	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libunibilium4	2.1.0-3	audit	audit		11089	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libunity-protocol-private0	7.1.4+19.04.20190319-6build4	audit	audit		70591	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libutempter0	1.2.1-3build1	audit	audit		154708	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libwine	9.0~repack-4build3	audit	audit		17704	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libx11-6	2:1.8.7-1ubuntu0.1	audit	audit		296516	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libx11-protocol-perl	0.56-9	audit	audit		153111	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libncurses6	6.4+20240113-1ubuntu2.2	audit	audit		231639	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libnet-libidn-perl	0.12.ds-4build4	audit	audit		15891	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libnetfilter-conntrack3	1.0.9-6build1	audit	audit		246134	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libnghttp2-14	1.59.0-1ubuntu0.4	audit	audit		289939	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libngspice0	42+ds-3build1	audit	audit		4396	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libnng1	1.7.2-1build2	audit	audit		3714	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libnuma-dev	2.0.18-1ubuntu0.24.04.1	audit	audit		10265	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libnumber-compare-perl	0.03-3	audit	audit		45607	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libodbccr2	2.3.12-1ubuntu0.24.04.1	audit	audit		45626	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	liboeffis1	1.2.1-1	audit	audit		5937	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libogdi4.1	4.1.1+ds-3build1	audit	audit		35828	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libopenal1	1:1.23.1-4build1	audit	audit		154406	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libopencolorio2.1t64	2.1.3+dfsg-1.1build3	audit	audit		3928	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	liborc-0.4-0t64	1:0.4.38-1ubuntu0.1	audit	audit		108454	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libpaper-utils	1.1.29build1	audit	audit		170577	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (paperconfig) beside user commands (paperconf): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
+ubuntu-24.04	libpipeline1	1.5.7-2	audit	audit		283698	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libportmidi0	1:217-6.1build3	audit	audit		21799	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libprotobuf-lite32t64	3.21.12-8.2ubuntu0.4	audit	audit		53618	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libqscintilla2-qt5-15	2.14.1+dfsg-1build3	audit	audit		10076	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libqt5location5	5.15.13+dfsg-1	audit	audit		3565	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libqt5waylandclient5	5.15.13-1	audit	audit		93652	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libqt6quickshapes6	6.4.2+dfsg-4build3	audit	audit		44585	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libquicktime2	2:1.2.4-16	audit	audit		7137	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	librasqal3t64	0.9.33-2.1build1	audit	audit		91409	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	librbd1	19.2.3-0ubuntu0.24.04.3	audit	audit		39548	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libregexp-pattern-perl	0.2.14-2	audit	audit		6716	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libreoffice-common	4:24.2.7-0ubuntu0.24.04.7	audit	audit		127460	application	application							
+ubuntu-24.04	librnp0	0.17.0-3	audit	audit		16150	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	librygel-renderer-gst-2.8-0	0.42.5-1ubuntu3	audit	audit		65492	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libselinux1-dev	3.5-2ubuntu2.1	audit	audit		30450	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libserialport0	0.1.1-4	audit	audit		6242	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libsigc++-3.0-0	3.6.0-2	audit	audit		76631	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libsnapd-glib-2-1	1.64-0ubuntu5	audit	audit		21360	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libsndio-dev	1.9.0-0.3build3	audit	audit		7399	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libsoqt520t64	1.6.0+ds1-3.1build4	audit	audit		4637	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libspatialindex-dev	1.9.3-3build1	audit	audit		3735	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libspice-client-glib-2.0-8	0.42-2ubuntu2	audit	audit		24608	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libssh2-1t64	1.11.0-4.1ubuntu0.24.04.4	audit	audit		171261	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libstring-license-perl	0.0.9-2ubuntu1	audit	audit		6374	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libtest-deep-perl	1.204-1	audit	audit		4416	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libthrift-0.19.0t64	0.19.0-2.1build5	audit	audit		3617	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libtime-moment-perl	0.44-2build4	audit	audit		23173	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libtimezonemap-data	0.4.6-6ubuntu1	audit	audit		11857	workspace	workspace							
+ubuntu-24.04	libtk8.6	8.6.14-1build1	audit	audit		76115	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libtool	2.4.7-7build1	audit	audit		51406	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libtype-tiny-xs-perl	0.025-1build3	audit	audit		12352	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libunicode-linebreak-perl	0.0.20190101-1build7	audit	audit		19888	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libunity-scopes-json-def-desktop	7.1.4+19.04.20190319-6build4	audit	audit		70584	workspace	workspace							
+ubuntu-24.04	libutf8proc3	2.9.0-1build1	audit	audit		24906	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libwinpr3-3	3.32.2+dfsg-0ubuntu0.24.04.1	audit	audit		62388	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libx11-data	2:1.8.7-1ubuntu0.1	audit	audit		296531	workspace	workspace							
 ubuntu-24.04	libx11-xcb-dev	2:1.8.7-1ubuntu0.1	audit	audit		5906	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libx11-xcb1	2:1.8.7-1ubuntu0.1	audit	audit		194558	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libx86emu3	3.5-1	audit	audit		9641	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libxapp1	2.8.2-1build3	audit	audit		19280	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libxcb-dri2-0	1.15-1ubuntu2	audit	audit		162327	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libxcb-xfixes0-dev	1.15-1ubuntu2	audit	audit		4616	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libxml-libxml-simple-perl	1.01-3	audit	audit		6054	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libxml2-dev	2.9.14+dfsg-1.3ubuntu3.10	audit	audit		40147	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libx264-164	2:0.164.3108+git31e19f9-1	audit	audit		146834	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libxalan2-java	2.7.2-4	audit	audit		6298	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libxatracker2	25.1.7-1ubuntu2~24.04.2	audit	audit		132345	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libxcb-dri3-0	1.15-1ubuntu2	audit	audit		189414	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libxcb-xinerama0	1.15-1ubuntu2	audit	audit		103336	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libxml-libxslt-perl	2.002001-1build3	audit	audit		7584	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	libxml2-utils	2.9.14+dfsg-1.3ubuntu3.10	audit	audit		61036	workspace	workspace			workspace	debtags=workspace			
-ubuntu-24.04	libz-mingw-w64	1.3.1+dfsg-1	audit	audit		16720	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	libzxcvbn0	2.5+dfsg-2	audit	audit		94286	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	licensecheck	3.3.9-1ubuntu1	audit	audit		6971	workspace	workspace			workspace	debtags=workspace			
-ubuntu-24.04	lp-solve	5.5.2.5-2ubuntu0.1	audit	audit		41086	workspace	workspace							
+ubuntu-24.04	libxmlbeans-java	4.0.0-2	audit	audit		5225	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	libz3-4	4.8.12-3.1build1	audit	audit		186229	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	libzxing3	2.2.1-3	audit	audit		92383	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	lightsoff	1:46.0-1	audit	audit		37114	application	application			application	appstream=application; section=application			
 ubuntu-24.04	lrzsz	0.12.21-11build1	audit	audit		7489	workspace	workspace			workspace	debtags=workspace			
-ubuntu-24.04	lxqt-about	1.4.0-0ubuntu4	audit	audit		5866	application	application							
-ubuntu-24.04	media-types	10.1.0	audit	audit		273362	workspace	workspace							
-ubuntu-24.04	mesa-common-dev	25.2.8-0ubuntu0.24.04.5	audit	audit		4786	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	mmdebstrap	1.4.3-6	audit	audit		3528	workspace	workspace							
-ubuntu-24.04	mpg123	1.32.5-1ubuntu1.1	audit	audit		5403	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	lsb-release	12.0-2	audit	audit		291739	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	lxqt-config	1.4.0-0ubuntu4	audit	audit		6306	application	application							
+ubuntu-24.04	mediainfo	24.01.1-1build2	audit	audit		9226	workspace	workspace							
+ubuntu-24.04	mesa-libgallium	25.2.8-0ubuntu0.24.04.5	audit	audit		124501	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	mobile-broadband-provider-info	20230416-1	audit	audit		125977	workspace	workspace							
 ubuntu-24.04	mpi-default-bin	1.15build1	audit	audit		7214	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (aggregate_profile, linking libibverbs1); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	mtp-tools	1.1.21-3.1ubuntu1	audit	audit		3225	workspace	workspace			workspace	debtags=workspace			
-ubuntu-24.04	ncdu	1.19-0.1	audit	audit		25996	workspace	workspace			workspace	debtags=workspace			
-ubuntu-24.04	node-archy	1.0.0-6	audit	audit		20909	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-babel7	7.20.15+ds1+~cs214.269.168-6build1	audit	audit		19739	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-chrome-trace-event	1.0.3-2	audit	audit		20230	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-cliui	7.0.4+repack+~cs3.1.0-4	audit	audit		20190	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-commander	9.4.1-1	audit	audit		21943	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-core-util-is	1.0.3-1	audit	audit		20514	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-enhanced-resolve	5.15.0-1	audit	audit		19398	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-get-stream	6.0.1-1	audit	audit		20682	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-is-binary-path	2.1.0-5	audit	audit		18924	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-optimist	0.6.1+~0.0.30-2	audit	audit		20602	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	node-p-locate	6.0.0-12	audit	audit		21065	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	mpi-default-dev	1.15build1	audit	audit		4752	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	mtr-tiny	0.95-1.1ubuntu0.1	audit	audit		11285	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (mtr-packet runs without its setuid/setgid: mtr needs raw sockets for TCP, UDP and MTU probes; ICMP works through ping sockets (mtr-tiny)). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
+ubuntu-24.04	ncurses-base	6.4+20240113-1ubuntu2.2	audit	audit		299040	workspace	workspace							
+ubuntu-24.04	node-are-we-there-yet	3.0.1+~1.1.0-1	audit	audit		21486	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-babel7-runtime	7.20.15+ds1+~cs214.269.168-6build1	audit	audit		20674	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-ci-info	4.0.0+~cs1.1.0-1build2	audit	audit		20621	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-clone	2.1.2+~2.1.2-1	audit	audit		22162	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-commondir	1.0.1+~1.0.0-1	audit	audit		20637	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-coveralls	3.1.1-2build1	audit	audit		17316	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-err-code	2.0.3+dfsg-3	audit	audit		20584	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-get-value	1:3.0.1-4	audit	audit		18272	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-is-buffer	2.0.5-2	audit	audit		20923	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-optionator	0.9.1+dfsg+~cs1.2.3-1	audit	audit		20637	workspace	workspace			workspace	section=workspace			
 ubuntu-24.04	node-p-map	4.0.0+~3.1.0+~3.0.1-1	audit	audit		21371	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-path-dirname	1.0.2-2	audit	audit		20819	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-run-queue	2.0.0-3	audit	audit		21074	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	node-ws	8.11.0+~cs13.7.3-2	audit	audit		18082	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	parole	4.18.1-1build2	audit	audit		26343	application	application			application	appstream=application; debtags=application			
-ubuntu-24.04	pass	1.7.4-6	audit	audit		4830	workspace	workspace							
-ubuntu-24.04	php-react-promise	3.1.0-1	audit	audit		4074	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	php-sqlite3	2:8.3+93ubuntu2	audit	audit		5955	workspace	workspace		Installed as a workspace package. It also carries system parts (a cron job: /etc/cron.d/php (php-common)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	section=workspace			
-ubuntu-24.04	pkg-kde-tools	0.15.38ubuntu4	audit	audit		3221	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	pkgconf	1.8.1-2build1	audit	audit		62984	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	plzip	1.11-1	audit	audit		18323	workspace	workspace							
-ubuntu-24.04	python3-augeas	0.5.0-1.1	audit	audit		8421	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-parse-json	5.2.0+~cs5.1.7-1	audit	audit		19715	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-path-exists	5.0.0-8	audit	audit		21069	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-safe-buffer	5.2.1+~cs2.1.2-3	audit	audit		22741	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	node-xtend	4.0.2-3	audit	audit		30313	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	parted	3.6-4build1	audit	audit		169446	system-tool	system-tool			system-tool	debtags=system-tool			
+ubuntu-24.04	passt	0.0~git20240220.1e6f92b-1	audit	audit		21678	workspace	workspace							
+ubuntu-24.04	php-redis	5.3.7+4.3.0-3ubuntu1	audit	audit		3291	workspace	workspace		Installed as a workspace package. It also carries system parts (a cron job: /etc/cron.d/php (php-common)). One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	section=workspace			
+ubuntu-24.04	php-symfony-cache	6.4.5+dfsg-3ubuntu3	audit	audit		4939	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	pkg-php-tools	1.44	audit	audit		4258	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	pkgconf-bin	1.8.1-2build1	audit	audit		62698	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	pngquant	2.18.0-1build2	audit	audit		3368	workspace	workspace			workspace	debtags=workspace			
 ubuntu-24.04	python3-autocommand	2.2.2-2	audit	audit		63011	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-chardet	5.2.0+dfsg-1	audit	audit		280956	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-click	8.1.6-2	audit	audit		71026	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-cssselect	1.2.0-2	audit	audit		49800	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-docutils	0.20.1+dfsg-3	audit	audit		15205	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	python3-fastjsonschema	2.19.0-1	audit	audit		7115	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-gdal	3.8.4+dfsg-3ubuntu3	audit	audit		8272	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	python3-ifaddr	0.2.0-1	audit	audit		9837	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-inflect	7.0.0-1	audit	audit		62439	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-jedi	0.19.1+ds1-1	audit	audit		17040	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-keyrings.alt	5.0.0-1	audit	audit		3930	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-markdown-it	3.0.0-2	audit	audit		51003	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-notebook	6.4.12-2.2ubuntu1	audit	audit		3413	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-openssl	23.2.0-1ubuntu0.1	audit	audit		46989	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-automat	22.10.0-2	audit	audit		10538	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-chm	0.8.6-4build1	audit	audit		7069	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-cloudpickle	3.0.0-2	audit	audit		4292	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-cups	2.0.1-5build6	audit	audit		130737	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-dotenv	1.0.1-1	audit	audit		13786	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-feedparser	6.0.10-1	audit	audit		33265	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-gdbm	3.12.3-0ubuntu1	audit	audit		7199	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-imagesize	1.4.1-1	audit	audit		8017	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-influxdb	5.3.1-6	audit	audit		3506	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-jeepney	0.8.0-3	audit	audit		19278	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-kiwisolver	1.4.4-2build1	audit	audit		30337	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-markupsafe	2.1.5-1build2	audit	audit		74957	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-notify2	0.3-5	audit	audit		6488	workspace	workspace			workspace	section=workspace			
 ubuntu-24.04	python3-outcome	1.2.0-1.1	audit	audit		8695	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-platformdirs	4.2.0-1	audit	audit		38926	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-prettytable	3.6.0-2	audit	audit		8353	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-puremagic	1.20-1	audit	audit		8593	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-pyqt5	5.15.10+dfsg-1build6	audit	audit		34619	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-pyqt6.qtwebengine	6.6.0-1build2	audit	audit		9179	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-pyside2.qtgui	5.15.13-1	audit	audit		6233	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-s3transfer	0.10.1-1ubuntu2	audit	audit		4034	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-send2trash	1.8.2-1	audit	audit		6319	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-speechd	0.12.0~rc2-2build3	audit	audit		126683	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-svn	1.9.22-1build2	audit	audit		3251	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-terminado	0.17.1-1	audit	audit		3595	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-trio	0.24.0-1ubuntu1	audit	audit		8686	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-tz	2024.1-2	audit	audit		50115	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-uc-micro	1.0.3-1	audit	audit		37209	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-venv	3.12.3-0ubuntu2.1	audit	audit		49712	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	python3-xlrd	2.0.1-2	audit	audit		14555	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	qml-module-org-kde-bluezqt	5.115.0-0ubuntu6	audit	audit		13024	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	qml-module-org-kde-kcoreaddons	5.115.0-0ubuntu5	audit	audit		10087	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	python3-packaging	24.0-1	audit	audit		91919	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pluggy	1.4.0-1	audit	audit		18417	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-prometheus-client	0.19.0+ds1-1	audit	audit		7042	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-py	1.11.0-2	audit	audit		8699	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pyqt5.qtmultimedia	5.15.10+dfsg-1build6	audit	audit		5356	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pyqt6.sip	13.6.0-1build2	audit	audit		19694	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-pyside2.qtnetwork	5.15.13-1	audit	audit		5384	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-scipy	1.11.4-6build1	audit	audit		30800	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	python3-sentry-sdk	1.39.2-0.1	audit	audit		30534	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-sphinx	7.2.6-6	audit	audit		7969	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-sympy	1.12-7	audit	audit		30202	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	python3-texttable	1.6.7-1	audit	audit		13112	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-twisted	24.3.0-1ubuntu0.3	audit	audit		10464	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-tzlocal	5.2-1.1	audit	audit		4830	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-ufolib2	0.16.0+dfsg1-1	audit	audit		29794	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-virtualenv	20.25.0+ds-2	audit	audit		10622	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	python3-xmltodict	0.13.0-1ubuntu0.24.04.1	audit	audit		9541	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	qml-module-org-kde-kcmutils	5.115.0-0ubuntu5	audit	audit		11246	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	qml-module-org-kde-kholidays	1:5.115.0-0ubuntu5	audit	audit		7890	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	qml-module-qtqml	5.15.13+dfsg-1ubuntu0.1	audit	audit		22769	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	qml6-module-qtquick-controls	6.4.2+dfsg-4build3	audit	audit		45039	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	qml-module-org-kde-kio	5.115.0-0ubuntu5	audit	audit		7957	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	qml-module-qtqml-models2	5.15.13+dfsg-1ubuntu0.1	audit	audit		44010	workspace	workspace			workspace	debtags=workspace; section=workspace			
 ubuntu-24.04	qml6-module-qtquick-dialogs	6.4.2+dfsg-4build3	audit	audit		39004	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	qml6-module-qtquick-templates	6.4.2+dfsg-4build3	audit	audit		44655	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	qt6-image-formats-plugins	6.4.2-5build2	audit	audit		39805	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	r-doc-html	4.3.3-2build2	audit	audit		5833	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	re	0.1-7build1	audit	audit		8980	workspace	workspace							
-ubuntu-24.04	reportbug	13.0.1ubuntu1	audit	audit		273294	choice	workspace	system-tool|workspace	Installed as a workspace package. It also carries a tool that needs root (administration commands (querybts, linking python3-apt); whether they need real root is not known: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
-ubuntu-24.04	ruby-csv	3.2.2-1	audit	audit		25850	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	rustc	1.75.0+dfsg0ubuntu1-0ubuntu7.4	audit	audit		6048	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	screengrab	2.7.0-0ubuntu4	audit	audit		5829	application	application			application	appstream=application			
-ubuntu-24.04	seabios	1.16.3-2	audit	audit		30998	workspace	workspace							
-ubuntu-24.04	sensible-utils	0.0.22	audit	audit		298660	workspace	workspace							
-ubuntu-24.04	sshfs	3.7.3-1.1build3	audit	audit		55248	choice	workspace	workspace|system-module	Installed as a workspace package. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	workspace	debtags=workspace			
-ubuntu-24.04	tar	1.35+dfsg-3ubuntu0.4	audit	audit		299059	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (rmt-tar) beside user commands (tar): the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
-ubuntu-24.04	tcl-tls	1.7.22-3build2	audit	audit		3581	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	texlive-music	2023.20240207-1	audit	audit		4122	workspace	workspace			workspace	section=workspace			
-ubuntu-24.04	tk-dev	8.6.14build1	audit	audit		6975	workspace	workspace			workspace	debtags=workspace; section=workspace			
-ubuntu-24.04	ttf-bitstream-vera	1.10-8.2	audit	audit		11953	device-add-on	device-add-on			device-add-on	debtags=device-add-on; section=device-add-on			
-ubuntu-24.04	vim-gtk3	2:9.1.0016-1ubuntu7.20	audit	audit		5288	workspace	workspace							
-ubuntu-24.04	vlc	3.0.20-3build6	audit	audit		45181	application	application			application	appstream=application; debtags=application			
-ubuntu-24.04	vorbis-tools	1.4.2-2	audit	audit		9718	workspace	workspace			workspace	debtags=workspace			
-ubuntu-24.04	x11-apps	7.7+11build3	audit	audit		131824	workspace	workspace			workspace	debtags=workspace			
-ubuntu-24.04	x11-xserver-utils	7.7+10build2	audit	audit		159185	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	qml6-module-qtquick-layouts	6.4.2+dfsg-4build3	audit	audit		44966	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	qml6-module-qtquick-timeline	6.4.2-2build2	audit	audit		3558	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	qt6-l10n-tools	6.4.2-3build3	audit	audit		4380	workspace	workspace							
+ubuntu-24.04	r-recommended	4.3.3-2build2	audit	audit		6147	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	re2c	3.1-1build1	audit	audit		5626	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	restic	0.16.4-2ubuntu0.24.04.3	audit	audit		5047	workspace	workspace							
+ubuntu-24.04	ruby-dev	1:3.2~ubuntu1	audit	audit		4413	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	rygel	0.42.5-1ubuntu3	audit	audit		76631	choice	application	application|workspace		application	debtags=application			
+ubuntu-24.04	scribus	1.6.1-0ubuntu7	audit	audit		3695	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	seahorse	43.0-3build2	audit	audit		77539	application	application			application	appstream=application; debtags=application			
+ubuntu-24.04	sg3-utils	1.46-3ubuntu4.1	audit	audit		5728	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (rescan-scsi-bus.sh) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
+ubuntu-24.04	sshpass	1.09-1	audit	audit		13014	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	tasksel	3.75ubuntu1	audit	audit		294631	choice	workspace	workspace|system-tool	Installed as a workspace package. It also carries a tool that needs root (administration commands (tasksel) beside no sbin location: the person chooses). One tap on its page installs it as a system tool instead; undo returns it to how it is now.	workspace	debtags=workspace			
+ubuntu-24.04	tcl8.6	8.6.14+dfsg-1build1	audit	audit		55622	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	texlive-plain-generic	2023.20240207-1	audit	audit		16439	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	tk8.6-blt2.5	2.5.3+dfsg-7build1	audit	audit		45529	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	tzdata	2026f-0ubuntu0.24.04.1	audit	audit		298385	workspace	workspace			workspace	section=workspace			
+ubuntu-24.04	vim-nox	2:9.1.0016-1ubuntu7.20	audit	audit		5250	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	vlc-data	3.0.20-3build6	audit	audit		67731	application	application							
+ubuntu-24.04	vsftpd	3.0.5-0ubuntu3.1	audit	audit		5631	system-module	system-module			system-module	debtags=system-module			
+ubuntu-24.04	x11-xkb-utils	7.7+8build2	audit	audit		148862	workspace	workspace			workspace	debtags=workspace			
 ubuntu-24.04	x11proto-core-dev	2023.2-1	audit	audit		12205	workspace	workspace			workspace	debtags=workspace			
-ubuntu-24.04	xdelta3	3.0.11-dfsg-1.2	audit	audit		7773	workspace	workspace			workspace	debtags=workspace			
+ubuntu-24.04	x11proto-dev	2023.2-1	audit	audit		51528	workspace	workspace							
 ubuntu-24.04	xdg-dbus-proxy	0.1.5-1ubuntu0.2	audit	audit		125080	workspace	workspace							
-ubuntu-24.04	xfce4-session	4.18.3-1build2	audit	audit		34115	system-module	system-module			system-module	debtags=system-module			
-ubuntu-24.04	zlib1g	1:1.3.dfsg-3.1ubuntu2.3	audit	audit		299049	workspace	workspace			workspace	debtags=workspace; section=workspace			
+ubuntu-24.04	xdg-desktop-portal	1.18.4-1ubuntu2.24.04.3	audit	audit		131099	workspace	workspace							
+ubuntu-24.04	xfce4-settings	4.18.4-0ubuntu3	audit	audit		34282	choice	application	system-module|application	Installed as an application. It also carries a service. One tap on its page installs it as a system module instead; undo returns it to how it is now.	application	debtags=application			
+ubuntu-24.04	zlib1g-dev	1:1.3.dfsg-3.1ubuntu2.3	audit	audit		101878	workspace	workspace			workspace	debtags=workspace; section=workspace			

@@ -4,19 +4,19 @@
     "unanimous": 5087,
     "reviewed_kept": 1425,
     "decided_rows_kept": 1425,
-    "queue": 51,
+    "queue": 52,
     "queue_by_reason": {
       "disagree": 34,
-      "no-vote-harm": 17
+      "no-vote-harm": 18
     },
-    "marked_for_review": 51,
+    "marked_for_review": 52,
     "long_tail": 0,
     "audit": 276,
-    "harmless_without_vote": 437,
+    "harmless_without_vote": 436,
     "coverage_now": 0.9359443861835031,
-    "coverage_after_review": 0.9416294302690021,
+    "coverage_after_review": 0.9416421194247054,
     "coverage_with_safe_defaults": 1.0,
-    "coverage_after_review_of_all_popcon": 0.3897147112234482,
+    "coverage_after_review_of_all_popcon": 0.38971996291853295,
     "coverage_now_of_all_popcon": 0.38736182669918273,
     "weight": "Debian popcon installs (by_inst)"
   },
@@ -25,17 +25,17 @@
     "unanimous": 1183,
     "reviewed_kept": 969,
     "decided_rows_kept": 969,
-    "queue": 72,
+    "queue": 73,
     "queue_by_reason": {
       "disagree": 2,
-      "no-vote-harm": 70
+      "no-vote-harm": 71
     },
-    "marked_for_review": 72,
+    "marked_for_review": 73,
     "long_tail": 0,
     "audit": 98,
-    "harmless_without_vote": 776,
+    "harmless_without_vote": 775,
     "coverage_now": 0.8190469574881911,
-    "coverage_after_review": 0.8396082245068075,
+    "coverage_after_review": 0.8397471519866629,
     "coverage_with_safe_defaults": 1.0,
     "coverage_label": "proxy (rev-deps \u00d7 comps), not install data",
     "weight": "proxy (rev-deps \u00d7 comps), not install data: (1 + reverse dependencies within the list) x 4 for a mandatory/default comps member, x 2 for an optional one"
