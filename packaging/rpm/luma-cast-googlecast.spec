@@ -17,7 +17,7 @@
 
 Name:           luma-cast-googlecast
 Version:        0.1.0
-Release:        1.luma.3%{?dist}
+Release:        1.luma.4%{?dist}
 Summary:        Google Cast backend for Luma Cast
 # Luma code: MPL-2.0. Open Screen: BSD-3-Clause. Bundled in the sender binary:
 # abseil (Apache-2.0), BoringSSL (OpenSSL AND SSLeay AND ISC AND MIT AND BSD-3-Clause),

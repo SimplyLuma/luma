@@ -2,7 +2,7 @@
 
 Name:           luma-cast
 Version:        0.1.0
-Release:        1.luma.5%{?dist}
+Release:        1.luma.6%{?dist}
 Summary:        Cast this computer to TVs and conference-room screens
 License:        MPL-2.0
 URL:            https://projectluma.org/developer/platform/cast
@@ -108,7 +108,7 @@ test "$(readlink -f %{buildroot}%{_userunitdir}/luma-cast-.service.d/10-luma-per
 %{_datadir}/dbus-1/services/org.projectluma.Cast1.Backend.Loopback.service
 
 %changelog
-* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.6
 - luma-cast.service and the backend units (luma-cast-.service.d) replace Luma's
   person-session drop-in: Cast runs in GDM's first-boot setup session again
   (ADR-034), still not for the greeter or system accounts

@@ -2,7 +2,7 @@
 # (This spec file is Luma packaging metadata; the package it builds is GPL-3.0-or-later.)
 Name:           luma-cast-miracast
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Miracast (Wi-Fi Direct) and MS-MICE backend for Luma Cast
 
 # The whole program is GPL-3.0-or-later: it is built on the Wi-Fi Display
@@ -87,7 +87,7 @@ install -Dpm0644 gnd/MODIFICATIONS.md %{buildroot}%{_docdir}/%{name}/GND-MODIFIC
 %{_prefix}/lib/firewalld/zones/Luma-WiFi-Display.xml
 
 %changelog
-* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
 - aarch64: no gstreamer1-plugins-bad-free-extras recommendation; it conflicts
   with the Raspberry Pi 5 bad-free override
 
