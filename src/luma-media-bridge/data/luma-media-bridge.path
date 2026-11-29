@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Start Luma Media Bridge once Kodi is installed
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=XDG_SESSION_CLASS=user
+
+# Kodi is the only player bridged. Its desktop entry (Flatpak, RPM or a
+# Luma-installed package) or its data folder (after a first run) means it
+# is installed; without one there is nothing to reach.
+[Path]
+PathExists=/var/lib/flatpak/exports/share/applications/tv.kodi.Kodi.desktop
+PathExists=%h/.local/share/flatpak/exports/share/applications/tv.kodi.Kodi.desktop
+PathExistsGlob=/usr/share/applications/*[Kk]odi*.desktop
+PathExistsGlob=%h/.local/share/applications/*[Kk]odi*.desktop
+PathExists=%h/.var/app/tv.kodi.Kodi
+PathExists=%h/.kodi
+Unit=luma-media-bridge.service
+
+[Install]
+WantedBy=graphical-session.target

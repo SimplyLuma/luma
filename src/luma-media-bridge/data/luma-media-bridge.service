@@ -6,6 +6,13 @@ After=graphical-session.target
 # The login screen is a graphical session too, run by a transient greeter
 # user that has no players to bridge.
 ConditionEnvironment=XDG_SESSION_CLASS=user
+# Started by luma-media-bridge.path once Kodi is installed.
+ConditionPathExists=|/var/lib/flatpak/exports/share/applications/tv.kodi.Kodi.desktop
+ConditionPathExists=|%h/.local/share/flatpak/exports/share/applications/tv.kodi.Kodi.desktop
+ConditionPathExistsGlob=|/usr/share/applications/*[Kk]odi*.desktop
+ConditionPathExistsGlob=|%h/.local/share/applications/*[Kk]odi*.desktop
+ConditionPathExists=|%h/.var/app/tv.kodi.Kodi
+ConditionPathExists=|%h/.kodi
 
 [Service]
 ExecStart=/usr/libexec/luma-media-bridge
@@ -16,6 +23,3 @@ CPUWeight=10
 MemoryHigh=32M
 MemoryMax=64M
 NoNewPrivileges=yes
-
-[Install]
-WantedBy=graphical-session.target
