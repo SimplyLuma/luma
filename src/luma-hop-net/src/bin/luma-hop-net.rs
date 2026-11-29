@@ -3,7 +3,7 @@
 //!
 //!   luma-hop-net key     --key PATH
 //!   luma-hop-net serve   --key PATH --trust FILE [--rendezvous HOST:PORT --account HEX] [--port N]
-//!                        [--forward HOST:PORT|unix:PATH] [--no-port-mapping] [--no-relay]
+//!                        [--forward HOST:PORT|unix:PATH] [--no-port-mapping] [--no-relay] [--no-direct]
 //!   luma-hop-net dial    ... --peer HEX [--pings N] [--watch SECONDS]
 //!   luma-hop-net forward ... --peer HEX --listen 127.0.0.1:PORT [--status PATH]
 //!   luma-hop-net local   ...
@@ -71,6 +71,7 @@ async fn node(a: &Args) -> Node {
     }
     cfg.port_mapping = !a.flags.iter().any(|f| f == "no-port-mapping");
     cfg.relay = !a.flags.iter().any(|f| f == "no-relay");
+    cfg.direct = !a.flags.iter().any(|f| f == "no-direct");
     let trust = trust_from(a.opts.get("trust").map(PathBuf::from));
     Node::bind(id, trust, cfg).await.unwrap_or_else(|e| die(&format!("bind: {e}")))
 }

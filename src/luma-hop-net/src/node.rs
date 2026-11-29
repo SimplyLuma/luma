@@ -51,6 +51,11 @@ impl Default for Config {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Offer {
     v: u8,
+    /// Account tag; must match the receiver's (security.md N-1).
+    account: String,
+    /// 128-bit nonce; a repeat inside the validity window is refused.
+    nonce: String,
+    expires_ms: u64,
     /// offer | answer | update
     kind: String,
     session: String,
@@ -115,6 +120,8 @@ struct State {
     peers: HashMap<PeerKey, Peer>,
     pending: HashMap<[u8; 12], Pending>,
     next_virt: u32,
+    registered: Option<Instant>,
+    nonces: HashMap<String, u64>,
 }
 
 /// The route a connection takes right now, for the viewer readout.
@@ -465,7 +472,7 @@ fn send_offer(inner: &Inner, peer: &PeerKey, kind: &str) {
         let Some(s) = p.session else { return };
         p.last_offer = Some(Instant::now());
         (
-            Offer { v: 1, kind: kind.into(), session: hex::encode(s.id), key: hex::encode(s.key), ticket: hex::encode(s.ticket), time_ms: now_ms(), cands: cands.clone() },
+            Offer { v: 1, account: hex::encode(inner.cfg.account), nonce: hex::encode(keys::random::<16>()), expires_ms: now_ms() + SIGNAL_MAX_AGE_MS, kind: kind.into(), session: hex::encode(s.id), key: hex::encode(s.key), ticket: hex::encode(s.ticket), time_ms: now_ms(), cands: cands.clone() },
             cands,
         )
     };
@@ -488,8 +495,19 @@ fn on_signal(inner: &Inner, signal: &[u8]) {
         return;
     }
     let Ok(o) = serde_json::from_slice::<Offer>(&pt) else { return };
-    if o.v != 1 || now_ms().abs_diff(o.time_ms) > SIGNAL_MAX_AGE_MS {
+    // security.md N-1: right account, fresh (skew and expiry at most 60 s), nonce not seen before.
+    let now = now_ms();
+    if o.v != 1 || o.account != hex::encode(inner.cfg.account) || now.abs_diff(o.time_ms) > SIGNAL_MAX_AGE_MS || o.expires_ms < now || o.expires_ms > o.time_ms + SIGNAL_MAX_AGE_MS {
+        log::warn!("stale or foreign signal from {from} refused");
         return;
+    }
+    {
+        let mut st = inner.state.lock().unwrap();
+        st.nonces.retain(|_, exp| *exp >= now);
+        if st.nonces.insert(o.nonce.clone(), o.expires_ms).is_some() || o.nonce.len() != 32 {
+            log::warn!("replayed signal from {from} refused");
+            return;
+        }
     }
     let (Ok(id), Ok(key), Ok(ticket)) = (hex::decode(&o.session), hex::decode(&o.key), hex::decode(&o.ticket)) else { return };
     let (Ok(id), Ok(key), Ok(ticket)) = (<[u8; 16]>::try_from(id), <[u8; 32]>::try_from(key), <[u8; 16]>::try_from(ticket)) else { return };
@@ -514,7 +532,17 @@ fn on_signal(inner: &Inner, signal: &[u8]) {
                     s.answered = true;
                 }
             }
-            "update" if same => {}
+            "update" if same => {
+                // The peer left a network: its LAN addresses that are gone are dead now, not in 3.5 s.
+                let listed: Vec<SocketAddr> = o.cands.iter().map(|c| c.addr).collect();
+                let now = Instant::now();
+                for (a, path) in p.paths.iter_mut() {
+                    if path.route == RouteKind::Lan && !listed.contains(a) {
+                        path.last_ok = now.checked_sub(Duration::from_secs(3600));
+                    }
+                }
+                reselect(inner, p);
+            }
             _ => return,
         }
         let now = Instant::now();
@@ -580,7 +608,15 @@ fn on_check_request(inner: &Inner, from: SocketAddr, m: &Msg) {
         next: now,
     });
     let virt = p.virt;
-    inner.shared.map.write().unwrap().add(virt, from);
+    // The answering side has no route yet: a checked address that reaches us is good enough to answer the
+    // QUIC handshake on until its own checks pick the best one (else the first flight is dropped).
+    let answering = !s.initiator && p.selected.is_none();
+    if answering {
+        p.selected = Some(from);
+        inner.shared.map.write().unwrap().select(virt, from);
+    } else {
+        inner.shared.map.write().unwrap().add(virt, from);
+    }
     let resp = Msg::new(stun::CHECK, stun::CLASS_SUCCESS, m.txid).with(stun::ATTR_SESSION, s.id.to_vec()).with(stun::ATTR_XOR_MAPPED, stun::xor_addr(from, &m.txid)).add_mac(&s.key);
     inner.shared.send_raw(from, &resp.encode());
     if fresh {
@@ -611,6 +647,7 @@ fn on_response(inner: &Inner, from: SocketAddr, m: &Msg) {
                         log::info!("reflexive address {a}");
                     }
                     st.srflx = Some(a);
+                    st.registered = Some(Instant::now());
                 }
             } else {
                 log::warn!("rendezvous refused registration");
@@ -721,7 +758,11 @@ async fn tick_loop(w: Weak<Inner>) {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let Some(inner) = w.upgrade() else { return };
         let now = Instant::now();
-        if now.duration_since(last_register) > REGISTER_EVERY {
+        // Every 20 s once registered; every second until the rendezvous has answered (a lost first
+        // registration would otherwise leave this device unreachable for 20 s).
+        let registered = inner.state.lock().unwrap().registered.map(|t| now.duration_since(t) < REGISTER_EVERY + Duration::from_secs(5)).unwrap_or(false);
+        let every = if registered { REGISTER_EVERY } else { Duration::from_secs(1) };
+        if now.duration_since(last_register) > every {
             last_register = now;
             register(&inner);
         }
@@ -826,28 +867,39 @@ fn network_changed(inner: &Inner) {
     let peers: Vec<PeerKey> = {
         let mut st = inner.state.lock().unwrap();
         let now = Instant::now();
-        st.peers
-            .iter_mut()
-            .filter(|(_, p)| p.session.is_some() && p.conn.is_some())
-            .map(|(k, p)| {
-                // Probe every path again at once.
-                for path in p.paths.values_mut() {
-                    path.next = now;
+        let host: Vec<SocketAddr> = st.host.iter().map(|c| c.addr).collect();
+        let mut out = Vec::new();
+        for (k, p) in st.peers.iter_mut().filter(|(_, p)| p.session.is_some() && p.conn.is_some()) {
+            for (a, path) in p.paths.iter_mut() {
+                // Probe every path again at once; a LAN path on a prefix this device left is dead.
+                path.next = now;
+                if path.route == RouteKind::Lan && !host.iter().any(|h| same_prefix(h, a)) {
+                    path.last_ok = now.checked_sub(Duration::from_secs(3600));
                 }
-                *k
-            })
-            .collect()
+            }
+            reselect(inner, p);
+            out.push(*k);
+        }
+        out
     };
     for k in &peers {
         send_offer(inner, k, "update");
     }
 }
 
-/// Polls interface addresses every 2 s: on a change, re-gather and tell connected peers (route switch).
+fn same_prefix(a: &SocketAddr, b: &SocketAddr) -> bool {
+    match (a.ip(), b.ip()) {
+        (std::net::IpAddr::V4(x), std::net::IpAddr::V4(y)) => x.octets()[..3] == y.octets()[..3],
+        (std::net::IpAddr::V6(x), std::net::IpAddr::V6(y)) => x.segments()[..4] == y.segments()[..4],
+        _ => false,
+    }
+}
+
+/// Polls interface addresses every second: on a change, re-gather and tell connected peers (route switch).
 async fn watch_loop(w: Weak<Inner>) {
     let mut srflx = None;
     loop {
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
         let Some(inner) = w.upgrade() else { return };
         let changed = refresh_host(&inner);
         let s = inner.state.lock().unwrap().srflx;

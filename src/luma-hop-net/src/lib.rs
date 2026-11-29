@@ -7,6 +7,7 @@
 //! key and signed by the sender, through a rendezvous that can read neither.
 pub mod gather;
 pub mod keys;
+pub mod link;
 pub mod node;
 pub mod rendezvous;
 pub mod sock;

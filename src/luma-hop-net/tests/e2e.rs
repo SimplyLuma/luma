@@ -151,3 +151,25 @@ async fn direct_lan_dial_without_rendezvous() {
     let c = na.connect_direct(nb.key(), addr).await.unwrap();
     round_trip(&c).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn link_byte_stream() {
+    let _serial = SERIAL.lock().await;
+    let (a, b) = pair(true, 0).await;
+    let bk = b.key();
+    let server = tokio::spawn(async move {
+        let mut l = luma_hop_net::link::accept(&b).await.unwrap();
+        let mut buf = [0u8; 5];
+        l.stream.read_exact(&mut buf).await.unwrap();
+        l.stream.write_all(&buf).await.unwrap();
+        l.stream.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    });
+    let mut l = luma_hop_net::link::dial(&a, bk).await.unwrap();
+    l.stream.write_all(b"hello").await.unwrap();
+    let mut buf = [0u8; 5];
+    l.stream.read_exact(&mut buf).await.unwrap();
+    assert_eq!(&buf, b"hello");
+    assert!(l.route().is_some());
+    server.await.unwrap();
+}
