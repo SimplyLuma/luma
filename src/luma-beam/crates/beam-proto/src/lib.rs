@@ -48,6 +48,10 @@ pub mod capability {
 pub fn encode(msg: &Message) -> Vec<u8> {
     let mut out = Vec::with_capacity(64);
     varint::write(msg.type_key(), &mut out);
+    if let Message::VideoFragment(f) = msg {
+        f.write(&mut out);
+        return out;
+    }
     ciborium::into_writer(&msg.to_value(), &mut out).expect("CBOR into Vec cannot fail");
     out
 }
@@ -56,6 +60,9 @@ pub fn encode(msg: &Message) -> Vec<u8> {
 /// carries a single message, such as a video frame).
 pub fn decode(buf: &[u8]) -> Result<Message, Error> {
     let (key, n) = varint::read(buf)?;
+    if key == key::VIDEO_FRAGMENT {
+        return Fragment::read(&buf[n..]).map(Message::VideoFragment);
+    }
     let value: ciborium::Value =
         ciborium::from_reader(&buf[n..]).map_err(|e| Error::Cbor(e.to_string()))?;
     Message::from_value(key, &value)
@@ -88,6 +95,9 @@ impl StreamDecoder {
             Err(Error::Truncated) => return Ok(None),
             Err(e) => return Err(e),
         };
+        if key == key::VIDEO_FRAGMENT {
+            return Err(Error::Schema("video fragments travel only as datagrams"));
+        }
         let Some(len) = cbor_item_len(&self.buf[n..])? else {
             return Ok(None);
         };

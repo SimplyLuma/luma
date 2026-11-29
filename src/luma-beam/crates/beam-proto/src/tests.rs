@@ -217,3 +217,24 @@ fn datagram_eligibility() {
     assert!(Message::AudioFrame { encoding_id: 1, start_time: 0, payload: vec![], duration: None }.datagram_ok());
     assert!(!Message::KeyframeRequest { session_id: 1, encoding_id: 1, last_decoded: None }.datagram_ok());
 }
+
+#[test]
+fn fragments_split_and_round_trip() {
+    let au: Vec<u8> = (0..5000u32).map(|i| i as u8).collect();
+    let frags = Fragment::split(7, 900, false, 1, &au, 1200);
+    assert_eq!(frags.len(), 5000usize.div_ceil(1200 - FRAGMENT_HEADER - 2));
+    let mut joined = Vec::new();
+    for f in &frags {
+        let wire = encode(&Message::VideoFragment(f.clone()));
+        assert!(wire.len() <= 1200);
+        match decode(&wire).unwrap() {
+            Message::VideoFragment(g) => {
+                assert_eq!(&g, f);
+                joined.extend_from_slice(&g.payload);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(joined, au);
+    assert!(Fragment::read(&[0; 10]).is_err());
+}

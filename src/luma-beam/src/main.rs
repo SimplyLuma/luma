@@ -11,7 +11,7 @@ use beam_media::video_recv::Sink;
 use beam_proto::{input_class, Input, Mode, Resolution};
 use beam_transport::quic;
 use luma_beam::session::receiver::{self, ReceiverOptions};
-use luma_beam::session::sender::{self, InputSink, SenderOptions, SourceSpec};
+use luma_beam::session::sender::{self, Carriage, InputSink, SenderOptions, SourceSpec};
 
 const USAGE: &str = "usage:
   luma-beam probe
@@ -22,7 +22,7 @@ const USAGE: &str = "usage:
 sender options:
   --source test|monitor|window|virtual  --mode mirror|extend|window|stage  --codecs hevc,h264
   --encoder NAME  --sw-only|--hw-only  --size WxH  --fps N  --bitrate N[k|M]  --fixed-bitrate
-  --audio test|system|none  --duration SECONDS  --max-inflight N  --deadline-ms N  --allow-input  -q
+  --audio test|system|none  --duration SECONDS  --carriage streams|datagrams  --max-inflight N  --deadline-ms N  --allow-input  -q
 ";
 
 struct Args(Vec<String>);
@@ -135,6 +135,11 @@ fn sender_options(a: &mut Args) -> anyhow::Result<(SenderOptions, f64)> {
         adaptive: !a.flag("--fixed-bitrate"),
         audio,
         duration: a.value("--duration")?.map(|v| v.parse::<f64>()).transpose()?.map(Duration::from_secs_f64),
+        carriage: match a.value("--carriage")?.as_deref().unwrap_or("streams") {
+            "streams" => Carriage::Streams,
+            "datagrams" => Carriage::Datagrams,
+            c => bail!("unknown carriage {c}"),
+        },
         max_inflight: a.value("--max-inflight")?.map(|v| v.parse()).transpose()?.unwrap_or(6),
         deadline: Duration::from_millis(a.value("--deadline-ms")?.map(|v| v.parse()).transpose()?.unwrap_or(250)),
         input_offered: if a.flag("--allow-input") {

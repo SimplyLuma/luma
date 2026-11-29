@@ -46,6 +46,79 @@ pub mod key {
     pub const END_EVENT: u64 = 14120;
     pub const WINDOW_EVENT: u64 = 14121;
     pub const STAGE_STATE_EVENT: u64 = 14122;
+    /// Binary, not CBOR: see `Fragment`.
+    pub const VIDEO_FRAGMENT: u64 = 14123;
+}
+
+/// One datagram's share of a delta video frame (protocol.md "Video
+/// carriage"). Header after the type key, big-endian: sequence number (8),
+/// start time (8), fragment index (2), fragment count (2), flags (1, bit 0
+/// keyframe), encoding id (1); the rest of the datagram is payload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fragment {
+    pub sequence_number: u64,
+    pub start_time: u64,
+    pub index: u16,
+    pub count: u16,
+    pub keyframe: bool,
+    pub encoding_id: u8,
+    pub payload: Vec<u8>,
+}
+
+pub const FRAGMENT_HEADER: usize = 22;
+
+impl Fragment {
+    pub fn write(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.sequence_number.to_be_bytes());
+        out.extend_from_slice(&self.start_time.to_be_bytes());
+        out.extend_from_slice(&self.index.to_be_bytes());
+        out.extend_from_slice(&self.count.to_be_bytes());
+        out.push(self.keyframe as u8);
+        out.push(self.encoding_id);
+        out.extend_from_slice(&self.payload);
+    }
+
+    pub fn read(b: &[u8]) -> Result<Self, Error> {
+        if b.len() < FRAGMENT_HEADER {
+            return Err(Error::Truncated);
+        }
+        let u64_at = |i: usize| u64::from_be_bytes(b[i..i + 8].try_into().unwrap());
+        let u16_at = |i: usize| u16::from_be_bytes(b[i..i + 2].try_into().unwrap());
+        let f = Self {
+            sequence_number: u64_at(0),
+            start_time: u64_at(8),
+            index: u16_at(16),
+            count: u16_at(18),
+            keyframe: b[20] & 1 == 1,
+            encoding_id: b[21],
+            payload: b[FRAGMENT_HEADER..].to_vec(),
+        };
+        if f.count == 0 || f.index >= f.count {
+            return Err(Error::Schema("fragment index"));
+        }
+        Ok(f)
+    }
+
+    /// Split an access unit into fragments that fit `max_datagram` bytes
+    /// including the type key.
+    pub fn split(seq: u64, start_time: u64, keyframe: bool, encoding_id: u8, au: &[u8], max_datagram: usize) -> Vec<Self> {
+        let room = max_datagram.saturating_sub(FRAGMENT_HEADER + 2).max(1);
+        let chunks: Vec<&[u8]> = if au.is_empty() { vec![&[][..]] } else { au.chunks(room).collect() };
+        let count = chunks.len().min(u16::MAX as usize) as u16;
+        chunks
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| Self {
+                sequence_number: seq,
+                start_time,
+                index: i as u16,
+                count,
+                keyframe,
+                encoding_id,
+                payload: c.to_vec(),
+            })
+            .collect()
+    }
 }
 
 /// OSP `result`.
@@ -354,6 +427,7 @@ pub enum Message {
     EndEvent { session_id: u64, reason: u64, message: Option<String> },
     WindowEvent { session_id: u64, width: u64, height: u64, title: Option<String> },
     StageStateEvent { session_id: u64, slide: u64, slide_count: Option<u64> },
+    VideoFragment(Fragment),
 }
 
 fn res_v(r: &Resolution) -> Value {
@@ -669,6 +743,7 @@ impl Message {
             Self::EndEvent { .. } => END_EVENT,
             Self::WindowEvent { .. } => WINDOW_EVENT,
             Self::StageStateEvent { .. } => STAGE_STATE_EVENT,
+            Self::VideoFragment(_) => VIDEO_FRAGMENT,
         }
     }
 
@@ -878,6 +953,7 @@ impl Message {
                 .put(1, *slide)
                 .opt(2, *slide_count)
                 .build(),
+            Self::VideoFragment(_) => unreachable!("fragments are binary; encode() writes them"),
         }
     }
 
@@ -1095,6 +1171,7 @@ impl Message {
                 | Self::NetworkFeedback { .. }
                 | Self::InputEvent { input: Input::PointerMotion { .. }, .. }
                 | Self::InputEvent { input: Input::Touch { phase: 1, .. }, .. }
+                | Self::VideoFragment(_)
         )
     }
 }

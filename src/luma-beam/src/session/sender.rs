@@ -21,6 +21,15 @@ pub enum SourceSpec {
     Portal(CaptureKind),
 }
 
+/// How video frames travel (protocol.md "Video carriage").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carriage {
+    /// Every frame on its own QUIC stream (OSP).
+    Streams,
+    /// Delta frames as datagram fragments, keyframes on streams.
+    Datagrams,
+}
+
 pub trait InputSink: Send {
     fn input(&mut self, input: &Input);
 }
@@ -43,6 +52,7 @@ pub struct SenderOptions {
     pub adaptive: bool,
     pub audio: Option<AudioSource>,
     pub duration: Option<Duration>,
+    pub carriage: Carriage,
     pub max_inflight: usize,
     pub deadline: Duration,
     pub input_offered: u64,
@@ -370,6 +380,21 @@ async fn run_inner<C: Connection>(
                 }
                 skipping = false;
                 encode_us_sum += frame.encode_us;
+                if opts.carriage == Carriage::Datagrams && !frame.keyframe {
+                    if let Some(max) = conn.max_datagram_size() {
+                        let start_time = frame.capture_us.saturating_sub(epoch) * 9 / 100;
+                        let mut ok = true;
+                        for f in Fragment::split(seq, start_time, false, VIDEO_ENCODING as u8, &frame.data, max) {
+                            if conn.send_datagram(bytes::Bytes::from(encode(&Message::VideoFragment(f)))).is_err() {
+                                ok = false;
+                            }
+                        }
+                        seq += 1;
+                        sent_this_sec += 1;
+                        if ok { report.frames_sent += 1; } else { report.frames_dropped += 1; local_drops += 1; }
+                        continue;
+                    }
+                }
                 let start_time = frame.capture_us.saturating_sub(epoch) * 9 / 100;
                 let msg = Message::VideoFrame {
                     encoding_id: VIDEO_ENCODING,

@@ -8,9 +8,13 @@ use beam_media::video_recv::Sink;
 use beam_proto::{input_class, Input, Mode};
 use beam_transport::quic;
 use luma_beam::session::receiver::{self, ReceiverOptions};
-use luma_beam::session::sender::{self, InputSink, SenderOptions, SourceSpec};
+use luma_beam::session::sender::{self, Carriage, InputSink, SenderOptions, SourceSpec};
 
 fn sender_opts(codec: Codec, seconds: f64, input: bool) -> SenderOptions {
+    sender_opts_with(codec, seconds, input, Carriage::Streams)
+}
+
+fn sender_opts_with(codec: Codec, seconds: f64, input: bool, carriage: Carriage) -> SenderOptions {
     SenderOptions {
         name: "test-sender".into(),
         mode: Mode::Mirror,
@@ -28,6 +32,7 @@ fn sender_opts(codec: Codec, seconds: f64, input: bool) -> SenderOptions {
         adaptive: true,
         audio: None,
         duration: Some(Duration::from_secs_f64(seconds)),
+        carriage,
         max_inflight: 6,
         deadline: Duration::from_millis(250),
         input_offered: if input { input_class::POINTER | input_class::KEYBOARD } else { 0 },
@@ -70,6 +75,15 @@ fn software_pair() -> Option<Codec> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mirror_over_loopback_quic() {
+    mirror(Carriage::Streams).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mirror_over_loopback_datagrams() {
+    mirror(Carriage::Datagrams).await;
+}
+
+async fn mirror(carriage: Carriage) {
     let Some(codec) = software_pair() else {
         eprintln!("skipped: no software encoder and decoder pair");
         return;
@@ -83,7 +97,7 @@ async fn mirror_over_loopback_quic() {
     });
     let conn = quic::connect(addr, beam_proto::ALPN, Some(fp)).await.unwrap();
     let inputs = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let s = sender::run(conn, sender_opts(codec, 4.0, true), Some(Box::new(Count(inputs.clone())))).await.unwrap();
+    let s = sender::run(conn, sender_opts_with(codec, 4.0, true, carriage), Some(Box::new(Count(inputs.clone())))).await.unwrap();
     let r = rx.await.unwrap().unwrap();
     eprintln!("{}", r.summary("test", 0.0));
 

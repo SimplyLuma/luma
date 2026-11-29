@@ -38,6 +38,14 @@ pub struct ReceiverOptions {
     pub warmup: Duration,
 }
 
+struct Assembly {
+    parts: Vec<Option<Vec<u8>>>,
+    got: u16,
+    start_time: u64,
+    key: bool,
+    first: Instant,
+}
+
 struct Pending {
     payload: Vec<u8>,
     capture_us: u64,
@@ -64,6 +72,7 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
 
     // Ordering state for video frames, which arrive on independent streams.
     let mut reorder: BTreeMap<u64, Pending> = BTreeMap::new();
+    let mut assembly: std::collections::HashMap<u64, Assembly> = std::collections::HashMap::new();
     let mut expected: Option<u64> = None;
     let mut waiting_key = true;
     let mut gap_since: Option<Instant> = None;
@@ -106,6 +115,31 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                 ctl.send(&Message::KeyframeRequest { session_id, encoding_id: 1, last_decoded: expected.map(|e| e.saturating_sub(1)) }).await?;
             }
         };
+    }
+
+    macro_rules! on_frame {
+        ($seq:expr, $start_time:expr, $key:expr, $payload:expr, $at:expr) => {{
+            let (seq, start_time, key, payload, at_us): (u64, u64, bool, Vec<u8>, u64) = ($seq, $start_time, $key, $payload, $at);
+            let capture_us = epoch + start_time * 100 / 9;
+            report.frames_received += 1;
+            report.bytes += payload.len() as u64;
+            iv_frames += 1;
+            iv_bytes += payload.len() as u64;
+            highest = highest.max(seq);
+            if clock.ready() {
+                let owd = at_us as i64 - clock.to_local(capture_us) as i64;
+                iv_owd.push(owd);
+                report.network.push(owd.max(0) as u64);
+            }
+            arrivals.insert(capture_us, at_us);
+            if arrivals.len() > 600 { arrivals.retain(|c, _| *c + 5_000_000 > capture_us); }
+            let exp = *expected.get_or_insert(seq);
+            if seq < exp {
+                report.frames_late += 1;
+            } else {
+                reorder.insert(seq, Pending { payload, capture_us, key });
+            }
+        }};
     }
 
     loop {
@@ -210,25 +244,32 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                         started = Some(Instant::now());
                     }
                     Message::VideoFrame { sequence_number: seq, depends_on, start_time, payload, .. } => {
-                        let capture_us = epoch + start_time * 100 / 9;
-                        report.frames_received += 1;
-                        report.bytes += payload.len() as u64;
-                        iv_frames += 1;
-                        iv_bytes += payload.len() as u64;
-                        highest = highest.max(seq);
-                        if clock.ready() {
-                            let owd = inc.at_us as i64 - clock.to_local(capture_us) as i64;
-                            iv_owd.push(owd);
-                            report.network.push(owd.max(0) as u64);
+                        on_frame!(seq, start_time, depends_on.is_empty(), payload, inc.at_us);
+                    }
+                    Message::VideoFragment(f) => {
+                        let seq = f.sequence_number;
+                        if expected.is_some_and(|e| seq < e) {
+                            continue;
                         }
-                        arrivals.insert(capture_us, inc.at_us);
-                        if arrivals.len() > 600 { arrivals.retain(|c, _| *c + 5_000_000 > capture_us); }
-                        let key = depends_on.is_empty();
-                        let exp = *expected.get_or_insert(seq);
-                        if seq < exp {
-                            report.frames_late += 1;
-                        } else {
-                            reorder.insert(seq, Pending { payload, capture_us, key });
+                        let a = assembly.entry(seq).or_insert_with(|| Assembly {
+                            parts: vec![None; f.count as usize],
+                            got: 0,
+                            start_time: f.start_time,
+                            key: f.keyframe,
+                            first: Instant::now(),
+                        });
+                        if let Some(slot) = a.parts.get_mut(f.index as usize) {
+                            if slot.is_none() {
+                                *slot = Some(f.payload);
+                                a.got += 1;
+                            }
+                        }
+                        if a.got as usize == a.parts.len() {
+                            let a = assembly.remove(&seq).expect("present");
+                            let payload: Vec<u8> = a.parts.into_iter().flatten().flatten().collect();
+                            on_frame!(seq, a.start_time, a.key, payload, inc.at_us);
+                        } else if assembly.len() > 64 {
+                            assembly.retain(|_, a| a.first.elapsed() < Duration::from_secs(1));
                         }
                     }
                     Message::AudioFrame { payload, .. } => {
