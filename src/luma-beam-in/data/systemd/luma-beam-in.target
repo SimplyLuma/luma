@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Beam cast-in bridges
+Documentation=file:///usr/share/doc/luma-beam-in/README.md
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Install]
+WantedBy=graphical-session.target

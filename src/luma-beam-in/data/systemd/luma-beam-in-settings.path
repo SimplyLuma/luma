@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Watch Beam receiver settings
+PartOf=graphical-session.target
+
+[Path]
+PathChanged=/etc/luma/beam/receiver.conf
+PathChanged=%h/.config/luma/beam/receiver.conf
+PathChanged=%h/.config/dconf/user
+
+[Install]
+WantedBy=graphical-session.target

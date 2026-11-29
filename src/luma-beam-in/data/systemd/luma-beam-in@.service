@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Beam cast-in bridge (%i)
+Documentation=file:///usr/share/doc/luma-beam-in/README.md
+PartOf=luma-beam-in.target
+After=graphical-session.target pipewire.service wireplumber.service
+
+[Service]
+ExecCondition=/usr/libexec/luma-beam-in/luma-beam-in allow %i
+ExecStart=/usr/libexec/luma-beam-in/luma-beam-in exec %i
+StateDirectory=luma-beam-in
+Restart=on-failure
+RestartSec=5
+Slice=app.slice
+# A bridge is a separate process given the network, the display and audio
+# sockets, and its own state directory: never the session bus, keys or home
+# (ADR-059 section 6).
+UnsetEnvironment=DBUS_SESSION_BUS_ADDRESS
+InaccessiblePaths=-%t/bus -%t/keyring -%t/gnupg -%t/gcr -%t/systemd -%t/flatpak-helper
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Show Beam cast-in bridge codes and sessions
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-beam-in/luma-beam-in notify
