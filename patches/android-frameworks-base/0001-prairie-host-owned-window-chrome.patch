@@ -63,8 +63,8 @@ index 6b7ca421f5ed..5f1faa9813fb 100644
      public boolean resizeTask(int taskId, Rect bounds, int resizeMode) {
          enforceTaskPermission("resizeTask()");
 +        final boolean lumaHostResize = Binder.getCallingUid() == Process.SYSTEM_UID
-+                && SystemProperties.getBoolean("ro.luma.host_window_chrome", false)
-+                && !"handheld".equals(SystemProperties.get("persist.luma.device_class", "desktop"));
++                && SystemProperties.getBoolean("ro.luma.host_window_chrome", false);
++        // Handheld fills each app by resizing its task as well (hardware 0021).
          final long ident = Binder.clearCallingIdentity();
          try {
              synchronized (mGlobalLock) {
