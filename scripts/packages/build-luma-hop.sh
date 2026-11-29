@@ -24,7 +24,7 @@ install -m 0755 "$repo_root/scripts/packages/build-luma-hop-source.sh" \
 install -m 0644 "$repo_root/packaging/rpm/luma-hop.spec" "$rpmbuild_dir/SPECS/"
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" "$rpmbuild_dir" "$builder_container" '
   set -euo pipefail
-  dnf5 -q -y install cargo rust gcc pam-devel systemd-rpm-macros rpm-build
+  dnf5 -q -y install cargo rust gcc systemd-rpm-macros rpm-build
   source-repo/scripts/packages/build-luma-hop-source.sh "$PWD/SOURCES/luma-hop.tar.gz"
   rpmbuild -ba --define "_topdir $PWD" SPECS/luma-hop.spec
 '

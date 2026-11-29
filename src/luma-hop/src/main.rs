@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! luma-hop: remote access to a person's own Luma devices.
 //!
-//!   luma-hop daemon            session service: org.projectluma.Hop1; serves Hop while allow-incoming is on
+//!   luma-hop daemon            session service: org.projectluma.Hop1; serves Hop while HopAuth1.Enabled is on
 //!   luma-hop view <device>     open a Hop window into a device (password prompt on the terminal for now)
 //!   luma-hop peers             devices that offer Hop
 //!   luma-hop key               this device's Hop public key (hex)
+mod auth;
 mod grd;
 mod host;
 mod keys;
@@ -55,10 +56,10 @@ async fn main() {
     }
 }
 
+/// Incoming Hop is on: luma-hop-auth's admin-gated switch, for this account (security.md O-2).
 async fn allowed() -> bool {
-    if std::env::var_os("LUMA_HOP_ALLOW").is_some_and(|v| v == "1") { return true; }
-    tokio::process::Command::new("gsettings").args(["get", "org.projectluma.hop", "allow-incoming"]).output().await
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "true").unwrap_or(false)
+    let system = zbus::Connection::system().await.ok();
+    auth::enabled(system.as_ref()).await
 }
 
 async fn daemon() -> i32 {
@@ -93,7 +94,7 @@ async fn daemon() -> i32 {
     }
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
     if !allow {
-        eprintln!("luma-hop: incoming Hop is off (org.projectluma.hop allow-incoming)");
+        eprintln!("luma-hop: incoming Hop is off (Settings › Sync › Hop, org.projectluma.HopAuth1.Enabled)");
         tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {}, _ = wait_allowed() => { return 75; } }
         return 0;
     }
@@ -120,7 +121,7 @@ async fn daemon() -> i32 {
                 let Ok((tcp, addr)) = r else { continue };
                 let _ = tcp.set_nodelay(true);
                 let fd = std::os::fd::AsRawFd::as_raw_fd(&tcp);
-                let (acceptor, dir, state, bus) = (acceptor.clone(), dir.clone(), state.clone(), bus.clone());
+                let (acceptor, dir, state) = (acceptor.clone(), dir.clone(), state.clone());
                 tokio::spawn(async move {
                     let Ok(Ok(tls)) = tokio::time::timeout(std::time::Duration::from_secs(10), acceptor.accept(tcp)).await else {
                         host::audit(&format!("refused a handshake from {addr}"));
@@ -128,7 +129,7 @@ async fn daemon() -> i32 {
                     };
                     let Some(peer) = tls::peer_key(tls.get_ref().1.peer_certificates()).and_then(|k| dir.by_key(&k)) else { return };
                     let rtt: Box<dyn Fn() -> Option<f64> + Send + Sync> = Box::new(move || transport::tcp_rtt(fd));
-                    host::serve(state, Some(bus), peer, transport::Route::Local, tls, Some(rtt)).await;
+                    host::serve(state, peer, transport::Route::Local, tls, Some(rtt)).await;
                 });
             }
         }
@@ -148,10 +149,27 @@ async fn withdraw(bus: &zbus::Connection) {
                             "WithdrawHopOffer", &()).await;
 }
 
+/// Wait until the switch reads `want`: on HopAuth1's PropertiesChanged, and every 30 s (it exits when idle).
 async fn watch(want: bool) {
+    use futures_util::StreamExt;
+    let system = zbus::Connection::system().await.ok();
+    let mut changes = match &system {
+        Some(bus) => {
+            let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.freedesktop.DBus.Properties")
+                .and_then(|b| b.member("PropertiesChanged")).and_then(|b| b.path("/org/projectluma/HopAuth1")).map(|b| b.build());
+            match rule { Ok(r) => zbus::MessageStream::for_match_rule(r, bus, None).await.ok(), Err(_) => None }
+        }
+        None => None,
+    };
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+    tick.tick().await;
     loop {
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        if allowed().await == want { return; }
+        let ended = match &mut changes {
+            Some(s) => tokio::select! { r = s.next() => r.is_none(), _ = tick.tick() => false },
+            None => { tick.tick().await; false }
+        };
+        if ended { changes = None; }
+        if auth::enabled(system.as_ref()).await == want { return; }
     }
 }
 async fn wait_allowed() { watch(true).await }

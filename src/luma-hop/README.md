@@ -10,11 +10,11 @@ remote routes of `luma-hop-net`) from anywhere. API: `docs/hop/api.md`.
    only the key the account published for that device in Connect Sync's `hop`
    zone (sealed to the members, signed by the device's identity key). The key
    itself lives in the login keyring.
-2. Inside the tunnel the host asks for proof of the person: approval on the
-   host when someone is at it (unlocked, input in the last five minutes),
-   otherwise this account's password, checked on the host by
-   `/usr/libexec/luma-hop-auth` through PAM service `luma-hop`. Five failures
-   from one device in 15 minutes lock it out for 15 minutes.
+2. Inside the tunnel the host asks for this account's password on every
+   connection and hands it to luma-hop-auth (`/run/luma-hop/auth.sock`,
+   docs/hop/security.md P-3), which checks it, keeps the persistent lockout and
+   pause (L-1), and unlocks a locked session. When someone is at the host,
+   they also allow it (A-1; default Deny after 30 s).
 3. The host sets fresh random RDP credentials in gnome-remote-desktop (login
    keyring, through grdctl), sends them and grd's certificate fingerprint into
    the tunnel, and splices the tunnel to grd's unix socket
@@ -25,7 +25,8 @@ remote routes of `luma-hop-net`) from anywhere. API: `docs/hop/api.md`.
    clipboard and dynamic resolution, and the certificate pinned.
 
 grd never listens on the network while Hop runs it, and nothing is served until
-`org.projectluma.hop allow-incoming` is true ("Allow my devices to Hop in").
+"Allow my devices to Hop in" is on for this account (luma-hop-auth's
+admin-gated switch, `org.projectluma.HopAuth1.Enabled` on the system bus).
 
 ## Development without Connect
 
