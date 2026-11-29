@@ -11,7 +11,7 @@
 # Nothing else is bundled; the tests' sample media are not installed.
 %global pypi_name miniaudio
 
-Name:           python-%{pypi_name}
+Name:           python-miniaudio
 Version:        1.73
 Release:        1.luma.1%{?dist}
 Summary:        Python bindings for the miniaudio audio library and decoders
@@ -36,12 +36,12 @@ and conversion, and decoding of WAV, FLAC, MP3 and Ogg Vorbis.}
 
 %description %{_description}
 
-%package -n     python3-%{pypi_name}
+%package -n     python3-miniaudio
 Summary:        %{summary}
 Provides:       bundled(miniaudio) = 0.11.26
 Provides:       bundled(stb_vorbis) = 1.22
 
-%description -n python3-%{pypi_name} %{_description}
+%description -n python3-miniaudio %{_description}
 
 %prep
 %autosetup -n %{pypi_name}-%{version}
@@ -61,7 +61,7 @@ export CFLAGS="%{optflags}"
 %pyproject_check_import
 %pytest -v tests
 
-%files -n python3-%{pypi_name} -f %{pyproject_files}
+%files -n python3-miniaudio -f %{pyproject_files}
 %doc README.md
 
 %changelog

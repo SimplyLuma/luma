@@ -8,7 +8,7 @@
 # License: BSD 3-Clause License. Pure Python; nothing bundled.
 %global pypi_name srptools
 
-Name:           python-%{pypi_name}
+Name:           python-srptools
 Version:        1.0.1
 Release:        1.luma.1%{?dist}
 Summary:        Secure Remote Password (SRP-6a) protocol implementation
@@ -31,10 +31,10 @@ and server session API.}
 
 %description %{_description}
 
-%package -n     python3-%{pypi_name}
+%package -n     python3-srptools
 Summary:        %{summary}
 
-%description -n python3-%{pypi_name} %{_description}
+%description -n python3-srptools %{_description}
 
 %prep
 %autosetup -n %{pypi_name}-%{version}
@@ -52,7 +52,7 @@ rm %{buildroot}%{_bindir}/srptools
 %pyproject_check_import -e srptools.cli
 %pytest -v tests
 
-%files -n python3-%{pypi_name} -f %{pyproject_files}
+%files -n python3-srptools -f %{pyproject_files}
 %doc README.rst CHANGELOG
 
 %changelog

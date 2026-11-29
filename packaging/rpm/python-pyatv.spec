@@ -18,7 +18,7 @@
 # against them in %%check.
 %global pypi_name pyatv
 
-Name:           python-%{pypi_name}
+Name:           python-pyatv
 Version:        0.18.0
 Release:        1.luma.1%{?dist}
 Summary:        Client library for AirPlay receivers and Apple TV
@@ -58,10 +58,10 @@ over RAOP and AirPlay 2, remote control and now-playing metadata.}
 
 %description %{_description}
 
-%package -n     python3-%{pypi_name}
+%package -n     python3-pyatv
 Summary:        %{summary}
 
-%description -n python3-%{pypi_name} %{_description}
+%description -n python3-pyatv %{_description}
 
 %prep
 %autosetup -n %{pypi_name}-%{version}
@@ -81,7 +81,7 @@ grep -qx 'protobuf==3.19.0' base_versions.txt && grep -qx 'zeroconf==0.118.0' ba
 %pyproject_check_import
 %pytest -v -p no:cacheprovider tests
 
-%files -n python3-%{pypi_name} -f %{pyproject_files}
+%files -n python3-pyatv -f %{pyproject_files}
 %doc README.md CHANGES.md
 %{_bindir}/atvlog
 %{_bindir}/atvproxy

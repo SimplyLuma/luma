@@ -10,7 +10,7 @@
 %global pypi_name chacha20poly1305-reuseable
 %global module_name chacha20poly1305_reuseable
 
-Name:           python-%{pypi_name}
+Name:           python-chacha20poly1305-reuseable
 Version:        0.13.2
 Release:        1.luma.1%{?dist}
 Summary:        Reusable ChaCha20Poly1305 AEAD for asyncio
@@ -32,10 +32,10 @@ reused across asyncio tasks. It is cryptography's ChaCha20Poly1305.}
 
 %description %{_description}
 
-%package -n     python3-%{pypi_name}
+%package -n     python3-chacha20poly1305-reuseable
 Summary:        %{summary}
 
-%description -n python3-%{pypi_name} %{_description}
+%description -n python3-chacha20poly1305-reuseable %{_description}
 
 %prep
 %autosetup -n %{module_name}-%{version}
@@ -62,7 +62,7 @@ assert sealed[-16:].hex() == "1ae10b594f09e26a7e902ecbd0600691", sealed[-16:].he
 assert ChaCha20Poly1305Reusable(key).decrypt(nonce, sealed, aad) == text
 EOF
 
-%files -n python3-%{pypi_name} -f %{pyproject_files}
+%files -n python3-chacha20poly1305-reuseable -f %{pyproject_files}
 %doc README.md
 
 %changelog

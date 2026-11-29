@@ -8,7 +8,7 @@
 # nothing bundled.
 %global pypi_name tinytag
 
-Name:           python-%{pypi_name}
+Name:           python-tinytag
 Version:        2.3.2
 Release:        1.luma.1%{?dist}
 Summary:        Read audio file metadata
@@ -27,10 +27,10 @@ sample rate) of MP3, M4A, WAVE, OGG, FLAC, WMA and AIFF files, in pure Python.}
 
 %description %{_description}
 
-%package -n     python3-%{pypi_name}
+%package -n     python3-tinytag
 Summary:        %{summary}
 
-%description -n python3-%{pypi_name} %{_description}
+%description -n python3-tinytag %{_description}
 
 %prep
 %autosetup -n %{pypi_name}-%{version}
@@ -57,7 +57,7 @@ with tempfile.NamedTemporaryFile(suffix=".wav") as f:
     assert abs(tag.duration - 2.0) < 0.01, tag.duration
 EOF
 
-%files -n python3-%{pypi_name} -f %{pyproject_files}
+%files -n python3-tinytag -f %{pyproject_files}
 %doc README.md
 
 %changelog
