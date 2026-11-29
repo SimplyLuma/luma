@@ -44,6 +44,7 @@ The first commit vendors core_lib unchanged (minus TypeScript bindings and npm f
 whole Luma diff:
 
 - `set_device_identity(name, type)`: announce the Hand device name and kind instead of the hostname and "Laptop".
+- Report a peer's refusal (reject, no space, unsupported, timed out) as `Rejected`, not `Disconnected`.
 - `build.rs`: drop the TypeScript `bindings/index.ts` generation (wrote into the source tree).
 - Remove the demo `core_bin`. Built with `default-features = false`: no BLE (BlueZ over D-Bus is outside the
   bridge sandbox), so reach is LAN mDNS (`_FC9F5ED42C8A._tcp`) only.
@@ -53,4 +54,6 @@ whole Luma diff:
 - LAN only: no BLE advertisement, no Wi-Fi Direct or hotspot upgrade yet. Android devices must be on the same
   network with Quick Share visibility set to Everyone (or the Luma device sharing to them).
 - Sending text is not supported (rqs_lib sends files only); the bridge answers such a send with `failed`.
-- Incoming peers carry no stable endpoint id in rqs_lib's metadata, so offers use `quickshare:<sender name>`.
+- rqs_lib keys discovered peers by `ip:port` and gives incoming offers no endpoint id, so peer ids are
+  `quickshare:<ip:port>` (discovered) and `quickshare:<sender name>` (offers); the host merges by address and name.
+- Tested bridge to bridge (two network namespaces, 3 MiB file byte-exact, decline); not yet against Android.

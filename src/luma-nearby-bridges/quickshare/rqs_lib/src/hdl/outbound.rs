@@ -917,7 +917,7 @@ impl OutboundRequest {
                 );
                 self.update_state(
                     |e| {
-                        e.state = State::Disconnected;
+                        e.state = State::Rejected;
                     },
                     true,
                 )

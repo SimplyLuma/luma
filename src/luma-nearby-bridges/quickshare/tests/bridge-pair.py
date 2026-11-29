@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Two bridges on one LAN: B discovers A, sends a file, A's host accepts, checks bytes. Usage: bridge-pair.py <binary>"""
-import json, os, subprocess, sys, tempfile, threading, queue, time, hashlib
+"""Two bridges on one LAN: B discovers A, sends a file, A's host accepts, checks bytes. Usage: bridge-pair.py <binary>
+
+Quick Share ignores peers on its own IP, so each bridge needs its own address: set BRIDGE_WRAP to a command
+prefix that starts it in its own network namespace (e.g. a podman run), with TMPDIR visible at the same path."""
+import json, os, shlex, subprocess, sys, tempfile, threading, queue, time, hashlib
 
 binary = sys.argv[1]
 root = tempfile.mkdtemp()
 
 def bridge(tag, name):
     staging = os.path.join(root, tag); os.mkdir(staging, 0o700)
-    p = subprocess.Popen([binary, "--staging", staging], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    p = subprocess.Popen(shlex.split(os.environ.get("BRIDGE_WRAP", "")) + [binary, "--staging", staging], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=open(os.path.join(root, tag + ".log"), "w"), text=True, bufsize=1)
     q = queue.Queue()
     threading.Thread(target=lambda: [q.put(json.loads(l)) for l in p.stdout], daemon=True).start()
@@ -30,7 +33,7 @@ pa, qa, sa, sta = bridge("a", "Pair A")
 pb, qb, sb, stb = bridge("b", "Pair B")
 sa({"op": "start", "v": 1, "name": "Pair A", "kind": "computer", "receive": True})
 sb({"op": "start", "v": 1, "name": "Pair B", "kind": "phone", "receive": False})
-wait(qa, lambda e: e.get("ev") == "ready", "ready A"); wait(qb, lambda e: e.get("ev") == "ready", "ready B")
+wait(qa, lambda e: e.get("ev") == "ready", "ready A", 180); wait(qb, lambda e: e.get("ev") == "ready", "ready B", 180)
 sb({"op": "discover", "on": True})
 peer = wait(qb, lambda e: e.get("ev") == "peer" and e["peer"]["name"] == "Pair A", "peer Pair A")["peer"]
 payload = os.urandom(3 * 1024 * 1024 + 17)
