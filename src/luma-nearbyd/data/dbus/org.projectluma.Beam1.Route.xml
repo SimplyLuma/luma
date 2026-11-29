@@ -1,0 +1,101 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<node>
+  <!--
+    Internal interfaces between luma-nearbyd and its route plug-ins (ADR-060 §2).
+
+    A route owns the bus name named in its descriptor /usr/share/luma-nearbyd/routes/<name>.route
+    and exports org.projectluma.Beam1.Route at /org/projectluma/Beam1/Route. Only luma-nearbyd
+    calls it. luma-nearbyd exports org.projectluma.Beam1.RouteHost at
+    /org/projectluma/Beam1/RouteHost; only registered route executables may call it.
+    Contract: docs/beam/routes.md. Dictionaries may gain keys within version 1.
+  -->
+  <interface name="org.projectluma.Beam1.Route">
+    <property name="Version" type="u" access="read"/>
+    <property name="Available" type="b" access="read"/>
+    <property name="UnavailableReason" type="s" access="read"/>
+
+    <method name="StartDiscovery">
+      <arg name="options" type="a{sv}" direction="in"/>
+    </method>
+    <method name="StopDiscovery"/>
+    <method name="GetScreens">
+      <arg name="screens" type="aa{sv}" direction="out"/>
+    </method>
+    <method name="Probe">
+      <arg name="endpoint_id" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg name="capabilities" type="a{sv}" direction="out"/>
+    </method>
+    <method name="Start">
+      <annotation name="org.gtk.GDBus.C.UnixFD" value="true"/>
+      <arg name="endpoint_id" type="s" direction="in"/>
+      <arg name="mode" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg name="cast_id" type="s" direction="out"/>
+    </method>
+    <!-- pause | resume | update | submit-code | media (arguments "media_action") | input -->
+    <method name="Control">
+      <arg name="cast_id" type="s" direction="in"/>
+      <arg name="action" type="s" direction="in"/>
+      <arg name="arguments" type="a{sv}" direction="in"/>
+    </method>
+    <method name="Stop">
+      <arg name="cast_id" type="s" direction="in"/>
+      <arg name="reason" type="s" direction="in"/>
+    </method>
+    <method name="Forget">
+      <arg name="endpoint_id" type="s" direction="in"/>
+    </method>
+    <!-- In routes: luma-nearbyd pushes the receiver settings ("enabled", "name", "reach", "room_mode"). -->
+    <method name="SetReceiverSettings">
+      <arg name="settings" type="a{sv}" direction="in"/>
+    </method>
+
+    <signal name="ScreensChanged">
+      <arg name="added_or_changed" type="aa{sv}"/>
+      <arg name="removed_ids" type="as"/>
+    </signal>
+    <!-- state as org.projectluma.Beam1.Session.State; details: "reason", "message", "code_kind", "stats", "media_status" -->
+    <signal name="CastChanged">
+      <arg name="cast_id" type="s"/>
+      <arg name="state" type="s"/>
+      <arg name="details" type="a{sv}"/>
+    </signal>
+  </interface>
+
+  <interface name="org.projectluma.Beam1.RouteHost">
+    <!-- In routes: a sender wants this receiver. The answer arrives as ApprovalDecided. -->
+    <method name="RequestApproval">
+      <arg name="request" type="a{sv}" direction="in"/>
+      <arg name="request_id" type="s" direction="out"/>
+    </method>
+    <method name="WithdrawApproval">
+      <arg name="request_id" type="s" direction="in"/>
+    </method>
+    <!-- In routes: an approved cast is playing; the host shows it and may call Route.Stop. -->
+    <method name="IncomingStarted">
+      <arg name="cast_id" type="s" direction="in"/>
+      <arg name="info" type="a{sv}" direction="in"/>
+      <arg name="session" type="o" direction="out"/>
+    </method>
+    <!-- Routes that want Luma capture and encoding (receiver-app and browser routes): a socket to a
+         luma-beam engine instance for this cast. Never a key. -->
+    <method name="OpenEngine">
+      <annotation name="org.gtk.GDBus.C.UnixFD" value="true"/>
+      <arg name="cast_id" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg name="engine" type="h" direction="out"/>
+    </method>
+    <method name="GetReceiverSettings">
+      <arg name="settings" type="a{sv}" direction="out"/>
+    </method>
+
+    <!-- decision: allow | deny | timeout -->
+    <signal name="ApprovalDecided">
+      <arg name="request_id" type="s"/>
+      <arg name="decision" type="s"/>
+    </signal>
+  </interface>
+</node>

@@ -1,0 +1,162 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<node>
+  <!--
+    org.projectluma.Beam1: casting (ADR-060), served by luma-nearbyd.
+
+    Session bus name org.projectluma.Beam1, manager object /org/projectluma/Beam1 (Beam1 and
+    Beam1.Receiver), sessions at /org/projectluma/Beam1/sessions/<n>. Contract, screen and
+    session dictionary keys, modes, states, end reasons and errors: docs/beam/api.md.
+    Dictionaries may gain keys and enumerations may gain values within version 1; clients
+    ignore what they do not know. Sandboxed callers are refused.
+  -->
+  <interface name="org.projectluma.Beam1">
+    <property name="Version" type="u" access="read"/>
+    <property name="Discovering" type="b" access="read"/>
+    <!-- Modes this device can send: mirror, extend, window, stage, media. -->
+    <property name="SenderModes" type="as" access="read"/>
+    <property name="Sessions" type="ao" access="read"/>
+
+    <!-- Reference counted per caller; ends when the caller leaves the bus. -->
+    <method name="StartDiscovery">
+      <arg name="options" type="a{sv}" direction="in"/>
+    </method>
+    <method name="StopDiscovery"/>
+    <!-- One dictionary per physical screen. -->
+    <method name="GetScreens">
+      <arg name="screens" type="aa{sv}" direction="out"/>
+    </method>
+    <!-- Runs (or with refresh=false returns cached) capability probes; returns the screen dictionary. -->
+    <method name="ProbeScreen">
+      <arg name="screen_id" type="s" direction="in"/>
+      <arg name="refresh" type="b" direction="in"/>
+      <arg name="screen" type="a{sv}" direction="out"/>
+    </method>
+    <method name="Cast">
+      <arg name="screen_id" type="s" direction="in"/>
+      <arg name="mode" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg name="session" type="o" direction="out"/>
+    </method>
+    <!-- Per-screen preferences: "pinned" b, "preferred_mode" s, "route" s, "allow_input" b. -->
+    <method name="SetScreenPreferences">
+      <arg name="screen_id" type="s" direction="in"/>
+      <arg name="preferences" type="a{sv}" direction="in"/>
+    </method>
+    <method name="ForgetScreen">
+      <arg name="screen_id" type="s" direction="in"/>
+    </method>
+
+    <signal name="ScreensChanged">
+      <arg name="added_or_changed" type="aa{sv}"/>
+      <arg name="removed_ids" type="as"/>
+    </signal>
+  </interface>
+
+  <interface name="org.projectluma.Beam1.Receiver">
+    <!-- Receiving on or off. Off: no route advertises cast-in. -->
+    <property name="Enabled" type="b" access="read"/>
+    <!-- The receiver's name on other screens. -->
+    <property name="Name" type="s" access="read"/>
+    <!-- The Nearby reach (same value as org.projectluma.Nearby1.Reach). -->
+    <property name="Reach" type="s" access="read"/>
+    <property name="RoomMode" type="b" access="read"/>
+    <property name="RoomCodeRequired" type="b" access="read"/>
+    <!-- Four digits while RoomCodeRequired; shown on the receiver's screen only. -->
+    <property name="RoomCode" type="s" access="read"/>
+    <!-- Modes this device accepts. -->
+    <property name="ReceiverModes" type="as" access="read"/>
+
+    <method name="SetEnabled">
+      <arg name="enabled" type="b" direction="in"/>
+    </method>
+    <method name="SetReach">
+      <arg name="reach" type="s" direction="in"/>
+    </method>
+    <method name="SetRoomMode">
+      <arg name="room_mode" type="b" direction="in"/>
+    </method>
+    <method name="SetRoomCodeRequired">
+      <arg name="required" type="b" direction="in"/>
+    </method>
+    <method name="NewRoomCode">
+      <arg name="code" type="s" direction="out"/>
+    </method>
+
+    <method name="GetPendingRequests">
+      <arg name="requests" type="aa{sv}" direction="out"/>
+    </method>
+    <!-- response: allow | allow-always | deny | block -->
+    <method name="Respond">
+      <arg name="request_id" type="s" direction="in"/>
+      <arg name="response" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+    </method>
+
+    <signal name="ApprovalRequested">
+      <arg name="request_id" type="s"/>
+      <arg name="request" type="a{sv}"/>
+    </signal>
+    <!-- reason: answered | withdrawn | timeout | replaced -->
+    <signal name="ApprovalCancelled">
+      <arg name="request_id" type="s"/>
+      <arg name="reason" type="s"/>
+    </signal>
+    <signal name="IncomingSession">
+      <arg name="session" type="o"/>
+    </signal>
+  </interface>
+
+  <interface name="org.projectluma.Beam1.Session">
+    <!-- sender | receiver -->
+    <property name="Role" type="s" access="read"/>
+    <property name="Screen" type="s" access="read"/>
+    <property name="ScreenName" type="s" access="read"/>
+    <!-- The other side: "name" s, "verified" b, "trust" s, "kind" s, "device_id" s. -->
+    <property name="Peer" type="a{sv}" access="read"/>
+    <property name="Mode" type="s" access="read"/>
+    <property name="Route" type="s" access="read"/>
+    <!-- connecting | needs-code | waiting-approval | starting | active | paused | stopping | ended -->
+    <property name="State" type="s" access="read"/>
+    <property name="EndReason" type="s" access="read"/>
+    <property name="EndMessage" type="s" access="read"/>
+    <property name="Audio" type="b" access="read"/>
+    <!-- Sender allows input from the receiver. -->
+    <property name="InputAllowed" type="b" access="read"/>
+    <!-- Input is flowing back (both sides allow it and the route carries it). -->
+    <property name="InputActive" type="b" access="read"/>
+    <property name="Started" type="x" access="read"/>
+
+    <method name="Pause"/>
+    <method name="Resume"/>
+    <method name="Stop"/>
+    <!-- Pairing or room code asked for by needs-code. -->
+    <method name="SubmitCode">
+      <arg name="code" type="s" direction="in"/>
+    </method>
+    <method name="SetInputAllowed">
+      <arg name="allowed" type="b" direction="in"/>
+    </method>
+    <!-- Mode-specific changes: "window" t, "monitor" s, "audio" b, "max_height" u. -->
+    <method name="Update">
+      <arg name="options" type="a{sv}" direction="in"/>
+    </method>
+    <!-- Media mode: play | pause | seek | volume | stop; arguments "position" d, "volume" d. -->
+    <method name="MediaControl">
+      <arg name="action" type="s" direction="in"/>
+      <arg name="arguments" type="a{sv}" direction="in"/>
+    </method>
+
+    <signal name="StateChanged">
+      <arg name="state" type="s"/>
+      <arg name="reason" type="s"/>
+    </signal>
+    <signal name="Stats">
+      <arg name="stats" type="a{sv}"/>
+    </signal>
+    <signal name="MediaStatus">
+      <arg name="status" type="a{sv}"/>
+    </signal>
+  </interface>
+</node>

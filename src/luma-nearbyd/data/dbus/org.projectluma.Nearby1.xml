@@ -1,0 +1,95 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<node>
+  <!--
+    org.projectluma.Nearby1: luma-nearbyd's trust, reach and device surface (ADR-059).
+
+    Session bus name org.projectluma.Nearby1, object /org/projectluma/Nearby1. The same
+    process owns org.projectluma.Beam1 (org.projectluma.Beam1.xml). Contract, dictionary
+    keys, enumerations and errors: docs/beam/api.md. Dictionaries may gain keys within
+    version 1; clients ignore keys they do not know. Sandboxed callers are refused
+    (org.projectluma.Nearby1.Error.PermissionDenied); apps reach sharing through the portal.
+  -->
+  <interface name="org.projectluma.Nearby1">
+    <property name="Version" type="u" access="read"/>
+    <!-- This device: "id" (key fingerprint), "name", "kind". -->
+    <property name="Device" type="a{sv}" access="read"/>
+    <!-- nobody | my-devices | contacts | everyone -->
+    <property name="Reach" type="s" access="read"/>
+    <!-- Unix time when an "everyone" reach reverts; 0 when it does not. -->
+    <property name="ReachRevertsAt" type="x" access="read"/>
+    <property name="AskFirst" type="b" access="read"/>
+    <!-- "ble" and "lan": a{sv} with "available" b, "advertising" b, "scanning" b, "reason" s. -->
+    <property name="Radios" type="a{sa{sv}}" access="read"/>
+    <property name="Discovering" type="b" access="read"/>
+
+    <method name="SetReach">
+      <arg name="reach" type="s" direction="in"/>
+    </method>
+    <method name="SetAskFirst">
+      <arg name="ask_first" type="b" direction="in"/>
+    </method>
+    <method name="SetDeviceName">
+      <arg name="name" type="s" direction="in"/>
+    </method>
+
+    <!-- Reference counted per caller; ends when the caller leaves the bus. -->
+    <method name="StartDiscovery">
+      <arg name="options" type="a{sv}" direction="in"/>
+    </method>
+    <method name="StopDiscovery"/>
+    <method name="GetDevices">
+      <arg name="devices" type="aa{sv}" direction="out"/>
+    </method>
+    <method name="GetTrusted">
+      <arg name="devices" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- One-time code pairing (SPAKE2, RFC 9382). The peer shows the code; this side submits it. -->
+    <method name="StartPairing">
+      <arg name="device_id" type="s" direction="in"/>
+      <arg name="pairing_id" type="s" direction="out"/>
+    </method>
+    <method name="SubmitPairingCode">
+      <arg name="pairing_id" type="s" direction="in"/>
+      <arg name="code" type="s" direction="in"/>
+    </method>
+    <method name="CancelPairing">
+      <arg name="pairing_id" type="s" direction="in"/>
+    </method>
+
+    <!-- as: "device" (a known device) or "contact" with options "contact" s. -->
+    <method name="Trust">
+      <arg name="device_id" type="s" direction="in"/>
+      <arg name="as" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+    </method>
+    <method name="Forget">
+      <arg name="device_id" type="s" direction="in"/>
+    </method>
+    <method name="Block">
+      <arg name="device_id" type="s" direction="in"/>
+    </method>
+    <method name="Unblock">
+      <arg name="device_id" type="s" direction="in"/>
+    </method>
+
+    <signal name="DevicesChanged">
+      <arg name="added_or_changed" type="aa{sv}"/>
+      <arg name="removed_ids" type="as"/>
+    </signal>
+    <!-- On the device that shows the code. -->
+    <signal name="PairingCodeShown">
+      <arg name="pairing_id" type="s"/>
+      <arg name="peer" type="a{sv}"/>
+      <arg name="code" type="s"/>
+    </signal>
+    <!-- outcome: paired | wrong-code | cancelled | timeout | failed -->
+    <signal name="PairingFinished">
+      <arg name="pairing_id" type="s"/>
+      <arg name="outcome" type="s"/>
+      <arg name="device_id" type="s"/>
+    </signal>
+  </interface>
+</node>

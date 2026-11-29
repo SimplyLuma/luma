@@ -6,7 +6,8 @@
 - **Review basis:** `luma-cast` (ADR-034: `org.projectluma.Cast1`, Google Cast via Open Screen libcast, Miracast and MS-MICE via vendored GNOME Network Displays, DLNA, AirPlay) and its Shell and Settings patches; W3C Open Screen Network Protocol and its remote playback and presentation APIs; FCast; DIAL 2.x; Roku ECP; UxPlay, pyatv, open-airplay; yt-cast-receiver (YouTube lounge), librespot (Spotify Connect); Android MediaRoute2ProviderService; Matter Casting; Shanocast, as of November 2026
 - **Revisit trigger:** a Google Cast receiver licence becoming available to Luma; Open Screen gaining a mirroring extension upstream; Matter Casting receivers shipping in TVs; FCast and Beam converging
 - **Extends:** ADR-034 (Luma Cast), ADR-059 (luma-nearbyd, trust, discovery, sessions), ADR-053 (windows hidden from capture)
-- **Working name:** Beam. The UI says **Cast**.
+- **Name:** Beam. The UI says **Beam**: the Beam panel, the Beam island, Settings › Displays › Beam. Sharing (ADR-059) keeps **Nearby**.
+- **Contract:** `docs/beam/` (D-Bus API, route plug-in interface, protocol outline).
 
 ## User problem
 
@@ -47,7 +48,7 @@ The protocol is not frozen until it has been discussed with the FCast maintainer
 3. **A Luma receiver app** on the screen, launched over the screen's own app protocol, playing Beam over WebRTC.
 4. **Media only:** the screen plays a URL (DLNA, Cast media, AirPlay media, DIAL apps).
 
-The cast panel shows the screen once, with the modes its chosen route supports. A screen whose best route is media only says so instead of offering mirroring it cannot do. `luma-cast`'s backends (ADR-034) become `luma-nearbyd` route plug-ins behind this table; `org.projectluma.Cast1` stays as a compatibility API until the Shell and Settings move to the new panel.
+The Beam panel shows the screen once, with the modes its chosen route supports. A screen whose best route is media only says so instead of offering mirroring it cannot do. `luma-cast`'s backends (ADR-034) become `luma-nearbyd` route plug-ins behind this table; `org.projectluma.Cast1` stays as a compatibility API until the Shell and Settings move to the new panel.
 
 ### 3. Route table
 
@@ -93,7 +94,7 @@ A Luma receiver shows an approval card (sender, verified or not, mode) unless th
 
 ### 6. UI
 
-The cast panel opens from the shelf's Cast island and from Quick Settings. It lists screens, with the person's own devices first, and the modes each one supports. A cast in progress shows in the Cast island with its mode, the screen, pause and stop. Settings › Displays › Cast keeps per-screen preferences and the receiver settings (reach, room mode, room code).
+The UI calls the feature Beam. The Beam panel opens from the shelf's Beam island and from Quick Settings. It lists screens, with the person's own devices first, and the modes each one supports. A Beam in progress shows in the Beam island with its mode, the screen, pause and stop. Settings › Displays › Beam keeps per-screen preferences and the receiver settings (reach, room mode, room code).
 
 ## Alternatives rejected
 
@@ -115,7 +116,7 @@ The cast panel opens from the shelf's Cast island and from Quick Settings. It li
 
 1. Groundwork: luma-cast source on main, luma-cast on aarch64, ADR-059 and ADR-060.
 2. `luma-nearbyd` core (ADR-059).
-3. Beam v1: Luma to Luma Mirror and Media, receiver approval card, cast panel with capability probing over the existing luma-cast routes.
+3. Beam v1: Luma to Luma Mirror and Media, receiver approval card, Beam panel with capability probing over the existing luma-cast routes.
 4. Beam v2: Extend, Window and Stage, input back-channel, browser receiver, AirPlay receiver, cast-in routes, receiver apps.
 5. Apple TV mirroring after its provenance review.
 6. Off-network casting over Wi-Fi Direct (ADR-059 §4).
