@@ -77,6 +77,9 @@ class ShareSubject:
     image: bool = False
     mime_type: str | None = None
     share_link_available: bool = False
+    #: What Nearby sends: dicts with one of "path", "text" or "uri" (optional "name", "mime"). With items the
+    #: sheet offers Nearby itself while org.projectluma.Nearby1.Hand is on the bus (bar_nearby).
+    items: tuple = ()
 
     def __post_init__(self) -> None:
         if self.kind not in SHARE_KINDS:
@@ -302,7 +305,8 @@ class ShareSheet(Gtk.Box):
                  suggest: Callable[[str], Sequence[Person]] | None = None,
                  copy_actions: Sequence[str] | None = None, show_link: bool | None = None,
                  manage_access: bool = True, owner_is_you: bool = True,
-                 on_choice: Callable[[str, object], str | None] | None = None) -> None:
+                 on_choice: Callable[[str, object], str | None] | None = None,
+                 nearby: object | None = None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, accessible_role=Gtk.AccessibleRole.DIALOG)
         if not choices or any(c not in SHARE_CHOICES for c in choices):
             raise ValueError(f"share choices are some of {SHARE_CHOICES}: {choices!r}")
@@ -329,6 +333,12 @@ class ShareSheet(Gtk.Box):
         self.query = ""
         self._dismissed = False
         self.floater: Floater | None = None
+        self.nearby_view = None
+        self.nearby, self._own_nearby = None, False
+        if document.items:
+            from .bar_nearby import NearbyService
+            self.nearby, self._own_nearby = (nearby, False) if nearby is not None else (NearbyService(), True)
+            self.nearby.listen(self)
 
         self.handle_bar = Gtk.Box(halign=Gtk.Align.CENTER)
         self.handle_bar.add_css_class("lumaui-drawer-handle")
@@ -342,7 +352,8 @@ class ShareSheet(Gtk.Box):
         self.scroller.set_child(self.body)
         self.append(self.scroller)
 
-        self.body.append(self._header())
+        self.head = self._header()
+        self.body.append(self.head)
         self.mode_switch = None
         if len(self.choices) > 1:
             from .structure_placement import ModeSwitch
@@ -366,6 +377,62 @@ class ShareSheet(Gtk.Box):
                             if target.app_id not in supplied)
         if self.mode == "send-copy":
             self._draw()
+
+    def available(self, on: bool) -> None:
+        """Nearby's service came or went: the target follows it, and an open list goes back to the targets."""
+        if self._dismissed:
+            return
+        if not on and self.nearby_view is not None:
+            self._close_nearby()
+        elif self.mode == "send-copy" and self.nearby_view is None:
+            self._draw()
+
+    def shown_targets(self) -> list[ShareTarget]:
+        """The targets drawn: with Nearby items, Nearby only while its service runs (after Mail)."""
+        if not self.document.items:
+            return self.targets
+        rest = [t for t in self.targets if t.key != "nearby"]
+        if self.nearby is None or not self.nearby.available:
+            return rest
+        target = next((t for t in self.targets if t.key == "nearby"), ShareTarget("nearby", "Nearby", icon="radio-tower"))
+        at = next((i + 1 for i, t in enumerate(rest) if t.key == "mail"), min(2, len(rest)))
+        return rest[:at] + [target] + rest[at:]
+
+    def _open_nearby(self) -> None:
+        from .bar_nearby import NearbyView
+        doc = self.document
+        self.head.set_visible(False)
+        if self.mode_switch is not None:
+            self.mode_switch.set_visible(False)
+        _clear(self.page)
+        phone = self.floater is not None and getattr(self.floater, "phone", False)
+        self.nearby_view = NearbyView(self.nearby, items=doc.items, title=doc.title, subtitle=doc.subtitle,
+                                      picture=doc.picture, icon=doc.icon, image=doc.image, on_back=self._close_nearby,
+                                      phone=phone)
+        self.page.append(self.nearby_view)
+        if self.floater is not None:
+            GLib.idle_add(lambda: (self.floater.place(), False)[1])
+
+    def _close_nearby(self) -> None:
+        if self.nearby_view is None:
+            return
+        self.nearby_view.close()
+        self.nearby_view = None
+        self.head.set_visible(True)
+        if self.mode_switch is not None:
+            self.mode_switch.set_visible(True)
+        if not self._dismissed:
+            self._draw()
+
+    def _let_go_nearby(self) -> None:
+        if self.nearby_view is not None:
+            self.nearby_view.close()
+            self.nearby_view = None
+        if self.nearby is not None:
+            self.nearby.forget(self)
+            if self._own_nearby:
+                self.nearby.close()
+            self.nearby = None
 
     def set_targets(self, targets):
         """Publish actual asynchronously discovered receivers while open."""
@@ -394,6 +461,7 @@ class ShareSheet(Gtk.Box):
 
     def close(self) -> None:
         self._dismissed = True
+        self._let_go_nearby()
         if getattr(self, '_discovery', None):
             self._discovery.cancel()
         if self.floater is not None:
@@ -409,6 +477,7 @@ class ShareSheet(Gtk.Box):
 
     def _closed(self) -> None:
         self._dismissed = True
+        self._let_go_nearby()
         if getattr(self, '_discovery', None):
             self._discovery.cancel()
         if ShareSheet._open is self:
@@ -489,7 +558,7 @@ class ShareSheet(Gtk.Box):
         if self.people:
             self.page.append(self.people_row)
             self.page.append(_divider())
-        self.page.append(_tiles("Apps", self.targets, self._target_tile))
+        self.page.append(_tiles("Apps", self.shown_targets(), self._target_tile))
         actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         actions.add_css_class("lumaui-share-actions")
         self.action_buttons: dict[str, Gtk.Button] = {}
@@ -581,6 +650,9 @@ class ShareSheet(Gtk.Box):
         _tile_label(button, target.label)
 
         def go(_b: Gtk.Button) -> None:
+            if target.key == "nearby" and self.document.items and self.nearby is not None:
+                self._open_nearby()
+                return
             if target.key == "nearby":
                 button.add_css_class("on")
                 self._choose("target", target.key)
@@ -896,6 +968,8 @@ class SharePanel(Gtk.Box):
 
     `on_choice(choice, value)`: "send-to" with the Person, or a target's choice ("messages", "mail",
     "copy-link", "nearby") with None. A returned line is shown as a toast. The panel folds after a choice.
+    With a `subject` that has `items`, Nearby is the panel's own: its tile shows while
+    org.projectluma.Nearby1.Hand is on the bus and opens the Nearby list in place (bar_nearby).
 
         center.grow("share", SharePanel(people=recent, on_choice=shared))
         BarAction("share-2", tooltip="Share", panel=lambda: SharePanel(people=recent, on_choice=shared))
@@ -904,12 +978,21 @@ class SharePanel(Gtk.Box):
     __gtype_name__ = "LumaUISharePanel"
 
     def __init__(self, *, people: Sequence[Person] = (), on_choice: Callable[[str, object], object] | None = None,
-                 targets: Sequence[tuple[str, str, str]] = PANEL_TARGETS, heading: str = "Send to") -> None:
-        from .bar_panel import BarTile, BarTiles, PanelHeading
+                 targets: Sequence[tuple[str, str, str]] = PANEL_TARGETS, heading: str = "Send to",
+                 subject: ShareSubject | None = None, nearby: object | None = None) -> None:
+        from .bar_panel import PanelHeading
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.add_css_class("lumaui-share-panel")
         self.on_choice = on_choice
-        self.append(PanelHeading(heading))
+        self.subject, self.all_targets = subject, tuple(targets)
+        self.nearby, self._own_nearby, self.nearby_view = None, False, None
+        if subject is not None and subject.items:
+            from .bar_nearby import NearbyService
+            self.nearby, self._own_nearby = (nearby, False) if nearby is not None else (NearbyService(), True)
+            self.nearby.listen(self)
+            self.connect("unrealize", lambda _w: self._let_go())
+        self.parts: list[Gtk.Widget] = [PanelHeading(heading)]
+        self.append(self.parts[0])
         if people:
             faces = Gtk.Box()
             faces.add_css_class("lumaui-share-panel-people")
@@ -927,11 +1010,65 @@ class SharePanel(Gtk.Box):
                 button.connect("clicked", lambda _b, p=person: self._chose("send-to", p))
                 faces.append(button)
             self.append(faces)
+            self.parts.append(faces)
+        self.tiles = None
+        self._draw_tiles()
+
+    def shown_targets(self) -> list[tuple[str, str, str]]:
+        if self.nearby is None:
+            return list(self.all_targets)
+        return [t for t in self.all_targets if t[2] != "nearby" or self.nearby.available]
+
+    def _draw_tiles(self) -> None:
+        from .bar_panel import BarTile, BarTiles
+        if self.tiles is not None:
+            self.remove(self.tiles)
+            self.parts.remove(self.tiles)
+        targets = self.shown_targets()
         self.tiles = BarTiles([BarTile(icon, words, lambda c=choice: self._chose(c, None), closes=False)
                                for icon, words, choice in targets], columns=min(4, len(targets)) or 1)
+        self.tiles.set_visible(self.nearby_view is None)
         self.append(self.tiles)
+        self.parts.append(self.tiles)
+
+    def available(self, on: bool) -> None:
+        if not on and self.nearby_view is not None:
+            self._close_nearby()
+        self._draw_tiles()
+
+    def _open_nearby(self) -> None:
+        from .bar_nearby import NearbyView
+        subject = self.subject
+        for part in self.parts:
+            part.set_visible(False)
+        self.nearby_view = NearbyView(self.nearby, items=subject.items, title=subject.title, subtitle=subject.subtitle,
+                                      picture=subject.picture, icon=subject.icon, image=subject.image,
+                                      on_back=self._close_nearby,
+                                      phone=lumaui.is_phone_width(self))
+        self.append(self.nearby_view)
+
+    def _close_nearby(self) -> None:
+        if self.nearby_view is None:
+            return
+        self.nearby_view.close()
+        self.remove(self.nearby_view)
+        self.nearby_view = None
+        for part in self.parts:
+            part.set_visible(True)
+
+    def _let_go(self) -> None:
+        if self.nearby_view is not None:
+            self.nearby_view.close()
+        if self.nearby is not None:
+            self.nearby.forget(self)
+            if self._own_nearby:
+                self.nearby.close()
+            self.nearby = None
 
     def _chose(self, choice: str, value: object) -> None:
+        if choice == "nearby" and self.nearby is not None:
+            self._open_nearby()
+            return
         from .bar_panel import _fold_from
         _fold_from(self)
         line = self.on_choice(choice, value) if self.on_choice is not None else None
