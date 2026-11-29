@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Beam</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+<!-- Lucide icons (lucide-static 0.555.0, ISC) -->
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-cast" viewBox="0 0 24 24"><path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6" /> <path d="M2 12a9 9 0 0 1 8 8" /> <path d="M2 16a5 5 0 0 1 4 4" /> <line x1="2" x2="2.01" y1="20" y2="20" /></symbol>
+  <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3" /> <path d="M21 8V5a2 2 0 0 0-2-2h-3" /> <path d="M3 16v3a2 2 0 0 0 2 2h3" /> <path d="M16 21h3a2 2 0 0 0 2-2v-3" /></symbol>
+  <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3" /> <path d="M21 8h-3a2 2 0 0 1-2-2V3" /> <path d="M3 16h3a2 2 0 0 1 2 2v3" /> <path d="M16 21v-3a2 2 0 0 1 2-2h3" /></symbol>
+  <symbol id="i-volume-2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" /> <path d="M16 9a5 5 0 0 1 0 6" /> <path d="M19.364 18.364a9 9 0 0 0 0-12.728" /></symbol>
+  <symbol id="i-volume-x" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" /> <line x1="22" x2="16" y1="9" y2="15" /> <line x1="16" x2="22" y1="9" y2="15" /></symbol>
+  <symbol id="i-log-out" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5" /> <path d="M21 12H9" /> <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></symbol>
+</svg>
+
+  <main id="join" class="screen">
+    <div class="card">
+      <svg class="mark" aria-hidden="true"><use href="#i-cast"/></svg>
+      <h1>Beam</h1>
+      <p id="join-hint">Enter the code shown on the Luma screen.</p>
+      <form id="join-form" autocomplete="off">
+        <label class="visually-hidden" for="code">Room code</label>
+        <input id="code" name="code" inputmode="numeric" pattern="[0-9 ]*" autocomplete="one-time-code"
+               maxlength="13" placeholder="000 000" required>
+        <button id="join-button" type="submit">Join</button>
+      </form>
+      <p id="join-error" class="error" role="alert" hidden></p>
+    </div>
+  </main>
+
+  <main id="status" class="screen" hidden>
+    <div class="card">
+      <div class="spinner" aria-hidden="true"></div>
+      <p id="status-text" role="status">Connecting…</p>
+      <button id="status-cancel" class="secondary" type="button">Cancel</button>
+    </div>
+  </main>
+
+  <main id="player" class="screen player" hidden>
+    <video id="video" playsinline autoplay muted></video>
+    <button id="unmute" class="pill" type="button" hidden>
+      <svg aria-hidden="true"><use href="#i-volume-x"/></svg><span>Tap for sound</span>
+    </button>
+    <div id="bar" class="bar" hidden>
+      <span id="bar-title" class="bar-title"></span>
+      <button id="sound" class="icon" type="button" aria-label="Sound">
+        <svg aria-hidden="true"><use href="#i-volume-x"/></svg>
+      </button>
+      <button id="fullscreen" class="icon" type="button" aria-label="Full screen">
+        <svg aria-hidden="true"><use href="#i-maximize"/></svg>
+      </button>
+      <button id="leave" class="icon" type="button" aria-label="Leave">
+        <svg aria-hidden="true"><use href="#i-log-out"/></svg>
+      </button>
+    </div>
+    <pre id="stats" class="stats" hidden></pre>
+  </main>
+</body>
+</html>
