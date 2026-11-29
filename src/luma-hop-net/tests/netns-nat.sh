@@ -64,32 +64,38 @@ host() { # host NAME ROUTER LANIP [LAN6IP]
 # nat ROUTER TYPE WANIP INSIDE_HOST
 nat() {
   local r=$1 type=$2 wan=$3 inside=$4
+  local n=(ip netns exec "$P-$r" nft)
+  "${n[@]}" add table ip nat
+  "${n[@]}" add chain ip nat post '{ type nat hook postrouting priority 100 ; }'
+  "${n[@]}" add chain ip nat pre '{ type nat hook prerouting priority -100 ; }'
   case $type in
-    full) ns "$r" nft -f - <<NFT
-table ip nat { chain post { type nat hook postrouting priority 100; oif "wan" snat to $wan }
-  chain pre { type nat hook prerouting priority -100; iif "wan" udp dport 1024-65535 dnat to $inside } }
-NFT
-    ;;
-    restricted) ns "$r" nft -f - <<NFT
-table ip nat { set seen { type ipv4_addr; flags timeout; timeout 120s }
-  chain fwd { type filter hook forward priority 0; oif "wan" update @seen { ip daddr } }
-  chain post { type nat hook postrouting priority 100; oif "wan" snat to $wan }
-  chain pre { type nat hook prerouting priority -100; iif "wan" ip saddr @seen udp dport 1024-65535 dnat to $inside } }
-NFT
-    ;;
-    port|cgnat) ns "$r" nft -f - <<NFT
-table ip nat { chain post { type nat hook postrouting priority 100; oif "wan" snat to $wan } }
-NFT
-    ;;
-    symmetric) ns "$r" nft -f - <<NFT
-table ip nat { chain post { type nat hook postrouting priority 100; oif "wan" snat to $wan fully-random } }
-NFT
-    ;;
+    full)
+      "${n[@]}" add rule ip nat post oif wan snat to "$wan"
+      "${n[@]}" add rule ip nat pre iif wan udp dport 1024-65535 dnat to "$inside" ;;
+    restricted)
+      "${n[@]}" add set ip nat seen '{ type ipv4_addr ; flags timeout ; timeout 120s ; }'
+      "${n[@]}" add chain ip nat forwarding '{ type filter hook forward priority 0 ; }'
+      "${n[@]}" add rule ip nat forwarding oif wan update @seen '{ ip daddr }'
+      "${n[@]}" add rule ip nat post oif wan snat to "$wan"
+      "${n[@]}" add rule ip nat pre iif wan ip saddr @seen udp dport 1024-65535 dnat to "$inside" ;;
+    port|cgnat)
+      "${n[@]}" add rule ip nat post oif wan snat to "$wan" ;;
+    symmetric)
+      "${n[@]}" add rule ip nat post oif wan snat to "$wan" fully-random ;;
   esac
+  # Every home router drops unsolicited WAN input (as router firewalls do), so a peer's early probe never
+  # becomes a conntrack entry on the router itself.
+  "${n[@]}" add table inet rin
+  "${n[@]}" add chain inet rin input '{ type filter hook input priority 0 ; policy drop ; }'
+  "${n[@]}" add rule inet rin input ct state established,related accept
+  "${n[@]}" add rule inet rin input iif != wan accept
+  "${n[@]}" add rule inet rin input meta l4proto '{ icmp, ipv6-icmp }' accept
   # Every home router: a stateful IPv6 firewall (outbound and replies only).
-  ns "$r" nft -f - <<NFT
-table ip6 fw { chain fwd { type filter hook forward priority 0; policy drop; ct state established,related accept; iif "br0" accept; icmpv6 type { echo-request, packet-too-big } accept } }
-NFT
+  "${n[@]}" add table ip6 filt
+  "${n[@]}" add chain ip6 filt forwarding '{ type filter hook forward priority 0 ; policy drop ; }'
+  "${n[@]}" add rule ip6 filt forwarding ct state established,related accept
+  "${n[@]}" add rule ip6 filt forwarding iif br0 accept
+  "${n[@]}" add rule ip6 filt forwarding icmpv6 type '{ echo-request, packet-too-big }' accept
 }
 v6routes() { # every v6 prefix reachable over the internet bridge
   ns rv ip -6 route add 2001:db8:a::/64 via 2001:db8::1

@@ -9,8 +9,8 @@ Release:        1.luma.1%{?dist}
 Summary:        Peer-to-peer QUIC between a person's own Luma devices
 # luma-hop-net: Apache-2.0. Crates linked into the binaries (Cargo.lock): mostly MIT OR Apache-2.0;
 # ring Apache-2.0 AND ISC; rustls-webpki ISC; untrusted ISC; curve25519-dalek, subtle BSD-3-Clause;
-# unicode-ident with Unicode-3.0; memchr Unlicense OR MIT; zlib-rs Zlib.
-License:        LICENSE_EXPRESSION_PLACEHOLDER
+# unicode-ident with Unicode-3.0; memchr Unlicense OR MIT; attohttpc (UPnP, via igd-next) MPL-2.0.
+License:        Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0 AND (Unlicense OR MIT)
 URL:            https://gitlab.com/simplyluma/luma
 ExclusiveArch:  x86_64 aarch64
 # scripts/packages/build-luma-hop-net-source.sh: the crate with every dependency vendored against
@@ -51,7 +51,7 @@ export CARGO_HOME=$PWD/.cargo-home
 cargo test --release --offline --locked 2>&1 | tee cargo-test.log
 passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' cargo-test.log | awk '{s+=$1} END {print s+0}')
 failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
-[ "$failed" -eq 0 ] && [ "$passed" -ge MIN_TESTS ] || { echo "cargo test: $passed passed, $failed failed runs" >&2; exit 1; }
+[ "$failed" -eq 0 ] && [ "$passed" -ge 11 ] || { echo "cargo test: $passed passed, $failed failed runs" >&2; exit 1; }
 
 %files
 %license LICENSE.md licenses
