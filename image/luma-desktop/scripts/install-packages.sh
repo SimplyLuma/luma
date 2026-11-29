@@ -51,7 +51,9 @@ mapfile -t pin_names < <(
   done | sort -u
 )
 
+mapfile -t replaced < <(strip_list "$src/config/os/replaced-packages.txt")
 mapfile -t removed < <(strip_list "$src/config/os/removed-packages.txt")
+mapfile -t -O "${#removed[@]}" removed < <(printf '%s\n' "${replaced[@]}")
 mapfile -t -O "${#removed[@]}" removed < <(strip_list "$src/config/shared/excluded-background-packages.txt")
 
 # The build-only repository. It is never shipped: the image carries no
@@ -106,6 +108,18 @@ done < <(
 # exactly as rpm-ostree does for layered packages (rpm-ostree-autovar.conf).
 if [ -L /opt ]; then
   install -d -m 0755 /var/opt
+fi
+
+# Packages a Luma addition conflicts with go first (config/os/replaced-packages.txt).
+installed_replaced=()
+for name in "${replaced[@]}"; do
+  if rpm -q "$name" >/dev/null 2>&1; then
+    installed_replaced+=("$name")
+  fi
+done
+if [ "${#installed_replaced[@]}" -gt 0 ]; then
+  printf 'Removing before install: %s\n' "${installed_replaced[*]}"
+  rpm -e "${installed_replaced[@]}"
 fi
 
 printf 'Installing %d pinned packages and %d additional Fedora packages\n' \
