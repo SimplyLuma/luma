@@ -255,6 +255,7 @@ grep -q '^-- e6f1229b2154445eaaf8f207d149fb1f$' %{buildroot}%{_prefix}/lib/syste
 
 %post memory-guard
 %sysctl_apply 60-luma-memory.conf
+%tmpfiles_create 60-luma-mglru.conf
 /usr/sbin/semodule -i %{_datadir}/selinux/packages/luma_oomd.cil
 
 %postun memory-guard
@@ -306,6 +307,7 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %dir %{_userunitdir}/libpod-.scope.d
 %{_userunitdir}/libpod-.scope.d/40-luma-app-memory.conf
 %{_prefix}/lib/sysctl.d/60-luma-memory.conf
+%{_tmpfilesdir}/60-luma-mglru.conf
 %{_datadir}/selinux/packages/luma_oomd.cil
 
 %files charger
@@ -329,6 +331,11 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Memory guard turns on the multi-gen LRU's thrashing protection
+  (min_ttl_ms=1000): the working set of the last second is never evicted,
+  so a runaway allocation ends in a kill instead of a swap storm.
+
 * Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.19
 - "Holds a quarter of memory", idle-hog and memory-pressure notices, event
   details and the per-unit report count what a unit holds (anonymous, shared
