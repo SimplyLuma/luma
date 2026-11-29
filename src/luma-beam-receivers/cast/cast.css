@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.idle {
+  position: fixed; inset: 0; display: grid; place-content: center; gap: 24px; text-align: center;
+  font-family: Figtree, Roboto, sans-serif; color: #f1f1f4; background: #111114;
+}
+.idle[hidden] { display: none; }
+.idle p { margin: 0; font-size: 40px; line-height: 52px; }
+.mark { width: 96px; height: 96px; margin: 0 auto; border-radius: 28px; background: #4b5bdc; }

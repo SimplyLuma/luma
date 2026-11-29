@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- dialid must match the name registered in the DIAL registry (see the receivers README). -->
+<whisperplay>
+    <dial>
+        <application>
+            <dialid>org.projectluma.beam</dialid>
+            <authorizedOrigins>
+                <origin>package:org.projectluma.beam.tv</origin>
+            </authorizedOrigins>
+            <startAction>android.intent.action.MAIN</startAction>
+        </application>
+    </dial>
+</whisperplay>

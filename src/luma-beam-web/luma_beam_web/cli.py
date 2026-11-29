@@ -11,10 +11,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 DEFAULT_PORT = 47800
@@ -53,6 +55,8 @@ def parser() -> argparse.ArgumentParser:
                        help="ask: wait for 'approve ID' or 'decline ID' on stdin; auto: admit every receiver that proves the code")
     serve.add_argument("--allow-origin", action="append", default=[], help="extra Origin allowed on the WebSocket")
     serve.add_argument("--no-advertise", action="store_true", help="do not publish _luma-beam-web._tcp over DNS-SD")
+    serve.add_argument("--hls", action="store_true",
+                       help="also serve HLS (H.264/AAC, 1 s segments) behind a token, for receivers without WebRTC")
     serve.add_argument("--qr", action="store_true", help="print the join QR code to stderr (needs qrencode)")
     return p
 
@@ -84,8 +88,12 @@ def serve(args) -> int:
 
     channels: dict = {}
     width, height = (int(v) for v in args.size.lower().split("x"))
+    hls_dir = None
+    if args.hls:
+        hls_dir = Path(tempfile.mkdtemp(prefix="luma-beam-web-hls-", dir=os.environ.get("XDG_RUNTIME_DIR")))
     gw = gateway.Gateway(args.source, args.encoder, width, height, args.fps, args.kbps, on_input=forward_input,
-                         on_error=lambda message: emit({"event": "error", "message": message}))
+                         on_error=lambda message: emit({"event": "error", "message": message}),
+                         hls_dir=str(hls_dir) if hls_dir else None)
 
     def approve(peer, done):
         if args.approve == "auto":
@@ -99,8 +107,14 @@ def serve(args) -> int:
     web.listen(args.address)
     gw.start()
     url = web.url(args.host)
-    emit({"event": "room", "url": url, "join": f"{url}#{room.code}", "code": room.code, "port": web.port,
-          "encoder": gw.encoder, "encoding": gw.encoding, "source": args.source})
+    room_event = {"event": "room", "url": url, "join": f"{url}#{room.code}", "code": room.code, "port": web.port,
+                  "encoder": gw.encoder, "encoding": gw.encoding, "source": args.source}
+    if hls_dir:
+        token = secrets.token_urlsafe(24)
+        room_event["hls"] = url.rstrip("/") + web.enable_hls(hls_dir, token)
+        room_event["remote"] = url.rstrip("/") + f"/beam/remote/{token}"
+        web.on_remote = lambda event: room.allow_input and emit({"event": "input", "receiver": "hls", **event})
+    emit(room_event)
 
     if args.qr and shutil.which("qrencode"):
         subprocess.run(["qrencode", "-t", "ANSIUTF8", f"{url}#{room.code}"], stdout=sys.stderr, check=False)
@@ -143,6 +157,8 @@ def serve(args) -> int:
         gw.stop()
         if avahi:
             avahi.terminate()
+        if hls_dir:
+            shutil.rmtree(hls_dir, ignore_errors=True)
     return 0
 
 

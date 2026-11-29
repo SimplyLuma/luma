@@ -4,7 +4,9 @@ WebSocket (/beam/ws). LAN only, no cloud dependency (README, Signalling)."""
 
 from __future__ import annotations
 
+import hmac
 import json
+import re
 import socket
 from pathlib import Path
 from typing import Callable
@@ -27,6 +29,10 @@ STATIC = {
 }
 
 
+REMOTE_PATH = re.compile(r"^/beam/remote/([A-Za-z0-9_-]{16,64})$")
+HLS_FILE = re.compile(r"^/beam/hls/([A-Za-z0-9_-]{16,64})/(index\.m3u8|segment\d{5}\.ts)$")
+
+
 def lan_address() -> str:
     """The address other devices on the LAN reach this one at (no packets sent)."""
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -46,10 +52,15 @@ class WebServer:
         self.approve, self.log = approve, log
         self.allowed_origins = set(allowed_origins)
         self.peers: dict[str, tuple[session.Peer, Soup.WebsocketConnection]] = {}
+        self.hls_dir: Path | None = None
+        self.hls_token = ""
+        self.on_remote: Callable[[dict], None] = lambda event: None
         self.server = Soup.Server(server_header="luma-beam-web")
         for path in STATIC:
             self.server.add_handler(path, self._static)
         self.server.add_handler("/beam/info", self._info)
+        self.server.add_handler("/beam/hls", self._hls)
+        self.server.add_handler("/beam/remote", self._remote)
         self.server.add_early_handler("/beam/ws", self._ws_gate)
         self.server.add_websocket_handler("/beam/ws", None, None, self._websocket)
 
@@ -87,6 +98,48 @@ class WebServer:
         msg.set_status(200, None)
         msg.set_response(mime, Soup.MemoryUse.COPY, body)
 
+    def enable_hls(self, directory: Path, token: str) -> str:
+        self.hls_dir, self.hls_token = directory, token
+        return f"/beam/hls/{token}/index.m3u8"
+
+    def _hls(self, _server, msg, path, _query) -> None:
+        """HLS for receivers without WebRTC (Roku). The token in the path is the only
+        credential; see README, Roku."""
+        match = HLS_FILE.match(path)
+        if (msg.get_method() not in ("GET", "HEAD") or not match or self.hls_dir is None
+                or not self.hls_token or not hmac.compare_digest(match.group(1), self.hls_token)):
+            msg.set_status(404, None)
+            return
+        try:
+            body = (self.hls_dir / match.group(2)).read_bytes()
+        except OSError:
+            msg.set_status(404, None)
+            return
+        mime = "application/vnd.apple.mpegurl" if match.group(2).endswith(".m3u8") else "video/mp2t"
+        msg.get_response_headers().replace("Cache-Control", "no-store")
+        msg.set_status(200, None)
+        msg.set_response(mime, Soup.MemoryUse.COPY, body)
+
+    def _remote(self, _server, msg, path, _query) -> None:
+        """Remote keys from receivers without a data channel (Roku): POST {"key": ...}
+        to the URL the route passed at launch. Same token as the HLS stream."""
+        match = REMOTE_PATH.match(path)
+        if (msg.get_method() != "POST" or not match or not self.hls_token
+                or not hmac.compare_digest(match.group(1), self.hls_token)):
+            msg.set_status(404, None)
+            return
+        from .inputs import normalise
+        try:
+            body = msg.get_request_body().flatten().get_data()
+            event = normalise({"k": "remote", **json.loads(body[:1024])})
+        except (ValueError, TypeError, AttributeError):
+            event = None
+        if event is None:
+            msg.set_status(400, None)
+            return
+        self.on_remote(event)
+        msg.set_status(204, None)
+
     def _info(self, _server, msg, _path, _query) -> None:
         body = json.dumps({"service": "luma-beam-web", "v": session.PROTOCOL_VERSION,
                            "name": self.room.sender_name, "digits": self.room.digits}).encode()
@@ -121,8 +174,12 @@ class WebServer:
             self.log(json.dumps({"event": "receiver-left", "receiver": peer.peer_id, "reason": reason}))
             self.gateway.remove(peer)
             self.peers.pop(peer.peer_id, None)
-            if connection.get_state() == Soup.WebsocketState.OPEN:
-                GLib.timeout_add(200, lambda: (connection.close(Soup.WebsocketCloseCode.NORMAL, reason[:100]), False)[1])
+            def close_later():
+                if connection.get_state() == Soup.WebsocketState.OPEN:
+                    connection.close(Soup.WebsocketCloseCode.NORMAL, reason[:100])
+                return False
+
+            GLib.timeout_add(200, close_later)
 
         def approved(peer) -> None:
             self.log(json.dumps({"event": "receiver-joined", "receiver": peer.peer_id, "name": peer.name}))

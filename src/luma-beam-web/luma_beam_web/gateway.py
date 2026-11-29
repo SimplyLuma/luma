@@ -43,6 +43,20 @@ ENCODERS = {
 # fallback when no H.264 encoder is installed.
 ENCODER_ORDER = ("vah264lpenc", "vah264enc", "x264enc", "openh264enc", "vp8enc")
 
+# HLS for receivers without WebRTC (the Roku channel): H.264 in MPEG-TS, 1 s segments,
+# so a GOP of one second; AAC audio when an AAC encoder is installed.
+HLS_H264 = {
+    "vah264lpenc": "vah264lpenc key-int-max={fps} bitrate={kbps} rate-control=cbr",
+    "vah264enc": "vah264enc key-int-max={fps} bitrate={kbps} rate-control=cbr b-frames=0",
+    "x264enc": "x264enc tune=zerolatency speed-preset=veryfast key-int-max={fps} bitrate={kbps}",
+    "openh264enc": "openh264enc complexity=low rate-control=bitrate bitrate={bps} gop-size={fps}",
+}
+HLS_AAC = {
+    "fdkaacenc": "fdkaacenc bitrate=128000",
+    "avenc_aac": "avenc_aac bitrate=128000",
+    "voaacenc": "voaacenc bitrate=128000",
+}
+
 
 def init() -> None:
     Gst.init(None)
@@ -65,11 +79,35 @@ def probe_frame(ms: int) -> bytes:
     return row * band + b"\x80" * (PROBE_W * band) + moving * (PROBE_H - 2 * band)
 
 
-def source_description(source: str, encoder: str, width: int, height: int, fps: int, kbps: int) -> tuple[str, str]:
+def first_available(table: dict) -> str | None:
+    return next((name for name in table if Gst.ElementFactory.find(name)), None)
+
+
+def hls_description(directory: str, fps: int, kbps: int, raw: bool) -> str:
+    """The HLS branch: from raw tees `rawv`/`rawa` (encoded sources) or from the
+    parsed H.264 tee `h264` (rtp: source, video only)."""
+    sink = (f"hlssink2 name=hls target-duration=1 playlist-length=4 max-files=10 "
+            f"location={directory}/segment%05d.ts playlist-location={directory}/index.m3u8")
+    if not raw:
+        return f"{sink} h264. ! queue max-size-time=2000000000 leaky=downstream ! hls.video"
+    encoder = first_available(HLS_H264)
+    if encoder is None:
+        raise RuntimeError("HLS needs an H.264 encoder (VA-API, x264 or OpenH264)")
+    video = HLS_H264[encoder].format(fps=fps, kbps=kbps, bps=kbps * 1000)
+    out = (f"{sink} rawv. ! queue max-size-buffers=4 leaky=downstream ! {video} ! video/x-h264,profile=main"
+           " ! h264parse ! hls.video")
+    aac = first_available(HLS_AAC)
+    if aac:
+        out += f" rawa. ! queue max-size-time=500000000 leaky=downstream ! {HLS_AAC[aac]} ! aacparse ! hls.audio"
+    return out
+
+
+def source_description(source: str, encoder: str, width: int, height: int, fps: int, kbps: int,
+                       hls_dir: str | None = None) -> tuple[str, str]:
     """(pipeline description ending in tees `vtee` and `atee`, video encoding name)."""
     gop = fps * 2
     raw_tail = (f"videoconvert ! videoscale ! video/x-raw,format=I420,width={width},height={height},framerate={fps}/1"
-                " ! queue max-size-buffers=2 leaky=downstream ! ")
+                " ! tee name=rawv allow-not-linked=true rawv. ! queue max-size-buffers=2 leaky=downstream ! ")
     audio = "audiotestsrc is-live=true wave=sine freq=440 volume=0.05"
     if source == "probe":
         video = (f"appsrc name=probe is-live=true format=time do-timestamp=true "
@@ -87,7 +125,7 @@ def source_description(source: str, encoder: str, width: int, height: int, fps: 
         vport, aport = int(ports[0]), int(ports[1]) if len(ports) > 1 else 0
         video = (f"udpsrc address=127.0.0.1 port={vport} caps=application/x-rtp,media=video,clock-rate=90000,"
                  f"encoding-name=H264 ! rtpjitterbuffer latency=10 ! rtph264depay ! h264parse ! "
-                 f"rtph264pay config-interval=-1 aggregate-mode=zero-latency pt={VIDEO_PT} ! "
+                 f"tee name=h264 allow-not-linked=true h264. ! queue ! rtph264pay config-interval=-1 aggregate-mode=zero-latency pt={VIDEO_PT} ! "
                  f"application/x-rtp,media=video,encoding-name=H264,payload={VIDEO_PT} ! tee name=vtee allow-not-linked=true")
         if aport:
             audio_desc = (f"udpsrc address=127.0.0.1 port={aport} caps=application/x-rtp,media=audio,clock-rate=48000,"
@@ -97,16 +135,19 @@ def source_description(source: str, encoder: str, width: int, height: int, fps: 
             audio_desc = (f"audiotestsrc is-live=true wave=silence ! audioconvert ! audioresample ! opusenc ! "
                           f"rtpopuspay pt={AUDIO_PT} ! application/x-rtp,media=audio,encoding-name=OPUS,payload={AUDIO_PT}"
                           " ! tee name=atee allow-not-linked=true")
-        return f"{video} {audio_desc}", "H264"
+        hls = f" {hls_description(hls_dir, fps, kbps, raw=False)}" if hls_dir else ""
+        return f"{video} {audio_desc}{hls}", "H264"
     else:
         raise ValueError(f"unknown source {source!r}")
     fragment, encoding = ENCODERS[encoder]
     fragment = fragment.format(gop=gop, kbps=kbps, bps=kbps * 1000)
     video += (f"{fragment} pt={VIDEO_PT} ! application/x-rtp,media=video,encoding-name={encoding},payload={VIDEO_PT}"
               " ! tee name=vtee allow-not-linked=true")
-    audio += (f" ! audioconvert ! audioresample ! opusenc frame-size=10 bitrate=96000 ! rtpopuspay pt={AUDIO_PT}"
+    audio += (" ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! tee name=rawa allow-not-linked=true"
+              f" rawa. ! queue ! opusenc frame-size=10 bitrate=96000 ! rtpopuspay pt={AUDIO_PT}"
               f" ! application/x-rtp,media=audio,encoding-name=OPUS,payload={AUDIO_PT} ! tee name=atee allow-not-linked=true")
-    return f"{video} {audio}", encoding
+    hls = f" {hls_description(hls_dir, fps, kbps, raw=True)}" if hls_dir else ""
+    return f"{video} {audio}{hls}", encoding
 
 
 class Receiver:
@@ -195,10 +236,11 @@ class Receiver:
 
 class Gateway:
     def __init__(self, source: str = "probe", encoder: str | None = None, width: int = 1280, height: int = 720,
-                 fps: int = 30, kbps: int = 6000, on_input=None, on_error=None):
+                 fps: int = 30, kbps: int = 6000, on_input=None, on_error=None, hls_dir: str | None = None):
         self.source = source
+        self.hls_dir = hls_dir
         self.encoder = None if source.startswith("rtp:") else pick_encoder(encoder)
-        description, self.encoding = source_description(source, self.encoder or "", width, height, fps, kbps)
+        description, self.encoding = source_description(source, self.encoder or "", width, height, fps, kbps, hls_dir)
         self.pipeline = Gst.parse_launch(description)
         self.receivers: dict[str, Receiver] = {}
         self.forward_input = on_input or (lambda receiver, event: None)
@@ -215,13 +257,12 @@ class Gateway:
         # browser left) ends that receiver only.
         element = message.src
         while element is not None:
-            for receiver in list(self.receivers.values()):
-                if element == receiver.webrtc:
-                    if receiver.peer.state != "closed":
+            factory = element.get_factory() if isinstance(element, Gst.Element) else None
+            if factory is not None and factory.get_name() == "webrtcbin":
+                for receiver in list(self.receivers.values()):
+                    if element == receiver.webrtc and receiver.peer.state != "closed":
                         receiver.peer.close("network")
-                    else:
-                        self.remove(receiver.peer)
-                    return
+                return  # a receiver already removed: nothing left to end
             element = element.get_parent()
         self.on_error(f"{error.message} ({debug})")
 

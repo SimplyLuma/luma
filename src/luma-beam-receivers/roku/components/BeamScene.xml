@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<component name="BeamScene" extends="Scene">
+    <interface>
+        <field id="launch" type="assocarray" onChange="onLaunch" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/components/BeamScene.brs" />
+    <script type="text/brightscript" uri="pkg:/components/Lan.brs" />
+    <children>
+        <Rectangle id="background" width="1920" height="1080" color="#111114" />
+        <Video id="video" width="1920" height="1080" visible="false" enableUI="false" />
+        <Label id="message" width="1920" height="1080" horizAlign="center" vertAlign="center"
+               color="#F1F1F4" text="Open Beam on your Luma device and choose this Roku.">
+            <Font role="font" uri="font:LargeSystemFontFile" size="44" />
+        </Label>
+    </children>
+</component>

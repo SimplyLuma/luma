@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- Luma Beam Cast Web Receiver: runs on Chromecasts under Luma's registered Cast app ID
+     and plays Beam over WebRTC. Signalling arrives over the Cast message bus
+     (urn:x-cast:org.projectluma.beam), relayed by the sender's Cast route. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Beam</title>
+  <link rel="stylesheet" href="cast.css">
+  <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <script type="module" src="cast.mjs"></script>
+</head>
+<body>
+  <video id="video" autoplay playsinline></video>
+  <div id="idle" class="idle">
+    <div class="mark" aria-hidden="true"></div>
+    <p id="message">Starting Beam…</p>
+  </div>
+</body>
+</html>

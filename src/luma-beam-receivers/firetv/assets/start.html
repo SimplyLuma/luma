@@ -1,0 +1,96 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beam</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111114; color: #f1f1f4; font-family: Figtree, Roboto, sans-serif; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; padding: 72px 96px; box-sizing: border-box; height: 100%; }
+  h1 { font-size: 48px; line-height: 56px; margin: 0 0 12px; font-weight: 600; }
+  p { color: #a3a3b0; font-size: 24px; line-height: 32px; margin: 0 0 24px; }
+  button { font: inherit; font-size: 28px; border: 0; border-radius: 16px; background: #1c1c21; color: #f1f1f4; padding: 18px 24px; }
+  button:focus { outline: 4px solid #8c98ff; background: #2a2a33; }
+  #senders button { display: block; width: 100%; text-align: left; margin-bottom: 12px; }
+  #senders button.chosen { background: #4b5bdc; }
+  #code { font-size: 64px; letter-spacing: 16px; font-variant-numeric: tabular-nums; min-height: 80px; margin-bottom: 24px; }
+  #pad { display: grid; grid-template-columns: repeat(3, 120px); gap: 12px; }
+  #pad button { height: 88px; }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1>Beam</h1>
+    <p>Choose your Luma device, then enter the code it shows.</p>
+    <div id="senders"><p id="none">Looking for Luma devices on this network…</p></div>
+  </section>
+  <section>
+    <div id="code" aria-live="polite"></div>
+    <div id="pad"></div>
+  </section>
+</main>
+<script>
+  let chosen = null, code = '';
+  const pad = document.getElementById('pad');
+  const keys = ['1','2','3','4','5','6','7','8','9','⌫','0','Join'];
+  keys.forEach((k) => {
+    const b = document.createElement('button');
+    b.textContent = k;
+    b.onclick = () => press(k);
+    pad.appendChild(b);
+  });
+  function press(k) {
+    if (k === '⌫') code = code.slice(0, -1);
+    else if (k === 'Join') { if (chosen && code.length >= 4) BeamTV.join(chosen, code); }
+    else if (code.length < 10) code += k;
+    document.getElementById('code').textContent = code;
+  }
+  function refresh() {
+    const list = JSON.parse(window.BeamTV ? BeamTV.senders() : '[]');
+    const box = document.getElementById('senders');
+    document.getElementById('none').hidden = list.length > 0;
+    for (const s of list) {
+      if (box.querySelector(`[data-url="${CSS.escape(s.url)}"]`)) continue;
+      const b = document.createElement('button');
+      b.textContent = s.name;
+      b.dataset.url = s.url;
+      b.onclick = () => {
+        chosen = s.url;
+        box.querySelectorAll('button').forEach((x) => x.classList.toggle('chosen', x === b));
+        pad.querySelector('button').focus();
+      };
+      box.appendChild(b);
+      if (!document.activeElement || document.activeElement === document.body) b.focus();
+      if (list.length === 1 && !chosen) b.click();
+    }
+  }
+  // D-pad: move focus within the sender list and the number pad.
+  document.addEventListener('keydown', (e) => {
+    const all = [...document.querySelectorAll('button')];
+    const i = all.indexOf(document.activeElement);
+    const padButtons = [...pad.children];
+    const p = padButtons.indexOf(document.activeElement);
+    let next = null;
+    if (p >= 0) {
+      if (e.key === 'ArrowLeft') next = p % 3 ? padButtons[p - 1] : document.querySelector('#senders button');
+      if (e.key === 'ArrowRight' && p % 3 < 2) next = padButtons[p + 1];
+      if (e.key === 'ArrowUp' && p >= 3) next = padButtons[p - 3];
+      if (e.key === 'ArrowDown' && p < 9) next = padButtons[p + 3];
+    } else if (i >= 0) {
+      if (e.key === 'ArrowUp') next = all[i - 1];
+      if (e.key === 'ArrowDown' && all[i + 1] && !pad.contains(all[i + 1])) next = all[i + 1];
+      if (e.key === 'ArrowRight') next = padButtons[0];
+    } else {
+      next = all[0];
+    }
+    if (/^[0-9]$/.test(e.key)) { press(e.key); e.preventDefault(); }
+    if (next) { next.focus(); e.preventDefault(); }
+  });
+  setInterval(refresh, 1000);
+  refresh();
+  pad.children[0].focus();
+</script>
+</body>
+</html>

@@ -7,6 +7,13 @@ import { BeamReceiver, webSocketTransport, pictureCoordinates } from './receiver
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const showStats = params.has('stats');
+const tvMode = params.get('tv') === '1'; // receiver apps on TVs: remote control, no touch bar
+const REMOTE = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'select', NumpadEnter: 'select',
+  MediaPlayPause: 'play-pause', MediaPlay: 'play', MediaPause: 'pause', MediaStop: 'stop',
+  MediaTrackNext: 'next', MediaTrackPrevious: 'previous', MediaRewind: 'rewind', MediaFastForward: 'fast-forward',
+  ContextMenu: 'menu', BrowserBack: 'back',
+};
 const REASONS = {
   'wrong code': 'That code didn’t work. Check the code on the Luma screen.',
   declined: 'The Luma device declined.',
@@ -22,7 +29,7 @@ function show(id) {
 function setSoundIcon(muted) {
   $('sound').querySelector('use').setAttribute('href', muted ? '#i-volume-x' : '#i-volume-2');
   $('sound').setAttribute('aria-label', muted ? 'Turn sound on' : 'Turn sound off');
-  $('unmute').hidden = !muted;
+  $('unmute').hidden = !muted || tvMode;
 }
 
 let receiver = null;
@@ -50,8 +57,9 @@ function join(code) {
       show('player');
       $('bar-title').textContent = detail.sender;
       document.title = `Beam · ${detail.sender}`;
+      if (tvMode) video.muted = false; // receiver apps allow autoplay with sound
       setSoundIcon(video.muted);
-      flashBar();
+      if (!tvMode) flashBar();
       if (showStats) { receiver.startProbe(); statsLoop(); }
       requestWakeLock();
     }
@@ -129,7 +137,12 @@ function wireInput(video) {
     window.addEventListener(type, (e) => {
       if (!receiver?.inputAllowed || $('player').hidden || e.repeat) return;
       e.preventDefault();
-      send({ k: 'key', code: e.code, down: type === 'keydown' });
+      const remote = REMOTE[e.key] || REMOTE[e.code];
+      if (tvMode && remote) {
+        if (type === 'keydown') send({ k: 'remote', key: remote });
+      } else {
+        send({ k: 'key', code: e.code, down: type === 'keydown' });
+      }
     });
   }
 }

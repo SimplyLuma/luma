@@ -141,6 +141,14 @@ Luma device when they are not on the same LAN:
    sees media keys.
 4. Nothing of this is deployed; it needs the Hub routes and Nick's yes.
 
+## HLS for receivers without WebRTC
+
+`--hls` adds an H.264 (1 s GOP) + AAC HLS output with 1-second segments, served at
+`/beam/hls/<token>/index.m3u8`, and a remote-key endpoint `POST /beam/remote/<token>`
+(`{"key": "select"}`), both behind a 192-bit token printed in the `room` event (`hls`,
+`remote`). The Roku channel uses it (src/luma-beam-receivers). It plays 3 to 5 seconds
+behind and is not encrypted on the LAN; the token is the only credential.
+
 ## Input back-channel
 
 When the sender allows it, the receiver sends events on the `input` data channel

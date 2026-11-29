@@ -16,6 +16,13 @@ cd /opt/e2e
 cp /src/tests/e2e/receive.mjs .
 status=0
 node receive.mjs "$url" "$code" "$seconds" || status=$?
+hls=$(python3 -c 'import json,sys; print(next((json.loads(l).get("hls", "") for l in open(sys.argv[1]) if "\"room\"" in l), ""))' "$log")
+if [ -n "$hls" ]; then
+  echo "--- hls"
+  python3 /src/tests/e2e/hls_check.py "$hls" 8 || status=$?
+  bad=${hls%/index.m3u8}x/index.m3u8
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$bad")" = 404 ] || { echo "HLS without the token was served"; status=1; }
+fi
 echo "--- sender"
 cat "$log"
 python3 - "$log" <<'PY'

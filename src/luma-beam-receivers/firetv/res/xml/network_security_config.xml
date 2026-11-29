@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- The receiver page is served by the Luma sender over plain HTTP on the LAN. The app
+     only ever loads LAN addresses (BeamActivity.isLanUrl); everything it receives is
+     authenticated end to end by the room code (SPAKE2) and DTLS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
