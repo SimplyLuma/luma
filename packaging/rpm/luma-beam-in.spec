@@ -62,6 +62,18 @@ Lets YouTube apps play on this screen: a YouTube lounge screen linked with a
 TV code shown on screen (or found over DIAL in room mode), playing with mpv and
 yt-dlp as a sandboxed bridge under Beam's receiver settings.
 
+%package jellyfin
+Summary:        Beam Jellyfin cast target bridge (mpv)
+Requires:       %{name} = %{version}-%{release}
+Requires:       mpv
+Requires:       python3-websocket-client
+Supplements:    %{name}
+
+%description jellyfin
+Appears as a cast target in Jellyfin apps after a Quick Connect sign-in from
+the person's own account, and plays in mpv, as a sandboxed bridge under Beam's
+receiver settings.
+
 %prep
 %autosetup -n %{name}-%{version}
 
@@ -88,7 +100,7 @@ for unit in luma-beam-in@.service luma-beam-in.target luma-beam-in-settings.path
 done
 install -Dpm0644 data/systemd/80-luma-beam-in.preset %{buildroot}%{_userpresetdir}/80-luma-beam-in.preset
 install -d %{buildroot}%{_userunitdir}/luma-beam-in.target.wants
-for bridge in airplay dlna youtube; do
+for bridge in airplay dlna youtube jellyfin; do
   ln -s ../luma-beam-in@.service %{buildroot}%{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@$bridge.service
 done
 %py_byte_compile %{python3} %{buildroot}%{moddir}
@@ -131,7 +143,13 @@ done
 %files youtube
 %{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@youtube.service
 
+%files jellyfin
+%{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@jellyfin.service
+
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Jellyfin cast target bridge (Quick Connect sign-in, mpv).
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
 - YouTube receiver bridge: lounge screen with TV code pairing, DIAL in room
   mode, mpv and yt-dlp playback.
