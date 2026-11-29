@@ -22,7 +22,8 @@ License:        MIT AND (MIT OR Apache-2.0) AND Apache-2.0 AND (Apache-2.0 WITH 
 URL:            %{forgeurl}
 Source0:        %{forgeurl}/archive/v%{version}/librespot-%{version}.tar.gz
 # cargo vendor-filterer --platform x86_64-unknown-linux-gnu
-#   --platform aarch64-unknown-linux-gnu --versioned-dirs vendor
+#   --platform aarch64-unknown-linux-gnu --no-default-features
+#   --features %%{features} --versioned-dirs vendor
 # (scripts/packages/build-librespot.sh)
 Source1:        librespot-%{version}-vendor.tar.xz
 

@@ -65,7 +65,9 @@ install -m 0644 "$repo_root/packaging/rpm/librespot.spec" "$rpmbuild_dir/SPECS/"
       tar -xzf SOURCES/$tarball -C BUILD
       (cd BUILD/librespot-$version &&
         cargo vendor-filterer --platform x86_64-unknown-linux-gnu \
-          --platform aarch64-unknown-linux-gnu --versioned-dirs vendor >/dev/null &&
+          --platform aarch64-unknown-linux-gnu --no-default-features \
+          --features native-tls,pulseaudio-backend,with-avahi,with-libmdns \
+          --versioned-dirs vendor >/dev/null &&
         tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - vendor |
           xz -9 >../../SOURCES/$vendor)
       rm -rf BUILD/librespot-$version
