@@ -16,6 +16,12 @@ same ID:
   in, when exactly one installed application has that scope name;
 * a Flatpak by its ``/.flatpak-info``.
 
+A Luma application is of kind ``luma``, or ``luma-host-files`` when it runs in
+a Podman capsule (a deb, an rpm, or a portable app with an image): the portal
+stores its permissions under its ID but gives it real paths, because the
+document portal's FUSE mount cannot be reached from Podman's user namespace
+(portal patch 0005).
+
 Luma applications are named ``org.projectluma.Installed.ID``: the desktop-file
 ID of the launcher Luma wrote for them. That is the key of every permission.
 """
@@ -29,6 +35,7 @@ from pathlib import Path
 
 PREFIX = "org.projectluma.Installed."
 DOMAIN = "luma_application.process"
+HOST_FILES = "luma-host-files"
 
 
 def safe_id(value: str) -> str:
@@ -55,10 +62,9 @@ def _data_home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 
 
-def installer_levels(root: Path | None = None) -> dict[str, str]:
-    """Installer application ID -> its allocated level ("" if none)."""
+def _installer_records(root: Path | None = None) -> dict[str, dict]:
     root = root or _data_home() / "luma/installer/applications"
-    found: dict[str, str] = {}
+    found: dict[str, dict] = {}
     try:
         entries = sorted(root.iterdir())
     except OSError:
@@ -70,8 +76,29 @@ def installer_levels(root: Path | None = None) -> dict[str, str]:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, UnicodeError):
             continue
-        found[path.stem] = str(record.get("mcs_level") or "") if isinstance(record, dict) else ""
+        found[path.stem] = record if isinstance(record, dict) else {}
     return found
+
+
+def installer_levels(root: Path | None = None) -> dict[str, str]:
+    """Installer application ID -> its allocated level ("" if none)."""
+    return {key: str(record.get("mcs_level") or "") for key, record in _installer_records(root).items()}
+
+
+def runs_in_podman(record: dict) -> bool:
+    """The launcher starts this record in a Podman capsule (``launcher._launch_deb``)."""
+    return record.get("format") in {"deb", "rpm"} or (record.get("format") == "portable" and bool(record.get("image")))
+
+
+def podman_capsules(root: Path | None = None, *, categories: dict[str, str] | None = None) -> set[str]:
+    """Desktop IDs of the installed applications that run in a Podman capsule."""
+    categories = store_levels() if categories is None else categories
+    return {desktop_app_id(key) for key, record in _installer_records(root).items()
+            if runs_in_podman(record) and key not in categories}
+
+
+def _luma_kind(found: str) -> str:
+    return HOST_FILES if found in podman_capsules() else "luma"
 
 
 def store_levels(path: Path | None = None) -> dict[str, str]:
@@ -144,12 +171,13 @@ def flatpak_id(pid: int) -> str:
 
 
 def identify(pid: int) -> tuple[str, str]:
-    """(app ID, kind) for a running process; kind is "luma", "flatpak" or "host"."""
+    """(app ID, kind) for a running process; kind is "luma", "luma-host-files", "flatpak" or "host"."""
     level = label_level(_read(f"/proc/{pid}/attr/current"))
     if level is not None:
-        return resolve(level, None), "luma"
+        found = resolve(level, None)
+        return found, _luma_kind(found) if found else "luma"
     flatpak = flatpak_id(pid)
     if flatpak:
         return flatpak, "flatpak"
     found = resolve(None, scope_leaf(pid))
-    return (found, "luma") if found else ("", "host")
+    return (found, _luma_kind(found)) if found else ("", "host")

@@ -357,7 +357,8 @@ def payload(record: dict[str, object], wayland: bool, extra: list[str]) -> list[
     command = str(exports.get("command") or "")
     if not command:
         raise InstallerError("The application's package did not declare a launcher.")
-    flags = runtime_policy.payload_arguments({"chromium": exports.get("chromium"), "application_id": record.get("id")}, wayland)
+    flags = runtime_policy.payload_arguments({"chromium": exports.get("chromium"), "application_id": record.get("id")}, wayland,
+                                             [*shlex.split(command), *extra])
     if flags:
         # Text input (the on-screen keyboard and input methods) for Chromium on Wayland. In front of
         # the others: an Electron application's own parser takes the word after a switch it does not

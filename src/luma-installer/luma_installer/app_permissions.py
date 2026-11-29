@@ -1123,6 +1123,11 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as error:
             print(f"luma-app-permissions: refusals are not reported: {error}", file=sys.stderr)
         try:
+            from . import app_media_ask
+            state["asker"] = app_media_ask.start(model, connection)
+        except Exception as error:  # noqa: BLE001 - recordings are then refused, not held for ever
+            print(f"luma-app-permissions: recordings are not asked about: {error}", file=sys.stderr)
+        try:
             from . import native_messaging
             state["broker"] = native_messaging.Broker(model)
             state["broker"].start()

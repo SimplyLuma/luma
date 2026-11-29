@@ -1,0 +1,198 @@
+diff --git a/services/device/wake_lock/power_save_blocker/power_save_blocker_linux.cc b/services/device/wake_lock/power_save_blocker/power_save_blocker_linux.cc
+--- a/services/device/wake_lock/power_save_blocker/power_save_blocker_linux.cc
++++ b/services/device/wake_lock/power_save_blocker/power_save_blocker_linux.cc
+@@ -5,6 +5,7 @@
+ #include "services/device/wake_lock/power_save_blocker/power_save_blocker.h"
+ 
+ #include <stdint.h>
++#include <unistd.h>
+ 
+ #include <memory>
+ #include <optional>
+@@ -13,6 +14,7 @@
+ #include "base/command_line.h"
+ #include "base/containers/fixed_flat_map.h"
+ #include "base/containers/flat_map.h"
++#include "base/environment.h"
+ #include "base/files/file_path.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+@@ -23,6 +25,7 @@
+ #include "base/memory/scoped_refptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/sequence_checker.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "components/dbus/thread_linux/dbus_thread_linux.h"
+ #include "components/dbus/utils/name_has_owner.h"
+@@ -91,6 +94,52 @@
+   }
+ }
+ 
++// org.freedesktop.portal.Inhibit. Inside a Flatpak sandbox the wake lock goes
++// through the desktop portal, which needs no session-manager access: the
++// portal's backend adds the inhibitor for the app and drops it when the
++// request handle is closed.
++constexpr char kPortalServiceName[] = "org.freedesktop.portal.Desktop";
++constexpr char kPortalObjectPath[] = "/org/freedesktop/portal/desktop";
++constexpr char kPortalInhibitInterface[] = "org.freedesktop.portal.Inhibit";
++constexpr char kPortalRequestInterface[] = "org.freedesktop.portal.Request";
++
++// Inhibit flags defined in the org.freedesktop.portal.Inhibit interface.
++enum class PortalInhibitFlags : uint32_t {
++  kLogout = 1,
++  kUserSwitch = 2,
++  kSuspend = 4,
++  kIdle = 8,
++};
++
++PortalInhibitFlags WakeLockTypeToPortalInhibitFlag(mojom::WakeLockType type) {
++  switch (type) {
++    case mojom::WakeLockType::kPreventAppSuspension:
++      return PortalInhibitFlags::kSuspend;
++    case mojom::WakeLockType::kPreventDisplaySleep:
++    case mojom::WakeLockType::kPreventDisplaySleepAllowDimming:
++      return PortalInhibitFlags::kIdle;
++  }
++}
++
++// True inside a Flatpak sandbox, where the session bus is filtered and only
++// the portal is reachable for inhibiting.
++bool UsePortalInhibit() {
++  static const bool sandboxed =
++      access("/.flatpak-info", F_OK) == 0 ||
++      base::Environment::Create()->HasVar("FLATPAK_ID");
++  return sandboxed;
++}
++
++void AppendStringOption(dbus::MessageWriter& options,
++                        const std::string& key,
++                        const std::string& value) {
++  dbus::MessageWriter entry(nullptr);
++  options.OpenDictEntry(&entry);
++  entry.AppendString(key);
++  entry.AppendVariantOfString(value);
++  options.CloseContainer(&entry);
++}
++
+ GnomeApiInhibitFlags WakeLockTypeToGnomeInhibitFlag(mojom::WakeLockType type) {
+   switch (type) {
+     case mojom::WakeLockType::kPreventAppSuspension:
+@@ -150,6 +199,13 @@
+   void ApplyBlock() {
+     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+ 
++    // In a Flatpak sandbox, inhibit through the desktop portal. If the portal
++    // call fails, the callback falls back to the APIs below.
++    if (UsePortalInhibit()) {
++      DoPortalInhibitCall();
++      return;
++    }
++
+     // First, try to inhibit using the GNOME API, since it can inhibit both the
+     // screensaver and power-saving with one method call. If this fails,
+     // the callbacks will handle falling back to the Freedesktop APIs.
+@@ -166,8 +222,93 @@
+     }
+ 
+     inhibit_cookies_.clear();
++
++    for (const auto& handle : portal_handles_) {
++      ClosePortalRequest(bus_, handle);
++    }
++    portal_handles_.clear();
++  }
++
++  // Calls org.freedesktop.portal.Inhibit.Inhibit. The returned request handle
++  // holds the inhibitor until Close() is called on it.
++  void DoPortalInhibitCall() {
++    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++    static uint32_t next_token = 0;
++
++    dbus::ObjectProxy* object_proxy = bus_->GetObjectProxy(
++        kPortalServiceName, dbus::ObjectPath(kPortalObjectPath));
++    dbus::MethodCall method_call(kPortalInhibitInterface, "Inhibit");
++    dbus::MessageWriter writer(&method_call);
++    // The arguments of the method are:
++    //     window:   The parent window identifier (none)
++    //     flags:    Flags that specify what should be inhibited
++    //     options:  handle_token and reason
++    writer.AppendString(std::string());
++    writer.AppendUint32(
++        static_cast<uint32_t>(WakeLockTypeToPortalInhibitFlag(type_)));
++    dbus::MessageWriter options(nullptr);
++    writer.OpenArray("{sv}", &options);
++    AppendStringOption(options, "handle_token",
++                       "viola_wake_lock_" + base::NumberToString(++next_token));
++    AppendStringOption(options, "reason", description_);
++    writer.CloseContainer(&options);
++
++    object_proxy->CallMethod(
++        &method_call, dbus::ObjectProxy::TIMEOUT_USE_DEFAULT,
++        base::BindOnce(&Delegate::OnPortalInhibitResponseThunk, bus_,
++                       weak_ptr_factory_.GetWeakPtr()));
+   }
+ 
++  void OnPortalInhibitResponse(dbus::Response* response) {
++    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++    dbus::ObjectPath handle;
++    if (!response || !dbus::MessageReader(response).PopObjectPath(&handle) ||
++        !handle.IsValid()) {
++      LOG(ERROR) << "No valid response to portal Inhibit() request";
++      DoInhibitCall(DBusApi::kGnome);
++      return;
++    }
++    portal_handles_.push_back(handle);
++  }
++
++  // Static thunk to handle the response even if the Delegate is dead.
++  static void OnPortalInhibitResponseThunk(scoped_refptr<dbus::Bus> bus,
++                                           base::WeakPtr<Delegate> delegate,
++                                           dbus::Response* response) {
++    if (delegate) {
++      delegate->OnPortalInhibitResponse(response);
++      return;
++    }
++    // The Delegate is gone, but the portal may have added an inhibitor.
++    // Close the request handle at once to release it.
++    dbus::ObjectPath handle;
++    if (response && dbus::MessageReader(response).PopObjectPath(&handle) &&
++        handle.IsValid()) {
++      ClosePortalRequest(bus, handle);
++    }
++  }
++
++  // Calls org.freedesktop.portal.Request.Close on a request handle returned by
++  // the portal's Inhibit(), which removes the inhibitor.
++  static void ClosePortalRequest(scoped_refptr<dbus::Bus> bus,
++                                 const dbus::ObjectPath& handle) {
++    dbus::ObjectProxy* object_proxy =
++        bus->GetObjectProxy(kPortalServiceName, handle);
++    dbus::MethodCall method_call(kPortalRequestInterface, "Close");
++    object_proxy->CallMethod(
++        &method_call, dbus::ObjectProxy::TIMEOUT_USE_DEFAULT,
++        base::BindOnce(
++            [](scoped_refptr<dbus::Bus> bus, dbus::ObjectPath handle,
++               dbus::Response* response) {
++              if (!response) {
++                LOG(ERROR) << "No response to portal request Close()";
++              }
++              bus->RemoveObjectProxy(kPortalServiceName, handle,
++                                     base::DoNothing());
++            },
++            bus, handle));
++  }
++
+   void FallBackToFreedesktopApis() {
+     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+     DoInhibitCall(FallbackDBusApiForWakeLockType(type_));
+@@ -338,6 +479,9 @@
+ 
+   std::vector<InhibitCookie> inhibit_cookies_;
+ 
++  // Request handles from the portal's Inhibit(), closed on release.
++  std::vector<dbus::ObjectPath> portal_handles_;
++
+   SEQUENCE_CHECKER(sequence_checker_);
+ 
+   std::unique_ptr<display::Screen::ScreenSaverSuspender>

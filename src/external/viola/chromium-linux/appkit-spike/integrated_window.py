@@ -235,7 +235,8 @@ class IntegratedWindow(AppWindow):
         return bool(focus and (focus is self.address or focus.is_ancestor(self.address)))
 
     def _address_focus(self, *_):
-        if hasattr(self, 'address_suggestions') and self.address_suggestions.restoring_focus:
+        if hasattr(self, 'address_suggestions') and (self.address_suggestions.restoring_focus
+                                                     or self.address_suggestions.resume_edit()):
             return
         if self.state and not self.new_tab_pending:
             url = self.state.get('activeUrl', '')

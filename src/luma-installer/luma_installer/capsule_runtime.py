@@ -52,14 +52,15 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
-RUNTIME_VERSION = 5
+RUNTIME_VERSION = 6
 
 # Which capsule kinds each runtime version changed, so a capsule is only
 # rebuilt when something it would receive is new.
 RUNTIME_CHANGES = {1: {"deb", "rpm"}, 2: {"deb", "rpm"}, 3: {"rpm", "portable"}, 4: {"deb"},
-                   5: {"deb", "rpm", "portable"}}
+                   5: {"deb", "rpm", "portable"}, 6: {"deb", "rpm", "portable"}}
 
 
 def upgrade_needed(kind: str, version: int) -> bool:
@@ -69,12 +70,15 @@ GRAPHICS_PACKAGES = {
     # The PulseAudio client library is opened at run time by Chromium, Electron,
     # Firefox, SDL and Qt, and declared by none of them: without it Chromium
     # falls back to ALSA, finds no device in a capsule, and plays nothing.
+    # libpipewire is opened at run time the same way, for the camera portal's
+    # PipeWire stream (WebRtcPipeWireCamera below): without it Chromium finds no camera.
+    # On trixie apt selects libpipewire-0.3-0t64, which provides the name.
     "deb": ("libgl1", "libegl1", "libgles2", "libgbm1", "libgl1-mesa-dri", "libvulkan1", "mesa-vulkan-drivers",
-            "libsecret-1-0", "fonts-dejavu-core", "libpulse0"),
+            "libsecret-1-0", "fonts-dejavu-core", "libpulse0", "libpipewire-0.3-0"),
     # libGLESv2 is opened at run time by Flutter, Chromium's ANGLE and SDL, so no
     # loader check ever reports it missing.
     "rpm": ("mesa-libGL", "mesa-libEGL", "mesa-libgbm", "mesa-dri-drivers", "mesa-vulkan-drivers", "vulkan-loader",
-            "libglvnd-gles", "libsecret", "dejavu-sans-fonts", "pulseaudio-libs"),
+            "libglvnd-gles", "libsecret", "dejavu-sans-fonts", "pulseaudio-libs", "pipewire-libs"),
 }
 
 # Files only a Chromium/Electron/CEF payload ships.
@@ -106,14 +110,22 @@ SHM_SIZE = "2g"
 # the variants across milestones is safe in both directions: the failure mode
 # is no change rather than no video.
 #
+# A capsule has no /dev/video*: cameras go through the camera portal, which
+# asks the person when the application has no answer yet. Chromium and
+# Electron open V4L2 nodes unless WebRtcPipeWireCamera is on, so without it
+# they see no camera and nothing ever asks.
+#
 # Repeated switches keep their last value, so everything Luma enables has to
-# live in this one --enable-features, not in a second copy of the switch.
+# live in this one --enable-features, not in a second copy of the switch. A
+# publisher's own --enable-features on the command line is merged into it
+# (payload_arguments), and a feature it disables is not enabled.
 CHROMIUM_FEATURES = (
     "WaylandWindowDecorations",
     "AcceleratedVideoDecodeLinuxGL",
     "AcceleratedVideoDecodeLinuxZeroCopyGL",
     "VaapiVideoDecodeLinuxGL",
     "VaapiIgnoreDriverChecks",
+    "WebRtcPipeWireCamera",
 )
 
 CHROMIUM_FLAGS = ("--ozone-platform=wayland", "--enable-features=" + ",".join(CHROMIUM_FEATURES),
@@ -382,6 +394,7 @@ FLAG_GROUPS = {
     "video-decode": ("AcceleratedVideoDecodeLinuxGL", "AcceleratedVideoDecodeLinuxZeroCopyGL",
                      "VaapiVideoDecodeLinuxGL", "VaapiIgnoreDriverChecks"),
     "wayland": ("--ozone-platform=wayland",),
+    "camera": ("WebRtcPipeWireCamera",),
 }
 
 FLAG_EXCEPTION_FILES = (
@@ -448,6 +461,9 @@ FLAG_GROUP_NAMES = {
     "wayland": ("Drawn directly by the display system",
                 "The window is drawn natively instead of through a "
                 "compatibility layer, which is sharper and cheaper."),
+    "camera": ("Camera through the desktop",
+               "The camera is reached through the desktop, which asks you "
+               "before an application can use it."),
 }
 
 
@@ -493,8 +509,38 @@ def _withdrawn_because(application_id: str) -> str:
     return "Turned off on this computer."
 
 
-def payload_arguments(record: dict[str, object], wayland: bool) -> list[str]:
-    """Arguments added after the application's own command."""
+def _last_switch(arguments: Sequence[str], name: str) -> list[str] | None:
+    """The entries of the last ``--NAME=a,b`` in ``arguments`` (Chromium keeps the last), or None."""
+    found = None
+    for argument in arguments:
+        if argument.startswith(f"--{name}="):
+            found = [entry for entry in argument.split("=", 1)[1].split(",") if entry]
+    return found
+
+
+def _feature_name(entry: str) -> str:
+    """``Name`` from ``Name``, ``*Name``, ``Name<Trial`` or ``Name:param/value``."""
+    return entry.lstrip("*").split("<", 1)[0].split(":", 1)[0]
+
+
+# Every switch value this process produced, so a retry without Luma's switches
+# (launcher._guarded) also drops a merged --enable-features.
+_PRODUCED: set[str] = set()
+
+
+def is_luma_flag(argument: str) -> bool:
+    """Whether a launch argument is one of Luma's own switches rather than the publisher's."""
+    return argument in CHROMIUM_FLAGS or argument in _PRODUCED
+
+
+def payload_arguments(record: dict[str, object], wayland: bool, own: Sequence[str] = ()) -> list[str]:
+    """Arguments added after the application's own command.
+
+    ``own`` is the publisher's command line as Luma sees it (the launcher's
+    command and anything handed over). Its last --enable-features is kept in
+    Luma's switch, which comes after it and would otherwise replace it, and a
+    feature it names in --disable-features is left to it.
+    """
     if not (record.get("chromium") and wayland):
         return []
     if os.environ.get("LUMA_ENERGY_FLAGS", "").strip().lower() == "off":
@@ -502,14 +548,20 @@ def payload_arguments(record: dict[str, object], wayland: bool) -> list[str]:
     dropped = flag_exceptions(str(record.get("application_id") or ""))
     if "all" in dropped:
         return []
-    if not dropped:
-        return list(CHROMIUM_FLAGS)
+    theirs = _last_switch(own, "enable-features") or []
+    named = {_feature_name(entry) for entry in theirs}
+    refused = {_feature_name(entry) for entry in _last_switch(own, "disable-features") or []}
     features = [f for f in CHROMIUM_FEATURES
-                if not any(f in FLAG_GROUPS[g] for g in dropped)]
+                if not any(f in FLAG_GROUPS[g] for g in dropped) and f not in named and f not in refused]
+    switch = "--enable-features=" + ",".join([*theirs, *features])
     flags = []
     for flag in CHROMIUM_FLAGS:
         if any(flag in FLAG_GROUPS[g] for g in dropped):
             continue
-        flags.append("--enable-features=" + ",".join(features)
-                     if flag.startswith("--enable-features=") else flag)
-    return [f for f in flags if f != "--enable-features="]
+        if flag.startswith("--enable-features="):
+            if not features:
+                continue  # nothing of Luma's to add: the publisher's own switch stands
+            flag = switch
+            _PRODUCED.add(flag)
+        flags.append(flag)
+    return flags
