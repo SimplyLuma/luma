@@ -5,8 +5,13 @@ remote routes of `luma-hop-net`) from anywhere. API: `docs/hop/api.md`.
 
 ## Path of a session
 
-1. The viewer (`luma-hop view <device>`) dials the device's Hop port (47130/tcp)
-   and runs TLS 1.3 with raw Ed25519 public keys (RFC 7250). Each side accepts
+1. The viewer (`luma-hop view <device>`) opens a `luma-hop-net` link to the
+   device: one QUIC stream, dialled straight to the offer's LAN addresses
+   (port 47130/udp), else over the best remote route when a rendezvous is set
+   (`LUMA_HOP_RENDEZVOUS=host:port`, `LUMA_HOP_ACCOUNT=<64 hex>` until Connect
+   serves them). The device key doubles as the QUIC transport identity, and the
+   route (Local, Direct, Relayed) is read live. Over the link both sides run
+   TLS 1.3 with raw Ed25519 public keys (RFC 7250). Each side accepts
    only the key the account published for that device in Connect Sync's `hop`
    zone (sealed to the members, signed by the device's identity key). The key
    itself lives in the login keyring.

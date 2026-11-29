@@ -87,8 +87,11 @@ async fn password(ctl: &mut Option<Ctl>, prompt: &str, stdin: bool) -> Result<St
 async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) -> Result<(), String> {
     let (key, _) = crate::keys::load_or_create().await;
     let t0 = Instant::now();
-    let link = crate::transport::Dialer::dial(&crate::transport::Lan, &peer).await.map_err(|e| format!("cannot reach {}: {e}", peer.name))?;
-    let (rtt_fd, route) = (link.fd, link.route);
+    let pk = peer.key;
+    let node = crate::transport::bind(&key, 0, std::sync::Arc::new(move |k| *k == pk)).await.map_err(|e| format!("cannot open a socket: {e}"))?;
+    let link = crate::transport::dial(&node, &peer).await.map_err(|e| format!("cannot reach {}: {e}", peer.name))?;
+    let meter = link.meter();
+    let route = meter.route();
     if let Some(c) = &ctl { c.set(|s| s.route = route); }
     let con = tokio_rustls::TlsConnector::from(crate::tls::client(&key, peer.key));
     let name = rustls::pki_types::ServerName::try_from("hop.invalid").unwrap();
@@ -125,7 +128,7 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
             _ => return Err("unexpected message".into()),
         }
     };
-    let rtt = rtt_fd.and_then(crate::transport::tcp_rtt);
+    let rtt = meter.rtt_ms();
     if let Some(c) = &ctl { c.state.passwords.lock().unwrap().remove(&c.id); c.set(|s| { s.auth.error.clear(); s.rtt_ms = rtt.unwrap_or(0.0); }); }
     eprintln!("Hop into {}: route {}, handshake {} ms, rtt {}", peer.name, route.as_str(), shake.as_millis(),
               rtt.map(|r| format!("{r:.1} ms")).unwrap_or_else(|| "?".into()));
@@ -170,8 +173,9 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
         tokio::select! {
             r = &mut pump => { let _ = r; break; }
             _ = stop.notified() => { stopped = true; break; }
-            _ = tick.tick() => if let Some(r) = rtt_fd.and_then(crate::transport::tcp_rtt) {
-                match &ctl { Some(c) => c.set(|s| s.rtt_ms = r), None => eprintln!("route {} rtt {r:.1} ms", route.as_str()) }
+            _ = tick.tick() => if let Some(r) = meter.rtt_ms() {
+                let route = meter.route();
+                match &ctl { Some(c) => c.set(|s| { s.rtt_ms = r; s.route = route; }), None => eprintln!("route {} rtt {r:.1} ms", route.as_str()) }
             },
         }
     }

@@ -7,11 +7,11 @@ Name:           luma-hop
 Version:        0.1.0
 Release:        1.luma.1%{?dist}
 Summary:        Remote access to a person's own Luma devices
-# luma-hop: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
-# MIT OR Apache-2.0; ring Apache-2.0 AND ISC; rustls-webpki ISC; untrusted ISC;
-# unicode-ident with Unicode-3.0; memchr Unlicense OR MIT; zerocopy
-# BSD-2-Clause OR Apache-2.0 OR MIT.
-License:        Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND ISC AND Unicode-3.0 AND (Unlicense OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT)
+# luma-hop: Apache-2.0. Crates linked into the binary (Cargo.lock, with luma-hop-net): mostly
+# MIT OR Apache-2.0; ring Apache-2.0 AND ISC; rustls-webpki ISC; untrusted ISC; curve25519-dalek,
+# subtle BSD-3-Clause; unicode-ident with Unicode-3.0; memchr Unlicense OR MIT; attohttpc (UPnP, via
+# igd-next) MPL-2.0; zerocopy BSD-2-Clause OR Apache-2.0 OR MIT.
+License:        Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0 AND (Unlicense OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT)
 URL:            https://gitlab.com/simplyluma/luma
 ExclusiveArch:  x86_64 aarch64
 # scripts/packages/build-luma-hop-source.sh: the crate with every dependency

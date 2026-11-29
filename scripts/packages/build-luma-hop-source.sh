@@ -17,6 +17,9 @@ trap 'rm -rf "$work"' EXIT
 source_dir="$work/luma-hop"
 mkdir -p "$source_dir"
 (cd "$repo_root/src/luma-hop" && tar --exclude=./target --exclude=./vendor -cf - .) | tar -C "$source_dir" -xf -
+# The path dependency ../luma-hop-net sits beside the crate in the archive.
+mkdir -p "$work/luma-hop-net"
+(cd "$repo_root/src/luma-hop-net" && tar --exclude=./target --exclude=./vendor -cf - .) | tar -C "$work/luma-hop-net" -xf -
 [ -f "$source_dir/Cargo.lock" ] || { printf 'error: Cargo.lock is missing; the archive must pin every crate\n' >&2; exit 1; }
 mkdir -p "$source_dir/.cargo"
 (cd "$source_dir" && cargo vendor --locked --versioned-dirs vendor > .cargo/config.toml)
@@ -29,6 +32,6 @@ if [ "$crates" -lt "$locked" ] || [ "$crates" -eq 0 ]; then
 fi
 grep -q 'vendored-sources' "$source_dir/.cargo/config.toml" || { printf 'error: cargo vendor wrote no source replacement\n' >&2; exit 1; }
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-  -C "$work" -czf "$output" luma-hop
+  -C "$work" -czf "$output" luma-hop luma-hop-net
 printf 'vendored %s crates\n' "$crates"
 sha256sum "$output"

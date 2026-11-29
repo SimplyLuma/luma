@@ -28,6 +28,13 @@ impl DeviceKey {
         let public = pair.public_key().as_ref().try_into().ok()?;
         Some(DeviceKey { pkcs8, public })
     }
+    /// The same key as luma-hop-net's transport identity (its 32-byte seed sits after the PKCS#8 header).
+    pub fn identity(&self) -> Option<luma_hop_net::Identity> {
+        const HEAD: [u8; 4] = [0x04, 0x22, 0x04, 0x20];
+        let at = self.pkcs8.windows(4).position(|w| w == HEAD)? + 4;
+        let id = luma_hop_net::Identity::from_seed(self.pkcs8.get(at..at + 32)?.try_into().ok()?);
+        (id.public().0 == self.public).then_some(id)
+    }
 }
 
 const ATTRS: [&str; 4] = ["xdg:schema", "org.projectluma.Hop.DeviceKey", "key", "hop-transport"];
@@ -58,6 +65,11 @@ async fn store(key: &DeviceKey) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn transport_identity_is_the_same_key() {
+        let k = super::DeviceKey::generate();
+        assert_eq!(k.identity().unwrap().public().0, k.public);
+    }
     #[test]
     fn spki_roundtrip() {
         let k = super::DeviceKey::generate();

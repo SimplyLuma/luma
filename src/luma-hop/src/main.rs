@@ -108,13 +108,17 @@ async fn daemon() -> i32 {
         Ok(fp) => *state.cert_sha256.lock().unwrap() = fp,
         Err(e) => { eprintln!("luma-hop: RDP host: {e}"); grd::stop().await; return 1; }
     }
-    let listener = match transport::listen(transport::PORT).await { Ok(l) => l, Err(e) => { eprintln!("luma-hop: listen: {e}"); grd::stop().await; return 1; } };
+    let d1 = dir.clone();
+    let node = match transport::bind(&key, transport::PORT, Arc::new(move |k| d1.by_key(k).is_some())).await {
+        Ok(n) => n, Err(e) => { eprintln!("luma-hop: bind {}/udp: {e}", transport::PORT); grd::stop().await; return 1; }
+    };
+    let mut links = transport::accept(node);
     publish(&bus, &key).await;
     if let Ok(i) = bus.object_server().interface::<_, service::Hop>(service::PATH).await {
         i.get_mut().await.listening = true;
         let _ = i.get().await.listening_changed(i.signal_emitter()).await;
     }
-    eprintln!("luma-hop: listening on port {} with key {}", transport::PORT, peers::hex(&key.public));
+    eprintln!("luma-hop: listening on {}/udp with key {}", transport::PORT, peers::hex(&key.public));
     let d2 = dir.clone();
     let acceptor = tokio_rustls::TlsAcceptor::from(tls::server(&key, Arc::new(move |k| d2.by_key(k).is_some())));
     let mut off = Box::pin(wait_disallowed());
@@ -123,19 +127,19 @@ async fn daemon() -> i32 {
             _ = term.recv() => break 0,
             _ = tokio::signal::ctrl_c() => break 0,
             _ = &mut off => break 0,
-            r = listener.accept() => {
-                let Ok((tcp, addr)) = r else { continue };
-                let _ = tcp.set_nodelay(true);
-                let fd = std::os::fd::AsRawFd::as_raw_fd(&tcp);
+            l = links.recv() => {
+                let Some(link) = l else { break 1 };
+                let (meter, addr) = (link.meter(), link.remote());
                 let (acceptor, dir, state) = (acceptor.clone(), dir.clone(), state.clone());
                 tokio::spawn(async move {
-                    let Ok(Ok(tls)) = tokio::time::timeout(std::time::Duration::from_secs(10), acceptor.accept(tcp)).await else {
+                    let Ok(Ok(tls)) = tokio::time::timeout(std::time::Duration::from_secs(10), acceptor.accept(link.stream)).await else {
                         host::audit(&format!("refused a handshake from {addr}"));
                         return;
                     };
                     let Some(peer) = tls::peer_key(tls.get_ref().1.peer_certificates()).and_then(|k| dir.by_key(&k)) else { return };
-                    let rtt: Box<dyn Fn() -> Option<f64> + Send + Sync> = Box::new(move || transport::tcp_rtt(fd));
-                    host::serve(state, peer, transport::Route::Local, tls, Some(rtt)).await;
+                    let route = meter.route();
+                    let rtt: Box<dyn Fn() -> Option<f64> + Send + Sync> = Box::new(move || meter.rtt_ms());
+                    host::serve(state, peer, route, tls, Some(rtt)).await;
                 });
             }
         }
