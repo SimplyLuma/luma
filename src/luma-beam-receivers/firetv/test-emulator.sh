@@ -18,7 +18,7 @@ if [ ! -d "$ANDROID_AVD_HOME/$avd.avd" ]; then
 fi
 port=5584
 nice "$sdk/emulator/emulator" -avd "$avd" -port $port -no-window -no-audio -no-snapshot -no-boot-anim \
-  -gpu swiftshader_indirect -memory 4096 -cores 4 >"$out/emulator.log" 2>&1 &
+  -gpu "${EMULATOR_GPU:-swiftshader_indirect}" -memory 4096 -cores 4 >"$out/emulator.log" 2>&1 &
 emu=$!
 trap '"$adb" -s emulator-$port emu kill >/dev/null 2>&1 || kill $emu 2>/dev/null || true' EXIT
 booted=

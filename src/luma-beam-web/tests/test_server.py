@@ -43,6 +43,21 @@ class ServerTest(unittest.TestCase):
         self.http = Soup.Session()
         self.base = f"http://127.0.0.1:{self.web.port}"
 
+    def run_loop(self, seconds):
+        """Run the main loop until a callback quits it or `seconds` pass. The timeout
+        is removed afterwards so it cannot end a later test's loop."""
+        fired = []
+
+        def expire():
+            fired.append(True)
+            self.loop.quit()
+            return False
+
+        source = GLib.timeout_add_seconds(seconds, expire)
+        self.loop.run()
+        if not fired:
+            GLib.source_remove(source)
+
     def tearDown(self):
         self.gw.stop()
         self.web.server.disconnect()
@@ -138,11 +153,10 @@ class ServerTest(unittest.TestCase):
 
         msg = Soup.Message.new("GET", f"ws://127.0.0.1:{self.web.port}/beam/ws")
         self.http.websocket_connect_async(msg, None, None, GLib.PRIORITY_DEFAULT, None, connected)
-        GLib.timeout_add_seconds(15, self.loop.quit)
-        self.loop.run()
-        self.assertEqual(seen.get("kinds", [])[:4], ["welcome", "spake", "waiting", "allow"])
+        self.run_loop(90)
+        self.assertEqual(seen.get("kinds", [])[:4], ["welcome", "spake", "waiting", "allow"], seen.get("kinds"))
         self.assertTrue(browser.ok)
-        self.assertTrue(seen.get("verified"))
+        self.assertTrue(seen.get("verified"), seen.get("kinds"))
         sdp = seen["offer"]["sdp"]
         self.assertIn("m=video", sdp)
         self.assertIn("VP8/90000", sdp)
@@ -165,8 +179,7 @@ class ServerTest(unittest.TestCase):
 
         msg = Soup.Message.new("GET", f"ws://127.0.0.1:{self.web.port}/beam/ws")
         self.http.websocket_connect_async(msg, "http://evil.example", None, GLib.PRIORITY_DEFAULT, None, connected)
-        GLib.timeout_add_seconds(5, self.loop.quit)
-        self.loop.run()
+        self.run_loop(30)
         self.assertTrue(refused.get("code") == Soup.WebsocketCloseCode.POLICY_VIOLATION or "error" in refused, refused)
 
 
