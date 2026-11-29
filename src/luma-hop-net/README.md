@@ -6,7 +6,10 @@ library that `luma-hop` and `luma-nearbyd` link, plus two tools.
 ## Routes
 
 In order of preference: same LAN, IPv6 direct, hole-punched IPv4 (with PCP, NAT-PMP or UPnP-IGD
-port mappings where the router allows), then a relay. Every connection is QUIC with TLS 1.3 raw
+port mappings where the router allows), then a relay where one is configured. Luma runs no relay:
+Hop is peer to peer, and two networks that can't hole-punch get `Unreachable::NoDirectRoute` ("Can't
+reach <device> directly from this network"). Luma runs only the address-check reflector
+(`DEFAULT_REFLECTOR`, `luma-hop-rendezvous --reflector-only`); see docs/hop/connectivity.md. Every connection is QUIC with TLS 1.3 raw
 public keys (RFC 7250) between ADR-054 device transport keys, so the relay carries ciphertext only.
 A device is accepted only if the caller's `Trust` check admits its key (the account's member bundle,
 security.md I-1).
@@ -17,7 +20,7 @@ security.md I-1).
   byte and the STUN magic cookie (RFC 7983; QUIC bit greasing is off). A check that opens a NAT
   mapping therefore opens the mapping QUIC then uses.
 - **Candidates:** interface addresses (LAN IPv4, global and ULA IPv6), the reflexive address the
-  rendezvous saw, a second reflector port to detect symmetric NAT, and a router port mapping.
+  reflector (or a full rendezvous) saw, a second reflector port to detect symmetric NAT, and a router port mapping.
 - **Signals:** each offer or answer carries candidates, a session id and check key, a relay ticket,
   the account tag, a 128-bit nonce, a timestamp and a 60 s expiry. It is sealed to the recipient's
   transport key (X25519 from Ed25519, HKDF-SHA256, ChaCha20-Poly1305) and signed by the sender
@@ -37,10 +40,17 @@ security.md I-1).
 ## Tools
 
     luma-hop-net key     --key PATH
-    luma-hop-net serve   --key PATH --trust FILE [--rendezvous HOST:PORT --account HEX] [--forward HOST:PORT|unix:PATH]
+    luma-hop-net serve   --key PATH --trust FILE [--reflector HOST:PORT|off] [--signal-in PATH --signal-out PATH]
+                         [--rendezvous HOST:PORT --account HEX] [--forward HOST:PORT|unix:PATH]
     luma-hop-net dial    ... --peer HEX [--pings N] [--watch SECONDS]
     luma-hop-net forward ... --peer HEX --listen 127.0.0.1:PORT [--status FILE]
-    luma-hop-rendezvous  --listen ADDR --admit FILE [--relay-ports LO-HI] [--relay-rate BYTES]
+    luma-hop-rendezvous  --listen ADDR --reflector-only
+    luma-hop-rendezvous  --listen ADDR --admit FILE [--relay-ports LO-HI | --no-relay] [--relay-rate BYTES]
+
+Without `--rendezvous`, signals are hex lines on `--signal-out` / `--signal-in` (files, FIFOs,
+/dev/stdin, /dev/stdout). `--reflector-only` answers only padded STUN Binding requests (never more
+bytes than the request), 5 a second per source (IPv4 address or IPv6 /64, burst 20), 2000 a second
+in all, and logs hourly totals, never addresses.
 
 `forward --status FILE` writes the route readout (route, Local/Direct/Relayed, remote, path RTT,
 QUIC RTT) as JSON every second.
