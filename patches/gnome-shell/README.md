@@ -1237,6 +1237,7 @@ for in a Shell box (open, locked and signed-out targets; asking someone at
 the device; wrong password and lockout; a bottom drawer on a phone), and the
 host shows "Being viewed from <device>" with Stop in the lip, ahead of
 Glide's pill, plus a resident notification. `NotificationLip.setStatus()`
-takes an owner and a priority. tests/gnome-shell/hop-surfacing runs every
+takes an owner and a priority. Nothing shows until luma-hop is on the bus.
+tests/gnome-shell/hop-surfacing runs every
 surface in a headless Shell against stand-ins for Connect Sync, Glide and
 luma-hop and checks what each service received.
