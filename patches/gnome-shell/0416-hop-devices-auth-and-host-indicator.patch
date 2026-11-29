@@ -26,18 +26,18 @@ own Luma devices. This draws its part in the Shell:
   setStatus() takes an owner and a priority so the indicator outranks
   Glide's pill and neither replaces the other.
 
-Without luma-hop on the bus there is no Hop in and no indicator; the
-Devices page still offers Glide.
+Without luma-hop on the bus nothing changes: no Devices pill, no Hop
+in, no indicator.
 ---
  data/gnome-shell-theme.gresource.xml |   1 +
  data/theme/luma-hop.css              | 108 ++++
  js/js-resources.gresource.xml        |   2 +
  js/ui/lumaGlide.js                   | 117 +++-
- js/ui/lumaHop.js                     | 920 +++++++++++++++++++++++++++
+ js/ui/lumaHop.js                     | 926 +++++++++++++++++++++++++++
  js/ui/lumaHopAuth.js                 | 363 +++++++++++
  js/ui/lumaNotificationBeacon.js      |  16 +-
  js/ui/main.js                        |  13 +
- 8 files changed, 1526 insertions(+), 14 deletions(-)
+ 8 files changed, 1532 insertions(+), 14 deletions(-)
  create mode 100644 data/theme/luma-hop.css
  create mode 100644 js/ui/lumaHop.js
  create mode 100644 js/ui/lumaHopAuth.js
@@ -422,10 +422,10 @@ index ac4692d..2b4de4c 100644
          this._session = {state: 'armed', device: peer.device, name: peer.name, edge: edge.side, cls: peer.cls};
 diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
 new file mode 100644
-index 0000000..1c470ce
+index 0000000..11a7d5f
 --- /dev/null
 +++ b/js/ui/lumaHop.js
-@@ -0,0 +1,920 @@
+@@ -0,0 +1,926 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Hop: open the screen of one of your own Luma devices (working name).
 +//
@@ -789,6 +789,10 @@ index 0000000..1c470ce
 +            .sort((a, b) => (b.reachable - a.reachable) || (b.near - a.near) || (b.lastSync - a.lastSync) ||
 +                a.name.localeCompare(b.name));
 +        this.emit('changed');
++    }
++
++    get available() {
++        return this._hop.present;
 +    }
 +
 +    find(device) {
@@ -1243,7 +1247,9 @@ index 0000000..1c470ce
 +
 +    _sync() {
 +        const devices = this._hop.devices;
-+        this.visible = devices.length > 0;
++        // Only with luma-hop on the bus: without it nothing here can hop,
++        // and the Shell looks as it did.
++        this.visible = this._hop.available && devices.length > 0;
 +        const reachable = devices.filter(d => d.reachable);
 +        const near = devices.filter(d => d.near).length;
 +        this.subtitle = near ? _('%d nearby').format(near) : reachable.length ? _('%d online').format(reachable.length) : null;
