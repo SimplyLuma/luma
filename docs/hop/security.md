@@ -133,6 +133,12 @@ read by an attacker while powered off when the disk is not encrypted (see H-3).
   exists; no RDP server runs in GDM's greeter.
 - **S-3.** When a Hop session ends, a target that was locked or signed out when it began is locked
   again.
+- **Why not grd's system daemon.** The image has gdm 50.3 and gnome-remote-desktop 50.2, whose system
+  daemon can serve GDM's headless remote-login sessions. Hop does not use it: a headless session is a
+  second session beside the seat (the person at the machine still sees a login screen, and signing in
+  there starts another session of the same account), and it needs an RDP listener running before
+  anyone is signed in. Signing in the seat's own session through GDM keeps one session, the one the
+  indicator is shown on, and runs no RDP server until that session exists.
 - **S-4.** The physical screen shows the session while Hop is in it. v1 accepts this (the indicator
   makes it visible); a curtain mode that keeps the target's displays dark is a follow-up.
 
@@ -166,8 +172,9 @@ read by an attacker while powered off when the disk is not encrypted (see H-3).
 
 ### Off by default
 
-- **O-1.** Hop is off on a new install. Nothing Hop-related listens until the person turns on "Allow my
-  devices to Hop in" in Settings → Hop (or accepts it in first-run setup, where it is offered off).
+- **O-1.** Hop is off on a new install. Nothing Hop-related listens on a network until the person turns
+  on "Allow my devices to Hop in" in Settings → Hop (or accepts it in first-run setup, where it is
+  offered off). The local `luma-hop-auth` socket (group `luma-hop`) answers `off` until then.
 - **O-2.** Turning Hop on needs the administrator's password (polkit `org.projectluma.hop.enable`,
   `auth_admin_keep`). Turning it off does not, takes effect at once and ends every session.
 
