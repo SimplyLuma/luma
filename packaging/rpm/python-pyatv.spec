@@ -70,6 +70,11 @@ protoc --proto_path=. --python_out=. pyatv/protocols/mrp/protobuf/*.proto
 grep -L 'Protobuf Python Version' pyatv/protocols/mrp/protobuf/*_pb2.py | wc -l | grep -qx 77
 sed -i -e 's/^protobuf==6\.31\.1$/protobuf==3.19.0/' -e 's/^zeroconf==0\.129\.0$/zeroconf==0.118.0/' base_versions.txt
 grep -qx 'protobuf==3.19.0' base_versions.txt && grep -qx 'zeroconf==0.118.0' base_versions.txt
+# The commands' main() asks for the current event loop outside one, which Python
+# 3.14 refuses ("There is no current event loop"); give each a new loop.
+sed -i '/^def main():/,/run_until_complete/ s/loop = asyncio\.get_event_loop()/loop = asyncio.new_event_loop()/' \
+  pyatv/scripts/atvremote.py pyatv/scripts/atvscript.py pyatv/scripts/atvlog.py pyatv/scripts/atvproxy.py
+test "$(grep -c '^    loop = asyncio.new_event_loop()$' pyatv/scripts/atv*.py | awk -F: '{n+=$2} END {print n}')" = 4
 # Fedora 44's pytest-asyncio 1.1 no longer provides the event_loop fixture a few
 # tests and mocks request; give them one.
 cat >> tests/conftest.py <<'EOF'
@@ -91,6 +96,7 @@ EOF
 
 %check
 %pyproject_check_import
+%{py3_test_envvars} %{buildroot}%{_bindir}/atvremote --version
 # test_zeroconf_service_published asserts zeroconf >= 0.129's bytes property keys
 # (upstream 0da3258); 0.118 hands back the registered str key and value unchanged.
 %pytest -v -p no:cacheprovider tests \
