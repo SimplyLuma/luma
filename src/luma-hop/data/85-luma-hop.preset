@@ -1,0 +1,2 @@
+# Hop serves nothing until "Allow my devices to Hop in" is on; Settings enables the unit with the switch.
+disable luma-hop.service

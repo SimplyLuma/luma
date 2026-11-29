@@ -1,0 +1,24 @@
+[package]
+name = "luma-hop"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Remote access to a person's own Luma devices (Hop)"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync", "io-util", "signal", "process", "fs"] }
+rustls = { version = "0.23.20", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+ring = "0.17"
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+futures-util = { version = "0.3", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

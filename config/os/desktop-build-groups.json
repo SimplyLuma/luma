@@ -127,6 +127,15 @@
         "scripts/packages/build-luma-nearbyd-source.sh"
       ]
     },
+    "hop": {
+      "recipe": "scripts/packages/build-luma-hop.sh",
+      "spec": "packaging/rpm/luma-hop.spec",
+      "paths": [
+        "src/luma-hop/",
+        "packaging/rpm/luma-hop.spec",
+        "scripts/packages/build-luma-hop-source.sh"
+      ]
+    },
     "glide": {
       "recipe": "scripts/packages/build-luma-glide.sh",
       "paths": [

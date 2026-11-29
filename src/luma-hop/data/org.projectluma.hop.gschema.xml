@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.projectluma.hop" path="/org/projectluma/hop/">
+    <key name="allow-incoming" type="b">
+      <default>false</default>
+      <summary>Allow my devices to Hop in</summary>
+      <description>Other devices of the same Luma account may view and control this one after the account password or approval here.</description>
+    </key>
+  </schema>
+</schemalist>
