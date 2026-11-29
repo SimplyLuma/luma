@@ -24,7 +24,7 @@ may appear; readers ignore them.
 
 | Name | Type | Access | Meaning |
 |---|---|---|---|
-| `Allowed` | b | read | "Allow my devices to Hop in" is on (GSettings `org.projectluma.hop` `allow-incoming`, default false; the Settings switch writes it) |
+| `Allowed` | b | read | "Allow my devices to Hop in" is on for this account (`org.projectluma.HopAuth1.Enabled` and `Owner` on the system bus; the Settings switch drives it through polkit) |
 | `Listening` | b | read | Incoming connections are accepted now (Allowed and the host side came up) |
 | `Sessions` | aa{sv} | read | Every current session, both directions |
 
@@ -58,17 +58,21 @@ action itself; it does that only when no process owns
 `org.projectluma.HopIndicator` on the session bus. The shell claims that name to
 take over.
 
-## Authentication hook (stream H4)
+## Authentication (stream H4)
 
-The password check runs on the target, inside the tunnel, through an external
-helper so the PAM flow is replaceable:
+The host never checks a password itself. For each connection it sends the
+password to luma-hop-auth over `/run/luma-hop/auth.sock` (SOCK_SEQPACKET, one
+request per connection; docs/hop/security.md P-3):
 
-- Path: `/usr/libexec/luma-hop-auth` (override for tests: `LUMA_HOP_AUTH_HELPER`).
-- Invoked as the session user with argument `--user <name>`; the password is
-  written to stdin followed by a newline, then stdin is closed.
-- Exit 0: accepted. Exit 1: wrong password. Exit 2: account locked. Any other
-  exit, a signal or no reply in 15 s: refused.
-- The helper never logs the password. luma-hop applies its own limit on top: five
-  failures from one device in 15 minutes lock that device out for 15 minutes.
+- `op=verify` with `device`, `name`, `connection`, `route` and the password
+  after a blank line. Reply `result=ok|wrong|locked-out|paused|off|approval-limit|error`,
+  plus `presence=attended|unattended` and `action=unlocked|signed-in|none` on ok.
+- `presence=attended`: the host asks for approval as well (A-1), default Deny
+  after 30 s. The password is always asked first.
+- `op=end` with `connection` when a verified connection ends (relock, S-3).
+- `op=audit` with `event` (`tunnel-open`, `tunnel-refused`, `tunnel-closed`,
+  `approval-asked`, `approval-granted`, `approval-denied`, `session-start`,
+  `session-stop`).
 
-No helper installed means every password is refused (fail closed).
+Lockout and pause are luma-hop-auth's (L-1); the host only closes a connection
+after three wrong passwords. No socket means every password is refused (fail closed).
