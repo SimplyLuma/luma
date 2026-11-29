@@ -343,6 +343,7 @@ timeout 120s xvfb-run -a --server-args="-screen 0 1440x1080x24" dbus-run-session
     PYTHONPATH=%{buildroot}%{python3_sitelib} \
   python3 tests/notes_host_startup_runtime.py
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/test_phone_backend_regression.py
+PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/test_phone_companion_calls.py
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/phone_luma_contacts_unit.py
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/tasks_comment_time_unit.py
 dbus-run-session -- env PYTHONPATH=%{buildroot}%{python3_sitelib} python3 tests/phone_owner_runtime_smoke.py --absence-seconds 65

@@ -217,6 +217,59 @@ def phone_contact(record):
                        luma_account=account if verified else "")
 
 
+# Luma Connect phones answer in their own outcome words; Phone stores its own.
+_COMPANION_OUTCOMES = {"answered": "completed", "missed": "missed", "declined": "rejected",
+                       "blocked": "rejected", "voicemail": "missed", "unanswered": "cancelled"}
+
+
+def companion_call_rows(fingerprint: str, answer: dict) -> tuple:
+    """One paired phone's `calls.read` history answer as Phone CallRecords (uid ``companion:<pin16>:<uid>``)."""
+    from .phone_backend import CallRecord
+    records = []
+    for row in answer.get("calls", ()):
+        outcome = _COMPANION_OUTCOMES.get(row.get("outcome"))
+        if outcome is None or row.get("direction") not in {"incoming", "outgoing"}:
+            continue
+        records.append(CallRecord(f"companion:{fingerprint[:16]}:{row['uid']}", row.get("address", ""),
+                                  row["direction"], int(row.get("started") or 0),
+                                  max(0, int(row.get("duration") or 0)), outcome))
+    return tuple(records)
+
+
+def companion_call_records(limit: int = 100, call=None) -> tuple:
+    """Recent calls from every paired phone that granted `calls.read`, newest first.
+
+    Read on demand through `org.projectluma.Connect1.CompanionRead`; nothing is stored here.
+    A phone that is off or out of reach is skipped.
+    """
+    if call is None:
+        from gi.repository import Gio, GLib
+
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+        def call(method, *values):
+            reply = bus.call_sync("org.projectluma.Connect1", "/org/projectluma/Connect", "org.projectluma.Connect1",
+                                  method, GLib.Variant("(" + "s" * len(values) + ")", values) if values else None,
+                                  GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NONE, 8000, None)
+            return json.loads(reply.unpack()[0])
+    try:
+        devices = call("CompanionDevices")
+    except Exception:  # Luma Connect is not running: no phones to read.
+        return ()
+    records = []
+    for device in devices if isinstance(devices, list) else ():
+        if device.get("revoked") or "calls.read" not in device.get("outgoing", ()):
+            continue
+        try:
+            answer = call("CompanionRead", device["fingerprint"], "calls.read",
+                          json.dumps({"operation": "history", "limit": limit}))
+        except Exception:
+            continue
+        if isinstance(answer, dict):
+            records.extend(companion_call_rows(device["fingerprint"], answer))
+    return tuple(sorted(records, key=lambda record: (-record.started, record.uid)))
+
+
 class LiveSource:
     """Uses the same call/favourite stores as Phone; no new store and no writes."""
 
