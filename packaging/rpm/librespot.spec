@@ -18,7 +18,7 @@ Summary:        Open source Spotify Connect receiver
 SourceLicense:  MIT
 # librespot is MIT. Statically linked crates, from %%cargo_license_summary for
 # the Linux targets with the features above.
-License:        MIT AND (MIT OR Apache-2.0) AND Apache-2.0 AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND BSD-3-Clause AND ISC AND LGPL-2.1-or-later AND MPL-2.0 AND Unicode-3.0 AND (Unlicense OR MIT) AND Zlib AND (Zlib OR Apache-2.0 OR MIT) AND CDLA-Permissive-2.0
+License:        MIT AND Apache-2.0 AND BSD-3-Clause AND MPL-2.0 AND Unicode-3.0 AND Zlib AND (0BSD OR MIT OR Apache-2.0) AND (Apache-2.0 OR BSL-1.0) AND (Apache-2.0 OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT) AND (LGPL-3.0-or-later OR MPL-2.0) AND (MIT OR Apache-2.0 OR LGPL-2.1-or-later) AND (MIT OR BSD-3-Clause) AND (MIT OR Zlib OR Apache-2.0) AND (Unlicense OR MIT) AND (Zlib OR Apache-2.0 OR MIT)
 URL:            %{forgeurl}
 Source0:        %{forgeurl}/archive/v%{version}/librespot-%{version}.tar.gz
 # cargo vendor-filterer --platform x86_64-unknown-linux-gnu
@@ -66,9 +66,9 @@ export VERGEN_GIT_COMMIT_DATE=2025-11-10
 %cargo_test -n -f %{features} -- --workspace
 %{buildroot}%{_bindir}/librespot --version
 # Both zeroconf backends and the PulseAudio sink are built in.
-%{buildroot}%{_bindir}/librespot --help | grep -A1 -- '--zeroconf-backend' | grep -q 'avahi'
-%{buildroot}%{_bindir}/librespot --help | grep -A1 -- '--zeroconf-backend' | grep -q 'libmdns'
-%{buildroot}%{_bindir}/librespot --backend '?' 2>&1 | grep -q pulseaudio
+zeroconf=$(%{buildroot}%{_bindir}/librespot --zeroconf-backend none 2>&1 || :)
+printf '%s\n' "$zeroconf" | grep -q 'values: avahi, libmdns$'
+%{buildroot}%{_bindir}/librespot --backend '?' | grep -q '^- pulseaudio'
 
 %files
 %license LICENSE LICENSE.dependencies cargo-vendor.txt
