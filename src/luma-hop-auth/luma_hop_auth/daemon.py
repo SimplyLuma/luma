@@ -290,7 +290,11 @@ class Daemon:
             conn.close()
 
     def allowed_uids(self) -> set[int]:
+        # Root, the system Hop host, and a Hop host running in the owner's own session
+        # (it still needs the password, and the lockout applies).
         allowed = {0}
+        if isinstance(self.config.get("owner_uid"), int) and self.config.get("enabled"):
+            allowed.add(self.config["owner_uid"])
         try:
             allowed.add(pwd.getpwnam(HOST_USER).pw_uid)
         except KeyError:
