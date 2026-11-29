@@ -126,7 +126,10 @@ class Receiver:
         for tee_name in ("vtee", "atee"):
             tee = pipeline.get_by_name(tee_name)
             queue = Gst.ElementFactory.make("queue", None)
-            queue.set_property("max-size-buffers", 4)
+            # RTP packets, not frames: a frame is a burst of packets, so bound by time.
+            queue.set_property("max-size-buffers", 0)
+            queue.set_property("max-size-bytes", 0)
+            queue.set_property("max-size-time", 200 * Gst.MSECOND)
             queue.set_property("leaky", 2)
             pipeline.add(queue)
             self.elements.append(queue)
@@ -208,6 +211,18 @@ class Gateway:
 
     def _bus_error(self, _bus, message) -> None:
         error, debug = message.parse_error()
+        # An error inside one receiver's webrtcbin (an SCTP association dropped as the
+        # browser left) ends that receiver only.
+        element = message.src
+        while element is not None:
+            for receiver in list(self.receivers.values()):
+                if element == receiver.webrtc:
+                    if receiver.peer.state != "closed":
+                        receiver.peer.close("network")
+                    else:
+                        self.remove(receiver.peer)
+                    return
+            element = element.get_parent()
         self.on_error(f"{error.message} ({debug})")
 
     def start(self) -> None:
