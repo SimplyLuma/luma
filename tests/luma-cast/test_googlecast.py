@@ -111,20 +111,21 @@ class ProbeTests(unittest.TestCase):
 
     def test_tv_with_builtin_cast(self):
         result = googlecast.probe_from_eureka(fixture("googlecast-vizio-8443-eureka.json"), 198661)
-        self.assertTrue(result["mirror"])
+        self.assertEqual(result["modes"], ["mirror", "extend", "window", "media"])
+        self.assertEqual(result["latency"], "low")
         self.assertTrue(result["audio"])
         self.assertEqual(result["pairing"], "none")
-        self.assertEqual(result["mac-addresses"], ["a0:6a:44:00:00:01"])
+        self.assertEqual(result["identifiers"], ["uuid:5f4b9408000000000000000000000001",
+                                                 "mac:a0:6a:44:00:00:01"])
         self.assertEqual(result["manufacturer"], "Vizio")
         self.assertEqual(result["model"], "D70-F3")
-        self.assertEqual(result["unique-id"], "5f4b9408000000000000000000000001")
-        self.assertIn("h264", result["video-codecs"])
+        self.assertIn("h264", result["video_codecs"])
 
     def test_display_not_supported_means_no_mirroring(self):
         result = googlecast.probe_from_eureka(fixture("googlecast-speaker-8008-eureka.json"),
                                               googlecast.CA_VIDEO_OUT | googlecast.CA_AUDIO_OUT)
-        self.assertFalse(result["mirror"])
-        self.assertEqual(result["video-codecs"], [])
+        self.assertEqual(result["modes"], [])
+        self.assertEqual(result["video_codecs"], [])
 
     def test_falls_back_to_https_setup_port(self):
         calls = []

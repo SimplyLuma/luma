@@ -498,17 +498,18 @@ class DlnaBackend(Backend):
     def on_probe(self, endpoint_id: str, options: Dict[str, Any], reply) -> None:
         location = self.locations.get(endpoint_id)
         if not location:
-            reply({"error": "unreachable"})
+            reply({"ready": False, "reason": "unreachable"})
             return
-        timeout = max(0.3, int(options.get("timeout-ms") or 2000) / 1000 - 0.2) / 2
+        timeout_ms = int(options.get("timeout_ms") or options.get("timeout-ms") or 3000)
+        timeout = max(0.3, timeout_ms / 1000 - 0.2) / 2
 
         def query():
             try:
                 return upnp.probe_from_renderer(upnp.describe(location, timeout=timeout))
             except (upnp.UpnpError, upnp.UnsafeDocument, ET.ParseError) as error:
-                return {"error": "bad-answer", "message": str(error)}
+                return {"ready": False, "reason": "unsupported", "message": str(error)}
             except OSError:
-                return {"error": "unreachable"}
+                return {"ready": False, "reason": "unreachable"}
         netprobe.probe_reply(query, reply)
 
     def on_forget_endpoint(self, endpoint_id: str) -> None:

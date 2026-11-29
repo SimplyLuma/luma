@@ -270,12 +270,12 @@ class Service:
                 # A backend without Probe (version 1 before probes) is described by its
                 # discovery record alone; that is an answer, not a failure.
                 result = {"probed": "advertised"} if error in ("UnknownMethod", "NotSupported") \
-                    else {"error": error or "Failed"}
-            result.setdefault("probe-ms", elapsed)
+                    else {"ready": False, "reason": "unreachable", "message": error or "Failed"}
+            result.setdefault("probe_ms", elapsed)
             self.probes.put(backend, endpoint_id, mark, result)
             self._save_probes()
             self._devices_changed()
-        self.backends.probe(backend, endpoint_id, {"timeout-ms": probe.PROBE_TIMEOUT_MS}, done)
+        self.backends.probe(backend, endpoint_id, {"timeout_ms": probe.PROBE_TIMEOUT_MS}, done)
 
     def _save_probes(self) -> None:
         if not self._probes_dirty:
@@ -346,7 +346,7 @@ class Service:
     def parse_options(self, options: dict, partial: bool = False) -> dict:
         parsed = {}
         for key, value in options.items():
-            if key in ("source", "connector", "app-id", "optimize", "audio"):
+            if key in ("source", "connector", "app-id", "optimize", "audio", "endpoint"):
                 parsed[key] = str(value)
             elif key == "window-ids":
                 parsed[key] = [int(v) for v in value]
@@ -370,10 +370,13 @@ class Service:
         if self._devices_dirty:
             GLib.source_remove(self._devices_dirty)
             self._emit_devices_changed()
+        parsed = self.parse_options(options)
         device = self.registry.devices.get(device_id)
+        if device is None and parsed.get("endpoint"):
+            # A Beam route (luma-nearbyd picked it) names its own endpoint: "<backend>/<endpoint id>".
+            device = self.device_for_endpoint(parsed["endpoint"])
         if device is None:
             raise CastError("NotFound", f"No screen with id {device_id} is available.")
-        parsed = self.parse_options(options)
         merged = {"source": "screen", "optimize": "local",
                   "audio": self.settings_string("default-audio", "receiver"), "cursor": True}
         remembered = {k: v for k, v in device.memory.last_choices.items() if k in CHOICE_TYPES}
@@ -403,6 +406,13 @@ class Service:
         GLib.idle_add(lambda: (session.begin(), False)[1])
         self._schedule_idle_exit()
         return (session.path,)
+
+    def device_for_endpoint(self, endpoint: str):
+        backend, _, endpoint_id = endpoint.partition("/")
+        for device in self.registry.devices.values():
+            if any(e.backend == backend and e.endpoint_id == endpoint_id for e in device.endpoints):
+                return device
+        return None
 
     def _connector_present(self, connector: str) -> bool:
         try:

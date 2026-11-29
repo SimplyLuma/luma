@@ -128,17 +128,27 @@ def run_in_thread(function: Callable[[], Any], deliver: Callable[[Any, Optional[
 
 
 def timed(function: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
-    """function() with probe-ms added; a ProbeError becomes {"error": reason}."""
+    """function() with probe_ms added; a ProbeError becomes ready=False with a route reason."""
     started = time.monotonic()
     try:
         result = function()
     except ProbeError as e:
-        result = {"error": str(e)}
-    result.setdefault("probe-ms", int((time.monotonic() - started) * 1000))
+        result = {"ready": False, "reason": reason_for(str(e)), "message": str(e)}
+    result.setdefault("probe_ms", int((time.monotonic() - started) * 1000))
     return result
+
+
+def reason_for(error: str) -> str:
+    """A ProbeError reason as a Beam route reason: unreachable, refused, unsupported, timeout."""
+    if error in ("timeout", "unreachable", "refused", "unsupported"):
+        return error
+    if error in ("http-401", "http-403"):
+        return "refused"
+    return "unsupported"
 
 
 def probe_reply(function: Callable[[], Dict[str, Any]], reply: Callable[[Dict[str, Any]], None]) -> None:
     """The usual Backend.on_probe body: run a blocking probe in a thread and reply with it."""
     run_in_thread(lambda: timed(function),
-                  lambda result, error: reply(result if error is None else {"error": "failed"}))
+                  lambda result, error: reply(result if error is None else
+                                                      {"ready": False, "reason": "unreachable", "message": str(error)}))

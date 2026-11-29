@@ -231,7 +231,13 @@ class Session:
 
     def begin(self) -> None:
         source = self.options.get("source", "screen")
-        self.endpoint = self.device.choose_endpoint(source)
+        pinned = self.options.get("endpoint")
+        if pinned:
+            backend, _, endpoint_id = str(pinned).partition("/")
+            self.endpoint = next((e for e in self.device.endpoints if e.backend == backend
+                                  and e.endpoint_id == endpoint_id and source in e.sources()), None)
+        else:
+            self.endpoint = self.device.choose_endpoint(source)
         if self.endpoint is None:
             self.end("unsupported-source")
             return

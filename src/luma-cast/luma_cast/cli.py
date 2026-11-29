@@ -189,19 +189,19 @@ def wait_for_session(client: Client, path: str, until_streaming: bool) -> int:
 
 
 def describe_route(route: dict) -> str:
-    modes = [m for m in ("mirror", "extend", "app", "media", "audio", "input") if route.get(m)]
+    modes = list(route.get("modes") or ()) + (["audio"] if route.get("audio") else [])
     parts = [f"{route.get('protocol', '?'):<14}", ",".join(modes) or "-"]
-    if route.get("max-width"):
-        parts.append(f"{route['max-width']}x{route.get('max-height', 0)}")
-    if route.get("video-codecs"):
-        parts.append("/".join(route["video-codecs"]))
+    if route.get("max_width"):
+        parts.append(f"{route['max_width']}x{route.get('max_height', 0)}")
+    if route.get("video_codecs"):
+        parts.append("/".join(route["video_codecs"]))
     if route.get("pairing", "none") != "none":
         parts.append(f"pairing={route['pairing']}")
-    if route.get("luma-receiver"):
+    if route.get("luma_receiver"):
         parts.append("luma-receiver")
-    if route.get("error"):
-        parts.append(f"error={route['error']}")
-    parts.append(f"{route.get('probed', '?')} {route.get('probe-ms', 0)} ms")
+    if route.get("ready") is False:
+        parts.append(f"not ready: {route.get('reason', '?')}")
+    parts.append(f"{route.get('probed', '?')} {route.get('probe_ms', 0)} ms")
     return "  ".join(parts)
 
 

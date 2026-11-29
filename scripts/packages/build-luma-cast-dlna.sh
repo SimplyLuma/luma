@@ -29,6 +29,7 @@ src="$work_dir/$name-$version"
 mkdir -p "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$src/LICENSES"
 cp -R "$repo_root/src/luma-cast/backends/dlna" "$repo_root/src/luma-cast/backends/common" "$src/"
 cp "$repo_root/src/luma-cast/LICENSES/MPL-2.0.txt" "$src/LICENSES/"
+cp "$repo_root/src/luma-cast/data/dbus/org.projectluma.Cast1.Backend.xml" "$src/common/tests/"
 find "$src" -type d -name __pycache__ -prune -exec rm -rf {} +
 source_date_epoch=${SOURCE_DATE_EPOCH:-$(git -C "$repo_root" log -1 --format=%ct HEAD)}
 tar -C "$work_dir" --sort=name --mtime="@$source_date_epoch" --owner=0 --group=0 \

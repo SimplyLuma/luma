@@ -11,62 +11,71 @@ CAST = {"protocol": "googlecast", "name": "Meeting Room TV", "unique-id": "abc",
         "sources": ["screen", "extend", "display", "app"], "audio": True}
 DLNA = {"protocol": "dlna", "name": "Meeting Room TV", "addresses": ["10.0.0.5"], "sources": ["media", "screen"],
         "high-latency": True}
-ROKU = {"protocol": "roku", "name": "Lobby Roku", "addresses": ["10.0.0.9"], "sources": ["app", "media"]}
+ROKU = {"protocol": "roku", "name": "Lobby Roku", "addresses": ["10.0.0.9"], "sources": ["receiver-app", "media"]}
 
 
 class BaselineTest(unittest.TestCase):
     def test_streaming_endpoint(self):
         base = probe.baseline("googlecast", CAST, {"video-codecs": ["h264", "vp8"], "audio-codecs": ["opus"]})
-        self.assertTrue(base["mirror"])
-        self.assertTrue(base["extend"])
+        self.assertEqual(base["modes"], ["mirror", "extend", "window"])
         self.assertTrue(base["audio"])
-        self.assertEqual(base["video-codecs"], ["h264", "vp8"])
+        self.assertEqual(base["video_codecs"], ["h264", "vp8"])
+        self.assertEqual(base["latency"], "low")
+        self.assertTrue(base["ready"])
         self.assertEqual(base["probed"], "advertised")
-        self.assertEqual(base["addresses"], ["10.0.0.5"])
+        self.assertEqual(base["identifiers"], ["uuid:abc", "ip:10.0.0.5"])
+
+    def test_high_latency_endpoint(self):
+        self.assertEqual(probe.baseline("dlna", DLNA)["latency"], "high")
 
     def test_media_only_endpoint_does_not_claim_mirroring(self):
         base = probe.baseline("roku", ROKU, {"media": True})
-        self.assertFalse(base["extend"])
-        self.assertTrue(base["media"])
+        self.assertEqual(base["modes"], ["media"])
 
     def test_overlay_drops_unknown_keys_and_bad_pairing(self):
-        route = probe.overlay(probe.baseline("airplay", CAST), {"pairing": "magic", "secret": "x", "mirror": False})
+        route = probe.overlay(probe.baseline("airplay", CAST), {"pairing": "magic", "secret": "x", "modes": ["media", "teleport"]})
         self.assertEqual(route["pairing"], "none")
         self.assertNotIn("secret", route)
-        self.assertFalse(route["mirror"])
+        self.assertEqual(route["modes"], ["media"])
         self.assertEqual(route["probed"], "queried")
 
     def test_failed_probe_keeps_advertised_modes(self):
-        route = probe.overlay(probe.baseline("googlecast", CAST), {"error": "timeout", "probe-ms": 2000})
-        self.assertEqual(route["error"], "timeout")
+        route = probe.overlay(probe.baseline("googlecast", CAST), {"ready": False, "reason": "timeout", "probe_ms": 3000,
+                                                                     "modes": []})
+        self.assertFalse(route["ready"])
+        self.assertEqual(route["reason"], "timeout")
         self.assertEqual(route["probed"], "advertised")
-        self.assertEqual(probe.modes_for([route]), ["mirror", "extend"])
+        self.assertEqual(probe.modes_for([route]), ["mirror", "extend", "window"])
+
+    def test_probe_identifiers_add_to_advertised(self):
+        route = probe.overlay(probe.baseline("dlna", DLNA), {"identifiers": ["P2P-MAC:aa:bb:cc:dd:ee:ff"]})
+        self.assertEqual(route["identifiers"], ["ip:10.0.0.5", "p2p-mac:aa:bb:cc:dd:ee:ff"])
 
 
 class CacheTest(unittest.TestCase):
     def test_fresh_until_ttl_or_fingerprint_change(self):
         cache = probe.ProbeCache()
         mark = probe.fingerprint(CAST)
-        cache.put("googlecast", "abc", mark, {"mirror": True}, now=NOW)
-        self.assertEqual(cache.fresh("googlecast", "abc", mark, now=NOW + 60), {"mirror": True})
+        cache.put("googlecast", "abc", mark, {"modes": ["mirror"]}, now=NOW)
+        self.assertEqual(cache.fresh("googlecast", "abc", mark, now=NOW + 60), {"modes": ["mirror"]})
         self.assertIsNone(cache.fresh("googlecast", "abc", mark, now=NOW + probe.TTL_SECONDS + 1))
         moved = probe.fingerprint(dict(CAST, addresses=["10.0.0.6"]))
         self.assertIsNone(cache.fresh("googlecast", "abc", moved, now=NOW + 60))
 
     def test_failures_are_retried_sooner(self):
         cache = probe.ProbeCache()
-        cache.put("dlna", "u", "m", {"error": "timeout"}, now=NOW)
+        cache.put("dlna", "u", "m", {"ready": False, "reason": "timeout"}, now=NOW)
         self.assertIsNone(cache.fresh("dlna", "u", "m", now=NOW + probe.FAILED_TTL_SECONDS + 1))
 
     def test_persists_across_restarts(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "probes.json"
             cache = probe.ProbeCache(path)
-            cache.put("googlecast", "abc", "m", {"mirror": True, "probe-ms": 120})
+            cache.put("googlecast", "abc", "m", {"modes": ["mirror"], "probe_ms": 120})
             cache.save()
             again = probe.ProbeCache(path)
             again.load()
-            self.assertEqual(again.fresh("googlecast", "abc", "m"), {"mirror": True, "probe-ms": 120})
+            self.assertEqual(again.fresh("googlecast", "abc", "m"), {"modes": ["mirror"], "probe_ms": 120})
 
 
 class RoutesTest(unittest.TestCase):
@@ -74,11 +83,11 @@ class RoutesTest(unittest.TestCase):
         cache = probe.ProbeCache()
         endpoints = [Endpoint("dlna", "u", DLNA), Endpoint("googlecast", "abc", CAST),
                      Endpoint("roku", "r", ROKU)]
-        cache.put("roku", "r", "m", {"app": True, "luma-receiver": True, "media": True, "mirror": False})
+        cache.put("roku", "r", "m", {"luma_receiver": True, "modes": ["mirror", "media"], "latency": "normal"})
         routes = probe.routes_for(endpoints, cache, {})
         self.assertEqual([r["protocol"] for r in routes], ["googlecast", "roku", "dlna"])
         self.assertEqual(routes[0]["backend"], "googlecast")
-        self.assertEqual(probe.modes_for(routes), ["mirror", "extend", "app", "media"])
+        self.assertEqual(probe.modes_for(routes), ["mirror", "extend", "window", "media"])
 
     def test_registry_reports_routes_and_modes(self):
         cache = probe.ProbeCache()

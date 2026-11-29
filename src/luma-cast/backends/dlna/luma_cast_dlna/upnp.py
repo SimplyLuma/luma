@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 from xml.sax.saxutils import escape, quoteattr
 
+from luma_cast_backend import routecaps
+
 log = logging.getLogger("luma-cast-dlna.upnp")
 
 NS_DEVICE = "urn:schemas-upnp-org:device-1-0"
@@ -106,14 +108,13 @@ def probe_from_renderer(renderer: Renderer) -> Dict[str, object]:
         if any(m == mime or m.startswith(mime + ";") for m in mimes) and codec not in audio:
             audio.append(codec)
     return {
-        "mirror": streamable, "extend": streamable, "media": True, "app": False, "audio": True, "input": False,
-        "pairing": "none", "latency-class": "high",
-        "video-codecs": ["h264"] if streamable else [],
-        "audio-codecs": audio or ["aac"],
-        "media-types": mimes,
-        "unique-id": renderer.endpoint_uuid,
-        "addresses": [renderer.host],
-        "mac-addresses": list(renderer.mac_addresses) or None,
+        "modes": ["mirror", "extend", "window", "media"] if streamable else ["media"],
+        "audio": True, "pairing": "none", "latency": "high",
+        "video_codecs": ["h264"] if streamable else [],
+        "audio_codecs": audio or ["aac"],
+        "media_types": mimes,
+        "identifiers": routecaps.identifiers(uuid=renderer.endpoint_uuid, p2p_macs=renderer.mac_addresses,
+                                             addresses=[renderer.host]),
         "manufacturer": renderer.manufacturer or None,
         "model": renderer.model or None,
         "probed": "queried",

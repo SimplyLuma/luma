@@ -65,7 +65,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import GLib  # noqa: E402
 
-from luma_cast_backend import netprobe  # noqa: E402
+from luma_cast_backend import netprobe, routecaps  # noqa: E402
 from luma_cast_backend.service import Backend, BackendSession, DBusError  # noqa: E402
 
 log = logging.getLogger("luma-cast-googlecast")
@@ -161,20 +161,17 @@ def probe_from_eureka(data: Dict[str, Any], capabilities: int) -> Dict[str, Any]
     if "display_supported" in flags:
         video = video and bool(flags["display_supported"])
     result: Dict[str, Any] = {
-        "mirror": video, "extend": video, "media": video, "app": video,
-        "audio": bool(capabilities & CA_AUDIO_OUT), "input": False, "pairing": "none",
-        "video-codecs": ["h264", "vp8", "vp9", "av1"] if video else [], "audio-codecs": ["opus"],
+        "modes": ["mirror", "extend", "window", "media"] if video else [],
+        "audio": bool(capabilities & CA_AUDIO_OUT), "pairing": "none", "latency": "low",
+        "video_codecs": ["h264", "vp8", "vp9", "av1"] if video else [], "audio_codecs": ["opus"],
         "probed": "queried",
     }
-    mac = str(data.get("mac_address") or device.get("mac_address") or "").strip().lower()
-    if mac:
-        result["mac-addresses"] = [mac]
     for key, field in (("manufacturer", "manufacturer"), ("model", "model_name")):
         if device.get(field):
             result[key] = str(device[field])
+    mac = str(data.get("mac_address") or device.get("mac_address") or "").strip().lower()
     udn = str(data.get("ssdp_udn") or device.get("ssdp_udn") or "").strip().lower()
-    if udn:
-        result["unique-id"] = udn.replace("-", "")
+    result["identifiers"] = routecaps.identifiers(uuid=udn.replace("-", "") or None, macs=[mac] if mac else [])
     return result
 
 
@@ -476,7 +473,7 @@ class GoogleCastBackend(Backend):
         addresses = sorted(info.get("addresses") or [], key=lambda a: (":" in a, a))
         addresses = [a for a in addresses if not a.lower().startswith("fe80:")]
         if not addresses:
-            reply({"error": "unreachable"})
+            reply({"ready": False, "reason": "unreachable"})
             return
         capabilities = int(info.get("ca") or (CA_VIDEO_OUT | CA_AUDIO_OUT))
         netprobe.probe_reply(lambda: probe_receiver(addresses[0], capabilities), reply)

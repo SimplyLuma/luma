@@ -4,7 +4,8 @@
 Pure Python, no GObject. A backend answers Probe() with what it queried from
 the receiver; the core starts from what the endpoint advertised (baseline) and
 lays the probe on top, caches the result per endpoint and summarises the routes
-of a merged device. Contract: docs/architecture/luma-cast-backends.md, section 2a.
+of a merged device. Contract: docs/architecture/luma-cast-backends.md, section 2a,
+whose keys are the Beam route capability keys (docs/beam/routes.md section 4).
 """
 from __future__ import annotations
 
@@ -12,63 +13,106 @@ import json
 import time
 from pathlib import Path
 
-TTL_SECONDS = 10 * 60
+TTL_SECONDS = 24 * 60 * 60
 FAILED_TTL_SECONDS = 60
-PROBE_TIMEOUT_MS = 2000
+PROBE_TIMEOUT_MS = 3000
 
-# D-Bus types of the probe dictionary; keys outside this table are dropped.
+# D-Bus types of a route: the Beam route capability keys (docs/beam/routes.md section 4)
+# plus luma-cast's extensions; keys outside this table are dropped.
 PROBE_TYPES = {
-    "protocol": "s", "mirror": "b", "extend": "b", "media": "b", "app": "b", "audio": "b", "input": "b",
-    "video-codecs": "as", "audio-codecs": "as", "media-types": "as", "max-width": "u", "max-height": "u",
-    "max-framerate": "d", "pairing": "s", "luma-receiver": "b", "apps": "as", "latency-class": "s",
-    "unique-id": "s", "mac-addresses": "as", "addresses": "as", "hostname": "s", "model": "s",
-    "manufacturer": "s", "probe-ms": "u", "probed": "s", "error": "s",
+    "protocol": "s", "modes": "as", "video_codecs": "as", "max_width": "u", "max_height": "u",
+    "max_fps": "u", "audio": "b", "audio_codecs": "as", "input": "as", "pairing": "s", "latency": "s",
+    "hdr": "b", "ready": "b", "reason": "s", "apps": "as", "luma_receiver": "b", "media_types": "as",
+    "identifiers": "as", "manufacturer": "s", "model": "s", "probed": "s", "probe_ms": "u",
 }
-PAIRING = ("none", "pin", "confirm", "password")
+PAIRING = ("none", "pin", "code", "room-code", "homekit", "confirm", "password")
+LATENCY_CLASS = {"realtime": "low", "buffered": "normal", "high": "high"}
 ROUTE_ORDER = ("luma", "googlecast", "miracast", "ms-mice", "airplay", "dial", "roku", "airplay-media", "dlna")
-MODES = ("mirror", "extend", "app", "media")
+MODES = ("mirror", "extend", "window", "stage", "media")
+
+
+def _list(value) -> list:
+    if value is None:
+        return []
+    return list(value) if isinstance(value, (list, tuple, set)) else [value]
+
+
+def identifiers_of(info: dict) -> list[str]:
+    """`type:value` identifiers (routes.md section 3) from endpoint info."""
+    found = [str(i).lower() for i in _list(info.get("identifiers"))]
+
+    def add(kind: str, value) -> None:
+        text = str(value or "").strip().lower()
+        if text and f"{kind}:{text}" not in found:
+            found.append(f"{kind}:{text}")
+    add("uuid", str(info.get("unique-id") or "").removeprefix("uuid:"))
+    for mac in _list(info.get("mac-addresses")):
+        add("mac", mac)
+    add("hostname", str(info.get("hostname") or "").rstrip("."))
+    for address in _list(info.get("addresses")):
+        add("ip", address)
+    return found
 
 
 def baseline(protocol: str, info: dict, backend_capabilities: dict | None = None) -> dict:
     """What the endpoint's discovery record already says, without a round trip."""
     caps = backend_capabilities or {}
-    sources = [str(s) for s in info.get("sources") or ("screen", "extend", "display", "app")]
-    stream = bool({"screen", "display", "app"} & set(sources))
+    sources = set(str(s) for s in info.get("sources") or ("screen", "extend", "display", "app"))
+    modes = []
+    if sources & {"screen", "display"}:
+        modes.append("mirror")
+    if "extend" in sources:
+        modes.append("extend")
+    if "app" in sources:  # luma-cast's "app" source is one app window
+        modes.append("window")
+    if "media" in sources or caps.get("media"):
+        modes.append("media")
+    latency = "high" if info.get("high-latency") else LATENCY_CLASS.get(
+        str(info.get("latency-class") or info.get("mirror-class") or "realtime"), "normal")
     result = {
         "protocol": protocol,
-        "mirror": stream,
-        "extend": "extend" in sources,
-        "media": "media" in sources or bool(caps.get("media")),
-        "app": False,
+        "modes": modes,
         "audio": bool(info.get("audio")),
-        "input": False,
         "pairing": "pin" if info.get("may-ask-for-code") else "none",
-        "latency-class": "high" if info.get("high-latency") else str(
-            info.get("latency-class") or info.get("mirror-class") or "realtime"),
+        "latency": latency,
+        "ready": True,
         "probed": "advertised",
+        "identifiers": identifiers_of(info),
     }
-    if stream and caps.get("video-codecs"):
-        result["video-codecs"] = list(caps["video-codecs"])
+    if {"mirror", "extend", "window"} & set(modes) and caps.get("video-codecs"):
+        result["video_codecs"] = list(caps["video-codecs"])
     if caps.get("audio-codecs"):
-        result["audio-codecs"] = list(caps["audio-codecs"])
+        result["audio_codecs"] = list(caps["audio-codecs"])
     mode = info.get("preferred-mode")
     if mode and len(mode) >= 2 and mode[0] and mode[1]:
-        result["max-width"], result["max-height"] = int(mode[0]), int(mode[1])
-    for key in ("unique-id", "mac-addresses", "addresses", "hostname", "model", "manufacturer"):
+        result["max_width"], result["max_height"] = int(mode[0]), int(mode[1])
+        if len(mode) >= 3 and mode[2]:
+            result["max_fps"] = int(round(float(mode[2])))
+    for key in ("model", "manufacturer"):
         if info.get(key):
-            result[key] = list(info[key]) if isinstance(info[key], (list, tuple)) else info[key]
+            result[key] = str(info[key])
     return result
 
 
 def overlay(base: dict, probed: dict) -> dict:
-    """The baseline with the backend's probe answer on top; unknown keys dropped."""
+    """The baseline with the backend's probe answer on top; unknown keys dropped.
+
+    A failed probe (ready false) keeps the advertised capabilities and records why."""
     result = dict(base)
+    failed = probed.get("ready") is False
     for key, value in probed.items():
-        if key in PROBE_TYPES and value is not None:
-            result[key] = value
+        if key not in PROBE_TYPES or value is None:
+            continue
+        if failed and key not in ("ready", "reason", "probe_ms"):
+            continue
+        if key == "identifiers":
+            value = list(dict.fromkeys([*result.get("identifiers", []), *(str(v).lower() for v in value)]))
+        result[key] = value
     if result.get("pairing") not in PAIRING:
         result["pairing"] = "none"
-    if not probed.get("error") and probed:
+    if "modes" in result:
+        result["modes"] = [m for m in MODES if m in set(result["modes"])]
+    if probed and not failed:
         result["probed"] = str(probed.get("probed") or "queried")
     return result
 
@@ -107,7 +151,7 @@ class ProbeCache:
 
     @staticmethod
     def _expired(entry: dict, now: float) -> bool:
-        ttl = FAILED_TTL_SECONDS if entry.get("result", {}).get("error") else TTL_SECONDS
+        ttl = FAILED_TTL_SECONDS if entry.get("result", {}).get("ready") is False else TTL_SECONDS
         return now - float(entry.get("at", 0)) > ttl
 
     def fresh(self, backend: str, endpoint_id: str, fingerprint: str, now: float | None = None) -> dict | None:
@@ -139,14 +183,15 @@ def fingerprint(info: dict) -> str:
 
 
 def route_rank(route: dict) -> tuple:
-    """ADR-060 order: Beam, native mirroring, a Luma receiver app, media only."""
+    """ADR-060 order: Beam, native mirroring, a Luma receiver app, buffered mirroring, media only."""
+    modes = set(route.get("modes") or ())
     if route.get("protocol") == "luma":
         tier = 0
-    elif route.get("mirror") and route.get("latency-class", "realtime") == "realtime":
+    elif "mirror" in modes and route.get("latency", "low") == "low":
         tier = 1
-    elif route.get("app") and route.get("luma-receiver"):
+    elif route.get("luma_receiver"):
         tier = 2
-    elif route.get("mirror"):
+    elif "mirror" in modes:
         tier = 3
     else:
         tier = 4
@@ -168,7 +213,7 @@ def routes_for(endpoints: list, cache: ProbeCache, capabilities: dict[str, dict]
 
 def modes_for(routes: list[dict]) -> list[str]:
     """Modes the screen offers through any route, in panel order."""
-    found = {m for r in routes for m in MODES if r.get(m)}
+    found = {m for r in routes for m in r.get("modes") or ()}
     return [m for m in MODES if m in found]
 
 
