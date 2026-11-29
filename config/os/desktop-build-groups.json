@@ -121,7 +121,6 @@
     },
     "hop": {
       "recipe": "scripts/packages/build-luma-hop.sh",
-      "spec": "packaging/rpm/luma-hop.spec",
       "paths": [
         "src/luma-hop/",
         "packaging/rpm/luma-hop.spec",
