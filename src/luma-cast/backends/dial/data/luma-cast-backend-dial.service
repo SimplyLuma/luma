@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 Project Luma contributors
+[Unit]
+Description=Luma Cast DIAL backend
+Documentation=file:///usr/share/doc/luma-cast-dial/README.md
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Cast1.Backend.DIAL
+ExecStart=/usr/libexec/luma-cast/luma-cast-dial
+Slice=luma-background-essential.slice
+# The luma-cast core decides about restarts (contract section 1).
+Restart=no
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+SystemCallArchitectures=native

@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Cast1.Backend.DIAL
+Exec=/usr/libexec/luma-cast/luma-cast-dial
+SystemdService=luma-cast-backend-dial.service
