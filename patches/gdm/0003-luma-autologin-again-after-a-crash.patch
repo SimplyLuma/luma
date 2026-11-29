@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sat, 28 Nov 2026 23:00:00 -0600
+Subject: [PATCH] manager: sign in again after the shell crashes
+
+With automatic login, gdm signs in once per boot: when that session ends
+for any reason the next display shows the login screen. A shell crash
+(a TV that went away hit a shell bug, an abort, a kill) then leaves a
+single-user TV or kiosk at the login screen until someone signs in.
+
+The ExecStopPost of org.gnome.Shell@.service (shipped with gdm) writes
+the unit result to $XDG_RUNTIME_DIR/gdm-shell-result. When the automatic
+login display finishes, gdm reads and removes it: a crash result
+(core-dump, signal, exit-code, watchdog) keeps automatic login armed, so
+the replacement display signs the same user in again; a log out
+(success) or no file shows the login screen as before. The file is
+opened without following links and without blocking, must be a regular
+file owned by that user and at most 60 s old. Three crashes in a row,
+each within 120 s of its login, are a crash loop and show the login
+screen.
+---
+ daemon/gdm-manager.c | 89 +++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 88 insertions(+), 1 deletion(-)
+
+diff --git a/daemon/gdm-manager.c b/daemon/gdm-manager.c
+index 0e2ea4a..6135884 100644
+--- a/daemon/gdm-manager.c
++++ b/daemon/gdm-manager.c
+@@ -26,6 +26,8 @@
+ #include <unistd.h>
+ #include <string.h>
+ #include <signal.h>
++#include <time.h>
++#include <pwd.h>
+ #include <sys/stat.h>
+ #include <sys/types.h>
+ 
+@@ -95,6 +97,10 @@ struct _GdmManager
+         guint                     plymouth_quit_timeout_id;
+ #endif
+         guint                     did_automatic_login : 1;
++
++        char                     *automatic_login_user;
++        gint64                    automatic_login_started_at;
++        guint                     automatic_login_fast_crashes;
+ };
+ 
+ enum {
+@@ -1400,6 +1406,82 @@ set_up_session (GdmManager *manager,
+         }
+ }
+ 
++/* A session whose shell crashed (or was killed) signs in again, so a
++ * single-user machine with automatic login (a TV, a kiosk) does not stay
++ * at the login screen. The ExecStopPost of org.gnome.Shell@.service writes
++ * the unit's result to $XDG_RUNTIME_DIR/gdm-shell-result; a log out leaves
++ * "success". Three sessions in a row that end that way within
++ * AUTOLOGIN_FAST_CRASH_USEC of their start are a crash loop, and the login
++ * screen is shown. */
++#define AUTOLOGIN_FAST_CRASH_USEC (120 * G_USEC_PER_SEC)
++#define AUTOLOGIN_FAST_CRASH_LIMIT 3
++
++static gboolean
++shell_crashed (const char *username)
++{
++        g_autofree char *path = NULL;
++        struct passwd *pwent;
++        struct stat st;
++        char result[32];
++        ssize_t n;
++        int fd;
++
++        pwent = username != NULL ? getpwnam (username) : NULL;
++        if (pwent == NULL)
++                return FALSE;
++
++        /* Written by the user: no links, no FIFOs, never block. */
++        path = g_strdup_printf ("/run/user/%u/gdm-shell-result", (guint) pwent->pw_uid);
++        fd = open (path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
++        if (fd < 0)
++                return FALSE;
++        unlink (path);
++
++        n = -1;
++        if (fstat (fd, &st) == 0 && S_ISREG (st.st_mode) && st.st_uid == pwent->pw_uid &&
++            st.st_mtime >= time (NULL) - 60)
++                n = read (fd, result, sizeof (result) - 1);
++        close (fd);
++        if (n <= 0)
++                return FALSE;
++
++        result[n] = '\0';
++        g_strstrip (result);
++        g_debug ("GdmManager: shell of %s ended with result %s", username, result);
++
++        return g_str_equal (result, "core-dump") ||
++               g_str_equal (result, "signal") ||
++               g_str_equal (result, "exit-code") ||
++               g_str_equal (result, "watchdog");
++}
++
++static gboolean
++automatic_login_again (GdmManager *manager)
++{
++        gint64 lasted;
++
++        if (!shell_crashed (manager->automatic_login_user)) {
++                manager->automatic_login_fast_crashes = 0;
++                return FALSE;
++        }
++
++        lasted = g_get_monotonic_time () - manager->automatic_login_started_at;
++        if (lasted < AUTOLOGIN_FAST_CRASH_USEC)
++                manager->automatic_login_fast_crashes++;
++        else
++                manager->automatic_login_fast_crashes = 1;
++
++        if (manager->automatic_login_fast_crashes >= AUTOLOGIN_FAST_CRASH_LIMIT) {
++                g_warning ("GdmManager: the session of %s crashed %u times in a row soon after login; showing the login screen",
++                           manager->automatic_login_user, manager->automatic_login_fast_crashes);
++                manager->automatic_login_fast_crashes = 0;
++                return FALSE;
++        }
++
++        g_message ("GdmManager: the session of %s crashed; signing in again", manager->automatic_login_user);
++        return TRUE;
++}
++
+ static void
+ on_display_status_changed (GdmDisplay *display,
+                            GParamSpec *arg1,
+@@ -1445,7 +1527,7 @@ on_display_status_changed (GdmDisplay *display,
+ 
+                         if (display == manager->automatic_login_display) {
+                                 g_clear_weak_pointer (&manager->automatic_login_display);
+-                                manager->did_automatic_login = TRUE;
++                                manager->did_automatic_login = !automatic_login_again (manager);
+                         }
+                         break;
+                 default:
+@@ -1668,6 +1750,10 @@ on_start_user_session (StartUserSessionOperation *operation)
+ 
+                 self->automatic_login_display = g_object_get_data (G_OBJECT (operation->session), "gdm-display");
+                 g_object_add_weak_pointer (G_OBJECT (self->automatic_login_display), (gpointer *) &self->automatic_login_display);
++
++                g_free (self->automatic_login_user);
++                self->automatic_login_user = g_strdup (gdm_session_get_username (operation->session));
++                self->automatic_login_started_at = g_get_monotonic_time ();
+         }
+ 
+         g_object_unref (display);
+@@ -2603,6 +2689,7 @@ gdm_manager_dispose (GObject *object)
+         gdm_manager_stop (manager);
+ 
+         g_clear_weak_pointer (&manager->automatic_login_display);
++        g_clear_pointer (&manager->automatic_login_user, g_free);
+ 
+         g_clear_object (&manager->local_factory);
+         g_clear_object (&manager->remote_factory);
+-- 
+2.55.0
+
