@@ -45,8 +45,13 @@ is a 1-byte channel and a payload.
 | 4 reliable | keyframes as `video-frame` when the datagram carriage is used (§5.2) |
 | 0x80 local | luma-nearbyd path statistics; feeds rate control (§7) |
 
-Each payload on any channel is exactly one message (type key + body), so the channel only
-sets reliability and priority.
+Each payload on an unreliable channel is exactly one message (type key + body). A
+reliable channel is an ordered byte stream of self-delimiting messages: a message larger
+than one packet (a 4K keyframe exceeds a Unix socket's packet limit) continues in the
+following packets of the same channel, and luma-nearbyd forwards reliable-channel bytes
+without adding framing of its own. A stream takes its channel from its first message:
+`video-frame` 4, `input-event` 3, all else 0; over the engine socket the sender uses the
+datagram carriage.
 
 ### 2.2 Direct QUIC (tests, bring-up, other implementations)
 
