@@ -91,7 +91,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--adb', required=True)
     parser.add_argument('--apk', required=True)
-    parser.add_argument('--serial', default='emulator-5554')
+    parser.add_argument('--serial', default=os.environ.get('ANDROID_SERIAL', 'emulator-5554'))
     parser.add_argument('--screenshots', default=None)
     parser.add_argument('--only', default='dnd,hotspot,approval,keyboard', help='comma-separated stages to run')
     options = parser.parse_args()
