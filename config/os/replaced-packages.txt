@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Fedora packages that conflict with a package Luma adds (config/os/fedora-
+# packages.txt). They are removed before the install transaction, with rpm's
+# dependency check like config/os/removed-packages.txt, because dnf refuses to
+# install the replacement next to them. They must not be installed afterwards.
+
+# power-profiles-daemon replaces them (same D-Bus names and files).
+tuned-ppd
+tuned

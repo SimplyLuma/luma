@@ -24,6 +24,15 @@ winetricks
 # greenboot/check/required.d.
 greenboot
 
+# Power profiles: power-profiles-daemon serves the power-profiles D-Bus API
+# instead of Fedora's tuned + tuned-ppd (config/os/replaced-packages.txt).
+# It is a small C daemon; tuned and tuned-ppd were two Python daemons with
+# 32 MiB PSS at idle (8 GiB VM), tuned-ppd's balanced profile sets the
+# performance governor with EPP "default" instead of powersave + EPP, which
+# costs ~10% on Lunar/Panther Lake (Fedora discussion 199402, Phoronix), and
+# TuneD 2.28 runs `bootc kargs` on every profile change.
+power-profiles-daemon
+
 # Reporting what the machine can decode in hardware. The VA-API drivers
 # themselves already come from the Fedora base -- libva-intel-media-driver for
 # Intel, mesa-dri-drivers for everything else -- and nothing is excluded, but
