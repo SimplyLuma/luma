@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<schemalist>
+  <schema id="org.projectluma.android" path="/org/projectluma/android/">
+    <key name="screen-off-freeze" type="b">
+      <default>false</default>
+      <summary>Freeze Android applications while the screen is off</summary>
+      <description>While the display is off, a running Android system is frozen and thawed again when the display comes back on. Android applications resume instantly, but their notifications, alarms and background work wait until then.</description>
+    </key>
+  </schema>
+</schemalist>

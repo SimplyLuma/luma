@@ -38,6 +38,12 @@ API before boot-completion and application-service readiness probes. Luma also
 sets the supported `persist.waydroid.suspend` framework property from the
 explicit `idle_freeze` configuration, which defaults to false. Otherwise the
 framework can freeze the runtime independently when the last window closes.
+The opt-in exception is Android Settings' **Freeze while the screen is off**
+(GSettings `org.projectluma.android screen-off-freeze`, false by default): while
+the display is off, the session's Android broker freezes a running container
+through the same lifecycle API and thaws it when the display comes back on, or
+when the option is turned off. Android resumes instantly, but its apps, alarms
+and notification delivery stop for as long as the screen stays off.
 Desktop and tablet may warm an installed runtime after sign-in. Handheld starts
 only when an Android application is opened or the user explicitly resumes it;
 after that, background delivery remains available until the runtime is paused

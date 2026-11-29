@@ -16,7 +16,8 @@ from gi.repository import Gio, GLib  # noqa: E402
 
 from .apk import local_android_package_from_uri, supports_content_type
 from .appearance import settings as appearance_settings
-from .appearance import accessibility_settings, surface_treatment, treatment_settings
+from .appearance import accessibility_settings, android_settings, surface_treatment
+from .appearance import treatment_settings
 from .config import device_class, load_device_profile, load_runtime_config
 from .engine import WaydroidEngine, fp6_gate_closed, host_bars_path, prewarm_wanted
 from .activation import activate_for_caller
@@ -26,6 +27,21 @@ from .presentation import SHELL_STATE_NAME, SHELL_STATE_PATH
 
 
 LAUNCHER_STARTUP_RECONCILE_SECONDS = 5
+
+DISPLAY_CONFIG_NAME = "org.gnome.Mutter.DisplayConfig"
+DISPLAY_CONFIG_PATH = "/org/gnome/Mutter/DisplayConfig"
+# Mutter's PowerSaveMode: 0 is on; standby, suspend and off are all dark.
+DISPLAY_POWER_ON = 0
+
+
+def container_lifecycle(method: str) -> None:
+    """Call Waydroid's public container lifecycle API (Freeze/Unfreeze)."""
+    subprocess.run(
+        ["gdbus", "call", "--system", "--dest", "id.waydro.Container",
+         "--object-path", "/ContainerManager", "--method",
+         f"id.waydro.ContainerManager.{method}"],
+        check=True, capture_output=True, text=True, timeout=30,
+    )
 
 
 INSTALLER_XML = """
@@ -84,6 +100,17 @@ class Service:
         self.presentation_pending = None
         self.presentation_worker = None
         self.watch_presentation()
+        self.screen_lock = threading.Lock()
+        self.screen_pending: bool | None = None
+        self.screen_worker = None
+        self.frozen_for_screen = False
+        self.android_settings = android_settings()
+        if self.android_settings is not None:
+            self.android_settings.connect(
+                "changed::screen-off-freeze", self.on_screen_off_freeze_changed)
+            # GSettings only reports changes to a key read since connecting.
+            self.android_settings.get_boolean("screen-off-freeze")
+            self.watch_display_power()
         self.bars_monitor: Gio.FileMonitor | None = None
         self.bars_lock = threading.Lock()
         self.bars_pending = False
@@ -137,6 +164,85 @@ class Service:
                     target=self.sync_presentation_changes, daemon=True,
                     name="android-presentation")
                 self.presentation_worker.start()
+
+    def watch_display_power(self) -> None:
+        try:
+            Gio.bus_get_sync(Gio.BusType.SESSION, None).signal_subscribe(
+                DISPLAY_CONFIG_NAME, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                DISPLAY_CONFIG_PATH, None, Gio.DBusSignalFlags.NONE,
+                self.on_display_power_changed,
+            )
+        except GLib.Error:
+            # Without Mutter's display state there is no screen-off signal;
+            # Android simply stays running, as with the option off.
+            pass
+
+    def screen_off_freeze_enabled(self) -> bool:
+        return bool(self.android_settings is not None
+                    and self.android_settings.get_boolean("screen-off-freeze"))
+
+    def on_screen_off_freeze_changed(self, _settings, _key) -> None:
+        # Turning the option off must not leave Android frozen. Turning it on
+        # takes effect at the next screen-off: the switch is used with the
+        # display on.
+        if not self.screen_off_freeze_enabled():
+            self.queue_screen_state(False)
+
+    def on_display_power_changed(self, _connection, _sender, _path, _interface, _signal,
+                                 parameters) -> None:
+        _name, changed, _invalidated = parameters.unpack()
+        if "PowerSaveMode" not in changed:
+            return
+        dark = changed["PowerSaveMode"] != DISPLAY_POWER_ON
+        if dark and not self.screen_off_freeze_enabled():
+            return
+        self.queue_screen_state(dark)
+
+    def queue_screen_state(self, dark: bool) -> None:
+        # The lifecycle calls block on D-Bus and the container; keep them off
+        # the main loop and coalesce quick on/off flips to the latest state.
+        with self.screen_lock:
+            self.screen_pending = dark
+            if self.screen_worker is None:
+                self.screen_worker = threading.Thread(
+                    target=self.sync_screen_freeze, daemon=True,
+                    name="android-screen-freeze")
+                self.screen_worker.start()
+
+    def sync_screen_freeze(self) -> None:
+        while True:
+            with self.screen_lock:
+                dark = self.screen_pending
+                self.screen_pending = None
+                if dark is None:
+                    self.screen_worker = None
+                    return
+            try:
+                if dark:
+                    self.freeze_for_screen()
+                else:
+                    self.thaw_after_screen()
+            except (LumaAndroidError, OSError, subprocess.SubprocessError) as error:
+                logging.warning("Android screen-off freeze: %s", error)
+
+    def freeze_for_screen(self) -> None:
+        if self.frozen_for_screen or fp6_gate_closed():
+            return
+        status = self.engine.status()
+        # Only a running runtime: never start a stopped one, and leave a
+        # container Waydroid itself froze to Waydroid.
+        if (str(status.get("session", "")).upper() != "RUNNING"
+                or str(status.get("container", "")).upper() != "RUNNING"):
+            return
+        container_lifecycle("Freeze")
+        self.frozen_for_screen = True
+
+    def thaw_after_screen(self) -> None:
+        # Thaw only what this policy froze.
+        if not self.frozen_for_screen:
+            return
+        self.frozen_for_screen = False
+        container_lifecycle("Unfreeze")
 
     def session_running(self) -> bool:
         # The status query activates the container service over D-Bus. Do not
