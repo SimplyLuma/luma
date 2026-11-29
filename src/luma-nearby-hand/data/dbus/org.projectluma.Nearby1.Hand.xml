@@ -1,13 +1,13 @@
 <!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
-<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <node>
   <!--
     org.projectluma.Nearby1.Hand: sharing (ADR-059 §5), on luma-nearbyd's object /org/projectluma/Nearby1.
 
-    Until luma-nearbyd hosts the Hand crate, `luma-nearby-hand daemon` owns the session bus name
-    org.projectluma.Nearby1.Hand and serves this interface (plus Reach/AskFirst, which move to
-    org.projectluma.Nearby1 when nearbyd lands). Wire protocol: docs/nearby/protocol.md. Bridges:
+    luma-nearbyd serves this interface by hosting Hand over its sessions (Reach/AskFirst mirror
+    org.projectluma.Nearby1). Until then the reference implementation (`luma-nearby-hand serve`)
+    runs Hand/1 on the stand-in transport without D-Bus. Wire protocol: docs/nearby/protocol.md. Bridges:
     docs/nearby/bridges.md.
 
     Peer dictionary: "id" s, "name" s, "kind" s (phone|tablet|computer|tv|unknown), "trust" s

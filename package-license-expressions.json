@@ -487,6 +487,15 @@
       ]
     },
     {
+      "source_path": "packaging/rpm/luma-nearby-hand.spec",
+      "package_names": [
+        "luma-nearby-hand"
+      ],
+      "license_expressions": [
+        "Apache-2.0"
+      ]
+    },
+    {
       "source_path": "packaging/rpm/luma-imsd.spec",
       "package_names": [
         "luma-imsd"
