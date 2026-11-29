@@ -30,14 +30,14 @@ Without luma-hop on the bus nothing changes: no Devices pill, no Hop
 in, no indicator.
 ---
  data/gnome-shell-theme.gresource.xml |   1 +
- data/theme/luma-hop.css              | 108 ++++
+ data/theme/luma-hop.css              | 102 +++
  js/js-resources.gresource.xml        |   2 +
  js/ui/lumaGlide.js                   | 117 +++-
- js/ui/lumaHop.js                     | 926 +++++++++++++++++++++++++++
- js/ui/lumaHopAuth.js                 | 363 +++++++++++
+ js/ui/lumaHop.js                     | 918 +++++++++++++++++++++++++++
+ js/ui/lumaHopAuth.js                 | 346 ++++++++++
  js/ui/lumaNotificationBeacon.js      |  16 +-
  js/ui/main.js                        |  13 +
- 8 files changed, 1532 insertions(+), 14 deletions(-)
+ 8 files changed, 1501 insertions(+), 14 deletions(-)
  create mode 100644 data/theme/luma-hop.css
  create mode 100644 js/ui/lumaHop.js
  create mode 100644 js/ui/lumaHopAuth.js
@@ -56,10 +56,10 @@ index 7619490..4d1a1ab 100644
      <file>luma-shelf.css</file>
 diff --git a/data/theme/luma-hop.css b/data/theme/luma-hop.css
 new file mode 100644
-index 0000000..8cd444d
+index 0000000..cde8177
 --- /dev/null
 +++ b/data/theme/luma-hop.css
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,102 @@
 +/* Hop (working name): Quick Options › Devices, Hop in on Glide's card, the
 + * authentication box. Logical pixels. Design Center mockups/hop/ (hop.css).
 + * The host indicator wears Glide's session pill, card and tab (luma-glide.css). */
@@ -160,14 +160,8 @@ index 0000000..8cd444d
 +.luma-hop-status-busy { color: rgba(236,238,241,.62); }
 +.luma-hop-auth.luma-surface-light .luma-hop-status-busy { color: rgba(31,35,40,.62); }
 +.luma-hop-auth.luma-surface-light .luma-hop-status-error { color: #c0393c; }
-+.luma-hop-ask {
-+  margin-top: 12px; height: 30px; padding: 0 10px; border-radius: 9px;
-+  font-size: 12px; font-weight: 600; color: #73b0ee; }
-+.luma-hop-ask:hover, .luma-hop-ask:focus { background-color: rgba(255,255,255,.08); }
-+.luma-hop-auth.luma-surface-light .luma-hop-ask { color: #2b7ec9; }
 +.luma-hop-auth-drawer .luma-hop-field { height: 52px; border-radius: 16px; }
 +.luma-hop-auth-drawer .luma-hop-submit { width: 42px; height: 42px; border-radius: 12px; }
-+.luma-hop-auth-drawer .luma-hop-ask { height: 44px; font-size: 14px; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
 index 6aa14a2..1814e1e 100644
 --- a/js/js-resources.gresource.xml
@@ -422,10 +416,10 @@ index ac4692d..2b4de4c 100644
          this._session = {state: 'armed', device: peer.device, name: peer.name, edge: edge.side, cls: peer.cls};
 diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
 new file mode 100644
-index 0000000..11a7d5f
+index 0000000..9b00540
 --- /dev/null
 +++ b/js/ui/lumaHop.js
-@@ -0,0 +1,926 @@
+@@ -0,0 +1,918 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Hop: open the screen of one of your own Luma devices (working name).
 +//
@@ -547,12 +541,9 @@ index 0000000..11a7d5f
 +    if (d.near)
 +        return _('Nearby');
 +    if (d.online) {
-+        const where = _('Over the internet');
-+        if (d.target === 'locked')
-+            return `${where} · ${_('locked')}`;
-+        if (d.target === 'login')
-+            return `${where} · ${_('signed out')}`;
-+        return where;
++        // The target's own state (locked, signed out) is known only inside an
++        // authenticated tunnel (api.md), so the box says it, not the list.
++        return _('Over the internet');
 +    }
 +    const when = seen(d.lastSync);
 +    // Without luma-hop nobody can say a device far away is offline.
@@ -776,7 +767,6 @@ index 0000000..11a7d5f
 +                const d = {
 +                    device: m.device, name: m.name || m.device, cls: m.class ?? 'computer',
 +                    near: isNear, online, hopKnown, lastSync: m.last_sync ?? 0,
-+                    target: h?.target ?? '',
 +                    canHop: !!h,
 +                    canGlide: glide.has(m.device),
 +                    canBeam: this._beamTo && isNear,
@@ -834,18 +824,12 @@ index 0000000..11a7d5f
 +        // One box at a time: a second Hop in replaces the first.
 +        this._dialog?.cancel();
 +        const dialog = this._dialog = new HopAuthDialog({device: d.device, name: d.name, cls: d.cls,
-+            target: d.target, state: 'connecting'}, {
-+            canAsk: this._methods.has('AskApproval'),
++            target: '', state: 'connecting'}, {
 +            authenticate: async password => {
 +                // A session luma-hop ended after a wrong password is opened again.
 +                if (!dialog.session)
 +                    await this._attach(dialog, d);
 +                await this._hop.call('Authenticate', new GLib.Variant('(ss)', [dialog.session, password]));
-+            },
-+            askApproval: async () => {
-+                if (!dialog.session)
-+                    await this._attach(dialog, d);
-+                await this._hop.call('AskApproval', new GLib.Variant('(s)', [dialog.session]));
 +            },
 +            cancel: () => {
 +                if (dialog.session)
@@ -893,12 +877,14 @@ index 0000000..11a7d5f
 +        if (!state)
 +            return;
 +        // A password on its way: only luma-hop's answer moves the box on.
-+        if (dialog.info.state === 'verifying' && state === 'auth' && !session.error)
++        if (dialog.info.state === 'verifying' && state === 'auth' && !session.error && !(session.retry_after > 0))
 +            return;
 +        dialog.update({
 +            state, name: session.name || dialog.name,
 +            ...session.target ? {target: session.target} : {},
-+            error: session.error ?? (state === 'approval' ? '' : dialog.error),
++            error: session.retry_after > 0 ? 'auth-locked-out'
++                : session.error === 'wrong-password' ? 'auth-wrong-password'
++                    : session.error ?? (state === 'approval' ? '' : dialog.error),
 +            attempts_left: session.attempts_left, retry_after: session.retry_after,
 +        });
 +    }
@@ -911,10 +897,10 @@ index 0000000..11a7d5f
 +        // A wrong password, a no or a lockout leave the box up to say so;
 +        // the next try opens a new session.
 +        const error = {'auth-failed': 'auth-wrong-password', denied: 'auth-denied',
-+            'locked-out': 'auth-locked-out'}[reason];
++            'locked-out': 'auth-locked-out', paused: 'auth-paused', off: 'auth-off', busy: 'auth-busy'}[reason];
 +        if (error) {
 +            dialog.session = null;
-+            dialog.update({state: 'auth', error});
++            dialog.update({state: 'auth', error, attempts_left: 0});
 +            return;
 +        }
 +        dialog.finish(false);
@@ -1354,10 +1340,10 @@ index 0000000..11a7d5f
 +}
 diff --git a/js/ui/lumaHopAuth.js b/js/ui/lumaHopAuth.js
 new file mode 100644
-index 0000000..3ae786f
+index 0000000..28cff8c
 --- /dev/null
 +++ b/js/ui/lumaHopAuth.js
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,346 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Hop's authentication box: the viewer asks for the target account's
 +// password. It is drawn by the Shell, a surface no app can draw or read, and
@@ -1367,9 +1353,10 @@ index 0000000..3ae786f
 +// What the target is doing decides the words: an open session ("Hop into
 +// <device>"), a locked one ("<device> is locked": the password unlocks it)
 +// or the sign-in screen ("Sign in to <device>": the password starts the
-+// session there). Someone at the target can allow it instead of the
-+// password ("Ask someone at the <device> instead"). luma-hop counts the
-+// tries and locks out; the box says what it says.
++// session there). The password is asked on every connection; when someone
++// is at the target they are asked to allow it as well, after the password
++// (security.md A-1: approval is in addition, never instead). luma-hop-auth
++// counts the tries and locks out; the box says what it says.
 +//
 +// Desktop: a card over a blurred scrim. Phone: the same card as a bottom
 +// drawer. Reference: Design Center mockups/hop/hop.html ?state=auth (&f=out).
@@ -1396,12 +1383,6 @@ index 0000000..3ae786f
 +
 +function posture() {
 +    return {mobile: 'phone', tablet: 'tablet'}[Main.presentation?.mode] ?? 'desktop';
-+}
-+
-+// "the Surface" for "Surface Pro 11": the name people say in the room.
-+function shortName(name) {
-+    const first = (name ?? '').split(/\s+/)[0];
-+    return first || name;
 +}
 +
 +export function copyFor(state) {
@@ -1451,8 +1432,12 @@ index 0000000..3ae786f
 +    }
 +    case 'auth-denied':
 +        return {kind: 'error', text: _('Someone at %s said no.').format(name)};
-+    case 'auth-approval-timeout':
-+        return {kind: 'error', text: _('Nobody answered at %s.').format(name)};
++    case 'auth-paused':
++        return {kind: 'error', text: _('Hop is paused on %s after too many tries.').format(name)};
++    case 'auth-off':
++        return {kind: 'error', text: _('Hop is off on %s.').format(name)};
++    case 'auth-busy':
++        return {kind: 'error', text: _('%s is already being viewed.').format(name)};
 +    case undefined: case null: case '':
 +        return {kind: 'idle', text: ''};
 +    default:
@@ -1560,10 +1545,6 @@ index 0000000..3ae786f
 +        this._status.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
 +        this._status.clutter_text.line_alignment = Pango.Alignment.CENTER;
 +        this._card.add_child(this._status);
-+
-+        this._ask = new St.Button({style_class: 'luma-hop-ask', can_focus: true, x_align: Clutter.ActorAlign.CENTER});
-+        this._ask.connect('clicked', () => this._askApproval());
-+        this._card.add_child(this._ask);
 +    }
 +
 +    _label(styleClass) {
@@ -1598,9 +1579,6 @@ index 0000000..3ae786f
 +        this._body.text = copy.body;
 +        this._card.accessible_name = copy.title;
 +        this._submitButton.accessible_name = copy.action;
-+        this._ask.label = _('Ask someone at the %s instead').format(shortName(s.name));
-+        // Nobody is at a sign-in screen to ask; while asking, the button has done its job.
-+        this._ask.visible = !!this._handlers.canAsk && s.target !== 'login' && s.state !== 'approval';
 +        const status = statusFor(s);
 +        this._status.text = status.text;
 +        this._status.visible = !!status.text;
@@ -1637,15 +1615,6 @@ index 0000000..3ae786f
 +        this.update({state: 'verifying', error: ''});
 +        try {
 +            await this._handlers.authenticate(text);
-+        } catch (e) {
-+            this.update({state: 'auth', error: 'auth-failed', message: e.message});
-+        }
-+    }
-+
-+    async _askApproval() {
-+        this.update({state: 'approval', error: ''});
-+        try {
-+            await this._handlers.askApproval();
 +        } catch (e) {
 +            this.update({state: 'auth', error: 'auth-failed', message: e.message});
 +        }

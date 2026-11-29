@@ -29,6 +29,8 @@ overlay=()
 # container has none.
 mkdir -p /run/dbus
 [ -S /run/dbus/system_bus_socket ] || dbus-daemon --system --fork 2>/dev/null || :
+# The auth box's avatar is the account's initial: a fixture name in a throwaway container only.
+[ -f /run/.containerenv ] && [ "$(id -u)" = 0 ] && sed -i 's/^root:\([^:]*\):0:0:[^:]*:/root:\1:0:0:Nova Example:/' /etc/passwd
 logind=
 if [ "$posture" != desktop ]; then
   mkdir -p /run/systemd/seats
