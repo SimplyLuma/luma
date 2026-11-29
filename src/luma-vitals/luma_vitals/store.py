@@ -53,8 +53,8 @@ class Store:
     def record(self, sample, cpu: dict[str, float], events) -> None:
         with self.db:
             self.db.executemany("INSERT INTO samples VALUES (?, ?, ?, ?, ?, ?, ?)", [
-                (sample.time, u.unit, round(cpu.get(u.unit, 0.0), 2), u.memory, u.swap, u.io_read, u.io_write)
-                for u in sample.units if cpu.get(u.unit, 0.0) >= 0.1 or u.memory >= 32 << 20])
+                (sample.time, u.unit, round(cpu.get(u.unit, 0.0), 2), u.owned, u.swap, u.io_read, u.io_write)
+                for u in sample.units if cpu.get(u.unit, 0.0) >= 0.1 or u.owned >= 32 << 20])
             p = sample.pressure
             self.db.execute("INSERT INTO machine VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (
                 sample.time, sample.memory_available, sample.swap_total - sample.swap_free,
@@ -63,11 +63,11 @@ class Store:
             hour = time.strftime("%Y-%m-%dT%H", time.localtime(sample.time))
             for u in sample.units:
                 seconds = cpu.get(u.unit, 0.0) / 100 * 15
-                if seconds or u.memory >= 32 << 20:
+                if seconds or u.owned >= 32 << 20:
                     self.db.execute("""INSERT INTO hourly VALUES (?, ?, ?, ?) ON CONFLICT(hour, unit) DO UPDATE SET
                                        cpu_seconds = cpu_seconds + excluded.cpu_seconds,
                                        memory_peak = MAX(memory_peak, excluded.memory_peak)""",
-                                    (hour, u.unit, seconds, u.memory))
+                                    (hour, u.unit, seconds, u.owned))
             self.db.executemany("INSERT INTO events VALUES (?, ?, ?, ?, ?)", [
                 (sample.time, e.kind, e.unit, e.summary, json.dumps(e.details)) for e in events])
 
