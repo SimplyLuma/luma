@@ -8,6 +8,7 @@ ecosystems through separate, sandboxed processes that never see Luma keys
 |---|---|---|
 | airplay | UxPlay (Fedora `uxplay`) | PIN shown on screen per new sender |
 | dlna | Rygel Playbin renderer (Fedora `rygel`) | none possible: room mode only |
+| youtube | Luma lounge screen (`luma_beam_in.ytlounge`), Fedora `mpv` + `yt-dlp` | YouTube "Link with TV code" code shown on screen |
 
 ## Runtime
 

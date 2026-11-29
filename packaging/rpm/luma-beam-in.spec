@@ -3,7 +3,7 @@
 
 Name:           luma-beam-in
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Beam cast-in bridges: receive from other ecosystems
 
 # Luma-original runtime (ADR-060 section 3, In). The bridges run third-party
@@ -50,6 +50,18 @@ Supplements:    %{name}
 A UPnP/DLNA media renderer (Rygel's Playbin renderer only, no media server)
 run as a sandboxed bridge. UPnP cannot ask first, so it runs only in room mode.
 
+%package youtube
+Summary:        Beam YouTube receiver bridge (lounge screen, mpv, yt-dlp)
+Requires:       %{name} = %{version}-%{release}
+Requires:       mpv
+Requires:       yt-dlp
+Supplements:    %{name}
+
+%description youtube
+Lets YouTube apps play on this screen: a YouTube lounge screen linked with a
+TV code shown on screen (or found over DIAL in room mode), playing with mpv and
+yt-dlp as a sandboxed bridge under Beam's receiver settings.
+
 %prep
 %autosetup -n %{name}-%{version}
 
@@ -76,7 +88,7 @@ for unit in luma-beam-in@.service luma-beam-in.target luma-beam-in-settings.path
 done
 install -Dpm0644 data/systemd/80-luma-beam-in.preset %{buildroot}%{_userpresetdir}/80-luma-beam-in.preset
 install -d %{buildroot}%{_userunitdir}/luma-beam-in.target.wants
-for bridge in airplay dlna; do
+for bridge in airplay dlna youtube; do
   ln -s ../luma-beam-in@.service %{buildroot}%{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@$bridge.service
 done
 %py_byte_compile %{python3} %{buildroot}%{moddir}
@@ -116,7 +128,14 @@ done
 %files dlna
 %{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@dlna.service
 
+%files youtube
+%{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@youtube.service
+
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
+- YouTube receiver bridge: lounge screen with TV code pairing, DIAL in room
+  mode, mpv and yt-dlp playback.
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.1
 - Beam cast-in runtime, AirPlay receiver (UxPlay) and DLNA renderer (Rygel)
   bridges.
