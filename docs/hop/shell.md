@@ -12,26 +12,24 @@ Glide's card, search, the authentication box and the host indicator. It reads
 |---|---|
 | Hop in offered for a device | the device is in `Peers()`; `same_network` makes it Nearby |
 | Hop in | `Connect(device)`, then `SessionChanged` for that id |
-| Box state | `state`: `authenticating` → password, `awaiting-approval` → waiting, `active` → box closes (the viewer takes over) |
-| Box result | `SessionEnded`: `auth-failed` (wrong password, next try reconnects), `denied`, `locked-out` keep the box up and say so; `stopped`/`closed` close it; `error` closes it with a notification |
+| Box state | `state`: `authenticating` → password, `awaiting-approval` → waiting for someone at the target, `active` → box closes (the viewer takes over) |
+| Password | `Authenticate(id, password)` while the session is `authenticating`; `target` (`unlocked`, `locked`, `login`) picks the words ("Surface is locked", "Sign in to Surface") |
+| Wrong password | `error` = `wrong-password` with `attempts_left` keeps the box up ("Wrong password. 2 tries left.") |
+| Lockout | `retry_after` > 0 or `SessionEnded` `locked-out` ("Too many tries. Try again in 5 minutes.") |
+| Box result | `SessionEnded`: `auth-failed` (third wrong password, next try reconnects), `denied`, `locked-out`, `paused`, `off`, `busy` keep the box up and say so; `stopped`/`closed` close it; `error` closes it with a notification |
 | Cancel (Esc, tap outside) | `Stop(id)` |
 | Host indicator | `Sessions` (+ `PropertiesChanged`): every `incoming` session in `active`; Stop calls `Stop(id)` |
 | luma-hop's own notification | the Shell owns `org.projectluma.HopIndicator` while it runs |
 | Someone at this device asked | `ApprovalRequested` → notification with Allow / Deny → `Approve`; `ApprovalWithdrawn` closes it (until the H4 approval card is drawn) |
 
-## Additions the Shell needs (requested from H1)
+| Devices refresh | `PeersChanged`, plus Connect Sync's signals |
 
-The viewer has no way to hand luma-hop the password in api.md. The Shell calls
-these when they exist and degrades without them:
-
-| Addition | Meaning | Without it |
-|---|---|---|
-| `Authenticate(s id, s password)` | The password for the target account, sent once inside the tunnel; luma-hop answers with `SessionChanged` or `SessionEnded` | the box cannot sign in |
-| `AskApproval(s id)` | Ask someone at the target instead of the password ("Ask someone at the Surface instead") | the button is hidden (introspected) |
-| session `target` (s) | `unlocked`, `locked`, `login`: the box's words ("Surface is locked", "Sign in to Surface") | the box says "Hop into <device>" |
-| session `error` (s), `attempts_left` (i), `retry_after` (i, s) | a wrong password that keeps the session in `authenticating` ("Wrong password. 2 tries left.") | the session ends with `auth-failed` and the next try reconnects |
-| `Peers()` `target` (s) | the Devices line "Over the internet · locked" | the line says "Over the internet" |
-| `PeersChanged` signal | refresh Devices at once | the Shell reads `Peers()` every 30 s and on Connect Sync's signals |
+Approval never replaces the password (security.md A-1): there is no "ask
+someone instead" in the box. With someone at the target, the right password is
+followed by `awaiting-approval` ("Waiting for someone at <device> to allow
+it…"). The target's state is known only inside an authenticated tunnel, so the
+Devices line says "Over the internet", and the box takes `target` from the
+session.
 
 The password is typed only in the Shell's box (a surface no app draws or
 reads), cleared from the field as it is sent, and never logged.

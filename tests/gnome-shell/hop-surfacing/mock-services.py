@@ -4,7 +4,7 @@
 
 org.projectluma.ConnectSync1  ListDevices, GlidePeers (+ StateChanged, GlidePeersChanged)
 org.projectluma.Glide1        Peers, Status, GetOptions, Start, Stop (+ StateChanged, Crossed)
-org.projectluma.Hop1          docs/hop/api.md plus the additions in docs/hop/shell.md, and Mock* methods
+org.projectluma.Hop1          docs/hop/api.md (Authenticate, session target/error/attempts_left/retry_after, PeersChanged), and Mock* methods
                               the test driver uses to play the host side
 Every call is appended to $HOP_MOCK_LOG as one JSON line (passwords redacted to their length).
 """
@@ -27,13 +27,18 @@ GLIDE_PEERS = [
     {"device": "surface", "name": "Surface Pro 11", "class": "tablet", "same_network": True},
     {"device": "tv", "name": "Living room TV", "class": "tv", "same_network": True},
 ]
-# luma-hop's Peers (docs/hop/api.md): the devices that offer Hop now. "target" is
-# the key the Shell asks H1 for (docs/hop/shell.md); readers ignore unknown keys.
+# luma-hop's Peers (docs/hop/api.md): the devices that offer Hop now. The target's
+# state is not in Peers; it arrives as the outgoing session's "target".
 HOP_PEERS = [
-    {"device": "surface", "name": "Surface Pro 11", "class": "computer", "same_network": True, "target": "unlocked"},
-    {"device": "tv", "name": "Living room TV", "class": "tv", "same_network": True, "target": "unlocked"},
-    {"device": "fold", "name": "Pixel 9 Pro Fold", "class": "handheld", "same_network": False, "target": "locked"},
+    {"device": "surface", "name": "Surface Pro 11", "class": "computer", "same_network": True},
+    {"device": "tv", "name": "Living room TV", "class": "tv", "same_network": True},
+    {"device": "fold", "name": "Pixel 9 Pro Fold", "class": "handheld", "same_network": False},
 ]
+TARGETS = {"surface": "unlocked", "tv": "unlocked", "fold": "locked"}
+# Someone is at these: the right password is followed by awaiting-approval (A-1).
+ATTENDED = {"tv"}
+# luma-hop-auth locks a device out after this many wrong passwords (L-1, mocked).
+LOCKOUT_AFTER = 3
 
 def log(**entry):
     with open(LOG, "a") as f:
@@ -63,13 +68,13 @@ HOP_XML = """<node><interface name="org.projectluma.Hop1">
 <method name="Peers"><arg type="aa{sv}" direction="out"/></method>
 <method name="Connect"><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
 <method name="Authenticate"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
-<method name="AskApproval"><arg type="s" direction="in"/></method>
 <method name="MockSetHosting"><arg type="s" direction="in"/></method>
 <method name="MockSession"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
 <method name="MockEnd"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
 <method name="MockApproval"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
 <signal name="SessionChanged"><arg type="a{sv}"/></signal>
 <signal name="SessionEnded"><arg type="s"/><arg type="s"/></signal>
+<signal name="PeersChanged"/>
 <signal name="ApprovalRequested"><arg type="s"/><arg type="a{sv}"/></signal>
 <signal name="ApprovalWithdrawn"><arg type="s"/></signal>
 </interface></node>"""
@@ -81,6 +86,9 @@ class Mock:
         self.hosting = []
         self.serial = 0
         self.tries = {}
+        self.devices = {}
+        self.targets = {}
+        self.failures = {}
         self.glide_state = {"state": "idle", "device": "", "name": "", "edge": ""}
 
     def emit(self, path, iface, name, sig=None, args=None):
@@ -150,24 +158,32 @@ class Mock:
             sid = f"s{self.serial}"
             peer = next(p for p in HOP_PEERS if p["device"] == device)
             self.tries[sid] = 3
+            self.devices[sid] = device
+            self.targets[sid] = TARGETS[device]
+            locked = self.failures.get(device, 0) >= LOCKOUT_AFTER
             self.later(200, self.session_changed, sid, {"direction": "outgoing", "device": device, "name": peer["name"],
                        "state": "authenticating", "route": "local", "rtt_ms": 3.0, "started": int(time.time() * 1e6),
-                       "target": peer["target"]})
+                       "target": TARGETS[device], "error": "", "attempts_left": 3,
+                       "retry_after": 300 if locked else 0})
             return GLib.Variant("(s)", (sid,))
         if method == "Authenticate":
             sid, password = args
-            if password == "correct horse":
-                self.later(150, self.session_changed, sid, {"state": "active", "error": ""})
+            device = self.devices.get(sid, "")
+            if self.failures.get(device, 0) >= LOCKOUT_AFTER:
+                self.later(250, self.session_changed, sid, {"state": "authenticating", "retry_after": 300})
+                self.later(300, self.session_ended, sid, "locked-out")
+            elif password == "correct horse":
+                attended = device in ATTENDED and self.targets.get(sid) == "unlocked"
+                self.later(300, self.session_changed, sid, {"state": "awaiting-approval" if attended else "active",
+                           "error": ""})
             else:
+                self.failures[device] = self.failures.get(device, 0) + 1
                 self.tries[sid] = self.tries.get(sid, 3) - 1
                 if self.tries[sid] <= 0:
-                    self.later(150, self.session_ended, sid, "locked-out")
+                    self.later(300, self.session_ended, sid, "auth-failed")
                 else:
-                    self.later(150, self.session_changed, sid, {"state": "authenticating",
-                               "error": "auth-wrong-password", "attempts_left": self.tries[sid]})
-            return None
-        if method == "AskApproval":
-            self.later(100, self.session_changed, args[0], {"state": "awaiting-approval", "error": ""})
+                    self.later(300, self.session_changed, sid, {"state": "authenticating",
+                               "error": "wrong-password", "attempts_left": self.tries[sid]})
             return None
         if method == "Stop":
             sid = args[0]
@@ -187,7 +203,10 @@ class Mock:
             self.sessions_changed()
             return None
         if method == "MockSession":
-            self.session_changed(args[0], json.loads(args[1]))
+            info = json.loads(args[1])
+            if "target" in info:
+                self.targets[args[0]] = info["target"]
+            self.session_changed(args[0], info)
             return None
         if method == "MockEnd":
             self.session_ended(args[0], args[1])

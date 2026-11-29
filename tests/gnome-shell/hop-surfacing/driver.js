@@ -27,6 +27,8 @@ const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAUL
     resolve();
     return GLib.SOURCE_REMOVE;
 }));
+// A conform state's name: the phone's own states are phone-<name>.
+const P = s => posture === 'phone' ? `phone-${s}` : s;
 const check = (name, ok, detail = '') => checks.push({name, ok: !!ok, detail: String(detail)});
 
 function measure(actor, depth = 0, list = []) {
@@ -42,7 +44,24 @@ function measure(actor, depth = 0, list = []) {
     return list;
 }
 
-async function capture(name, actor, pad = 24) {
+// One crop of the stage, in stage pixels, to PNG.
+async function shot(path, x0, y0, x1, y1) {
+    const file = Gio.File.new_for_path(path);
+    const stream = file.replace(null, false, Gio.FileCreateFlags.NONE, null);
+    try {
+        const [content, scale] = await new Shell.Screenshot().screenshot_stage_to_content();
+        await Shell.Screenshot.composite_to_stream(content.get_texture(), Math.round(x0 * scale),
+            Math.round(y0 * scale), Math.round((x1 - x0) * scale), Math.round((y1 - y0) * scale), scale,
+            null, 0, 0, 1, stream);
+    } catch (e) {
+        check(`${path}: screenshot`, false, e.message);
+    }
+    stream.close(null);
+}
+
+// <name>-<mode>-<posture>.png with a margin; with state, also the actor's own box at 1x as
+// conform/<mode>[-phone]/<state>.png for lumaui-conform pixel mode (scenario hop-surfacing).
+async function capture(name, actor, pad = 24, state = null, part = actor) {
     await sleep(700);
     if (!actor?.visible) {
         check(`${name}: visible`, false, 'no actor');
@@ -52,19 +71,15 @@ async function capture(name, actor, pad = 24) {
     const [w, h] = actor.get_transformed_size();
     geometry.push({name, mode, posture, box: {x, y, width: w, height: h}, parts: measure(actor)});
     const stage = global.stage;
-    const x0 = Math.max(0, Math.floor(x - pad)), y0 = Math.max(0, Math.floor(y - pad));
-    const x1 = Math.min(stage.width, Math.ceil(x + w + pad)), y1 = Math.min(stage.height, Math.ceil(y + h + pad));
-    const file = Gio.File.new_for_path(`${out}/${name}-${mode}-${posture}.png`);
-    const stream = file.replace(null, false, Gio.FileCreateFlags.NONE, null);
-    try {
-        const [content, scale] = await new Shell.Screenshot().screenshot_stage_to_content();
-        await Shell.Screenshot.composite_to_stream(content.get_texture(), Math.round(x0 * scale),
-            Math.round(y0 * scale), Math.round((x1 - x0) * scale), Math.round((y1 - y0) * scale), scale,
-            null, 0, 0, 1, stream);
-    } catch (e) {
-        check(`${name}: screenshot`, false, e.message);
-    }
-    stream.close(null);
+    await shot(`${out}/${name}-${mode}-${posture}.png`, Math.max(0, Math.floor(x - pad)), Math.max(0, Math.floor(y - pad)),
+        Math.min(stage.width, Math.ceil(x + w + pad)), Math.min(stage.height, Math.ceil(y + h + pad)));
+    if (!state || !part?.visible)
+        return;
+    const [px, py] = part.get_transformed_position();
+    const [pw, ph] = part.get_transformed_size();
+    const dir = `${out}/conform/${mode}${posture === 'phone' ? '-phone' : ''}`;
+    GLib.mkdir_with_parents(dir, 0o755);
+    await shot(`${dir}/${state}.png`, Math.round(px), Math.round(py), Math.round(px + pw), Math.round(py + ph));
 }
 
 function mockCalls(method) {
@@ -122,12 +137,12 @@ async function devices(hop) {
     check('page: verbs in order', JSON.stringify(verbs) === JSON.stringify(expected.filter(v => !v.startsWith('Beam'))),
         verbs.join(' | '));
     const fold = toggle._items.get('fold');
-    check('page: remote line', fold?.device.line === 'Over the internet · locked', fold?.device.line);
+    check('page: remote line', fold?.device.line === 'Over the internet', fold?.device.line);
     check('page: remote cloud glyph', fold?._net.visible === true);
     const thinkpad = toggle._items.get('thinkpad');
     check('page: offline line', thinkpad?.device.line === 'Offline · seen yesterday', thinkpad?.device.line);
     check('page: offline row dimmed, not reactive', thinkpad?.opacity === 115 && !thinkpad?.reactive);
-    await capture('devices', qs.menu.box, 16);
+    await capture('devices', qs.menu.box, 16, P('devices'));
     toggle.openRow('fold');
     await capture('devices-fold', qs.menu.box, 16);
     check('page: one row open at a time', surface?._open === false && fold?._open === true);
@@ -141,7 +156,7 @@ async function auth(hop) {
     await waitFor('auth: box opens', () => hop._dialog?.info?.state === 'auth');
     const d = hop._dialog;
     check('auth: title', d?._title.text === 'Hop into Surface Pro 11', d?._title.text);
-    check('auth: ask offered', d?._ask.visible && d._ask.label === 'Ask someone at the Surface instead', d?._ask.label);
+    check('auth: no approval instead of the password (A-1)', d && !('_ask' in d));
     check('auth: submit waits for text', d?._submitButton.reactive === false);
     await capture('auth', d._card, 40);
     d._entry.text = 'wrong';
@@ -176,30 +191,56 @@ async function auth(hop) {
     await hopCall('MockSession', '(ss)', [g.session, JSON.stringify({target: 'login', state: 'authenticating'})]);
     await sleep(300);
     check('login: title', g._title.text === 'Sign in to Living room TV', g._title.text);
-    check('login: no ask', g._ask.visible === false);
     await capture('auth-login', g._card, 40);
-    // Asking instead, then lockout after three wrong.
+    // The right password with someone at the target: they are asked as well (A-1), never instead.
     await hopCall('MockSession', '(ss)', [g.session, JSON.stringify({target: 'unlocked', state: 'authenticating'})]);
     await sleep(200);
-    await g._askApproval();
+    g._entry.text = 'correct horse';
+    await g._submit();
     await waitFor('approval: waiting said', () => g.info.state === 'approval');
     check('approval: words', g._status.text === 'Waiting for someone at Living room TV to allow it…', g._status.text);
     await capture('auth-approval', g._card, 40);
-    await hopCall('MockSession', '(ss)', [g.session, JSON.stringify({state: 'authenticating'})]);
-    await sleep(200);
+    await hopCall('MockEnd', '(ss)', [g.session, 'denied']);
+    await waitFor('approval: no said', () => g.info.error === 'auth-denied');
+    check('approval: denied words', g._status.text === 'Someone at Living room TV said no.', g._status.text);
+    // Three wrong passwords end the connection; luma-hop-auth then locks this device out.
     for (const pw of ['a', 'b', 'c']) {
         g._entry.text = pw;
         // eslint-disable-next-line no-await-in-loop
         await g._submit();
         // eslint-disable-next-line no-await-in-loop
-        await sleep(350);
+        await sleep(500);
     }
-    check('lockout: said', g._status.text === 'Too many tries. Try again later.', g._status.text);
+    check('wrong x3: connection ended', g.session === null && g.info.error === 'auth-wrong-password',
+        `${g.session} ${g.info.error}`);
+    check('wrong x3: words', g._status.text === 'Wrong password.', g._status.text);
+    g._entry.text = 'd';
+    await g._submit();
+    await waitFor('lockout: said', () => g.info.error === 'auth-locked-out' && g.session === null);
+    check('lockout: words', g._status.text === 'Too many tries. Try again in 5 minutes.', g._status.text);
     check('lockout: session ended at luma-hop', g.session === null);
     check('lockout: field closed', g._entry.reactive === false);
     await capture('auth-lockout', g._card, 40);
     g.cancel();
     await sleep(400);
+}
+
+// The reference's two boxes (mockups/hop auth&f=locked|out): Surface Pro 11, 8 characters typed.
+async function conformAuth(hop) {
+    for (const [target, state] of [['locked', 'auth-locked'], ['login', 'auth-out']]) {
+        hop.act('hop', 'surface');
+        // eslint-disable-next-line no-await-in-loop
+        await waitFor(`${state}: box opens`, () => hop._dialog?.info?.state === 'auth');
+        const d = hop._dialog;
+        // eslint-disable-next-line no-await-in-loop
+        await hopCall('MockSession', '(ss)', [d.session, JSON.stringify({target, state: 'authenticating'})]);
+        d._entry.text = 'abcdefgh';
+        // eslint-disable-next-line no-await-in-loop
+        await capture(`conform-${state}`, d._card, 40, P(state));
+        d.cancel();
+        // eslint-disable-next-line no-await-in-loop
+        await sleep(400);
+    }
 }
 
 async function host(hop) {
@@ -210,7 +251,7 @@ async function host(hop) {
     const lip = peekNotificationLip();
     // The notification takes the lip first; the indicator rests there after it.
     await sleep(600);
-    await capture('host-banner', lip, 30);
+    await capture('host-banner', lip, 30, P('host-banner'));
     await waitFor('host: indicator rests in the lip', () => lip._statusShown, 20000);
     const status = lip?._statusChild;
     const text = status ? measure(status).map(p => p.text).filter(Boolean).join(' ') : '';
@@ -221,7 +262,7 @@ async function host(hop) {
     const note = [...hop._hostNotes?.values() ?? []][0];
     check('host: notification words', note?.title === 'Dell XPS 14 is viewing this screen', note?.title);
     check('host: notification Stop', note?.actions?.some?.(a => a.label === 'Stop'));
-    await capture('host', lip, 30);
+    await capture('host', lip, 30, P('host'), lip._statusChild ?? lip);
     check('host: Stop in the indicator', tab || !!measure(status).find(p => p.text === 'Stop'));
     // Glide's own status underneath does not hide it.
     lip.setStatus({className: 'luma-glide-lip-pill', build: () => new Clutter.Actor()});
@@ -277,7 +318,7 @@ async function glide(hop) {
     const hops = picker?._rows.map(r => !!r.hop) ?? [];
     check('glide card: Hop in on every row that allows it', JSON.stringify(hops) === '[true,true]', JSON.stringify(hops));
     check('glide card: wider for Hop in', picker?._surface.width === 330, picker?._surface.width);
-    await capture('edge', picker._box ?? picker._surface, 30);
+    await capture('edge', picker._box ?? picker._surface, 30, P('edge'));
     picker._onKey(key(Clutter.KEY_Right));
     check('glide card: → reaches Hop in', picker._hopFocus === true);
     await capture('edge-hop', picker._box ?? picker._surface, 30);
@@ -312,6 +353,7 @@ async function main() {
         await waitFor('hop: devices merged', () => hop.devices.length === 4 && hop.devices.some(d => d.canHop));
         await devices(hop);
         await auth(hop);
+        await conformAuth(hop);
         await host(hop);
         if (posture === 'desktop') {
             await search(hop);
