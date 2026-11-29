@@ -112,11 +112,18 @@ class CuratedSignature(unittest.TestCase):
         self.publish(listing(version=4), comment(version=4))
         self.assertEqual(self.outcome().source, "rules")
 
-    def test_the_shipped_key_is_a_placeholder_so_shipped_lists_stay_unused(self):
-        self.assertNotIn("RW", (DATA / c.CURATED_KEY).read_text())
+    def test_the_shipped_lists_verify_under_the_shipped_key(self):
         os.environ.pop(c.DATA_ENVIRONMENT)
-        c.curated_list.cache_clear()
-        self.assertEqual(c.curated_list("ubuntu-24.04"), {})
+        for release in ("ubuntu-24.04", "fedora-45"):
+            c.curated_list.cache_clear()
+            data = c.curated_list(release)
+            self.assertEqual(data.get("release"), release)
+            content = (DATA / f"curated-{release}.json").read_bytes()
+            signature = (DATA / f"curated-{release}.json.minisig").read_bytes()
+            key = (DATA / c.CURATED_KEY).read_bytes()
+            self.assertEqual(c.verify_curated(release, content, signature, key)["list_version"], data["list_version"])
+            with self.assertRaises(c.CuratedListRefused):
+                c.verify_curated(release, content + b" ", signature, key)
 
     def test_refusals_are_logged_once(self):
         self.publish(listing(), comment(purpose="wrong"))
