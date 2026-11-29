@@ -51,7 +51,7 @@ export CARGO_HOME=$PWD/.cargo-home
 cargo test --release --offline --locked 2>&1 | tee cargo-test.log
 passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' cargo-test.log | awk '{s+=$1} END {print s+0}')
 failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
-[ "$failed" -eq 0 ] && [ "$passed" -ge 11 ] || { echo "cargo test: $passed passed, $failed failed runs" >&2; exit 1; }
+[ "$failed" -eq 0 ] && [ "$passed" -ge 12 ] || { echo "cargo test: $passed passed, $failed failed runs" >&2; exit 1; }
 
 %files
 %license LICENSE.md licenses

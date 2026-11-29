@@ -173,3 +173,31 @@ async fn link_byte_stream() {
     assert!(l.route().is_some());
     server.await.unwrap();
 }
+
+/// Signals carried by another channel (nearbyd's LAN control channel, a Connect Sync room), and
+/// security.md N-1: a replayed signal is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn external_signals_and_replay_refusal() {
+    let _serial = SERIAL.lock().await;
+    let (a, b) = (Identity::generate(), Identity::generate());
+    let keys = vec![a.public(), b.public()];
+    let cfg = Config { port_mapping: false, account: ACCOUNT, ..Default::default() };
+    let na = Node::bind(a, trust(keys.clone()), cfg.clone()).await.unwrap();
+    let nb = Node::bind(b, trust(keys), cfg).await.unwrap();
+    let mut a_out = na.signal_channel();
+    let mut b_out = nb.signal_channel();
+    tokio::spawn(echo_server(nb.clone()));
+    let (na2, bk) = (na.clone(), nb.key());
+    let dial = tokio::spawn(async move { na2.connect(bk).await });
+    let (to, offer) = a_out.recv().await.unwrap();
+    assert_eq!(to, nb.key());
+    nb.handle_signal(&offer);
+    let (to, answer) = b_out.recv().await.unwrap();
+    assert_eq!(to, na.key());
+    na.handle_signal(&answer);
+    let c = tokio::time::timeout(Duration::from_secs(10), dial).await.unwrap().unwrap().unwrap();
+    round_trip(&c).await;
+    // The same offer again: refused, so no second answer.
+    nb.handle_signal(&offer);
+    assert!(tokio::time::timeout(Duration::from_millis(500), b_out.recv()).await.is_err(), "a replayed offer was answered");
+}
