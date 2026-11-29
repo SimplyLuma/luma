@@ -481,7 +481,8 @@ class FloatingMenu(Gtk.Box):
                 button.connect("clicked", self._activated, row)
                 self.buttons.append(button)
                 self.append(button)
-            if row is None or isinstance(row, str) or not isinstance(row, MenuItem):
+            # A rich row (rows_menu) is its own widget, with no `button` of this loop.
+            if row is None or isinstance(row, str) or not isinstance(row, MenuItem) or hasattr(row, "menu_widget"):
                 continue
             hover = Gtk.EventControllerMotion()
             hover.connect("enter", lambda _c, _x, _y, b=button, r=row: self._hover(b, r))

@@ -238,4 +238,10 @@ shown = frame.scroller.get_child()
 assert (shown.get_child() if isinstance(shown, Gtk.Viewport) else shown) is page
 menu.close()
 phone.destroy()
+
+# A rich row first (rows_menu.RichMenuItem is a MenuItem with its own widget) builds, and a plain
+# row after it gets the hover of its own button.
+from luma_appkit.rows_menu import RichMenuItem  # noqa: E402
+mixed = FloatingMenu([RichMenuItem("Sync now", icon="refresh-cw"), MenuItem("Remove")])
+assert controller(mixed.buttons[-1], Gtk.EventControllerMotion) is not None
 print("ok")
