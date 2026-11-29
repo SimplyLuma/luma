@@ -722,6 +722,16 @@
       "note": "Keep patch copyright/author and upstream file notices. Determine the exact modified upstream file license before adding an annotation; do not apply the original-Luma Apache default automatically."
     },
     {
+      "family": "pygobject3",
+      "path": "patches/pygobject3/",
+      "status": "documented",
+      "observed_patch_headers": {},
+      "documented_component_licenses": [
+        "LGPL-2.1-or-later"
+      ],
+      "note": "The modified gi/pygi-async.c, gi/_ossighelper.py, gi/overrides/Gio.py and tests/test_import_machinery.py are PyGObject sources under the GNU LGPL version 2.1 or later (the Fedora package License). Preserve the upstream notices."
+    },
+    {
       "family": "qsee-supplicant",
       "path": "patches/qsee-supplicant/",
       "status": "documented",

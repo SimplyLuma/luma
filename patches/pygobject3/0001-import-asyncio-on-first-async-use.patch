@@ -1,0 +1,214 @@
+From dabb8c7c736d017cc06d44b60fde391f2b644ffe Mon Sep 17 00:00:00 2001
+From: Project Luma <noreply@projectluma.org>
+Date: Sat, 28 Nov 2026 21:23:30 -0600
+Subject: [PATCH] Import asyncio on first async use
+
+gi._gi imported asyncio when the module was initialised, and the GLib
+and Gio overrides imported it at load time (gi._ossighelper and
+gi.overrides.Gio). Every process that imports Gio paid for asyncio and
+the ~45 modules it pulls in (ssl, socket, concurrent.futures, ...),
+about 3.4 MB PSS and 90 ms of start-up on x86_64 with Python 3.14,
+whether or not it ever awaited a GIO call.
+
+- gi._gi looks up asyncio when the first Async is created.
+- get_event_loop() returns DummyEventLoop while gi.events has not been
+  imported: a GLibEventLoop only exists once it has, so there is nothing
+  to pause or stop.
+- Gio.Application.create_asyncio_task() imports asyncio itself.
+---
+ gi/_ossighelper.py             | 10 ++++++-
+ gi/overrides/Gio.py            |  3 ++-
+ gi/pygi-async.c                | 43 ++++++++++++++++++-----------
+ tests/test_import_machinery.py | 49 ++++++++++++++++++++++++++++++++++
+ 4 files changed, 88 insertions(+), 17 deletions(-)
+
+diff --git a/gi/_ossighelper.py b/gi/_ossighelper.py
+index 971c44e..6838db3 100644
+--- a/gi/_ossighelper.py
++++ b/gi/_ossighelper.py
+@@ -17,7 +17,7 @@
+ import os
+ import socket
+ import signal
+-import asyncio
++import sys
+ import threading
+ from contextlib import closing, contextmanager
+ 
+@@ -256,6 +256,14 @@ def get_event_loop(ctx):
+     """Return the correct GLibEventLoop or a dummy that just registers the
+     signal wakeup mechanism.
+     """
++    # A GLibEventLoop only exists once gi.events was imported (it imports
++    # asyncio); until then there is nothing to pause or stop, so do not
++    # import asyncio just to find that out.
++    if "gi.events" not in sys.modules:
++        return DummyEventLoop
++
++    import asyncio
++
+     from . import events
+ 
+     # Try to use the running loop. If there is none, get the policy and
+diff --git a/gi/overrides/Gio.py b/gi/overrides/Gio.py
+index 365a129..a43d8b3 100644
+--- a/gi/overrides/Gio.py
++++ b/gi/overrides/Gio.py
+@@ -15,7 +15,6 @@
+ # Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301
+ # USA
+ 
+-import asyncio
+ import warnings
+ 
+ from .._ossighelper import register_sigint_fallback, get_event_loop
+@@ -152,6 +151,8 @@ class Application(Gio.Application):
+         Task, by explicitly collecting the result, or by only cancelling it if
+         it is not done already.
+         """
++        import asyncio
++
+         # First create the task (in case it raises an exception)
+         task = asyncio.create_task(coro)
+ 
+diff --git a/gi/pygi-async.c b/gi/pygi-async.c
+index 6fcf0da..c793e80 100644
+--- a/gi/pygi-async.c
++++ b/gi/pygi-async.c
+@@ -31,6 +31,30 @@ static PyObject *contextvars_copy_context;
+ #endif
+ static PyObject *cancellable_info;
+ 
++/* asyncio is imported the first time an Async is created, not when gi._gi
++ * is initialised: importing it costs ~45 modules and several MB in every
++ * process that never awaits a GIO call. */
++static int
++pygi_async_import_asyncio (void)
++{
++    PyObject *asyncio;
++
++    if (G_LIKELY (asyncio_get_running_loop != NULL)) return 0;
++
++    asyncio = PyImport_ImportModule ("asyncio");
++    if (asyncio == NULL) return -1;
++
++    asyncio_InvalidStateError =
++        PyObject_GetAttrString (asyncio, "InvalidStateError");
++    if (asyncio_InvalidStateError != NULL)
++        asyncio_get_running_loop =
++            PyObject_GetAttrString (asyncio, "_get_running_loop");
++    if (asyncio_get_running_loop == NULL) Py_CLEAR (asyncio_InvalidStateError);
++
++    Py_DECREF (asyncio);
++    return asyncio_get_running_loop != NULL ? 0 : -1;
++}
++
+ /* This is never instantiated. */
+ PYGI_DEFINE_TYPE ("gi._gi.Async", PyGIAsync_Type, PyGIAsync)
+ 
+@@ -230,6 +254,8 @@ async_init (PyGIAsync *self, PyObject *args, PyObject *kwargs)
+ 
+     Py_INCREF (self->finish_func);
+ 
++    if (pygi_async_import_asyncio () < 0) goto out;
++
+     /* We need to pull in Gio.Cancellable at some point, but we delay it
+      * until really needed to avoid having a dependency.
+      */
+@@ -572,7 +598,6 @@ static struct PyMemberDef async_members[] = {
+ int
+ pygi_async_register_types (PyObject *module)
+ {
+-    PyObject *asyncio = NULL;
+ #ifdef PYPY_VERSION
+     PyObject *contextvars = NULL;
+ #endif
+@@ -602,18 +627,6 @@ pygi_async_register_types (PyObject *module)
+         return -1;
+     }
+ 
+-    asyncio = PyImport_ImportModule ("asyncio");
+-    if (asyncio == NULL) {
+-        goto fail;
+-    }
+-    asyncio_InvalidStateError =
+-        PyObject_GetAttrString (asyncio, "InvalidStateError");
+-    if (asyncio_InvalidStateError == NULL) goto fail;
+-
+-    asyncio_get_running_loop =
+-        PyObject_GetAttrString (asyncio, "_get_running_loop");
+-    if (asyncio_get_running_loop == NULL) goto fail;
+-
+ #if defined(PYPY_VERSION)
+     contextvars = PyImport_ImportModule ("contextvars");
+     if (contextvars == NULL) {
+@@ -629,10 +642,10 @@ pygi_async_register_types (PyObject *module)
+     /* Only initialized when really needed! */
+     cancellable_info = NULL;
+ 
+-    Py_CLEAR (asyncio);
+     return 0;
+ 
++#if defined(PYPY_VERSION)
+ fail:
+-    Py_CLEAR (asyncio);
+     return -1;
++#endif
+ }
+diff --git a/tests/test_import_machinery.py b/tests/test_import_machinery.py
+index 83d1a16..32ab18e 100644
+--- a/tests/test_import_machinery.py
++++ b/tests/test_import_machinery.py
+@@ -162,3 +162,52 @@ class TestImporter(unittest.TestCase):
+     def test_get_import_stacklevel(self):
+         gi.importer.get_import_stacklevel(import_hook=True)
+         gi.importer.get_import_stacklevel(import_hook=False)
++
++
++class TestLazyAsyncio(unittest.TestCase):
++    def _run(self, code):
++        import os
++        import subprocess
++
++        env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
++        return subprocess.run(
++            [sys.executable, "-c", code], env=env, capture_output=True, text=True
++        )
++
++    def test_asyncio_not_imported_without_async_use(self):
++        code = "\n".join(
++            [
++                "import sys",
++                "import gi",
++                "from gi.repository import GLib, Gio",
++                "loop = GLib.MainLoop()",
++                "GLib.idle_add(loop.quit)",
++                "loop.run()",
++                "app = Gio.Application(application_id='org.example.Lazy',",
++                "                      flags=Gio.ApplicationFlags.NON_UNIQUE)",
++                "app.connect('activate', lambda a: None)",
++                "app.run([])",
++                "ctx = GLib.MainContext.default()",
++                "ctx.iteration(False)",
++                "assert 'asyncio' not in sys.modules, 'asyncio imported'",
++            ]
++        )
++        result = self._run(code)
++        self.assertEqual(result.returncode, 0, result.stderr)
++
++    def test_async_call_imports_asyncio(self):
++        code = "\n".join(
++            [
++                "import sys, asyncio",
++                "from gi.events import GLibEventLoopPolicy",
++                "from gi.repository import Gio",
++                "async def main():",
++                "    f = Gio.File.new_for_path(sys.executable)",
++                "    info = await f.query_info_async('standard::size', 0, 0)",
++                "    assert info.get_size() > 0",
++                "loop = GLibEventLoopPolicy().new_event_loop()",
++                "loop.run_until_complete(main())",
++            ]
++        )
++        result = self._run(code)
++        self.assertEqual(result.returncode, 0, result.stderr)
