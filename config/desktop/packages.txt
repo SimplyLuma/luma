@@ -97,6 +97,12 @@ luma-desktop-launcher-policy-0.1.0-31.fc44.noarch
 luma-cast-0.1.0-1.luma.6.fc44.noarch
 luma-cast-backend-common-0.1.0-1.luma.2.fc44.noarch
 luma-cast-dlna-0.1.0-1.luma.2.fc44.noarch
+luma-cast-airplay-0.1.0-1.luma.2.fc44.noarch
+python3-pyatv-0.18.0-1.luma.1.fc44.noarch
+python3-srptools-1.0.1-1.luma.1.fc44.noarch
+python3-tinytag-2.3.2-1.luma.1.fc44.noarch
+python3-chacha20poly1305-reuseable-0.13.2-1.luma.1.fc44.noarch
+python3-miniaudio-1.73-1.luma.1.fc44.x86_64
 luma-cast-googlecast-0.1.0-1.luma.4.fc44.x86_64
 luma-cast-miracast-0.1.0-1.luma.2.fc44.x86_64
 luma-developer-platform-0.1.0-1.luma.161.fc44.x86_64
