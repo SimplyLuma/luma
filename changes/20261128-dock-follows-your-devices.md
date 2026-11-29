@@ -1,7 +1,7 @@
 ---
 type: feature
 component: Luma Connect
-packages: [luma-connect-sync]
+packages: [luma-connect-sync, gnome-control-center, gnome-control-center-filesystem]
 highlight: true
 ---
 Summary: Your dock is the same on all your computers
