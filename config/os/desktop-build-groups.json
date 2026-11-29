@@ -127,6 +127,14 @@
         "scripts/packages/build-luma-glide-source.sh"
       ]
     },
+    "beam": {
+      "recipe": "scripts/packages/build-luma-beam.sh",
+      "paths": [
+        "src/luma-beam/",
+        "packaging/rpm/luma-beam.spec",
+        "scripts/packages/build-luma-beam-source.sh"
+      ]
+    },
     "messages-bridges": {
       "recipe": "scripts/packages/build-luma-messages-bridges.sh",
       "paths": [

@@ -238,3 +238,12 @@ fn fragments_split_and_round_trip() {
     assert_eq!(joined, au);
     assert!(Fragment::read(&[0; 10]).is_err());
 }
+
+#[test]
+fn fragment_test_vector() {
+    let f = Fragment { sequence_number: 7, start_time: 900, index: 0, count: 5, keyframe: false, encoding_id: 1, payload: vec![0xaa] };
+    assert_eq!(
+        encode(&Message::VideoFragment(f)),
+        [0x77, 0x2b, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0x03, 0x84, 0, 0, 0, 5, 0, 1, 0xaa]
+    );
+}

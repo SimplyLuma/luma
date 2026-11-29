@@ -52,6 +52,7 @@ luma_developer_platform_rpm="$repo_root/build/packages/luma-developer-platform/x
 prairie_core_apps_rpm="$repo_root/build/packages/prairie-core-apps/RPMS/noarch/$PRAIRIE_CORE_APPS_NEVRA.rpm"
 messages_e2ee_rpm="$repo_root/build/packages/luma-messages-e2ee/RPMS/x86_64/$LUMA_MESSAGES_E2EE_NEVRA.rpm"
 glide_rpm="$repo_root/build/packages/luma-glide/RPMS/x86_64/$LUMA_GLIDE_NEVRA.rpm"
+beam_rpm="$repo_root/build/packages/luma-beam/RPMS/x86_64/$LUMA_BEAM_NEVRA.rpm"
 luma_developer_platform_rpm="$repo_root/build/packages/luma-developer-platform/x86_64/RPMS/$LUMA_DEVELOPER_PLATFORM_X86_64_NEVRA.rpm"
 luma_quick_view_rpm="$repo_root/build/packages/luma-quick-view/RPMS/x86_64/$LUMA_QUICK_VIEW_NEVRA.rpm"
 luma_monitor_rpm="$repo_root/build/packages/luma-monitor/RPMS/noarch/$LUMA_MONITOR_NEVRA.rpm"
@@ -98,7 +99,7 @@ for path in "$base_image" "$guest_key" "$guest_password_file" \
   "$tiling_shell_rpm" \
   "$tiling_toggle_rpm" "$backgrounds_rpm" "$prairie_icon_theme_rpm" "$launcher_policy_rpm" "$homebrew_rpm" \
   "$boot_theme_rpm" "$figtree_rpm" "$luma_developer_platform_rpm" \
-  "$prairie_core_apps_rpm" "$messages_e2ee_rpm" "$glide_rpm" "$luma_tide_rpm" "$luma_display_config_rpm" "$luma_ari_rpm" "$luma_ari_runtime_rpm" "$luma_monitor_rpm" "$luma_quick_view_rpm" "$search_rpm" "$shell_state_rpm" "$luma_mods_rpm" "$relay_rpm" \
+  "$prairie_core_apps_rpm" "$messages_e2ee_rpm" "$glide_rpm" "$beam_rpm" "$luma_tide_rpm" "$luma_display_config_rpm" "$luma_ari_rpm" "$luma_ari_runtime_rpm" "$luma_monitor_rpm" "$luma_quick_view_rpm" "$search_rpm" "$shell_state_rpm" "$luma_mods_rpm" "$relay_rpm" \
   "$application_installer_rpm" \
   "$apk_metadata_rpm" \
   "$luma_update_rpm" \
@@ -227,7 +228,7 @@ scp -q \
   "$nautilus_extensions_rpm" "$calculator_rpm" "$terminal_rpm" "$disks_rpm" \
   "$tiling_shell_rpm" \
   "$tiling_toggle_rpm" "$backgrounds_rpm" "$prairie_icon_theme_rpm" "$launcher_policy_rpm" "$homebrew_rpm" \
-  "$figtree_rpm" "$luma_developer_platform_rpm" "$prairie_core_apps_rpm" "$messages_e2ee_rpm" "$glide_rpm" \
+  "$figtree_rpm" "$luma_developer_platform_rpm" "$prairie_core_apps_rpm" "$messages_e2ee_rpm" "$glide_rpm" "$beam_rpm" \
   "$shell_state_rpm" "$search_rpm" "$luma_tide_rpm" "$luma_display_config_rpm" "$luma_ari_rpm" "$luma_ari_runtime_rpm" "$luma_monitor_rpm" "$luma_quick_view_rpm" \
   "$luma_mods_rpm" \
   "$luma_update_rpm" \
