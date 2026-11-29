@@ -2,7 +2,7 @@
 
 Name:           luma-media-bridge
 Version:        0.1.0
-Release:        1.luma.2%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        Players without MPRIS on the desktop's media controls
 License:        Apache-2.0
 URL:            https://projectluma.org/media
@@ -56,7 +56,7 @@ PYTHONPATH=$PWD %{python3} -m unittest discover -s tests -p "test_*.py" -v
 %{_userunitdir}/mpris-proxy.service.d/10-luma-session-only.conf
 
 %changelog
-* Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.3
 - Start only once Kodi is installed (luma-media-bridge.path): no resident
   process and no reconnect every 5 seconds on systems without Kodi
 * Tue Sep 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
