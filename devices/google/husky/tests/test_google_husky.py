@@ -95,6 +95,14 @@ class HuskyProfile(unittest.TestCase):
         # Files and Disks never offer the phone's own storage.
         self.assertIn('ENV{ID_PATH}=="platform-*.ufs-*", ENV{UDISKS_IGNORE}="1"', block)
 
+    def test_fwupd_never_flashes_the_phones_storage(self):
+        init = (ROOT / "scripts/mobile/husky/initramfs/init").read_text()
+        self.assertIn("fwupd_conf=/sysroot/etc/fwupd/fwupd.conf", init)
+        self.assertIn('print "DisabledPlugins=scsi"', init)
+        self.assertIn('print $0 ";scsi"', init)
+        # In place, so the file keeps its SELinux label.
+        self.assertIn('cat /run/luma/fwupd.conf > "$fwupd_conf"', init)
+
     def test_avb_footer_matches_husky_abl(self):
         boot = load("boot.toml")
         self.assertEqual(boot["partition_size"], 64 * 1024 * 1024)

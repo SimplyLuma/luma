@@ -252,6 +252,32 @@ mkdir -p /sysroot/etc/luma
 cmp -s /luma/handheld/display-geometry.json /sysroot/etc/luma/display-geometry.json ||
 	cp /luma/handheld/display-geometry.json /sysroot/etc/luma/display-geometry.json ||
 	say "could not install the display geometry"
+# fwupd's scsi plugin offers the phone's UFS (its controller firmware) as
+# updatable. Google ships that firmware with the bootloader it was qualified
+# with, so Luma never flashes it: add scsi to fwupd's DisabledPlugins, keeping
+# whatever else the file says. Rewritten in place, so the file keeps its
+# SELinux label.
+fwupd_conf=/sysroot/etc/fwupd/fwupd.conf
+if [ -f "$fwupd_conf" ]; then
+	awk '
+		/^\[/ { if (main && !done) { print "DisabledPlugins=scsi"; done = 1 }
+			main = ($0 == "[fwupd]"); seen = seen || main; print; next }
+		main && /^DisabledPlugins=/ && !done {
+			v = substr($0, 17); done = 1
+			if (v == "") { print "DisabledPlugins=scsi"; next }
+			n = split(v, p, ";"); for (i = 1; i <= n; i++) if (p[i] == "scsi") { print; next }
+			print $0 ";scsi"; next }
+		{ print }
+		END { if (main && !done) print "DisabledPlugins=scsi"
+			else if (!seen) { print "[fwupd]"; print "DisabledPlugins=scsi" } }
+	' "$fwupd_conf" > /run/luma/fwupd.conf &&
+		{ cmp -s /run/luma/fwupd.conf "$fwupd_conf" ||
+			cat /run/luma/fwupd.conf > "$fwupd_conf"; } ||
+		say "could not keep fwupd off the phone's storage"
+	rm -f /run/luma/fwupd.conf
+else
+	say "WARNING: no $fwupd_conf; fwupd may offer the phone's storage firmware"
+fi
 dconf_dst=/sysroot/etc/dconf/db/luma.d/10-luma-handheld
 mkdir -p /sysroot/etc/dconf/db/luma.d
 cmp -s /luma/handheld/luma-shell-handheld.dconf "$dconf_dst" ||
