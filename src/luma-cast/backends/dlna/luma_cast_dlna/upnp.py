@@ -61,6 +61,9 @@ class Renderer:
     device_type: str = ""
     services: Dict[str, Service] = field(default_factory=dict)
     sink_protocols: List[str] = field(default_factory=list)
+    # MACs the description names, e.g. Samsung's sec:ProductCap ScreenMirroringP2PMAC
+    # (its Wi-Fi Direct address, which merges the TV's DLNA and Miracast entries).
+    mac_addresses: List[str] = field(default_factory=list)
 
     @property
     def endpoint_uuid(self) -> str:
@@ -83,6 +86,38 @@ class Renderer:
             return True
         return any(":video/mp2t" in p or ":video/mpeg" in p or ":video/vnd.dlna.mpeg-tts" in p or ":*:*:" in p
                    for p in self.sink_protocols)
+
+
+AUDIO_MIME_CODECS = (("audio/mpeg", "mp3"), ("audio/mp4", "aac"), ("audio/aac", "aac"), ("audio/vnd.dlna.adts", "aac"),
+                     ("audio/l16", "pcm"), ("audio/wav", "pcm"), ("audio/x-wav", "pcm"), ("audio/flac", "flac"),
+                     ("audio/x-flac", "flac"))
+
+
+def probe_from_renderer(renderer: Renderer) -> Dict[str, object]:
+    """Probe answer (contract section 2a) from a fresh description and GetProtocolInfo."""
+    mimes = []
+    for entry in renderer.sink_protocols:
+        parts = entry.split(":")
+        if len(parts) >= 3 and parts[0].lower() == "http-get" and parts[2] not in mimes and parts[2] != "*":
+            mimes.append(parts[2].lower())
+    streamable = renderer.video and renderer.mpeg_ts
+    audio = []
+    for mime, codec in AUDIO_MIME_CODECS:
+        if any(m == mime or m.startswith(mime + ";") for m in mimes) and codec not in audio:
+            audio.append(codec)
+    return {
+        "mirror": streamable, "extend": streamable, "media": True, "app": False, "audio": True, "input": False,
+        "pairing": "none", "latency-class": "high",
+        "video-codecs": ["h264"] if streamable else [],
+        "audio-codecs": audio or ["aac"],
+        "media-types": mimes,
+        "unique-id": renderer.endpoint_uuid,
+        "addresses": [renderer.host],
+        "mac-addresses": list(renderer.mac_addresses) or None,
+        "manufacturer": renderer.manufacturer or None,
+        "model": renderer.model or None,
+        "probed": "queried",
+    }
 
 
 def _check_url(url: str, host: Optional[str]) -> str:
@@ -180,6 +215,11 @@ def parse_description(root: ET.Element, location: str) -> Renderer:
                     renderer.services[short] = Service(service_type, _check_url(url, host))
                 except UnsafeDocument as error:
                     log.warning("%s: %s", renderer.name or location, error)
+    for element in device.iter():
+        if element.tag.rsplit("}", 1)[-1] == "ProductCap" and element.text:
+            for mac in re.findall(r"P2PMAC=([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})", element.text):
+                if mac.lower() not in renderer.mac_addresses:
+                    renderer.mac_addresses.append(mac.lower())
     if not renderer.udn:
         raise ValueError("the description has no UDN")
     if not renderer.name:

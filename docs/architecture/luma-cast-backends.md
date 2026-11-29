@@ -204,6 +204,45 @@ last succeeded with the device, then to `googlecast`. `busy` endpoints make
 the device `busy`. The device name is taken from the highest-ranked
 protocol's `name`.
 
+## 2a. Capability probes `Probe(s endpoint_id, a{sv} options) → (a{sv} capabilities)`
+
+ADR-060 section 2: the core asks each route what it can do for one screen,
+once per endpoint, and caches the answer for 10 minutes (60 s after a failure)
+in `$XDG_STATE_HOME/luma-cast/probes.json`, keyed by backend and endpoint and
+invalidated when the endpoint's id, host, model or addresses change. The core
+starts from what the endpoint advertised (`sources`, `audio`,
+`may-ask-for-code`, `preferred-mode`, the backend's `Capabilities`) and lays
+the answer on top, so a backend without `Probe` (an unknown-method error) or a
+probe that fails still yields a route. Target: under 2 s per screen.
+
+Options: `timeout-ms` (`u`, default 2000). The shared helper answers
+`{"error": "timeout"}` when the backend has not replied by then.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `mirror`, `extend` | `b` | Can show this screen / an added screen |
+| `media` | `b` | Can play a URL |
+| `app` | `b` | Can launch a receiver app on the screen (DIAL, Roku ECP, Cast) |
+| `luma-receiver` | `b` | The Luma receiver app is installed |
+| `apps` | `as` | Receiver apps found, protocol ids |
+| `audio`, `input` | `b` | Plays sound; has an input back-channel |
+| `video-codecs`, `audio-codecs` | `as` | As in `Capabilities`, for this receiver |
+| `media-types` | `as` | MIME types the receiver plays (DLNA sink protocols) |
+| `max-width`, `max-height` | `u` | Largest mode the receiver reported |
+| `max-framerate` | `d` | |
+| `pairing` | `s` | `none`, `pin` (a code shown on the screen), `confirm` (accept on the screen), `password` |
+| `latency-class` | `s` | As in endpoint info |
+| `unique-id`, `mac-addresses`, `addresses`, `hostname`, `manufacturer`, `model` | | Identifiers the probe learned (a Cast receiver's LAN MAC, a Samsung TV's Wi-Fi Direct MAC), used for merging |
+| `probed` | `s` | `queried` (asked the receiver) or `advertised` (discovery record only) |
+| `probe-ms` | `u` | Time the probe took |
+| `error` | `s` | `timeout`, `unreachable`, `bad-answer`, `failed`; the advertised values still stand |
+
+The core reports the result per device in `GetDevices` and `DevicesChanged`
+as `routes` (`aa{sv}`: the keys above plus `protocol` and `backend`, best
+route first in ADR-060 order: Beam, real-time mirroring, a Luma receiver app,
+buffered mirroring, media only) and `modes` (`as`: `mirror`, `extend`, `app`,
+`media`). `luma-cast probe` prints both.
+
 ## 3. Backend session `org.projectluma.Cast1.BackendSession`
 
 Object paths are chosen by the backend, conventionally

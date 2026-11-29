@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import sys
 import unittest
@@ -94,6 +95,65 @@ class ControlChannelTests(unittest.TestCase):
             for sock in (ours, theirs, frame_core, frame_backend):
                 sock.close()
         del array
+
+
+FIXTURES = os.path.join(HERE, "fixtures", "probes")
+
+
+def fixture(name):
+    import json
+    with open(os.path.join(FIXTURES, name)) as f:
+        return json.load(f)
+
+
+class ProbeTests(unittest.TestCase):
+    """Probe answers from recorded eureka_info responses (identifiers changed)."""
+
+    def test_tv_with_builtin_cast(self):
+        result = googlecast.probe_from_eureka(fixture("googlecast-vizio-8443-eureka.json"), 198661)
+        self.assertTrue(result["mirror"])
+        self.assertTrue(result["audio"])
+        self.assertEqual(result["pairing"], "none")
+        self.assertEqual(result["mac-addresses"], ["a0:6a:44:00:00:01"])
+        self.assertEqual(result["manufacturer"], "Vizio")
+        self.assertEqual(result["model"], "D70-F3")
+        self.assertEqual(result["unique-id"], "5f4b9408000000000000000000000001")
+        self.assertIn("h264", result["video-codecs"])
+
+    def test_display_not_supported_means_no_mirroring(self):
+        result = googlecast.probe_from_eureka(fixture("googlecast-speaker-8008-eureka.json"),
+                                              googlecast.CA_VIDEO_OUT | googlecast.CA_AUDIO_OUT)
+        self.assertFalse(result["mirror"])
+        self.assertEqual(result["video-codecs"], [])
+
+    def test_falls_back_to_https_setup_port(self):
+        calls = []
+        body = json.dumps(fixture("googlecast-vizio-8443-eureka.json")).encode()
+
+        def fake_get(url, timeout, insecure_tls):
+            calls.append((url.split("/setup")[0], insecure_tls))
+            if ":8008" in url:
+                raise googlecast.netprobe.ProbeError("unreachable")
+            return body
+        original = googlecast.netprobe.http_get
+        googlecast.netprobe.http_get = fake_get
+        try:
+            result = googlecast.probe_receiver("10.0.0.5", 198661)
+        finally:
+            googlecast.netprobe.http_get = original
+        self.assertEqual(calls, [("http://10.0.0.5:8008", False), ("https://10.0.0.5:8443", True)])
+        self.assertEqual(result["model"], "D70-F3")
+
+    def test_unreachable_receiver_raises(self):
+        def fake_get(url, timeout, insecure_tls):
+            raise googlecast.netprobe.ProbeError("timeout")
+        original = googlecast.netprobe.http_get
+        googlecast.netprobe.http_get = fake_get
+        try:
+            with self.assertRaises(googlecast.netprobe.ProbeError):
+                googlecast.probe_receiver("10.0.0.5", 198661)
+        finally:
+            googlecast.netprobe.http_get = original
 
 
 if __name__ == "__main__":

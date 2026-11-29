@@ -226,6 +226,26 @@ class BackendManager:
         self.connection.call(backend.descriptor.bus_name, BACKEND_PATH, BACKEND_IFACE, "ForgetEndpoint",
                              GLib.Variant("(s)", (endpoint_id,)), None, Gio.DBusCallFlags.NONE, 10000, None, None)
 
+    def probe(self, name: str, endpoint_id: str, options: dict, callback) -> None:
+        """Calls the backend's Probe; callback(result dict or None, error name or "")."""
+        backend = self.backends.get(name)
+        if backend is None or backend.owner is None:
+            callback(None, "Unavailable")
+            return
+        variant_options = {k: GLib.Variant("u", int(v)) if k == "timeout-ms" else GLib.Variant("b", bool(v))
+                           for k, v in options.items()}
+
+        def done(conn, result):
+            try:
+                callback(dict(conn.call_finish(result).unpack()[0]), "")
+            except GLib.Error as error:
+                remote = Gio.DBusError.get_remote_error(error) or ""
+                callback(None, remote.rsplit(".", 1)[-1] or "Failed")
+        timeout = int(options.get("timeout-ms", 2000)) + 1000
+        self.connection.call(backend.owner, BACKEND_PATH, BACKEND_IFACE, "Probe",
+                             GLib.Variant("(sa{sv})", (endpoint_id, variant_options)),
+                             GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NO_AUTO_START, timeout, None, done)
+
     def get(self, name: str) -> Backend | None:
         return self.backends.get(name)
 

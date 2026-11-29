@@ -79,6 +79,7 @@ Ownership rules:
 | 2026-09-15 | Manager | `CastMedia(s, a{sv}) → o` (with fd) | `luma_appkit.cast` media casting |
 | 2026-09-15 | `Connect` options | `cursor` `b`, `max-framerate` `u` | Diagnostics, app presentation |
 | 2026-09-15 | Device dict | `latency-class`, `pinned`, `rank`, `busy`, `casting`, `may-ask-for-code`, `manufacturer`, `model`, `protocols` | UI order and labels; `higher-delay` stays authoritative for the "Higher delay" hint |
+| 2026-11-29 | Device dict | `routes` `aa{sv}`, `modes` `as` | Capability-probed routes per screen (ADR-060 §2; keys in luma-cast-backends.md §2a) |
 | 2026-09-15 | Session | `PrivacyCurtain`, `WindowIds`, `AudioOutput`, `Resolution`, `Framerate`, `Codec`, `HardwareEncoding`, `StartedAt`, `Stats`, `Media` | Indicator, details popover, Settings diagnostics |
 | 2026-09-15 | Session | `MediaControl(s, a{sv})` | Media sessions |
 | 2026-09-15 | `CodeRequested` mode | `confirm` ("Accept on <device>") | Receivers that ask for acceptance on the TV |

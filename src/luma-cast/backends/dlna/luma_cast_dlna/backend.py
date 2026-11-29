@@ -16,10 +16,12 @@ import os
 import threading
 import time
 import urllib.parse
+import xml.etree.ElementTree as ET
 from typing import Any, Callable, Dict, Optional
 
 from gi.repository import GLib
 
+from luma_cast_backend import netprobe
 from luma_cast_backend.service import Backend, BackendSession, DBusError
 
 from . import ssdp, stream as ts, upnp
@@ -492,6 +494,22 @@ class DlnaBackend(Backend):
             if deadline < now and not self._in_session(endpoint_id):
                 self._forget_presence(endpoint_id)
         return True
+
+    def on_probe(self, endpoint_id: str, options: Dict[str, Any], reply) -> None:
+        location = self.locations.get(endpoint_id)
+        if not location:
+            reply({"error": "unreachable"})
+            return
+        timeout = max(0.3, int(options.get("timeout-ms") or 2000) / 1000 - 0.2) / 2
+
+        def query():
+            try:
+                return upnp.probe_from_renderer(upnp.describe(location, timeout=timeout))
+            except (upnp.UpnpError, upnp.UnsafeDocument, ET.ParseError) as error:
+                return {"error": "bad-answer", "message": str(error)}
+            except OSError:
+                return {"error": "unreachable"}
+        netprobe.probe_reply(query, reply)
 
     def on_forget_endpoint(self, endpoint_id: str) -> None:
         # DLNA stores no pairing; nothing to delete.

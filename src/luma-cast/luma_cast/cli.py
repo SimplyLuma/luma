@@ -188,11 +188,30 @@ def wait_for_session(client: Client, path: str, until_streaming: bool) -> int:
     return result["code"]
 
 
+def describe_route(route: dict) -> str:
+    modes = [m for m in ("mirror", "extend", "app", "media", "audio", "input") if route.get(m)]
+    parts = [f"{route.get('protocol', '?'):<14}", ",".join(modes) or "-"]
+    if route.get("max-width"):
+        parts.append(f"{route['max-width']}x{route.get('max-height', 0)}")
+    if route.get("video-codecs"):
+        parts.append("/".join(route["video-codecs"]))
+    if route.get("pairing", "none") != "none":
+        parts.append(f"pairing={route['pairing']}")
+    if route.get("luma-receiver"):
+        parts.append("luma-receiver")
+    if route.get("error"):
+        parts.append(f"error={route['error']}")
+    parts.append(f"{route.get('probed', '?')} {route.get('probe-ms', 0)} ms")
+    return "  ".join(parts)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="luma-cast", description="Cast this computer to a screen.")
     sub = parser.add_subparsers(dest="command", required=True)
     p_list = sub.add_parser("list", help="find screens")
     p_list.add_argument("--wait", type=float, default=4.0, help="seconds to look (default 4)")
+    p_probe = sub.add_parser("probe", help="find screens and show what each route to them can do")
+    p_probe.add_argument("--wait", type=float, default=4.0, help="seconds to look (default 4)")
     for name in ("start", "change"):
         p = sub.add_parser(name, help="start casting" if name == "start" else "change what is shared")
         if name == "start":
@@ -224,6 +243,16 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         for device in devices:
             print(describe_device(device))
+        return 0
+    if args.command == "probe":
+        devices = discover(client, args.wait)
+        if not devices:
+            print("No screens found.")
+            return 1
+        for device in devices:
+            print(describe_device(device) + "  modes: " + (", ".join(device.get("modes") or []) or "none"))
+            for route in device.get("routes") or []:
+                print("    " + describe_route(route))
         return 0
     if args.command == "remembered":
         for device in client.call("GetRememberedDevices", None, "(aa{sv})")[0]:

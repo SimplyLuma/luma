@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from typing import Any, Dict, Iterable, List, Optional
 
 import gi
@@ -46,6 +47,9 @@ KEY_TYPES: Dict[str, str] = {
     "modes": "a(uud)",
     "audio-rates": "au",
     "codec-data": "ay",
+    "max-width": "u",
+    "max-height": "u",
+    "probe-ms": "u",
 }
 
 ENDED_CODES = frozenset({
@@ -297,6 +301,14 @@ class Backend:
     def on_forget_endpoint(self, endpoint_id: str) -> None:
         pass
 
+    def on_probe(self, endpoint_id: str, options: Dict[str, Any], reply) -> None:
+        """Query the receiver and call reply(dict) once (contract section 2a).
+
+        The default adds nothing to what the endpoint advertised. Backends that
+        block run the query in a thread and deliver with GLib.idle_add.
+        """
+        reply({"probed": "advertised"})
+
     # -- endpoints ---------------------------------------------------------
     def set_endpoint(self, endpoint_id: str, info: Dict[str, Any]) -> None:
         info = {k: v for k, v in info.items() if v is not None}
@@ -409,6 +421,8 @@ class Backend:
             elif method == "ForgetEndpoint":
                 self.on_forget_endpoint(args[0])
                 invocation.return_value(None)
+            elif method == "Probe":
+                self._probe(args[0], dict(args[1]), invocation)
             else:
                 raise DBusError("NotSupported", method)
         except DBusError as e:
@@ -417,6 +431,36 @@ class Backend:
             log.exception("%s failed", method)
             invocation.return_dbus_error(ERROR_PREFIX + "Failed", str(e))
         self._arm_idle_exit()
+
+    # -- probes ----------------------------------------------------------------
+    def _probe(self, endpoint_id: str, options: Dict[str, Any], invocation) -> None:
+        if endpoint_id not in self.endpoints:
+            raise DBusError("NotFound", f"unknown endpoint {endpoint_id}")
+        started = time.monotonic()
+        timeout_ms = int(options.get("timeout-ms") or 2000)
+        state = {"done": False, "timer": 0}
+
+        def reply(result: Dict[str, Any]) -> None:
+            if state["done"]:
+                return
+            state["done"] = True
+            if state["timer"]:
+                GLib.source_remove(state["timer"])
+            result = dict(result)
+            result.setdefault("probe-ms", int((time.monotonic() - started) * 1000))
+            invocation.return_value(GLib.Variant("(a{sv})", (to_vardict(result),)))
+            self._arm_idle_exit()
+
+        def expire() -> bool:
+            state["timer"] = 0
+            reply({"error": "timeout"})
+            return False
+        state["timer"] = GLib.timeout_add(timeout_ms, expire)
+        try:
+            self.on_probe(endpoint_id, options, reply)
+        except Exception as e:  # noqa: BLE001 - a probe failure is an answer
+            log.exception("probe %s failed", endpoint_id)
+            reply({"error": "failed", "message": str(e)})
 
     # -- sessions ------------------------------------------------------------
     def connect(self, endpoint_id: str, options: Dict[str, Any]) -> BackendSession:
