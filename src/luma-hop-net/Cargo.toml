@@ -1,0 +1,44 @@
+[package]
+name = "luma-hop-net"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Peer-to-peer QUIC between a person's own Luma devices across networks"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "luma-hop-net"
+path = "src/bin/luma-hop-net.rs"
+
+[[bin]]
+name = "luma-hop-rendezvous"
+path = "src/bin/luma-hop-rendezvous.rs"
+
+[dependencies]
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync", "io-util", "signal"] }
+ed25519-dalek = { version = "2", features = ["rand_core", "pkcs8", "zeroize"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+rand = "0.8"
+igd-next = { version = "0.16", default-features = false, features = ["aio_tokio"] }
+if-addrs = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+socket2 = "0.6"
+hex = "0.4"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
