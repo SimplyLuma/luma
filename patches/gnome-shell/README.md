@@ -1151,7 +1151,12 @@ clock. `Crossed` draws the same 56 px halo at both ends of a crossing: out
 where the pointer leaves this device, in or home where it arrives. The halo
 follows the person's enable-animations setting
 rather than the Shell's inhibition, which is on for every live
-RemoteDesktop session and so always on the controlled device. Reduce motion
+RemoteDesktop session and so always on the controlled device. While the
+state is away the Shell holds one `MetaCursorTracker` visibility inhibition:
+Mutter's InputCapture keeps the pointer at the barrier but does not hide it.
+Every other state, the name vanishing and a lock drop it, so the pointer
+shows again where `Release` put it. A `Status()` reply is ignored when a
+`StateChanged` arrived while it was in flight. Reduce motion
 drops the spring, fold and slide. `Peers()` has no change signal, so it is
 read again every 30 s while the daemon runs. Without the daemon there are no
 barriers and nothing is logged; the Shell watches the name and starts when
