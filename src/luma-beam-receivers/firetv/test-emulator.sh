@@ -33,14 +33,15 @@ for _ in $(seq 150); do
   sleep 2
 done
 [ -n "$booted" ] || { echo "emulator did not boot" >&2; exit 1; }
-adb -s "$serial" install -r "$apk" >/dev/null
+for _ in $(seq 30); do adb -s "$serial" shell pm path android >/dev/null 2>&1 && break; sleep 2; done
+adb -s "$serial" install -r "$apk"
 adb -s "$serial" shell am start -W -n org.projectluma.beam.tv/.BeamActivity \
-  --es com.amazon.extra.DIAL_PARAM "'u=${SENDER_URL}&c=${CODE}'" >/dev/null
+  --es com.amazon.extra.DIAL_PARAM "'u=${SENDER_URL}&c=${CODE}'"
 sleep "${WATCH_SECONDS:-25}"
 adb -s "$serial" exec-out screencap -p >"$out/playing.png"
 adb -s "$serial" shell am start -W -n org.projectluma.beam.tv/.BeamActivity \
-  --es url "https://example.com/" --es code 123456 >/dev/null
+  --es url "https://example.com/" --es code 123456
 sleep 5
 adb -s "$serial" exec-out screencap -p >"$out/refused.png"
-adb -s "$serial" logcat -d -s chromium:I BeamActivity:I >"$out/logcat.txt" || true
+adb -s "$serial" logcat -d >"$out/logcat.txt" || true
 echo "screenshots in $out"

@@ -9,11 +9,14 @@ import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -38,6 +41,7 @@ import java.util.Map;
 public class BeamActivity extends Activity {
     static final String DIAL_PARAM = "com.amazon.extra.DIAL_PARAM";
     static final String SERVICE_TYPE = "_luma-beam-web._tcp.";
+    static final String TAG = "BeamActivity";
 
     private WebView web;
     private NsdManager nsd;
@@ -58,12 +62,28 @@ public class BeamActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage message) {
+                Log.i(TAG, "page: " + message.message());
+                return true;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
                 return !(isLanUrl(url) || url.startsWith("file:///android_asset/"));
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                Log.w(TAG, "load failed: " + request.getUrl() + ": " + error.getDescription());
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                Log.i(TAG, "loaded " + url);
             }
         });
         web.addJavascriptInterface(new Bridge(), "BeamTV");
@@ -95,7 +115,7 @@ public class BeamActivity extends Activity {
         String url = null, code = null;
         String dial = intent.getStringExtra(DIAL_PARAM);
         if (dial != null) {
-            Uri q = Uri.parse("beam:?" + dial);
+            Uri q = Uri.parse("beam://dial/?" + dial); // hierarchical, so getQueryParameter works
             url = q.getQueryParameter("u");
             code = q.getQueryParameter("c");
         } else if (intent.getData() != null) {

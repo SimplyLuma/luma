@@ -6,17 +6,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Beam</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #111114; color: #f1f1f4; font-family: Figtree, Roboto, sans-serif; }
-  main { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; padding: 72px 96px; box-sizing: border-box; height: 100%; }
-  h1 { font-size: 48px; line-height: 56px; margin: 0 0 12px; font-weight: 600; }
-  p { color: #a3a3b0; font-size: 24px; line-height: 32px; margin: 0 0 24px; }
-  button { font: inherit; font-size: 28px; border: 0; border-radius: 16px; background: #1c1c21; color: #f1f1f4; padding: 18px 24px; }
-  button:focus { outline: 4px solid #8c98ff; background: #2a2a33; }
-  #senders button { display: block; width: 100%; text-align: left; margin-bottom: 12px; }
+  /* TV WebViews lay out 1080p at 960x540 CSS px; everything is sized to fit that. */
+  html, body { margin: 0; height: 100%; background: #111114; color: #f1f1f4; font-family: Figtree, Roboto, sans-serif; overflow: hidden; }
+  main { display: grid; grid-template-columns: 1fr auto; gap: 48px; padding: 40px 56px; box-sizing: border-box; height: 100%; }
+  h1 { font-size: 32px; line-height: 40px; margin: 0 0 8px; font-weight: 600; }
+  p { color: #a3a3b0; font-size: 16px; line-height: 24px; margin: 0 0 16px; }
+  button { font: inherit; font-size: 20px; border: 0; border-radius: 12px; background: #1c1c21; color: #f1f1f4; padding: 10px 16px; }
+  button:focus { outline: 3px solid #8c98ff; background: #2a2a33; }
+  #senders button { display: block; width: 100%; text-align: left; margin-bottom: 8px; }
   #senders button.chosen { background: #4b5bdc; }
-  #code { font-size: 64px; letter-spacing: 16px; font-variant-numeric: tabular-nums; min-height: 80px; margin-bottom: 24px; }
-  #pad { display: grid; grid-template-columns: repeat(3, 120px); gap: 12px; }
-  #pad button { height: 88px; }
+  #code { font-size: 40px; line-height: 52px; letter-spacing: 10px; font-variant-numeric: tabular-nums; min-height: 52px; margin-bottom: 16px; text-align: center; }
+  #pad { display: grid; grid-template-columns: repeat(3, 88px); grid-auto-rows: 64px; gap: 10px; }
 </style>
 </head>
 <body>
