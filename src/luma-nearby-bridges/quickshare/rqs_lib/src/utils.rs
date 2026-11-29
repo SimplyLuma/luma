@@ -30,7 +30,13 @@ pub(crate) fn device_name() -> Result<String, anyhow::Error> {
     if let Some((name, _)) = DEVICE_IDENTITY.read().unwrap().as_ref() {
         return Ok(name.clone());
     }
-    Ok(sys_metrics::host::get_hostname()?)
+    hostname()
+}
+
+// Luma: the kernel's hostname for this UTS namespace, in place of the AGPL-3.0 sys_metrics crate.
+pub(crate) fn hostname() -> Result<String, anyhow::Error> {
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname")?;
+    Ok(name.trim_end().to_string())
 }
 
 pub(crate) fn device_type() -> DeviceType {

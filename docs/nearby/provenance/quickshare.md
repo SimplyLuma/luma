@@ -48,6 +48,9 @@ whole Luma diff:
 - `build.rs`: drop the TypeScript `bindings/index.ts` generation (wrote into the source tree).
 - Remove the demo `core_bin`. Built with `default-features = false`: no BLE (BlueZ over D-Bus is outside the
   bridge sandbox), so reach is LAN mDNS (`_FC9F5ED42C8A._tcp`) only.
+- Drop the `sys_metrics` git dependency (AGPL-3.0, used only for the hostname): the hostname is read from
+  `/proc/sys/kernel/hostname`. The aarch64-only `dbus` (vendored libdbus) dependency is now part of the
+  `experimental` (BLE) feature, so the bridge links no C library from it.
 
 ## Limits
 
