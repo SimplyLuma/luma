@@ -86,6 +86,7 @@ export class TvQuickPanel {
 
     open(origin = 'remote') {
         if (this.isOpen || Main.sessionMode.isLocked || Main.sessionMode.isGreeter) return;
+        if (!Main.layoutManager.primaryMonitor) return;
         // A Shell grab (a dialog, a menu) keeps the remote.
         if (Main.modalCount > 0) return;
         this._open = {outputs: false, power: false};

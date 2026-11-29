@@ -40,7 +40,7 @@ export class TabletTasks {
         // (Mutter's input panel inset): a side-by-side pair is laid out
         // again above it, as full-screen windows already are by Mutter.
         this._workAreaId = global.display.connect('workareas-changed', () => {
-            if (this.enabled && this.active && this._windowHeight() !== this._laidOutHeight)
+            if (this.enabled && this.active && this.monitor && this._windowHeight() !== this._laidOutHeight)
                 this.layout(this._layoutSplit);
         });
         this._windowGroupId = global.window_group.connect('notify::visible', () => {
@@ -119,7 +119,7 @@ export class TabletTasks {
     // Height applications get: the display less what the keyboard keeps.
     _windowHeight() {
         const inset = global.display.get_input_panel_inset?.(Main.layoutManager.primaryIndex) ?? 0;
-        return this.monitor.height - inset;
+        return (this.monitor?.height ?? 0) - inset;
     }
     focused() {
         const focused = global.display.focus_window;
@@ -351,6 +351,8 @@ export class TabletTasks {
     }
     canFit(window) {
         if (!live(window)) return false;
+        // No display to measure against: decided by layout() once one is back.
+        if (!this.monitor) return true;
         // Size hints are client bounds; move_resize_frame uses visible bounds.
         // Mutter accounts for both CSD shadows and X11 frame decorations here.
         const client = window.frame_rect_to_client_rect(new Mtk.Rectangle({x: 0, y: 0,
@@ -549,9 +551,13 @@ export class TabletTasks {
         }
     }
 
-    layout(split = this.monitor.width * (this.active?.ratio ?? .5)) {
+    layout(split) {
         if (!this.enabled || !this.active) { this.sync(); return; }
+        // No display (the last monitor unplugged): the pair keeps its windows
+        // and ratio, and is laid out again when a monitor is back.
         const m = this.monitor, gap = 0;
+        if (!m) return;
+        split ??= m.width * (this.active?.ratio ?? .5);
         this._trackPlacement([this.active.left, this.active.right].filter(live));
         // Live resize is constrained to feasible client sizes. Closing is decided
         // by the finger's raw edge position, never by violating a client's limits.
@@ -596,17 +602,17 @@ export class TabletTasks {
     }
     beforeHome() { if (this.home.mode !== 'mobile' || !this._switcherPopup?.leaving) this._switcherPopup?.destroy(); this.pickerSide = null; this.closeOverlay(); }
     sync() {
-        const pairVisible = this.enabled && this.active && !this._switcherPopup && !Main.sessionMode.isLocked &&
+        const m = this.monitor;
+        const pairVisible = m && this.enabled && this.active && !this._switcherPopup && !Main.sessionMode.isLocked &&
             (this.pickerSide || !this.home._home.visible);
         this._seam.visible = Boolean(pairVisible);
         this._bars.forEach(bar => { bar.visible = Boolean(pairVisible); });
         if (pairVisible) {
-            const m = this.monitor, scale = this.home._scale;
+            const scale = this.home._scale;
             this.home._gestureBar.set_position(m.x + m.width / 2 - 32 * scale, m.y + m.height - 28 * scale);
             this.home._gestureBar.set_size(64 * scale, 28 * scale);
             Main.uiGroup.set_child_above_sibling(this.home._gestureBar, null);
-        } else if (this.enabled) {
-            const m = this.monitor;
+        } else if (this.enabled && m) {
             this.home._gestureBar.set_position(m.x, m.y + m.height - 28 * this.home._scale);
             this.home._gestureBar.set_size(m.width, 28 * this.home._scale);
         }

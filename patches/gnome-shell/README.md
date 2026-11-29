@@ -1182,3 +1182,17 @@ and the dialog adds that app's name above the description when the portal's
 text does not already contain it. An ID that does not resolve gets
 `ACCESS_DENIED`. The sender is still limited to the portal backends, the
 portal stores each answer, and one dialog shows at a time.
+
+`0415-survive-losing-every-monitor.patch`: the Shell keeps running with no
+monitor at all (a TV switched off or set to another input, the last display
+unplugged) and lays out again when one comes back. The session snapshot is
+not taken without a monitor (the session stays dirty and is written on the
+next monitor), so the last real layout is kept; it used to read the work area
+of windows that had no monitor, and Mutter's assertion aborted the Shell
+(Mutter 0050 now returns an empty area instead). A login with no display
+restores on the first monitor. The Shelf does no layout without a monitor; it
+had kept a stale occupancy key, so it re-synced on every idle for as long as
+the display was off. Beam is not sized without a work area. The presentation
+(`src/luma-shell-presentation`: Tablet's side-by-side pair, the TV app
+switcher and quick panel) waits for a monitor in the same way. Tested by
+`tests/gnome-shell/monitor-hotplug/run.sh`.
