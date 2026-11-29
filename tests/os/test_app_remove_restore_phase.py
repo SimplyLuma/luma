@@ -18,9 +18,11 @@ SCRIPT = ROOT / 'tests/os/gate/app-remove-restore.py'
 def controls(path=SCRIPT):
     tree = ast.parse(path.read_text())
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                 and node.name in ('require', 'expected_identities', 'readability_account', 'ordinary_refs')]
-    assert len(functions) == 4
+                 and node.name in ('require', 'expected_identities', 'split_inventory',
+                                   'readability_account', 'ordinary_refs')]
+    assert len(functions) == 5
     namespace = {'Path': Path, 'pwd': types.SimpleNamespace(), 'json': json,
+                 'OPENH264_EXTENSION': 'org.projectluma.Platform.openh264',
                  'os': types.SimpleNamespace(), 'tempfile': types.SimpleNamespace(),
                  'shlex': __import__('shlex')}
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), 'exec'), namespace)
@@ -148,6 +150,45 @@ class SignedBaselineIdentityTests(unittest.TestCase):
     def test_empty_signed_inventory_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'empty'):
             controls()['expected_identities']({'bundles': []})
+    def baseline(self):
+        rows = [{'ref': 'runtime/org.projectluma.Platform/x86_64/44', 'commit': 'a'*64},
+                {'ref': 'app/org.projectluma.Leaf/x86_64/beta', 'commit': 'b'*64}]
+        installed = {row['ref']: {'commit': row['commit'], 'origin': 'luma'} for row in rows}
+        return {'bundles': rows}, installed
+
+    def test_openh264_extension_of_the_baseline_platform_is_split_out(self):
+        manifest, installed = self.baseline()
+        for present in (False, True):
+            refs = dict(installed)
+            if present:
+                refs['runtime/org.projectluma.Platform.openh264/x86_64/44'] = {
+                    'commit': 'c'*64, 'origin': 'luma'}
+            baseline, online = controls()['split_inventory'](manifest, refs)
+            self.assertEqual(baseline, installed)
+            self.assertEqual(len(online), int(present))
+
+    def test_any_other_extra_missing_or_changed_ref_fails(self):
+        manifest, installed = self.baseline()
+        split = controls()['split_inventory']
+        cases = [
+            dict(installed, **{'runtime/org.projectluma.Platform.openh264/x86_64/45':
+                               {'commit': 'c'*64, 'origin': 'luma'}}),
+            dict(installed, **{'app/org.example.Other/x86_64/beta': {'commit': 'c'*64, 'origin': 'luma'}}),
+            {key: value for key, value in installed.items() if 'Leaf' not in key},
+            dict(installed, **{'app/org.projectluma.Leaf/x86_64/beta': {'commit': 'd'*64, 'origin': 'luma'}}),
+            dict(installed, **{'app/org.projectluma.Leaf/x86_64/beta': {'commit': 'b'*64, 'origin': 'other'}}),
+        ]
+        for refs in cases:
+            with self.assertRaisesRegex(ValueError, 'incomplete or changed'):
+                split(manifest, refs)
+
+    def test_openh264_extension_from_another_remote_fails(self):
+        manifest, installed = self.baseline()
+        refs = dict(installed, **{'runtime/org.projectluma.Platform.openh264/x86_64/44':
+                                  {'commit': 'c'*64, 'origin': 'flathub'}})
+        with self.assertRaisesRegex(ValueError, 'luma remote'):
+            controls()['split_inventory'](manifest, refs)
+
 
 if __name__ == '__main__':
     unittest.main()
