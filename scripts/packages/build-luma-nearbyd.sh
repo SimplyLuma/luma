@@ -24,7 +24,7 @@ install -m 0755 "$repo_root/scripts/packages/build-luma-nearbyd-source.sh" \
 install -m 0644 "$repo_root/packaging/rpm/luma-nearbyd.spec" "$rpmbuild_dir/SPECS/"
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" "$rpmbuild_dir" "$builder_container" '
   set -euo pipefail
-  dnf5 -q -y install cargo rust gcc systemd-rpm-macros rpm-build
+  dnf5 -q -y install cargo rust gcc systemd-rpm-macros rpm-build dbus-daemon
   source-repo/scripts/packages/build-luma-nearbyd-source.sh "$PWD/SOURCES/luma-nearbyd.tar.gz"
   rpmbuild -ba --define "_topdir $PWD" SPECS/luma-nearbyd.spec
 '
