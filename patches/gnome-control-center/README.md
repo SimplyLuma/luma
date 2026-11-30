@@ -566,3 +566,11 @@ its owners report still becomes the LumaUI page (`model_changed`), except when
 the panel was opened with parameters (`gnome-control-center system datetime`)
 or shows a subpage past the one Settings opened it on (pushed by the panel or
 the person). Test: `/settings/window/panel-deeper-stays`.
+
+`0124-lumaui-bluetooth-click-during-report.patch`: an owner report bumps the
+view generation at once while the Bluetooth page batches its redraw (100 ms)
+and re-binds retained rows only when rendering, so a click in between was
+dropped. A click on a stale Bluetooth command with a refresh pending renders
+first; a retained, unchanged row then acts, a changed or detached row stays
+inert. Test: `luma-settings-live-bluetooth` (the test now waits on owner
+readback and leaves run-queue wait out of its main-loop gap checks).
