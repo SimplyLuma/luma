@@ -1,0 +1,46 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Hop's placement of kit parts (design-center mockups/hop/viewer.css). Everything else is the kit's. */
+
+/* the view: the remote screen at its own aspect on black; idle states sit on the island */
+overlay.hop-view { background: #000; }
+overlay.hop-view.idle { background: none; }
+scrolledwindow.hop-scroll.stalled { filter: brightness(.45) saturate(.6); }
+picture.hop-lockbg { filter: blur(30px) brightness(.55) saturate(1.2); }
+
+/* the hover bar: the kit's floating bar in the smoke every bar over a picture wears, 16 from the view's edge */
+revealer.hop-bar-top { margin-top: 16px; }
+revealer.hop-bar-foot { margin-bottom: 16px; }
+box.lumaui-ac-bar.hop-bar, button.hop-handle {
+  background: rgba(38, 38, 42, .78); color: #f3f3f2;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 0 0 1px rgba(0, 0, 0, .6), 0 12px 32px -8px rgba(0, 0, 0, .6);
+}
+box.hop-bar button { color: rgba(255, 255, 255, .8); }
+box.hop-bar button:hover, box.hop-bar button.drop:checked { background: rgba(255, 255, 255, .14); color: #f3f3f2; }
+box.hop-bar button.hop-end:hover { background: oklch(0.6 0.2 25); color: #fff; }
+box.hop-bar separator.lumaui-bar-gap { min-width: 1px; margin: 10px 4px; background: rgba(255, 255, 255, .1); }
+box.hop-bar button.drop { padding: 0 9px 0 10px; }
+
+/* the route: a dot (amber when relayed or over 50 ms), the route, the round trip */
+box.hop-route { min-height: 36px; padding: 0 12px 0 11px; font-weight: 600; color: #f3f3f2; }
+box.hop-route label.hop-rtt { font-weight: 500; color: rgba(255, 255, 255, .55); font-feature-settings: "tnum"; }
+box.hop-dot { min-width: 7px; min-height: 7px; border-radius: 50%; background: oklch(0.76 0.15 150); }
+box.hop-route.slow box.hop-dot { background: oklch(0.8 0.14 75); }
+box.hop-bdev { margin: 0 4px 0 8px; font-weight: 600; }
+
+/* the password sheet, centred */
+box.hop-auth { min-width: 340px; padding: 26px 24px 22px; }
+box.hop-auth .hop-av { margin-bottom: 14px; }
+box.hop-auth .hop-av.wait { min-width: 56px; min-height: 56px; border-radius: 50%; background: alpha(currentColor, .08); }
+box.hop-auth label.hop-auth-body { margin: 6px 0 18px; }
+
+/* empty states: 340 wide */
+.hop-empty { min-width: 340px; }
+
+/* phone and tablet: the handle at the bottom-left; the phone's drawer from the corner */
+button.hop-handle { margin: 0 0 12px 12px; min-width: 52px; min-height: 52px; padding: 4px; border-radius: 16px; }
+box.hop-drawer { min-width: 400px; padding: 8px 16px 16px; border-radius: 0 28px 0 0; background: #2e3137; color: #f3f3f2; }
+box.hop-grab { min-width: 36px; min-height: 5px; margin-bottom: 8px; border-radius: 3px; background: rgba(255, 255, 255, .22); }
+box.hop-dh { min-height: 40px; margin-bottom: 8px; font-size: 15px; font-weight: 650; }
+box.hop-dglyph { min-width: 32px; min-height: 32px; border-radius: 10px; }
+box.hop-drow { margin-top: 10px; }
+box.hop-drow button { min-height: 48px; min-width: 48px; border-radius: 20px; background: rgba(255, 255, 255, .08); }

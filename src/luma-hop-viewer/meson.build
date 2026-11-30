@@ -15,3 +15,30 @@ hop_model_dep = declare_dependency(link_with: hop_model_lib, include_directories
   dependencies: [glib_dep])
 
 test('hop-model', executable('test-model', 'tests/test-model.c', dependencies: hop_model_dep), suite: 'viewer')
+
+hop_session_lib = static_library('hop-session', 'src/hop-session.c', 'src/hop-inhibit.c',
+  dependencies: [hop_model_dep, gio_dep])
+hop_session_dep = declare_dependency(link_with: hop_session_lib, dependencies: [hop_model_dep, gio_dep],
+  include_directories: include_directories('src'))
+test('hop-session', executable('test-session', 'tests/test-session.c', dependencies: hop_session_dep),
+  suite: 'viewer', timeout: 60)
+
+# The app: the LumaUI window around the remote view.
+gnome = import('gnome')
+hop_resources = gnome.compile_resources('hop-resources', 'src/res/hop-viewer.gresource.xml',
+  source_dir: 'src/res', c_name: 'hop')
+viewer_deps = [hop_session_dep, luma_hop_remote_view_dep,
+  dependency('libadwaita-1', version: '>= 1.6'),
+  dependency('luma-ui-1'),
+  dependency('json-glib-1.0'),
+  meson.get_compiler('c').find_library('m', required: false)]
+test('hop-window', executable('test-window', 'tests/test-window.c', 'src/hop-window.c', hop_resources,
+    dependencies: viewer_deps),
+  env: {'LUMA_HOP_VIEWER_FIXTURE': meson.current_source_dir() / 'tests/fixtures/hop-viewer.json',
+        'LUMA_PRESENTATION_MODE': 'windowed', 'GSK_RENDERER': 'cairo'},
+  suite: 'viewer', timeout: 120)
+executable('luma-hop-viewer', 'src/main.c', 'src/hop-window.c', hop_resources,
+  dependencies: viewer_deps,
+  c_args: ['-DG_LOG_DOMAIN="luma-hop-viewer"'],
+  install: true,
+  install_dir: get_option('libexecdir'))

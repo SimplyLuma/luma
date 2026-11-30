@@ -26,7 +26,7 @@
     "build": {
       "source": "src/luma-hop-viewer"
     },
-    "binary": "bin/luma-hop-viewer",
+    "binary": "libexec/luma-hop-viewer",
     "fixtures": [
       "src/luma-hop-viewer/tests/fixtures/hop-viewer.json",
       "src/luma-hop-viewer/tests/fixtures/surface-filer.jpg",
@@ -542,12 +542,12 @@
   "pairs": [
     {
       "spec": ".hp-title",
-      "gtk": "hop-title-row",
+      "gtk": "lumaui-title-row",
       "name": "title row"
     },
     {
       "spec": ".hp-ident",
-      "gtk": "hop-identity-glyph",
+      "gtk": "lumaui-subject-glyph",
       "name": "identity glyph"
     },
     {

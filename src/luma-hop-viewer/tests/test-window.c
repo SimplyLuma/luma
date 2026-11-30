@@ -1,0 +1,137 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Every fixture state (mockups/hop viewer.js STATES) builds the window it names: which parts show, the window's
+ * shape. HOP_SNAPSHOT_DIR=<dir> also writes <state>.png for a look. Needs a display (xvfb-run). */
+#include "hop-window.h"
+#include <adwaita.h>
+#include <luma-ui.h>
+
+static GtkApplication *app;
+static const char *fixture;
+
+static GtkWidget *find(GtkWidget *root, const char *name) {
+  if (g_strcmp0(gtk_widget_get_name(root), name) == 0) return root;
+  for (GtkWidget *c = gtk_widget_get_first_child(root); c != NULL; c = gtk_widget_get_next_sibling(c)) {
+    GtkWidget *f = find(c, name);
+    if (f != NULL) return f;
+  }
+  return NULL;
+}
+
+static gboolean shown(GtkWindow *win, const char *name) {
+  GtkWidget *w = find(GTK_WIDGET(win), name);
+  if (w == NULL || !gtk_widget_is_visible(w)) return FALSE;
+  for (GtkWidget *p = w; p != NULL; p = gtk_widget_get_parent(p))
+    if (GTK_IS_REVEALER(p) && !gtk_revealer_get_reveal_child(GTK_REVEALER(p))) return FALSE;
+  return TRUE;
+}
+
+static void settle(int ms) {
+  gint64 end = g_get_monotonic_time() + ms * 1000;
+  while (g_get_monotonic_time() < end) {
+    while (g_main_context_iteration(NULL, FALSE)) {}
+    g_usleep(2000);
+  }
+}
+
+static void snapshot(GtkWindow *win, const char *state) {
+  const char *dir = g_getenv("HOP_SNAPSHOT_DIR");
+  if (dir == NULL) return;
+  GdkPaintable *p = gtk_widget_paintable_new(GTK_WIDGET(win));
+  int w = gtk_widget_get_width(GTK_WIDGET(win)), h = gtk_widget_get_height(GTK_WIDGET(win));
+  GtkSnapshot *s = gtk_snapshot_new();
+  gdk_paintable_snapshot(p, s, w, h);
+  g_autoptr(GskRenderNode) node = gtk_snapshot_free_to_node(s);
+  if (node != NULL) {
+    GskRenderer *r = gtk_native_get_renderer(GTK_NATIVE(win));
+    g_autoptr(GdkTexture) t = gsk_renderer_render_texture(r, node, &GRAPHENE_RECT_INIT(0, 0, w, h));
+    g_autofree char *path = g_strdup_printf("%s/%s.png", dir, state);
+    gdk_texture_save_to_png(t, path);
+  }
+  g_object_unref(p);
+}
+
+typedef struct {
+  const char *state;
+  const char *on[8];
+  const char *off[8];
+} Case;
+
+static const Case CASES[] = {
+  {"connecting", {"hop-empty"}, {"hop-remote", "hop-auth", "hop-bar"}},
+  {"auth-locked", {"hop-auth", "hop-password"}, {"hop-password-help", "hop-empty", "hop-remote"}},
+  {"auth-out", {"hop-auth", "hop-password"}, {"hop-password-help", "hop-remote"}},
+  {"auth-wrong", {"hop-auth", "hop-password", "hop-password-help"}, {"hop-remote"}},
+  {"auth-lockout", {"hop-auth", "hop-password"}, {"hop-password-help", "hop-remote"}},
+  {"auth-approve", {"hop-auth"}, {"hop-password", "hop-remote", "hop-empty"}},
+  {"connected", {"hop-remote"}, {"hop-bar", "hop-auth", "hop-empty"}},
+  {"bar", {"hop-remote", "hop-bar", "hop-route", "hop-clipboard", "hop-send-files", "hop-special-keys",
+           "hop-disconnect"}, {"hop-display", "hop-bar-device"}},
+  {"keys", {"hop-bar", "hop-special-keys"}, {"hop-display"}},
+  {"shortcuts", {"hop-remote"}, {"hop-bar"}},
+  {"reconnecting", {"hop-remote"}, {"hop-empty", "hop-auth"}},
+  {"lost", {"hop-empty"}, {"hop-remote", "hop-bar"}},
+  {"ended-here", {"hop-empty"}, {"hop-remote"}},
+  {"ended-there", {"hop-empty"}, {"hop-remote"}},
+  {"ended-denied", {"hop-empty"}, {"hop-remote"}},
+  {"ended-off", {"hop-empty"}, {"hop-remote"}},
+  {"ended-busy", {"hop-empty"}, {"hop-remote"}},
+  {"ended-paused", {"hop-empty"}, {"hop-remote"}},
+  {"ended-auth-failed", {"hop-empty"}, {"hop-remote"}},
+  {"fullscreen", {"hop-bar", "hop-bar-device", "hop-fullscreen"}, {"hop-display"}},
+  {"actual", {"hop-bar", "hop-size", "hop-remote"}, {"hop-empty"}},
+  {"monitors", {"hop-bar", "hop-display"}, {"hop-empty"}},
+  {"monitor-2", {"hop-bar", "hop-display", "hop-remote"}, {"hop-empty"}},
+  {"files", {"hop-remote"}, {"hop-bar"}},
+};
+
+static void test_state(gconstpointer data) {
+  const Case *c = data;
+  g_autoptr(GError) error = NULL;
+  GtkWindow *win = hop_window_new_fixture(app, fixture, c->state, &error);
+  g_assert_no_error(error);
+  settle(600);
+  g_assert_cmpstr(hop_ui_state_name(hop_window_get_state(win)), ==,
+                  g_str_has_prefix(c->state, "ended-") || g_str_has_prefix(c->state, "auth-") ||
+                          g_str_equal(c->state, "connecting") || g_str_equal(c->state, "lost") ||
+                          g_str_equal(c->state, "reconnecting")
+                      ? c->state : "connected");
+  for (int i = 0; i < 8 && c->on[i]; i++)
+    if (!shown(win, c->on[i])) g_error("%s: %s is not shown", c->state, c->on[i]);
+  for (int i = 0; i < 8 && c->off[i]; i++)
+    if (shown(win, c->off[i])) g_error("%s: %s is shown", c->state, c->off[i]);
+  /* the subject is the device, in the kit's identity place */
+  g_assert_nonnull(find(GTK_WIDGET(win), "lumaui-subject-glyph"));
+  g_assert_cmpstr(gtk_window_get_title(win), ==, "Surface Pro 11 — Hop");
+  if (!g_str_equal(c->state, "fullscreen") && !g_str_equal(c->state, "monitor-2")) {
+    /* 3:2 remote: the island is 1032 x 688, the window 1048 x 742 */
+    GtkWidget *island = find(GTK_WIDGET(win), "hop-island");
+    /* without a compositor GTK draws solid CSD, a 5 px border inside the default size */
+    int csd = gtk_widget_has_css_class(GTK_WIDGET(win), "solid-csd") ? 10 : 0;
+    g_assert_cmpint(gtk_widget_get_width(island), ==, 1032 - csd);
+    g_assert_cmpint(gtk_widget_get_height(island), ==, 688 - csd);
+  }
+  snapshot(win, c->state);
+  gtk_window_destroy(win);
+  settle(50);
+}
+
+int main(int argc, char **argv) {
+  g_test_init(&argc, &argv, NULL);
+  g_set_application_name("Hop");
+  if (!gtk_init_check()) return 77;
+  adw_init();
+  luma_ui_install();
+  fixture = g_getenv("LUMA_HOP_VIEWER_FIXTURE");
+  if (fixture == NULL || gdk_display_get_default() == NULL) return 77;
+  app = gtk_application_new("org.projectluma.Hop.Test", G_APPLICATION_NON_UNIQUE);
+  g_application_register(G_APPLICATION(app), NULL, NULL);
+  g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
+  gtk_css_provider_load_from_resource(css, "/org/projectluma/Hop/hop-viewer.css");
+  gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css),
+                                             GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  for (gsize i = 0; i < G_N_ELEMENTS(CASES); i++) {
+    g_autofree char *path = g_strdup_printf("/hop/window/%s", CASES[i].state);
+    g_test_add_data_func(path, &CASES[i], test_state);
+  }
+  return g_test_run();
+}
