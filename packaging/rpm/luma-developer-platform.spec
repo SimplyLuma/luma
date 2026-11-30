@@ -387,6 +387,9 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Prairie: Lucide cast, user-round and ban (Settings Beam and Nearby).
+
 * Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.160
 - LumaContext and the appkit session read the presentation from the Settings
   portal's org.projectluma.presentation namespace first, then ShellState1,
