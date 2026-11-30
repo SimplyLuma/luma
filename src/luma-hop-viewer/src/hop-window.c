@@ -79,6 +79,7 @@ static void hop_win_free(gpointer p) {
   g_free(w->device); g_free(w->name); g_free(w->icon); g_free(w->me); g_free(w->user); g_free(w->route);
   g_clear_weak_pointer(&w->toast);
   g_clear_handle_id(&w->fixture_menus_id, g_source_remove);
+  g_clear_object(&w->display_menu);
   g_free(w);
 }
 
@@ -139,6 +140,8 @@ static void hop_toast(HopWin *w, const char *msg, const char *kind, gboolean bus
   if (t == NULL) return;
   gtk_widget_set_name(GTK_WIDGET(t), "hop-toast");
   if (busy || !w->tv) luma_toast_set_place(t, busy ? LUMA_TOAST_PLACE_CENTER : LUMA_TOAST_PLACE_TOP, 16);
+  /* a fixture is a still of its state: the toast stays */
+  if (w->fixture) luma_toast_hold(t);
   g_clear_weak_pointer(&w->toast);
   g_set_weak_pointer(&w->toast, t);
   w->toast_busy = busy;
@@ -230,6 +233,8 @@ static void on_view_motion(GtkEventControllerMotion *c, double x, double y, gpoi
 
 /* ── actions ── */
 
+static void build_display_menu(HopWin *w);
+
 static void open_menu(HopWin *w, GtkWidget *menu, const char *button) {
   GtkWidget *anchor = NULL;
   for (GtkWidget *c = gtk_widget_get_first_child(w->bar); c && !anchor; c = gtk_widget_get_next_sibling(c))
@@ -246,6 +251,7 @@ static void on_keys_menu(GSimpleAction *a, GVariant *p, gpointer data) {
 static void on_display_menu(GSimpleAction *a, GVariant *p, gpointer data) {
   (void)a; (void)p;
   HopWin *w = data;
+  build_display_menu(w);
   open_menu(w, w->display_menu, "hop-display");
 }
 
@@ -654,26 +660,14 @@ static GtkWidget *gap(void) {
   return g;
 }
 
-static void build_menus(HopWin *w) {
-  w->keys_menu = luma_floating_menu_new("Special keys");
-  gtk_widget_set_name(w->keys_menu, "hop-keys-menu");
-  gtk_widget_add_css_class(w->keys_menu, "lumaui-media"); /* the kit's smoke, as the bar it drops from */
-  gtk_widget_add_css_class(w->keys_menu, "hop-menu");
-  LumaFloatingMenu *km = LUMA_FLOATING_MENU(w->keys_menu);
-  static const char *KEYS[] = {"Ctrl Alt Delete", "Super", "Print Screen", "Ctrl Alt F2"};
-  for (int i = 0; i < 4; i++) {
-    g_autofree char *act = g_strdup_printf("win.key(%d)", i);
-    luma_floating_menu_add_item(km, KEYS[i], NULL, NULL, NULL, act, FALSE);
+/* the display chooser (2+ remote displays): rebuilt when it opens, so it lists the remote's displays as they are now
+ * and checks the one shown (lumakit .mi.on + .ck) */
+static void build_display_menu(HopWin *w) {
+  if (w->display_menu != NULL) {
+    if (luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(w->display_menu))) return;
+    g_object_unref(w->display_menu);
   }
-  if (!w->phone && !w->tv) {
-    luma_floating_menu_add_separator(km);
-    g_autofree char *label = g_strdup_printf("Send shortcuts to %s", w->name);
-    g_autofree char *desc = g_strdup_printf("Super+Esc gives shortcuts back to %s", w->me);
-    GtkWidget *row = luma_floating_menu_add_switch_item(km, label, NULL, desc, "win.send-shortcuts",
-                                                        (w->flags & HOP_VIEW_KEYS) != 0 || w->inhibit_wanted);
-    gtk_widget_set_name(row, "hop-send-shortcuts");
-  }
-  w->display_menu = luma_floating_menu_new("Display");
+  w->display_menu = g_object_ref_sink(luma_floating_menu_new("Display"));
   gtk_widget_set_name(w->display_menu, "hop-display-menu");
   gtk_widget_add_css_class(w->display_menu, "lumaui-media");
   gtk_widget_add_css_class(w->display_menu, "hop-menu");
@@ -695,6 +689,29 @@ static void build_menus(HopWin *w) {
       luma_floating_menu_add_rich_item(dm, name, "monitor", NULL, NULL, size, act, (int)i == w->monitor);
     }
   }
+  luma_floating_menu_set_check_chosen(dm, TRUE);
+}
+
+static void build_menus(HopWin *w) {
+  w->keys_menu = luma_floating_menu_new("Special keys");
+  gtk_widget_set_name(w->keys_menu, "hop-keys-menu");
+  gtk_widget_add_css_class(w->keys_menu, "lumaui-media"); /* the kit's smoke, as the bar it drops from */
+  gtk_widget_add_css_class(w->keys_menu, "hop-menu");
+  LumaFloatingMenu *km = LUMA_FLOATING_MENU(w->keys_menu);
+  static const char *KEYS[] = {"Ctrl Alt Delete", "Super", "Print Screen", "Ctrl Alt F2"};
+  for (int i = 0; i < 4; i++) {
+    g_autofree char *act = g_strdup_printf("win.key(%d)", i);
+    luma_floating_menu_add_item(km, KEYS[i], NULL, NULL, NULL, act, FALSE);
+  }
+  if (!w->phone && !w->tv) {
+    luma_floating_menu_add_separator(km);
+    g_autofree char *label = g_strdup_printf("Send shortcuts to %s", w->name);
+    g_autofree char *desc = g_strdup_printf("Super+Esc gives shortcuts back to %s", w->me);
+    GtkWidget *row = luma_floating_menu_add_switch_item(km, label, NULL, desc, "win.send-shortcuts",
+                                                        (w->flags & HOP_VIEW_KEYS) != 0 || w->inhibit_wanted);
+    gtk_widget_set_name(row, "hop-send-shortcuts");
+  }
+  build_display_menu(w);
 }
 
 static GtkWidget *build_route(HopWin *w, int i) {
@@ -1134,7 +1151,8 @@ static void on_map(GtkWidget *widget, gpointer data) {
 static gboolean open_fixture_menus(gpointer data) {
   HopWin *w = data;
   /* a menu drops from its button: wait until the bar has finished coming in (and been laid out) */
-  if (!w->phone && gtk_widget_get_visible(w->bar_revealer) &&
+  gboolean menu = (w->flags & (HOP_VIEW_KEYS | HOP_VIEW_MONITORS)) != 0;
+  if (menu && !w->phone && gtk_widget_get_visible(w->bar_revealer) &&
       (!gtk_revealer_get_child_revealed(GTK_REVEALER(w->bar_revealer)) || gtk_widget_get_width(w->bar) <= 0) &&
       w->fixture_waits++ < 50)
     return G_SOURCE_CONTINUE;

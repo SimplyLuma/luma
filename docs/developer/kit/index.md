@@ -856,7 +856,7 @@ Read the [changelog](../CHANGELOG.md) before moving to a new platform release.
 
 | Date | Change |
 | --- | --- |
-| 30 Nov 2026 | Immersive full screen (`set_immersive_fullscreen`, API level 18) |
+| 30 Nov 2026 | Immersive full screen (`set_immersive_fullscreen`) and `Toast.hold` for stills (fixtures, reviews), API level 18 |
 | 30 Nov 2026 | Preview: the C TV action bar (`LumaTvActionBar`, transport form); full-screen TV windows without a frame get the room's black and the TV toast |
 | 11 Nov 2026 | Preview: the TV action bar (`TvActionBar`), consoles under the remote (`TvFocus.add(console=)`), the wallpaper as a TV room; an island on a TV stage draws no card |
 | 2 Nov 2026 | Preview: floating island for sidebar apps on TV (C and Python); TV system dialogs, quick panel and app switcher; TV wide tiles, shelves and grids; key repeat never activates on a TV |

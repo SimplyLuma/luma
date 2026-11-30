@@ -394,7 +394,7 @@ done
   glyph and a go key in the well, error state) and the sheet card shape; toast placement, menu anchors marked
   open, secret fields in U+2022; the C TV action bar (LumaTvActionBar, transport form); a sidebar-less window on a
   TV is a full-screen activity (black, the TV toast); remote toast kind; immersive full screen (no title row,
-  gutter, corner or shadow while full screen).
+  gutter, corner or shadow while full screen); a held toast for stills.
 
 * Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.164
 - Prairie: Lucide cast, user-round and ban (Settings Beam and Nearby).

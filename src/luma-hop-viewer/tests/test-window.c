@@ -67,7 +67,7 @@ static const Case CASES[] = {
   {"bar", {"hop-remote", "hop-bar", "hop-route", "hop-clipboard", "hop-send-files", "hop-special-keys",
            "hop-disconnect"}, {"hop-display", "hop-bar-device"}},
   {"keys", {"hop-bar", "hop-special-keys"}, {"hop-display"}},
-  {"shortcuts", {"hop-remote"}, {"hop-bar"}},
+  {"shortcuts", {"hop-remote", "hop-toast"}, {"hop-bar"}},
   {"reconnecting", {"hop-remote"}, {"hop-empty", "hop-auth"}},
   {"lost", {"hop-empty"}, {"hop-remote", "hop-bar"}},
   {"ended-here", {"hop-empty"}, {"hop-remote"}},
@@ -81,7 +81,7 @@ static const Case CASES[] = {
   {"actual", {"hop-bar", "hop-size", "hop-remote"}, {"hop-empty"}},
   {"monitors", {"hop-bar", "hop-display"}, {"hop-empty"}},
   {"monitor-2", {"hop-bar", "hop-display", "hop-remote"}, {"hop-empty"}},
-  {"files", {"hop-remote"}, {"hop-bar"}},
+  {"files", {"hop-remote", "hop-toast"}, {"hop-bar"}},
 };
 
 static void test_state(gconstpointer data) {
@@ -90,6 +90,8 @@ static void test_state(gconstpointer data) {
   GtkWindow *win = hop_window_new_fixture(app, fixture, c->state, &error);
   g_assert_no_error(error);
   settle(600);
+  /* a fixture is a still: its toast outlasts the toast timeout (2.4 s) */
+  if (g_str_equal(c->state, "shortcuts") || g_str_equal(c->state, "files")) settle(2600);
   g_assert_cmpstr(hop_ui_state_name(hop_window_get_state(win)), ==,
                   g_str_has_prefix(c->state, "ended-") || g_str_has_prefix(c->state, "auth-") ||
                           g_str_equal(c->state, "connecting") || g_str_equal(c->state, "lost") ||

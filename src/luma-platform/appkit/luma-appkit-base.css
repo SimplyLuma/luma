@@ -942,7 +942,8 @@ button.lumaui-menu-item {
   background: none; box-shadow: none; color: @luma_ink; font-size: 13px; font-weight: 400; outline: 0 solid transparent;
 }
 box.lumaui-menu.drawer button.lumaui-menu-item { min-height: calc(var(--lumaui-drawer-row-min-height) - 10px); }
-button.lumaui-menu-item.rich { min-width: 292px; min-height: 44px; }
+/* a row with a second line (lumakit .mi > span > small): 44 tall with its padding; its width is the menu's */
+button.lumaui-menu-item.rich { min-height: 34px; }
 button.lumaui-menu-item.rich label.lumaui-menu-description { font-size: 11px; color: @luma_muted; }
 button.lumaui-menu-item:hover { background: @luma_hover; }
 /* A switch row (v70 .mi[role=switch]): the words, a quieter second line, the kit switch at the end. It shows its
@@ -951,6 +952,7 @@ button.lumaui-menu-switch-row label.lumaui-menu-description { font-size: 11px; c
 button.lumaui-menu-item.on { background: @luma_control_fill; font-weight: 600; }
 box.lumaui-menu.picker { min-width: 0; }
 box.lumaui-menu image.lumaui-menu-check { -gtk-icon-size: 15px; color: @luma_frame_ink_secondary; } /* v70 .cfpop: ink-2 (the frame ink-2 in light) */
+box.lumaui-menu image.lumaui-menu-check.chosen { color: @luma_accent_ink; } /* lumakit .mi .ck: a choice in an ordinary menu */
 button.lumaui-menu-item:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
 button.lumaui-menu-item image { -gtk-icon-size: 16px; color: @luma_bar_ink_secondary; }   /* on float material */
 button.lumaui-menu-item image.lumaui-app-icon { -gtk-icon-size: var(--lumaui-open-in-menu-icon); }

@@ -88,6 +88,14 @@ typedef enum {
  */
 void luma_toast_set_place(LumaToast *self, LumaToastPlace place, int inset);
 /**
+ * luma_toast_hold:
+ * @self: a shown toast
+ *
+ * Keeps the toast on screen until luma_toast_dismiss() or the next toast: for a still of a state (an app's fixture,
+ * a design review), never for a notice that must be read (give that an action or a sheet).
+ */
+void luma_toast_hold(LumaToast *self);
+/**
  * luma_toast_get_timeout_ms:
  * @self: a toast
  *

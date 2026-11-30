@@ -147,6 +147,23 @@ static void test_expire(void) {
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+/* held: a still keeps its toast past the timeout, until dismissed or replaced */
+static void test_hold(void) {
+  GtkWidget *button = gtk_button_new_with_label("Save");
+  GtkWidget *window = window_with(button, 1000);
+  LumaToast *toast = luma_toast_show(button, "Saved", "saved");
+  g_object_ref(toast);
+  luma_toast_hold(toast);
+  spin_ms(2400 + 500);
+  g_assert_nonnull(gtk_widget_get_parent(GTK_WIDGET(toast)));
+  g_assert_true(gtk_widget_get_mapped(GTK_WIDGET(toast)));
+  luma_toast_dismiss(toast);
+  spin_ms(500);
+  g_assert_null(gtk_widget_get_parent(GTK_WIDGET(toast)));
+  g_object_unref(toast);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 static void test_phone(void) {
   GtkWidget *button = gtk_button_new_with_label("Share");
   GtkWidget *window = window_with(button, 400);
@@ -171,6 +188,7 @@ int main(int argc, char **argv) {
   g_test_add_func("/lumaui/toast/show", test_show);
   g_test_add_func("/lumaui/toast/place", test_place);
   g_test_add_func("/lumaui/toast/expire", test_expire);
+  g_test_add_func("/lumaui/toast/hold", test_hold);
   g_test_add_func("/lumaui/toast/phone", test_phone);
   return g_test_run();
 }

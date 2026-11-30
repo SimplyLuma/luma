@@ -181,6 +181,13 @@ class Toast(Gtk.Box):
 
         GLib.timeout_add(max(1, lumaui.duration("fade")), remove)
 
+    def hold(self) -> None:
+        """Keep the toast on screen until `dismiss` or the next toast (API level 18): for a still
+        of a state (an app's fixture, a design review), never for a notice that must be read."""
+        if self._timeout:
+            GLib.source_remove(self._timeout)
+            self._timeout = 0
+
     @property
     def timeout_ms(self) -> int:
         """How long it stays: 4 s with Undo, 2.4 s without, until dismissed when busy."""

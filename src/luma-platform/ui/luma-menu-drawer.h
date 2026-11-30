@@ -126,6 +126,13 @@ void luma_floating_menu_add_separator(LumaFloatingMenu *self);
  *   and the menu is as wide as its anchor, 200 at least, 6 below it
  */
 void luma_floating_menu_set_picker(LumaFloatingMenu *self, gboolean picker);
+/**
+ * luma_floating_menu_set_check_chosen:
+ * @self: a menu
+ * @check_chosen: %TRUE for a choice in an ordinary menu (Hop's displays): the chosen row ends in a check as well as
+ *   its fill (lumakit .mi.on .ck); the menu keeps its own width and place, unlike a picker
+ */
+void luma_floating_menu_set_check_chosen(LumaFloatingMenu *self, gboolean check_chosen);
 void luma_floating_menu_popup(LumaFloatingMenu *self, GtkWidget *anchor);
 /**
  * luma_floating_menu_popup_at:

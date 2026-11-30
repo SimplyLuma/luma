@@ -226,6 +226,52 @@ static void test_picker(void) {
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+/* a choice of rich rows in an ordinary menu (Hop's displays; lumakit .mi > span > small, .mi.on .ck): the glyph,
+ * the two lines beside it, the chosen row's check at its end in accent ink; 44 tall at least with the padding */
+static void test_rich_check_chosen(void) {
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *button = g_object_new(anchor_button_get_type(), "label", "Display", "halign", GTK_ALIGN_END, NULL);
+  gtk_box_append(GTK_BOX(box), button);
+  GtkWidget *window = window_with(box, 1000);
+  GtkWidget *menu = g_object_ref_sink(luma_floating_menu_new("Display"));
+  luma_floating_menu_add_heading(LUMA_FLOATING_MENU(menu), "Show");
+  luma_floating_menu_add_rich_item(LUMA_FLOATING_MENU(menu), "Built-in display", "monitor", NULL, NULL, "2880 × 1920",
+                                   NULL, TRUE);
+  luma_floating_menu_add_rich_item(LUMA_FLOATING_MENU(menu), "External display", "monitor", NULL, NULL, "1920 × 1080",
+                                   NULL, FALSE);
+  luma_floating_menu_set_check_chosen(LUMA_FLOATING_MENU(menu), TRUE);
+  luma_floating_menu_popup(LUMA_FLOATING_MENU(menu), button);
+  spin();
+  g_assert_false(gtk_widget_has_css_class(menu, "picker")); /* its own width and place */
+  GtkWidget *chosen = find_class(menu, "on");
+  g_assert_nonnull(chosen);
+  g_assert_true(gtk_widget_has_css_class(chosen, "rich"));
+  GtkWidget *line = gtk_button_get_child(GTK_BUTTON(chosen));
+  GtkWidget *glyph = gtk_widget_get_first_child(line);
+  GtkWidget *check = find_class(chosen, "lumaui-menu-check");
+  GtkWidget *detail = find_class(chosen, "lumaui-menu-description");
+  g_assert_true(GTK_IS_IMAGE(glyph));
+  g_assert_true(gtk_widget_get_parent(check) == line); /* the row's end, not under the words */
+  g_assert_true(gtk_widget_get_last_child(line) == check);
+  g_assert_true(gtk_widget_get_visible(check));
+  g_assert_true(gtk_widget_has_css_class(check, "chosen"));
+  graphene_rect_t g, d, c;
+  g_assert_true(gtk_widget_compute_bounds(glyph, chosen, &g));
+  g_assert_true(gtk_widget_compute_bounds(detail, chosen, &d));
+  g_assert_true(gtk_widget_compute_bounds(check, chosen, &c));
+  g_assert_cmpfloat(d.origin.x, >=, g.origin.x + g.size.width); /* the second line beside the glyph */
+  g_assert_cmpfloat(c.origin.x, >=, d.origin.x + d.size.width);
+  /* at least 44 with the 5 px padding (GTK's height is the content box); the two lines decide above that */
+  g_assert_cmpint(gtk_widget_get_height(chosen), >=, 34);
+  GtkWidget *col = gtk_widget_get_next_sibling(glyph);
+  g_assert_cmpint(gtk_widget_get_height(chosen), ==, MAX(34, gtk_widget_get_height(col)));
+  GtkWidget *other = gtk_widget_get_next_sibling(chosen);
+  g_assert_false(gtk_widget_get_visible(find_class(other, "lumaui-menu-check")));
+  luma_floating_menu_close(LUMA_FLOATING_MENU(menu));
+  g_object_unref(menu);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 static void test_floating_phone(void) {
   GtkWidget *button = g_object_new(anchor_button_get_type(), "label", "Open in", NULL);
   GtkWidget *window = window_with(button, 400);
@@ -652,6 +698,7 @@ int main(int argc, char **argv) {
   g_test_add_func("/lumaui/menu-drawer/floating", test_floating);
   g_test_add_func("/lumaui/menu-drawer/floating-phone", test_floating_phone);
   g_test_add_func("/lumaui/menu-drawer/picker", test_picker);
+  g_test_add_func("/lumaui/menu-drawer/rich-check-chosen", test_rich_check_chosen);
   g_test_add_func("/lumaui/menu-drawer/custom-child", test_custom_child);
   g_test_add_func("/lumaui/menu-drawer/point", test_point);
   g_test_add_func("/lumaui/menu-drawer/submenus", test_submenus);

@@ -163,6 +163,11 @@ GtkWidget *luma_toast_new(const char *message, const char *kind, gboolean undo, 
   return widget;
 }
 
+void luma_toast_hold(LumaToast *self) {
+  g_return_if_fail(LUMA_IS_TOAST(self));
+  g_clear_handle_id(&self->timeout, g_source_remove);
+}
+
 guint luma_toast_get_timeout_ms(LumaToast *self) {
   g_return_val_if_fail(LUMA_IS_TOAST(self), 0);
   if (self->busy)
