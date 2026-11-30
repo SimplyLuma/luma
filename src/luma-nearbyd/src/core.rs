@@ -84,6 +84,20 @@ pub struct Core {
     discovery: Mutex<Radios>,
     pub lan_available: bool,
     notices: mpsc::UnboundedSender<Notice>,
+    /// Bumped on every devices (.0) and settings (.1) notice; Beam follows it.
+    pub changes: tokio::sync::watch::Sender<(u64, u64)>,
+    /// Incoming Beam control streams go to the Beam service.
+    pub beam_in: std::sync::OnceLock<mpsc::UnboundedSender<BeamIn>>,
+}
+
+/// An incoming Beam control stream on an admitted session.
+pub struct BeamIn {
+    pub conn: quinn::Connection,
+    pub key: [u8; 32],
+    pub trust: Trust,
+    pub hello: Option<Msg>,
+    pub send: quinn::SendStream,
+    pub recv: quinn::RecvStream,
 }
 
 pub fn now() -> i64 {
@@ -177,6 +191,8 @@ impl Core {
             discovery: Mutex::new(backend),
             lan_available,
             notices,
+            changes: tokio::sync::watch::channel((0, 0)).0,
+            beam_in: std::sync::OnceLock::new(),
         });
         core.republish().await;
         tokio::spawn(Core::discovery_loop(core.clone(), disc_rx));
@@ -186,6 +202,11 @@ impl Core {
     }
 
     fn notify(&self, n: Notice) {
+        match &n {
+            Notice::DevicesChanged { .. } => self.changes.send_modify(|c| c.0 += 1),
+            Notice::SettingsChanged => self.changes.send_modify(|c| c.1 += 1),
+            _ => {}
+        }
         let _ = self.notices.send(n);
     }
 
@@ -551,6 +572,14 @@ impl Core {
                     };
                     self.pair_as_b(&conn, key, name, kind, send, recv).await;
                 }
+                proto::STREAM_BEAM_CONTROL => match self.beam_in.get() {
+                    Some(tx) => {
+                        let _ = tx.send(BeamIn { conn: conn.clone(), key, trust, hello: peer_hello.clone(), send, recv });
+                    }
+                    None => {
+                        let _ = send.reset(0u32.into());
+                    }
+                },
                 _ => {
                     let _ = send.reset(0u32.into());
                 }
@@ -789,6 +818,44 @@ impl Core {
         };
         if let Some(id) = removed {
             self.notify(Notice::DevicesChanged { changed: vec![], removed: vec![id] });
+        }
+        Ok(())
+    }
+    /// My devices from Connect Sync's nearby offers (connect.rs): exactly these transport keys are trust "mine".
+    /// Devices in view that joined or left the set change trust at once.
+    pub async fn set_mine(&self, members: Vec<Peer>) -> std::io::Result<()> {
+        let changed = {
+            let mut s = self.state.lock().await;
+            let before: Vec<String> = s.trust.peers().filter(|p| p.source == "connect-sync").map(|p| p.id()).collect();
+            let mut after: Vec<String> = members.iter().map(|p| p.id()).collect();
+            after.sort();
+            let mut was = before.clone();
+            was.sort();
+            if was == after && members.iter().all(|m| s.trust.get(&m.id()).map(|p| p.token_keys == m.token_keys && p.name == m.name).unwrap_or(false)) {
+                return Ok(());
+            }
+            s.trust.replace_mine(members)?;
+            let mut changed = vec![];
+            let ids: Vec<String> = s.devices.keys().cloned().collect();
+            for id in ids {
+                let (trust, name) = match s.trust.get(&id) {
+                    Some(p) => (p.trust, Some(p.name.clone())),
+                    None => (Trust::Everyone, None),
+                };
+                let d = s.devices.get_mut(&id).unwrap();
+                if d.trust != trust && (trust == Trust::Mine || d.trust == Trust::Mine) {
+                    d.trust = trust;
+                    d.verified = trust != Trust::Everyone;
+                    if let Some(n) = name {
+                        d.name = n;
+                    }
+                    changed.push(d.clone());
+                }
+            }
+            changed
+        };
+        if !changed.is_empty() {
+            self.notify(Notice::DevicesChanged { changed, removed: vec![] });
         }
         Ok(())
     }

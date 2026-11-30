@@ -43,7 +43,9 @@ fn print_devices(list: &[HashMap<String, OwnedValue>]) {
 }
 
 const USAGE: &str = "usage: luma-nearby status | devices [SECONDS] | trusted | reach nobody|my-devices|contacts|everyone | name NAME
-       | pair DEVICE (reads the code from stdin) | show-codes | trust DEVICE device|contact | forget DEVICE | block DEVICE";
+       | pair DEVICE (reads the code from stdin) | show-codes | trust DEVICE device|contact | forget DEVICE | block DEVICE
+       | screens [SECONDS] | probe SCREEN | cast SCREEN MODE [ROUTE|-] [KEY=VALUE...] | code SESSION CODE | stop SESSION
+       | receiver on|off|room-mode on|off|code on|off|new-code | requests | respond REQUEST allow|allow-always|deny|block";
 
 pub async fn run(args: Vec<String>) -> i32 {
     match run_inner(&args).await {
@@ -112,6 +114,105 @@ async fn run_inner(args: &[String]) -> Result<(), String> {
         "trust" => p.trust(&arg(1)?, &arg(2)?, HashMap::new()).await.map_err(e)?,
         "forget" => p.forget(&arg(1)?).await.map_err(e)?,
         "block" => p.block(&arg(1)?).await.map_err(e)?,
+        "screens" | "probe" | "cast" | "code" | "stop" | "receiver" | "requests" | "respond" => return beam(&conn, args).await,
+        _ => return Err(USAGE.into()),
+    }
+    Ok(())
+}
+
+fn show(d: &HashMap<String, OwnedValue>) -> String {
+    let mut keys: Vec<&String> = d.keys().collect();
+    keys.sort();
+    keys.iter().map(|k| format!("{k}={:?}", &*d[*k])).collect::<Vec<_>>().join(" ")
+}
+
+/// Beam1: `screens [SECONDS]`, `probe SCREEN`, `cast SCREEN MODE [ROUTE|-] [KEY=VALUE...]` (waits for the end; Ctrl-C stops), `code SESSION CODE`,
+/// `stop SESSION`, `receiver on|off|room-mode on|off|code on|off|new-code`, `requests`, `respond ID RESPONSE`.
+async fn beam(conn: &zbus::Connection, args: &[String]) -> Result<(), String> {
+    let e = |e: zbus::Error| e.to_string();
+    let arg = |i: usize| args.get(i).cloned().ok_or_else(|| USAGE.to_string());
+    let p = zbus::Proxy::new(conn, "org.projectluma.Beam1", "/org/projectluma/Beam1", "org.projectluma.Beam1").await.map_err(e)?;
+    let r = zbus::Proxy::new(conn, "org.projectluma.Beam1", "/org/projectluma/Beam1", "org.projectluma.Beam1.Receiver").await.map_err(e)?;
+    let none: HashMap<String, OwnedValue> = HashMap::new();
+    match args[0].as_str() {
+        "screens" => {
+            p.call::<_, _, ()>("StartDiscovery", &(none.clone(),)).await.map_err(e)?;
+            let secs = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(3u64);
+            tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+            let (list,): (Vec<HashMap<String, OwnedValue>>,) = p.call("GetScreens", &()).await.map_err(e)?;
+            for d in &list {
+                println!("{}", show(d));
+            }
+        }
+        "probe" => {
+            let (d,): (HashMap<String, OwnedValue>,) = p.call("ProbeScreen", &(arg(1)?, true)).await.map_err(e)?;
+            println!("{}", show(&d));
+        }
+        "cast" => {
+            // cast <screen> <mode> [route|-] [key=value ...]: true/false are booleans, digits u32, else strings.
+            // `code` is always a string: room codes are digits and may start with 0.
+            let mut o = HashMap::new();
+            if let Some(route) = args.get(3).filter(|r| r.as_str() != "-" && !r.contains('=')) {
+                o.insert("route".to_string(), OwnedValue::from(zbus::zvariant::Str::from(route.clone())));
+            }
+            for kv in args.iter().skip(3) {
+                let Some((k, v)) = kv.split_once('=') else { continue };
+                let v = match v {
+                    s if k == "code" => OwnedValue::from(zbus::zvariant::Str::from(s.to_string())),
+                    "true" => OwnedValue::from(true),
+                    "false" => OwnedValue::from(false),
+                    n if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => OwnedValue::from(n.parse::<u32>().map_err(|x| x.to_string())?),
+                    s => OwnedValue::from(zbus::zvariant::Str::from(s.to_string())),
+                };
+                o.insert(k.to_string(), v);
+            }
+            let (path,): (zbus::zvariant::OwnedObjectPath,) = p.call("Cast", &(arg(1)?, arg(2)?, o)).await.map_err(e)?;
+            println!("{}", path.as_str());
+            let s = zbus::Proxy::new(conn, "org.projectluma.Beam1", path.clone(), "org.projectluma.Beam1.Session").await.map_err(e)?;
+            let mut states = s.receive_signal("StateChanged").await.map_err(e)?;
+            loop {
+                tokio::select! {
+                    m = states.next() => {
+                        let Some(m) = m else { break };
+                        let (state, reason): (String, String) = m.body().deserialize().map_err(e)?;
+                        println!("{state} {reason}");
+                        if state == "ended" {
+                            break;
+                        }
+                    }
+                    _ = tokio::signal::ctrl_c() => {
+                        s.call::<_, _, ()>("Stop", &()).await.map_err(e)?;
+                    }
+                }
+            }
+        }
+        "code" => {
+            let path = zbus::zvariant::OwnedObjectPath::try_from(arg(1)?).map_err(|x| x.to_string())?;
+            let s = zbus::Proxy::new(conn, "org.projectluma.Beam1", path, "org.projectluma.Beam1.Session").await.map_err(e)?;
+            s.call::<_, _, ()>("SubmitCode", &(arg(2)?,)).await.map_err(e)?;
+        }
+        "stop" => {
+            let path = zbus::zvariant::OwnedObjectPath::try_from(arg(1)?).map_err(|x| x.to_string())?;
+            let s = zbus::Proxy::new(conn, "org.projectluma.Beam1", path, "org.projectluma.Beam1.Session").await.map_err(e)?;
+            s.call::<_, _, ()>("Stop", &()).await.map_err(e)?;
+        }
+        "receiver" => {
+            let on = |i: usize| -> Result<bool, String> { Ok(arg(i)? == "on") };
+            match arg(1)?.as_str() {
+                "on" | "off" => r.call::<_, _, ()>("SetEnabled", &(on(1)?,)).await.map_err(e)?,
+                "room-mode" => r.call::<_, _, ()>("SetRoomMode", &(on(2)?,)).await.map_err(e)?,
+                "code" => r.call::<_, _, ()>("SetRoomCodeRequired", &(on(2)?,)).await.map_err(e)?,
+                "new-code" => println!("{}", r.call::<_, _, String>("NewRoomCode", &()).await.map_err(e)?),
+                _ => return Err(USAGE.into()),
+            }
+        }
+        "requests" => {
+            let (list,): (Vec<HashMap<String, OwnedValue>>,) = r.call("GetPendingRequests", &()).await.map_err(e)?;
+            for d in &list {
+                println!("{}", show(d));
+            }
+        }
+        "respond" => r.call::<_, _, ()>("Respond", &(arg(1)?, arg(2)?, none)).await.map_err(e)?,
         _ => return Err(USAGE.into()),
     }
     Ok(())

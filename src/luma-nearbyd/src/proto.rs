@@ -7,9 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const STREAM_CONTROL: u8 = 0x01;
 pub const STREAM_PAIRING: u8 = 0x02;
-#[allow(dead_code)] // Beam sessions
 pub const STREAM_BEAM_CONTROL: u8 = 0x10;
-#[allow(dead_code)] // Beam sessions
 pub const STREAM_BEAM_RELIABLE: u8 = 0x11;
 
 /// Largest message accepted on any stream.
@@ -41,6 +39,11 @@ pub enum Msg {
         token_key: Vec<u8>,
     },
     PairResult { outcome: String },
+    /// Sender to receiver on a STREAM_BEAM_CONTROL stream; repeated with a code after `needs-code`.
+    BeamRequest { mode: String, audio: bool, input: bool, code: String },
+    /// `waiting` (approval asked), then `accepted`, or `needs-code` | `wrong-code` | `declined` | `busy` |
+    /// `receiver-off` | `unsupported`.
+    BeamReply { outcome: String },
 }
 
 /// CBOR byte strings for `Vec<u8>` (serde's default would be an array of integers).

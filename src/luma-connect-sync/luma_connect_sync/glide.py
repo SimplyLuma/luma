@@ -97,7 +97,8 @@ FORMAT = 1
 
 
 # Domain-separated from camera.py's records: the same record name in another zone never opens here.
-# Another zone that reuses these offers (hop.py) passes its own domain, so one zone's record never opens in another.
+# Another zone that reuses these offers (hop.py, nearby.py) passes its own domain, so one zone's record never opens in
+# another. Every zone's domain is distinct and none ends in "-key" or "-sig", so no two zones share a label.
 DOMAIN = "luma-glide"
 
 
@@ -147,8 +148,11 @@ def unseal(record, name: str, *, account: str, reader: str, private, members: di
     if not wrapped:
         raise CryptoError("this Glide offer was not shared with this device")
     taken = int(record["taken"])
-    key = SUITE.decrypt(unb64(wrapped), private, _info(account, name, reader, taken, domain))
-    payload = json.loads(sodium.decrypt(key, unb64(record["nonce"]), unb64(record["sealed"]), _aad(account, name, writer, taken, domain)))
+    try:
+        key = SUITE.decrypt(unb64(wrapped), private, _info(account, name, reader, taken, domain))
+        payload = json.loads(sodium.decrypt(key, unb64(record["nonce"]), unb64(record["sealed"]), _aad(account, name, writer, taken, domain)))
+    except Exception as error:  # noqa: BLE001 - any failure to open is the same answer (another zone's record, tampering)
+        raise CryptoError("this Glide offer does not open here") from error
     if payload.get("taken") != taken:
         raise CryptoError("a Glide offer that does not match its payload")
     return payload
@@ -157,6 +161,7 @@ def unseal(record, name: str, *, account: str, reader: str, private, members: di
 class Glide:
     ZONE = ZONE
     DOMAIN = DOMAIN
+    EXTRA: dict = {}                       # more keys an offer carries: field -> its length in bytes
 
     def __init__(self, engine, account, device: str, devices, *, networks=camera.local_networks, name=display_name) -> None:
         self.engine = engine
@@ -176,10 +181,12 @@ class Glide:
         return {device: unb64(keys["box"]) for device, keys in self.account.members().items()
                 if device != self.device and device in listed}
 
-    def publish(self, port: int, key: bytes) -> str:
+    def publish(self, port: int, key: bytes, **extra: bytes) -> str:
         """luma-glide is listening on ``port`` with ``key``: offer it to the account's other devices."""
         if not 0 < port < 65536 or len(key) != 32:
             raise ValueError("a Glide offer needs a port and a 32-byte key")
+        if set(extra) != set(self.EXTRA) or any(len(v) != self.EXTRA[k] for k, v in extra.items()):
+            raise ValueError(f"this offer needs {sorted(self.EXTRA)}")
         with self.lock:
             readers = self._readers()
             if not readers:
@@ -188,7 +195,8 @@ class Glide:
             connect_name = str(mine.get("name") or "")
             payload = {"device": self.device, "name": self.name(connect_name), "connect_name": connect_name,
                        "class": mine.get("class", "computer"),
-                       "addresses": [str(n.ip) for n in self.networks()][:MAX_ADDRESSES], "port": int(port), "key": b64(key)}
+                       "addresses": [str(n.ip) for n in self.networks()][:MAX_ADDRESSES], "port": int(port), "key": b64(key),
+                       **{k: b64(v) for k, v in sorted(extra.items())}}
             # luma-glide asks again whenever this device's addresses change: the same offer with more than half its
             # lifetime left is not written again (no Hub write, no wake on every other device).
             what = (tuple(sorted(readers)), json.dumps(payload, sort_keys=True))
@@ -230,7 +238,11 @@ class Glide:
                                      private=self.account.keys().box, members=members, domain=self.DOMAIN)
                 except (CryptoError, ValueError, KeyError):
                     continue
-                if payload.get("device") != device or len(unb64(payload.get("key", ""))) != 32:
+                try:
+                    extra = {k: payload[k] for k in self.EXTRA if len(unb64(payload[k])) == self.EXTRA[k]}
+                except (KeyError, ValueError, TypeError):
+                    continue
+                if payload.get("device") != device or len(unb64(payload.get("key", ""))) != 32 or len(extra) != len(self.EXTRA):
                     continue
                 cls = listed[device].get("class", payload.get("class", "computer"))
                 # The Hub's name is current (a rename shows at once), unless it is still the one the offer replaced
@@ -241,7 +253,7 @@ class Glide:
                 addresses = [str(a) for a in payload.get("addresses", [])][:MAX_ADDRESSES]
                 out.append({"device": device, "name": name or device,
                             "class": cls if cls in CLASSES else "computer", "addresses": addresses,
-                            "port": int(payload.get("port", 0)), "key": payload["key"], "expires": int(record["expires"]),
+                            "port": int(payload.get("port", 0)), "key": payload["key"], **extra, "expires": int(record["expires"]),
                             "same_network": camera.on_my_networks(addresses, networks)})
             now = time.time()
             return sorted((p for p in out if p["expires"] > now), key=lambda p: p["name"].lower())

@@ -15,6 +15,9 @@ struct File {
     instance: String,
     port: u16,
     txt: BTreeMap<String, String>,
+    /// Bring-up across machines: a record copied from another host names that host (default 127.0.0.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<std::net::IpAddr>,
 }
 
 pub struct Dir {
@@ -35,7 +38,7 @@ impl Dir {
             let _ = std::fs::remove_file(self.path.join(format!("{old}.json")));
         }
         if let Some(a) = advert {
-            let file = File { instance: a.instance.clone(), port: a.port, txt: a.txt.clone() };
+            let file = File { instance: a.instance.clone(), port: a.port, txt: a.txt.clone(), host: None };
             let tmp = self.path.join(format!(".{}.tmp", a.instance));
             std::fs::write(&tmp, serde_json::to_vec(&file)?)?;
             std::fs::rename(tmp, self.path.join(format!("{}.json", a.instance)))?;
@@ -70,7 +73,7 @@ impl Dir {
                         let Ok(f) = serde_json::from_slice::<File>(&bytes) else { continue };
                         now.insert(f.instance.clone());
                         if !seen.contains(&f.instance) {
-                            let addrs = vec![format!("127.0.0.1:{}", f.port).parse().expect("address")];
+                            let addrs = vec![std::net::SocketAddr::new(f.host.unwrap_or(std::net::Ipv4Addr::LOCALHOST.into()), f.port)];
                             let _ = events.send(Event::Found(Record { instance: f.instance, addrs, txt: f.txt }));
                         }
                     }

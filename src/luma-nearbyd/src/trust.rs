@@ -156,8 +156,6 @@ impl TrustStore {
         Ok(removed)
     }
 
-    // Fed by Connect Sync's nearby offers (next step); exercised by the tests now.
-    #[allow(dead_code)]
     /// Replace every "connect-sync" entry with the current member offers. A device that left the account
     /// stops being "mine" here.
     pub fn replace_mine(&mut self, members: Vec<Peer>) -> std::io::Result<()> {

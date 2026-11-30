@@ -40,6 +40,11 @@ Modes=mirror;media
   `Exec` (checked through `/proc/<pid>/exe` of the connection's credentials) and the
   descriptor is in `/usr/share` (or `/etc/luma-nearbyd/routes` for root-installed local routes).
   Route-host calls from any other process get `PermissionDenied`.
+  An interpreted route (`python3` or `gjs` running the `Exec` script as its first
+  non-option argument) passes the same check. Descriptors with a `BusName` outside
+  `org.projectluma.Beam1.Route.`, a relative `Exec`, or `Name=beam` are ignored (`beam` is
+  built into luma-nearbyd). `LUMA_NEARBYD_ROUTES=<dir>` in the service's own environment
+  replaces both descriptor directories (tests).
 - A route that loses its bus name ends its casts (`route-error`); luma-nearbyd restarts it
   with backoff (1 s, 5 s, 30 s, then on the next discovery).
 
@@ -81,7 +86,10 @@ Two route entries are the same screen when they share a strong identifier, or sh
 protocol words such as "(AirPlay)", "[TV]"). luma-nearbyd keeps the merge and its
 `scr-` id in its cache so a screen keeps its id and preferences across restarts. A route
 must report every identifier it knows; wrong merges are worse than duplicates, so a route
-never invents an identifier from a name.
+never invents an identifier from a name. `nearby:` identifiers are dropped from plug-in routes'
+entries: only the built-in `beam` route, which has the verified key, claims a Luma device.
+An entry that shares strong identifiers with two screens merges them; the older id stays.
+Screens unseen for 90 days leave the cache unless pinned.
 
 ## 4. Capability probes and route choice
 
