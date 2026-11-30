@@ -1,0 +1,207 @@
+From: Project Luma
+Subject: [PATCH] lumaui: a panel opened deeper than its page stays up
+
+A page shown as its GNOME panel becomes the LumaUI page once its owners
+report (model_changed). That swap only looked at Settings' own navigation
+view, not at the panel's, so it also replaced pages opened inside the panel:
+- a panel opened with parameters (`gnome-control-center display cast` before
+  0121, a device, a subpage) is pinned: its page is the caller's;
+- a subpage past the one Settings opened the panel on, pushed by the panel
+  or the person, keeps the panel up.
+Test: /settings/window/panel-deeper-stays.
+
+diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
+index b260c9d..7c3a67b 100644
+--- a/shell/cc-luma-shell.c
++++ b/shell/cc-luma-shell.c
+@@ -23,7 +23,8 @@ struct _CcLumaShell
+   CcPanel *active_panel;
+   char *page;
+   char *panel_id;
+-  gboolean pinned; /* a delegated action keeps the GNOME panel up */
++  gboolean pinned; /* a delegated action, or a panel opened with parameters, keeps the GNOME panel up */
++  AdwNavigationPage *panel_entry; /* the panel's subpage as Settings opened it (weak) */
+   CcLumaShellPageFunc handler;
+   gpointer handler_data;
+   CcLumaViewListFunc list_handler;
+@@ -241,6 +242,7 @@ show_panel (CcLumaShell *self, const char *panel, const char *page, GVariant *pa
+   /* The LumaUI title row holds the window controls; panels' own bars don't repeat them. */
+   g_signal_connect (loaded, "map", G_CALLBACK (hide_title_buttons), NULL);
+   g_set_object (&self->active_panel, loaded);
++  g_set_weak_pointer (&self->panel_entry, cc_panel_get_visible_subpage (loaded));
+   g_object_notify (G_OBJECT (self), "active-panel");
+   g_free (self->panel_id);
+   self->panel_id = g_strdup (panel);
+@@ -317,11 +319,15 @@ shell_set_active_panel_from_id (CcShell *shell, const char *id, GVariant *parame
+           return show_panel (self, "system", "sync", NULL, error);
+         }
+     }
+-  /* A panel asked for with parameters (a device, a subpage) is the panel's. */
++  /* A panel asked for with parameters (a device, a subpage) is the panel's, and stays up
++   * when the page's owners report later (model_changed). */
+   if (page && !has_parameters && cc_luma_live_page_ready (self->model, page) && show_view (self, page))
+     return TRUE;
+-  return show_panel (self, cc_luma_shell_panel_for_page (page) ? cc_luma_shell_panel_for_page (page) : id,
+-                     page, parameters, error);
++  if (!show_panel (self, cc_luma_shell_panel_for_page (page) ? cc_luma_shell_panel_for_page (page) : id,
++                   page, parameters, error))
++    return FALSE;
++  self->pinned = has_parameters;
++  return TRUE;
+ }
+ 
+ static GtkWidget *
+@@ -355,6 +361,7 @@ static void
+ cc_luma_shell_dispose (GObject *object)
+ {
+   CcLumaShell *self = CC_LUMA_SHELL (object);
++  g_clear_weak_pointer (&self->panel_entry);
+   g_clear_object (&self->active_panel);
+   g_clear_object (&self->model);
+   g_clear_pointer (&self->page, g_free);
+@@ -428,6 +435,12 @@ model_changed (CcLumaShell *self)
+   if (adw_navigation_view_get_previous_page (ADW_NAVIGATION_VIEW (self->panels),
+         adw_navigation_view_get_visible_page (ADW_NAVIGATION_VIEW (self->panels))) != NULL)
+     return;
++  /* ...or inside the panel: a subpage past the one Settings opened it on (Displays › Cast). */
++  AdwNavigationPage *sub = self->active_panel ? cc_panel_get_visible_subpage (self->active_panel) : NULL;
++  GtkWidget *inner = sub ? gtk_widget_get_ancestor (GTK_WIDGET (sub), ADW_TYPE_NAVIGATION_VIEW) : NULL;
++  if (sub && sub != self->panel_entry && inner &&
++      adw_navigation_view_get_previous_page (ADW_NAVIGATION_VIEW (inner), sub) != NULL)
++    return;
+   if (cc_luma_live_page_ready (self->model, self->page))
+     {
+       g_autofree char *page = g_strdup (self->page);
+diff --git a/shell/test-luma-window.c b/shell/test-luma-window.c
+index 0a4e8f0..41d41d5 100644
+--- a/shell/test-luma-window.c
++++ b/shell/test-luma-window.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+-/* Settings' window on a computer at phone width: the list first, as on a phone; wider, the two panes. */
++/* Settings' window on a computer at phone width: the list first, as on a phone; wider, the two panes.
++ * A GNOME panel opened deeper than its page, by parameters or by the person, stays when the page's owners report. */
+ #include "config.h"
+ #include <adwaita.h>
+ #include <luma-ui.h>
+@@ -7,6 +8,8 @@
+ #include "cc-luma-shell.h"
+ #include "cc-luma-view.h"
+ #include "cc-luma-window.h"
++#include "cc-panel.h"
++#include "cc-shell.h"
+ 
+ static gboolean done (gpointer data) { *(gboolean *) data = TRUE; return G_SOURCE_REMOVE; }
+ static void wait_ms (guint ms)
+@@ -139,6 +142,103 @@ static void narrow_computer (void)
+   wait_ms (100);
+ }
+ 
++/* Live: the page's owners report when `ready` turns on; each report is a model change. */
++static gboolean ready_when (CcLumaFixture *model, const char *page, gpointer data) { return *(gboolean *) data; }
++
++static const char *showing (GtkWidget *shell)
++{
++  return gtk_stack_get_visible_child_name (GTK_STACK (adw_bin_get_child (ADW_BIN (shell))));
++}
++
++static const char *panel_subpage (GtkWidget *shell)
++{
++  CcPanel *panel = cc_shell_get_active_panel (CC_SHELL (shell));
++  g_assert_nonnull (panel);
++  return adw_navigation_page_get_tag (cc_panel_get_visible_subpage (panel));
++}
++
++static GtkWidget *live_shell (CcLumaFixture **model, gboolean *ready, GtkWidget **window)
++{
++  g_autoptr (JsonParser) parser = json_parser_new ();
++  g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++  *model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++  cc_luma_fixture_set_page_ready_func (*model, ready_when, ready);
++  GtkWidget *shell = cc_luma_shell_new (*model, NULL);
++  *window = gtk_window_new ();
++  gtk_window_set_default_size (GTK_WINDOW (*window), 1180, 844);
++  gtk_window_set_child (GTK_WINDOW (*window), shell);
++  gtk_window_present (GTK_WINDOW (*window));
++  wait_ms (200);
++  return shell;
++}
++
++static void report (CcLumaFixture *model)
++{
++  for (guint i = 0; i < 3; i++)
++    {
++      cc_luma_fixture_changed (model);
++      wait_ms (100);
++    }
++}
++
++static void push_inner (GtkWidget *shell)
++{
++  /* What Displays does for `display cast` on idle (0016), or a row the person picks. */
++  cc_panel_push_subpage (cc_shell_get_active_panel (CC_SHELL (shell)),
++                         g_object_new (ADW_TYPE_NAVIGATION_PAGE, "tag", "inner", "title", "Inner",
++                                       "child", gtk_label_new ("Inner"), NULL));
++  wait_ms (200);
++  g_assert_cmpstr (panel_subpage (shell), ==, "inner");
++}
++
++static void panel_deeper_stays (void)
++{
++  g_autoptr (GError) error = NULL;
++  CcLumaFixture *model;
++  GtkWidget *window;
++  gboolean ready = FALSE;
++  GtkWidget *shell = live_shell (&model, &ready, &window);
++
++  /* Its page's panel while the owners haven't reported; the LumaUI page once they have. */
++  cc_luma_shell_go (CC_LUMA_SHELL (shell), "search");
++  wait_ms (200);
++  g_assert_cmpstr (showing (shell), ==, "panel");
++  ready = TRUE;
++  report (model);
++  g_assert_cmpstr (showing (shell), ==, "view");
++  g_assert_cmpstr (cc_luma_shell_get_page (CC_LUMA_SHELL (shell)), ==, "search");
++
++  /* Opened with parameters: the panel is the caller's, before and after it pushes its inner page. */
++  ready = FALSE;
++  g_autoptr (GVariant) params = g_variant_ref_sink (g_variant_new_parsed ("[<@a{sv} {}>]"));
++  g_assert_true (cc_shell_set_active_panel_from_id (CC_SHELL (shell), "search", params, &error));
++  g_assert_no_error (error);
++  wait_ms (200);
++  g_assert_cmpstr (showing (shell), ==, "panel");
++  ready = TRUE;
++  report (model);
++  g_assert_cmpstr (showing (shell), ==, "panel");
++  push_inner (shell);
++  report (model);
++  g_assert_cmpstr (showing (shell), ==, "panel");
++  g_assert_cmpstr (panel_subpage (shell), ==, "inner");
++
++  /* Opened on its page, then deeper inside the panel: that page stays too. */
++  ready = FALSE;
++  cc_luma_shell_go (CC_LUMA_SHELL (shell), "search");
++  wait_ms (200);
++  g_assert_cmpstr (showing (shell), ==, "panel");
++  push_inner (shell);
++  ready = TRUE;
++  report (model);
++  g_assert_cmpstr (showing (shell), ==, "panel");
++  g_assert_cmpstr (panel_subpage (shell), ==, "inner");
++
++  gtk_window_destroy (GTK_WINDOW (window));
++  wait_ms (100);
++  g_object_unref (model);
++}
++
+ int main (int argc, char **argv)
+ {
+   g_test_init (&argc, &argv, NULL);
+@@ -150,6 +250,7 @@ int main (int argc, char **argv)
+   g_assert_true (g_application_register (G_APPLICATION (app), NULL, NULL));
+   luma_init ();
+   g_test_add_func ("/settings/window/narrow-computer", narrow_computer);
++  g_test_add_func ("/settings/window/panel-deeper-stays", panel_deeper_stays);
+   int status = g_test_run ();
+   g_object_unref (app);
+   return status;
