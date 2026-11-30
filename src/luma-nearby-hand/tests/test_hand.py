@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from luma_nearby_hand.hand import Receiver, Sender, State, safe_name
-from luma_nearby_hand.transport import Identity, TlsTransport
+from luma_nearby_hand.transport import Identity, Stream, TlsTransport
 
 
 def node(tmp: Path, name: str, answer="accept", reach="everyone", serve=True):
@@ -43,6 +43,45 @@ def test_send_files_text_link_and_folder(tmp_path):
     assert (out / "dir" / "sub" / "a.txt").read_text() == "hi"
     assert asked and asked[0][1]["verified"] is False  # Everyone always asks, unverified
     assert "hello" in notes[0][1] and "not verified" in notes[0][0]
+
+
+def test_control_stream_not_closed_under_its_reader(tmp_path, monkeypatch):
+    # The receiver's control reader waits for the sender's bye. Closing the stream while that thread still
+    # reads it frees the fd number: the next open() (the landed file) reuses it and the reader's TLS read
+    # takes a 5-byte record header out of that file. Hold the bye back so the window is always open.
+    _, rtr, recv, _, _ = node(tmp_path, "r")
+    st, str_, _, _, _ = node(tmp_path, "s", serve=False)
+    reading, closed_while_read, closed = set(), [], threading.Event()
+    read_control, close, send = Receiver.read_control, Stream.close, Stream.send
+
+    def tracked_read(self, s, *args):
+        reading.add(id(s))
+        try:
+            return read_control(self, s, *args)
+        finally:
+            reading.discard(id(s))
+
+    def tracked_close(self):
+        if id(self) in reading:
+            closed_while_read.append(self.kind)
+        if self.kind == "C" and self.sock.getsockname()[1] == rtr.port:
+            closed.set()
+        close(self)
+
+    def late_bye(self, obj):
+        if obj.get("t") == "bye":
+            closed.wait(1)
+        send(self, obj)
+
+    monkeypatch.setattr(Receiver, "read_control", tracked_read)
+    monkeypatch.setattr(Stream, "close", tracked_close)
+    monkeypatch.setattr(Stream, "send", late_bye)
+    f = tmp_path / "f.bin"
+    f.write_bytes(bytes(range(256)) * 100)
+    assert Sender(st, str_).send(("127.0.0.1", rtr.port), rtr.ident.id, [str(f)])["outcome"] == "sent"
+    assert closed.wait(5)
+    assert closed_while_read == []
+    assert (tmp_path / "r" / "Downloads" / "f.bin").read_bytes() == f.read_bytes()
 
 
 def test_block_then_refused(tmp_path):
