@@ -65,7 +65,7 @@ index 0000000..1cf8099
 +</svg>
 diff --git a/data/theme/luma-beam.css b/data/theme/luma-beam.css
 new file mode 100644
-index 0000000..8fe48ce
+index 0000000..0b13e59
 --- /dev/null
 +++ b/data/theme/luma-beam.css
 @@ -0,0 +1,219 @@
@@ -238,7 +238,7 @@ index 0000000..8fe48ce
 +#luma-beam.luma-surface-light .luma-bm-pop-title, #luma-beam.luma-surface-glass .luma-bm-pop-title { color: #16191d; }
 +
 +/* ── the Beam island (shelf island 'beam'): a live island ── */
-+.luma-bm-island { spacing: 10px; padding: 0 10px 0 0; }
++.luma-bm-island { spacing: 10px; padding: 0; }
 +.luma-bm-hit { padding: 0 10px 0 0; border-radius: 11px; }
 +.luma-bm-hit:hover { background-color: rgba(255,255,255,.075); }
 +.luma-bm-hit:active { background-color: rgba(255,255,255,.13); }
@@ -1392,7 +1392,7 @@ index 0000000..413a416
 +}
 diff --git a/js/ui/lumaBeamPanel.js b/js/ui/lumaBeamPanel.js
 new file mode 100644
-index 0000000..c84d6c1
+index 0000000..b20c706
 --- /dev/null
 +++ b/js/ui/lumaBeamPanel.js
 @@ -0,0 +1,959 @@
@@ -2199,7 +2199,7 @@ index 0000000..c84d6c1
 +            else
 +                s?.pause();
 +        });
-+        this._stop = roundButton('lumaui-square-filled-symbolic', _('Stop'), () => this._beam.sender?.stop(),
++        this._stop = roundButton('lumaui-square-symbolic', _('Stop'), () => this._beam.sender?.stop(),
 +            'luma-bm-round-stop');
 +        controls.add_child(this._pause);
 +        controls.add_child(this._stop);
@@ -2294,7 +2294,7 @@ index 0000000..c84d6c1
 +    box.add_child(text);
 +    box.add_child(roundButton(paused ? 'lumaui-play-filled-symbolic' : 'lumaui-pause-filled-symbolic',
 +        paused ? _('Resume') : _('Pause'), () => (paused ? session.resume() : session.pause()), 'luma-bm-ban-button'));
-+    box.add_child(roundButton('lumaui-square-filled-symbolic', _('Stop'), () => session.stop(),
++    box.add_child(roundButton('lumaui-square-symbolic', _('Stop'), () => session.stop(),
 +        'luma-bm-ban-button luma-bm-round-stop'));
 +    return box;
 +}
