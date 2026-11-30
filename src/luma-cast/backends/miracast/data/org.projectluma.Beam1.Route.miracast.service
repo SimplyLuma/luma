@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Beam1.Route.miracast
+Exec=/usr/libexec/luma-cast/luma-cast-route-miracast
+SystemdService=luma-nearby-route-miracast.service

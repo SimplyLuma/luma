@@ -94,7 +94,7 @@ ln -s luma-cast-backend-dlna.service %{buildroot}%{_userunitdir}/luma-nearby-rou
 cd dlna
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m pytest -q -p no:cacheprovider tests/test_dlna.py
 cd ../common
-PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m pytest -q -p no:cacheprovider tests/test_route.py
+PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m pytest -q -p no:cacheprovider tests/test_route.py tests/test_coreroute.py
 
 %files
 %license LICENSES/MPL-2.0.txt
@@ -120,6 +120,12 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m pytest -q -p no:cachepro
 %{python3_sitelib}/luma_cast_backend/
 
 %changelog
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- luma-cast-backend-common: coreroute serves a Beam route through the
+  luma-cast core for backends only the core may call (luma-cast-miracast);
+  route casts name the core endpoint by backend; routes without media casts
+  refuse them
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.3
 - luma-cast-backend-common: Probe() support for capability probes (on_probe,
   timeout, probe-ms) and netprobe (HTTP, SSDP helpers)

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Beam route descriptor (docs/beam/routes.md section 1), installed to /usr/share/luma-nearbyd/routes/.
+# The Miracast backend answers only the luma-cast core, so this route is served
+# through the core (luma_cast_backend.coreroute).
+[Route]
+Name=ms-mice
+BusName=org.projectluma.Beam1.Route.ms-mice
+Exec=/usr/libexec/luma-cast/luma-cast-route-ms-mice
+Direction=out
+Class=native
+Priority=20
+Protocols=ms-mice
+Modes=mirror;extend;window

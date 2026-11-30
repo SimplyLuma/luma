@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Beam1.Route.ms-mice
+Exec=/usr/libexec/luma-cast/luma-cast-route-ms-mice
+SystemdService=luma-nearby-route-ms-mice.service

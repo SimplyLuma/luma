@@ -307,7 +307,11 @@ class RouteAdapter:
         if cast.subscription and self.connection:
             self.connection.signal_unsubscribe(cast.subscription)
             cast.subscription = 0
-        GLib.timeout_add_seconds(5, lambda: (self.casts.pop(cast.cast_id, None), False)[1])
+        def drop() -> bool:
+            self.casts.pop(cast.cast_id, None)
+            self.backend._arm_idle_exit()
+            return False
+        GLib.timeout_add_seconds(5, drop)
 
     def start(self, endpoint_id: str, mode: str, options: Dict[str, Any]) -> str:
         if not self.backend.available:
@@ -315,6 +319,8 @@ class RouteAdapter:
         if endpoint_id not in self.backend.endpoints:
             raise RouteError("NotFound", f"unknown endpoint {endpoint_id}")
         cast = Cast(f"{self.name}-{next(self._ids)}", endpoint_id, mode)
+        if mode == "media" and not getattr(self.backend, "media", True):
+            raise RouteError("NotSupported", f"{self.name} cannot {mode}")
         if mode == "media":
             uri = str(options.get("uri") or "")
             if not uri:
@@ -358,7 +364,8 @@ class RouteAdapter:
 
     # streaming: through the luma-cast core
     def _start_core(self, cast: Cast, options: Dict[str, Any]) -> None:
-        core = {"endpoint": GLib.Variant("s", f"{self.name}/{cast.endpoint_id}"),
+        # The core names endpoints by backend: ms-mice is an endpoint of the miracast backend.
+        core = {"endpoint": GLib.Variant("s", f"{self.backend.name}/{cast.endpoint_id}"),
                 "source": GLib.Variant("s", CORE_SOURCES[cast.mode]),
                 "audio": GLib.Variant("s", "receiver" if options.get("audio", True) else "local")}
         if options.get("monitor"):

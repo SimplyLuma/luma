@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Project Luma contributors
+[Unit]
+Description=Luma Beam route: Miracast over Wi-Fi Direct
+Documentation=file:///usr/share/doc/luma-cast-miracast/README.md
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Beam1.Route.miracast
+ExecStart=/usr/libexec/luma-cast/luma-cast-route-miracast
+Slice=luma-background-essential.slice
+# luma-nearbyd restarts routes (docs/beam/routes.md section 1).
+Restart=no
+# Sandbox (docs/beam/routes.md section 5): the route talks only to the luma-cast
+# core and luma-nearbyd over the session bus and reads no files.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
