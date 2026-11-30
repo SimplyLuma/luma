@@ -360,10 +360,10 @@ index bd9e0e1..790e511 100644
     * reopening (20260930T230745-dp15-heads2-mirror-keep), Join from mirror
 diff --git a/shell/cc-luma-view-nearby.c b/shell/cc-luma-view-nearby.c
 new file mode 100644
-index 0000000..e13290d
+index 0000000..7f0b9b0
 --- /dev/null
 +++ b/shell/cc-luma-view-nearby.c
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,208 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Settings › Nearby (ADR-059; design-center mockups/nearby/settings.html): who can see this device,
 + * receiving (Ask before receiving, where files go), other devices (the bridges), devices you saved,
@@ -444,18 +444,26 @@ index 0000000..e13290d
 +  return "smartphone";
 +}
 +
-+static GtkWidget *nav_value (View *v, GtkBox *card, const char *icon, const char *title, const char *subtitle,
-+                             const char *value, GCallback callback)
++/* The mockup's navigation trail: value (.val) and chevron (.go), 8 px apart as .cfc's gap. */
++static GtkWidget *nav_trail (const char *value)
 +{
-+  GtkWidget *trail = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
++  GtkWidget *trail = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
++  GtkWidget *go = cf_chevron ();
 +  if (value && *value)
 +    {
 +      GtkWidget *l = cf_value (value, FALSE);
 +      gtk_widget_add_css_class (l, "nb-val");
 +      gtk_box_append (GTK_BOX (trail), l);
 +    }
-+  gtk_box_append (GTK_BOX (trail), cf_chevron ());
-+  GtkWidget *row = cf_row (card, cf_lead_icon (icon), title, subtitle, trail, TRUE);
++  gtk_widget_add_css_class (go, "nb-go");
++  gtk_box_append (GTK_BOX (trail), go);
++  return trail;
++}
++
++static GtkWidget *nav_value (View *v, GtkBox *card, const char *icon, const char *title, const char *subtitle,
++                             const char *value, GCallback callback)
++{
++  GtkWidget *row = cf_row (card, cf_lead_icon (icon), title, subtitle, nav_trail (value), TRUE);
 +  cc_luma_view_bind_command (v, row, callback);
 +  return row;
 +}
@@ -503,8 +511,8 @@ index 0000000..e13290d
 +      g_autofree char *found = g_strdup_printf ("They can find this %s when it’s set to Contacts or Everyone", device);
 +      card = cf_group (v, "Other devices", NULL);
 +      cf_sw (v, card, "nearbyBridges", "Phones and computers that aren’t Luma", found, cf_lead_icon ("smartphone"));
-+      GtkWidget *more = cf_sw (v, card, "nearbyExperimental", "More phones and tablets (experimental)", "Works with some Wi-Fi chips, and only with Everyone", cf_lead_icon ("sparkles"));
-+      if (!everyone) gtk_widget_set_sensitive (more, FALSE);
++      /* settable at any reach: the bridge runs only while reach is Everyone, as its line says */
++      cf_sw (v, card, "nearbyExperimental", "More phones and tablets (experimental)", "Works with some Wi-Fi chips, and only with Everyone", cf_lead_icon ("sparkles"));
 +    }
 +
 +  card = cf_group (v, "Devices you saved", NULL);
@@ -538,7 +546,9 @@ index 0000000..e13290d
 +  JsonArray *blocked = devices (v, "blocked");
 +  guint n = blocked ? json_array_get_length (blocked) : 0;
 +  g_autofree char *count = n ? g_strdup_printf (n == 1 ? "%u device" : "%u devices", n) : NULL;
-+  cf_nv (v, card, "nearby-blocked", "Blocked", NULL, count ? count : "None", cf_lead_icon ("ban"));
++  GtkWidget *row = cf_row (card, cf_lead_icon ("ban"), "Blocked", NULL, nav_trail (count ? count : "None"), TRUE);
++  gtk_widget_set_name (row, "cf-go-nearby-blocked");
++  cc_luma_view_bind_navigation (v, row, "nearby-blocked");
 +}
 +
 +static void blocked_page (View *v)
@@ -622,17 +632,18 @@ index a737d9c..6aac39c 100644
    { "home-screen", "Home Screen", "layout-grid" },
    { "shelf", "Dash", "panel-bottom" },
 diff --git a/shell/luma-settings-devices.css b/shell/luma-settings-devices.css
-index 6fb40ea..34e4e71 100644
+index 6fb40ea..29f7d3b 100644
 --- a/shell/luma-settings-devices.css
 +++ b/shell/luma-settings-devices.css
-@@ -128,3 +128,7 @@ button.cf-keys.edit { padding: 0 12px; background: alpha(@luma_accent, 0.2); col
+@@ -128,3 +128,8 @@ button.cf-keys.edit { padding: 0 12px; background: alpha(@luma_accent, 0.2); col
  button.bm-pin { min-width: 28px; min-height: 28px; padding: 0; border-radius: 8px; color: @luma_muted; }
  button.bm-pin image { -gtk-icon-size: 16px; }
  button.bm-pin.on { background: none; color: oklch(from @luma_accent 0.72 0.12 h); }
 +
 +/* Settings › Nearby (design-center mockups/nearby/settings.html .cfc .pk, .val) */
 +.nb-check { min-width: 16px; min-height: 16px; -gtk-icon-size: 16px; color: oklch(from @luma_accent 0.74 0.11 h); }
-+.nb-val { font-size: 12.5px; opacity: 0.62; margin-right: 4px; }
++.nb-val { font-size: 12.5px; color: @luma_ink; opacity: 0.62; margin-right: 4px; }
++.nb-go { -gtk-icon-size: 16px; color: @luma_ink; opacity: 0.5; }
 diff --git a/shell/luma-settings-structure.json b/shell/luma-settings-structure.json
 index abde8a8..b553599 100644
 --- a/shell/luma-settings-structure.json

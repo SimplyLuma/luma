@@ -1401,7 +1401,8 @@
         [
           "wifi",
           "network",
-          "bluetooth"
+          "bluetooth",
+          "nearby"
         ]
       ],
       [
