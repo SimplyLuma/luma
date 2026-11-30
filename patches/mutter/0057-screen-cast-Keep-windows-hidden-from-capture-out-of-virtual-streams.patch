@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Mon, 30 Nov 2026 00:39:34 -0500
+Subject: [PATCH] screen-cast: Keep windows hidden from capture out of virtual
+ streams
+
+A virtual monitor's stream (RecordVirtual: remote desktop sessions, and
+Beam's Extend and Stage) copied the monitor's view into DMA-buf buffers.
+That view is painted like a screen, so it holds windows hidden from
+capture (0042) and the overlays that inhibit capture copies (0036), and
+both reached the stream. Shared-memory buffers were already painted from
+the stage with CLUTTER_PAINT_FLAG_CAPTURE.
+
+As a monitor stream does, a virtual stream now paints the stage for the
+stream while capture copies are inhibited or
+meta_compositor_is_capture_hidden_in() says a hidden window is on the
+virtual monitor (or shown through a mapped clone). Otherwise the view
+blit is kept, so with no hidden window this is a counter check.
+---
+ .../meta-screen-cast-virtual-stream-src.c     | 91 +++++++++++++++----
+ 1 file changed, 75 insertions(+), 16 deletions(-)
+
+diff --git a/src/backends/meta-screen-cast-virtual-stream-src.c b/src/backends/meta-screen-cast-virtual-stream-src.c
+index 24757eb..d24289f 100644
+--- a/src/backends/meta-screen-cast-virtual-stream-src.c
++++ b/src/backends/meta-screen-cast-virtual-stream-src.c
+@@ -36,6 +36,7 @@
+ #include "backends/meta-screen-cast-session.h"
+ #include "backends/meta-stage-private.h"
+ #include "backends/meta-virtual-monitor.h"
++#include "compositor/compositor-private.h"
+ #include "core/boxes-private.h"
+ 
+ enum
+@@ -157,6 +158,14 @@ stage_from_src (MetaScreenCastStreamSrc *src)
+   return CLUTTER_STAGE (meta_backend_get_stage (backend_from_src (src)));
+ }
+ 
++static MetaCompositor *
++compositor_from_src (MetaScreenCastStreamSrc *src)
++{
++  MetaContext *context = meta_backend_get_context (backend_from_src (src));
++
++  return meta_display_get_compositor (meta_context_get_display (context));
++}
++
+ ClutterStageView *
+ meta_screen_cast_virtual_stream_src_get_view (MetaScreenCastVirtualStreamSrc *virtual_src)
+ {
+@@ -412,6 +421,26 @@ meta_screen_cast_virtual_stream_src_disable (MetaScreenCastStreamSrc *src)
+                           cursor_tracker);
+ }
+ 
++static ClutterPaintFlag
++get_paint_flags (MetaScreenCastStreamSrc *src)
++{
++  MetaScreenCastStream *stream = meta_screen_cast_stream_src_get_stream (src);
++  ClutterPaintFlag paint_flags = CLUTTER_PAINT_FLAG_CLEAR;
++
++  switch (meta_screen_cast_stream_get_cursor_mode (stream))
++    {
++    case META_SCREEN_CAST_CURSOR_MODE_METADATA:
++    case META_SCREEN_CAST_CURSOR_MODE_HIDDEN:
++      paint_flags |= CLUTTER_PAINT_FLAG_NO_CURSORS;
++      break;
++    case META_SCREEN_CAST_CURSOR_MODE_EMBEDDED:
++      paint_flags |= CLUTTER_PAINT_FLAG_FORCE_CURSORS;
++      break;
++    }
++
++  return paint_flags;
++}
++
+ static gboolean
+ meta_screen_cast_virtual_stream_src_record_to_buffer (MetaScreenCastStreamSrc   *src,
+                                                       MetaScreenCastPaintPhase   paint_phase,
+@@ -421,29 +450,14 @@ meta_screen_cast_virtual_stream_src_record_to_buffer (MetaScreenCastStreamSrc
+                                                       uint8_t                   *data,
+                                                       GError                   **error)
+ {
+-  MetaScreenCastStream *stream;
+-  ClutterPaintFlag paint_flags;
+   ClutterStageView *view;
+   MtkRectangle view_rect;
+   float scale;
+ 
+-  stream = meta_screen_cast_stream_src_get_stream (src);
+   view = view_from_src (src);
+   scale = clutter_stage_view_get_scale (view);
+   clutter_stage_view_get_layout (view, &view_rect);
+ 
+-  paint_flags = CLUTTER_PAINT_FLAG_CLEAR;
+-  switch (meta_screen_cast_stream_get_cursor_mode (stream))
+-    {
+-    case META_SCREEN_CAST_CURSOR_MODE_METADATA:
+-    case META_SCREEN_CAST_CURSOR_MODE_HIDDEN:
+-      paint_flags |= CLUTTER_PAINT_FLAG_NO_CURSORS;
+-      break;
+-    case META_SCREEN_CAST_CURSOR_MODE_EMBEDDED:
+-      paint_flags |= CLUTTER_PAINT_FLAG_FORCE_CURSORS;
+-      break;
+-    }
+-
+   if (!clutter_stage_paint_to_buffer (stage_from_src (src),
+                                       &view_rect,
+                                       scale,
+@@ -451,13 +465,43 @@ meta_screen_cast_virtual_stream_src_record_to_buffer (MetaScreenCastStreamSrc
+                                       stride,
+                                       COGL_PIXEL_FORMAT_CAIRO_ARGB32_COMPAT,
+                                       NULL,
+-                                      paint_flags,
++                                      get_paint_flags (src),
+                                       error))
+     return FALSE;
+ 
+   return TRUE;
+ }
+ 
++/* The virtual monitor's view is painted like a screen, so it shows windows
++ * hidden from capture and the overlays that inhibit capture copies. Like a
++ * monitor stream, the stream then paints the stage itself
++ * (CLUTTER_PAINT_FLAG_CAPTURE) rather than copy the view. */
++static gboolean
++must_paint_stage (MetaScreenCastStreamSrc *src,
++                  ClutterStageView        *view)
++{
++  MtkRectangle view_rect;
++
++  if (clutter_stage_is_capture_copy_inhibited (stage_from_src (src)))
++    {
++      meta_topic (META_DEBUG_SCREEN_CAST,
++                  "Painting the virtual stream: capture copies are inhibited");
++      return TRUE;
++    }
++
++  clutter_stage_view_get_layout (view, &view_rect);
++  if (meta_compositor_is_capture_hidden_in (compositor_from_src (src),
++                                            &view_rect))
++    {
++      meta_topic (META_DEBUG_SCREEN_CAST,
++                  "Painting the virtual stream: a window hidden from capture "
++                  "is on the monitor");
++      return TRUE;
++    }
++
++  return FALSE;
++}
++
+ static gboolean
+ meta_screen_cast_virtual_stream_src_record_to_framebuffer (MetaScreenCastStreamSrc   *src,
+                                                            MetaScreenCastPaintPhase   paint_phase,
+@@ -468,6 +512,21 @@ meta_screen_cast_virtual_stream_src_record_to_framebuffer (MetaScreenCastStreamS
+   CoglFramebuffer *view_framebuffer;
+ 
+   view = view_from_src (src);
++
++  if (must_paint_stage (src, view))
++    {
++      MtkRectangle view_rect;
++
++      clutter_stage_view_get_layout (view, &view_rect);
++      clutter_stage_paint_to_framebuffer (stage_from_src (src),
++                                          framebuffer,
++                                          &view_rect,
++                                          clutter_stage_view_get_scale (view),
++                                          clutter_stage_view_get_color_state (view),
++                                          get_paint_flags (src));
++      return TRUE;
++    }
++
+   view_framebuffer = clutter_stage_view_get_framebuffer (view);
+   if (!cogl_framebuffer_blit (view_framebuffer,
+                               framebuffer,
+-- 
+2.55.0
+

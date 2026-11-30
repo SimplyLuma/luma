@@ -1,6 +1,6 @@
 --- a/mutter.spec
 +++ b/mutter.spec
-@@ -29,13 +29,64 @@
+@@ -29,13 +29,65 @@
  
  Name:          mutter
  Version:       50.4
@@ -63,10 +63,11 @@
 +Patch1047:     0048-Let-a-configure-handler-restore-a-window-in-any-state.patch
 +Patch1048:     0049-window-Expose-the-client-s-own-fullscreen-request.patch
 +Patch1049:     0050-window-Give-a-window-without-a-monitor-an-empty-work-area.patch
++Patch1056:     0057-screen-cast-Keep-windows-hidden-from-capture-out-of-virtual-streams.patch
  
  
  BuildRequires: cvt
-@@ -169,6 +220,14 @@
+@@ -169,6 +221,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -81,7 +82,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -179,6 +238,29 @@
+@@ -179,6 +239,29 @@
  
  %find_lang %{name}
  
@@ -111,7 +112,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -200,6 +282,7 @@
+@@ -200,6 +283,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml
