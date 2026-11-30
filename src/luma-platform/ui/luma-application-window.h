@@ -75,6 +75,14 @@ void luma_application_window_set_identity(LumaApplicationWindow *self,
                                           const char *title,
                                           const char *subtitle,
                                           const char *icon_name);
+/* A window that shows one subject from elsewhere (another device's screen, a
+ * call) names the subject in the identity's place: the subject's glyph on the
+ * identity tile, its name, then the application's name as meta. The window
+ * title becomes "<name> — <application>". NULL @name restores the
+ * application's identity. */
+void luma_application_window_set_subject(LumaApplicationWindow *self,
+                                         const char *icon_name,
+                                         const char *name);
 void luma_application_window_set_menu_model(LumaApplicationWindow *self,
                                             GMenuModel *menu_model);
 

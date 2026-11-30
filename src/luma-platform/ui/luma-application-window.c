@@ -38,6 +38,7 @@ struct _LumaApplicationWindow {
   GtkWidget *layer_host;
   GtkWidget *body;
   GtkWidget *identity;
+  GtkWidget *subject;
   GtkWidget *title_leading;
   GtkWidget *title_content;
   GtkWidget *title_trailing;
@@ -154,6 +155,7 @@ static void luma_application_window_dispose(GObject *object) {
   self->body_pad = NULL;
   self->body = NULL;
   self->identity = NULL;
+  self->subject = NULL;
   self->title_leading = NULL;
   self->title_content = NULL;
   self->title_trailing = NULL;
@@ -763,6 +765,62 @@ void luma_application_window_set_identity(LumaApplicationWindow *self,
   } else {
     gtk_window_set_title(GTK_WINDOW(self), title != NULL ? title : "");
   }
+}
+
+static GtkWidget *subject_new(const char *icon_name, const char *name) {
+  /* The identity's parts (tile 22 r6, name, 9 apart), not a menu: the subject is what the window shows. */
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9);
+  gtk_widget_add_css_class(box, "luma-identity-button");
+  gtk_widget_add_css_class(box, "luma-identity-subject");
+  gtk_widget_set_name(box, "lumaui-subject");
+  gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+  GtkWidget *tile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_add_css_class(tile, "luma-identity-icon");
+  gtk_widget_add_css_class(tile, "luma-subject-glyph");
+  gtk_widget_set_name(tile, "lumaui-subject-glyph");
+  gtk_widget_set_size_request(tile, 22, 22);
+  gtk_widget_set_valign(tile, GTK_ALIGN_CENTER);
+  GtkWidget *glyph = gtk_image_new_from_icon_name(icon_name != NULL ? icon_name : "computer-symbolic");
+  gtk_image_set_pixel_size(GTK_IMAGE(glyph), 14);
+  gtk_widget_set_hexpand(glyph, TRUE);
+  gtk_widget_set_halign(glyph, GTK_ALIGN_CENTER);
+  gtk_box_append(GTK_BOX(tile), glyph);
+  gtk_box_append(GTK_BOX(box), tile);
+  GtkWidget *label = gtk_label_new(name);
+  gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+  gtk_label_set_max_width_chars(GTK_LABEL(label), 32);
+  gtk_widget_add_css_class(label, "luma-identity-label");
+  gtk_widget_set_name(label, "lumaui-subject-name");
+  gtk_box_append(GTK_BOX(box), label);
+  const char *app = g_get_application_name();
+  GtkWidget *meta = gtk_label_new(app != NULL ? app : "");
+  gtk_widget_add_css_class(meta, "luma-identity-meta");
+  gtk_widget_set_name(meta, "lumaui-subject-meta");
+  gtk_box_append(GTK_BOX(box), meta);
+  gtk_accessible_update_property(GTK_ACCESSIBLE(box), GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
+  return box;
+}
+
+void luma_application_window_set_subject(LumaApplicationWindow *self,
+                                         const char *icon_name,
+                                         const char *name) {
+  g_return_if_fail(LUMA_IS_APPLICATION_WINDOW(self));
+  if (self->subject != NULL) {
+    adw_header_bar_remove(ADW_HEADER_BAR(self->titlebar), self->subject);
+    self->subject = NULL;
+  }
+  if (self->identity != NULL)
+    gtk_widget_set_visible(self->identity, name == NULL);
+  if (name == NULL) {
+    gtk_window_set_title(GTK_WINDOW(self), g_get_application_name());
+    return;
+  }
+  const char *app = g_get_application_name();
+  g_autofree char *title = g_strdup_printf("%s — %s", name, app != NULL ? app : "");
+  gtk_window_set_title(GTK_WINDOW(self), title);
+  self->subject = subject_new(icon_name, name);
+  adw_header_bar_pack_start(ADW_HEADER_BAR(self->titlebar), self->subject);
+  repack_start_slots(self);
 }
 
 void luma_application_window_set_menu_model(LumaApplicationWindow *self,
