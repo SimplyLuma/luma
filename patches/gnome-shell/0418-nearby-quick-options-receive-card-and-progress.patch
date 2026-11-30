@@ -114,7 +114,7 @@ index 0000000..d28dbbc
 +</svg>
 diff --git a/data/theme/luma-nearby.css b/data/theme/luma-nearby.css
 new file mode 100644
-index 0000000..0540f0a
+index 0000000..24dfbf6
 --- /dev/null
 +++ b/data/theme/luma-nearby.css
 @@ -0,0 +1,77 @@
@@ -191,7 +191,7 @@ index 0000000..0540f0a
 +.luma-nearby-ring { color: #73b0ee; }
 +.luma-notification-lip.luma-surface-light .luma-nearby-ring { color: #2a75ba; }
 +.luma-nearby-pill-ring { width: 16px; height: 16px; }
-+.luma-nearby-pill-left { width: 40px; text-align: right; font-size: 12px; font-feature-settings: "tnum"; color: rgba(231,233,232,.62); }
++.luma-nearby-pill-left { font-size: 12px; font-feature-settings: "tnum"; color: rgba(231,233,232,.62); }
 +.luma-notification-lip.luma-surface-light .luma-nearby-pill-left { color: rgba(43,48,54,.62); }
 +.luma-nearby-ban-ring { width: 20px; height: 20px; }
 +.luma-nearby-tab-ring { width: 14px; height: 14px; }
