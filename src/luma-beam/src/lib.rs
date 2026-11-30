@@ -1,0 +1,5 @@
+//! Beam (ADR-060): sessions over the Beam protocol (docs/beam/protocol.md).
+
+pub mod clock;
+pub mod rate;
+pub mod session;

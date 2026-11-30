@@ -1,0 +1,16 @@
+[package]
+name = "beam-media"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Beam media pipeline: portal capture, hardware encode and decode, low-latency render (GStreamer)"
+
+[dependencies]
+gst = { package = "gstreamer", version = "0.24", features = ["v1_22"] }
+gst-app = { package = "gstreamer-app", version = "0.24" }
+gst-video = { package = "gstreamer-video", version = "0.24" }
+ashpd = { version = "0.12", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+libc = "0.2"
+thiserror = "2"
+log = "0.4"

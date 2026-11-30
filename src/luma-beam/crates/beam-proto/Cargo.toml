@@ -1,0 +1,10 @@
+[package]
+name = "beam-proto"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Beam wire format: Open Screen Network Protocol messages and the Luma mirroring extension (CBOR)"
+
+[dependencies]
+ciborium = "0.2"
+thiserror = "2"

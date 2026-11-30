@@ -1,0 +1,18 @@
+[package]
+name = "beam-transport"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Beam transport trait and its QUIC implementation (loopback, LAN; luma-nearbyd sessions plug in behind the same trait)"
+
+[dependencies]
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging", "tls12"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+ring = "0.17"
+bytes = "1"
+tokio = { version = "1", features = ["rt", "net", "time", "macros", "sync"] }
+thiserror = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
