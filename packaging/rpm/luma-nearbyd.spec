@@ -57,7 +57,6 @@ ln -s ../libexec/luma-nearbyd %{buildroot}%{_bindir}/luma-nearby
 install -D -m 0644 data/luma-nearbyd.service %{buildroot}%{_userunitdir}/luma-nearbyd.service
 install -D -m 0644 data/85-luma-nearbyd.preset %{buildroot}%{_userpresetdir}/85-luma-nearbyd.preset
 install -D -m 0644 data/org.projectluma.Nearby1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Nearby1.service
-%{_datadir}/dbus-1/services/org.projectluma.Beam1.service
 install -D -m 0644 data/org.projectluma.Beam1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Beam1.service
 for xml in data/dbus/*.xml; do
   install -D -m 0644 "$xml" %{buildroot}%{_datadir}/dbus-1/interfaces/$(basename "$xml")
@@ -92,6 +91,7 @@ systemctl --no-reload --global preset luma-nearbyd.service >/dev/null 2>&1 || :
 %{_userunitdir}/luma-nearbyd.service
 %{_userpresetdir}/85-luma-nearbyd.preset
 %{_datadir}/dbus-1/services/org.projectluma.Nearby1.service
+%{_datadir}/dbus-1/services/org.projectluma.Beam1.service
 %{_datadir}/dbus-1/interfaces/org.projectluma.Nearby1.xml
 %{_datadir}/dbus-1/interfaces/org.projectluma.Beam1.xml
 %{_datadir}/dbus-1/interfaces/org.projectluma.Beam1.Route.xml
