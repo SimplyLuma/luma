@@ -236,6 +236,73 @@ button.lumaui-share-role image { -gtk-icon-size: 13px; color: @luma_muted; }
 button.lumaui-share-role:hover { background: @luma_hover; color: @luma_ink; }
 button.lumaui-share-role:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
 
+/* LumaUI: Nearby (the share target's list; mockups/nearby/nearby.html ?state=share, the Quick Options row) */
+box.lumaui-nearby { margin: 0 var(--lumaui-bar-share-padding); border-spacing: 9px; }
+box.lumaui-nearby-top { border-spacing: 6px; margin: -4px -2px 0 -6px; min-height: 28px; }
+button.lumaui-nearby-back {
+  min-width: 28px; min-height: 28px; padding: 0; margin: 0; border: none; border-radius: 9px;
+  background: none; box-shadow: none; color: @luma_ink_secondary; outline: 0 solid transparent;
+}
+button.lumaui-nearby-back:hover { background: @luma_hover; }
+button.lumaui-nearby-back:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
+button.lumaui-nearby-back image { -gtk-icon-size: 16px; }
+label.lumaui-nearby-title { font-size: 14.5px; font-weight: 650; letter-spacing: -0.145px; }
+box.lumaui-nearby-looking { border-spacing: 6px; padding-right: 4px; font-size: 11.5px; font-weight: 600; color: @luma_ink_secondary; }
+box.lumaui-nearby-dot {
+  min-width: 7px; min-height: 7px; margin: 0 4px; border-radius: 999px;
+  background: @luma_accent; box-shadow: 0 0 0 4px alpha(@luma_accent, 0.22);
+}
+box.lumaui-nearby-items { border-spacing: 12px; padding: 2px 4px 2px 2px; }
+box.lumaui-nearby-thumb {
+  min-width: 38px; min-height: 38px; border-radius: 9px; background: @luma_fill; box-shadow: inset 0 0 0 1px @luma_line;
+  color: @luma_muted;
+}
+label.lumaui-nearby-items-title { font-size: 13px; font-weight: 650; }
+label.lumaui-nearby-items-sub { margin-top: 1px; font-size: 11.5px; color: @luma_ink_secondary; }
+label.lumaui-nearby-heading { margin: 2px 4px -6px 6px; font-size: 12px; font-weight: 650; color: @luma_ink_secondary; }
+box.lumaui-nearby-groups { border-spacing: 9px; }
+box.lumaui-nearby-list {
+  border-spacing: 1px; padding: 4px; border-radius: 16px; background: @luma_well;
+  box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 1px 0 @luma_well_lip;
+}
+button.lumaui-nearby-row {
+  min-height: 44px; padding: 5px 10px 5px 5px; margin: 0; border: none; border-radius: 12px;
+  background: none; box-shadow: none; color: @luma_ink; outline: 0 solid transparent;
+}
+button.lumaui-nearby-row:hover { background: @luma_hover; }
+button.lumaui-nearby-row:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
+button.lumaui-nearby-row > box { border-spacing: 10px; }
+box.lumaui-nearby-glyph { min-width: 34px; min-height: 34px; border-radius: 999px; color: @luma_ink_secondary; }
+box.lumaui-nearby-glyph image { -gtk-icon-size: 17px; }
+label.lumaui-nearby-row-title { font-size: 13px; font-weight: 650; }
+label.lumaui-nearby-row-line { margin-top: 1px; font-size: 11.5px; color: @luma_ink_secondary; }
+button.lumaui-nearby-row.unverified label.lumaui-nearby-row-line { color: @luma_amber; }
+button.lumaui-nearby-row.waiting label.lumaui-nearby-row-line,
+button.lumaui-nearby-row.sending label.lumaui-nearby-row-line { color: @luma_accent; font-weight: 600; }
+button.lumaui-nearby-row.sent label.lumaui-nearby-row-line { color: @luma_good; font-weight: 600; }
+box.lumaui-nearby-tail { min-width: 24px; min-height: 24px; color: @luma_accent; }
+box.lumaui-nearby-tail image { -gtk-icon-size: 15px; color: @luma_ink_secondary; }
+button.lumaui-nearby-row.sent box.lumaui-nearby-tail image { -gtk-icon-size: 18px; color: @luma_good; }
+drawingarea.lumaui-nearby-ring { color: @luma_accent; }
+box.lumaui-nearby-code { padding: 10px; border-spacing: 8px; }
+label.lumaui-nearby-code-hint { font-size: 12px; color: @luma_ink_secondary; }
+box.lumaui-nearby-wells { border-spacing: 5px; }
+label.lumaui-nearby-well {
+  min-width: 30px; min-height: 38px; border-radius: 9px; background: @luma_accent; color: @luma_key_ink;
+  font-size: 17px; font-weight: 650;
+}
+label.lumaui-nearby-code-note { font-size: 11.5px; color: @luma_ink_secondary; }
+/* A phone: the share drawer (no Back; bigger rows, as the drawer's .nb-dk) */
+box.lumaui-nearby.phone box.lumaui-nearby-top { margin: 0 0 3px 0; }
+box.lumaui-nearby.phone label.lumaui-nearby-title { font-size: 17px; }
+box.lumaui-nearby.phone box.lumaui-nearby-thumb { min-width: 44px; min-height: 44px; border-radius: 11px; }
+box.lumaui-nearby.phone label.lumaui-nearby-items-title { font-size: 15px; }
+box.lumaui-nearby.phone label.lumaui-nearby-items-sub { font-size: 12.5px; }
+box.lumaui-nearby.phone button.lumaui-nearby-row { min-height: 52px; }
+box.lumaui-nearby.phone box.lumaui-nearby-glyph { min-width: 36px; min-height: 36px; }
+box.lumaui-nearby.phone label.lumaui-nearby-row-title { font-size: 15px; }
+box.lumaui-nearby.phone label.lumaui-nearby-row-line { font-size: 12.5px; }
+
 /* LumaUI: Modes in the bar */
 box.lumaui-modes.in-bar box.lumaui-mode-line { border-spacing: var(--lumaui-bar-modes-gap); }
 box.lumaui-modes.in-bar.narrow button.lumaui-mode:not(.on) { padding: 0 var(--lumaui-bar-modes-folded-padding-x); }

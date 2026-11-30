@@ -5875,6 +5875,9 @@
     "src/luma-platform/tests/navigation_sidebar.py": [
       "Apache-2.0"
     ],
+    "src/luma-platform/tests/nearby_share_target.py": [
+      "Apache-2.0"
+    ],
     "src/luma-platform/tests/save_sheet.py": [
       "Apache-2.0"
     ],
@@ -6641,6 +6644,9 @@
       "Apache-2.0"
     ],
     "src/luma-platform/appkit/luma_appkit/bar_share.py": [
+      "Apache-2.0"
+    ],
+    "src/luma-platform/appkit/luma_appkit/bar_nearby.py": [
       "Apache-2.0"
     ],
     "src/luma-platform/appkit/luma_appkit/bar_tokens.py": [
