@@ -86,6 +86,18 @@ pub struct Core {
     notices: mpsc::UnboundedSender<Notice>,
     /// Bumped on every devices (.0) and settings (.1) notice; Beam follows it.
     pub changes: tokio::sync::watch::Sender<(u64, u64)>,
+    /// Incoming Beam control streams go to the Beam service.
+    pub beam_in: std::sync::OnceLock<mpsc::UnboundedSender<BeamIn>>,
+}
+
+/// An incoming Beam control stream on an admitted session.
+pub struct BeamIn {
+    pub conn: quinn::Connection,
+    pub key: [u8; 32],
+    pub trust: Trust,
+    pub hello: Option<Msg>,
+    pub send: quinn::SendStream,
+    pub recv: quinn::RecvStream,
 }
 
 pub fn now() -> i64 {
@@ -176,6 +188,7 @@ impl Core {
             lan_available,
             notices,
             changes: tokio::sync::watch::channel((0, 0)).0,
+            beam_in: std::sync::OnceLock::new(),
         });
         core.republish().await;
         tokio::spawn(Core::discovery_loop(core.clone(), disc_rx));
@@ -555,6 +568,14 @@ impl Core {
                     };
                     self.pair_as_b(&conn, key, name, kind, send, recv).await;
                 }
+                proto::STREAM_BEAM_CONTROL => match self.beam_in.get() {
+                    Some(tx) => {
+                        let _ = tx.send(BeamIn { conn: conn.clone(), key, trust, hello: peer_hello.clone(), send, recv });
+                    }
+                    None => {
+                        let _ = send.reset(0u32.into());
+                    }
+                },
                 _ => {
                     let _ = send.reset(0u32.into());
                 }

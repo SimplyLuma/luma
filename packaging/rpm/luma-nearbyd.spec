@@ -30,6 +30,8 @@ Requires:       avahi
 # My devices come from offers in Luma Connect Sync.
 Recommends:     luma-connect-sync
 Recommends:     bluez
+# /usr/libexec/luma-beam-engine: capture, encode, decode and render for Beam casts.
+Recommends:     luma-beam
 
 %description
 The luma-nearbyd session service (ADR-059, ADR-060). It keeps this device's
@@ -73,7 +75,7 @@ export CARGO_HOME=$PWD/.cargo-home
 cargo test --release --offline --locked 2>&1 | tee cargo-test.log
 passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' cargo-test.log | awk '{s+=$1} END {print s+0}')
 failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
-[ "$failed" -eq 0 ] && [ "$passed" -ge 21 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 21" >&2; exit 1; }
+[ "$failed" -eq 0 ] && [ "$passed" -ge 22 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 22" >&2; exit 1; }
 # Without a session bus the client fails with an error, not a panic or a hang.
 rc=0
 env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=$PWD/no-runtime timeout 20 target/release/luma-nearbyd status >status.log 2>&1 || rc=$?

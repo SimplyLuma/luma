@@ -80,6 +80,19 @@ struct Inner {
     next_session: u32,
     approvals: BTreeMap<String, Approval>,
     next_request: u32,
+    /// Built-in route casts by cast id.
+    links: BTreeMap<String, Link>,
+    /// Beam approvals waiting for Respond (or the timeout).
+    waiters: BTreeMap<String, tokio::sync::oneshot::Sender<String>>,
+}
+
+/// A built-in `beam` cast: its nearby session, its engine once started, and the code channel while it waits
+/// on `needs-code`.
+#[derive(Default)]
+struct Link {
+    conn: Option<quinn::Connection>,
+    engine: Option<zbus::Connection>,
+    code: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 }
 
 pub struct Beam {
@@ -437,7 +450,7 @@ impl Beam {
     async fn control(&self, n: u32, action: &str, args: Dict) -> Result<(), BeamError> {
         let (route, cast, _) = self.session_route(n).await?;
         if route == "beam" {
-            return Err(BeamError::Unsupported("the Beam engine is not installed".into()));
+            return self.beam_control(&cast, action, args).await;
         }
         let p = self.route_proxy(&route).await?;
         p.call::<_, _, ()>("Control", &(cast.as_str(), action, args)).await.map_err(|e| BeamError::RouteFailed(e.to_string()))
@@ -614,7 +627,12 @@ impl BeamIface {
         if entry.route == "beam" {
             let beam = self.beam.clone();
             let device = entry.endpoint_id.clone();
-            tokio::spawn(async move { beam.beam_cast(&cast_id, &device).await });
+            let mut config: Dict = options.iter().filter(|(k, _)| k.as_str() != "route").filter_map(|(k, v)| v.try_clone().ok().map(|v| (k.clone(), v))).collect();
+            config.insert("mode".into(), ov(mode.as_str()));
+            config.insert("audio".into(), ov(audio));
+            config.insert("allow_input".into(), ov(input));
+            config.insert("peer_name".into(), ov(view.name.as_str()));
+            tokio::spawn(async move { beam.beam_cast(&cast_id, &device, config).await });
         }
         Ok(path)
     }
@@ -683,34 +701,350 @@ impl Beam {
         }
     }
 
-    /// The built-in Beam route: open the nearby session (reach, trust and pairing are checked there), then hand
-    /// the cast to the luma-beam engine. Until the engine is installed the session ends `unsupported`.
-    async fn beam_cast(&self, cast_id: &str, device: &str) {
-        let mut d = Dict::new();
-        match self.core.open_session(device).await {
-            Ok((conn, _key, _hello)) => {
-                if std::path::Path::new(ENGINE).exists() {
-                    self.cast_changed("beam", cast_id, "starting", &Dict::new()).await;
-                }
-                conn.close(0u32.into(), b"no engine");
-                d.insert("reason".into(), ov("unsupported"));
-                d.insert("message".into(), ov("The Beam engine is not installed on this device."));
+    async fn end(&self, cast_id: &str, reason: &str, message: &str) {
+        let ended = self.inner.lock().await.sessions.values().any(|s| s.route == "beam" && s.cast_id == cast_id && s.state == "ended");
+        if !ended {
+            let mut d = Dict::new();
+            d.insert("reason".into(), ov(reason));
+            d.insert("message".into(), ov(message));
+            self.cast_changed("beam", cast_id, "ended", &d).await;
+        }
+        if let Some(l) = self.inner.lock().await.links.remove(cast_id) {
+            if let Some(c) = l.conn {
+                c.close(0u32.into(), reason.as_bytes());
             }
+        }
+    }
+
+    async fn state_of(&self, cast_id: &str) -> String {
+        self.inner.lock().await.sessions.values().find(|s| s.route == "beam" && s.cast_id == cast_id).map(|s| s.state.clone()).unwrap_or_default()
+    }
+
+    /// The built-in Beam route, sender side: open the nearby session (reach, trust and pairing are checked
+    /// there), ask the receiver (room code, approval), then run the luma-beam engine over the session.
+    async fn beam_cast(&self, cast_id: &str, device: &str, mut config: Dict) {
+        let (conn, _key, _hello) = match self.core.open_session(device).await {
+            Ok(x) => x,
             Err(e) => {
                 let (reason, msg) = match e {
                     crate::core::CoreError::NotFound(m) => ("peer-unreachable", m),
                     crate::core::CoreError::Unavailable(m) => ("peer-unreachable", m),
                     other => ("route-error", format!("{other:?}")),
                 };
-                d.insert("reason".into(), ov(reason));
-                d.insert("message".into(), ov(msg.as_str()));
+                return self.end(cast_id, reason, &msg).await;
+            }
+        };
+        if !super::engine::installed() {
+            conn.close(0u32.into(), b"no engine");
+            return self.end(cast_id, "unsupported", "The Beam engine is not installed on this device.").await;
+        }
+        let (code_tx, mut code_rx) = tokio::sync::mpsc::unbounded_channel();
+        {
+            let mut i = self.inner.lock().await;
+            if !i.sessions.values().any(|s| s.route == "beam" && s.cast_id == cast_id && s.state != "ended") {
+                conn.close(0u32.into(), b"stopped");
+                return;
+            }
+            i.links.insert(cast_id.into(), Link { conn: Some(conn.clone()), engine: None, code: Some(code_tx) });
+        }
+        let (mut send, mut recv) = match conn.open_bi().await {
+            Ok(x) => x,
+            Err(e) => return self.end(cast_id, "network-lost", &e.to_string()).await,
+        };
+        if send.write_all(&[crate::proto::STREAM_BEAM_CONTROL]).await.is_err() {
+            return self.end(cast_id, "network-lost", "").await;
+        }
+        let mode = routes::s(&config, "mode");
+        let audio = routes::b(&config, "audio", true);
+        let input = routes::b(&config, "allow_input", false);
+        let mut code = routes::s(&config, "code");
+        config.remove("code");
+        'ask: loop {
+            let req = crate::proto::Msg::BeamRequest { mode: mode.clone(), audio, input, code: code.clone() };
+            if crate::proto::send(&mut send, &req).await.is_err() {
+                return self.end(cast_id, "network-lost", "").await;
+            }
+            loop {
+                // The receiver answers at once, or after its approval (30 s), so 45 s is a dead peer.
+                let reply = tokio::time::timeout(Duration::from_secs(45), crate::proto::recv(&mut recv)).await;
+                let outcome = match reply {
+                    Ok(Ok(crate::proto::Msg::BeamReply { outcome })) => outcome,
+                    Ok(_) => return self.end(cast_id, "stopped-by-peer", "").await,
+                    Err(_) => return self.end(cast_id, "network-lost", "The receiver did not answer.").await,
+                };
+                match outcome.as_str() {
+                    "waiting" => self.cast_changed("beam", cast_id, "waiting-approval", &Dict::new()).await,
+                    "accepted" => break 'ask,
+                    "needs-code" | "wrong-code" => {
+                        self.cast_changed("beam", cast_id, "needs-code", &Dict::new()).await;
+                        match code_rx.recv().await {
+                            Some(c) => {
+                                code = c;
+                                self.cast_changed("beam", cast_id, "connecting", &Dict::new()).await;
+                                continue 'ask;
+                            }
+                            None => return,
+                        }
+                    }
+                    "declined" => return self.end(cast_id, "declined", "").await,
+                    "busy" => return self.end(cast_id, "replaced", "The receiver is showing another cast.").await,
+                    "receiver-off" => return self.end(cast_id, "peer-unreachable", "The receiver is off.").await,
+                    "unsupported" => return self.end(cast_id, "unsupported", "The receiver cannot show Beam casts.").await,
+                    other => return self.end(cast_id, "route-error", other).await,
+                }
             }
         }
-        self.cast_changed("beam", cast_id, "ended", &d).await;
+        if let Some(l) = self.inner.lock().await.links.get_mut(cast_id) {
+            l.code = None;
+        }
+        config.insert("role".into(), ov("sender"));
+        config.insert("transport".into(), ov("quic"));
+        self.run_engine(cast_id, conn, config).await;
+    }
+
+    /// Both sides: start the engine, carry its socket over the session and relay its state to the session.
+    async fn run_engine(&self, cast_id: &str, conn: quinn::Connection, mut config: Dict) {
+        self.cast_changed("beam", cast_id, "starting", &Dict::new()).await;
+        if let Some(m) = conn.max_datagram_size() {
+            config.insert("max_datagram".into(), ov(m as u32));
+        }
+        let (mut engine, seq) = match super::engine::Engine::spawn().await {
+            Ok(x) => x,
+            Err(e) => return self.end(cast_id, "route-error", &format!("luma-beam-engine: {e}")).await,
+        };
+        if let Err(e) = super::engine::call(&engine.conn, "Start", &(super::engine::to_map(&config),)).await {
+            let _ = engine.child.start_kill();
+            return self.end(cast_id, "route-error", &e.to_string()).await;
+        }
+        match self.inner.lock().await.links.get_mut(cast_id) {
+            Some(l) => l.engine = Some(engine.conn.clone()),
+            None => {
+                let _ = super::engine::call(&engine.conn, "Stop", &("stopped",)).await;
+                return;
+            }
+        }
+        let bridge = tokio::spawn(super::engine::bridge(seq, conn.clone()));
+        let mut reason: Option<String> = None;
+        loop {
+            tokio::select! {
+                ev = engine.events.recv() => match ev {
+                    Some(super::engine::Event::State(state, r)) if state == "ended" => {
+                        reason = Some(Some(r).filter(|r| !r.is_empty()).unwrap_or_else(|| "stopped".into()));
+                        break;
+                    }
+                    Some(super::engine::Event::State(state, _)) => {
+                        if matches!(state.as_str(), "starting" | "active" | "paused") {
+                            self.cast_changed("beam", cast_id, &state, &Dict::new()).await;
+                        }
+                    }
+                    Some(super::engine::Event::Stats(st)) => {
+                        let mut d = Dict::new();
+                        d.insert("stats".into(), ov(super::engine::to_map(&st)));
+                        let state = self.state_of(cast_id).await;
+                        self.cast_changed("beam", cast_id, &state, &d).await;
+                    }
+                    Some(super::engine::Event::MediaStatus(st)) => {
+                        let mut d = Dict::new();
+                        d.insert("media_status".into(), ov(super::engine::to_map(&st)));
+                        let state = self.state_of(cast_id).await;
+                        self.cast_changed("beam", cast_id, &state, &d).await;
+                    }
+                    None => break,
+                },
+                _ = conn.closed() => {
+                    reason = Some(match conn.close_reason() {
+                        Some(quinn::ConnectionError::ApplicationClosed(_)) => "stopped-by-peer".into(),
+                        Some(quinn::ConnectionError::LocallyClosed) => "stopped".into(),
+                        _ => "network-lost".into(),
+                    });
+                    break;
+                }
+                st = engine.child.wait() => {
+                    if reason.is_none() {
+                        reason = Some(format!("route-error:{}", st.map(|s| s.to_string()).unwrap_or_default()));
+                    }
+                    break;
+                }
+            }
+        }
+        let reason = reason.unwrap_or_else(|| "route-error".into());
+        let (reason, message) = match reason.split_once(':') {
+            Some((r, m)) => (r.to_string(), format!("luma-beam-engine ended: {m}")),
+            None => (reason, String::new()),
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), super::engine::call(&engine.conn, "Stop", &(reason.as_str(),))).await;
+        self.end(cast_id, &reason, &message).await;
+        bridge.abort();
+        if tokio::time::timeout(Duration::from_secs(3), engine.child.wait()).await.is_err() {
+            let _ = engine.child.start_kill();
+            let _ = engine.child.wait().await;
+        }
+    }
+
+    async fn beam_stop(&self, cast_id: &str, reason: &str) {
+        let engine = self.inner.lock().await.links.get(cast_id).and_then(|l| l.engine.clone());
+        if let Some(e) = engine {
+            let _ = tokio::time::timeout(Duration::from_secs(2), super::engine::call(&e, "Stop", &(reason,))).await;
+        }
+        self.end(cast_id, reason, "").await;
+    }
+
+    async fn beam_control(&self, cast_id: &str, action: &str, args: Dict) -> Result<(), BeamError> {
+        let (engine, code) = {
+            let i = self.inner.lock().await;
+            let l = i.links.get(cast_id).ok_or_else(|| BeamError::NotFound("the session has ended".into()))?;
+            (l.engine.clone(), l.code.clone())
+        };
+        if action == "submit-code" {
+            let code = code.ok_or_else(|| BeamError::Failed("no code is asked for".into()))?;
+            let _ = code.send(routes::s(&args, "code"));
+            return Ok(());
+        }
+        let e = engine.ok_or_else(|| BeamError::Unavailable("the cast has not started yet".into()))?;
+        let r = match action {
+            "pause" => super::engine::call(&e, "Pause", &()).await,
+            "resume" => super::engine::call(&e, "Resume", &()).await,
+            "input" => {
+                let mut d = Dict::new();
+                d.insert("allow_input".into(), ov(routes::b(&args, "allowed", false)));
+                super::engine::call(&e, "Update", &(super::engine::to_map(&d),)).await
+            }
+            "update" => super::engine::call(&e, "Update", &(super::engine::to_map(&args),)).await,
+            _ => return Err(BeamError::Unsupported(format!("{action} is not supported by Beam casts yet"))),
+        };
+        r.map_err(|e| BeamError::RouteFailed(e.to_string()))
+    }
+
+    async fn reply(send: &mut quinn::SendStream, outcome: &str) -> bool {
+        crate::proto::send(send, &crate::proto::Msg::BeamReply { outcome: outcome.into() }).await.is_ok()
+    }
+
+    /// The built-in Beam route, receiver side: room code, then approval for anyone but this person's own
+    /// devices, then the engine.
+    async fn beam_incoming(self: Arc<Self>, inc: crate::core::BeamIn) {
+        let crate::core::BeamIn { conn, key, trust, hello, mut send, mut recv } = inc;
+        let (name, kind) = match &hello {
+            Some(crate::proto::Msg::Hello { name, kind, .. }) => (name.clone(), kind.clone()),
+            _ => (String::new(), String::new()),
+        };
+        let device_id = self.core.state.lock().await.devices.iter().find(|(_, d)| d.key == Some(key)).map(|(id, _)| id.clone()).unwrap_or_default();
+        let mut wrong = 0;
+        let (mode, audio, input) = loop {
+            let req = match tokio::time::timeout(Duration::from_secs(120), crate::proto::recv(&mut recv)).await {
+                Ok(Ok(crate::proto::Msg::BeamRequest { mode, audio, input, code })) => (mode, audio, input, code),
+                _ => return,
+            };
+            let (enabled, code_required, room_code) = {
+                let s = self.core.state.lock().await;
+                (s.settings.receiver_enabled && s.settings.reach != Reach::Nobody, s.settings.room_code_required, s.settings.room_code.clone())
+            };
+            if !enabled {
+                Self::reply(&mut send, "receiver-off").await;
+                return;
+            }
+            if !super::engine::installed() || !["mirror", "window", "media"].contains(&req.0.as_str()) {
+                Self::reply(&mut send, "unsupported").await;
+                return;
+            }
+            if self.inner.lock().await.sessions.values().any(|s| s.role == "receiver" && s.state != "ended") {
+                Self::reply(&mut send, "busy").await;
+                return;
+            }
+            if code_required && req.3 != room_code {
+                if !req.3.is_empty() {
+                    wrong += 1;
+                }
+                if wrong >= 5 {
+                    Self::reply(&mut send, "declined").await;
+                    return;
+                }
+                if !Self::reply(&mut send, if req.3.is_empty() { "needs-code" } else { "wrong-code" }).await {
+                    return;
+                }
+                continue;
+            }
+            break (req.0, req.1, req.2);
+        };
+        if trust != Trust::Mine {
+            if !Self::reply(&mut send, "waiting").await {
+                return;
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let (id, mut d) = {
+                let mut i = self.inner.lock().await;
+                i.next_request += 1;
+                let id = format!("req-{}", i.next_request);
+                let mut d = Dict::new();
+                d.insert("route".into(), ov("beam"));
+                d.insert("sender_name".into(), ov(name.as_str()));
+                d.insert("kind".into(), ov(kind.as_str()));
+                d.insert("mode".into(), ov(mode.as_str()));
+                d.insert("audio".into(), ov(audio));
+                d.insert("input".into(), ov(input));
+                d.insert("trust".into(), ov(trust.as_str()));
+                d.insert("verified".into(), ov(matches!(trust, Trust::Contact | Trust::Known)));
+                d.insert("device_id".into(), ov(device_id.as_str()));
+                d.insert("expires".into(), ov(crate::core::now() + APPROVAL_TIMEOUT.as_secs() as i64));
+                i.approvals.insert(id.clone(), Approval { route: "beam".into(), request: d.iter().map(|(k, v)| (k.clone(), v.try_clone().unwrap())).collect() });
+                i.waiters.insert(id.clone(), tx);
+                (id, d)
+            };
+            d.insert("request_id".into(), ov(id.as_str()));
+            if let Ok(e) = SignalEmitter::new(&self.conn, BEAM_PATH) {
+                let _ = ReceiverIface::approval_requested(&e, &id, d).await;
+            }
+            let decision = tokio::select! {
+                r = tokio::time::timeout(APPROVAL_TIMEOUT, rx) => match r {
+                    Ok(Ok(d)) => d,
+                    _ => {
+                        let _ = self.decide(&id, "timeout", "timeout").await;
+                        "timeout".into()
+                    }
+                },
+                _ = conn.closed() => {
+                    let removed = {
+                        let mut i = self.inner.lock().await;
+                        i.waiters.remove(&id);
+                        i.approvals.remove(&id).is_some()
+                    };
+                    if removed {
+                        if let Ok(e) = SignalEmitter::new(&self.conn, BEAM_PATH) {
+                            let _ = ReceiverIface::approval_cancelled(&e, &id, "withdrawn").await;
+                        }
+                    }
+                    return;
+                }
+            };
+            if decision != "allow" {
+                Self::reply(&mut send, "declined").await;
+                return;
+            }
+        }
+        if !Self::reply(&mut send, "accepted").await {
+            return;
+        }
+        let cast_id = format!("beam-in-{}", crate::discovery::random_instance());
+        let mut peer = BTreeMap::new();
+        peer.insert("name".to_string(), name.clone());
+        peer.insert("trust".to_string(), trust.as_str().to_string());
+        peer.insert("kind".to_string(), kind);
+        peer.insert("device_id".to_string(), device_id);
+        let path = self.new_session("receiver", "beam", &cast_id, "", &name, &mode, peer, audio, input).await;
+        self.inner.lock().await.links.insert(cast_id.clone(), Link { conn: Some(conn.clone()), engine: None, code: None });
+        if let Ok(e) = SignalEmitter::new(&self.conn, BEAM_PATH) {
+            let _ = ReceiverIface::incoming_session(&e, path.as_ref()).await;
+        }
+        let mut config = Dict::new();
+        config.insert("role".into(), ov("receiver"));
+        config.insert("mode".into(), ov(mode.as_str()));
+        config.insert("audio".into(), ov(audio));
+        config.insert("allow_input".into(), ov(input));
+        config.insert("transport".into(), ov("quic"));
+        config.insert("peer_name".into(), ov(name.as_str()));
+        self.run_engine(&cast_id, conn, config).await;
     }
 }
 
-const ENGINE: &str = "/usr/libexec/luma-beam-engine";
 
 // ---- org.projectluma.Beam1.Receiver ----
 
@@ -754,7 +1088,7 @@ impl ReceiverIface {
 
     #[zbus(property)]
     fn receiver_modes(&self) -> Vec<String> {
-        if std::path::Path::new(ENGINE).exists() { vec!["mirror".into(), "extend".into(), "window".into(), "media".into()] } else { vec![] }
+        if super::engine::installed() { vec!["mirror".into(), "window".into(), "media".into()] } else { vec![] }
     }
 
     async fn set_enabled(&self, enabled: bool, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] conn: &zbus::Connection) -> Result<(), BeamError> {
@@ -828,8 +1162,14 @@ fn room_code() -> String {
 
 impl Beam {
     async fn decide(&self, request_id: &str, decision: &str, reason: &str) -> Result<(), BeamError> {
-        if self.inner.lock().await.approvals.remove(request_id).is_none() {
-            return Err(BeamError::NotFound(request_id.into()));
+        {
+            let mut i = self.inner.lock().await;
+            if i.approvals.remove(request_id).is_none() {
+                return Err(BeamError::NotFound(request_id.into()));
+            }
+            if let Some(w) = i.waiters.remove(request_id) {
+                let _ = w.send(decision.to_string());
+            }
         }
         if let Ok(e) = SignalEmitter::new(&self.conn, HOST_PATH) {
             let _ = HostIface::approval_decided(&e, request_id, decision).await;
@@ -905,9 +1245,7 @@ impl SessionIface {
         check_caller(conn, &hdr, false).await?;
         let (route, cast, _) = self.beam.session_route(self.n).await?;
         if route == "beam" {
-            let mut d = Dict::new();
-            d.insert("reason".into(), ov("stopped"));
-            self.beam.cast_changed(&route, &cast, "ended", &d).await;
+            self.beam.beam_stop(&cast, "stopped").await;
             return Ok(());
         }
         let p = self.beam.route_proxy(&route).await?;
@@ -1038,6 +1376,14 @@ pub async fn serve(core: Arc<Core>, conn: zbus::Connection) -> zbus::Result<Arc<
     os.at(BEAM_PATH, ReceiverIface { beam: beam.clone() }).await?;
     os.at(HOST_PATH, HostIface { beam: beam.clone() }).await?;
     conn.request_name(BEAM_NAME).await?;
+    let (tx, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+    let _ = core.beam_in.set(tx);
+    let b = beam.clone();
+    tokio::spawn(async move {
+        while let Some(inc) = incoming.recv().await {
+            tokio::spawn(b.clone().beam_incoming(inc));
+        }
+    });
     let mut changes = core.changes.subscribe();
     let b = beam.clone();
     tokio::spawn(async move {

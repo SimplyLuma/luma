@@ -237,14 +237,20 @@ an engine started with `transport` `webrtc`.
 `luma-nearby` (shipped with the daemon) wraps the API for tests and support:
 `luma-nearby devices`, `luma-nearby reach everyone`, `luma-nearby pair <device>`,
 `luma-nearby screens [SECONDS]`, `luma-nearby probe <screen>`,
-`luma-nearby cast <screen> <mode> [route]` (prints the session and its states until it ends;
-Ctrl-C stops it), `luma-nearby stop <session>`,
+`luma-nearby cast <screen> <mode> [route|-] [key=value...]` (prints the session and its states until it ends;
+Ctrl-C stops it), `luma-nearby code <session> <code>`, `luma-nearby stop <session>`,
 `luma-nearby receiver on|off|room-mode on|off|code on|off|new-code`, `luma-nearby requests`,
 `luma-nearby respond <request> allow|allow-always|deny|block`.
 
 Implementation notes (luma-nearbyd 0.1): a session to a screen that is not `ended` makes
 `Cast` to the same screen return `Busy`; ended sessions stay exported for the last eight.
-Until `/usr/libexec/luma-beam-engine` is installed, `beam`-route casts open the nearby
-session (so reach, trust and pairing are enforced) and then end `unsupported`, and
-`ReceiverModes` is empty. `ProbeScreen` returns the screen dictionary (probe keys are
+A `beam`-route cast opens the nearby session (reach, trust and pairing are enforced), opens a
+Beam control stream (`BeamRequest`/`BeamReply`: `needs-code` and `wrong-code` while the
+receiver requires its room code, `waiting` while it asks for approval, which this person's own
+devices skip; then `accepted`), and starts `/usr/libexec/luma-beam-engine` on both sides. On
+QUIC, engine channels 1 and 2 are datagrams `channel ‖ message`; each reliable channel is one
+unidirectional stream `0x11 ‖ channel ‖ bytes`. The receiver takes one cast at a time (`busy`
+ends the other with `replaced`). Without the engine, casts end `unsupported` and
+`ReceiverModes` is empty; `extend` and `stage` are not offered until virtual-monitor captures
+keep hidden windows out. `luma-nearby cast` takes `KEY=VALUE` options (e.g. `monitor=HDMI-1`). `ProbeScreen` returns the screen dictionary (probe keys are
 folded into `modes`, `audio`, `input`, `needs_code`).

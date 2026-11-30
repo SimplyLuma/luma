@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 tokio = { version = "1", features = ["rt", "net", "time", "macros", "sync", "signal", "fs", "io-util", "process"] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "5", default-features = false, features = ["tokio", "p2p"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 ed25519-dalek = { version = "2", features = ["pkcs8", "rand_core", "alloc"] }
@@ -27,6 +27,7 @@ base64 = "0.22"
 futures-util = "0.3"
 libc = "0.2"
 oo7 = { version = "0.6", default-features = false, features = ["tokio", "native_crypto"] }
+bytes = "1"
 
 [profile.release]
 opt-level = 3
@@ -37,7 +38,7 @@ strip = true
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "time", "process", "io-util"] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "5", default-features = false, features = ["tokio", "p2p"] }
 futures-util = "0.3"
 rand = "0.8"
 base64 = "0.22"
@@ -46,6 +47,11 @@ serde_json = "1"
 ed25519-dalek = "2"
 
 # Test-only route plug-in (tests/beam.rs); not packaged.
+[[bin]]
+name = "luma-nearby-fake-engine"
+path = "tests/support/fake_engine.rs"
+test = false
+
 [[bin]]
 name = "luma-nearby-loopback-route"
 path = "tests/support/loopback_route.rs"

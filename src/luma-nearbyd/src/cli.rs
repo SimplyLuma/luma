@@ -44,7 +44,7 @@ fn print_devices(list: &[HashMap<String, OwnedValue>]) {
 
 const USAGE: &str = "usage: luma-nearby status | devices [SECONDS] | trusted | reach nobody|my-devices|contacts|everyone | name NAME
        | pair DEVICE (reads the code from stdin) | show-codes | trust DEVICE device|contact | forget DEVICE | block DEVICE
-       | screens [SECONDS] | probe SCREEN | cast SCREEN MODE [ROUTE] | stop SESSION
+       | screens [SECONDS] | probe SCREEN | cast SCREEN MODE [ROUTE|-] [KEY=VALUE...] | code SESSION CODE | stop SESSION
        | receiver on|off|room-mode on|off|code on|off|new-code | requests | respond REQUEST allow|allow-always|deny|block";
 
 pub async fn run(args: Vec<String>) -> i32 {
@@ -114,7 +114,7 @@ async fn run_inner(args: &[String]) -> Result<(), String> {
         "trust" => p.trust(&arg(1)?, &arg(2)?, HashMap::new()).await.map_err(e)?,
         "forget" => p.forget(&arg(1)?).await.map_err(e)?,
         "block" => p.block(&arg(1)?).await.map_err(e)?,
-        "screens" | "probe" | "cast" | "stop" | "receiver" | "requests" | "respond" => return beam(&conn, args).await,
+        "screens" | "probe" | "cast" | "code" | "stop" | "receiver" | "requests" | "respond" => return beam(&conn, args).await,
         _ => return Err(USAGE.into()),
     }
     Ok(())
@@ -126,7 +126,7 @@ fn show(d: &HashMap<String, OwnedValue>) -> String {
     keys.iter().map(|k| format!("{k}={:?}", &*d[*k])).collect::<Vec<_>>().join(" ")
 }
 
-/// Beam1: `screens [SECONDS]`, `probe SCREEN`, `cast SCREEN MODE [ROUTE]` (waits for the end; Ctrl-C stops),
+/// Beam1: `screens [SECONDS]`, `probe SCREEN`, `cast SCREEN MODE [ROUTE|-] [KEY=VALUE...]` (waits for the end; Ctrl-C stops), `code SESSION CODE`,
 /// `stop SESSION`, `receiver on|off|room-mode on|off|code on|off|new-code`, `requests`, `respond ID RESPONSE`.
 async fn beam(conn: &zbus::Connection, args: &[String]) -> Result<(), String> {
     let e = |e: zbus::Error| e.to_string();
@@ -149,9 +149,20 @@ async fn beam(conn: &zbus::Connection, args: &[String]) -> Result<(), String> {
             println!("{}", show(&d));
         }
         "cast" => {
+            // cast <screen> <mode> [route|-] [key=value ...]: true/false are booleans, digits u32, else strings.
             let mut o = HashMap::new();
-            if let Some(route) = args.get(3) {
+            if let Some(route) = args.get(3).filter(|r| r.as_str() != "-" && !r.contains('=')) {
                 o.insert("route".to_string(), OwnedValue::from(zbus::zvariant::Str::from(route.clone())));
+            }
+            for kv in args.iter().skip(3) {
+                let Some((k, v)) = kv.split_once('=') else { continue };
+                let v = match v {
+                    "true" => OwnedValue::from(true),
+                    "false" => OwnedValue::from(false),
+                    n if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => OwnedValue::from(n.parse::<u32>().map_err(|x| x.to_string())?),
+                    s => OwnedValue::from(zbus::zvariant::Str::from(s.to_string())),
+                };
+                o.insert(k.to_string(), v);
             }
             let (path,): (zbus::zvariant::OwnedObjectPath,) = p.call("Cast", &(arg(1)?, arg(2)?, o)).await.map_err(e)?;
             println!("{}", path.as_str());
@@ -172,6 +183,11 @@ async fn beam(conn: &zbus::Connection, args: &[String]) -> Result<(), String> {
                     }
                 }
             }
+        }
+        "code" => {
+            let path = zbus::zvariant::OwnedObjectPath::try_from(arg(1)?).map_err(|x| x.to_string())?;
+            let s = zbus::Proxy::new(conn, "org.projectluma.Beam1", path, "org.projectluma.Beam1.Session").await.map_err(e)?;
+            s.call::<_, _, ()>("SubmitCode", &(arg(2)?,)).await.map_err(e)?;
         }
         "stop" => {
             let path = zbus::zvariant::OwnedObjectPath::try_from(arg(1)?).map_err(|x| x.to_string())?;
