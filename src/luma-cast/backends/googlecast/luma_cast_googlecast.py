@@ -39,7 +39,8 @@ Sender to backend:
 - `{"event": "ended", "code": "", "message": ""}`.
 
 Discovery is passive mDNS (`_googlecast._tcp`). Nothing connects to a receiver
-until the core calls Connect.
+until the core calls Probe (one GET of the receiver's setup info, port 8008 or
+8443) or Connect.
 
 Environment for tests only, ignored unless LUMA_CAST_GOOGLECAST_TESTING=1:
 
@@ -64,6 +65,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import GLib  # noqa: E402
 
+from luma_cast_backend import netprobe, routecaps  # noqa: E402
 from luma_cast_backend.service import Backend, BackendSession, DBusError  # noqa: E402
 
 log = logging.getLogger("luma-cast-googlecast")
@@ -137,15 +139,59 @@ def endpoint_from_txt(txt: Dict[str, str], addresses: List[str], hostname: str, 
         "latency-class": "realtime",
         "may-ask-for-code": False,
         "port": port,
+        "ca": capabilities,
     }
     if interface:
         info["interface"] = interface
     return unique, info
 
 
+EUREKA_PARAMS = "name,mac_address,device_info"
+
+
+def probe_from_eureka(data: Dict[str, Any], capabilities: int) -> Dict[str, Any]:
+    """Probe answer from /setup/eureka_info and the TXT `ca` bits (contract section 2a).
+
+    Cast streaming (Open Screen) negotiates codecs and size per session, so the
+    probe reports what the receiver says about itself, not a resolution.
+    """
+    device = data.get("device_info") or {}
+    flags = device.get("capabilities") or {}
+    video = bool(capabilities & CA_VIDEO_OUT)
+    if "display_supported" in flags:
+        video = video and bool(flags["display_supported"])
+    result: Dict[str, Any] = {
+        "modes": ["mirror", "extend", "window", "media"] if video else [],
+        "audio": bool(capabilities & CA_AUDIO_OUT), "pairing": "none", "latency": "low",
+        "video_codecs": ["h264", "vp8", "vp9", "av1"] if video else [], "audio_codecs": ["opus"],
+        "probed": "queried",
+    }
+    for key, field in (("manufacturer", "manufacturer"), ("model", "model_name")):
+        if device.get(field):
+            result[key] = str(device[field])
+    mac = str(data.get("mac_address") or device.get("mac_address") or "").strip().lower()
+    udn = str(data.get("ssdp_udn") or device.get("ssdp_udn") or "").strip().lower()
+    result["identifiers"] = routecaps.identifiers(uuid=udn.replace("-", "") or None, macs=[mac] if mac else [])
+    return result
+
+
+def probe_receiver(address: str, capabilities: int, timeout: float = 0.9) -> Dict[str, Any]:
+    """GET eureka_info: plain HTTP on 8008 (older firmware), else HTTPS on 8443 (self-signed)."""
+    host = f"[{address}]" if ":" in address else address
+    last: Optional[netprobe.ProbeError] = None
+    for url, insecure in ((f"http://{host}:8008/setup/eureka_info?params={EUREKA_PARAMS}", False),
+                          (f"https://{host}:8443/setup/eureka_info?params={EUREKA_PARAMS}", True)):
+        try:
+            return probe_from_eureka(json.loads(netprobe.http_get(url, timeout=timeout, insecure_tls=insecure)),
+                                     capabilities)
+        except (netprobe.ProbeError, ValueError) as e:
+            last = e if isinstance(e, netprobe.ProbeError) else netprobe.ProbeError("bad-answer")
+    raise last or netprobe.ProbeError("unreachable")
+
+
 def public_info(info: Dict[str, Any]) -> Dict[str, Any]:
     """The endpoint dictionary as sent to the core (the port is ours alone)."""
-    return {k: v for k, v in info.items() if k != "port"}
+    return {k: v for k, v in info.items() if k not in ("port", "ca")}
 
 
 # -- discovery -------------------------------------------------------------------------------
@@ -421,6 +467,16 @@ class GoogleCastBackend(Backend):
     def capabilities(self) -> Dict[str, Any]:
         return {"transports": ["fd"], "video-codecs": ["h264", "vp8", "vp9", "av1"], "audio-codecs": ["opus"],
                 "media": False, "needs-wifi-direct": False}
+
+    def on_probe(self, endpoint_id: str, options: Dict[str, Any], reply) -> None:
+        info = self.targets.get(endpoint_id) or {}
+        addresses = sorted(info.get("addresses") or [], key=lambda a: (":" in a, a))
+        addresses = [a for a in addresses if not a.lower().startswith("fe80:")]
+        if not addresses:
+            reply({"ready": False, "reason": "unreachable"})
+            return
+        capabilities = int(info.get("ca") or (CA_VIDEO_OUT | CA_AUDIO_OUT))
+        netprobe.probe_reply(lambda: probe_receiver(addresses[0], capabilities), reply)
 
     def _added(self, endpoint_id: str, info: Dict[str, Any]) -> None:
         self.targets[endpoint_id] = info

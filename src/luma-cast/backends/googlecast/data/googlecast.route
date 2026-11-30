@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+# Beam route descriptor (docs/beam/routes.md section 1), installed to /usr/share/luma-nearbyd/routes/.
+[Route]
+Name=googlecast
+BusName=org.projectluma.Beam1.Route.googlecast
+Exec=/usr/libexec/luma-cast/luma-cast-googlecast
+Direction=out
+Class=native
+Priority=10
+Protocols=googlecast
+Modes=mirror;extend;window;media

@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Beam1.Route.googlecast
+Exec=/usr/libexec/luma-cast/luma-cast-googlecast
+SystemdService=luma-nearby-route-googlecast.service

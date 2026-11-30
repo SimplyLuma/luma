@@ -204,6 +204,49 @@ last succeeded with the device, then to `googlecast`. `busy` endpoints make
 the device `busy`. The device name is taken from the highest-ranked
 protocol's `name`.
 
+## 2a. Capability probes `Probe(s endpoint_id, a{sv} options) → (a{sv} capabilities)`
+
+ADR-060 section 2: what this route can do for one screen now. Options and
+answer are the Beam route ones (docs/beam/routes.md section 4): `timeout_ms`
+(`u`, default 3000; the shared helper answers `ready` false, `reason`
+`timeout` when the backend has not replied by then), and `modes` (`as`:
+`mirror`, `extend`, `window`, `media`), `video_codecs`, `max_width`,
+`max_height`, `max_fps`, `audio`, `audio_codecs`, `input`, `pairing`,
+`latency`, `hdr`, `ready`, `reason`. luma-cast adds `identifiers` (`as`,
+routes.md section 3 `type:value`, e.g. a Cast receiver's LAN MAC or a Samsung
+TV's `p2p-mac`), `apps` and `luma_receiver` (receiver-app routes),
+`media_types` (MIME types a DLNA renderer plays), `manufacturer`, `model`,
+`probed` (`queried` or `advertised`) and `probe_ms`.
+`luma_cast_backend.routecaps` holds the vocabulary.
+
+The core starts from what the endpoint advertised (`sources`, `audio`,
+`may-ask-for-code`, `preferred-mode`, `latency-class`, the backend's
+`Capabilities`) and lays the answer on top, so a backend without `Probe` or a
+failed probe still yields a route. It caches results for 24 hours (60 s after a
+failure) in `$XDG_STATE_HOME/luma-cast/probes.json`, keyed by backend and
+endpoint and invalidated when the endpoint's id, host, model or addresses
+change, and reports them per device in `GetDevices` / `DevicesChanged` as
+`routes` (`aa{sv}`: the keys above plus `protocol` and `backend`, best first in
+ADR-060 order: Beam, real-time mirroring, a Luma receiver app, buffered
+mirroring, media only) and `modes` (`as`). `luma-cast probe` prints both.
+
+## 2b. Beam routes
+
+Every backend built on `luma_cast_backend.service` also serves luma-nearbyd as
+an `org.projectluma.Beam1.Route` (docs/beam/routes.md) from the same process
+(`luma_cast_backend.route`): it owns `org.projectluma.Beam1.Route.<name>`,
+exports the route at `/org/projectluma/Beam1/Route` and answers only the owner
+of `org.projectluma.Beam1`. Screens are its endpoints (`identifiers` from the
+endpoint info and from probes), `Probe` is the backend's probe, and discovery
+runs while either the core or luma-nearbyd wants it. `media` casts run as a
+backend session in the process; `mirror`, `extend` and `window` casts call the
+core's `Connect` with the `endpoint` option (`<backend>/<endpoint id>`), so
+luma-cast keeps capture, composition, encoding and the ADR-053 rules. Each
+package installs `/usr/share/luma-nearbyd/routes/<name>.route`, a D-Bus
+activation file for the route name with
+`SystemdService=luma-nearby-route-<name>.service`, and that unit name as a
+symlink to its `luma-cast-backend-<name>.service`.
+
 ## 3. Backend session `org.projectluma.Cast1.BackendSession`
 
 Object paths are chosen by the backend, conventionally

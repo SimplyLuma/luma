@@ -14,6 +14,8 @@ import time
 import unicodedata
 from dataclasses import dataclass, field
 
+from . import probe
+
 PROTOCOL_SCORE = {
     "googlecast": 100,
     "airplay": 100,
@@ -182,6 +184,7 @@ class Device:
     memory: Remembered
     rank: int = 0
     casting: bool = False
+    routes: list = field(default_factory=list)
 
     def _best_endpoints(self) -> list[Endpoint]:
         return sorted(self.endpoints, key=lambda e: (-e.score, e.protocol != "googlecast", e.protocol))
@@ -284,6 +287,8 @@ class Device:
             "manufacturer": manufacturer,
             "model": model,
             "protocols": self.protocols,
+            "routes": self.routes,
+            "modes": probe.modes_for(self.routes) if self.routes else [],
         }
 
     def choose_endpoint(self, source: str, now: float | None = None) -> Endpoint | None:
@@ -328,6 +333,8 @@ class Registry:
         self.devices: dict[str, Device] = {}
         self.casting_device: str | None = None
         self._transient: dict[str, Remembered] = {}
+        # (endpoints) -> routes, best first; set by the service (probe.routes_for).
+        self.route_provider = None
 
     # -- endpoints -----------------------------------------------------------------
 
@@ -356,7 +363,8 @@ class Registry:
             memory = (self.remembered.get(device_id) or self._transient.get(device_id)
                       or Remembered(id=device_id))
             self._transient[device_id] = memory
-            device = Device(device_id, group, memory, casting=(device_id == self.casting_device))
+            device = Device(device_id, group, memory, casting=(device_id == self.casting_device),
+                            routes=self.route_provider(group) if self.route_provider else [])
             memory.name = device.name
             memory.kind = device.kind
             if memory.remembered:

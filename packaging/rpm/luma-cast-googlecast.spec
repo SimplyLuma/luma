@@ -33,9 +33,9 @@ BuildRequires:  python3-devel
 BuildRequires:  python3-gobject
 BuildRequires:  systemd-rpm-macros
 # The backend is built on the shared helper; %check imports it.
-BuildRequires:  luma-cast-backend-common
+BuildRequires:  luma-cast-backend-common >= 0.1.0-@RELEASE:luma-cast-dlna@
 Requires:       luma-cast >= 0.1.0-1.luma.2
-Requires:       luma-cast-backend-common
+Requires:       luma-cast-backend-common >= 0.1.0-@RELEASE:luma-cast-dlna@
 Requires:       python3-gobject
 Requires:       python3-zeroconf
 # The sender is statically linked apart from glibc and libgcc.
@@ -73,6 +73,11 @@ install -Dm 0644 luma-cast-googlecast/data/org.projectluma.Cast1.Backend.GoogleC
   %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Cast1.Backend.GoogleCast.service
 install -Dm 0644 luma-cast-googlecast/data/luma-cast-backend-googlecast.service \
   %{buildroot}%{_userunitdir}/luma-cast-backend-googlecast.service
+# The same process serves luma-nearbyd as a Beam route (docs/beam/routes.md).
+install -Dm 0644 luma-cast-googlecast/data/googlecast.route %{buildroot}%{_datadir}/luma-nearbyd/routes/googlecast.route
+install -Dm 0644 luma-cast-googlecast/data/org.projectluma.Beam1.Route.googlecast.service \
+  %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Beam1.Route.googlecast.service
+ln -s luma-cast-backend-googlecast.service %{buildroot}%{_userunitdir}/luma-nearby-route-googlecast.service
 install -d %{buildroot}%{_licensedir}/%{name}
 cp -a sender/licenses/. %{buildroot}%{_licensedir}/%{name}/
 install -m 0644 luma-cast-googlecast/LICENSES/MPL-2.0.txt %{buildroot}%{_licensedir}/%{name}/MPL-2.0.txt
@@ -92,8 +97,17 @@ sender/luma-cast-googlecast-sender --help 2>&1 | grep -q "usage: luma-cast-googl
 %{_datadir}/luma-cast/backends/googlecast.backend
 %{_datadir}/dbus-1/services/org.projectluma.Cast1.Backend.GoogleCast.service
 %{_userunitdir}/luma-cast-backend-googlecast.service
+%{_userunitdir}/luma-nearby-route-googlecast.service
+%{_datadir}/dbus-1/services/org.projectluma.Beam1.Route.googlecast.service
+%dir %{_datadir}/luma-nearbyd
+%dir %{_datadir}/luma-nearbyd/routes
+%{_datadir}/luma-nearbyd/routes/googlecast.route
 
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Probe answers use the Beam route capability keys
+- Serve luma-nearbyd as the googlecast Beam route
+
 * Tue Sep 15 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
 - Build the backend on luma-cast-backend-common, the shared helper for Luma Cast
   backends, instead of its own D-Bus plumbing

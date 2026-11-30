@@ -29,6 +29,12 @@
       <arg name="options" type="a{sv}" direction="in"/>
       <arg name="session" type="o" direction="out"/>
     </method>
+    <!-- What a route to this endpoint can do, queried from the receiver (contract section 2a). -->
+    <method name="Probe">
+      <arg name="endpoint_id" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg name="capabilities" type="a{sv}" direction="out"/>
+    </method>
     <method name="ForgetEndpoint">
       <arg name="endpoint_id" type="s" direction="in"/>
     </method>

@@ -19,6 +19,8 @@ BuildRequires:  python3-gobject-base
 # tests/test_dlna.py imports the backend, which loads Gst through GObject introspection
 BuildRequires:  gstreamer1
 BuildRequires:  systemd-rpm-macros
+# tests/test_route.py runs a backend on a private bus
+BuildRequires:  dbus-daemon
 
 Requires:       luma-cast
 Supplements:    luma-cast
@@ -80,12 +82,19 @@ install -Dpm0644 dlna/data/org.projectluma.Cast1.Backend.DLNA.service \
     %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Cast1.Backend.DLNA.service
 install -Dpm0644 dlna/data/luma-cast-backend-dlna.service \
     %{buildroot}%{_userunitdir}/luma-cast-backend-dlna.service
+# The same process serves luma-nearbyd as a Beam route (docs/beam/routes.md).
+install -Dpm0644 dlna/data/dlna.route %{buildroot}%{_datadir}/luma-nearbyd/routes/dlna.route
+install -Dpm0644 dlna/data/org.projectluma.Beam1.Route.dlna.service \
+    %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Beam1.Route.dlna.service
+ln -s luma-cast-backend-dlna.service %{buildroot}%{_userunitdir}/luma-nearby-route-dlna.service
 %py_byte_compile %{python3} %{buildroot}%{backenddir}
 %py_byte_compile %{python3} %{buildroot}%{python3_sitelib}/luma_cast_backend
 
 %check
 cd dlna
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m pytest -q -p no:cacheprovider tests/test_dlna.py
+cd ../common
+PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m pytest -q -p no:cacheprovider tests/test_route.py
 
 %files
 %license LICENSES/MPL-2.0.txt
@@ -100,12 +109,27 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m pytest -q -p no:cachepro
 %{_datadir}/luma-cast/backends/dlna.backend
 %{_datadir}/dbus-1/services/org.projectluma.Cast1.Backend.DLNA.service
 %{_userunitdir}/luma-cast-backend-dlna.service
+%{_userunitdir}/luma-nearby-route-dlna.service
+%{_datadir}/dbus-1/services/org.projectluma.Beam1.Route.dlna.service
+%dir %{_datadir}/luma-nearbyd
+%dir %{_datadir}/luma-nearbyd/routes
+%{_datadir}/luma-nearbyd/routes/dlna.route
 
 %files -n luma-cast-backend-common
 %license LICENSES/MPL-2.0.txt
 %{python3_sitelib}/luma_cast_backend/
 
 %changelog
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- luma-cast-backend-common: Probe() support for capability probes (on_probe,
+  timeout, probe-ms) and netprobe (HTTP, SSDP helpers)
+- Probe a DLNA renderer: description, GetProtocolInfo sink list, audio codecs
+  and the Wi-Fi Direct address Samsung TVs announce
+- luma-cast-backend-common: every backend also serves luma-nearbyd as an
+  org.projectluma.Beam1.Route (route.py, routecaps.py); probe answers use the
+  Beam route capability keys
+- Serve the dlna Beam route
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
 - gstreamer1-plugins-bad-free-extras is recommended on x86_64 only; on aarch64
   it conflicts with the Raspberry Pi 5 bad-free override

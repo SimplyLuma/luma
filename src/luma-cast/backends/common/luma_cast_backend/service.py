@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from typing import Any, Dict, Iterable, List, Optional
 
 import gi
@@ -31,6 +32,7 @@ SESSION_IFACE = "org.projectluma.Cast1.BackendSession"
 CORE_BUS_NAME = "org.projectluma.Cast1"
 ERROR_PREFIX = "org.projectluma.Cast1.Error."
 IDLE_EXIT_SECONDS = 30
+PROBE_TIMEOUT_MS = 3000
 
 # Keys whose D-Bus type is not the obvious one for their Python value.
 KEY_TYPES: Dict[str, str] = {
@@ -46,6 +48,14 @@ KEY_TYPES: Dict[str, str] = {
     "modes": "a(uud)",
     "audio-rates": "au",
     "codec-data": "ay",
+    "max-width": "u",
+    "max-height": "u",
+    "probe-ms": "u",
+    # Beam route capability keys (docs/beam/routes.md section 4)
+    "max_width": "u",
+    "max_height": "u",
+    "max_fps": "u",
+    "probe_ms": "u",
 }
 
 ENDED_CODES = frozenset({
@@ -56,6 +66,8 @@ ENDED_CODES = frozenset({
 
 def to_variant(key: str, value: Any) -> GLib.Variant:
     sig = KEY_TYPES.get(key)
+    if key == "modes" and isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value):
+        sig = "as"  # Beam route modes; endpoint info "modes" are display modes a(uud)
     if sig == "(uud)":
         w, h, r = value
         return GLib.Variant(sig, (int(w), int(h), float(r)))
@@ -120,6 +132,15 @@ class BackendSession:
         self.receiver: Dict[str, Any] = {}
         self._registration = 0
         self._ended = False
+        # Set by the Beam route adapter for casts it runs itself: observer(event, *args).
+        self.observer = None
+
+    def _observe(self, event: str, *args: Any) -> None:
+        if self.observer is not None:
+            try:
+                self.observer(event, *args)
+            except Exception:  # noqa: BLE001
+                log.exception("route observer failed on %s", event)
 
     # -- hooks ---------------------------------------------------------
     def on_connect(self) -> None:
@@ -168,11 +189,13 @@ class BackendSession:
         self.receiver = receiver
         self._set_state("connected")
         self._emit("Connected", GLib.Variant("(a{sv})", (to_vardict(receiver),)))
+        self._observe("connected", receiver)
 
     def auth_requested(self, prompt_id: str, kind: str, details: Dict[str, Any]) -> None:
         self._set_state("waiting")
         self._emit("AuthRequested", GLib.Variant("(ssa{sv})", (prompt_id, kind,
                                                                 to_vardict(details))))
+        self._observe("auth", prompt_id, kind, details)
 
     def auth_cancelled(self, prompt_id: str, reason: str) -> None:
         self._emit("AuthCancelled", GLib.Variant("(ss)", (prompt_id, reason)))
@@ -188,6 +211,7 @@ class BackendSession:
 
     def media_status(self, status: Dict[str, Any]) -> None:
         self._emit("MediaStatus", GLib.Variant("(a{sv})", (to_vardict(status),)))
+        self._observe("media-status", status)
 
     def ended(self, code: str, message: str) -> None:
         if self._ended:
@@ -199,6 +223,7 @@ class BackendSession:
         self._set_state("ended")
         self._ended = True
         self._emit("Ended", GLib.Variant("(ss)", (code, message)))
+        self._observe("ended", code, message)
         self.backend._session_finished(self)
 
     # -- D-Bus plumbing ---------------------------------------------------
@@ -263,6 +288,9 @@ class Backend:
     bus_name = ""
     protocols: Iterable[str] = ()
     session_class = BackendSession
+    # Serve org.projectluma.Beam1.Route.<route_name or name> too (luma_cast_backend.route).
+    beam_route = True
+    route_name = ""
 
     def __init__(self, loop: GLib.MainLoop, *, allow_any_caller: bool = False,
                  idle_exit: bool = True):
@@ -280,6 +308,11 @@ class Backend:
         self._next_session = 1
         self._node: Optional[Gio.DBusNodeInfo] = None
         self._idle_source = 0
+        self._discovery_clients: set = set()
+        self.route = None
+        if self.beam_route:
+            from .route import RouteAdapter  # noqa: PLC0415
+            self.route = RouteAdapter(self, self.route_name or self.name)
 
     # -- hooks -------------------------------------------------------------
     def capabilities(self) -> Dict[str, Any]:
@@ -297,6 +330,17 @@ class Backend:
     def on_forget_endpoint(self, endpoint_id: str) -> None:
         pass
 
+    def on_probe(self, endpoint_id: str, options: Dict[str, Any], reply) -> None:
+        """Query the receiver and call reply(dict) once.
+
+        Keys are the Beam route capability keys (docs/beam/routes.md section 4;
+        luma_cast_backend.routecaps). A failed probe replies ready=False with a
+        reason. The default adds nothing to what the endpoint advertised.
+        Backends that block run the query in a thread and deliver with
+        GLib.idle_add.
+        """
+        reply({"probed": "advertised"})
+
     # -- endpoints ---------------------------------------------------------
     def set_endpoint(self, endpoint_id: str, info: Dict[str, Any]) -> None:
         info = {k: v for k, v in info.items() if v is not None}
@@ -307,10 +351,14 @@ class Backend:
         if self.available:
             self._emit_backend("EndpointChanged" if old else "EndpointAdded",
                                GLib.Variant("(sa{sv})", (endpoint_id, to_vardict(info))))
+        if self.route:
+            self.route.endpoint_changed(endpoint_id)
 
     def remove_endpoint(self, endpoint_id: str) -> None:
         if self.endpoints.pop(endpoint_id, None) is not None and self.available:
             self._emit_backend("EndpointRemoved", GLib.Variant("(s)", (endpoint_id,)))
+            if self.route:
+                self.route.endpoint_removed(endpoint_id)
 
     def set_available(self, available: bool, reason: str = "") -> None:
         if available == self.available and reason == self.unavailable_reason:
@@ -318,10 +366,25 @@ class Backend:
         self.available, self.unavailable_reason = available, reason
         self._properties_changed({"Available": GLib.Variant("b", available),
                                   "UnavailableReason": GLib.Variant("s", reason)})
+        if self.route:
+            self.route.availability_changed()
         if available:
             for eid, info in self.endpoints.items():
                 self._emit_backend("EndpointAdded",
                                    GLib.Variant("(sa{sv})", (eid, to_vardict(info))))
+
+    def discovery_client(self, client: str, active: bool, options: Optional[Dict[str, Any]] = None) -> None:
+        """Discovery runs while the core ("cast") or luma-nearbyd ("route") wants it."""
+        was = bool(self._discovery_clients)
+        if active:
+            self._discovery_clients.add(client)
+        else:
+            self._discovery_clients.discard(client)
+        self.discovering = bool(self._discovery_clients)
+        if active:
+            self.on_start_discovery(options or {})  # idempotent; a repeat start searches again
+        elif was and not self.discovering:
+            self.on_stop_discovery()
 
     # -- bus -----------------------------------------------------------------
     def caller_allowed(self, sender: str) -> bool:
@@ -350,6 +413,8 @@ class Backend:
         connection.register_object(BACKEND_PATH, self._node.lookup_interface(BACKEND_IFACE),
                                    self._method_call, self._get_property, None)
         log.info("%s backend on %s", self.name, self.bus_name)
+        if self.route:
+            self.route.export(connection)
 
     def _on_name_lost(self, _connection, name):
         log.error("could not own %s (another instance?)", name)
@@ -386,16 +451,14 @@ class Backend:
         try:
             args = params.unpack()
             if method == "StartDiscovery":
-                self.discovering = True
-                self.on_start_discovery(dict(args[0]))
+                self.discovery_client("cast", True, dict(args[0]))
                 for eid, info in self.endpoints.items():
                     self._emit_backend("EndpointAdded",
                                        GLib.Variant("(sa{sv})", (eid, to_vardict(info))))
                 self._properties_changed({"Discovering": GLib.Variant("b", True)})
                 invocation.return_value(None)
             elif method == "StopDiscovery":
-                self.discovering = False
-                self.on_stop_discovery()
+                self.discovery_client("cast", False)
                 self._properties_changed({"Discovering": GLib.Variant("b", False)})
                 invocation.return_value(None)
             elif method == "GetEndpoints":
@@ -409,6 +472,8 @@ class Backend:
             elif method == "ForgetEndpoint":
                 self.on_forget_endpoint(args[0])
                 invocation.return_value(None)
+            elif method == "Probe":
+                self._probe(args[0], dict(args[1]), invocation)
             else:
                 raise DBusError("NotSupported", method)
         except DBusError as e:
@@ -417,6 +482,42 @@ class Backend:
             log.exception("%s failed", method)
             invocation.return_dbus_error(ERROR_PREFIX + "Failed", str(e))
         self._arm_idle_exit()
+
+    # -- probes ----------------------------------------------------------------
+    def _probe(self, endpoint_id: str, options: Dict[str, Any], invocation) -> None:
+        if endpoint_id not in self.endpoints:
+            raise DBusError("NotFound", f"unknown endpoint {endpoint_id}")
+        self.probe(endpoint_id, options, lambda result: invocation.return_value(
+            GLib.Variant("(a{sv})", (to_vardict(result),))))
+
+    def probe(self, endpoint_id: str, options: Dict[str, Any], deliver) -> None:
+        """Run on_probe with the timeout and deliver(result) exactly once."""
+        started = time.monotonic()
+        timeout_ms = int(options.get("timeout_ms") or options.get("timeout-ms") or PROBE_TIMEOUT_MS)
+        state = {"done": False, "timer": 0}
+
+        def reply(result: Dict[str, Any]) -> None:
+            if state["done"]:
+                return
+            state["done"] = True
+            if state["timer"]:
+                GLib.source_remove(state["timer"])
+            result = {k: v for k, v in result.items() if v is not None}
+            result.setdefault("ready", not result.get("reason"))
+            result.setdefault("probe_ms", int((time.monotonic() - started) * 1000))
+            deliver(result)
+            self._arm_idle_exit()
+
+        def expire() -> bool:
+            state["timer"] = 0
+            reply({"ready": False, "reason": "timeout"})
+            return False
+        state["timer"] = GLib.timeout_add(timeout_ms, expire)
+        try:
+            self.on_probe(endpoint_id, options, reply)
+        except Exception as e:  # noqa: BLE001 - a probe failure is an answer
+            log.exception("probe %s failed", endpoint_id)
+            reply({"ready": False, "reason": "unreachable", "message": str(e)})
 
     # -- sessions ------------------------------------------------------------
     def connect(self, endpoint_id: str, options: Dict[str, Any]) -> BackendSession:

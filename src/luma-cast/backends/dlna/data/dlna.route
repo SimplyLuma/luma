@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+# Beam route descriptor (docs/beam/routes.md section 1), installed to /usr/share/luma-nearbyd/routes/.
+[Route]
+Name=dlna
+BusName=org.projectluma.Beam1.Route.dlna
+Exec=/usr/libexec/luma-cast/luma-cast-dlna
+Direction=out
+Class=media
+Priority=50
+Protocols=dlna
+Modes=mirror;extend;window;media

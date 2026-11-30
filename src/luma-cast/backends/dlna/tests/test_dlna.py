@@ -121,3 +121,33 @@ def test_times_and_didl():
     didl = upnp.didl_lite("http://h/a&b.ts", "video/mp2t", "Nick's <screen>", "object.item.videoItem")
     root = ET.fromstring(didl)
     assert root.find(".//{urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/}res").text == "http://h/a&b.ts"
+
+
+FIXTURES = os.path.join(HERE, "fixtures")
+
+
+def test_probe_from_recorded_samsung_renderer():
+    """Description and GetProtocolInfo recorded from a Samsung TU7000 (identifiers changed)."""
+    with open(os.path.join(FIXTURES, "samsung-tu7000-dmr.xml"), "rb") as f:
+        root = ET.fromstring(f.read())
+    renderer = upnp.parse_description(root, "http://192.0.2.10:9197/dmr")
+    with open(os.path.join(FIXTURES, "samsung-tu7000-sink.txt")) as f:
+        renderer.sink_protocols = [p for p in f.read().strip().split(",") if p]
+    result = upnp.probe_from_renderer(renderer)
+    assert result["modes"] == ["mirror", "extend", "window", "media"]
+    assert result["latency"] == "high"
+    assert result["video_codecs"] == ["h264"]
+    assert {"mp3", "aac", "pcm"} <= set(result["audio_codecs"])
+    assert "video/vnd.dlna.mpeg-tts" in result["media_types"]
+    # ScreenMirroringP2PMAC is the TV's Wi-Fi Direct address
+    assert result["identifiers"] == ["uuid:7fec1ff6-0000-4000-8000-000000000001",
+                                     "p2p-mac:56:3a:d6:00:00:01", "ip:192.0.2.10"]
+    assert result["manufacturer"] == "Samsung Electronics"
+
+
+def test_probe_of_audio_only_renderer_offers_no_mirroring():
+    renderer = upnp.Renderer(location="http://192.0.2.11/d", host="192.0.2.11", udn="uuid:x", name="Speaker",
+                             sink_protocols=["http-get:*:audio/mpeg:*", "http-get:*:audio/L16;rate=44100:*"])
+    result = upnp.probe_from_renderer(renderer)
+    assert result["modes"] == ["media"] and result["video_codecs"] == []
+    assert result["audio_codecs"] == ["mp3", "pcm"]

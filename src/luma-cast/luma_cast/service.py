@@ -14,7 +14,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib
 
-from . import encoders, guard
+from . import encoders, guard, probe
 from .backends import BackendManager
 from .dbus import CastError, ExportedObject, caller_is_sandboxed, load_node_info
 from .devices import Registry
@@ -33,8 +33,9 @@ DEVICE_TYPES = {
     "id": "s", "name": "s", "kind": "s", "recent": "b", "last-used": "x", "direct": "b", "higher-delay": "b", "latency-class": "s",
     "capabilities": "as", "native-width": "i", "native-height": "i", "last-choices": "a{sv}", "pinned": "b",
     "rank": "u", "busy": "b", "casting": "b", "may-ask-for-code": "b", "manufacturer": "s", "model": "s",
-    "protocols": "as", "present": "b",
+    "protocols": "as", "present": "b", "routes": "aa{sv}", "modes": "as",
 }
+ROUTE_TYPES = probe.route_variant_types()
 CHOICE_TYPES = {"source": "s", "optimize": "s", "audio": "s", "app-id": "s", "connector": "s"}
 
 
@@ -46,10 +47,32 @@ def device_variant(device: dict) -> dict:
             continue
         if signature == "a{sv}":
             value = {k: GLib.Variant(CHOICE_TYPES[k], str(v)) for k, v in value.items() if k in CHOICE_TYPES}
+        elif signature == "aa{sv}":
+            value = [route_variant(route) for route in value]
         elif signature == "u":
             value = max(0, int(value))
         elif signature in ("i", "x"):
             value = int(value)
+        result[key] = GLib.Variant(signature, value)
+    return result
+
+
+def route_variant(route: dict) -> dict:
+    result = {}
+    for key, value in route.items():
+        signature = ROUTE_TYPES.get(key)
+        if signature == "as":
+            value = [str(v) for v in value]
+        elif signature == "u":
+            value = max(0, int(value))
+        elif signature == "d":
+            value = float(value)
+        elif signature == "b":
+            value = bool(value)
+        elif signature == "s":
+            value = str(value)
+        else:
+            continue
         result[key] = GLib.Variant(signature, value)
     return result
 
@@ -72,6 +95,10 @@ class Service:
         self._devices_dirty = 0
         self._idle_timer = 0
         self._sandbox_cache: dict[str, bool] = {}
+        self.probes = probe.ProbeCache.default()
+        self._probing: set[tuple[str, str]] = set()
+        self._probes_dirty = 0
+        self.registry.route_provider = self._routes
         self.backends = BackendManager(
             connection, on_endpoint_added=self._on_endpoint_added, on_endpoint_removed=self._on_endpoint_removed,
             on_backend_lost=self._on_backend_lost, on_backends_changed=self._on_backends_changed)
@@ -219,7 +246,48 @@ class Service:
 
     def _on_endpoint_added(self, backend: str, endpoint_id: str, info: dict) -> None:
         self.registry.add_endpoint(backend, endpoint_id, info)
+        self._probe(backend, endpoint_id, info)
         self._devices_changed()
+
+    # -- capability probes (ADR-060 section 2) ---------------------------------------------
+
+    def _routes(self, endpoints) -> list[dict]:
+        capabilities = {name: b.capabilities for name, b in self.backends.backends.items()}
+        return probe.routes_for(endpoints, self.probes, capabilities)
+
+    def _probe(self, backend: str, endpoint_id: str, info: dict) -> None:
+        mark = probe.fingerprint(info)
+        key = (backend, endpoint_id)
+        if key in self._probing or self.probes.fresh(backend, endpoint_id, mark) is not None:
+            return
+        self._probing.add(key)
+        started = time.monotonic()
+
+        def done(result, error):
+            self._probing.discard(key)
+            elapsed = int((time.monotonic() - started) * 1000)
+            if result is None:
+                # A backend without Probe (version 1 before probes) is described by its
+                # discovery record alone; that is an answer, not a failure.
+                result = {"probed": "advertised"} if error in ("UnknownMethod", "NotSupported") \
+                    else {"ready": False, "reason": "unreachable", "message": error or "Failed"}
+            result.setdefault("probe_ms", elapsed)
+            self.probes.put(backend, endpoint_id, mark, result)
+            self._save_probes()
+            self._devices_changed()
+        self.backends.probe(backend, endpoint_id, {"timeout_ms": probe.PROBE_TIMEOUT_MS}, done)
+
+    def _save_probes(self) -> None:
+        if not self._probes_dirty:
+            self._probes_dirty = GLib.timeout_add_seconds(2, self._write_probes)
+
+    def _write_probes(self) -> bool:
+        self._probes_dirty = 0
+        try:
+            self.probes.save()
+        except OSError:
+            pass
+        return False
 
     def _on_endpoint_removed(self, backend: str, endpoint_id: str | None) -> None:
         if endpoint_id is None:
@@ -261,6 +329,7 @@ class Service:
             raise CastError("NotFound", f"No device {device_id}.")
         for endpoint in (device.endpoints if device else []):
             self.backends.forget(endpoint.backend, endpoint.endpoint_id)
+            self.probes.forget(endpoint.backend, endpoint.endpoint_id)
         self.save_state()
         self._devices_changed()
 
@@ -277,7 +346,7 @@ class Service:
     def parse_options(self, options: dict, partial: bool = False) -> dict:
         parsed = {}
         for key, value in options.items():
-            if key in ("source", "connector", "app-id", "optimize", "audio"):
+            if key in ("source", "connector", "app-id", "optimize", "audio", "endpoint"):
                 parsed[key] = str(value)
             elif key == "window-ids":
                 parsed[key] = [int(v) for v in value]
@@ -301,10 +370,13 @@ class Service:
         if self._devices_dirty:
             GLib.source_remove(self._devices_dirty)
             self._emit_devices_changed()
+        parsed = self.parse_options(options)
         device = self.registry.devices.get(device_id)
+        if device is None and parsed.get("endpoint"):
+            # A Beam route (luma-nearbyd picked it) names its own endpoint: "<backend>/<endpoint id>".
+            device = self.device_for_endpoint(parsed["endpoint"])
         if device is None:
             raise CastError("NotFound", f"No screen with id {device_id} is available.")
-        parsed = self.parse_options(options)
         merged = {"source": "screen", "optimize": "local",
                   "audio": self.settings_string("default-audio", "receiver"), "cursor": True}
         remembered = {k: v for k, v in device.memory.last_choices.items() if k in CHOICE_TYPES}
@@ -334,6 +406,13 @@ class Service:
         GLib.idle_add(lambda: (session.begin(), False)[1])
         self._schedule_idle_exit()
         return (session.path,)
+
+    def device_for_endpoint(self, endpoint: str):
+        backend, _, endpoint_id = endpoint.partition("/")
+        for device in self.registry.devices.values():
+            if any(e.backend == backend and e.endpoint_id == endpoint_id for e in device.endpoints):
+                return device
+        return None
 
     def _connector_present(self, connector: str) -> bool:
         try:
