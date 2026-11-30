@@ -20,6 +20,7 @@ const mode = GLib.getenv('NEARBY_MODE') || 'dark';
 const posture = GLib.getenv('NEARBY_POSTURE') || 'desktop';
 const mockLog = GLib.getenv('NEARBY_MOCK_LOG');
 const thumbs = GLib.getenv('NEARBY_THUMBS') || '';
+const backdrops = GLib.getenv('NEARBY_BACKDROPS') || '';
 const checks = [];
 const geometry = [];
 const MB = 1000 * 1000;
@@ -56,7 +57,44 @@ async function shot(path, x0, y0, x1, y1) {
     stream.close(null);
 }
 
-async function capture(name, actor, pad = 24, state = null, part = actor) {
+// The reference draws each surface over a picture (nearby.css .nb-scr, cover =
+// 'zoom'): on the desktop the receive card, pill and banner over hop/img/
+// dell-desk.jpg, everything else over the mode's wallpaper (run.sh sets that
+// one first). Translucent surfaces only compare over the same backdrop.
+async function backdrop(file) {
+    if (!backdrops)
+        return;
+    const settings = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
+    const uri = Gio.File.new_for_path(`${backdrops}/${file}`).get_uri();
+    if (settings.get_string('picture-uri') === uri)
+        return;
+    const manager = Main.layoutManager._bgManagers[0];
+    let id = 0;
+    const changed = new Promise(resolve => (id = manager.connect('changed', resolve)));
+    settings.delay();
+    settings.set_string('picture-uri', uri);
+    settings.set_string('picture-uri-dark', uri);
+    settings.apply();
+    const swapped = await Promise.race([changed.then(() => true), sleep(8000).then(() => false)]);
+    manager.disconnect(id);
+    check(`backdrop: ${file}`, swapped);
+    await sleep(500);
+}
+
+// The reference's spot for a state's surface, where it differs from the Shell's
+// (only for the conform crop, so the same part of the backdrop is behind it):
+// Quick Options at right/bottom 16 px (nearby.css .nb-qs), the desktop card at
+// top 16 px (.nb-scr > .nb-appr).
+function specSpot(state, w, h) {
+    const mon = Main.layoutManager.primaryMonitor;
+    if (state.startsWith('qo') && posture !== 'phone')
+        return [mon.width - 16 - w, mon.height - 16 - h];
+    if (state.startsWith('receive') && posture !== 'phone')
+        return [Math.round((mon.width - w) / 2), 16];
+    return null;
+}
+
+async function capture(name, actor, pad = 24, state = null, part = actor, root = actor) {
     await sleep(700);
     if (!actor?.visible) {
         check(`${name}: visible`, false, 'no actor');
@@ -70,11 +108,23 @@ async function capture(name, actor, pad = 24, state = null, part = actor) {
         Math.min(stage.width, Math.ceil(x + w + pad)), Math.min(stage.height, Math.ceil(y + h + pad)));
     if (!state || !part?.visible)
         return;
-    const [px, py] = part.get_transformed_position();
+    let [px, py] = part.get_transformed_position();
     const [pw, ph] = part.get_transformed_size();
+    const spot = specSpot(state, Math.round(pw), Math.round(ph));
+    if (spot) {
+        root.translation_x = spot[0] - Math.round(px);
+        root.translation_y = spot[1] - Math.round(py);
+        await sleep(500);
+        [px, py] = part.get_transformed_position();
+    }
     const dir = `${out}/conform/${mode}${posture === 'phone' ? '-phone' : ''}`;
     GLib.mkdir_with_parents(dir, 0o755);
     await shot(`${dir}/${state}.png`, Math.round(px), Math.round(py), Math.round(px + pw), Math.round(py + ph));
+    if (spot) {
+        root.translation_x = 0;
+        root.translation_y = 0;
+        await sleep(300);
+    }
 }
 
 function calls(method) {
@@ -132,7 +182,7 @@ async function quickOptions(nearby) {
     check('page: current is Contacts', rows.filter(r => r.current).map(r => r.reach).join() === 'contacts');
     check('page: Ask before receiving on', toggle._ask.state === true && toggle._askNote.text === 'From contacts',
         toggle._askNote.text);
-    await capture('qo', qs.menu.box, 16, 'qo');
+    await capture('qo', qs.menu.box, 16, 'qo', qs.menu.box, qs.menu.actor);
 
     rows[3].activate(null);
     await waitFor('page: Everyone chosen', () => /^Everyone\n9:4\d$/.test(toggle.title));
@@ -143,7 +193,7 @@ async function quickOptions(nearby) {
     await new Promise(r => GLib.idle_add(GLib.PRIORITY_DEFAULT, () => r() ?? GLib.SOURCE_REMOVE));
     check('page: ask is always on for everyone', toggle._ask.state === true &&
         toggle._askNote.text === 'Always on for everyone' && calls('SetAskFirst').length === 0, toggle._askNote.text);
-    await capture('qo-everyone', qs.menu.box, 16, 'qo-everyone');
+    await capture('qo-everyone', qs.menu.box, 16, 'qo-everyone', qs.menu.box, qs.menu.actor);
 
     rows[2].activate(null);
     await waitFor('page: back to Contacts', () => toggle.title === 'Contacts');
@@ -164,6 +214,8 @@ function cardBox(card) {
 }
 
 async function receive(nearby) {
+    if (posture !== 'phone')
+        await backdrop('dell-desk.jpg');
     await offer('o1', PRIYA);
     await waitFor('card: shows', () => nearby.card?.offer.id === 'o1');
     const card = nearby.card;
@@ -181,7 +233,7 @@ async function receive(nearby) {
     if (posture === 'phone')
         check('card: phone bottom sheet', b.x === mon.x && b.w === mon.width && b.y + b.h === mon.y + mon.height, JSON.stringify(b));
     else
-        check('card: top centre under the lip', Math.abs(b.x + b.w / 2 - mon.width / 2) <= 1 && b.y === 72 && b.w === 440,
+        check('card: top centre under the lip', Math.abs(b.x + b.w / 2 - mon.width / 2) <= 1 && b.y === 72 && b.w === 400,
             JSON.stringify(b));
     await capture('receive', card.actor, 30, 'receive');
     await sleep(2500);
