@@ -2,7 +2,7 @@
 
 Name:           luma-cast
 Version:        0.1.0
-Release:        1.luma.7%{?dist}
+Release:        1.luma.8%{?dist}
 Summary:        Cast this computer to TVs and conference-room screens
 License:        MPL-2.0
 URL:            https://projectluma.org/developer/platform/cast
