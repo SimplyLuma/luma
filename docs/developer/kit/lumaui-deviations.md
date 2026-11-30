@@ -245,3 +245,9 @@ Settings › Sound › Volume mixer (`settings-volume-mixer`) against the Design
 - `sound-page-system-accent`, `sound-page-standard-slider`: accepted as built in design review 1 (21 Nov): Quick Options' Sound page takes the system accent and the Shell's standard slider. The page is compared in pixel mode, which applies no deviation list; these record the review's decision.
 - `media-row-pause-glyph`: the reference's compact pause glyph is two CSS bars the spec capture does not list as an icon; the row draws `lumaui-pause-filled` there.
 - `media-row-panel-chip`: the compact and touch play key is the toolkit's raised chip (`@luma_chip`); the reference's sheet uses the Shell's own sheet chip, a slightly darker grey.
+
+## Hop viewer (hop-viewer)
+
+The Hop window (`src/luma-hop-viewer`) against design-center `mockups/hop/hop.html`:
+
+- `hop-viewer-passive-view-fill`: the harness gives a passive container (an overlay, a picture) none of the paint at a same-box ancestor's box. Hop's view and the remote's picture fill that box themselves after the island (#000 live, the island colour idle, the picture #000); the paint is there but not attributed. The view's and the picture's background only.

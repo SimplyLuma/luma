@@ -672,6 +672,7 @@ static void build_display_menu(HopWin *w) {
   gtk_widget_add_css_class(w->display_menu, "lumaui-media");
   gtk_widget_add_css_class(w->display_menu, "hop-menu");
   LumaFloatingMenu *dm = LUMA_FLOATING_MENU(w->display_menu);
+  luma_floating_menu_set_align(dm, LUMA_FLOAT_ALIGN_START); /* drops from its button, left edges lined up */
   luma_floating_menu_add_heading(dm, "Show");
   guint n = w->fixture ? w->screens->len
                        : (w->remote ? luma_hop_remote_view_get_n_monitors(LUMA_HOP_REMOTE_VIEW(w->remote)) : 0);
@@ -698,6 +699,7 @@ static void build_menus(HopWin *w) {
   gtk_widget_add_css_class(w->keys_menu, "lumaui-media"); /* the kit's smoke, as the bar it drops from */
   gtk_widget_add_css_class(w->keys_menu, "hop-menu");
   LumaFloatingMenu *km = LUMA_FLOATING_MENU(w->keys_menu);
+  luma_floating_menu_set_align(km, LUMA_FLOAT_ALIGN_START); /* mockup: the menu's left edge on its button's */
   static const char *KEYS[] = {"Ctrl Alt Delete", "Super", "Print Screen", "Ctrl Alt F2"};
   for (int i = 0; i < 4; i++) {
     g_autofree char *act = g_strdup_printf("win.key(%d)", i);
@@ -739,12 +741,18 @@ static void build_bar(HopWin *w) {
   gtk_widget_add_css_class(w->bar, "lumaui-ac-bar");
   gtk_widget_add_css_class(w->bar, "hop-bar");
   gtk_accessible_update_property(GTK_ACCESSIBLE(w->bar), GTK_ACCESSIBLE_PROPERTY_LABEL, "Hop", -1);
-  w->bar_device = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  /* full screen: the device leads, as the kit's context chip (lumakit .ctxc), then a gap */
+  w->bar_device = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0); /* the chip's own 8 (border-spacing) */
   gtk_widget_set_name(w->bar_device, "hop-bar-device");
+  gtk_widget_add_css_class(w->bar_device, "lumaui-bar-chip");
   gtk_widget_add_css_class(w->bar_device, "hop-bdev");
+  gtk_widget_set_valign(w->bar_device, GTK_ALIGN_CENTER);
   gtk_box_append(GTK_BOX(w->bar_device), icon(w->icon));
   gtk_box_append(GTK_BOX(w->bar_device), gtk_label_new(w->name));
   gtk_box_append(GTK_BOX(w->bar), w->bar_device);
+  GtkWidget *device_gap = gap();
+  g_object_bind_property(w->bar_device, "visible", device_gap, "visible", G_BINDING_SYNC_CREATE);
+  gtk_box_append(GTK_BOX(w->bar), device_gap);
   gtk_box_append(GTK_BOX(w->bar), build_route(w, 0));
   gtk_box_append(GTK_BOX(w->bar), gap());
   w->clip_button = bar_button("hop-clipboard", "clipboard", "Clipboard is shared", "win.clipboard", FALSE);
@@ -1285,6 +1293,7 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
   gtk_widget_set_valign(w->auth, GTK_ALIGN_CENTER);
   w->auth_avatar = luma_person_avatar_new(w->user != NULL ? w->user : "", 56);
   gtk_widget_add_css_class(w->auth_avatar, "hop-av");
+  luma_person_avatar_set_initials_size(LUMA_PERSON_AVATAR(w->auth_avatar), 22); /* mockup .hp-av: 22/650 */
   gtk_widget_set_halign(w->auth_avatar, GTK_ALIGN_CENTER);
   w->approve_spinner = adw_spinner_new();
   gtk_widget_add_css_class(w->approve_spinner, "hop-av");
@@ -1295,7 +1304,9 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
   w->auth_body = gtk_label_new("");
   gtk_label_set_wrap(GTK_LABEL(w->auth_body), TRUE);
   gtk_label_set_justify(GTK_LABEL(w->auth_body), GTK_JUSTIFY_CENTER);
-  gtk_label_set_max_width_chars(GTK_LABEL(w->auth_body), 36);
+  /* the sheet's 340 decides the width (its 292 inside): a small natural width so the text never widens the sheet,
+   * it wraps at what the sheet gives it */
+  gtk_label_set_max_width_chars(GTK_LABEL(w->auth_body), 10);
   gtk_widget_add_css_class(w->auth_body, "hop-auth-body");
   luma_ui_apply_type(w->auth_body, "sheet-text"); /* lumakit .sheet p */
   /* the kit's .fld: no label over it (the sheet says what it asks), the lock and the go key inside */

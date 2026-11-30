@@ -1238,7 +1238,7 @@ box.lumaui-field.inline entry.lumaui-field-well, box.lumaui-field.inline box.lum
 }
 box.lumaui-field.inline box.lumaui-field-well.keyed:dir(ltr) { padding-right: var(--lumaui-field-inline-end-padding); }
 box.lumaui-field.inline box.lumaui-field-well.keyed:dir(rtl) { padding-left: var(--lumaui-field-inline-end-padding); }
-box.lumaui-field.inline label.lumaui-field-hint { margin: calc(var(--lumaui-field-inline-hint-gap) - var(--lumaui-field-gap)) var(--lumaui-field-inline-hint-inset) 0; }
+box.lumaui-field.inline label.lumaui-field-hint { margin: calc(var(--lumaui-field-inline-hint-gap) - var(--lumaui-field-gap)) var(--lumaui-field-inline-hint-inset) 0; font-weight: 400; } /* lumakit .fhelp: the body weight */
 /* a wrong answer: the well ringed and the hint in the danger ink */
 box.lumaui-field.error entry.lumaui-field-well, box.lumaui-field.error box.lumaui-field-well {
   box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 0 0 1.5px @luma_danger_ink;

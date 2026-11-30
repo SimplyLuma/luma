@@ -332,6 +332,7 @@ struct _LumaPersonAvatar {
   char *name;
   int size;
   int hue; /* -1: from the name */
+  int initials_px; /* 0: size × .36 */
   GdkPaintable *picture;
 };
 
@@ -358,7 +359,9 @@ static void person_avatar_rebuild(LumaPersonAvatar *self) {
       /* Initials grow with the face: v70 av0 sets round(size × .36). */
       PangoAttrList *attributes = pango_attr_list_new();
       pango_attr_list_insert(attributes,
-                             pango_attr_size_new_absolute((int)(MAX(11.0, self->size * 0.36) * PANGO_SCALE)));
+                             pango_attr_size_new_absolute((int)((self->initials_px > 0 ? self->initials_px
+                                                                                    : MAX(11.0, self->size * 0.36)) *
+                                                                PANGO_SCALE)));
       gtk_label_set_attributes(GTK_LABEL(label), attributes);
       pango_attr_list_unref(attributes);
     } else {
@@ -433,6 +436,12 @@ void luma_person_avatar_set_picture(LumaPersonAvatar *self, GdkPaintable *pictur
   g_return_if_fail(LUMA_IS_PERSON_AVATAR(self));
   g_return_if_fail(picture == NULL || GDK_IS_PAINTABLE(picture));
   g_set_object(&self->picture, picture);
+  person_avatar_rebuild(self);
+}
+
+void luma_person_avatar_set_initials_size(LumaPersonAvatar *self, int px) {
+  g_return_if_fail(LUMA_IS_PERSON_AVATAR(self));
+  self->initials_px = MAX(0, px);
   person_avatar_rebuild(self);
 }
 

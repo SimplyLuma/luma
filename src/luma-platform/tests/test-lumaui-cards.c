@@ -62,6 +62,20 @@ static void test_avatar(void) {
   luma_person_avatar_set_name(self, "  NICK ");
   g_assert_true(gtk_widget_has_css_class(avatar, "lumaui-hue-199"));
   g_assert_cmpstr(gtk_label_get_label(GTK_LABEL(gtk_widget_get_first_child(avatar))), ==, "N");
+  /* the initials' size: the face's × .36 (44 → 15.84), or the size a reference sets, kept across a new name */
+  {
+    PangoAttrIterator *it = pango_attr_list_get_iterator(gtk_label_get_attributes(GTK_LABEL(gtk_widget_get_first_child(avatar))));
+    g_assert_cmpint(((PangoAttrSize *)pango_attr_iterator_get(it, PANGO_ATTR_ABSOLUTE_SIZE))->size, ==, (int)(44 * 0.36 * PANGO_SCALE));
+    pango_attr_iterator_destroy(it);
+  }
+  luma_person_avatar_set_initials_size(self, 22);
+  luma_person_avatar_set_name(self, "Nick");
+  {
+    PangoAttrIterator *it = pango_attr_list_get_iterator(gtk_label_get_attributes(GTK_LABEL(gtk_widget_get_first_child(avatar))));
+    g_assert_cmpint(((PangoAttrSize *)pango_attr_iterator_get(it, PANGO_ATTR_ABSOLUTE_SIZE))->size, ==, 22 * PANGO_SCALE);
+    pango_attr_iterator_destroy(it);
+  }
+  luma_person_avatar_set_initials_size(self, 0);
 
   g_autoptr(GdkPaintable) picture = photo(20, 10);
   luma_person_avatar_set_picture(self, picture);

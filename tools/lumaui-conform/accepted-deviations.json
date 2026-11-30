@@ -1069,6 +1069,14 @@
       "subject": "^(text|card) \"orbit lantern",
       "prop": "^(lines|size|position)$",
       "max_count": 3
+    },
+    {
+      "id": "hop-viewer-passive-view-fill",
+      "doc": "lumaui-deviations.md: Hop viewer (hop-viewer)",
+      "apps": ["hop-viewer"],
+      "reason": "The harness gives a passive container (an overlay, a picture) none of the paint at a same-box ancestor's box, so the island's fill is never the view's. Hop's view (an overlay) and the remote's picture fill that box themselves, after the island (#000 live, the island colour idle; the picture #000): the paint is there in the spec's order but not attributed. The view's and the picture's background only.",
+      "subject": "^(remote view|remote picture)$",
+      "prop": "^background$"
     }
   ]
 }

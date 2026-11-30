@@ -84,6 +84,14 @@ GtkWidget *luma_person_avatar_new(const char *name, int size);
 void luma_person_avatar_set_picture(LumaPersonAvatar *self, GdkPaintable *picture);
 void luma_person_avatar_set_name(LumaPersonAvatar *self, const char *name);
 /**
+ * luma_person_avatar_set_initials_size:
+ * @self: an avatar
+ * @px: the initials' size in px, or 0 for the kit's (the face's size × .36, v70 .av)
+ *
+ * For a reference that sets the initials itself (Hop's sign-in sheet: 22 on a 56 face).
+ */
+void luma_person_avatar_set_initials_size(LumaPersonAvatar *self, int px);
+/**
  * luma_person_avatar_set_hue:
  * @self: an avatar
  * @hue: the person's hue, 0–359; -1 takes it from the name
