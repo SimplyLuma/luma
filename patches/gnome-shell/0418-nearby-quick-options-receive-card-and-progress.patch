@@ -1,0 +1,1294 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 29 Nov 2026 12:00:00 -0600
+Subject: [PATCH] Nearby: Quick Options page, receive card, progress in the lip
+
+luma-nearbyd's org.projectluma.Nearby1.Hand (ADR-059) sends files,
+links and text between devices nearby. This draws its part in the Shell:
+
+- Quick Options > Nearby: a round control whose words are the current
+  reach (Everyone counts down under it); its page holds the one choice
+  (Nobody, My devices, Contacts, Everyone for 10 minutes, with "9:41
+  left, then back to Contacts"), Ask before receiving (always on for
+  everyone), Use a code (ShowCode, shown in place) and Nearby settings.
+- The receive card: Connect Sync's approval card (luma-sync-appr) with
+  the NEARBY source line, the sender (a contact's initials or the
+  device class glyph), "<name> wants to send 3 photos", the
+  verified or not-verified line, three thumbnails or the first line of
+  text, the size, Decline and Accept at equal width and Block under
+  them. Top centre on a desktop, the bottom sheet on a phone, x1.5 at
+  the right on a TV with the focus on Decline. No on-screen timeout;
+  offers queue one card at a time and leave when the sender gives up.
+- Progress: Glide's lip pill with a ring, "Receiving 3 photos from
+  Priya", time left and Cancel; on a phone the lip card, resting as the
+  tab after 4 s. Done is the standard banner (what came, where it
+  landed, Show through FileManager1).
+
+Quick Options: an item inserted before a sibling the Studio surface
+moved out of the grid is appended instead of being dropped (Clutter
+refused the insert, so external toggles never appeared), and a switch
+added after the surface is laid out becomes one of its round controls
+(OptionsSurface.adoptToggle in src/luma-shell-presentation).
+
+Lucide shield-alert, ban and user-round ship as luma-nearby-* symbolic
+icons; Prairie has no equivalents yet.
+
+Nothing shows until org.projectluma.Nearby1.Hand is on the session bus.
+---
+ data/gnome-shell-icons.gresource.xml          |   3 +
+ data/gnome-shell-theme.gresource.xml          |   1 +
+ .../status/luma-nearby-ban-symbolic.svg       |   5 +
+ .../luma-nearby-shield-alert-symbolic.svg     |   6 +
+ .../luma-nearby-user-round-symbolic.svg       |   5 +
+ data/theme/luma-nearby.css                    |  77 ++
+ js/js-resources.gresource.xml                 |   1 +
+ js/ui/lumaNearby.js                           | 998 ++++++++++++++++++
+ js/ui/lumaNotificationBeacon.js               |   5 +
+ js/ui/main.js                                 |  12 +
+ js/ui/quickSettings.js                        |   9 +
+ 11 files changed, 1122 insertions(+)
+ create mode 100644 data/icons/scalable/status/luma-nearby-ban-symbolic.svg
+ create mode 100644 data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg
+ create mode 100644 data/icons/scalable/status/luma-nearby-user-round-symbolic.svg
+ create mode 100644 data/theme/luma-nearby.css
+ create mode 100644 js/ui/lumaNearby.js
+
+diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
+index 167e1d2..b6e2444 100644
+--- a/data/gnome-shell-icons.gresource.xml
++++ b/data/gnome-shell-icons.gresource.xml
+@@ -52,6 +52,9 @@
+     <file preprocess="xml-stripblanks">scalable/status/background-app-ghost-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/luma-grid-2x2-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/luma-continue-layers-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-nearby-ban-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-nearby-shield-alert-symbolic.svg</file>
++    <file preprocess="xml-stripblanks">scalable/status/luma-nearby-user-round-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-off-symbolic.svg</file>
+     <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-alert-symbolic.svg</file>
+diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
+index 7619490..2c27629 100644
+--- a/data/gnome-shell-theme.gresource.xml
++++ b/data/gnome-shell-theme.gresource.xml
+@@ -12,6 +12,7 @@
+     <file>luma-seal.css</file>
+     <file>luma-share.css</file>
+     <file>luma-glide.css</file>
++    <file>luma-nearby.css</file>
+     <file>luma-continue.css</file>
+     <file>luma-cast.css</file>
+     <file>luma-shelf.css</file>
+diff --git a/data/icons/scalable/status/luma-nearby-ban-symbolic.svg b/data/icons/scalable/status/luma-nearby-ban-symbolic.svg
+new file mode 100644
+index 0000000..d485fb3
+--- /dev/null
++++ b/data/icons/scalable/status/luma-nearby-ban-symbolic.svg
+@@ -0,0 +1,5 @@
++<!-- Lucide geometry, ISC; adapted to GTK 4.20+ symbolic stroke classes. -->
++<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-ban" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
++  <circle cx="12" cy="12" r="10" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M4.929 4.929 19.07 19.071" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++</svg>
+diff --git a/data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg b/data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg
+new file mode 100644
+index 0000000..1cf8099
+--- /dev/null
++++ b/data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg
+@@ -0,0 +1,6 @@
++<!-- Lucide geometry, ISC; adapted to GTK 4.20+ symbolic stroke classes. -->
++<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-shield-alert" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
++  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M12 8v4" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M12 16h.01" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++</svg>
+diff --git a/data/icons/scalable/status/luma-nearby-user-round-symbolic.svg b/data/icons/scalable/status/luma-nearby-user-round-symbolic.svg
+new file mode 100644
+index 0000000..d28dbbc
+--- /dev/null
++++ b/data/icons/scalable/status/luma-nearby-user-round-symbolic.svg
+@@ -0,0 +1,5 @@
++<!-- Lucide geometry, ISC; adapted to GTK 4.20+ symbolic stroke classes. -->
++<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-user-round" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
++  <circle cx="12" cy="8" r="5" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M20 21a8 8 0 0 0-16 0" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++</svg>
+diff --git a/data/theme/luma-nearby.css b/data/theme/luma-nearby.css
+new file mode 100644
+index 0000000..24dfbf6
+--- /dev/null
++++ b/data/theme/luma-nearby.css
+@@ -0,0 +1,77 @@
++/* Nearby: Quick Options › Nearby, the receive card, progress in the lip.
++ * Logical pixels. Design Center mockups/nearby/ (nearby.css). The card wears
++ * Connect Sync's approval card (luma-shelf.css .luma-sync-appr); progress
++ * wears Glide's pill, card and tab (luma-glide.css). */
++
++/* ── Quick Options › Nearby ── */
++/* Who can see this device: one choice, no well, 40 px rows, a radio at the end. */
++.quick-settings.luma-studio-options .luma-options-detail.luma-nearby-page > .popup-menu-section.luma-nearby-choices {
++  padding: 0 4px; spacing: 2px; }
++.quick-settings.luma-studio-options .luma-options-detail.luma-nearby-page .luma-nearby-reach.luma-sheet-row {
++  min-height: 30px; padding: 5px 10px 5px 8px; }
++.quick-settings.luma-studio-options .luma-options-detail.luma-nearby-page .luma-nearby-reach .luma-sheet-row-title { font-weight: 500; }
++.quick-settings.luma-studio-options .luma-options-detail.luma-nearby-page .luma-nearby-reach:checked .luma-sheet-row-title { font-weight: 600; }
++.quick-settings.luma-studio-options .luma-options-detail.luma-nearby-page .luma-nearby-reach.luma-sheet-row:checked { background-color: transparent; }
++/* 14 px: St draws whole-pixel borders, so 1 px at .75 for the reference's 1.5 px at .62. */
++.luma-nearby-radio { width: 12px; height: 12px; margin-right: 4px; border: 1px solid rgba(231,233,232,.75); border-radius: 7px; }
++.luma-nearby-radio-dot { width: 6px; height: 6px; margin: 3px; border-radius: 3px; background-color: #e7e9e8; }
++.luma-surface-light .luma-nearby-radio, .luma-surface-glass .luma-nearby-radio,
++.luma-surface-frost .luma-nearby-radio { border-color: rgba(22,25,29,.76); }
++.luma-surface-light .luma-nearby-radio-dot, .luma-surface-glass .luma-nearby-radio-dot,
++.luma-surface-frost .luma-nearby-radio-dot { background-color: #16191d; }
++.lumaui-compact-options .luma-options-detail.luma-nearby-page .luma-nearby-reach.luma-sheet-row { min-height: 36px; }
++
++/* ── The receive card: Connect Sync's approval card ── */
++/* St boxes are content-box: 360 + 2 × 20 px padding = the reference's 400 px card. */
++/* St drops negative margins, so Block's -4 px bottom margin comes off the card's padding. */
++.luma-sync-appr-desktop.luma-nearby-appr { width: 360px; padding-bottom: 14px; }
++.luma-nearby-appr .luma-sync-appr-head { min-height: 40px; }
++.luma-nearby-src { width: 16px; height: 16px; }
++.luma-nearby-src-icon { icon-size: 13px; }
++.luma-sync-appr .luma-nearby-title { height: auto; }
++.luma-nearby-av { width: 40px; height: 40px; border-radius: 20px; color: #ffffff; font-size: 14px; font-weight: 700; }
++.luma-nearby-trust { margin-top: 2px; spacing: 5px; font-size: 12px; }
++.luma-nearby-trust-icon { icon-size: 13px; }
++.luma-nearby-ok { color: #73b0ee; }
++.luma-nearby-un { color: #f2af48; }
++.luma-sync-light .luma-nearby-ok { color: #2a75ba; }
++.luma-sync-light .luma-nearby-un { color: #bb6900; }
++.luma-nearby-prev { margin-top: 14px; spacing: 6px; }
++.luma-nearby-thumb { width: 84px; height: 64px; border-radius: 10px; background-size: cover; background-position: center; }
++.luma-nearby-text { font-size: 12.5px; color: rgba(236,238,241,.78); }
++.luma-sync-light .luma-nearby-text { color: rgba(31,35,40,.78); }
++.luma-nearby-size { font-size: 12px; color: rgba(236,238,241,.6); }
++.luma-sync-light .luma-nearby-size { color: rgba(31,35,40,.6); }
++.luma-nearby-block { height: 28px; margin: 10px 0 -4px -6px; padding: 0 8px; border-radius: 8px;
++  font-size: 12px; font-weight: 600; color: rgba(236,238,241,.6); }
++.luma-nearby-block:hover, .luma-nearby-block:focus { background-color: rgba(255,255,255,.08); }
++.luma-sync-light .luma-nearby-block { color: rgba(31,35,40,.6); }
++.luma-sync-light .luma-nearby-block:hover, .luma-sync-light .luma-nearby-block:focus { background-color: rgba(0,0,0,.05); }
++.luma-nearby-block-box { spacing: 6px; }
++.luma-nearby-block-icon { icon-size: 13px; }
++/* Phone: the bottom sheet; larger previews. */
++.luma-sync-appr-phone .luma-nearby-thumb { width: 96px; height: 72px; }
++/* TV: x1.5; the remote's focus ring as the buttons'. */
++.luma-sync-appr-tv .luma-nearby-src { width: 24px; height: 24px; }
++.luma-sync-appr-tv .luma-nearby-src-icon { icon-size: 20px; }
++.luma-sync-appr-tv .luma-nearby-av { width: 60px; height: 60px; border-radius: 30px; font-size: 21px; }
++.luma-sync-appr-tv .luma-nearby-trust { margin-top: 3px; spacing: 7.5px; font-size: 18px; }
++.luma-sync-appr-tv .luma-nearby-trust-icon { icon-size: 20px; }
++.luma-sync-appr-tv .luma-nearby-prev { margin-top: 21px; spacing: 9px; }
++.luma-sync-appr-tv .luma-nearby-thumb { width: 126px; height: 96px; border-radius: 15px; }
++.luma-sync-appr-tv .luma-nearby-text { font-size: 18.75px; }
++.luma-sync-appr-tv .luma-nearby-size { font-size: 18px; }
++.luma-sync-appr-tv .luma-nearby-block { height: 42px; margin: 15px 0 -6px -9px; padding: 0 9px; border: 3px solid transparent;
++  border-radius: 12px; font-size: 18px; }
++.luma-sync-appr-tv .luma-nearby-block:focus { border-color: #ffffff; background-color: transparent; }
++.luma-sync-appr-tv .luma-nearby-block-box { spacing: 9px; }
++.luma-sync-appr-tv .luma-nearby-block-icon { icon-size: 20px; }
++
++/* ── Progress: Glide's pill, card and tab, with the ring ── */
++.luma-nearby-ring { color: #73b0ee; }
++.luma-notification-lip.luma-surface-light .luma-nearby-ring { color: #2a75ba; }
++.luma-nearby-pill-ring { width: 16px; height: 16px; }
++.luma-nearby-pill-left { font-size: 12px; font-feature-settings: "tnum"; color: rgba(231,233,232,.62); }
++.luma-notification-lip.luma-surface-light .luma-nearby-pill-left { color: rgba(43,48,54,.62); }
++.luma-nearby-ban-ring { width: 20px; height: 20px; }
++.luma-nearby-tab-ring { width: 14px; height: 14px; }
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index 6aa14a2..2b06e0b 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -133,6 +133,7 @@
+     <file>ui/lumaSealGlyph.js</file>
+     <file>ui/lumaShare.js</file>
+     <file>ui/lumaGlide.js</file>
++    <file>ui/lumaNearby.js</file>
+     <file>ui/lumaConnectSync.js</file>
+     <file>ui/lumaConnectSyncModel.js</file>
+     <file>ui/lumaConnectSyncRestore.js</file>
+diff --git a/js/ui/lumaNearby.js b/js/ui/lumaNearby.js
+new file mode 100644
+index 0000000..970a4fe
+--- /dev/null
++++ b/js/ui/lumaNearby.js
+@@ -0,0 +1,998 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//
++// Nearby (ADR-059, working name Hand): the Shell's side of sending to and
++// receiving from devices around this one. Design Center mockups/nearby/.
++//
++//   Quick Options › Nearby   who can see this device (the tile says it), Ask
++//                            before receiving, Use a code, Nearby settings
++//   The receive card         Connect Sync's approval card (luma-sync-appr):
++//                            top centre on a desktop, a bottom sheet on a
++//                            phone, x1.5 at the right on a TV
++//   Progress                 Glide's lip pill (card and tab on a phone) with a
++//                            ring; done is the standard banner
++//
++// Everything waits for org.projectluma.Nearby1.Hand on the session bus.
++// Device glyphs follow the Connect Sync device class; the share panel's device
++// rows live in the apps' share sheet.
++
++import Atk from 'gi://Atk';
++import Clutter from 'gi://Clutter';
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import GObject from 'gi://GObject';
++import Pango from 'gi://Pango';
++import St from 'gi://St';
++
++import * as Main from './main.js';
++import * as MessageTray from './messageTray.js';
++import * as PopupMenu from './popupMenu.js';
++import * as Signals from '../misc/signals.js';
++import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
++import {QuickMenuToggle, QuickSheetRow, SystemIndicator, decorateStudioSwitchRow} from './quickSettings.js';
++import {peekNotificationLip} from './lumaNotificationBeacon.js';
++
++const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-nearby.css';
++const BUS_NAME = 'org.projectluma.Nearby1.Hand';
++const OBJECT_PATH = '/org/projectluma/Nearby1';
++const SETTINGS_DESKTOP = 'gnome-nearby-panel.desktop';
++// The phone's lip card rests as a tab after this long, as Glide's does.
++const PHONE_CARD_MS = 4000;
++
++const CLASS_GLYPH = {
++    computer: 'lumaui-laptop-symbolic', laptop: 'lumaui-laptop-symbolic',
++    tablet: 'lumaui-tablet-symbolic', handheld: 'lumaui-smartphone-symbolic',
++    phone: 'lumaui-smartphone-symbolic', tv: 'lumaui-tv-symbolic',
++};
++
++function classGlyph(cls) {
++    return CLASS_GLYPH[cls] ?? CLASS_GLYPH.laptop;
++}
++
++function posture() {
++    if (Main.presentation?._state?.posture?.effective === 'tv')
++        return 'tv';
++    return {mobile: 'phone', tablet: 'tablet'}[Main.presentation?.mode] ?? 'desktop';
++}
++
++const HandIface = `<node><interface name="org.projectluma.Nearby1.Hand">
++<property name="Version" type="u" access="read"/>
++<property name="Reach" type="s" access="read"/>
++<property name="ReachRevertsAt" type="x" access="read"/>
++<property name="AskFirst" type="b" access="read"/>
++<property name="DeviceName" type="s" access="read"/>
++<method name="SetReach"><arg name="reach" type="s" direction="in"/></method>
++<method name="SetAskFirst"><arg name="ask_first" type="b" direction="in"/></method>
++<method name="Cancel"><arg name="id" type="s" direction="in"/></method>
++<method name="Answer"><arg name="offer_id" type="s" direction="in"/><arg name="decision" type="s" direction="in"/></method>
++<method name="ShowCode"><arg name="code" type="s" direction="out"/></method>
++<signal name="PeersChanged"><arg name="peers" type="aa{sv}"/></signal>
++<signal name="OfferReceived"><arg name="offer" type="a{sv}"/></signal>
++<signal name="Progress"><arg name="id" type="s"/><arg name="done" type="t"/><arg name="total" type="t"/></signal>
++<signal name="Finished"><arg name="id" type="s"/><arg name="outcome" type="s"/><arg name="receipt" type="a{sv}"/></signal>
++</interface></node>`;
++const HandProxy = Gio.DBusProxy.makeProxyWrapper(HandIface);
++
++const GLYPH = {
++    nearby: 'lumaui-radio-tower-symbolic', check: 'lumaui-shield-check-symbolic',
++    alert: 'luma-nearby-shield-alert-symbolic', ban: 'luma-nearby-ban-symbolic',
++    user: 'luma-nearby-user-round-symbolic', hash: 'lumaui-hash-symbolic', x: 'lumaui-x-symbolic',
++};
++const REACH = ['nobody', 'my-devices', 'contacts', 'everyone'];
++const REACH_TITLE = {
++    nobody: () => _('Nobody'), 'my-devices': () => _('My devices'), contacts: () => _('Contacts'),
++    everyone: () => _('Everyone for 10 minutes'),
++};
++const REACH_LINE = {
++    nobody: () => _('This device can’t be seen'),
++    'my-devices': () => _('Only devices signed in to your Luma account'),
++    contacts: () => _('People in your contacts, and your devices'),
++    everyone: () => _('Anyone nearby can ask to send you something'),
++};
++const REACH_TILE = {
++    nobody: () => _('Nobody'), 'my-devices': () => _('My devices'), contacts: () => _('Contacts'),
++    everyone: () => _('Everyone'),
++};
++// A contact's initials sit on LumaUI's avatar face, oklch(0.62 0.12 h), in
++// the hue LumaUI gives the name (luma_appkit.lumaui.person_hue: CRC-32 of the
++// trimmed, case-folded name, mod 360), so the Shell and the apps agree.
++const AVATAR_FACE = {lightness: 0.62, chroma: 0.12};
++const CRC32 = Array.from({length: 256}, (_, n) => {
++    let c = n;
++    for (let k = 0; k < 8; k++)
++        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
++    return c >>> 0;
++});
++
++const log = message => console.log(`Luma Nearby: ${message}`);
++
++let stylesheetLoaded = false;
++function loadStylesheet() {
++    if (stylesheetLoaded)
++        return;
++    stylesheetLoaded = true;
++    St.ThemeContext.get_for_stage(global.stage).get_theme()
++        .load_stylesheet(Gio.File.new_for_uri(STYLESHEET_URI));
++}
++
++function icon(name, styleClass = null, size = 0) {
++    const params = {gicon: Gio.ThemedIcon.new(name), y_align: Clutter.ActorAlign.CENTER};
++    if (styleClass)
++        params.style_class = styleClass;
++    if (size)
++        params.icon_size = size;
++    return new St.Icon(params);
++}
++
++function unpack(dict) {
++    const out = {};
++    for (const [k, v] of Object.entries(dict ?? {}))
++        out[k] = v instanceof GLib.Variant ? v.recursiveUnpack() : v;
++    return out;
++}
++
++// ── What is offered, in words ──────────────────────────────────────────────
++
++export function offerWhat(offer) {
++    const items = offer.items ?? [];
++    const n = offer.count || items.length || 1;
++    const mimes = items.map(i => i.mime ?? '');
++    const all = prefix => mimes.length > 0 && mimes.every(m => m.startsWith(prefix));
++    if (all('image/'))
++        return n === 1 ? _('a photo') : _('%d photos').format(n);
++    if (all('video/'))
++        return n === 1 ? _('a video') : _('%d videos').format(n);
++    if (items.length === 1 && items[0].kind === 'link')
++        return _('a link');
++    if (items.length > 0 && items.every(i => i.kind === 'text' || (i.mime ?? '').startsWith('text/plain')) && !items[0].name)
++        return _('some text');
++    return n === 1 ? _('a file') : _('%d files').format(n);
++}
++
++// A contact by their first name, anyone else by the name their device gives.
++export function shortName(peer) {
++    const name = peer?.name || _('Someone');
++    return peer?.trust === 'contact' && peer.verified ? name.split(/\s+/)[0] : name;
++}
++
++function capitalize(text) {
++    return text.charAt(0).toLocaleUpperCase() + text.slice(1);
++}
++
++function initials(name) {
++    const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
++    return ((words[0]?.[0] ?? '') + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase() || '?';
++}
++
++function personHue(name) {
++    let crc = 0xffffffff;
++    for (const byte of new TextEncoder().encode((name ?? '').trim().toLowerCase()))
++        crc = CRC32[(crc ^ byte) & 0xff] ^ (crc >>> 8);
++    return ((crc ^ 0xffffffff) >>> 0) % 360;
++}
++
++// lumaui.oklch_rgba: OKLCH to sRGB, clipped.
++function oklch(lightness, chroma, hue) {
++    const rad = hue * Math.PI / 180;
++    const a = chroma * Math.cos(rad), b = chroma * Math.sin(rad);
++    const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
++    const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
++    const s = (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3;
++    const encode = v => {
++        v = Math.max(0, Math.min(1, v));
++        return Math.round((v > 0.0031308 ? 1.055 * v ** (1 / 2.4) - 0.055 : 12.92 * v) * 255);
++    };
++    const rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
++        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
++        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s].map(encode);
++    return `rgb(${rgb.join(', ')})`;
++}
++
++function avatarColor(name) {
++    return oklch(AVATAR_FACE.lightness, AVATAR_FACE.chroma, personHue(name));
++}
++
++// The verified line: in your contacts (with the device), one of yours, or not verified.
++export function trustLine(peer) {
++    if (!peer?.verified)
++        return {ok: false, text: _('Not verified · the name is the one it gives itself')};
++    if (peer.trust === 'contact')
++        return {ok: true, text: peer.device ? _('In your contacts · %s').format(peer.device) : _('In your contacts')};
++    if (peer.trust === 'my-device')
++        return {ok: true, text: _('One of your devices')};
++    return {ok: true, text: _('Verified')};
++}
++
++// "14 MB", "3.2 MB", "120 bytes": whole numbers from 10 up.
++export function formatSize(bytes) {
++    const text = GLib.format_size(bytes ?? 0);
++    return text.replace(/^(\d{2,})\.\d(?=\s)/, '$1');
++}
++
++// "8 s", "2 min", "1 h 5 min".
++export function timeLeft(seconds) {
++    if (!Number.isFinite(seconds) || seconds < 0)
++        return '';
++    if (seconds < 60)
++        return _('%d s').format(Math.max(1, Math.ceil(seconds)));
++    const minutes = Math.ceil(seconds / 60);
++    if (minutes < 60)
++        return _('%d min').format(minutes);
++    return _('%d h %d min').format(Math.floor(minutes / 60), minutes % 60);
++}
++
++// "9:41 left · then back to Contacts".
++export function countdown(revertsAt, now = GLib.get_real_time() / 1e6) {
++    const left = Math.max(0, Math.round(revertsAt - now));
++    return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
++}
++
++// Where the files went, as the banner says it.
++const LANDED = {
++    photos: () => _('Saved in Photos › Received.'),
++    downloads: () => _('Saved in Downloads.'),
++};
++function landedLine(receipt) {
++    const known = LANDED[receipt.landed];
++    if (known)
++        return known();
++    if (receipt.landed)
++        return _('Saved in %s.').format(GLib.path_get_basename(receipt.landed));
++    return '';
++}
++
++// ── The ring: Nearby's progress, in the accent ─────────────────────────────
++
++const Ring = GObject.registerClass(
++class Ring extends St.DrawingArea {
++    constructor(styleClass) {
++        super({style_class: `luma-nearby-ring ${styleClass}`, y_align: Clutter.ActorAlign.CENTER});
++        this._fraction = 0;
++    }
++
++    set fraction(f) {
++        this._fraction = Math.max(0, Math.min(1, f));
++        this.queue_repaint();
++    }
++
++    vfunc_repaint() {
++        const cr = this.get_context();
++        const [w, h] = this.get_surface_size();
++        const node = this.get_theme_node();
++        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        const width = 2 * scale;
++        const r = Math.min(w, h) / 2 - width / 2;
++        const c = node.get_foreground_color();
++        cr.setLineWidth(width);
++        cr.setSourceRGBA(c.red / 255, c.green / 255, c.blue / 255, 0.25);
++        cr.arc(w / 2, h / 2, r, 0, 2 * Math.PI);
++        cr.stroke();
++        if (this._fraction > 0) {
++            cr.setSourceRGBA(c.red / 255, c.green / 255, c.blue / 255, c.alpha / 255);
++            cr.setLineCap(1 /* ROUND */);
++            cr.arc(w / 2, h / 2, r, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * this._fraction);
++            cr.stroke();
++        }
++        cr.$dispose();
++    }
++});
++
++// ── The service ────────────────────────────────────────────────────────────
++
++export class Nearby extends Signals.EventEmitter {
++    constructor() {
++        super();
++        loadStylesheet();
++        this.available = false;
++        this._offers = new Map();
++        this._queue = [];
++        this._card = null;
++        this._transfers = new Map();
++        this._statusKey = null;
++        this._phoneCardId = 0;
++        this._tickId = 0;
++        this._proxy = null;
++        this._indicator = new NearbyIndicator(this);
++        // Quick Options lays the tile out as one of its round controls.
++        Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
++        new HandProxy(Gio.DBus.session, BUS_NAME, OBJECT_PATH, (proxy, error) => {
++            if (error) {
++                log(`proxy: ${error.message}`);
++                return;
++            }
++            this._proxy = proxy;
++            proxy.connectObject(
++                'notify::g-name-owner', () => this._syncOwner(),
++                'g-properties-changed', () => this._changed(), this);
++            proxy.connectSignal('OfferReceived', (_p, _s, [offer]) => this._offerReceived(unpack(offer)));
++            proxy.connectSignal('Progress', (_p, _s, [id, done, total]) => this._progress(id, done, total));
++            proxy.connectSignal('Finished', (_p, _s, [id, outcome, receipt]) =>
++                this._finished(id, outcome, unpack(receipt)));
++            this._syncOwner();
++        }, null, Gio.DBusProxyFlags.DO_NOT_AUTO_START);
++    }
++
++    get reach() {
++        return this._proxy?.Reach ?? 'nobody';
++    }
++
++    get revertsAt() {
++        return Number(this._proxy?.ReachRevertsAt ?? 0);
++    }
++
++    get askFirst() {
++        return !!this._proxy?.AskFirst;
++    }
++
++    _syncOwner() {
++        const available = !!this._proxy?.g_name_owner;
++        if (available === this.available)
++            return;
++        this.available = available;
++        if (!available) {
++            // The service went away: nothing it asked can be answered now.
++            this._queue = [];
++            this._offers.clear();
++            this._closeCard();
++            this._transfers.clear();
++            this._syncStatus();
++        }
++        this._changed();
++    }
++
++    _changed() {
++        const counting = this.available && this.reach === 'everyone' && this.revertsAt > 0;
++        if (counting && !this._tickId) {
++            this._tickId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
++                this.emit('changed');
++                return GLib.SOURCE_CONTINUE;
++            });
++        } else if (!counting && this._tickId) {
++            GLib.source_remove(this._tickId);
++            this._tickId = 0;
++        }
++        this.emit('changed');
++    }
++
++    async _call(method, ...args) {
++        try {
++            return await this._proxy[`${method}Async`](...args);
++        } catch (e) {
++            log(`${method}: ${e.message}`);
++            return null;
++        }
++    }
++
++    setReach(reach) {
++        return this._call('SetReach', reach);
++    }
++
++    setAskFirst(on) {
++        return this._call('SetAskFirst', on);
++    }
++
++    async showCode() {
++        const reply = await this._call('ShowCode');
++        return reply?.[0] ?? null;
++    }
++
++    // ── Receiving ──
++
++    _offerReceived(offer) {
++        if (!offer.id)
++            return;
++        offer.peer = offer.peer ?? {};
++        this._offers.set(offer.id, offer);
++        // Already accepted (one of your devices, or Ask before receiving off):
++        // no card, the progress shows when it moves.
++        if (offer.accepted)
++            return;
++        this._queue.push(offer.id);
++        this._nextCard();
++    }
++
++    _nextCard() {
++        if (this._card)
++            return;
++        const id = this._queue.shift();
++        const offer = id && this._offers.get(id);
++        if (!offer)
++            return;
++        this._card = new ReceiveCard(offer, decision => this.answer(offer.id, decision));
++        this._card.show();
++        this.emit('card', this._card);
++    }
++
++    _closeCard(id = null) {
++        if (!this._card || (id && this._card.offer.id !== id))
++            return;
++        this._card.destroy();
++        this._card = null;
++        this._nextCard();
++    }
++
++    get card() {
++        return this._card;
++    }
++
++    answer(id, decision) {
++        const offer = this._offers.get(id);
++        if (decision === 'accept' && offer)
++            offer.accepted = true;
++        else
++            this._offers.delete(id);
++        this._closeCard(id);
++        this._queue = this._queue.filter(q => q !== id);
++        return this._call('Answer', id, decision);
++    }
++
++    cancel(id) {
++        return this._call('Cancel', id);
++    }
++
++    _progress(id, done, total) {
++        const offer = this._offers.get(id);
++        // Sending shows in the share panel's row; only what arrives shows here.
++        if (!offer?.accepted)
++            return;
++        const now = GLib.get_monotonic_time() / 1e6;
++        let t = this._transfers.get(id);
++        if (!t) {
++            t = {id, offer, done: 0, total: Number(total) || offer.total || 0, started: now, from: Number(done)};
++            this._transfers.set(id, t);
++        }
++        t.done = Number(done);
++        t.total = Number(total) || t.total;
++        const moved = t.done - t.from;
++        const elapsed = now - t.started;
++        t.left = moved > 0 && elapsed > 0.5 ? (t.total - t.done) / (moved / elapsed) : NaN;
++        this._syncStatus();
++    }
++
++    _finished(id, outcome, receipt) {
++        const offer = this._offers.get(id);
++        this._offers.delete(id);
++        this._queue = this._queue.filter(q => q !== id);
++        this._closeCard(id);
++        const had = this._transfers.delete(id);
++        if (had || offer?.accepted)
++            this._syncStatus();
++        if (outcome === 'received' && offer)
++            this._notifyReceived(offer, receipt);
++        else if (outcome === 'failed' && offer?.accepted)
++            this._notifyFailed(offer, receipt);
++    }
++
++    get transfers() {
++        return [...this._transfers.values()];
++    }
++
++    progressText(t) {
++        return _('Receiving %s from %s').format(offerWhat(t.offer), shortName(t.offer.peer));
++    }
++
++    // The lip pill (desktop) or card, then tab (phone), while something arrives.
++    _syncStatus() {
++        const lip = peekNotificationLip();
++        const t = this.transfers[0] ?? null;
++        const where = posture();
++        const key = t ? `${t.id}:${where}` : null;
++        if (!lip?.setStatus)
++            return;
++        if (key === this._statusKey && this._status) {
++            this._status.update(t);
++            return;
++        }
++        this._statusKey = key;
++        if (this._phoneCardId)
++            GLib.source_remove(this._phoneCardId);
++        this._phoneCardId = 0;
++        this._status = null;
++        if (!t) {
++            lip.setStatus(null, 'nearby');
++            return;
++        }
++        const cancel = () => this.cancel(t.id);
++        const set = (className, status) => {
++            this._status = status;
++            lip.setStatus({className, build: () => status.actor}, 'nearby');
++        };
++        if (where === 'phone' || where === 'tablet') {
++            const showCard = () => {
++                set('luma-glide-lip-card', new ProgressCard(this, t, cancel));
++                if (where !== 'phone')
++                    return;
++                if (this._phoneCardId)
++                    GLib.source_remove(this._phoneCardId);
++                this._phoneCardId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PHONE_CARD_MS, () => {
++                    this._phoneCardId = 0;
++                    if (this._statusKey === key)
++                        set('luma-glide-lip-tab', new ProgressTab(this, t, showCard));
++                    return GLib.SOURCE_REMOVE;
++                });
++            };
++            showCard();
++        } else {
++            set('luma-glide-lip-pill', new ProgressPill(this, t, cancel));
++        }
++    }
++
++    _source() {
++        if (!this._trayed) {
++            this._trayed = new MessageTray.Source({
++                title: _('Nearby'), icon: Gio.ThemedIcon.new(GLYPH.nearby),
++                policy: new MessageTray.NotificationGenericPolicy(),
++            });
++            this._trayed.connect('destroy', () => {
++                this._trayed = null;
++            });
++            Main.messageTray.add(this._trayed);
++        }
++        return this._trayed;
++    }
++
++    // The done banner's tile is the app the files landed in (the standard
++    // banner draws its source's icon, rounded, unbadged), still titled Nearby.
++    _landedSource(app) {
++        if (!app?.get_icon())
++            return this._source();
++        this._landed ??= new Map();
++        const id = app.get_id() ?? app.get_name();
++        let source = this._landed.get(id);
++        if (!source) {
++            source = new MessageTray.Source({
++                title: _('Nearby'), icon: app.get_icon(),
++                policy: new MessageTray.NotificationGenericPolicy(),
++            });
++            source.connect('destroy', () => this._landed?.delete(id));
++            this._landed.set(id, source);
++            Main.messageTray.add(source);
++        }
++        return source;
++    }
++
++    // Done: the standard banner, what came, where it went, Show.
++    _notifyReceived(offer, receipt) {
++        const paths = receipt.paths ?? [];
++        const mime = offer.items?.[0]?.mime;
++        const app = mime ? Gio.AppInfo.get_default_for_type(mime, false) : null;
++        const source = this._landedSource(app);
++        const notification = new MessageTray.Notification({
++            source,
++            title: capitalize(_('%s from %s').format(offerWhat(offer), offer.peer?.name ?? _('Someone'))),
++            body: landedLine(receipt),
++            isTransient: false,
++        });
++        if (paths.length > 0)
++            notification.addAction(_('Show'), () => this._show(paths));
++        source.addNotification(notification);
++        this.emit('received', notification);
++    }
++
++    _notifyFailed(offer, receipt) {
++        const notification = new MessageTray.Notification({
++            source: this._source(),
++            title: _('Couldn’t receive %s').format(offerWhat(offer)),
++            body: receipt.reason || _('%s stopped sending.').format(offer.peer?.name ?? _('The other device')),
++            isTransient: true,
++        });
++        this._source().addNotification(notification);
++    }
++
++    _show(paths) {
++        const uris = paths.map(p => Gio.File.new_for_path(p).get_uri());
++        Gio.DBus.session.call('org.freedesktop.FileManager1', '/org/freedesktop/FileManager1',
++            'org.freedesktop.FileManager1', 'ShowItems', new GLib.Variant('(ass)', [uris, '']),
++            null, Gio.DBusCallFlags.NONE, -1, null, (conn, res) => {
++                try {
++                    conn.call_finish(res);
++                } catch {
++                    const dir = Gio.File.new_for_path(paths[0]).get_parent();
++                    Gio.AppInfo.launch_default_for_uri_async(dir.get_uri(), null, null, null);
++                }
++            });
++    }
++
++    destroy() {
++        if (this._tickId)
++            GLib.source_remove(this._tickId);
++        if (this._phoneCardId)
++            GLib.source_remove(this._phoneCardId);
++        this._closeCard();
++        peekNotificationLip()?.setStatus?.(null, 'nearby');
++        this._proxy?.disconnectObject(this);
++        this._indicator.quickSettingsItems.forEach(i => i.destroy());
++        this._indicator.destroy();
++    }
++}
++
++// ── The receive card: Connect Sync's approval card ─────────────────────────
++
++class ReceiveCard {
++    constructor(offer, answer) {
++        this.offer = offer;
++        const peer = offer.peer ?? {};
++        this._where = posture();
++        const tv = this._where === 'tv';
++        this.actor = new St.BoxLayout({
++            style_class: `luma-sync-appr luma-sync-appr-${this._where} luma-nearby-appr`,
++            orientation: Clutter.Orientation.VERTICAL, reactive: true,
++            accessible_role: Atk.Role.DIALOG,
++        });
++        if (SurfaceMaterials.LIGHT_FAMILY.has(SurfaceMaterials.effectiveTreatment()))
++            this.actor.add_style_class_name('luma-sync-light');
++
++        // NEARBY, at 55% with its glyph.
++        const from = new St.BoxLayout({style_class: 'luma-sync-appr-from'});
++        from.add_child(new St.Bin({style_class: 'luma-nearby-src', y_align: Clutter.ActorAlign.CENTER,
++            child: icon(GLYPH.nearby, 'luma-nearby-src-icon'), opacity: 140}));
++        const source = new St.Label({style_class: 'luma-sync-appr-from-text', y_align: Clutter.ActorAlign.CENTER});
++        source.clutter_text.set_markup(`<span letter_spacing="${Math.round((tv ? 1.2 : 0.8) * 1024)}">${
++            GLib.markup_escape_text(_('Nearby').toLocaleUpperCase(), -1)}</span>`);
++        // Pango counts the last letter's spacing when it ellipsizes, not when it measures.
++        source.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
++        from.add_child(source);
++        this.actor.add_child(from);
++
++        // The sender: a contact's initials, or the device's glyph.
++        const head = new St.BoxLayout({style_class: 'luma-sync-appr-head'});
++        let tile;
++        if (peer.trust === 'contact' && peer.verified) {
++            tile = new St.Label({style_class: 'luma-nearby-av', text: initials(peer.name),
++                y_align: Clutter.ActorAlign.CENTER, style: `background-color: ${avatarColor(peer.name)};`});
++            tile.clutter_text.x_align = Clutter.ActorAlign.CENTER;
++            tile.clutter_text.y_align = Clutter.ActorAlign.CENTER;
++        } else {
++            tile = new St.Bin({style_class: 'luma-sync-appr-tile', y_align: Clutter.ActorAlign.CENTER,
++                child: icon(classGlyph(peer.kind), 'luma-sync-appr-glyph')});
++        }
++        head.add_child(tile);
++        const words = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
++            y_align: Clutter.ActorAlign.CENTER, x_expand: true});
++        this.title = _('%s wants to send %s').format(peer.name || _('Someone'), offerWhat(offer));
++        const title = new St.Label({style_class: 'luma-sync-appr-title luma-nearby-title', text: this.title});
++        title.clutter_text.line_wrap = true;
++        title.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
++        words.add_child(title);
++        const trust = trustLine(peer);
++        this.trust = trust;
++        const line = new St.BoxLayout({style_class: `luma-nearby-trust ${trust.ok ? 'luma-nearby-ok' : 'luma-nearby-un'}`});
++        line.add_child(icon(trust.ok ? GLYPH.check : GLYPH.alert, 'luma-nearby-trust-icon'));
++        const lineText = new St.Label({text: trust.text, y_align: Clutter.ActorAlign.CENTER});
++        lineText.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++        line.add_child(lineText);
++        words.add_child(line);
++        head.add_child(words);
++        this.actor.add_child(head);
++
++        this.actor.add_child(this._preview(offer));
++
++        // Decline and Accept at equal width; neither is the default.
++        const buttons = new St.BoxLayout({style_class: 'luma-sync-appr-buttons'});
++        buttons.layout_manager.homogeneous = true;
++        this.buttons = [[_('Decline'), 'decline'], [_('Accept'), 'accept']].map(([label, decision]) => {
++            const button = new St.Button({style_class: 'luma-sync-appr-button', label, can_focus: true, x_expand: true});
++            button.connect('clicked', () => answer(decision));
++            buttons.add_child(button);
++            return button;
++        });
++        this.actor.add_child(buttons);
++
++        const block = new St.BoxLayout({style_class: 'luma-nearby-block-box'});
++        block.add_child(icon(GLYPH.ban, 'luma-nearby-block-icon'));
++        const who = peer.verified ? shortName(peer) : _('this device');
++        block.add_child(new St.Label({text: _('Block %s').format(who), y_align: Clutter.ActorAlign.CENTER}));
++        this.block = new St.Button({style_class: 'luma-nearby-block', child: block, can_focus: true,
++            x_align: Clutter.ActorAlign.START, accessible_name: _('Block %s').format(who)});
++        this.block.connect('clicked', () => answer('block'));
++        this.actor.add_child(this.block);
++
++        this.actor.accessible_name = this.title;
++        this.actor.connect('key-press-event', (_a, event) => {
++            if (event.get_key_symbol() === Clutter.KEY_Escape) {
++                answer('decline');
++                return Clutter.EVENT_STOP;
++            }
++            return global.focus_manager.navigate_from_event(event) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
++        });
++    }
++
++    // Three thumbnails (or the first line of text) and the size.
++    _preview(offer) {
++        const box = new St.BoxLayout({style_class: 'luma-nearby-prev'});
++        const thumbs = (offer.items ?? []).map(i => i.thumbnail).filter(p => p && GLib.file_test(p, GLib.FileTest.EXISTS));
++        if (thumbs.length > 0) {
++            for (const path of thumbs.slice(0, 3)) {
++                const uri = Gio.File.new_for_path(path).get_uri();
++                box.add_child(new St.Widget({style_class: 'luma-nearby-thumb',
++                    style: `background-image: url("${uri}");`}));
++            }
++        } else if (offer.preview) {
++            const text = new St.Label({style_class: 'luma-nearby-text', text: offer.preview.split('\n')[0],
++                x_expand: true, y_align: Clutter.ActorAlign.END});
++            text.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++            box.add_child(text);
++        }
++        box.add_child(new St.Label({style_class: 'luma-nearby-size', text: formatSize(offer.total),
++            x_expand: true, x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.END}));
++        return box;
++    }
++
++    show() {
++        Main.layoutManager.addTopChrome(this.actor);
++        this.place();
++        Main.layoutManager.connectObject('monitors-changed', () => this.place(), this);
++        if (this._where === 'phone')
++            this.actor.connectObject('notify::height', () => this.place(), this);
++        // A TV's remote needs the focus; it starts on Decline.
++        if (this._where === 'tv') {
++            this._grab = Main.pushModal(this.actor);
++            this.buttons[0].grab_key_focus();
++        }
++    }
++
++    place() {
++        const monitor = Main.layoutManager.primaryMonitor;
++        if (!monitor)
++            return;
++        const [, width] = this.actor.get_preferred_width(-1);
++        const [, height] = this.actor.get_preferred_height(width);
++        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        if (this._where === 'phone') {
++            this.actor.set_width(monitor.width);
++            this.actor.set_position(monitor.x,
++                monitor.y + monitor.height - (this.actor.has_allocation() ? this.actor.height : height));
++        } else if (this._where === 'tv') {
++            // The TV board's 1920-wide frame: 64 from the right, 150 down.
++            const u = monitor.width / 1920;
++            this.actor.set_position(Math.round(monitor.x + monitor.width - width - 64 * u),
++                Math.round(monitor.y + 150 * u));
++        } else {
++            this.actor.set_position(Math.round(monitor.x + (monitor.width - width) / 2), monitor.y + 72 * scale);
++        }
++    }
++
++    destroy() {
++        Main.layoutManager.disconnectObject(this);
++        if (this._grab)
++            Main.popModal(this._grab);
++        this._grab = null;
++        this.actor.destroy();
++    }
++}
++
++// ── Progress in the lip ────────────────────────────────────────────────────
++
++function cancelButton(styleClass, label, accessibleName, cancel) {
++    const params = {style_class: styleClass, can_focus: true, reactive: true,
++        y_align: Clutter.ActorAlign.CENTER, accessible_name: accessibleName};
++    if (label)
++        params.label = label;
++    else
++        params.child = icon(GLYPH.x);
++    const button = new St.Button(params);
++    button.connect('clicked', cancel);
++    return button;
++}
++
++// Desktop: the ring, "Receiving 3 photos from Priya", time left, ×.
++class ProgressPill {
++    constructor(nearby, t, cancel) {
++        this._nearby = nearby;
++        this.actor = new St.BoxLayout({style_class: 'luma-glide-pill luma-nearby-pill', reactive: true,
++            accessible_role: Atk.Role.STATUSBAR});
++        this.ring = new Ring('luma-nearby-pill-ring');
++        this.actor.add_child(this.ring);
++        this.text = new St.Label({style_class: 'luma-glide-pill-text', y_align: Clutter.ActorAlign.CENTER});
++        this.text.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++        this.actor.add_child(this.text);
++        this.left = new St.Label({style_class: 'luma-nearby-pill-left', y_align: Clutter.ActorAlign.CENTER});
++        this.actor.add_child(this.left);
++        this.actor.add_child(cancelButton('luma-glide-pill-x', null, _('Cancel'), cancel));
++        this.update(t);
++    }
++
++    update(t) {
++        const text = this._nearby.progressText(t);
++        this.text.text = text;
++        const left = timeLeft(t.left);
++        const resized = left.length !== this.left.text.length || text !== this._text;
++        this._text = text;
++        this.left.text = left;
++        // The lip sizes the pill to its natural width: ask again when that changes.
++        if (resized) peekNotificationLip()?.statusResized?.();
++        this.ring.fraction = t.total ? t.done / t.total : 0;
++        this.actor.accessible_name = this.left.text ? `${text}, ${this.left.text}` : text;
++    }
++}
++
++// Phone: the lip card, the ring in the tile, the sentence, Cancel.
++class ProgressCard {
++    constructor(nearby, t, cancel) {
++        this._nearby = nearby;
++        this.actor = new St.BoxLayout({style_class: 'luma-glide-ban luma-nearby-ban', reactive: true,
++            accessible_role: Atk.Role.STATUSBAR});
++        this.ring = new Ring('luma-nearby-ban-ring');
++        this.actor.add_child(new St.Bin({style_class: 'luma-glide-ban-tile', y_align: Clutter.ActorAlign.CENTER,
++            child: this.ring}));
++        this.text = new St.Label({style_class: 'luma-glide-ban-text', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
++        this.text.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++        this.actor.add_child(this.text);
++        this.actor.add_child(cancelButton('luma-glide-ban-stop', _('Cancel'), _('Cancel'), cancel));
++        this.update(t);
++    }
++
++    update(t) {
++        this.text.text = this._nearby.progressText(t);
++        this.actor.accessible_name = this.text.text;
++        this.ring.fraction = t.total ? t.done / t.total : 0;
++    }
++}
++
++// Phone, after 4 s: the tab, the ring and who it is from. A tap shows the card.
++class ProgressTab {
++    constructor(nearby, t, reopen) {
++        this._nearby = nearby;
++        const box = new St.BoxLayout({style_class: 'luma-glide-tab luma-nearby-tab'});
++        this.ring = new Ring('luma-nearby-tab-ring');
++        box.add_child(this.ring);
++        box.add_child(new St.Label({text: shortName(t.offer.peer), y_align: Clutter.ActorAlign.CENTER}));
++        this.actor = new St.Button({child: box, reactive: true, can_focus: true});
++        this.actor.connect('clicked', reopen);
++        this.update(t);
++    }
++
++    update(t) {
++        this.actor.accessible_name = this._nearby.progressText(t);
++        this.ring.fraction = t.total ? t.done / t.total : 0;
++    }
++}
++
++// ── Quick Options › Nearby ─────────────────────────────────────────────────
++
++// One choice of who can see this device: the sheet row, a radio at its end.
++const ReachItem = GObject.registerClass(
++class ReachItem extends QuickSheetRow {
++    constructor(reach, choose) {
++        super({style_class: 'luma-nearby-reach'});
++        this.reach = reach;
++        this._dot.hide();
++        this._radio = new St.Bin({style_class: 'luma-nearby-radio', y_align: Clutter.ActorAlign.CENTER,
++            child: new St.Widget({style_class: 'luma-nearby-radio-dot'}), opacity: 0});
++        this.add_child(this._radio);
++        this.setTitle(REACH_TITLE[reach]());
++        this.setState(REACH_LINE[reach]());
++        this.accessible_role = Atk.Role.RADIO_MENU_ITEM;
++        this._choose = choose;
++    }
++
++    // A choice keeps the page open for the resulting state, as Studio's radios do.
++    activate(_event) {
++        this._choose(this.reach);
++    }
++
++    setCurrent(current) {
++        super.setCurrent(current);
++        this._radio.opacity = current ? 255 : 0;
++    }
++});
++
++const NearbyToggle = GObject.registerClass(
++class NearbyToggle extends QuickMenuToggle {
++    constructor(nearby) {
++        // The tile's words are the reach (Wi-Fi's are the network).
++        super({
++            title: _('Contacts'),
++            iconName: GLYPH.nearby,
++            toggleMode: false,
++            menuButtonAccessibleName: _('Open Nearby'),
++        });
++        this.add_style_class_name('luma-nearby-toggle');
++        this._nearby = nearby;
++        this.menu.setHeader(GLYPH.nearby, _('Nearby'));
++        this.menu._studioTitle = _('Nearby');
++        this.menu.box.add_style_class_name('luma-nearby-page');
++
++        const heading = new PopupMenu.PopupBaseMenuItem({reactive: false, style_class: 'luma-options-nearby'});
++        heading.add_child(new St.Label({text: _('Who can see this device'), x_expand: true}));
++        this.menu.addMenuItem(heading);
++        this._choices = new PopupMenu.PopupMenuSection();
++        this._choices.actor.add_style_class_name('luma-nearby-choices');
++        this._reachItems = REACH.map(reach => {
++            const item = new ReachItem(reach, r => this._choose(r));
++            this._choices.addMenuItem(item);
++            return item;
++        });
++        this.menu.addMenuItem(this._choices);
++
++        const ask = new PopupMenu.PopupMenuSection();
++        this._ask = new PopupMenu.PopupSwitchMenuItem(_('Ask before receiving'), false);
++        this._askNote = decorateStudioSwitchRow(this._ask, GLYPH.user, '');
++        this._ask.connect('toggled', (_item, on) => {
++            if (this._syncing)
++                return;
++            // For everyone it is always on: the switch stays where it is.
++            if (this._nearby.reach === 'everyone')
++                this._sync();
++            else
++                this._nearby.setAskFirst(on);
++        });
++        ask.addMenuItem(this._ask);
++        this.menu.addMenuItem(ask);
++
++        const code = new PopupMenu.PopupMenuSection();
++        this._code = new QuickSheetRow({style_class: 'luma-nearby-code'});
++        this._code.setIcon(GLYPH.hash);
++        this._code.setTitle(_('Use a code'));
++        this._code.setState(_('For a device that can’t see this one'));
++        // The code shows in place; the page stays open.
++        this._code.activate = () => this._showCode();
++        code.addMenuItem(this._code);
++        this.menu.addMenuItem(code);
++
++        this.menu.addSettingsAction(_('Nearby settings'), SETTINGS_DESKTOP);
++        this.connect('clicked', () => this.menu.isOpen ? this.menu.close() : this.menu.open());
++        this.menu.connect('open-state-changed', (_m, open) => {
++            if (!open)
++                this._shownCode = null;
++            this._sync();
++        });
++        nearby.connectObject('changed', () => this._sync(), this);
++        this._sync();
++    }
++
++    _choose(reach) {
++        if (reach !== this._nearby.reach)
++            this._nearby.setReach(reach);
++    }
++
++    async _showCode() {
++        const code = await this._nearby.showCode();
++        if (!code)
++            return;
++        this._shownCode = code;
++        this._shownUntil = GLib.get_monotonic_time() / 1e6 + 120;
++        this._sync();
++    }
++
++    _sync() {
++        const n = this._nearby;
++        this.visible = n.available;
++        if (!n.available)
++            return;
++        const reach = REACH.includes(n.reach) ? n.reach : 'nobody';
++        const everyone = reach === 'everyone';
++        const left = everyone && n.revertsAt ? countdown(n.revertsAt) : '';
++        this.checked = reach !== 'nobody';
++        // Everyone counts down under its name.
++        this.title = left ? `${REACH_TILE[reach]()}\n${left}` : REACH_TILE[reach]();
++        this.subtitle = null;
++        this.accessible_name = left ? _('Nearby: everyone, %s left').format(left)
++            : _('Nearby: %s').format(REACH_TILE[reach]());
++        for (const item of this._reachItems) {
++            item.setCurrent(item.reach === reach);
++            item.setState(item.reach === 'everyone' && left
++                ? _('%s left · then back to Contacts').format(left) : REACH_LINE[item.reach]());
++        }
++        this._syncing = true;
++        try {
++            this._ask.setToggleState(everyone || n.askFirst);
++        } finally {
++            this._syncing = false;
++        }
++        // For everyone it is always on, and says so.
++        this._askNote.text = everyone ? _('Always on for everyone') : _('From contacts');
++        this._askNote.show();
++        const codeLive = this._shownCode && GLib.get_monotonic_time() / 1e6 < this._shownUntil;
++        this._code.setState(codeLive
++            ? _('%s · type it on the other device').format(this._shownCode.replace(/^(\d{3})(\d{3})$/, '$1 $2'))
++            : _('For a device that can’t see this one'));
++    }
++});
++
++const NearbyIndicator = GObject.registerClass(
++class NearbyIndicator extends SystemIndicator {
++    constructor(nearby) {
++        super();
++        this.quickSettingsItems.push(new NearbyToggle(nearby));
++    }
++});
+diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
+index 2c264bc..ad30312 100644
+--- a/js/ui/lumaNotificationBeacon.js
++++ b/js/ui/lumaNotificationBeacon.js
+@@ -365,6 +365,11 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+         this._statusChild = null;
+         this._render();
+     }
++    // The shown status changed its natural size (new words, time left):
++    // measure it again, outside the layout pass.
++    statusResized() {
++        if (this._statusShown && this._state === 'pill') this._queuePlace();
++    }
+     get _statusShown() {
+         return !!this._statusChild && this._surface.child === this._statusChild;
+     }
+diff --git a/js/ui/main.js b/js/ui/main.js
+index d4fbcd8..588af6f 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -44,6 +44,7 @@ import * as LumaAppPermissions from './lumaAppPermissions.js';
+ import * as LumaLayerShell from './lumaLayerShell.js';
+ import * as LumaConnectSync from './lumaConnectSync.js';
+ import * as LumaGlide from './lumaGlide.js';
++import * as LumaNearby from './lumaNearby.js';
+ import * as NotificationDaemon from './notificationDaemon.js';
+ import * as WindowAttentionHandler from './windowAttentionHandler.js';
+ import * as Screenshot from './screenshot.js';
+@@ -83,6 +84,7 @@ export let lumaSession = null;
+ export let lumaShare = null;
+ export let lumaConnectSync = null;
+ export let lumaGlide = null;
++export let lumaNearby = null;
+ export let runDialog = null;
+ export let lookingGlass = null;
+ export let welcomeDialog = null;
+@@ -417,6 +419,16 @@ async function _initializeUI() {
+         }
+     }
+ 
++    // Nearby: Quick Options › Nearby, the receive card and progress in the
++    // lip. Hidden until luma-nearbyd's Hand is on the bus.
++    if (sessionMode.hasOverview && !sessionMode.isGreeter) {
++        try {
++            lumaNearby = new LumaNearby.Nearby();
++        } catch (e) {
++            logError(e, 'Luma Nearby could not be started');
++        }
++    }
++
+     // The login screen builds no Presentation, which owns the handheld power
+     // button, so a short press there did nothing. Give the greeter its own:
+     // it blanks and wakes the display (nothing to lock before a login).
+diff --git a/js/ui/quickSettings.js b/js/ui/quickSettings.js
+index 7297673..632181f 100644
+--- a/js/ui/quickSettings.js
++++ b/js/ui/quickSettings.js
+@@ -1753,6 +1753,10 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
+     }
+ 
+     insertItemBefore(item, sibling, colSpan = 1) {
++        // The Studio surface moves built-in items out of the grid; an item
++        // placed before one of those goes at the end.
++        if (sibling && sibling.get_parent() !== this._grid)
++            sibling = null;
+         this._grid.insert_child_below(item, sibling);
+         this._completeAddItem(item, colSpan);
+     }
+@@ -1784,6 +1788,11 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
+             });
+         }
+         this._adoptStudioTiling(item);
++        // A switch arriving after the surface is laid out (Nearby, Hop,
++        // extensions) becomes one of its round controls; the grid is hidden.
++        if (this._surfaceLayout && item.constructor.name !== 'TilingToggle' &&
++            (item instanceof QuickToggle || item instanceof QuickMenuToggle))
++            this._surfaceLayout.adoptToggle?.(item);
+     }
+ 
+     getFirstItem() {
