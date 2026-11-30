@@ -1,0 +1,23 @@
+[Unit]
+Description=Luma Nearby sharing: Hand/1 offers and transfers, Quick Share and LocalSend bridges
+PartOf=graphical-session.target
+After=graphical-session.target
+# Only in a person's own session: never the greeter or first-boot setup.
+ConditionUser=!@system
+ConditionGroup=!gdm
+ConditionGroup=!gnome-initial-setup
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Nearby1.Hand
+ExecStart=/usr/bin/luma-nearby-hand daemon
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=graphical-session.target

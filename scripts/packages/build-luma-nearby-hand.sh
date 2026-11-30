@@ -13,7 +13,7 @@ install -m0644 "$repo_root/LICENSE.md" "$work/SOURCES/"
 install -m0644 "$repo_root/packaging/rpm/$name.spec" "$work/SPECS/"
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" "$work" "$FEDORA_RPM_BUILD_CONTAINER" '
   set -euo pipefail
-  dnf5 -y install rpm-build python3-pytest python3-cryptography
+  dnf5 -y install rpm-build python3-pytest python3-cryptography python3-gobject-base dbus-daemon systemd-rpm-macros
   rpmbuild -ba --define "_topdir $PWD" SPECS/luma-nearby-hand.spec
   '
 mkdir -p "$output/RPMS/noarch" "$output/SRPMS"

@@ -149,12 +149,16 @@ class Receiver:
     """Serves incoming Hand sessions. ask(offer_dict, peer_dict) -> accept|decline|block."""
 
     def __init__(self, state: State, transport: Transport, ask, notify=None, dest: Path | None = None,
-                 on_progress=None):
+                 on_progress=None, on_accepted=None, on_finished=None):
         self.state, self.transport, self.ask = state, transport, ask
         self.notify = notify or desktop_notify
         self.dest = dest or downloads_dir()
         self.on_progress = on_progress or (lambda offer, done, total: None)
+        # on_accepted(offer_id, offer, peer): accepted without asking. on_finished(offer_id, outcome, receipt).
+        self.on_accepted = on_accepted or (lambda oid, offer, peer: None)
+        self.on_finished = on_finished or (lambda oid, outcome, receipt: None)
         self.offers: dict[str, dict] = {}
+        self.asking: dict[str, Stream] = {}  # control streams of offers waiting for ask()
         self.code: tuple[str, float] | None = None
         self.lock = threading.Lock()
 
@@ -182,6 +186,7 @@ class Receiver:
         if hello.get("t") != "hello":
             return
         name = str(hello.get("name", ""))[:64] or "Unknown device"
+        kind = hello.get("kind") if hello.get("kind") in ("phone", "tablet", "computer", "tv") else "unknown"
         if "code" in hello:
             if not (self.code and time.time() < self.code[1]):
                 return
@@ -198,11 +203,11 @@ class Receiver:
                 s.send(reply)
                 return
             s.send(reply)
-            return self.handle_offer(s, name, s.recv(), True)
+            return self.handle_offer(s, name, s.recv(), True, kind)
         if not self.state.admits(s.peer_id):
             return  # silent: unreachable and refusing look the same
         s.send(self.hello())
-        self.handle_offer(s, name, s.recv(), False)
+        self.handle_offer(s, name, s.recv(), False, kind)
 
     def state_id(self) -> str:
         return self.transport.ident.id
@@ -210,23 +215,32 @@ class Receiver:
     def hello(self) -> dict:
         return {"t": "hello", "v": 1, "name": self.state.d["name"], "kind": self.state.d["kind"]}
 
-    def handle_offer(self, s: Stream, name: str, offer: dict, code_trusted: bool):
+    def handle_offer(self, s: Stream, name: str, offer: dict, code_trusted: bool, kind: str = "unknown"):
         if offer.get("t") != "offer" or not re.fullmatch(r"[0-9a-f]{32}", str(offer.get("offer", ""))):
             return
         oid, items = offer["offer"], offer.get("items", [])
         for it in items:
             safe_name(it["name"]) if it.get("kind") == "file" else None
         trust = self.state.trust(s.peer_id)
-        peer = {"id": s.peer_id, "name": name, "trust": trust, "verified": trust != "everyone"}
+        peer = {"id": s.peer_id, "name": name, "kind": kind, "trust": trust, "verified": trust != "everyone"}
         resumed = self.state.was_accepted(s.peer_id, oid)
-        if resumed or code_trusted or not self.state.must_ask(s.peer_id):
+        asked = not (resumed or code_trusted or not self.state.must_ask(s.peer_id))
+        if not asked:
             decision = "accept"
         else:
-            decision = self.ask(offer, peer)
+            self.asking[oid] = s
+            try:
+                decision = self.ask(offer, peer)
+            finally:
+                self.asking.pop(oid, None)
         if decision == "block":
             self.state.block(s.peer_id)
         if decision != "accept":
-            s.send({"t": "answer", "offer": oid, "decision": "decline"})
+            try:
+                s.send({"t": "answer", "offer": oid, "decision": "decline"})
+            except OSError:
+                pass
+            self.on_finished(oid, "declined" if decision in ("decline", "block") else "cancelled", {})
             return
         self.state.mark_accepted(s.peer_id, oid)
         pdir = self.partial_dir(s.peer_id, oid)
@@ -239,14 +253,22 @@ class Receiver:
         total = int(offer.get("total") or sum(int(i["size"]) for i in items))
         st = {"items": {int(i["i"]): i for i in items}, "peer": peer, "pdir": pdir, "total": total,
               "done": sum(resume.values()), "results": {}, "event": threading.Event(), "control": s,
-              "cancelled": False}
+              "cancelled": False, "reason": "", "cancel_local": False}
         with self.lock:
             self.offers[oid] = st
         s.send({"t": "answer", "offer": oid, "decision": "accept", "resume": resume})
+        if not asked:
+            self.on_accepted(oid, offer, peer)
         reader = threading.Thread(target=self.read_control, args=(s, oid), daemon=True)
         reader.start()
         last = 0.0
         while not st["event"].wait(0.25):
+            if st["cancel_local"]:
+                st["cancelled"], st["reason"] = True, "cancel"
+                try:
+                    s.send({"t": "cancel", "offer": oid, "reason": "user"})
+                except OSError:
+                    pass
             if st["cancelled"]:
                 break
             if time.time() - last >= 0.25:
@@ -254,28 +276,56 @@ class Receiver:
                 try:
                     s.send({"t": "progress", "offer": oid, "done": st["done"], "total": total})
                 except OSError:
+                    st["reason"] = "peer closed"
                     break
                 self.on_progress(oid, st["done"], total)
         if st["cancelled"] or len(st["results"]) < len(items):
+            with self.lock:
+                if self.offers.get(oid) is st:  # a resumed copy of this offer may already be running
+                    del self.offers[oid]
+            if st["reason"] == "cancel":
+                self.on_finished(oid, "cancelled", {})
+            else:
+                self.on_finished(oid, "failed", {"reason": st["reason"] or "peer closed"})
             return  # partials stay for resume
         landed = self.land(oid, st)
-        s.send({"t": "progress", "offer": oid, "done": total, "total": total})
-        s.send({"t": "receipt", "offer": oid, "landed": landed,
-                "items": [{"i": i, **r} for i, r in sorted(st["results"].items())]})
+        with self.lock:
+            if self.offers.get(oid) is st:
+                del self.offers[oid]
+        saved = [r for r in st["results"].values() if r["status"] == "saved"]
+        self.on_finished(oid, "received" if saved else "failed",
+                         {"paths": [r["path"] for r in saved if "path" in r], "landed": landed,
+                          "texts": st.get("texts", []), **({} if saved else {"reason": "integrity"})})
+        try:
+            s.send({"t": "progress", "offer": oid, "done": total, "total": total})
+            s.send({"t": "receipt", "offer": oid, "landed": landed,
+                    "items": [{"i": i, **r} for i, r in sorted(st["results"].items())]})
+        except OSError:
+            pass
         shutil.rmtree(pdir, ignore_errors=True)
+
+    def cancel(self, oid: str) -> bool:
+        """Stop an accepted incoming offer; the progress loop tells the sender."""
+        st = self.offers.get(oid)
+        if not st:
+            return False
+        st["cancel_local"] = True
+        return True
 
     def read_control(self, s: Stream, oid: str):
         try:
             while True:
                 f = s.recv()
                 if f.get("t") == "cancel" and f.get("offer") == oid:
-                    self.offers[oid]["cancelled"] = True
+                    st = self.offers[oid]
+                    st["reason"], st["cancelled"] = "cancel", True
                     return
                 if f.get("t") == "bye":
                     return
         except Exception:  # noqa: BLE001
             st = self.offers.get(oid)
             if st and not st["event"].is_set():
+                st["reason"] = st["reason"] or "peer closed"
                 st["cancelled"] = True
 
     def item(self, s: Stream):
@@ -321,6 +371,7 @@ class Receiver:
             os.replace(part, target)
             r["path"] = str(target)
             saved.append(target)
+        st["texts"] = texts
         who = st["peer"]["name"] + ("" if st["peer"]["verified"] else " (not verified)")
         body = (f"{len(saved)} item{'s' if len(saved) != 1 else ''} in Downloads" if saved else "") + \
             ("\n" if saved and texts else "") + "\n".join(t[:200] for t in texts)
@@ -373,6 +424,7 @@ def build_items(paths: list[str], texts: list[str], links: list[str]):
 class Sender:
     def __init__(self, state: State, transport: Transport):
         self.state, self.transport = state, transport
+        self.controls: dict[str, Stream] = {}  # offer id -> control stream while sending (cancel closes it)
 
     def send(self, addr, peer_id, paths=(), texts=(), links=(), offer_id=None, code=None, save="",
              on_progress=None, cancel: threading.Event | None = None, parallel=4) -> dict:
@@ -383,6 +435,7 @@ class Sender:
         preview = (names[0] + (f" and {len(items) - 1} more" if len(items) > 1 else "")) if names else \
             (texts[0][:80] if texts else links[0][:80] if links else "")
         c = self.transport.open(addr, peer_id, "C")
+        self.controls[oid] = c
         try:
             hello = {"t": "hello", "v": 1, "name": self.state.d["name"], "kind": self.state.d["kind"]}
             if code:
@@ -440,4 +493,5 @@ class Sender:
                 elif f.get("t") == "cancel":
                     return {"outcome": "cancelled", "offer": oid}
         finally:
+            self.controls.pop(oid, None)
             c.close()
