@@ -718,6 +718,9 @@ class Capture:
                 rec["letter_spacing"] = spacing
         elif isinstance(widget, Gtk.Text):
             rec["text"] = widget.get_text()
+            # A secret shows its invisible character once per character, not the text.
+            if rec["text"] and not widget.get_visibility():
+                rec["text"] = chr(widget.get_invisible_char()) * len(rec["text"])
             rec["placeholder"] = widget.get_placeholder_text()
             parent_widget = widget.get_parent()
             if parent_widget is not None and parent_widget.has_css_class("lumaui-bar-search"):
@@ -754,6 +757,9 @@ class Capture:
                 rec["icon"] = icon
         if isinstance(widget, Gtk.Editable) and not isinstance(widget, Gtk.Text):
             rec["text"] = widget.get_text()
+            if rec["text"] and isinstance(widget, (Gtk.Entry, Gtk.PasswordEntry)) and \
+                    hasattr(widget, "get_visibility") and not widget.get_visibility():
+                rec["text"] = chr(widget.get_invisible_char()) * len(rec["text"])
         out.append(rec)
         if isinstance(widget, Gtk.TextView):
             self.text_view_lines(widget, root, rec, out)

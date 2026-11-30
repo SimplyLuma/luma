@@ -96,9 +96,11 @@ void luma_floating_menu_add_rich_item(LumaFloatingMenu *self, const char *label,
  * An on/off setting with the kit switch at the row's end (v70 .mi[role=switch]). A click, Enter or Space flips
  * it and activates @action_name; the menu stays open. On a phone it is the same row in the drawer or the grown
  * bar. Assistive technology reads a checkable menu item.
+ *
+ * Returns: (transfer none): the row (to name it, or to watch it)
  */
-void luma_floating_menu_add_switch_item(LumaFloatingMenu *self, const char *label, const char *icon,
-                                        const char *description, const char *action_name, gboolean active);
+GtkWidget *luma_floating_menu_add_switch_item(LumaFloatingMenu *self, const char *label, const char *icon,
+                                               const char *description, const char *action_name, gboolean active);
 /**
  * luma_floating_menu_set_switch_active:
  * @self: a menu

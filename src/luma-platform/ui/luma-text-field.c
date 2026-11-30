@@ -94,6 +94,8 @@ GtkWidget *luma_text_field_new(const char *label, const char *purpose) {
   gboolean secret = g_str_equal(purpose, "password") || g_str_equal(purpose, "pin");
   self->entry = g_object_new(GTK_TYPE_ENTRY, "input-purpose", field_purposes[found].purpose, "visibility", !secret,
                              NULL);
+  /* A secret's characters show as the kit's dots (v70 "••••", U+2022), not GTK's larger circle. */
+  if (secret) gtk_entry_set_invisible_char(GTK_ENTRY(self->entry), 0x2022);
   gtk_widget_add_css_class(self->entry, "lumaui-field-well");
   gtk_accessible_update_relation(GTK_ACCESSIBLE(self->entry), GTK_ACCESSIBLE_RELATION_LABELLED_BY, self->label, NULL,
                                  -1);

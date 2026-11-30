@@ -543,7 +543,8 @@ static void add_identity(LumaApplicationWindow *self) {
  * Its images are brought to the kit's size when the window maps. */
 static void identity_icons_to_size(GtkWidget *node) {
   for (GtkWidget *child = gtk_widget_get_first_child(node); child != NULL; child = gtk_widget_get_next_sibling(child)) {
-    if (GTK_IS_IMAGE(child) && gtk_widget_has_css_class(node, "luma-identity-icon"))
+    if (GTK_IS_IMAGE(child) && gtk_widget_has_css_class(node, "luma-identity-icon") &&
+        !gtk_widget_has_css_class(node, "luma-subject-glyph")) /* a subject's glyph stays 14 */
       gtk_image_set_pixel_size(GTK_IMAGE(child), LUMA_UI_WINDOW_IDENTITY_ICON);
     identity_icons_to_size(child);
   }
@@ -572,6 +573,8 @@ static void luma_application_window_init(LumaApplicationWindow *self) {
   self->titlebar = adw_header_bar_new();
   gtk_widget_add_css_class(self->titlebar, "luma-titlebar");
   gtk_widget_set_name(self->titlebar, "lumaui-title-row");
+  /* The kit builds the identity (or a subject) itself: Luma's libadwaita must not add its automatic one. */
+  gtk_widget_add_css_class(self->titlebar, "luma-no-automatic-identity");
   adw_header_bar_set_show_title(ADW_HEADER_BAR(self->titlebar), FALSE);
   adw_header_bar_set_show_start_title_buttons(ADW_HEADER_BAR(self->titlebar), FALSE);
   adw_header_bar_set_show_end_title_buttons(ADW_HEADER_BAR(self->titlebar), FALSE);
@@ -789,8 +792,8 @@ static GtkWidget *subject_new(const char *icon_name, const char *name) {
   gtk_widget_set_name(tile, "lumaui-subject-glyph");
   gtk_widget_set_size_request(tile, 22, 22);
   gtk_widget_set_valign(tile, GTK_ALIGN_CENTER);
-  GtkWidget *glyph = gtk_image_new_from_icon_name(icon_name != NULL ? icon_name : "computer-symbolic");
-  gtk_image_set_pixel_size(GTK_IMAGE(glyph), 14);
+  /* A Lucide name (the kit's glyphs) or a full icon name; the glyph is 14 on the 22 tile. */
+  GtkWidget *glyph = luma_ui_icon_image(icon_name != NULL ? icon_name : "computer-symbolic", 14);
   gtk_widget_set_hexpand(glyph, TRUE);
   gtk_widget_set_halign(glyph, GTK_ALIGN_CENTER);
   gtk_box_append(GTK_BOX(tile), glyph);

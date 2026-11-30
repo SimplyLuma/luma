@@ -225,6 +225,20 @@ static void place(LumaToast *self, GtkWidget *host) {
   }
 }
 
+void luma_toast_set_place(LumaToast *self, LumaToastPlace where, int inset) {
+  g_return_if_fail(LUMA_IS_TOAST(self));
+  GtkWidget *toast = GTK_WIDGET(self);
+  if (where == LUMA_TOAST_PLACE_BOTTOM) {
+    gtk_widget_set_valign(toast, GTK_ALIGN_END);
+    gtk_widget_set_margin_top(toast, 0);
+    if (self->host != NULL) place(self, self->host);
+    return;
+  }
+  gtk_widget_set_valign(toast, where == LUMA_TOAST_PLACE_TOP ? GTK_ALIGN_START : GTK_ALIGN_CENTER);
+  gtk_widget_set_margin_top(toast, where == LUMA_TOAST_PLACE_TOP ? MAX(0, inset) : 0);
+  gtk_widget_set_margin_bottom(toast, 0);
+}
+
 static gboolean shown(gpointer user_data) {
   gtk_widget_add_css_class(GTK_WIDGET(user_data), "shown");
   return G_SOURCE_REMOVE;

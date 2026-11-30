@@ -15,20 +15,21 @@ box.lumaui-ac-bar.hop-bar, button.hop-handle {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 0 0 1px rgba(0, 0, 0, .6), 0 12px 32px -8px rgba(0, 0, 0, .6);
 }
 box.hop-bar button { color: rgba(255, 255, 255, .8); }
-box.hop-bar button:hover, box.hop-bar button.drop:checked { background: rgba(255, 255, 255, .14); color: #f3f3f2; }
+box.hop-bar button:hover, box.hop-bar button.open { background: rgba(255, 255, 255, .14); color: #f3f3f2; }
 box.hop-bar button.hop-end:hover { background: oklch(0.6 0.2 25); color: #fff; }
 box.hop-bar separator.lumaui-bar-gap { min-width: 1px; margin: 10px 4px; background: rgba(255, 255, 255, .1); }
 box.hop-bar button.drop { padding: 0 9px 0 10px; }
 
 /* its menus: the kit menu in the same smoke (mockup --pop) */
 box.lumaui-menu.lumaui-media.hop-menu { background: rgba(38, 38, 42, .9); }
-box.lumaui-menu.hop-menu#hop-keys-menu { min-width: 320px; }
-box.lumaui-menu.hop-menu#hop-display-menu { min-width: 240px; }
+/* 320 and 240 outside (mockup .hp-keysmenu, .hp-monmenu): GTK's min-width is the content box, inside the menu's 6 */
+box.lumaui-menu.hop-menu#hop-keys-menu { min-width: 308px; }
+box.lumaui-menu.hop-menu#hop-display-menu { min-width: 228px; }
 
-/* the route chip: the kit chip in the smoke (mockup .chip under .hp-bar) */
+/* the route chip: the kit's plain .chip (not .on) in the smoke: the faint fill, no edge, 10 round, 12.5 */
 box.lumaui-ac-bar.hop-bar box.lumaui-bar-chip.hop-route, box.hop-drawer box.lumaui-bar-chip.hop-route {
-  background: rgba(255, 255, 255, .16); background-image: none;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 0 0 1px rgba(0, 0, 0, .3);
+  background: rgba(255, 255, 255, .08); background-image: none; box-shadow: none; border-radius: 10px;
+  font-size: 12.5px;
 }
 
 /* the route: a dot (amber when relayed or over 50 ms), the route, the round trip */

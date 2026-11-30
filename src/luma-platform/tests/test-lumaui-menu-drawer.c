@@ -185,11 +185,13 @@ static void test_floating(void) {
   g_assert_cmpint(gtk_widget_get_halign(menu), ==, GTK_ALIGN_START);
   g_assert_cmpint(gtk_widget_get_margin_top(menu), >, 0);
   g_assert_true(gtk_widget_has_css_class(menu, "below"));
+  g_assert_true(gtk_widget_has_css_class(button, "open")); /* the control it drops from shows it open */
   spin();
   g_assert_true(gtk_widget_has_css_class(menu, "shown"));
   luma_floating_menu_close(LUMA_FLOATING_MENU(menu));
   g_assert_false(luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(menu)));
   g_assert_null(gtk_widget_get_parent(menu));
+  g_assert_false(gtk_widget_has_css_class(button, "open"));
 
   luma_floating_menu_popup(LUMA_FLOATING_MENU(menu), button);
   GtkWidget *files = row_labelled(menu, "Files");
@@ -357,9 +359,10 @@ static void test_switch_item(void) {
   luma_floating_menu_add_item(LUMA_FLOATING_MENU(menu), "Ctrl+Alt+Del", "keyboard", NULL, NULL, "anchor.sort::cad",
                               FALSE);
   luma_floating_menu_add_separator(LUMA_FLOATING_MENU(menu));
-  luma_floating_menu_add_switch_item(LUMA_FLOATING_MENU(menu), "Send shortcuts to Studio", NULL,
+  GtkWidget *added = luma_floating_menu_add_switch_item(LUMA_FLOATING_MENU(menu), "Send shortcuts to Studio", NULL,
                                      "Super+Esc gives shortcuts back to this computer", "anchor.flip", TRUE);
   GtkWidget *row = switch_in(menu);
+  g_assert_true(added == row);
   gtk_test_accessible_assert_role(row, GTK_ACCESSIBLE_ROLE_MENU_ITEM_CHECKBOX);
   gtk_test_accessible_assert_property(row, GTK_ACCESSIBLE_PROPERTY_LABEL,
                                       "Send shortcuts to Studio, Super+Esc gives shortcuts back to this computer");

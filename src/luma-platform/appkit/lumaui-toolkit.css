@@ -2419,8 +2419,8 @@ window.luma-app-window headerbar.luma-titlebar .luma-identity-icon > image {
 }
 /* A subject in the identity's place (luma_application_window_set_subject): the
    subject's glyph on a chip tile, its name, then the application's name as meta. */
-window.luma-app-window headerbar.luma-titlebar .luma-identity-subject {
-  padding: 0 4px 0 4px;
+window.luma-app-window headerbar.luma-titlebar box.luma-identity-subject {
+  padding: 0;
 }
 window.luma-app-window headerbar.luma-titlebar .luma-subject-glyph {
   background-color: @luma_chip;
@@ -2433,6 +2433,7 @@ window.luma-app-window headerbar.luma-titlebar .luma-subject-glyph > image {
 window.luma-app-window headerbar.luma-titlebar .luma-identity-meta {
   font-family: "Figtree", sans-serif;
   font-size: 12.5px;
+  font-weight: 400;
   color: @luma_frame_muted;
 }
 window.luma-app-window headerbar.luma-titlebar .luma-identity-chevron {

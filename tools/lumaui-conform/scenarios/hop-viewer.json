@@ -27,6 +27,7 @@
       "source": "src/luma-hop-viewer"
     },
     "binary": "libexec/luma-hop-viewer",
+  "monitor": "1280x800",
     "fixtures": [
       "src/luma-hop-viewer/tests/fixtures/hop-viewer.json",
       "src/luma-hop-viewer/tests/fixtures/surface-filer.jpg",

@@ -37,10 +37,12 @@ typedef struct {
   GtkWidget *island, *view, *scroller, *remote, *picture, *frame;
   GtkWidget *lockbg, *auth, *auth_avatar, *auth_title, *auth_body, *password, *go, *approve_spinner;
   GtkWidget *empty, *empty_action;
-  GtkWidget *bar_revealer, *bar, *route_chip, *route_label, *rtt_label, *clip_button, *display_button, *size_button,
+  GtkWidget *bar_revealer, *bar, *route_chip[2], *route_label[2], *rtt_label[2], *clip_button, *display_button, *size_button,
       *fs_button, *bar_device, *handle, *drawer, *input_mode;
   GtkWidget *keys_menu, *display_menu;
-  LumaToast *toast;
+  LumaToast *toast; /* weak */
+  gboolean toast_busy;
+  guint fixture_waits, fixture_menus_id;
   guint bar_hide_id;
   gboolean inhibit_wanted, inhibit_held, inhibit_toasted, restoring;
 } HopWin;
@@ -67,6 +69,8 @@ static void hop_win_free(gpointer p) {
   g_clear_object(&w->ctx);
   g_clear_pointer(&w->screens, g_ptr_array_unref);
   g_free(w->device); g_free(w->name); g_free(w->icon); g_free(w->me); g_free(w->user); g_free(w->route);
+  g_clear_weak_pointer(&w->toast);
+  g_clear_handle_id(&w->fixture_menus_id, g_source_remove);
   g_free(w);
 }
 
@@ -105,14 +109,30 @@ static void update_shape(HopWin *w, gboolean resize) {
 
 static void update_route(HopWin *w) {
   const char *route = w->route != NULL ? w->route : "local";
-  gtk_label_set_label(GTK_LABEL(w->route_label), hop_route_label(route));
   g_autofree char *rtt = hop_rtt_label(w->rtt_ms);
-  gtk_label_set_label(GTK_LABEL(w->rtt_label), rtt);
-  gtk_widget_set_visible(w->rtt_label, *rtt != '\0');
-  if (hop_route_slow(route, w->rtt_ms)) gtk_widget_add_css_class(w->route_chip, "slow");
-  else gtk_widget_remove_css_class(w->route_chip, "slow");
   g_autofree char *tip = g_strdup_printf("%s connection", hop_route_label(route));
-  gtk_widget_set_tooltip_text(w->route_chip, tip);
+  /* the bar's chip and the phone drawer's */
+  for (int i = 0; i < 2; i++) {
+    if (w->route_chip[i] == NULL) continue;
+    gtk_label_set_label(GTK_LABEL(w->route_label[i]), hop_route_label(route));
+    gtk_label_set_label(GTK_LABEL(w->rtt_label[i]), rtt);
+    gtk_widget_set_visible(w->rtt_label[i], *rtt != '\0');
+    if (hop_route_slow(route, w->rtt_ms)) gtk_widget_add_css_class(w->route_chip[i], "slow");
+    else gtk_widget_remove_css_class(w->route_chip[i], "slow");
+    gtk_widget_set_tooltip_text(w->route_chip[i], tip);
+  }
+}
+
+/* A toast on the view: on the bar's line at the top (the remote screen's foot is the remote's own), the
+ * reconnecting one in the middle; one at a time, held weakly. */
+static void hop_toast(HopWin *w, const char *msg, const char *kind, gboolean busy) {
+  LumaToast *t = busy ? luma_toast_show_busy(w->view, msg) : luma_toast_show(w->view, msg, kind);
+  if (t == NULL) return;
+  gtk_widget_set_name(GTK_WIDGET(t), "hop-toast");
+  luma_toast_set_place(t, busy ? LUMA_TOAST_PLACE_CENTER : LUMA_TOAST_PLACE_TOP, 16);
+  g_clear_weak_pointer(&w->toast);
+  g_set_weak_pointer(&w->toast, t);
+  w->toast_busy = busy;
 }
 
 /* ── shortcut inhibit: only while the switch is on and the view has the keyboard ── */
@@ -129,7 +149,7 @@ static void update_inhibit(HopWin *w) {
     if (!w->inhibit_toasted) {
       w->inhibit_toasted = TRUE;
       g_autofree char *msg = g_strdup_printf("Shortcuts now go to %s. Super+Esc gives them back.", w->name);
-      w->toast = luma_toast_show(w->view, msg, "keys");
+      hop_toast(w, msg, "keys", FALSE);
     }
   } else {
     w->restoring = TRUE;
@@ -265,7 +285,7 @@ static void on_files_offered(LumaHopRemoteView *v, guint n, gpointer data) {
   HopWin *w = data;
   g_autofree char *msg = n == 1 ? g_strdup_printf("1 file ready to paste on %s", w->name)
                                 : g_strdup_printf("%u files ready to paste on %s", n, w->name);
-  w->toast = luma_toast_show(w->view, msg, "done");
+  hop_toast(w, msg, "done", FALSE);
 }
 
 static void set_actual(HopWin *w, gboolean actual) {
@@ -548,10 +568,11 @@ static void apply(HopWin *w) {
   if (s != HOP_UI_CONNECTING) gtk_widget_remove_css_class(w->empty, "busy");
 
   /* the reconnecting toast */
-  if (s == HOP_UI_RECONNECTING && w->toast == NULL) {
-    w->toast = luma_toast_show_busy(w->view, "Reconnecting");
-    g_object_add_weak_pointer(G_OBJECT(w->toast), (gpointer *)&w->toast);
-  } else if (s != HOP_UI_RECONNECTING && w->toast != NULL && hop_ui_state_is_live(s) == FALSE) {
+  gboolean reconnecting_shown = w->toast != NULL && w->toast_busy;
+  if (s == HOP_UI_RECONNECTING && !reconnecting_shown) {
+    hop_toast(w, "Reconnecting", NULL, TRUE);
+  } else if (w->toast != NULL && ((s != HOP_UI_RECONNECTING && w->toast_busy) || !hop_ui_state_is_live(s))) {
+    /* the picture moves again (or the session is over): the busy toast goes; a session's end takes any toast */
     luma_toast_dismiss(w->toast);
   }
 
@@ -630,8 +651,9 @@ static void build_menus(HopWin *w) {
     luma_floating_menu_add_separator(km);
     g_autofree char *label = g_strdup_printf("Send shortcuts to %s", w->name);
     g_autofree char *desc = g_strdup_printf("Super+Esc gives shortcuts back to %s", w->me);
-    luma_floating_menu_add_switch_item(km, label, NULL, desc, "win.send-shortcuts",
-                                       (w->flags & HOP_VIEW_KEYS) != 0 || w->inhibit_wanted);
+    GtkWidget *row = luma_floating_menu_add_switch_item(km, label, NULL, desc, "win.send-shortcuts",
+                                                        (w->flags & HOP_VIEW_KEYS) != 0 || w->inhibit_wanted);
+    gtk_widget_set_name(row, "hop-send-shortcuts");
   }
   w->display_menu = luma_floating_menu_new("Display");
   gtk_widget_set_name(w->display_menu, "hop-display-menu");
@@ -657,22 +679,22 @@ static void build_menus(HopWin *w) {
   }
 }
 
-static GtkWidget *build_route(HopWin *w) {
-  w->route_chip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
-  gtk_widget_set_name(w->route_chip, "hop-route");
-  gtk_widget_add_css_class(w->route_chip, "lumaui-bar-chip");
-  gtk_widget_add_css_class(w->route_chip, "hop-route");
-  gtk_widget_set_valign(w->route_chip, GTK_ALIGN_CENTER);
+static GtkWidget *build_route(HopWin *w, int i) {
+  w->route_chip[i] = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
+  gtk_widget_set_name(w->route_chip[i], "hop-route");
+  gtk_widget_add_css_class(w->route_chip[i], "lumaui-bar-chip");
+  gtk_widget_add_css_class(w->route_chip[i], "hop-route");
+  gtk_widget_set_valign(w->route_chip[i], GTK_ALIGN_CENTER);
   GtkWidget *dot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_add_css_class(dot, "hop-dot");
   gtk_widget_set_valign(dot, GTK_ALIGN_CENTER);
-  w->route_label = gtk_label_new("Local");
-  w->rtt_label = gtk_label_new("");
-  gtk_widget_add_css_class(w->rtt_label, "hop-rtt");
-  gtk_box_append(GTK_BOX(w->route_chip), dot);
-  gtk_box_append(GTK_BOX(w->route_chip), w->route_label);
-  gtk_box_append(GTK_BOX(w->route_chip), w->rtt_label);
-  return w->route_chip;
+  w->route_label[i] = gtk_label_new("Local");
+  w->rtt_label[i] = gtk_label_new("");
+  gtk_widget_add_css_class(w->rtt_label[i], "hop-rtt");
+  gtk_box_append(GTK_BOX(w->route_chip[i]), dot);
+  gtk_box_append(GTK_BOX(w->route_chip[i]), w->route_label[i]);
+  gtk_box_append(GTK_BOX(w->route_chip[i]), w->rtt_label[i]);
+  return w->route_chip[i];
 }
 
 static void build_bar(HopWin *w) {
@@ -688,7 +710,7 @@ static void build_bar(HopWin *w) {
   gtk_box_append(GTK_BOX(w->bar_device), icon(w->icon));
   gtk_box_append(GTK_BOX(w->bar_device), gtk_label_new(w->name));
   gtk_box_append(GTK_BOX(w->bar), w->bar_device);
-  gtk_box_append(GTK_BOX(w->bar), build_route(w));
+  gtk_box_append(GTK_BOX(w->bar), build_route(w, 0));
   gtk_box_append(GTK_BOX(w->bar), gap());
   w->clip_button = bar_button("hop-clipboard", "clipboard", "Clipboard is shared", "win.clipboard", FALSE);
   gtk_box_append(GTK_BOX(w->bar), w->clip_button);
@@ -754,7 +776,7 @@ static void build_phone(HopWin *w) {
   gtk_label_set_xalign(GTK_LABEL(nm), 0);
   gtk_box_append(GTK_BOX(head), glyph);
   gtk_box_append(GTK_BOX(head), nm);
-  gtk_box_append(GTK_BOX(head), build_route(w));
+  gtk_box_append(GTK_BOX(head), build_route(w, 1));
   gtk_box_append(GTK_BOX(w->drawer), head);
   /* the kit's segments (.seg.full): glyph and words in equal shares, the chip on the current one */
   w->input_mode = luma_mode_switch_new("Input");
@@ -810,16 +832,22 @@ static void on_map(GtkWidget *widget, gpointer data) {
 
 static gboolean open_fixture_menus(gpointer data) {
   HopWin *w = data;
+  /* a menu drops from its button: wait until the bar has finished coming in (and been laid out) */
+  if (!w->phone && gtk_widget_get_visible(w->bar_revealer) &&
+      (!gtk_revealer_get_child_revealed(GTK_REVEALER(w->bar_revealer)) || gtk_widget_get_width(w->bar) <= 0) &&
+      w->fixture_waits++ < 50)
+    return G_SOURCE_CONTINUE;
+  w->fixture_menus_id = 0;
   if (w->flags & HOP_VIEW_KEYS) open_menu(w, w->keys_menu, "hop-special-keys");
   else if ((w->flags & HOP_VIEW_MONITORS) && !(w->flags & HOP_VIEW_MONITOR_2))
     open_menu(w, w->display_menu, "hop-display");
   if (w->flags & HOP_VIEW_SHORTCUTS) {
     g_autofree char *msg = g_strdup_printf("Shortcuts now go to %s. Super+Esc gives them back.", w->name);
-    luma_toast_show(w->view, msg, "keys");
+    hop_toast(w, msg, "keys", FALSE);
   }
   if (w->flags & HOP_VIEW_FILES) {
     g_autofree char *msg = g_strdup_printf("3 files ready to paste on %s", w->name);
-    luma_toast_show(w->view, msg, "done");
+    hop_toast(w, msg, "done", FALSE);
   }
   return G_SOURCE_REMOVE;
 }
@@ -1188,8 +1216,11 @@ GtkWindow *hop_window_new_fixture(GtkApplication *app, const char *path, const c
                             g_variant_new_int32(w->monitor));
   update_shape(w, TRUE);
   apply(w);
+  /* the password half typed (the mockup's eight dots), as a person would leave it */
+  if (state == HOP_UI_AUTH_LOCKED || state == HOP_UI_AUTH_OUT)
+    luma_text_field_set_text(LUMA_TEXT_FIELD(w->password), "hop-demo");
   gtk_window_present(w->win);
   if (flags & (HOP_VIEW_KEYS | HOP_VIEW_MONITORS | HOP_VIEW_SHORTCUTS | HOP_VIEW_FILES))
-    g_timeout_add(300, open_fixture_menus, w);
+    w->fixture_menus_id = g_timeout_add(100, open_fixture_menus, w);
   return w->win;
 }

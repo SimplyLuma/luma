@@ -776,8 +776,18 @@ static void submenu_close(LumaFloatingMenu *self);
 
 G_DEFINE_FINAL_TYPE(LumaFloatingMenu, luma_floating_menu, GTK_TYPE_BOX)
 
+/* The control a menu drops from shows that it is open (v70 .bt.open, aria-expanded) while the menu is up. */
+static void mark_anchor(LumaFloatingMenu *self, gboolean open) {
+  if (self->at_point || self->anchor == NULL)
+    return;
+  if (open) gtk_widget_add_css_class(self->anchor, "open");
+  else gtk_widget_remove_css_class(self->anchor, "open");
+  gtk_accessible_update_state(GTK_ACCESSIBLE(self->anchor), GTK_ACCESSIBLE_STATE_EXPANDED, open, -1);
+}
+
 static void menu_release(LumaFloatingMenu *self) {
   if (self->held) {
+    mark_anchor(self, FALSE);
     self->held = FALSE;
     g_object_unref(self);
   }
@@ -1082,10 +1092,10 @@ static void switch_item_activated(GtkButton *button, gpointer user_data) {
     activate_detailed(self->anchor, row->action);
 }
 
-void luma_floating_menu_add_switch_item(LumaFloatingMenu *self, const char *label, const char *icon,
-                                        const char *description, const char *action_name, gboolean active) {
-  g_return_if_fail(LUMA_IS_FLOATING_MENU(self));
-  g_return_if_fail(label != NULL);
+GtkWidget *luma_floating_menu_add_switch_item(LumaFloatingMenu *self, const char *label, const char *icon,
+                                               const char *description, const char *action_name, gboolean active) {
+  g_return_val_if_fail(LUMA_IS_FLOATING_MENU(self), NULL);
+  g_return_val_if_fail(label != NULL, NULL);
   LumaMenuRow *row = luma_menu_row_new(LUMA_MENU_ROW_SWITCH, label, icon, NULL, description, action_name, active);
   g_ptr_array_add(self->rows, row);
   GtkWidget *button = luma_menu_switch_row_new(row, "lumaui-menu-item", NULL);
@@ -1094,6 +1104,7 @@ void luma_floating_menu_add_switch_item(LumaFloatingMenu *self, const char *labe
   watch_row(self, button);
   g_ptr_array_add(self->buttons, button);
   gtk_box_append(GTK_BOX(self), button);
+  return button;
 }
 
 void luma_floating_menu_set_switch_active(LumaFloatingMenu *self, const char *action_name, gboolean active) {
@@ -1308,6 +1319,7 @@ static void popup_from(LumaFloatingMenu *self, GtkWidget *anchor) {
   /* The open menu keeps itself alive; an app that reuses it keeps a reference. */
   g_object_ref_sink(self);
   self->held = TRUE;
+  mark_anchor(self, TRUE);
   if (luma_ui_mobile_form_factor() || luma_ui_is_phone(host)) {
     /* v71: on a phone every menu rises from the bar, as its grown panel, when a bar is showing;
      * otherwise it is the drawer in the bar's frame (16 gutter, 34 up, 26 corners). */

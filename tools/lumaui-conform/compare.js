@@ -185,7 +185,7 @@ function gtkModel(G) {
   const decor = ws.filter(w => vis(w) && !w.text && /indicator/.test((w.classes || []).join(' ')));
   // Containers that draw nothing of their own (a scroller, an overlay, a stack, a picture) never take the paint of
   // an ancestor with the same box: the island's fill, radius and shadow stay the island's.
-  const PASSIVE = new Set(['scrolledwindow', 'viewport', 'overlay', 'stack', 'picture', 'revealer']);
+  const PASSIVE = new Set(['scrolledwindow', 'viewport', 'overlay', 'stack', 'picture', 'revealer', 'aspectframe']);
   const ancestorAt = (w, b) => { for (let a = byId.get(w.parent), n = 0; a && n < 6; a = byId.get(a.parent), n++) if (near(B(a.box), b, 1.5)) return true; return false; };
   const paintOf = w => { const b = B(w.box); if (!decor.includes(w) && decor.some(d => d !== w && near(B(d.box), b, 1.5))) return {};
     if (PASSIVE.has(w.css) && ancestorAt(w, b)) return {};
