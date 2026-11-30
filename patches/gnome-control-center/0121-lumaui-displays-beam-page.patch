@@ -596,7 +596,7 @@ index 87711c2..c2bffb1 100644
    if (g_str_equal (page, "overlay-apps")) return TRUE; /* drawn from whatever CFLAYER holds, or none */
    if (g_str_equal (page, "sync") || g_str_equal (page, "sync-apps") || g_str_equal (page, "sync-versions")) return TRUE; /* drawn from whatever CFSYNC holds, or none */
 diff --git a/shell/luma-settings-devices.css b/shell/luma-settings-devices.css
-index 6ec32c8..edec4af 100644
+index 6ec32c8..6fb40ea 100644
 --- a/shell/luma-settings-devices.css
 +++ b/shell/luma-settings-devices.css
 @@ -117,3 +117,14 @@ button.cf-keys.edit { padding: 0 12px; background: alpha(@luma_accent, 0.2); col
@@ -611,9 +611,9 @@ index 6ec32c8..edec4af 100644
 +.bm-code label.cs-well { min-width: 34px; margin-right: 6px; padding: 7px 0; border-radius: 10px; font-family: "IBM Plex Mono", monospace; font-size: 20px; font-weight: 600; line-height: 20px;
 +  background: @luma_well; box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 1px 0 @luma_well_lip; }
 +.bm-code label.cs-well:last-child { margin-right: 0; }
-+button.bm-pin { min-width: 28px; min-height: 28px; padding: 0; color: @luma_muted; }
++button.bm-pin { min-width: 28px; min-height: 28px; padding: 0; border-radius: 8px; color: @luma_muted; }
 +button.bm-pin image { -gtk-icon-size: 16px; }
-+button.bm-pin.on { color: oklch(from @luma_accent 0.72 0.12 h); }
++button.bm-pin.on { background: none; color: oklch(from @luma_accent 0.72 0.12 h); }
 diff --git a/shell/luma-settings-structure.json b/shell/luma-settings-structure.json
 index 25860b5..abde8a8 100644
 --- a/shell/luma-settings-structure.json
