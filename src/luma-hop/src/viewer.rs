@@ -45,19 +45,29 @@ pub fn is_hop_viewer(client: &str) -> bool {
 fn status_line(route: &str, rtt_ms: Option<f64>) -> String { format!("route={route} rtt_ms={:.1}\n", rtt_ms.unwrap_or(0.0)) }
 fn end_line(reason: &str) -> String { format!("end reason={reason}\n") }
 
-fn read_password(prompt: &str, from_stdin: bool) -> std::io::Result<String> {
+/// One password line per attempt. A closed input or an empty line ends the session: sending an empty password
+/// would only spend one of the host's attempts.
+fn password_line(r: &mut impl std::io::BufRead) -> Result<String, String> {
     let mut line = String::new();
-    if from_stdin { std::io::stdin().read_line(&mut line)?; return Ok(line.trim_end_matches(['\r', '\n']).to_string()); }
+    r.read_line(&mut line).map_err(|e| e.to_string())?;
+    let pw = line.trim_end_matches(['\r', '\n']);
+    if pw.is_empty() { return Err("no password given".into()); }
+    Ok(pw.to_string())
+}
+
+fn read_password(prompt: &str, from_stdin: bool) -> Result<String, String> {
+    let stdin = std::io::stdin();
+    let mut input = stdin.lock();
+    if from_stdin { return password_line(&mut input); }
     eprint!("{prompt}");
-    std::io::stderr().flush()?;
+    std::io::stderr().flush().map_err(|e| e.to_string())?;
     // SAFETY: termios on fd 0, restored afterwards.
     let mut t: libc::termios = unsafe { std::mem::zeroed() };
     let tty = unsafe { libc::tcgetattr(0, &mut t) } == 0;
     if tty { let mut q = t; q.c_lflag &= !libc::ECHO; unsafe { libc::tcsetattr(0, libc::TCSANOW, &q) }; }
-    let r = std::io::stdin().read_line(&mut line);
+    let r = password_line(&mut input);
     if tty { unsafe { libc::tcsetattr(0, libc::TCSANOW, &t) }; eprintln!(); }
-    r?;
-    Ok(line.trim_end_matches(['\r', '\n']).to_string())
+    r
 }
 
 /// A session the daemon runs for Hop1.Connect: progress goes to `state`, passwords come from Hop1.Authenticate.
@@ -99,13 +109,50 @@ pub async fn run(device: &str, opts: Options) -> Result<(), String> {
     session(peer, opts, None).await
 }
 
-async fn password(ctl: &mut Option<Ctl>, prompt: &str, stdin: bool) -> Result<String, String> {
+async fn password(ctl: &mut Option<Ctl>, prompt: &str, ask: &mut impl FnMut(&str) -> Result<String, String>) -> Result<String, String> {
     match ctl {
         Some(c) => tokio::select! {
             p = c.passwords.recv() => p.ok_or_else(|| "stopped".to_string()),
             _ = c.stop.notified() => Err("stopped".into()),
         },
-        None => read_password(prompt, stdin).map_err(|e| e.to_string()),
+        None => ask(prompt),
+    }
+}
+
+/// Hello sent; answer Auth and Retry until the host is Ready. Each attempt asks once and sends that answer once;
+/// when there is no answer the session ends without sending anything.
+async fn authenticate<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    io: &mut tokio::io::BufReader<S>, peer: &str, ctl: &mut Option<Ctl>, ask: &mut impl FnMut(&str) -> Result<String, String>,
+) -> Result<(String, String, String), String> {
+    loop {
+        let stop = ctl.as_ref().map(|c| c.stop.clone());
+        let m = match &stop {
+            Some(n) => tokio::select! { m = recv(io) => m, _ = n.notified() => return Err("stopped".into()) },
+            None => recv(io).await,
+        };
+        let prompt = match m.map_err(|e| format!("{peer} closed the connection: {e}"))? {
+            Msg::Auth { method, .. } if method == "approval" => {
+                match &ctl {
+                    Some(c) => c.set(|s| { s.state = "awaiting-approval"; s.auth.error.clear(); }),
+                    None => eprintln!("Waiting for someone at {peer} to allow it..."),
+                }
+                continue;
+            }
+            Msg::Approved => { if ctl.is_none() { eprintln!("Allowed on {peer}.") } continue; }
+            Msg::Auth { user, target, .. } => {
+                if let Some(c) = &ctl { c.set(|s| { s.state = "authenticating"; s.auth.target = target.clone(); }); }
+                format!("Password for {user} on {peer}: ")
+            }
+            Msg::Retry { left } => {
+                if let Some(c) = &ctl { c.set(|s| { s.auth.error = "wrong-password".into(); s.auth.attempts_left = left as i32; }); }
+                format!("Wrong password, {left} tries left: ")
+            }
+            Msg::Ready { rdp_user, rdp_password, cert_sha256 } => return Ok((rdp_user, rdp_password, cert_sha256)),
+            Msg::End { reason } => return Err(format!("{peer}: {reason}")),
+            _ => return Err("unexpected message".into()),
+        };
+        let pw = password(ctl, &prompt, ask).await?;
+        send(io, &Msg::Password { password: pw }).await.map_err(|e| e.to_string())?;
     }
 }
 
@@ -123,33 +170,8 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
     let mut io = tokio::io::BufReader::new(tls);
     let me = crate::host::user_name();
     send(&mut io, &Msg::Hello { v: 1, name: me }).await.map_err(|e| e.to_string())?;
-    let creds = loop {
-        let stop = ctl.as_ref().map(|c| c.stop.clone());
-        let m = match &stop {
-            Some(n) => tokio::select! { m = recv(&mut io) => m, _ = n.notified() => return Err("stopped".into()) },
-            None => recv(&mut io).await,
-        };
-        match m.map_err(|e| format!("{} closed the connection: {e}", peer.name))? {
-            Msg::Auth { method, .. } if method == "approval" => match &ctl {
-                Some(c) => c.set(|s| { s.state = "awaiting-approval"; s.auth.error.clear(); }),
-                None => eprintln!("Waiting for someone at {} to allow it...", peer.name),
-            },
-            Msg::Approved => if ctl.is_none() { eprintln!("Allowed on {}.", peer.name) },
-            Msg::Auth { user, target, .. } => {
-                if let Some(c) = &ctl { c.set(|s| { s.state = "authenticating"; s.auth.target = target.clone(); }); }
-                let pw = password(&mut ctl, &format!("Password for {user} on {}: ", peer.name), opts.password_stdin).await?;
-                send(&mut io, &Msg::Password { password: pw }).await.map_err(|e| e.to_string())?;
-            }
-            Msg::Retry { left } => {
-                if let Some(c) = &ctl { c.set(|s| { s.auth.error = "wrong-password".into(); s.auth.attempts_left = left as i32; }); }
-                let pw = password(&mut ctl, &format!("Wrong password, {left} tries left: "), opts.password_stdin).await?;
-                send(&mut io, &Msg::Password { password: pw }).await.map_err(|e| e.to_string())?;
-            }
-            Msg::Ready { rdp_user, rdp_password, cert_sha256 } => break (rdp_user, rdp_password, cert_sha256),
-            Msg::End { reason } => return Err(format!("{}: {reason}", peer.name)),
-            _ => return Err("unexpected message".into()),
-        }
-    };
+    let from_stdin = opts.password_stdin;
+    let creds = authenticate(&mut io, &peer.name, &mut ctl, &mut |p: &str| read_password(p, from_stdin)).await?;
     let rtt = rtt_fd.and_then(crate::transport::tcp_rtt);
     if let Some(c) = &ctl { c.state.passwords.lock().unwrap().remove(&c.id); c.set(|s| { s.auth.error.clear(); s.rtt_ms = rtt.unwrap_or(0.0); }); }
     eprintln!("Hop into {}: route {}, handshake {} ms, rtt {}", peer.name, route.as_str(), shake.as_millis(),
@@ -264,6 +286,52 @@ mod tests {
         assert_eq!(status_line("direct", Some(18.04)), "route=direct rtt_ms=18.0\n");
         assert_eq!(status_line("local", None), "route=local rtt_ms=0.0\n");
         assert_eq!(end_line("stopped"), "end reason=stopped\n");
+    }
+
+    /// Runs `authenticate` with `input` as --password-stdin against a host that answers every password with
+    /// Retry (or Ready for `good`); returns the passwords the host received and how the client ended.
+    async fn exchange(input: &'static [u8], good: Option<&str>) -> (Vec<String>, Result<(String, String, String), String>) {
+        let (client, host) = tokio::io::duplex(4096);
+        let viewer = tokio::spawn(async move {
+            let mut io = tokio::io::BufReader::new(client);
+            let mut stdin = std::io::Cursor::new(input);
+            authenticate(&mut io, "Surface", &mut None, &mut |_: &str| password_line(&mut stdin)).await
+        });
+        let mut host = tokio::io::BufReader::new(host);
+        send(&mut host, &Msg::Auth { method: "password".into(), user: "nick".into(), target: "unlocked".into() }).await.unwrap();
+        let (mut got, mut left) = (vec![], 5);
+        while let Ok(Msg::Password { password }) = recv(&mut host).await {
+            let ok = good == Some(password.as_str());
+            got.push(password);
+            left -= 1;
+            let reply = if ok { Msg::Ready { rdp_user: "u".into(), rdp_password: "p".into(), cert_sha256: "c".into() } } else { Msg::Retry { left } };
+            send(&mut host, &reply).await.unwrap();
+        }
+        (got, viewer.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn one_send_per_attempt_and_a_closed_stdin_ends() {
+        let (got, r) = exchange(b"wrong\n", None).await;
+        assert_eq!(got, ["wrong"], "one wrong password costs one attempt");
+        assert_eq!(r.unwrap_err(), "no password given");
+        let (got, r) = exchange(b"one\r\ntwo\n", None).await;
+        assert_eq!(got, ["one", "two"]);
+        assert!(r.is_err());
+        let (got, r) = exchange(b"", None).await;
+        assert!(got.is_empty() && r.is_err(), "no input, nothing sent");
+        let (got, r) = exchange(b"\nright\n", Some("right")).await;
+        assert!(got.is_empty() && r.is_err(), "an empty line is never sent");
+    }
+
+    #[tokio::test]
+    async fn the_entered_password_is_sent_once() {
+        let (got, r) = exchange(b"bad\nright\nextra\n", Some("right")).await;
+        assert_eq!(got, ["bad", "right"]);
+        assert_eq!(r.unwrap(), ("u".into(), "p".into(), "c".into()));
+        let (got, r) = exchange(b"right", Some("right")).await;
+        assert_eq!(got, ["right"], "a last line without a newline still counts once");
+        assert!(r.is_ok());
     }
 
     #[test]
