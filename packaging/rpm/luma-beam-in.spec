@@ -3,12 +3,12 @@
 
 Name:           luma-beam-in
 Version:        0.1.0
-Release:        1.luma.3%{?dist}
+Release:        1.luma.4%{?dist}
 Summary:        Beam cast-in bridges: receive from other ecosystems
 
 # Luma-original runtime (ADR-060 section 3, In). The bridges run third-party
-# receivers from Fedora as separate processes; each passed the review in
-# docs/beam/provenance/.
+# receivers (Fedora's, librespot from Luma) as separate processes; each passed
+# the review in docs/beam/provenance/.
 License:        MPL-2.0
 URL:            https://projectluma.org
 Source0:        %{name}-%{version}.tar.gz
@@ -21,22 +21,14 @@ BuildRequires:  systemd-rpm-macros
 Requires:       python3
 Requires:       glib2
 Requires:       systemd
+# The AirPlay bridge failed its provenance review (docs/beam/provenance/airplay.md).
+Obsoletes:      luma-beam-in-airplay < 0.1.0-1.luma.4
 
 %description
 Runs Beam's cast-in bridges under Beam's receiver settings (reach, room mode,
 room code): each bridge is a separate, sandboxed user service with no session
 bus and no access to keys. A bridge is off while reach is Nobody; a TV in room
 mode advertises without asking.
-
-%package airplay
-Summary:        Beam AirPlay receiver bridge (UxPlay)
-Requires:       %{name} = %{version}-%{release}
-Requires:       uxplay
-Supplements:    %{name}
-
-%description airplay
-Receives AirPlay mirroring and audio from Apple devices with UxPlay, run as a
-sandboxed bridge under Beam's receiver settings.
 
 %package dlna
 Summary:        Beam DLNA/UPnP media renderer bridge (Rygel)
@@ -119,7 +111,7 @@ for unit in luma-beam-in@.service luma-beam-in.target luma-beam-in-settings.path
 done
 install -Dpm0644 data/systemd/80-luma-beam-in.preset %{buildroot}%{_userpresetdir}/80-luma-beam-in.preset
 install -d %{buildroot}%{_userunitdir}/luma-beam-in.target.wants
-for bridge in airplay dlna youtube jellyfin spotify; do
+for bridge in dlna youtube jellyfin spotify; do
   ln -s ../luma-beam-in@.service %{buildroot}%{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@$bridge.service
 done
 %py_byte_compile %{python3} %{buildroot}%{moddir}
@@ -153,9 +145,6 @@ done
 %dir %{_userunitdir}/luma-beam-in.target.wants
 %{_userpresetdir}/80-luma-beam-in.preset
 
-%files airplay
-%{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@airplay.service
-
 %files dlna
 %{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@dlna.service
 
@@ -170,6 +159,11 @@ done
 %{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@spotify.service
 
 %changelog
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.4
+- Spotify Connect bridge (librespot).
+- Drop the AirPlay bridge: UxPlay embeds FairPlay key material extracted from
+  Apple software.
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.3
 - Jellyfin cast target bridge (Quick Connect sign-in, mpv).
 

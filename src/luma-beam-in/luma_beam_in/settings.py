@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REACH_VALUES = ("nobody", "my-devices", "contacts", "everyone")
-BRIDGES = ("airplay", "dlna", "spotify", "youtube", "jellyfin", "plex")
+BRIDGES = ("dlna", "spotify", "youtube", "jellyfin", "plex")
 
 SYSTEM_CONFIG = Path("/etc/luma/beam/receiver.conf")
 VENDOR_CONFIG = Path("/usr/share/luma/beam/receiver.conf")
@@ -44,7 +44,7 @@ class ReceiverSettings:
     room_code: str = ""
     name: str = ""
     bridges: dict[str, bool] = field(default_factory=dict)
-    # Per-bridge options ([airplay], [jellyfin] ...): raw strings.
+    # Per-bridge options ([dlna], [jellyfin] ...): raw strings.
     options: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def bridge_enabled(self, bridge: str) -> bool:
