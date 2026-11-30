@@ -622,13 +622,13 @@ index a737d9c..6aac39c 100644
    { "home-screen", "Home Screen", "layout-grid" },
    { "shelf", "Dash", "panel-bottom" },
 diff --git a/shell/luma-settings-devices.css b/shell/luma-settings-devices.css
-index edec4af..95d0a7b 100644
+index 6fb40ea..34e4e71 100644
 --- a/shell/luma-settings-devices.css
 +++ b/shell/luma-settings-devices.css
 @@ -128,3 +128,7 @@ button.cf-keys.edit { padding: 0 12px; background: alpha(@luma_accent, 0.2); col
- button.bm-pin { min-width: 28px; min-height: 28px; padding: 0; color: @luma_muted; }
+ button.bm-pin { min-width: 28px; min-height: 28px; padding: 0; border-radius: 8px; color: @luma_muted; }
  button.bm-pin image { -gtk-icon-size: 16px; }
- button.bm-pin.on { color: oklch(from @luma_accent 0.72 0.12 h); }
+ button.bm-pin.on { background: none; color: oklch(from @luma_accent 0.72 0.12 h); }
 +
 +/* Settings › Nearby (design-center mockups/nearby/settings.html .cfc .pk, .val) */
 +.nb-check { min-width: 16px; min-height: 16px; -gtk-icon-size: 16px; color: oklch(from @luma_accent 0.74 0.11 h); }
