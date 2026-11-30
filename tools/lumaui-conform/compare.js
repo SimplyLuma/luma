@@ -187,9 +187,12 @@ function gtkModel(G) {
   // an ancestor with the same box: the island's fill, radius and shadow stay the island's.
   const PASSIVE = new Set(['scrolledwindow', 'viewport', 'overlay', 'stack', 'picture', 'revealer', 'aspectframe']);
   const ancestorAt = (w, b) => { for (let a = byId.get(w.parent), n = 0; a && n < 6; a = byId.get(a.parent), n++) if (near(B(a.box), b, 1.5)) return true; return false; };
+  // When the capture names each op's widget ("by", GTK_DEBUG=snapshot), a passive container that does paint
+  // its own box (Hop's view: black under the remote) keeps that paint, and only its own.
   const paintOf = w => { const b = B(w.box); if (!decor.includes(w) && decor.some(d => d !== w && near(B(d.box), b, 1.5))) return {};
-    if (PASSIVE.has(w.css) && ancestorAt(w, b)) return {};
-    let own = paintOps.filter(o => near(B(o.box), b, 1.5));
+    const passive = PASSIVE.has(w.css) && ancestorAt(w, b);
+    if (passive && !paintOps.some(o => o.by === w.id && near(B(o.box), b, 1.5))) return {};
+    let own = paintOps.filter(o => near(B(o.box), b, 1.5) && (!passive || o.by === w.id));
     // An edge (a border, an inset ring) at a box an ancestor exactly fills is the ancestor's: a square row
     // filling its 16-round card does not wear the card's ring (Settings' single-row .cfcard). A fill there
     // still stands for the child too (a button filling its painted well).

@@ -1071,12 +1071,14 @@
       "max_count": 3
     },
     {
-      "id": "hop-viewer-passive-view-fill",
+      "id": "hop-viewer-empty-rewrap",
       "doc": "lumaui-deviations.md: Hop viewer (hop-viewer)",
       "apps": ["hop-viewer"],
-      "reason": "The harness gives a passive container (an overlay, a picture) none of the paint at a same-box ancestor's box, so the island's fill is never the view's. Hop's view (an overlay) and the remote's picture fill that box themselves, after the island (#000 live, the island colour idle; the picture #000): the paint is there in the spec's order but not attributed. The view's and the picture's background only.",
-      "subject": "^(remote view|remote picture)$",
-      "prop": "^background$"
+      "states": ["ended-off", "ended-busy", "ended-paused"],
+      "reason": "The inline empty state's 260 px measure (lumakit .empty p max-width 260, the kit's inline clamp 260): Chromium just fits these three bodies' first lines (256.9 to 259.6 px); with hinted Figtree advances (hinted-figtree-advance, 2 to 2.5% wider in the same run) the last word moves to the second line, so the centred first line is about 43 px shorter and starts about 21 px further in. Those three paragraphs' width and position only.",
+      "subject": "^text \"(Turn on Allow my devices to Hop in on|Another of your devices is viewing|Too many wrong passwords\\. Sign in on)",
+      "prop": "^(position|width)$",
+      "max_delta": 48
     }
   ]
 }

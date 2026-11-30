@@ -123,6 +123,16 @@ static void test_state(gconstpointer data) {
       g_test_message("fullscreen: not granted (no window manager): immersive layout unchecked");
     }
   }
+  if (g_str_equal(c->state, "actual")) {
+    /* a still of a scrolled 1:1 picture: the mockup's place, 30% across and halfway down */
+    GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(gtk_widget_get_ancestor(find(GTK_WIDGET(win), "hop-remote"), GTK_TYPE_SCROLLED_WINDOW));
+    GtkAdjustment *h = gtk_scrolled_window_get_hadjustment(sw), *v = gtk_scrolled_window_get_vadjustment(sw);
+    double hr = gtk_adjustment_get_upper(h) - gtk_adjustment_get_page_size(h), vr = gtk_adjustment_get_upper(v) - gtk_adjustment_get_page_size(v);
+    g_assert_cmpfloat(hr, >, 0);
+    g_assert_cmpfloat(vr, >, 0);
+    g_assert_cmpfloat_with_epsilon(gtk_adjustment_get_value(h), hr * 0.3, 0.51);
+    g_assert_cmpfloat_with_epsilon(gtk_adjustment_get_value(v), vr * 0.5, 0.51);
+  }
   snapshot(win, c->state);
   gtk_window_destroy(win);
   settle(50);

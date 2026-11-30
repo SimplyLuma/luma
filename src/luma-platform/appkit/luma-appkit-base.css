@@ -953,6 +953,7 @@ button.lumaui-menu-item.on { background: @luma_control_fill; font-weight: 600; }
 box.lumaui-menu.picker { min-width: 0; }
 box.lumaui-menu image.lumaui-menu-check { -gtk-icon-size: 15px; color: @luma_frame_ink_secondary; } /* v70 .cfpop: ink-2 (the frame ink-2 in light) */
 box.lumaui-menu image.lumaui-menu-check.chosen { color: @luma_accent_ink; } /* lumakit .mi .ck: a choice in an ordinary menu */
+box.lumaui-menu.lumaui-media button.lumaui-menu-item image.lumaui-menu-check.chosen { color: @luma_media_accent_ink; } /* on media, either theme */
 button.lumaui-menu-item:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
 button.lumaui-menu-item image { -gtk-icon-size: 16px; color: @luma_bar_ink_secondary; }   /* on float material */
 button.lumaui-menu-item image.lumaui-app-icon { -gtk-icon-size: var(--lumaui-open-in-menu-icon); }

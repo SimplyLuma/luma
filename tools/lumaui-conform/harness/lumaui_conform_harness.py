@@ -27,6 +27,11 @@ import time
 import traceback
 
 OUT = os.environ.get("LUMAUI_CONFORM_DUMP", "")
+# Debug render nodes ("RenderNode for <GType> <pointer>") name the widget that drew each node, so an op can
+# say whose paint it is (a passive container's own fill at an ancestor's box). They draw nothing. Set here,
+# before GTK starts (sitecustomize, or the C preload's constructor before main()).
+if "snapshot" not in os.environ.get("GTK_DEBUG", "").split(","):
+    os.environ["GTK_DEBUG"] = ",".join(x for x in (os.environ.get("GTK_DEBUG", ""), "snapshot") if x)
 STATE = os.environ.get("LUMAUI_CONFORM_STATE", "card")
 SIZE = os.environ.get("LUMAUI_CONFORM_SIZE", "1180x740")
 THEME = os.environ.get("LUMAUI_CONFORM_THEME", "dark")
@@ -620,6 +625,7 @@ class Capture:
         win = self.window
         W, H = win.get_width(), win.get_height()
         widgets: list[dict] = []
+        self.pointers: dict[str, int] = {}
         self.walk(win, win, None, widgets, (0.0, 0.0), 1.0)
         pops = self.popovers(win, [])
         pop_offsets = []
@@ -641,6 +647,11 @@ class Capture:
             self.paint(node, lambda r: r, 1.0, None, ops)
             texture = win.get_renderer().render_texture(node, Graphene.Rect().init(0, 0, W, H))
             texture.save_to_png(os.path.join(OUT, f"gtk-{STATE}.png"))
+        for op in ops:
+            if "by" in op:
+                owner = self.pointers.get(op.pop("by"))
+                if owner is not None:
+                    op["by"] = owner
         self.attach_text(widgets, ops)
         try:
             from luma_appkit.lumaui import overflowing
@@ -675,6 +686,9 @@ class Capture:
             "box": [round(x, 2), round(y, 2), round(bounds.size.width, 2), round(bounds.size.height, 2)],
             "opacity": round(op, 3), "sensitive": widget.is_sensitive(),
         }
+        m = re.search(r"\(\S+ at (0x[0-9a-f]+)\)>$", repr(widget))
+        if m:
+            self.pointers[m.group(1)] = rec["id"]
         box = rec["box"]
         if clip is None:
             clip = [0.0, 0.0, float(self.window.get_width()), float(self.window.get_height())] if root is self.window else list(box)
@@ -958,6 +972,15 @@ class Capture:
         elif kind == "blend":
             child(node.get_bottom_child())
             child(node.get_top_child())
+        elif kind == "debug":
+            # GTK_DEBUG=snapshot: "RenderNode for <GType> <pointer>" wraps each widget's node. Ops drawn
+            # inside it and not inside a child widget's are that widget's own ("by", the pointer until
+            # dump() maps it to the widget's id); innermost first, as each widget's node closes.
+            child(node.get_child())
+            m = re.match(r"RenderNode for \S+ (0x[0-9a-f]+)$", node.get_message() or "")
+            if m:
+                for op in ops[start:]:
+                    op.setdefault("by", m.group(1))
         elif kind == "cairo":
             ops.append({"k": "cairo", "box": box(node.get_bounds()), "op": round(opacity, 3)})
         else:

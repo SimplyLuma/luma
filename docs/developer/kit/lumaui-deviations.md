@@ -250,4 +250,4 @@ Settings › Sound › Volume mixer (`settings-volume-mixer`) against the Design
 
 The Hop window (`src/luma-hop-viewer`) against design-center `mockups/hop/hop.html`:
 
-- `hop-viewer-passive-view-fill`: the harness gives a passive container (an overlay, a picture) none of the paint at a same-box ancestor's box. Hop's view and the remote's picture fill that box themselves after the island (#000 live, the island colour idle, the picture #000); the paint is there but not attributed. The view's and the picture's background only.
+- `hop-viewer-empty-rewrap`: the inline empty state's 260 px measure (lumakit `.empty p`, the kit's inline clamp). Chromium just fits the first lines of the ended-off, ended-busy and ended-paused bodies (256.9 to 259.6 px); hinted Figtree advances (2 to 2.5% wider) carry the last word to the second line, so the centred first line is about 43 px shorter. Those paragraphs' width and position only. (The view's and the picture's own fills are measured since the capture names each paint op's widget, `GTK_DEBUG=snapshot`.)

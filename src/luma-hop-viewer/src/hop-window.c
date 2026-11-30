@@ -551,6 +551,14 @@ static void apply_auth(HopWin *w) {
   if (!approve && !lock && !busy) gtk_widget_grab_focus(w->password);
 }
 
+/* A fixture of actual size is a still of a scrolled picture: the mockup's place, 30% across and halfway down */
+static void place_fixture_scroll(GtkAdjustment *a, double at) {
+  double room = gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a);
+  if (room > 0) gtk_adjustment_set_value(a, (double)(gint64)(room * at + 0.5));
+}
+static void on_fixture_hadj(GtkAdjustment *a, gpointer data) { place_fixture_scroll(a, 0.3); }
+static void on_fixture_vadj(GtkAdjustment *a, gpointer data) { place_fixture_scroll(a, 0.5); }
+
 static void apply(HopWin *w) {
   HopUiState s = w->state;
   gboolean live = hop_ui_state_is_live(s), auth = s >= HOP_UI_AUTH_LOCKED && s <= HOP_UI_AUTH_APPROVE;
@@ -1584,6 +1592,14 @@ GtkWindow *hop_window_new_fixture(GtkApplication *app, const char *path, const c
   }
   if (flags & HOP_VIEW_KEYS) w->inhibit_wanted = TRUE;
   if (flags & HOP_VIEW_FULLSCREEN) gtk_window_fullscreen(w->win);
+  if (w->flags & HOP_VIEW_ACTUAL) {
+    GtkScrolledWindow *sw = GTK_SCROLLED_WINDOW(w->scroller);
+    /* the still's picture keeps its place when the window takes focus (a viewport scrolls to its focus child) */
+    GtkWidget *port = gtk_scrolled_window_get_child(sw);
+    if (GTK_IS_VIEWPORT(port)) gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(port), FALSE);
+    g_signal_connect(gtk_scrolled_window_get_hadjustment(sw), "changed", G_CALLBACK(on_fixture_hadj), NULL);
+    g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "changed", G_CALLBACK(on_fixture_vadj), NULL);
+  }
   /* a fixture session: busy/attempts come from the defaults (2 tries left, 15 minutes) */
   build_menus(w);
   g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(w->win), "show-display")),
