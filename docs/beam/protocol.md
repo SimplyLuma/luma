@@ -53,6 +53,11 @@ without adding framing of its own. A stream takes its channel from its first mes
 `video-frame` 4, `input-event` 3, all else 0; over the engine socket the sender uses the
 datagram carriage.
 
+The 0x80 payload is a CBOR map with text keys and unsigned values: `rtt_us`,
+`bandwidth_bps`, `lost` (packets) and `max_datagram` (bytes the QUIC path takes for a
+DATAGRAM frame, channel byte included); luma-nearbyd sends it about every 500 ms. The
+engine is `/usr/libexec/luma-beam-engine` (`src/luma-beam/src/engine.rs`).
+
 ### 2.2 Direct QUIC (tests, bring-up, other implementations)
 
 - QUIC v1, TLS 1.3, ALPN `luma-beam/1`. The receiver listens (default UDP 7450); the
