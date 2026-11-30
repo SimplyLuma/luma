@@ -105,6 +105,36 @@ async function nameOwned(name) {
 
 const key = symbol => ({get_key_symbol: () => symbol, get_state: () => 0});
 
+// A real tap: a finger down and up at the actor's centre, through the seat's virtual touchscreen (the
+// pointer is not used: in the headless rig Glide's edge holds a virtual pointer at x = 0). The row's
+// gesture, the menu's captured-event handler and everything around them see what a person's tap makes them see.
+let finger = null;
+const taps = [];
+async function tap(actor) {
+    finger ??= Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);
+    const [x, y] = actor.get_transformed_position();
+    const [w, h] = actor.get_transformed_size();
+    const [cx, cy] = [x + w / 2, y + h / 2];
+    const t = () => GLib.get_monotonic_time();
+    const grabbed = Main.panel.menuManager.activeMenu?.actor ?? global.stage;
+    let target = null;
+    const seen = grabbed.connect('captured-event', (_s, e) => {
+        if (e.type() === Clutter.EventType.TOUCH_BEGIN)
+            target = global.stage.get_event_actor(e);
+        return Clutter.EVENT_PROPAGATE;
+    });
+    finger.notify_touch_down(t(), 0, cx, cy);
+    await sleep(80);
+    finger.notify_touch_up(t(), 0);
+    grabbed.disconnect(seen);
+    let inside = target;
+    while (inside && inside !== actor)
+        inside = inside.get_parent();
+    taps.push(`${actor.constructor.name}@${Math.round(cx)},${Math.round(cy)} -> ${target?.constructor.name}.${target?.style_class ?? ''}` +
+        `${inside ? '' : ' (outside)'}`);
+    await sleep(500);
+}
+
 async function waitFor(what, test, ms = 8000) {
     for (let t = 0; t < ms; t += 100) {
         if (test())
@@ -147,6 +177,59 @@ async function devices(hop) {
     await capture('devices-fold', qs.menu.box, 16);
     check('page: one row open at a time', surface?._open === false && fold?._open === true);
     toggle.openRow('surface');
+    await sleep(400);
+
+    // Who closes what, while the taps run (a stack in the failing check's detail).
+    const closers = [];
+    const spy = (menu, what) => {
+        const close = menu.close;
+        menu.close = function (...args) {
+            closers.push(`${what}: ${new Error().stack.split('\n').slice(1, 7).join(' < ')}`);
+            return close.apply(this, args);
+        };
+        return () => (menu.close = close);
+    };
+    const unspy = [spy(qs.menu, 'qs'), spy(toggle.menu, 'page')];
+    // Taps, as a person makes them: another row opens in place and the page stays; tapping the open row closes
+    // it and the page stays; a verb runs (Glide here) and closes Quick Options.
+    await tap(fold);
+    check('tap: page stays open after tapping another row', qs.menu.isOpen && toggle.menu.isOpen,
+        `qs ${qs.menu.isOpen} page ${toggle.menu.isOpen}`);
+    check('tap: tapped row opens, the other closes', fold?._open === true && surface?._open === false,
+        `fold ${fold?._open} surface ${surface?._open}`);
+    await tap(fold);
+    check('tap: page stays open after closing the row', qs.menu.isOpen && toggle.menu.isOpen,
+        `qs ${qs.menu.isOpen} page ${toggle.menu.isOpen}`);
+    check('tap: open row closes again', fold?._open === false, `fold ${fold?._open}`);
+    await tap(surface);
+    check('tap: page stays open after tapping a third time', qs.menu.isOpen && toggle.menu.isOpen && surface?._open === true,
+        `qs ${qs.menu.isOpen} page ${toggle.menu.isOpen} surface ${surface?._open}`);
+    // The verb: recorded on its way to Hop's act(), which then runs it as usual.
+    const acted = [];
+    const act = toggle.act;
+    toggle.act = (verb, device) => {
+        acted.push(`${verb}:${device}`);
+        act.call(toggle, verb, device);
+    };
+    const glideButton = surface?._verbs.get_children().find(b => b.accessible_name.startsWith('Glide'));
+    // Glide itself is not run here (the glide checks below need it idle).
+    const glider = Main.lumaGlide;
+    const glideTo = glider?.glideTo;
+    if (glider)
+        glider.glideTo = () => {};
+    if (glideButton) {
+        await tap(glideButton);
+        check('tap: verb runs (Glide to the open device)', JSON.stringify(acted) === '["glide:surface"]', JSON.stringify(acted));
+        check('tap: verb closes Quick Options', !qs.menu.isOpen, `qs ${qs.menu.isOpen}`);
+    } else {
+        check('tap: verb button present', posture === 'phone', 'no Glide verb');
+    }
+    toggle.act = act;
+    if (glider)
+        glider.glideTo = glideTo;
+    check('tap: every tap landed on its target', !taps.some(t => t.includes('(outside)')), taps.join(' | '));
+    unspy.forEach(f => f());
+    check('tap: nothing closed the page before the verb', closers.length <= 2, closers.join(' || '));
     qs.menu.close();
     await sleep(500);
 }

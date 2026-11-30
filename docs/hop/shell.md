@@ -20,16 +20,20 @@ Glide's card, search, the authentication box and the host indicator. It reads
 | Cancel (Esc, tap outside) | `Stop(id)` |
 | Host indicator | `Sessions` (+ `PropertiesChanged`): every `incoming` session in `active`; Stop calls `Stop(id)` |
 | luma-hop's own notification | the Shell owns `org.projectluma.HopIndicator` while it runs |
-| Someone at this device asked | `ApprovalRequested` → notification with Allow / Deny → `Approve`; `ApprovalWithdrawn` closes it (until the H4 approval card is drawn) |
+| Someone at this device asked | `ApprovalRequested` (only for a non-member peer, or with "Ask before letting my devices in" on) → notification with Allow / Deny → `Approve`; `ApprovalWithdrawn` closes it |
 
 | Devices refresh | `PeersChanged`, plus Connect Sync's signals |
 
 Approval never replaces the password (security.md A-1): there is no "ask
-someone instead" in the box. With someone at the target, the right password is
-followed by `awaiting-approval` ("Waiting for someone at <device> to allow
-it…"). The target's state is known only inside an authenticated tunnel, so the
-Devices line says "Over the internet", and the box takes `target` from the
-session.
+someone instead" in the box. The account's own devices come in on the right
+password alone, unattended, whether someone is at the target or not; the
+target shows the host indicator and notification with Stop for the whole
+session. Only a peer that is not a verified account member, or any device on a
+target whose owner turned on "Ask before letting my devices in", gets
+`awaiting-approval` after the right password ("Waiting for someone at <device>
+to allow it…") when someone is at the target. The target's state is known only
+inside an authenticated tunnel, so the Devices line says "Over the internet",
+and the box takes `target` from the session.
 
 The password is typed only in the Shell's box (a surface no app draws or
 reads), cleared from the field as it is sent, and never logged.

@@ -33,11 +33,11 @@ in, no indicator.
  data/theme/luma-hop.css              | 107 +++
  js/js-resources.gresource.xml        |   2 +
  js/ui/lumaGlide.js                   | 117 +++-
- js/ui/lumaHop.js                     | 918 +++++++++++++++++++++++++++
+ js/ui/lumaHop.js                     | 924 +++++++++++++++++++++++++++
  js/ui/lumaHopAuth.js                 | 346 ++++++++++
  js/ui/lumaNotificationBeacon.js      |  16 +-
  js/ui/main.js                        |  13 +
- 8 files changed, 1506 insertions(+), 14 deletions(-)
+ 8 files changed, 1512 insertions(+), 14 deletions(-)
  create mode 100644 data/theme/luma-hop.css
  create mode 100644 js/ui/lumaHop.js
  create mode 100644 js/ui/lumaHopAuth.js
@@ -424,7 +424,7 @@ new file mode 100644
 index 0000000..9b00540
 --- /dev/null
 +++ b/js/ui/lumaHop.js
-@@ -0,0 +1,918 @@
+@@ -0,0 +1,924 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Hop: open the screen of one of your own Luma devices (working name).
 +//
@@ -1133,7 +1133,6 @@ index 0000000..9b00540
 +        this._net = icon(GLYPHS.cloud, 'luma-hop-net');
 +        this.insert_child_below(this._net, this._dot);
 +        this._dot.hide();
-+        this.connect('activate', () => this._toggle.openRow(this._open ? null : this.device.device));
 +
 +        this.verbs = new PopupMenu.PopupBaseMenuItem({
 +            style_class: 'luma-hop-verbs-item', reactive: false, can_focus: false,
@@ -1142,6 +1141,13 @@ index 0000000..9b00540
 +        this._verbs.layout_manager.homogeneous = true;
 +        this.verbs.add_child(this._verbs);
 +        this.verbs.hide();
++    }
++
++    // A tap (or Enter/Space) opens the row in place, or closes it. It does not
++    // emit activate: the menu takes an activated item as a choice made and
++    // closes, which dropped the page back to the Quick Options grid.
++    activate(_event) {
++        this._toggle.openRow(this._open ? null : this.device.device);
 +    }
 +
 +    update(d, open) {
