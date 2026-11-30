@@ -24,7 +24,7 @@ install -m 0755 "$repo_root/scripts/packages/build-luma-beam-source.sh" \
 install -m 0644 "$repo_root/packaging/rpm/luma-beam.spec" "$rpmbuild_dir/SPECS/"
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" "$rpmbuild_dir" "$builder_container" '
   set -euo pipefail
-  dnf5 -q -y install cargo rust gcc rpm-build gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free gstreamer1-plugin-openh264
+  dnf5 -q -y install cargo rust gcc rpm-build gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free gstreamer1-plugin-openh264 gstreamer1-plugins-good
   source-repo/scripts/packages/build-luma-beam-source.sh "$PWD/SOURCES/luma-beam.tar.gz"
   rpmbuild -ba --define "_topdir $PWD" SPECS/luma-beam.spec
 '
