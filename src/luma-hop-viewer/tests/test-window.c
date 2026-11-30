@@ -110,6 +110,17 @@ static void test_state(gconstpointer data) {
     g_assert_cmpint(gtk_widget_get_width(island), ==, 1032 - csd);
     g_assert_cmpint(gtk_widget_get_height(island), ==, 688 - csd);
   }
+  if (g_str_equal(c->state, "fullscreen")) {
+    /* full screen: the screen is the view (no title row, no gutter); needs a window manager that grants it */
+    if (gtk_window_is_fullscreen(win)) {
+      GtkWidget *island = find(GTK_WIDGET(win), "hop-island");
+      g_assert_true(gtk_widget_has_css_class(GTK_WIDGET(win), "lumaui-immersive"));
+      g_assert_cmpint(gtk_widget_get_width(island), ==, gtk_widget_get_width(GTK_WIDGET(win)));
+      g_assert_cmpint(gtk_widget_get_height(island), ==, gtk_widget_get_height(GTK_WIDGET(win)));
+    } else {
+      g_test_message("fullscreen: not granted (no window manager): immersive layout unchecked");
+    }
+  }
   snapshot(win, c->state);
   gtk_window_destroy(win);
   settle(50);

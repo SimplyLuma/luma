@@ -89,4 +89,10 @@ void luma_application_window_set_menu_model(LumaApplicationWindow *self,
 void luma_application_window_set_status_bar_style(LumaApplicationWindow *self, const char *ink);
 /* Paint through Tablet system areas; the caller must inset interactive UI. */
 void luma_application_window_set_edge_to_edge(LumaApplicationWindow *self, gboolean enabled);
+/* Full screen, the content is the whole screen (a remote desktop, a video): no title row, no gutter, no window or
+ * island corner or shadow. Followed live: leaving full screen brings the frame back (and with it the close control).
+ * The app keeps its own way out of full screen on screen or on Escape. Desktop only: handheld and TV postures have
+ * no frame to drop. */
+void luma_application_window_set_immersive_fullscreen(LumaApplicationWindow *self, gboolean enabled);
+gboolean luma_application_window_get_immersive_fullscreen(LumaApplicationWindow *self);
 G_END_DECLS

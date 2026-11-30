@@ -1792,6 +1792,24 @@ luma_hop_remote_view_send_keys (LumaHopRemoteView *self, LumaHopSpecialKeys keys
     lhrv_session_key (self->session, seq[i - 1], FALSE, FALSE);
 }
 
+void
+luma_hop_remote_view_move_pointer (LumaHopRemoteView *self, double x, double y)
+{
+  g_return_if_fail (LUMA_HOP_IS_REMOTE_VIEW (self));
+  if (!connected (self))
+    return;
+  pointer_to (self, x, y);
+  move_pointer (self);
+  gtk_widget_queue_draw (GTK_WIDGET (self));
+}
+
+void
+luma_hop_remote_view_press_button (LumaHopRemoteView *self, guint button, gboolean pressed)
+{
+  g_return_if_fail (LUMA_HOP_IS_REMOTE_VIEW (self));
+  lhrv_view_button (self, button, pressed);
+}
+
 /* ---------------------------------------------------------------- test hooks */
 
 guint64 lhrv_view_get_frame_count (LumaHopRemoteView *self) { return self->frames; }

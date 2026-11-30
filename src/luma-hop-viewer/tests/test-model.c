@@ -17,6 +17,29 @@ static void test_args_client(void) {
   g_assert_cmpstr(a.cert_sha256, ==, "AB:cd:01");
   g_assert_cmpstr(a.title, ==, "Hop into Surface Pro 11");
   g_assert_true(a.password_from_stdin && a.clipboard && a.dynamic_resolution && !a.fullscreen);
+  /* no LUMA_HOP_DEVICE_NAME: the name is the title without luma-hop's prefix */
+  g_assert_cmpstr(hop_args_device_name(&a), ==, "Surface Pro 11");
+  /* luma-hop's own name for the device wins over the title */
+  hop_args_set_peer(&a, "Nick’s Surface", "tablet");
+  g_assert_cmpstr(hop_args_device_name(&a), ==, "Nick’s Surface");
+  g_assert_cmpstr(a.device_class, ==, "tablet");
+  hop_args_set_peer(&a, "", "");
+  g_assert_null(a.device_class);
+  g_assert_cmpstr(hop_args_device_name(&a), ==, "Surface Pro 11");
+  hop_args_clear(&a);
+  g_assert_null(a.name);
+  /* a title of someone else's making stays whole; the bare prefix is not a name */
+  const char *other[] = {"x", "/v:/s", "/u:u", "/cert:fingerprint:sha256:00", "/title:Desk", NULL};
+  g_assert_true(hop_args_parse(&a, G_N_ELEMENTS(other) - 1, other, NULL));
+  g_assert_cmpstr(hop_args_device_name(&a), ==, "Desk");
+  hop_args_clear(&a);
+  const char *bare[] = {"x", "/v:/s", "/u:u", "/cert:fingerprint:sha256:00", "/title:Hop into ", NULL};
+  g_assert_true(hop_args_parse(&a, G_N_ELEMENTS(bare) - 1, bare, NULL));
+  g_assert_cmpstr(hop_args_device_name(&a), ==, "Hop into ");
+  hop_args_clear(&a);
+  const char *none[] = {"x", "/v:/s", "/u:u", "/cert:fingerprint:sha256:00", NULL};
+  g_assert_true(hop_args_parse(&a, G_N_ELEMENTS(none) - 1, none, NULL));
+  g_assert_null(hop_args_device_name(&a));
   hop_args_clear(&a);
 }
 

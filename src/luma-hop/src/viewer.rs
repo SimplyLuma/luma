@@ -42,6 +42,23 @@ pub fn is_hop_viewer(client: &str) -> bool {
 }
 
 /// Status line for the Hop viewer's stdin, one per tick.
+/// The RDP client's command line: FreeRDP's arguments for any client; the Hop viewer also gets the session it
+/// belongs to (the window that ran Connect) and the device's name and class, so it never parses the title.
+fn client_command(client: &str, sock: &std::path::Path, user: &str, cert: &str, name: &str, class: &str,
+                  session: Option<&str>, extra: &[String]) -> tokio::process::Command {
+    let hop = is_hop_viewer(client);
+    let mut cmd = tokio::process::Command::new(client);
+    cmd.arg(format!("/v:{}", sock.display())).arg(format!("/u:{user}")).arg("/d:").arg("/from-stdin:force")
+        .arg(format!("/cert:fingerprint:sha256:{cert}")).arg(format!("/title:Hop into {name}"))
+        .args(["/network:lan", "/gfx:AVC444", "+clipboard", "/dynamic-resolution", "-wallpaper", "/audio-mode:0"])
+        .args(extra).stdin(Stdio::piped()).kill_on_drop(!hop);
+    if hop {
+        if let Some(id) = session { cmd.env("LUMA_HOP_SESSION", id); }
+        cmd.env("LUMA_HOP_DEVICE_NAME", name).env("LUMA_HOP_DEVICE_CLASS", class);
+    }
+    cmd
+}
+
 fn status_line(route: &str, rtt_ms: Option<f64>) -> String { format!("route={route} rtt_ms={:.1}\n", rtt_ms.unwrap_or(0.0)) }
 fn end_line(reason: &str) -> String { format!("end reason={reason}\n") }
 
@@ -189,13 +206,8 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
     if !opts.no_client {
         let client = opts.client.clone().or_else(find_client).ok_or("no Hop viewer or FreeRDP client installed")?;
         let hop = is_hop_viewer(&client);
-        let mut cmd = tokio::process::Command::new(&client);
-        cmd.arg(format!("/v:{}", sock.display())).arg(format!("/u:{}", creds.0)).arg("/d:").arg("/from-stdin:force")
-            .arg(format!("/cert:fingerprint:sha256:{}", creds.2)).arg(format!("/title:Hop into {}", peer.name))
-            .args(["/network:lan", "/gfx:AVC444", "+clipboard", "/dynamic-resolution", "-wallpaper", "/audio-mode:0"])
-            .args(&opts.extra).stdin(Stdio::piped()).kill_on_drop(!hop);
-        // The viewer attaches this RDP session to the window that ran Connect for it.
-        if let (true, Some(c)) = (hop, &ctl) { cmd.env("LUMA_HOP_SESSION", &c.id); }
+        let mut cmd = client_command(&client, &sock, &creds.0, &creds.2, &peer.name, &peer.class,
+                                     ctl.as_ref().map(|c| c.id.as_str()), &opts.extra);
         let mut c = cmd.spawn().map_err(|e| format!("{client}: {e}"))?;
         let mut stdin = c.stdin.take().unwrap();
         stdin.write_all(format!("{}\n", creds.1).as_bytes()).await.map_err(|e| e.to_string())?;
@@ -279,6 +291,28 @@ mod tests {
         assert!(is_hop_viewer("luma-hop-viewer"));
         assert!(!is_hop_viewer("/usr/bin/sdl-freerdp3"));
         assert!(!is_hop_viewer("/usr/bin/luma-hop-viewer-old"));
+    }
+
+    #[test]
+    fn client_arguments() {
+        let sock = std::path::Path::new("/run/user/1000/hop/view-7.sock");
+        let extra = vec!["/f".to_string()];
+        let env = |c: &tokio::process::Command| -> Vec<(String, String)> {
+            c.as_std().get_envs().map(|(k, v)| (k.to_string_lossy().into(), v.unwrap().to_string_lossy().into())).collect()
+        };
+        let cmd = client_command("/usr/libexec/luma-hop-viewer", sock, "hop-3f", "ab", "Surface Pro 11", "tablet", Some("s7"), &extra);
+        let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["/v:/run/user/1000/hop/view-7.sock", "/u:hop-3f", "/d:", "/from-stdin:force", "/cert:fingerprint:sha256:ab",
+                          "/title:Hop into Surface Pro 11", "/network:lan", "/gfx:AVC444", "+clipboard", "/dynamic-resolution",
+                          "-wallpaper", "/audio-mode:0", "/f"]);
+        let mut e = env(&cmd);
+        e.sort();
+        assert_eq!(e, [("LUMA_HOP_DEVICE_CLASS".into(), "tablet".into()), ("LUMA_HOP_DEVICE_NAME".into(), "Surface Pro 11".into()),
+                       ("LUMA_HOP_SESSION".into(), "s7".into())]);
+        let cmd = client_command("/usr/libexec/luma-hop-viewer", sock, "u", "ab", "Desk", "laptop", None, &[]);
+        assert!(env(&cmd).iter().all(|(k, _)| k != "LUMA_HOP_SESSION"), "no session without Connect");
+        let cmd = client_command("/usr/bin/sdl-freerdp3", sock, "u", "ab", "Desk", "laptop", Some("s7"), &[]);
+        assert!(env(&cmd).is_empty(), "a FreeRDP client gets FreeRDP arguments only");
     }
 
     #[test]

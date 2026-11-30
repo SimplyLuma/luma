@@ -232,13 +232,13 @@ session_checks (const char *label, gboolean full)
   CHECK (wait_until (host_file_is, typed, 5000), "%s: keys arrive as typed text", label);
   CHECK (lhrv_view_get_held_key_count (view) == 0, "%s: no key left held", label);
 
-  /* pointer: a widget point maps to the exact remote pixel */
+  /* pointer (the public API the app's TV remote uses): a widget point maps to the exact remote pixel */
   int rx, ry, ww = gtk_widget_get_width (GTK_WIDGET (view));
   double wx = ww * 0.25 + 0.3, wy = gtk_widget_get_height (GTK_WIDGET (view)) * 0.5 + 0.3;
-  lhrv_view_motion (view, wx + 7, wy + 5); /* arrive first, then move: the host sees a motion to the target */
+  luma_hop_remote_view_move_pointer (view, wx + 7, wy + 5); /* arrive first, then move: the host sees a motion to the target */
   spin (200);
   lhrv_view_to_remote (view, wx, wy, &rx, &ry);
-  lhrv_view_motion (view, wx, wy);
+  luma_hop_remote_view_move_pointer (view, wx, wy);
   char *want = g_strdup_printf ("%d.00 %d.00", rx, ry);
   const char *pointer[] = { "pointer", want };
   gboolean landed = wait_until (host_file_is, pointer, 5000);
@@ -248,12 +248,12 @@ session_checks (const char *label, gboolean full)
   g_free (want);
 
   /* buttons: right click arrives as button 3, middle as 2 */
-  lhrv_view_button (view, 3, TRUE);
-  lhrv_view_button (view, 3, FALSE);
+  luma_hop_remote_view_press_button (view, 3, TRUE);
+  luma_hop_remote_view_press_button (view, 3, FALSE);
   const char *b3[] = { "button", "3" };
   CHECK (wait_until (host_file_is, b3, 5000), "%s: right button", label);
-  lhrv_view_button (view, 2, TRUE);
-  lhrv_view_button (view, 2, FALSE);
+  luma_hop_remote_view_press_button (view, 2, TRUE);
+  luma_hop_remote_view_press_button (view, 2, FALSE);
   const char *b2[] = { "button", "2" };
   CHECK (wait_until (host_file_is, b2, 5000), "%s: middle button", label);
 

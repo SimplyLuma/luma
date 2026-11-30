@@ -73,7 +73,27 @@ void hop_args_clear(HopArgs *a) {
   g_clear_pointer(&a->domain, g_free);
   g_clear_pointer(&a->cert_sha256, g_free);
   g_clear_pointer(&a->title, g_free);
+  g_clear_pointer(&a->name, g_free);
+  g_clear_pointer(&a->device_class, g_free);
   a->mode = HOP_MODE_NONE;
+}
+
+void hop_args_set_peer(HopArgs *a, const char *name, const char *device_class) {
+  g_free(a->name);
+  a->name = name != NULL && *name ? g_strdup(name) : NULL;
+  g_free(a->device_class);
+  a->device_class = device_class != NULL && *device_class ? g_strdup(device_class) : NULL;
+}
+
+/* viewer.rs: format!("/title:Hop into {}", peer.name) */
+#define HOP_TITLE_PREFIX "Hop into "
+
+const char *hop_args_device_name(const HopArgs *a) {
+  if (a->name != NULL) return a->name;
+  if (a->title == NULL || !*a->title) return NULL;
+  if (g_str_has_prefix(a->title, HOP_TITLE_PREFIX) && a->title[strlen(HOP_TITLE_PREFIX)] != '\0')
+    return a->title + strlen(HOP_TITLE_PREFIX);
+  return a->title;
 }
 
 gboolean hop_line_parse(const char *line, HopLine *out) {

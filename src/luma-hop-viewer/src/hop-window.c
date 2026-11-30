@@ -3,7 +3,6 @@
 #include "hop-inhibit.h"
 #include "hop-session.h"
 #include "luma-hop-remote-view.h"
-#include "luma-hop-remote-view-private.h"
 #include <adwaita.h>
 #include <json-glib/json-glib.h>
 #include <luma-ui.h>
@@ -804,9 +803,18 @@ static void build_phone(HopWin *w) {
   luma_mode_switch_add(LUMA_MODE_SWITCH(w->input_mode), "touch", "Touch", "hand");
   luma_mode_switch_add(LUMA_MODE_SWITCH(w->input_mode), "pointer", "Pointer", "mouse-pointer-2");
   luma_mode_switch_set_fill(LUMA_MODE_SWITCH(w->input_mode), TRUE);
-  luma_mode_switch_set_current(LUMA_MODE_SWITCH(w->input_mode), "pointer");
   g_signal_connect_swapped(w->input_mode, "changed", G_CALLBACK(on_input_mode_changed), w);
-  gtk_box_append(GTK_BOX(w->drawer), w->input_mode);
+  luma_mode_switch_set_current(LUMA_MODE_SWITCH(w->input_mode), "pointer");
+  if (w->tablet) {
+    /* tablet: the phone's bar at the foot: route, the switch, then the controls (mockup tabBar) */
+    GtkWidget *after = gtk_widget_get_next_sibling(gtk_widget_get_next_sibling(w->bar_device));
+    gtk_box_insert_child_after(GTK_BOX(w->bar), w->input_mode, after);
+    gtk_box_insert_child_after(GTK_BOX(w->bar), gap(), w->input_mode);
+  } else {
+    gtk_box_append(GTK_BOX(w->drawer), w->input_mode);
+  }
+  /* glass only: the view starts as the switch says (the view's own default is direct input) */
+  if (w->phone || w->tablet) on_input_mode_changed(w);
   GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   gtk_widget_add_css_class(row, "hop-drow");
   /* the drawer reuses the bar's controls: the window's bar is not shown on a phone */
@@ -865,7 +873,7 @@ static void tv_point(HopWin *w, double dx, double dy) {
   if (w->tv_px < 0) { w->tv_px = r.origin.x + r.size.width / 2; w->tv_py = r.origin.y + r.size.height / 2; }
   w->tv_px = CLAMP(w->tv_px + dx, r.origin.x, r.origin.x + r.size.width - 1);
   w->tv_py = CLAMP(w->tv_py + dy, r.origin.y, r.origin.y + r.size.height - 1);
-  if (w->remote != NULL) lhrv_view_motion(LUMA_HOP_REMOTE_VIEW(w->remote), w->tv_px, w->tv_py);
+  if (w->remote != NULL) luma_hop_remote_view_move_pointer(LUMA_HOP_REMOTE_VIEW(w->remote), w->tv_px, w->tv_py);
 }
 
 static double tv_unit(HopWin *w) {
@@ -909,7 +917,7 @@ static gboolean tv_ok(guint key) {
 
 static void tv_release(HopWin *w) {
   w->tv_held = 0;
-  if (w->tv_click && w->remote != NULL) lhrv_view_button(LUMA_HOP_REMOTE_VIEW(w->remote), 1, FALSE);
+  if (w->tv_click && w->remote != NULL) luma_hop_remote_view_press_button(LUMA_HOP_REMOTE_VIEW(w->remote), 1, FALSE);
   w->tv_click = FALSE;
 }
 
@@ -967,7 +975,7 @@ static gboolean tv_key(GtkEventControllerKey *c, guint key, guint code, GdkModif
     if (!w->tv_click) {
       w->tv_click = TRUE;
       tv_point(w, 0, 0);
-      if (w->remote != NULL) lhrv_view_button(LUMA_HOP_REMOTE_VIEW(w->remote), 1, TRUE);
+      if (w->remote != NULL) luma_hop_remote_view_press_button(LUMA_HOP_REMOTE_VIEW(w->remote), 1, TRUE);
     }
     return GDK_EVENT_STOP;
   }
@@ -980,7 +988,7 @@ static void tv_key_up(GtkEventControllerKey *c, guint key, guint code, GdkModifi
   w->tv_held &= ~tv_arrow(key);
   if (tv_ok(key) && w->tv_click) {
     w->tv_click = FALSE;
-    if (w->remote != NULL) lhrv_view_button(LUMA_HOP_REMOTE_VIEW(w->remote), 1, FALSE);
+    if (w->remote != NULL) luma_hop_remote_view_press_button(LUMA_HOP_REMOTE_VIEW(w->remote), 1, FALSE);
   }
 }
 
@@ -1320,6 +1328,9 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
 
   luma_application_window_set_frame(LUMA_APPLICATION_WINDOW(w->win), NULL, w->island);
   luma_window_set_aspect_content(w->win, w->island);
+  /* full screen: the screen is the view, the remote centred on black (no title row, no gutter) */
+  if (!w->phone && !w->tablet && !w->tv)
+    luma_application_window_set_immersive_fullscreen(LUMA_APPLICATION_WINDOW(w->win), TRUE);
   g_signal_connect(w->win, "notify::fullscreened", G_CALLBACK(on_fullscreened), w);
   g_signal_connect_swapped(w->win, "notify::is-active", G_CALLBACK(update_inhibit), w);
   g_signal_connect(w->win, "map", G_CALLBACK(on_map), w);
@@ -1433,7 +1444,8 @@ GtkWindow *hop_window_attach_client(GtkApplication *app, GtkWindow *window, cons
   HopWin *w = window != NULL ? hw(window) : NULL;
   if (w == NULL || w->remote == NULL || luma_hop_remote_view_get_state(LUMA_HOP_REMOTE_VIEW(w->remote)) != LUMA_HOP_VIEW_IDLE) {
     /* no window of its own (a Shell entry point ran Connect): open one */
-    w = build(app, args->title != NULL ? args->title : "Hop", "laptop", FALSE);
+    const char *name = hop_args_device_name(args);
+    w = build(app, name != NULL ? name : "Hop", glyph_for_class(args->device_class), FALSE);
     build_menus(w);
     if (w->windowed) gtk_window_set_default_size(w->win, 1048, 742);
     if (session != NULL && *session) {

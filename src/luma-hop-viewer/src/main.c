@@ -40,6 +40,8 @@ static int on_command_line(GApplication *gapp, GApplicationCommandLine *cmdline)
       status = 2;
     } else {
       const char *session = g_application_command_line_getenv(cmdline, "LUMA_HOP_SESSION");
+      hop_args_set_peer(&args, g_application_command_line_getenv(cmdline, "LUMA_HOP_DEVICE_NAME"),
+                        g_application_command_line_getenv(cmdline, "LUMA_HOP_DEVICE_CLASS"));
       /* the window keeps @cmdline (and with it the calling process) until the session ends */
       hop_window_attach_client(app, window_for_session(app, session), &args, session, cmdline);
     }

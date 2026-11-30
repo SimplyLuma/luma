@@ -20,6 +20,8 @@ typedef struct {
   char *domain;       /* /d: */
   char *cert_sha256;  /* /cert:fingerprint:sha256:<hex> */
   char *title;        /* /title: */
+  char *name;         /* LUMA_HOP_DEVICE_NAME: the device's name, as luma-hop knows it */
+  char *device_class; /* LUMA_HOP_DEVICE_CLASS: laptop, handheld, tablet, tv ... */
   gboolean password_from_stdin; /* /from-stdin[:force] */
   gboolean clipboard;           /* +clipboard / -clipboard */
   gboolean dynamic_resolution;  /* /dynamic-resolution */
@@ -33,6 +35,11 @@ GQuark hop_args_error_quark(void);
  * are accepted and ignored; anything else unknown is an error. */
 gboolean hop_args_parse(HopArgs *args, int argc, const char *const *argv, GError **error);
 void hop_args_clear(HopArgs *args);
+/* luma-hop passes the device's name and class in LUMA_HOP_DEVICE_NAME / LUMA_HOP_DEVICE_CLASS and keeps its FreeRDP
+ * arguments (a FreeRDP client gets /title:Hop into <name>). Empty values count as unset. */
+void hop_args_set_peer(HopArgs *args, const char *name, const char *device_class);
+/* The device's name: the peer name, else /title: without luma-hop's "Hop into " prefix, else NULL. */
+const char *hop_args_device_name(const HopArgs *args);
 
 typedef enum { HOP_LINE_NONE, HOP_LINE_STATUS, HOP_LINE_END } HopLineKind;
 typedef struct {

@@ -135,6 +135,13 @@ C: `luma_application_window_set_edge_to_edge()`,
 only; it never paints a bar. Never add your own status background, gradient
 or shadow.
 
+Apps whose full-screen content is the whole screen (a remote desktop, a
+video) call `window.set_immersive_fullscreen(True)` (C:
+`luma_application_window_set_immersive_fullscreen()`): while the window is
+full screen it drops the title row, the gutter and every corner and shadow;
+leaving full screen brings the frame back. The app keeps its own way out of
+full screen on screen and on Escape. Hop is the reference.
+
 On a desktop, `AppWindow` opens every window at a shared height and a width
 from its shape (`size_class="compact" | "regular" | "wide" | "utility"`, or
 `"auto"` from your default size), so a desk of windows looks like a set, and
@@ -849,6 +856,7 @@ Read the [changelog](../CHANGELOG.md) before moving to a new platform release.
 
 | Date | Change |
 | --- | --- |
+| 30 Nov 2026 | Immersive full screen (`set_immersive_fullscreen`, API level 18) |
 | 30 Nov 2026 | Preview: the C TV action bar (`LumaTvActionBar`, transport form); full-screen TV windows without a frame get the room's black and the TV toast |
 | 11 Nov 2026 | Preview: the TV action bar (`TvActionBar`), consoles under the remote (`TvFocus.add(console=)`), the wallpaper as a TV room; an island on a TV stage draws no card |
 | 2 Nov 2026 | Preview: floating island for sidebar apps on TV (C and Python); TV system dialogs, quick panel and app switcher; TV wide tiles, shelves and grids; key repeat never activates on a TV |

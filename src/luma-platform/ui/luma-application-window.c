@@ -45,6 +45,7 @@ struct _LumaApplicationWindow {
   gboolean title_centred;
   LumaSurfaceBackdrop *backdrop;
   GSimpleAction *status_ink;
+  gboolean immersive_fullscreen;
 };
 
 G_DEFINE_FINAL_TYPE(LumaApplicationWindow, luma_application_window,
@@ -80,8 +81,11 @@ static void apply_window_context(GtkWindow *window, GtkWidget *titlebar,
   else
     gtk_widget_add_css_class(GTK_WIDGET(window), "lumaui-phone-device");
   gtk_window_set_decorated(window, decorated);
-  gtk_widget_set_visible(titlebar, decorated);
-  gtk_widget_set_can_target(titlebar, decorated);
+  /* set_immersive_fullscreen: while full screen the content is the whole screen, the title row comes back with the
+   * window */
+  const gboolean titled = decorated && !gtk_widget_has_css_class(GTK_WIDGET(window), "lumaui-immersive");
+  gtk_widget_set_visible(titlebar, titled);
+  gtk_widget_set_can_target(titlebar, titled);
   if (luma_context_get_touch_targets(context))
     gtk_widget_add_css_class(GTK_WIDGET(window), "luma-touch");
   else
@@ -634,6 +638,36 @@ void luma_application_window_set_phone_bleed(LumaApplicationWindow *self, gboole
 void luma_application_window_set_edge_to_edge(LumaApplicationWindow *self, gboolean enabled) {
   g_return_if_fail(LUMA_IS_APPLICATION_WINDOW(self));
   luma_ui_set_css_class(GTK_WIDGET(self), "lumaui-edge-to-edge", enabled);
+}
+
+static void immersive_update(LumaApplicationWindow *self) {
+  const gboolean on = self->immersive_fullscreen && gtk_window_is_fullscreen(GTK_WINDOW(self));
+  if (on == gtk_widget_has_css_class(GTK_WIDGET(self), "lumaui-immersive"))
+    return;
+  luma_ui_set_css_class(GTK_WIDGET(self), "lumaui-immersive", on);
+  apply_context(self);
+}
+
+static void immersive_fullscreened(GObject *object, GParamSpec *pspec G_GNUC_UNUSED, gpointer data G_GNUC_UNUSED) {
+  immersive_update(LUMA_APPLICATION_WINDOW(object));
+}
+
+void luma_application_window_set_immersive_fullscreen(LumaApplicationWindow *self, gboolean enabled) {
+  g_return_if_fail(LUMA_IS_APPLICATION_WINDOW(self));
+  enabled = !!enabled;
+  if (self->immersive_fullscreen == enabled)
+    return;
+  if (!self->immersive_fullscreen)
+    g_signal_connect(self, "notify::fullscreened", G_CALLBACK(immersive_fullscreened), NULL);
+  else
+    g_signal_handlers_disconnect_by_func(self, immersive_fullscreened, NULL);
+  self->immersive_fullscreen = enabled;
+  immersive_update(self);
+}
+
+gboolean luma_application_window_get_immersive_fullscreen(LumaApplicationWindow *self) {
+  g_return_val_if_fail(LUMA_IS_APPLICATION_WINDOW(self), FALSE);
+  return self->immersive_fullscreen;
 }
 
 void luma_application_window_set_status_bar_style(LumaApplicationWindow *self, const char *ink) {

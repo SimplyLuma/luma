@@ -495,6 +495,64 @@ static gboolean any_focusable(GtkWidget *root) {
 
 /* A window about one subject from elsewhere (Hop: another device's screen): the subject's glyph and name in the
  * identity's place, the application's name as meta, the window title "<name> — <application>"; NULL restores. */
+/* Immersive full screen: while full screen the island is the screen (no title row, gutter, corner, shadow); leaving
+ * full screen brings the frame back. Needs a window manager that grants full screen (mutter --headless); skips on a
+ * bare X server. */
+static gboolean wait_fullscreen(GtkWindow *window, gboolean want) {
+  for (int i = 0; i < 20 && gtk_window_is_fullscreen(window) != want; i++) pump(); /* 5 s */
+  pump(); /* the new size laid out */
+  return gtk_window_is_fullscreen(window) == want;
+}
+
+static void test_immersive_fullscreen(void) {
+  GtkApplication *app = gtk_application_new("org.projectluma.C1Immersive", G_APPLICATION_NON_UNIQUE);
+  g_assert_true(g_application_register(G_APPLICATION(app), NULL, NULL));
+  GtkWidget *window = luma_application_window_new(app, NULL);
+  GtkWidget *island = luma_island_new(GTK_ORIENTATION_VERTICAL);
+  gtk_widget_set_vexpand(island, TRUE);
+  luma_application_window_set_frame(LUMA_APPLICATION_WINDOW(window), NULL, island);
+  gtk_window_set_default_size(GTK_WINDOW(window), 1032, 700);
+  luma_application_window_set_immersive_fullscreen(LUMA_APPLICATION_WINDOW(window), TRUE);
+  g_assert_true(luma_application_window_get_immersive_fullscreen(LUMA_APPLICATION_WINDOW(window)));
+  gtk_window_present(GTK_WINDOW(window));
+  pump();
+  GtkWidget *bar = luma_application_window_get_title_bar(LUMA_APPLICATION_WINDOW(window));
+  /* windowed: the frame stays */
+  g_assert_false(gtk_widget_has_css_class(window, "lumaui-immersive"));
+  g_assert_true(gtk_widget_get_visible(bar));
+  gtk_window_fullscreen(GTK_WINDOW(window));
+  if (!wait_fullscreen(GTK_WINDOW(window), TRUE)) {
+    gtk_window_destroy(GTK_WINDOW(window));
+    g_object_unref(app);
+    g_test_skip("no window manager granted full screen");
+    return;
+  }
+  g_assert_true(gtk_widget_has_css_class(window, "lumaui-immersive"));
+  g_assert_false(gtk_widget_get_visible(bar));
+  /* the island fills the window: no gutter */
+  graphene_rect_t r;
+  g_assert_true(gtk_widget_compute_bounds(island, window, &r));
+  g_assert_cmpfloat(r.origin.x, ==, 0);
+  g_assert_cmpfloat(r.origin.y, ==, 0);
+  g_assert_cmpint(gtk_widget_get_width(island), ==, gtk_widget_get_width(window));
+  g_assert_cmpint(gtk_widget_get_height(island), ==, gtk_widget_get_height(window));
+  /* leaving full screen brings the title row (the close control) and the gutter back */
+  gtk_window_unfullscreen(GTK_WINDOW(window));
+  g_assert_true(wait_fullscreen(GTK_WINDOW(window), FALSE));
+  g_assert_false(gtk_widget_has_css_class(window, "lumaui-immersive"));
+  g_assert_true(gtk_widget_get_visible(bar));
+  g_assert_true(gtk_widget_compute_bounds(island, window, &r));
+  g_assert_cmpfloat(r.origin.x, >, 0);
+  /* off: full screen keeps the frame */
+  luma_application_window_set_immersive_fullscreen(LUMA_APPLICATION_WINDOW(window), FALSE);
+  gtk_window_fullscreen(GTK_WINDOW(window));
+  g_assert_true(wait_fullscreen(GTK_WINDOW(window), TRUE));
+  g_assert_false(gtk_widget_has_css_class(window, "lumaui-immersive"));
+  g_assert_true(gtk_widget_get_visible(bar));
+  gtk_window_destroy(GTK_WINDOW(window));
+  g_object_unref(app);
+}
+
 static void test_subject(void) {
   const char *appname = g_get_application_name();
   g_assert_nonnull(appname);
@@ -641,6 +699,7 @@ int main(int argc, char **argv) {
   g_test_add_func("/c1/settings-frame", test_settings_frame);
   g_test_add_func("/c1/identity-icon-22", test_identity_icon_22);
   g_test_add_func("/c1/subject", test_subject);
+  g_test_add_func("/c1/immersive-fullscreen", test_immersive_fullscreen);
   g_test_add_func("/c1/dialog-centred-on-window", test_dialog_centred_on_window);
   g_test_add_func("/c1/role-line-height", test_role_line_height);
   g_test_add_func("/c1/adopt-live-window", test_adopt_live_window);

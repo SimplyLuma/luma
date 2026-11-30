@@ -90,6 +90,14 @@ gboolean luma_hop_remote_view_get_dynamic_resolution(LumaHopRemoteView *self);
 void luma_hop_remote_view_set_input_mode(LumaHopRemoteView *self, LumaHopInputMode mode);
 LumaHopInputMode luma_hop_remote_view_get_input_mode(LumaHopRemoteView *self);
 
+/* The remote pointer driven by the app rather than a seat (a TV remote's arrows and OK, a switch device): @x, @y in
+ * widget coordinates, exactly as a mouse over the view (mapped through fit / 1:1 / letterbox / focused monitor and
+ * clamped to the shown area); the view draws the remote cursor there in touchpad mode. Buttons are GDK numbers:
+ * 1 left, 2 middle, 3 right, 8 back, 9 forward; a held button is released with the rest of the view's input when
+ * focus leaves or the session ends. Both do nothing unless connected. */
+void luma_hop_remote_view_move_pointer(LumaHopRemoteView *self, double x, double y);
+void luma_hop_remote_view_press_button(LumaHopRemoteView *self, guint button, gboolean pressed);
+
 /* Clipboard sync both ways (cliprdr): text, HTML, images; files copied here paste on the host as files. Host data
  * is fetched only when something here pastes it. Off: nothing is offered either way and the host's data leaves our
  * clipboard. (Files copied on the host are not offered here.) notify::clipboard-shared. */

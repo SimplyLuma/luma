@@ -2501,3 +2501,10 @@ window.luma-app-window.lumaui-phone-device.lumaui-bleed .luma-island { padding-t
 window.luma-app-window.lumaui-tv { border-radius: 0; box-shadow: none; }
 window.luma-app-window.lumaui-tv .luma-window-body,
 window.luma-app-window.lumaui-tv .luma-window-body.lumaui-frame-sidebar { padding: 0; }
+
+/* LumaUI: immersive full screen (set_immersive_fullscreen while full screen; the window hides its title row): the
+ * content is the whole screen, so no gutter and no corner or shadow on the window or its island. */
+window.luma-app-window.lumaui-immersive { border-radius: 0; box-shadow: none; }
+window.luma-app-window.lumaui-immersive .luma-window-body,
+window.luma-app-window.lumaui-immersive .luma-window-body.lumaui-frame-sidebar { padding: 0; }
+window.luma-app-window.lumaui-immersive .luma-window-body .luma-island { margin: 0; border-radius: 0; box-shadow: none; }

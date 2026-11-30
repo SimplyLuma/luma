@@ -375,6 +375,13 @@ def _font(desc) -> dict:
             "style": desc.get_style().value_nick, "describe": desc.to_string()}
 
 
+
+def invisible_char(widget) -> str:
+    """The character a secret entry shows for each of its characters. PyGObject hands a gunichar back as a
+    one-character str (older versions: an int)."""
+    char = widget.get_invisible_char()
+    return chr(char) if isinstance(char, int) else (char or "\u2022")
+
 class Capture:
     def __init__(self, GLib) -> None:
         self.GLib = GLib
@@ -720,7 +727,7 @@ class Capture:
             rec["text"] = widget.get_text()
             # A secret shows its invisible character once per character, not the text.
             if rec["text"] and not widget.get_visibility():
-                rec["text"] = chr(widget.get_invisible_char()) * len(rec["text"])
+                rec["text"] = invisible_char(widget) * len(rec["text"])
             rec["placeholder"] = widget.get_placeholder_text()
             parent_widget = widget.get_parent()
             if parent_widget is not None and parent_widget.has_css_class("lumaui-bar-search"):
@@ -759,7 +766,7 @@ class Capture:
             rec["text"] = widget.get_text()
             if rec["text"] and isinstance(widget, (Gtk.Entry, Gtk.PasswordEntry)) and \
                     hasattr(widget, "get_visibility") and not widget.get_visibility():
-                rec["text"] = chr(widget.get_invisible_char()) * len(rec["text"])
+                rec["text"] = invisible_char(widget) * len(rec["text"])
         out.append(rec)
         if isinstance(widget, Gtk.TextView):
             self.text_view_lines(widget, root, rec, out)
