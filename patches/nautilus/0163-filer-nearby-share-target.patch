@@ -1,0 +1,1129 @@
+From: Project Luma <engineering@projectluma.org>
+Subject: [PATCH] Filer: Nearby share target over org.projectluma.Nearby1.Hand
+
+Share > Nearby grows the bar into the devices around you, in trust order
+(My devices, Contacts, Everyone), one row per device. A tap sends the
+selected files ("path" items) and the row shows the ring; a second tap
+cancels. Filer watches the name and never starts it; with no service the
+tile says Nearby is off. Replaces the "isn't connected yet" placeholder.
+---
+diff --git a/src/meson.build b/src/meson.build
+index adac87d..22678b4 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -89,6 +89,8 @@ libnautilus_sources = [
+   'nautilus-file.h',
+   'nautilus-filer-fixture.c',
+   'nautilus-filer-fixture.h',
++  'nautilus-filer-nearby.c',
++  'nautilus-filer-nearby.h',
+   'nautilus-file-changes-queue.c',
+   'nautilus-file-changes-queue.h',
+   'nautilus-file-chooser.c',
+diff --git a/src/nautilus-filer-nearby.c b/src/nautilus-filer-nearby.c
+new file mode 100644
+index 0000000..704497e
+--- /dev/null
++++ b/src/nautilus-filer-nearby.c
+@@ -0,0 +1,496 @@
++/* Filer's Nearby share target: a client of org.projectluma.Nearby1.Hand
++ * (ADR-059; the same contract as luma_appkit.bar_nearby). Filer watches the
++ * name and never starts it; with no service there is no Nearby list.
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#include "nautilus-filer-nearby.h"
++
++#include <glib/gi18n.h>
++
++typedef struct
++{
++    FilerNearbyPeer *peer;
++    char *transfer;
++    char *state;
++    double fraction;
++} FilerNearbySend;
++
++struct _FilerNearby
++{
++    GDBusConnection *connection;
++    GCancellable *cancellable;
++    guint watch;
++    guint signals[3];
++    gboolean available;
++    guint holds;
++    GPtrArray *peers;  /* FilerNearbyPeer */
++    GHashTable *sends; /* peer id → FilerNearbySend */
++    FilerNearbyChanged changed;
++    FilerNearbySent sent;
++    gpointer user_data;
++};
++
++static const char *const trust_order[] = { "my-device", "contact", "everyone" };
++
++static void
++peer_free (FilerNearbyPeer *peer)
++{
++    if (peer == NULL)
++        return;
++    g_free (peer->id);
++    g_free (peer->name);
++    g_free (peer->kind);
++    g_free (peer->trust);
++    g_free (peer->contact);
++    g_free (peer);
++}
++
++static FilerNearbyPeer *
++peer_copy (const FilerNearbyPeer *peer)
++{
++    FilerNearbyPeer *copy = g_new0 (FilerNearbyPeer, 1);
++    copy->id = g_strdup (peer->id);
++    copy->name = g_strdup (peer->name);
++    copy->kind = g_strdup (peer->kind);
++    copy->trust = g_strdup (peer->trust);
++    copy->contact = g_strdup (peer->contact);
++    copy->away = peer->away;
++    return copy;
++}
++
++static void
++send_free (FilerNearbySend *send)
++{
++    peer_free (send->peer);
++    g_free (send->transfer);
++    g_free (send->state);
++    g_free (send);
++}
++
++static char *
++dict_string (GVariantDict *dict,
++             const char   *key,
++             const char   *fallback)
++{
++    const char *value = NULL;
++    if (g_variant_dict_lookup (dict, key, "&s", &value) && value != NULL && *value != '\0')
++        return g_strdup (value);
++    return g_strdup (fallback);
++}
++
++static void
++set_peers (FilerNearby *self,
++           GVariant    *array)
++{
++    g_ptr_array_set_size (self->peers, 0);
++    for (guint group = 0; group < G_N_ELEMENTS (trust_order); group++)
++    {
++        GVariantIter iter;
++        GVariant *entry;
++        g_variant_iter_init (&iter, array);
++        while ((entry = g_variant_iter_next_value (&iter)) != NULL)
++        {
++            g_auto (GVariantDict) dict;
++            g_variant_dict_init (&dict, entry);
++            g_autofree char *trust = dict_string (&dict, "trust", "everyone");
++            if (!g_strv_contains (trust_order, trust))
++                g_set_str (&trust, "everyone");
++            g_autofree char *id = dict_string (&dict, "id", "");
++            if (g_str_equal (trust, trust_order[group]) && *id != '\0')
++            {
++                FilerNearbyPeer *peer = g_new0 (FilerNearbyPeer, 1);
++                peer->id = g_steal_pointer (&id);
++                peer->name = dict_string (&dict, "name", _("Unnamed device"));
++                peer->kind = dict_string (&dict, "kind", "unknown");
++                peer->trust = g_steal_pointer (&trust);
++                peer->contact = dict_string (&dict, "contact", "");
++                g_variant_dict_lookup (&dict, "away", "b", &peer->away);
++                g_ptr_array_add (self->peers, peer);
++            }
++            g_variant_unref (entry);
++        }
++    }
++}
++
++static void
++emit_changed (FilerNearby *self)
++{
++    if (self->changed != NULL)
++        self->changed (self->user_data);
++}
++
++static void
++call (FilerNearby         *self,
++      const char          *method,
++      GVariant            *parameters,
++      const GVariantType  *reply_type,
++      GAsyncReadyCallback  done,
++      gpointer             data)
++{
++    g_dbus_connection_call (self->connection, FILER_NEARBY_BUS_NAME, FILER_NEARBY_OBJECT_PATH,
++                            FILER_NEARBY_INTERFACE, method, parameters, reply_type,
++                            G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, self->cancellable, done, data);
++}
++
++static void
++got_peers (GObject      *source,
++           GAsyncResult *result,
++           gpointer      user_data)
++{
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        return;
++    FilerNearby *self = user_data;
++    if (reply == NULL)
++    {
++        g_debug ("Nearby GetPeers: %s", error->message);
++        return;
++    }
++    g_autoptr (GVariant) array = g_variant_get_child_value (reply, 0);
++    set_peers (self, array);
++    emit_changed (self);
++}
++
++static void
++call_done (GObject      *source,
++           GAsyncResult *result,
++           gpointer      user_data)
++{
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++    if (reply == NULL && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        g_debug ("Nearby %s: %s", (const char *) user_data, error->message);
++}
++
++static FilerNearbySend *
++send_for_transfer (FilerNearby *self,
++                   const char  *transfer)
++{
++    GHashTableIter iter;
++    FilerNearbySend *send;
++    g_hash_table_iter_init (&iter, self->sends);
++    while (g_hash_table_iter_next (&iter, NULL, (gpointer *) &send))
++        if (g_strcmp0 (send->transfer, transfer) == 0)
++            return send;
++    return NULL;
++}
++
++static void
++send_reached (FilerNearby     *self,
++              FilerNearbySend *send,
++              const char      *state)
++{
++    g_set_str (&send->state, state);
++    send->fraction = g_str_equal (state, "sent") ? 1.0 : g_str_equal (state, "sending") ? send->fraction : 0.0;
++    if (self->sent != NULL && !g_str_equal (state, "sending"))
++        self->sent (send->peer, state, self->user_data);
++}
++
++static void
++on_signal (GDBusConnection *connection,
++           const char      *sender,
++           const char      *path,
++           const char      *interface,
++           const char      *signal,
++           GVariant        *parameters,
++           gpointer         user_data)
++{
++    FilerNearby *self = user_data;
++    if (g_str_equal (signal, "PeersChanged") && g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(aa{sv})")))
++    {
++        g_autoptr (GVariant) array = g_variant_get_child_value (parameters, 0);
++        set_peers (self, array);
++    }
++    else if (g_str_equal (signal, "Progress") && g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(stt)")))
++    {
++        const char *id;
++        guint64 done, total;
++        g_variant_get (parameters, "(&stt)", &id, &done, &total);
++        FilerNearbySend *send = send_for_transfer (self, id);
++        if (send == NULL || !(g_str_equal (send->state, "waiting") || g_str_equal (send->state, "sending")))
++            return;
++        if (done == 0 && g_str_equal (send->state, "waiting"))
++            return; /* not accepted yet */
++        send->fraction = total > 0 ? MIN (1.0, (double) done / (double) total) : 0.0;
++        send_reached (self, send, "sending");
++    }
++    else if (g_str_equal (signal, "Finished") && g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(ssa{sv})")))
++    {
++        const char *id, *outcome;
++        g_variant_get (parameters, "(&s&s@a{sv})", &id, &outcome, NULL);
++        FilerNearbySend *send = send_for_transfer (self, id);
++        if (send == NULL)
++            return;
++        if (g_str_equal (outcome, "cancelled"))
++            g_hash_table_remove (self->sends, send->peer->id);
++        else
++            send_reached (self, send, g_str_equal (outcome, "sent") ? "sent"
++                                      : g_str_equal (outcome, "declined") ? "declined" : "failed");
++    }
++    else
++    {
++        return;
++    }
++    emit_changed (self);
++}
++
++static void
++name_appeared (GDBusConnection *connection,
++               const char      *name,
++               const char      *owner,
++               gpointer         user_data)
++{
++    FilerNearby *self = user_data;
++    self->available = TRUE;
++    if (self->holds > 0)
++    {
++        call (self, "StartDiscovery", NULL, NULL, call_done, (gpointer) "StartDiscovery");
++        call (self, "GetPeers", NULL, G_VARIANT_TYPE ("(aa{sv})"), got_peers, self);
++    }
++    emit_changed (self);
++}
++
++static void
++name_vanished (GDBusConnection *connection,
++               const char      *name,
++               gpointer         user_data)
++{
++    FilerNearby *self = user_data;
++    gboolean was = self->available;
++    self->available = FALSE;
++    g_ptr_array_set_size (self->peers, 0);
++    g_hash_table_remove_all (self->sends);
++    if (was)
++        emit_changed (self);
++}
++
++FilerNearby *
++filer_nearby_new (GDBusConnection    *connection,
++                  FilerNearbyChanged  changed,
++                  FilerNearbySent     sent,
++                  gpointer            user_data)
++{
++    FilerNearby *self = g_new0 (FilerNearby, 1);
++    self->connection = connection != NULL ? g_object_ref (connection)
++                                          : g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++    self->cancellable = g_cancellable_new ();
++    self->peers = g_ptr_array_new_with_free_func ((GDestroyNotify) peer_free);
++    self->sends = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, (GDestroyNotify) send_free);
++    self->changed = changed;
++    self->sent = sent;
++    self->user_data = user_data;
++    if (self->connection == NULL)
++        return self;
++    static const char *const names[] = { "PeersChanged", "Progress", "Finished" };
++    for (guint i = 0; i < G_N_ELEMENTS (names); i++)
++        self->signals[i] = g_dbus_connection_signal_subscribe (self->connection, FILER_NEARBY_BUS_NAME,
++                                                               FILER_NEARBY_INTERFACE, names[i],
++                                                               FILER_NEARBY_OBJECT_PATH, NULL,
++                                                               G_DBUS_SIGNAL_FLAGS_NONE, on_signal, self, NULL);
++    self->watch = g_bus_watch_name_on_connection (self->connection, FILER_NEARBY_BUS_NAME,
++                                                  G_BUS_NAME_WATCHER_FLAGS_NONE,
++                                                  name_appeared, name_vanished, self, NULL);
++    return self;
++}
++
++void
++filer_nearby_free (FilerNearby *self)
++{
++    if (self == NULL)
++        return;
++    g_cancellable_cancel (self->cancellable);
++    if (self->connection != NULL)
++    {
++        if (self->holds > 0 && self->available)
++            g_dbus_connection_call (self->connection, FILER_NEARBY_BUS_NAME, FILER_NEARBY_OBJECT_PATH,
++                                    FILER_NEARBY_INTERFACE, "StopDiscovery", NULL, NULL,
++                                    G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL, NULL, NULL);
++        for (guint i = 0; i < G_N_ELEMENTS (self->signals); i++)
++            if (self->signals[i] != 0)
++                g_dbus_connection_signal_unsubscribe (self->connection, self->signals[i]);
++    }
++    if (self->watch != 0)
++        g_bus_unwatch_name (self->watch);
++    g_clear_object (&self->cancellable);
++    g_clear_object (&self->connection);
++    g_ptr_array_unref (self->peers);
++    g_hash_table_unref (self->sends);
++    g_free (self);
++}
++
++gboolean
++filer_nearby_available (FilerNearby *self)
++{
++    return self->available;
++}
++
++void
++filer_nearby_hold (FilerNearby *self)
++{
++    if (self->holds++ > 0 || !self->available)
++        return;
++    call (self, "StartDiscovery", NULL, NULL, call_done, (gpointer) "StartDiscovery");
++    call (self, "GetPeers", NULL, G_VARIANT_TYPE ("(aa{sv})"), got_peers, self);
++}
++
++void
++filer_nearby_release (FilerNearby *self)
++{
++    if (self->holds == 0 || --self->holds > 0 || !self->available)
++        return;
++    call (self, "StopDiscovery", NULL, NULL, call_done, (gpointer) "StopDiscovery");
++}
++
++GPtrArray *
++filer_nearby_get_peers (FilerNearby *self)
++{
++    return self->peers;
++}
++
++GVariant *
++filer_nearby_items (GList *files)
++{
++    GVariantBuilder builder;
++    gboolean any = FALSE;
++    g_variant_builder_init (&builder, G_VARIANT_TYPE ("aa{sv}"));
++    for (GList *l = files; l != NULL; l = l->next)
++    {
++        g_autofree char *path = g_file_get_path (G_FILE (l->data));
++        if (path == NULL)
++            continue;
++        g_autofree char *name = g_file_get_basename (G_FILE (l->data));
++        g_variant_builder_open (&builder, G_VARIANT_TYPE ("a{sv}"));
++        g_variant_builder_add (&builder, "{sv}", "path", g_variant_new_string (path));
++        if (name != NULL)
++            g_variant_builder_add (&builder, "{sv}", "name", g_variant_new_string (name));
++        g_variant_builder_close (&builder);
++        any = TRUE;
++    }
++    if (!any)
++    {
++        g_variant_builder_clear (&builder);
++        return NULL;
++    }
++    return g_variant_builder_end (&builder);
++}
++
++typedef struct
++{
++    FilerNearby *self;
++    char *peer_id;
++} SendCall;
++
++static void
++sent_reply (GObject      *source,
++            GAsyncResult *result,
++            gpointer      user_data)
++{
++    SendCall *data = user_data;
++    g_autoptr (GError) error = NULL;
++    g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++    if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    {
++        FilerNearby *self = data->self;
++        FilerNearbySend *send = g_hash_table_lookup (self->sends, data->peer_id);
++        if (send != NULL && send->transfer == NULL)
++        {
++            if (reply != NULL)
++            {
++                g_variant_get (reply, "(s)", &send->transfer);
++                if (g_str_equal (send->peer->trust, "my-device"))
++                    g_set_str (&send->state, "sending"); /* your devices don't ask */
++            }
++            else
++            {
++                g_debug ("Nearby Send: %s", error->message);
++                send_reached (self, send, "failed");
++            }
++            emit_changed (self);
++        }
++    }
++    g_free (data->peer_id);
++    g_free (data);
++}
++
++gboolean
++filer_nearby_send (FilerNearby *self,
++                   const char  *peer_id,
++                   GList       *files)
++{
++    const FilerNearbyPeer *peer = NULL;
++    for (guint i = 0; i < self->peers->len && peer == NULL; i++)
++        if (g_str_equal (((FilerNearbyPeer *) self->peers->pdata[i])->id, peer_id))
++            peer = self->peers->pdata[i];
++    GVariant *items = filer_nearby_items (files);
++    if (peer == NULL || items == NULL || !self->available)
++    {
++        if (items != NULL)
++            g_variant_unref (g_variant_ref_sink (items));
++        return FALSE;
++    }
++    FilerNearbySend *send = g_new0 (FilerNearbySend, 1);
++    send->peer = peer_copy (peer);
++    send->state = g_strdup ("waiting");
++    g_hash_table_replace (self->sends, send->peer->id, send);
++    SendCall *data = g_new0 (SendCall, 1);
++    data->self = self;
++    data->peer_id = g_strdup (peer_id);
++    call (self, "Send", g_variant_new ("(s@aa{sv})", peer_id, items), G_VARIANT_TYPE ("(s)"), sent_reply, data);
++    emit_changed (self);
++    return TRUE;
++}
++
++void
++filer_nearby_cancel (FilerNearby *self,
++                     const char  *peer_id)
++{
++    FilerNearbySend *send = g_hash_table_lookup (self->sends, peer_id);
++    if (send == NULL)
++        return;
++    if (send->transfer != NULL &&
++        (g_str_equal (send->state, "waiting") || g_str_equal (send->state, "sending")))
++        call (self, "Cancel", g_variant_new ("(s)", send->transfer), NULL, call_done, (gpointer) "Cancel");
++    g_hash_table_remove (self->sends, peer_id);
++    emit_changed (self);
++}
++
++const char *
++filer_nearby_get_state (FilerNearby *self,
++                        const char  *peer_id,
++                        double      *fraction)
++{
++    FilerNearbySend *send = g_hash_table_lookup (self->sends, peer_id);
++    if (fraction != NULL)
++        *fraction = send != NULL ? send->fraction : 0.0;
++    return send != NULL ? send->state : NULL;
++}
++
++const char *
++filer_nearby_peer_title (const FilerNearbyPeer *peer)
++{
++    return *peer->contact != '\0' ? peer->contact : peer->name;
++}
++
++char *
++filer_nearby_peer_line (const FilerNearbyPeer *peer)
++{
++    if (g_str_equal (peer->trust, "everyone"))
++        return g_strdup (_("Not verified"));
++    if (g_str_equal (peer->trust, "contact"))
++        return *peer->contact != '\0' ? g_strdup_printf (_("%s · nearby"), peer->name) : g_strdup (_("Nearby"));
++    return g_strdup (peer->away ? _("Over the internet") : _("Nearby"));
++}
++
++const char *
++filer_nearby_peer_glyph (const FilerNearbyPeer *peer)
++{
++    if (g_str_equal (peer->kind, "tablet"))
++        return "tablet";
++    if (g_str_equal (peer->kind, "computer"))
++        return "laptop";
++    if (g_str_equal (peer->kind, "tv"))
++        return "tv";
++    return "smartphone";
++}
+diff --git a/src/nautilus-filer-nearby.h b/src/nautilus-filer-nearby.h
+new file mode 100644
+index 0000000..4aeef1e
+--- /dev/null
++++ b/src/nautilus-filer-nearby.h
+@@ -0,0 +1,67 @@
++/* Filer's Nearby share target: a client of org.projectluma.Nearby1.Hand.
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++#pragma once
++
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++
++#define FILER_NEARBY_BUS_NAME "org.projectluma.Nearby1.Hand"
++#define FILER_NEARBY_OBJECT_PATH "/org/projectluma/Nearby1"
++#define FILER_NEARBY_INTERFACE "org.projectluma.Nearby1.Hand"
++
++typedef struct
++{
++    char *id;
++    char *name;
++    char *kind;    /* phone | tablet | computer | tv | unknown */
++    char *trust;   /* my-device | contact | everyone */
++    char *contact; /* the person's name for a contact's device, or "" */
++    gboolean away; /* one of your devices over the internet */
++} FilerNearbyPeer;
++
++typedef struct _FilerNearby FilerNearby;
++
++/* changed: the service came or went, or the peers changed.
++ * sent: a send to the peer ended: sent | declined | failed. */
++typedef void (*FilerNearbyChanged) (gpointer user_data);
++typedef void (*FilerNearbySent) (const FilerNearbyPeer *peer,
++                                 const char            *state,
++                                 gpointer               user_data);
++
++FilerNearby *filer_nearby_new (GDBusConnection    *connection,
++                               FilerNearbyChanged  changed,
++                               FilerNearbySent     sent,
++                               gpointer            user_data);
++void filer_nearby_free (FilerNearby *self);
++
++gboolean filer_nearby_available (FilerNearby *self);
++void filer_nearby_hold (FilerNearby *self);
++void filer_nearby_release (FilerNearby *self);
++
++/* (element-type FilerNearbyPeer) (transfer none): My devices, Contacts,
++ * then Everyone; the service's order within each group. */
++GPtrArray *filer_nearby_get_peers (FilerNearby *self);
++
++/* Send's aa{sv} for files on this device ("path" + "name"), or NULL when
++ * none of them has a local path. */
++GVariant *filer_nearby_items (GList *files);
++gboolean filer_nearby_send (FilerNearby *self,
++                            const char  *peer_id,
++                            GList       *files);
++void filer_nearby_cancel (FilerNearby *self,
++                          const char  *peer_id);
++
++/* The send to @peer_id: NULL (none), or a state from FilerNearbySent;
++ * @fraction is how far "sending" is. */
++const char *filer_nearby_get_state (FilerNearby *self,
++                                    const char  *peer_id,
++                                    double      *fraction);
++
++const char *filer_nearby_peer_title (const FilerNearbyPeer *peer);
++char *filer_nearby_peer_line (const FilerNearbyPeer *peer);
++const char *filer_nearby_peer_glyph (const FilerNearbyPeer *peer);
++
++G_END_DECLS
+diff --git a/src/nautilus-window.c b/src/nautilus-window.c
+index 7c5cae3..1e060ee 100644
+--- a/src/nautilus-window.c
++++ b/src/nautilus-window.c
+@@ -57,6 +57,7 @@
+ #include "nautilus-file-undo-operations.h"
+ #include "nautilus-file-utilities.h"
+ #include "nautilus-filer-fixture.h"
++#include "nautilus-filer-nearby.h"
+ #include "nautilus-files-view.h"
+ #include "nautilus-global-preferences.h"
+ #include "nautilus-history-controls.h"
+@@ -150,6 +151,8 @@ struct _NautilusWindow
+     GtkWidget *sort_choices; /* weak */
+     GList *held_files;
+     GFile *held_from;
++    FilerNearby *nearby;
++    GtkWidget *nearby_panel; /* weak */
+     LumaTitleIsland *title_island;
+     GtkWidget *location_box;
+     NautilusFile *count_file;
+@@ -1086,6 +1089,223 @@ action_email_file_links (GSimpleAction *action,
+     g_app_info_launch_default_for_uri (uri, NULL, NULL);
+ }
+ 
++/* ── Nearby: the share panel grows into the devices around you (ADR-059),
++ * in trust order, one row per device; a tap sends and the row shows the
++ * ring. Filer is a client of org.projectluma.Nearby1.Hand. ── */
++
++static GList *
++filer_selected_locations (NautilusWindow *window)
++{
++    GList *selection = window->active_slot != NULL
++                       ? nautilus_window_slot_get_selection (window->active_slot) : NULL;
++    GList *files = NULL;
++    for (GList *l = selection; l != NULL; l = l->next)
++        files = g_list_prepend (files, nautilus_file_get_location (NAUTILUS_FILE (l->data)));
++    return g_list_reverse (files);
++}
++
++static void
++filer_nearby_ring_draw (GtkDrawingArea *area,
++                        cairo_t        *cr,
++                        int             width,
++                        int             height,
++                        gpointer        user_data)
++{
++    double fraction = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (area), "filer-fraction")) / 1000.0;
++    GdkRGBA color;
++    gtk_widget_get_color (GTK_WIDGET (area), &color);
++    double r = MIN (width, height) / 2.0 - 1.5;
++    cairo_set_line_width (cr, 2.0);
++    cairo_set_source_rgba (cr, color.red, color.green, color.blue, color.alpha * 0.2);
++    cairo_arc (cr, width / 2.0, height / 2.0, r, 0, 2 * G_PI);
++    cairo_stroke (cr);
++    if (fraction <= 0)
++        return;
++    gdk_cairo_set_source_rgba (cr, &color);
++    cairo_arc (cr, width / 2.0, height / 2.0, r, -G_PI / 2, -G_PI / 2 + 2 * G_PI * fraction);
++    cairo_stroke (cr);
++}
++
++static void
++on_nearby_row_clicked (GtkButton      *button,
++                       NautilusWindow *window)
++{
++    const char *peer_id = g_object_get_data (G_OBJECT (button), "filer-peer");
++    const char *state = filer_nearby_get_state (window->nearby, peer_id, NULL);
++    if (g_strcmp0 (state, "waiting") == 0 || g_strcmp0 (state, "sending") == 0)
++    {
++        filer_nearby_cancel (window->nearby, peer_id);
++        return;
++    }
++    GList *files = filer_selected_locations (window);
++    if (!filer_nearby_send (window->nearby, peer_id, files))
++        adw_toast_overlay_add_toast (window->toast_overlay,
++                                     adw_toast_new (_("Only files on this device can go to Nearby")));
++    g_list_free_full (files, g_object_unref);
++}
++
++static GtkWidget *
++filer_nearby_row (NautilusWindow        *window,
++                  const FilerNearbyPeer *peer)
++{
++    double fraction = 0;
++    const char *state = filer_nearby_get_state (window->nearby, peer->id, &fraction);
++    GtkWidget *row = gtk_button_new ();
++    gtk_widget_add_css_class (row, "lumaui-panel-row");
++    gtk_widget_add_css_class (row, "filer-nearby-row");
++    GtkWidget *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
++    gtk_widget_add_css_class (line, "lumaui-panel-row-line");
++    gtk_box_append (GTK_BOX (line), luma_ui_icon_new (filer_nearby_peer_glyph (peer)));
++    GtkWidget *words = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++    gtk_widget_set_hexpand (words, TRUE);
++    gtk_widget_set_valign (words, GTK_ALIGN_CENTER);
++    GtkWidget *title = gtk_label_new (filer_nearby_peer_title (peer));
++    gtk_label_set_xalign (GTK_LABEL (title), 0);
++    gtk_label_set_ellipsize (GTK_LABEL (title), PANGO_ELLIPSIZE_END);
++    gtk_box_append (GTK_BOX (words), title);
++    g_autofree char *sub = NULL;
++    if (g_strcmp0 (state, "waiting") == 0)
++        sub = g_strdup (_("Waiting for them to accept"));
++    else if (g_strcmp0 (state, "sending") == 0)
++        sub = g_strdup_printf (_("Sending · %d%%"), (int) round (fraction * 100));
++    else if (g_strcmp0 (state, "sent") == 0)
++        sub = g_strdup (_("Sent"));
++    else if (g_strcmp0 (state, "declined") == 0)
++        sub = g_strdup (_("They said no"));
++    else if (g_strcmp0 (state, "failed") == 0)
++        sub = g_strdup (_("Didn't send"));
++    else
++        sub = filer_nearby_peer_line (peer);
++    GtkWidget *line2 = gtk_label_new (sub);
++    gtk_label_set_xalign (GTK_LABEL (line2), 0);
++    gtk_widget_add_css_class (line2, "dim-label");
++    gtk_widget_add_css_class (line2, "caption");
++    if (state == NULL && g_str_equal (peer->trust, "everyone"))
++        gtk_widget_add_css_class (line2, "warning"); /* amber Not verified */
++    gtk_box_append (GTK_BOX (words), line2);
++    gtk_box_append (GTK_BOX (line), words);
++    if (g_strcmp0 (state, "waiting") == 0 || g_strcmp0 (state, "sending") == 0)
++    {
++        GtkWidget *ring = gtk_drawing_area_new ();
++        gtk_drawing_area_set_content_width (GTK_DRAWING_AREA (ring), 22);
++        gtk_drawing_area_set_content_height (GTK_DRAWING_AREA (ring), 22);
++        gtk_widget_set_valign (ring, GTK_ALIGN_CENTER);
++        gtk_widget_add_css_class (ring, "accent");
++        g_object_set_data (G_OBJECT (ring), "filer-fraction", GUINT_TO_POINTER ((guint) (fraction * 1000)));
++        gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (ring), filer_nearby_ring_draw, NULL, NULL);
++        gtk_box_append (GTK_BOX (line), ring);
++    }
++    else if (g_strcmp0 (state, "sent") == 0)
++    {
++        gtk_box_append (GTK_BOX (line), luma_ui_icon_new ("check"));
++    }
++    gtk_button_set_child (GTK_BUTTON (row), line);
++    g_autofree char *accessible = g_strdup_printf ("%s, %s", filer_nearby_peer_title (peer), sub);
++    gtk_accessible_update_property (GTK_ACCESSIBLE (row), GTK_ACCESSIBLE_PROPERTY_LABEL, accessible, -1);
++    g_object_set_data_full (G_OBJECT (row), "filer-peer", g_strdup (peer->id), g_free);
++    g_signal_connect (row, "clicked", G_CALLBACK (on_nearby_row_clicked), window);
++    return row;
++}
++
++static void
++filer_nearby_fill (NautilusWindow *window)
++{
++    GtkWidget *panel = window->nearby_panel;
++    if (panel == NULL)
++        return;
++    GtkWidget *child;
++    while ((child = gtk_widget_get_first_child (panel)) != NULL)
++        gtk_box_remove (GTK_BOX (panel), child);
++    GPtrArray *peers = filer_nearby_get_peers (window->nearby);
++    if (!filer_nearby_available (window->nearby) || peers->len == 0)
++    {
++        luma_bar_panel_add_heading (panel, _("Nearby"));
++        GtkWidget *note = gtk_label_new (filer_nearby_available (window->nearby)
++                                         ? _("Looking for devices…") : _("Nearby is off"));
++        gtk_label_set_xalign (GTK_LABEL (note), 0);
++        gtk_widget_add_css_class (note, "dim-label");
++        gtk_widget_add_css_class (note, "filer-nearby-note");
++        gtk_box_append (GTK_BOX (panel), note);
++        return;
++    }
++    static const char *const groups[][2] = { { "my-device", N_("My devices") },
++                                             { "contact", N_("Contacts") },
++                                             { "everyone", N_("Everyone") } };
++    for (guint g = 0; g < G_N_ELEMENTS (groups); g++)
++    {
++        gboolean headed = FALSE;
++        for (guint i = 0; i < peers->len; i++)
++        {
++            const FilerNearbyPeer *peer = peers->pdata[i];
++            if (!g_str_equal (peer->trust, groups[g][0]))
++                continue;
++            if (!headed)
++                luma_bar_panel_add_heading (panel, _(groups[g][1]));
++            headed = TRUE;
++            gtk_box_append (GTK_BOX (panel), filer_nearby_row (window, peer));
++        }
++    }
++}
++
++static void
++filer_nearby_changed (gpointer user_data)
++{
++    filer_nearby_fill (NAUTILUS_WINDOW (user_data));
++}
++
++static void
++filer_nearby_sent (const FilerNearbyPeer *peer,
++                   const char            *state,
++                   gpointer               user_data)
++{
++    NautilusWindow *window = NAUTILUS_WINDOW (user_data);
++    if (window->nearby_panel != NULL)
++        return; /* the row says it */
++    const char *who = filer_nearby_peer_title (peer);
++    g_autofree char *text = g_str_equal (state, "sent") ? g_strdup_printf (_("Sent to %s"), who)
++                            : g_str_equal (state, "declined") ? g_strdup_printf (_("%s said no"), who)
++                            : g_strdup_printf (_("Didn't send to %s"), who);
++    adw_toast_overlay_add_toast (window->toast_overlay, adw_toast_new (text));
++}
++
++static void
++filer_nearby_panel_gone (gpointer  user_data,
++                         GObject  *panel)
++{
++    NautilusWindow *window = NAUTILUS_WINDOW (user_data);
++    window->nearby_panel = NULL;
++    if (window->nearby != NULL)
++        filer_nearby_release (window->nearby);
++}
++
++static void
++filer_nearby_ensure (NautilusWindow *window)
++{
++    if (window->nearby == NULL && g_getenv ("LUMA_FILER_FIXTURE") == NULL)
++        window->nearby = filer_nearby_new (NULL, filer_nearby_changed, filer_nearby_sent, window);
++}
++
++/* Nearby only shows while the service is on the bus; otherwise the tile
++ * says so rather than pretending to send. */
++static void
++filer_show_nearby (NautilusWindow *window)
++{
++    filer_nearby_ensure (window);
++    if (window->nearby == NULL || !filer_nearby_available (window->nearby))
++    {
++        adw_toast_overlay_add_toast (window->toast_overlay, adw_toast_new (_("Nearby is off")));
++        return;
++    }
++    GtkWidget *panel = luma_bar_panel_new (NULL);
++    gtk_widget_add_css_class (panel, "filer-nearby-panel");
++    gtk_accessible_update_property (GTK_ACCESSIBLE (panel), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Nearby"), -1);
++    window->nearby_panel = panel;
++    g_object_weak_ref (G_OBJECT (panel), filer_nearby_panel_gone, window);
++    filer_nearby_hold (window->nearby);
++    filer_nearby_fill (window);
++    luma_action_center_grow_panel (window->action_center, "nearby", panel);
++}
++
+ static void
+ on_share_chosen (LumaSharePanel *panel,
+                  const char     *choice,
+@@ -1118,10 +1338,15 @@ on_share_chosen (LumaSharePanel *panel,
+                                   g_strcmp0 (choice, "messages") == 0 ? _("Messages")
+                                   : g_strcmp0 (choice, "mail") == 0 ? _("Email") : _("Nearby"));
+     }
++    else if (g_strcmp0 (choice, "nearby") == 0)
++    {
++        filer_show_nearby (window);
++        return;
++    }
+     else
+     {
+-        /* TODO(filer): Messages, Nearby and people need Luma's share
+-         * service; Filer doesn't fake a send. */
++        /* TODO(filer): Messages and people need Luma's share service;
++         * Filer doesn't fake a send. */
+         text = g_strdup (_("Sharing there isn't connected yet"));
+     }
+     adw_toast_overlay_add_toast (window->toast_overlay, adw_toast_new (text));
+@@ -1135,6 +1360,7 @@ filer_share_panel (LumaBarItem *item,
+     NautilusWindow *window = NAUTILUS_WINDOW (user_data);
+     static const char *const sample[] = { "Priya Raman", "Nora Feld", "Sam Kaur", "Theo Marsh", "Dad", NULL };
+     GtkWidget *panel = luma_share_panel_new (NULL, g_getenv ("LUMA_FILER_FIXTURE") != NULL ? sample : NULL);
++    filer_nearby_ensure (window); /* watch the service before Nearby is tapped */
+     g_signal_connect (panel, "chosen", G_CALLBACK (on_share_chosen), window);
+     return panel;
+ }
+@@ -2758,6 +2984,7 @@ nautilus_window_finalize (GObject *object)
+     g_clear_object (&window->action_search_item);
+     g_clear_object (&window->action_more_item);
+     g_clear_pointer (&window->search_placeholder, g_free);
++    g_clear_pointer (&window->nearby, filer_nearby_free);
+     filer_drop_hold (window);
+     filer_cancel_count (window);
+ 
+diff --git a/test/automated/displayless/meson.build b/test/automated/displayless/meson.build
+index c0228b8..9aa0bff 100644
+--- a/test/automated/displayless/meson.build
++++ b/test/automated/displayless/meson.build
+@@ -14,6 +14,7 @@ tests = {
+   'test-file-utilities': {},
+   'test-filename-common-prefix': {},
+   'test-filename-utilities': {},
++  'test-filer-nearby': {},
+   'test-nautilus-search-engine': {},
+   # disable localsearch tests for now, until issues with accessing it from
+   # within the sandbox are resolved
+diff --git a/test/automated/displayless/test-filer-nearby.c b/test/automated/displayless/test-filer-nearby.c
+new file mode 100644
+index 0000000..d354ce1
+--- /dev/null
++++ b/test/automated/displayless/test-filer-nearby.c
+@@ -0,0 +1,235 @@
++/* Filer's Nearby share target against a stand-in org.projectluma.Nearby1.Hand
++ * on a private session bus. */
++#include <gio/gio.h>
++
++#include "nautilus-filer-nearby.h"
++
++static const char hand_xml[] =
++    "<node><interface name='org.projectluma.Nearby1.Hand'>"
++    "<method name='StartDiscovery'/><method name='StopDiscovery'/>"
++    "<method name='GetPeers'><arg name='peers' type='aa{sv}' direction='out'/></method>"
++    "<method name='Send'><arg name='peer_id' type='s' direction='in'/>"
++    "<arg name='items' type='aa{sv}' direction='in'/><arg name='transfer_id' type='s' direction='out'/></method>"
++    "<method name='Cancel'><arg name='id' type='s' direction='in'/></method>"
++    "<signal name='PeersChanged'><arg name='peers' type='aa{sv}'/></signal>"
++    "<signal name='Progress'><arg name='id' type='s'/><arg name='done' type='t'/><arg name='total' type='t'/></signal>"
++    "<signal name='Finished'><arg name='id' type='s'/><arg name='outcome' type='s'/><arg name='receipt' type='a{sv}'/></signal>"
++    "</interface></node>";
++
++typedef struct
++{
++    int discovering;
++    char *sent_peer;
++    GVariant *sent_items;
++    int changes;
++    char *last_sent_state;
++} Fixture;
++
++static GVariant *
++peer (const char *id,
++      const char *name,
++      const char *kind,
++      const char *trust)
++{
++    GVariantDict dict;
++    g_variant_dict_init (&dict, NULL);
++    g_variant_dict_insert (&dict, "id", "s", id);
++    g_variant_dict_insert (&dict, "name", "s", name);
++    g_variant_dict_insert (&dict, "kind", "s", kind);
++    g_variant_dict_insert (&dict, "trust", "s", trust);
++    g_variant_dict_insert (&dict, "verified", "b", !g_str_equal (trust, "everyone"));
++    return g_variant_dict_end (&dict);
++}
++
++static void
++hand_call (GDBusConnection       *connection,
++           const char            *sender,
++           const char            *path,
++           const char            *interface,
++           const char            *method,
++           GVariant              *parameters,
++           GDBusMethodInvocation *invocation,
++           gpointer               user_data)
++{
++    Fixture *fixture = user_data;
++    if (g_str_equal (method, "StartDiscovery"))
++        fixture->discovering++;
++    else if (g_str_equal (method, "StopDiscovery"))
++        fixture->discovering--;
++    if (g_str_equal (method, "GetPeers"))
++    {
++        GVariant *peers[] = { peer ("e1", "Pixel", "phone", "everyone"),
++                              peer ("m1", "XPS", "computer", "my-device"),
++                              peer ("c1", "Nora's iPad", "tablet", "contact") };
++        g_dbus_method_invocation_return_value (invocation,
++                                               g_variant_new ("(@aa{sv})",
++                                                              g_variant_new_array (G_VARIANT_TYPE ("a{sv}"),
++                                                                                   peers, 3)));
++        return;
++    }
++    if (g_str_equal (method, "Send"))
++    {
++        g_variant_get (parameters, "(s@aa{sv})", &fixture->sent_peer, &fixture->sent_items);
++        g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", "t1"));
++        return;
++    }
++    g_dbus_method_invocation_return_value (invocation, NULL);
++}
++
++static void
++on_changed (gpointer user_data)
++{
++    ((Fixture *) user_data)->changes++;
++}
++
++static void
++on_sent (const FilerNearbyPeer *p,
++         const char            *state,
++         gpointer               user_data)
++{
++    Fixture *fixture = user_data;
++    g_free (fixture->last_sent_state);
++    fixture->last_sent_state = g_strdup_printf ("%s:%s", p->id, state);
++}
++
++static void
++spin_until (gboolean (*done) (gpointer),
++            gpointer data)
++{
++    gint64 end = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
++    while (!done (data) && g_get_monotonic_time () < end)
++        g_main_context_iteration (NULL, TRUE);
++    g_assert_true (done (data));
++}
++
++static gboolean is_available (gpointer d) { return filer_nearby_available (d); }
++static gboolean not_available (gpointer d) { return !filer_nearby_available (d); }
++static gboolean has_peers (gpointer d) { return filer_nearby_get_peers (d)->len == 3; }
++static gboolean was_sent (gpointer d) { return ((Fixture *) d)->sent_items != NULL; }
++static int changes_target;
++static gboolean got_transfer (gpointer d) { return ((Fixture *) d)->changes >= changes_target; }
++static gboolean finished (gpointer d) { return ((Fixture *) d)->last_sent_state != NULL; }
++
++typedef struct { FilerNearby *nearby; const char *state; } StateWait;
++static gboolean
++in_state (gpointer d)
++{
++    StateWait *wait = d;
++    return g_strcmp0 (filer_nearby_get_state (wait->nearby, "c1", NULL), wait->state) == 0;
++}
++
++static void
++test_items (void)
++{
++    g_autoptr (GFile) local = g_file_new_for_path ("/home/me/Pictures/a.jpg");
++    g_autoptr (GFile) remote = g_file_new_for_uri ("sftp://host/b.txt");
++    GList *only_remote = g_list_append (NULL, remote);
++    g_assert_null (filer_nearby_items (only_remote));
++    GList *both = g_list_append (g_list_copy (only_remote), local);
++    g_autoptr (GVariant) items = g_variant_ref_sink (filer_nearby_items (both));
++    g_autofree char *text = g_variant_print (items, FALSE);
++    g_assert_cmpstr (text, ==, "[{'path': <'/home/me/Pictures/a.jpg'>, 'name': <'a.jpg'>}]");
++    g_list_free (only_remote);
++    g_list_free (both);
++}
++
++static void
++test_hand (void)
++{
++    g_autoptr (GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
++    g_test_dbus_up (bus);
++    const char *address = g_test_dbus_get_bus_address (bus);
++    GDBusConnectionFlags flags = G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                 G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION;
++    g_autoptr (GDBusConnection) client = g_dbus_connection_new_for_address_sync (address, flags, NULL, NULL, NULL);
++    g_autoptr (GDBusConnection) service = g_dbus_connection_new_for_address_sync (address, flags, NULL, NULL, NULL);
++    g_assert_nonnull (client);
++    g_assert_nonnull (service);
++
++    Fixture fixture = { 0 };
++    FilerNearby *nearby = filer_nearby_new (client, on_changed, on_sent, &fixture);
++    /* No service: no Nearby list (Filer never starts it). */
++    for (int i = 0; i < 20; i++)
++        g_main_context_iteration (NULL, FALSE);
++    g_assert_false (filer_nearby_available (nearby));
++    filer_nearby_hold (nearby);
++
++    g_autoptr (GDBusNodeInfo) info = g_dbus_node_info_new_for_xml (hand_xml, NULL);
++    static const GDBusInterfaceVTable vtable = { .method_call = hand_call };
++    guint object = g_dbus_connection_register_object (service, FILER_NEARBY_OBJECT_PATH, info->interfaces[0],
++                                                      &vtable, &fixture, NULL, NULL);
++    guint owner = g_bus_own_name_on_connection (service, FILER_NEARBY_BUS_NAME, G_BUS_NAME_OWNER_FLAGS_NONE,
++                                                NULL, NULL, NULL, NULL);
++    spin_until (is_available, nearby);
++    spin_until (has_peers, nearby);
++    g_assert_cmpint (fixture.discovering, ==, 1);
++
++    /* Trust order: My devices, Contacts, Everyone. */
++    GPtrArray *peers = filer_nearby_get_peers (nearby);
++    g_assert_cmpstr (((FilerNearbyPeer *) peers->pdata[0])->id, ==, "m1");
++    g_assert_cmpstr (((FilerNearbyPeer *) peers->pdata[1])->id, ==, "c1");
++    g_assert_cmpstr (((FilerNearbyPeer *) peers->pdata[2])->id, ==, "e1");
++    g_autofree char *line = filer_nearby_peer_line (peers->pdata[2]);
++    g_assert_cmpstr (line, ==, "Not verified");
++    g_assert_cmpstr (filer_nearby_peer_glyph (peers->pdata[0]), ==, "laptop");
++
++    /* Tap = send the selection; a contact asks first. */
++    g_autoptr (GFile) file = g_file_new_for_path ("/home/me/report.pdf");
++    GList *files = g_list_append (NULL, file);
++    changes_target = fixture.changes + 2; /* the send, then its transfer id */
++    g_assert_true (filer_nearby_send (nearby, "c1", files));
++    g_list_free (files);
++    g_assert_cmpstr (filer_nearby_get_state (nearby, "c1", NULL), ==, "waiting");
++    spin_until (was_sent, &fixture);
++    g_assert_cmpstr (fixture.sent_peer, ==, "c1");
++    g_autofree char *items = g_variant_print (fixture.sent_items, FALSE);
++    g_assert_cmpstr (items, ==, "[{'path': <'/home/me/report.pdf'>, 'name': <'report.pdf'>}]");
++
++    /* Wait for the transfer id, then the ring fills and the send lands. */
++    StateWait wait = { nearby, "waiting" };
++    spin_until (got_transfer, &fixture);
++    g_assert_true (in_state (&wait));
++    g_dbus_connection_emit_signal (service, NULL, FILER_NEARBY_OBJECT_PATH, FILER_NEARBY_INTERFACE, "Progress",
++                                   g_variant_new ("(stt)", "t1", (guint64) 5, (guint64) 10), NULL);
++    wait.state = "sending";
++    spin_until (in_state, &wait);
++    double fraction = 0;
++    filer_nearby_get_state (nearby, "c1", &fraction);
++    g_assert_cmpfloat_with_epsilon (fraction, 0.5, 0.001);
++    g_dbus_connection_emit_signal (service, NULL, FILER_NEARBY_OBJECT_PATH, FILER_NEARBY_INTERFACE, "Finished",
++                                   g_variant_new ("(ss@a{sv})", "t1", "sent",
++                                                  g_variant_new_array (G_VARIANT_TYPE ("{sv}"), NULL, 0)),
++                                   NULL);
++    spin_until (finished, &fixture);
++    g_assert_cmpstr (fixture.last_sent_state, ==, "c1:sent");
++
++    filer_nearby_release (nearby);
++    for (int i = 0; i < 50 && fixture.discovering != 0; i++)
++        g_main_context_iteration (NULL, TRUE);
++    g_assert_cmpint (fixture.discovering, ==, 0);
++
++    /* The service goes: the list goes with it. */
++    g_bus_unown_name (owner);
++    spin_until (not_available, nearby);
++    g_assert_cmpuint (filer_nearby_get_peers (nearby)->len, ==, 0);
++    g_assert_false (filer_nearby_send (nearby, "c1", NULL));
++
++    filer_nearby_free (nearby);
++    g_dbus_connection_unregister_object (service, object);
++    g_free (fixture.sent_peer);
++    g_variant_unref (fixture.sent_items);
++    g_free (fixture.last_sent_state);
++    g_dbus_connection_close_sync (client, NULL, NULL);
++    g_dbus_connection_close_sync (service, NULL, NULL);
++    g_test_dbus_down (bus);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++    g_test_init (&argc, &argv, NULL);
++    g_test_add_func ("/filer/nearby/items", test_items);
++    g_test_add_func ("/filer/nearby/hand", test_hand);
++    return g_test_run ();
++}

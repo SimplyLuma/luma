@@ -257,3 +257,14 @@ classes, so LumaUI draws row metrics, hover and selection; headings are
 Tasks' title-case heading under a full-width hairline; inside a place, that
 place stays selected. The title row is the kit's 46 px. Actions and DnD are
 Nautilus' own. On a phone the title island grows into every place.
+
+`0163-filer-nearby-share-target.patch` wires Share › Nearby to
+`org.projectluma.Nearby1.Hand` (ADR-059). The tile grows the bar into the
+devices around you in trust order (My devices, Contacts, Everyone), one row
+per device with Everyone marked Not verified; a tap sends the selected files
+as `path` items and the row shows the ring, a second tap cancels.
+Discovery is held only while the list is open. Filer watches the name and
+never starts it; without the service the tile says Nearby is off. The
+Flatpak needs `--talk-name=org.projectluma.Nearby1.Hand`.
+`test-filer-nearby` runs the client against a stand-in service on a
+private bus.
