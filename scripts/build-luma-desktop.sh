@@ -62,6 +62,10 @@ fi
 "$repo_root/scripts/packages/build-luma-messages-e2ee.sh"
 "$repo_root/scripts/packages/build-luma-glide.sh"
 "$repo_root/scripts/packages/build-luma-beam.sh"
+"$repo_root/scripts/packages/build-luma-nearbyd.sh"
+"$repo_root/scripts/packages/build-luma-nearby-hand.sh"
+"$repo_root/scripts/packages/build-luma-nearby-bridge-localsend.sh"
+"$repo_root/scripts/packages/build-luma-nearby-bridge-quickshare.sh"
 "$repo_root/scripts/packages/build-prairie-core-apps.sh"
 
 mkdir -p "$output_dir"
