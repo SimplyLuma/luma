@@ -1,0 +1,8 @@
+{
+  "lumaui": {
+    "shell_material": {
+      "_doc": "Shell frost materials from the Design Center kit. blur_px is the CSS backdrop-filter blur() length, the Gaussian's standard deviation in logical pixels; ShellBlurEffect's radius has the same meaning. saturate_scale is CSS saturate(). pop: the Quick Options surface (.pop: blur(28px) saturate(1.5)).",
+      "pop": {"blur_px": 28, "saturate_scale": 1.5}
+    }
+  }
+}

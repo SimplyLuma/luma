@@ -1196,3 +1196,13 @@ the display was off. Beam is not sized without a work area. The presentation
 (`src/luma-shell-presentation`: Tablet's side-by-side pair, the TV app
 switcher and quick panel) waits for a monitor in the same way. Tested by
 `tests/gnome-shell/monitor-hotplug/run.sh`.
+
+`0419-blur-radius-is-the-css-blur-length.patch`: `ShellBlurEffect:radius` is
+CSS `blur()`'s length, the Gaussian's standard deviation in actor pixels. The
+Shell halved it, so radius 28 blurred like CSS `blur(14px)` and LumaUI spec
+values came out at half strength. The copy is halved until the pass sigma is
+at most 6 texels (the old bound of radius 12), so the passes take the same
+taps at one more downscale step. Quick Options takes its blur and saturation
+from the kit's `pop` material (`config/shared/design-tokens.d/shell-materials.json`,
+generated into `lumaPresentation/materialTokens.js`): blur 28, saturate 1.5,
+instead of the hand-set radius 36 and saturation 1.2.

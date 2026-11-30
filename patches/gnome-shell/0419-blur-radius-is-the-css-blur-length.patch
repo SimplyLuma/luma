@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 29 Nov 2026 22:00:00 -0600
+Subject: [PATCH] Blur radius is the CSS blur length
+
+ShellBlurEffect halved its radius to get the Gaussian's standard deviation,
+so radius 28 blurred like CSS blur(14px) while every LumaUI spec gives the
+CSS length. The radius is now the standard deviation, as in CSS blur().
+The copy is halved until the pass sigma is at most 6 texels (the old bound
+of radius 12), so the passes take as many taps as before at one more
+downscale step.
+
+The gresource lists lumaPresentation/materialTokens.js, the kit's Shell
+materials (design-tokens.d/shell-materials.json).
+---
+ js/js-resources.gresource.xml |  1 +
+ src/shell-blur-effect.c       | 22 ++++++++++++++++------
+ 2 files changed, 17 insertions(+), 6 deletions(-)
+
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index 92afaaa..8a18560 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -214,6 +214,7 @@
+     <file>ui/lumaPresentation/cellularStatus.js</file>
+     <file>ui/lumaPresentation/mediaRow.js</file>
+     <file>ui/lumaPresentation/mediaRowTokens.js</file>
++    <file>ui/lumaPresentation/materialTokens.js</file>
+     <file>ui/lumaPresentation/soundPage.js</file>
+     <file>ui/lumaPresentation/soundPageModel.js</file>
+     <file>ui/lumaPresentation/tv-backdrop.jpg</file>
+diff --git a/src/shell-blur-effect.c b/src/shell-blur-effect.c
+index fbe49b1..f3d4e1f 100644
+--- a/src/shell-blur-effect.c
++++ b/src/shell-blur-effect.c
+@@ -114,7 +114,9 @@ static const gchar *gaussian_blur_glsl =
+ 
+ 
+ #define MIN_DOWNSCALED_SIZE 16.f
+-#define MAX_RADIUS 12.f
++/* The largest standard deviation, in texels of the pass texture, the blur
++ * passes take before the copy is halved: ceil (1.5 * sigma) * 2 taps. */
++#define MAX_SIGMA 6.f
+ 
+ /* Luma: how many framebuffers (stage views, or an off-stage capture) one
+  * background blur keeps textures for, and how long a framebuffer's textures
+@@ -545,12 +547,12 @@ update_fbo (ShellBlurEffect *self,
+ static float
+ calculate_downscale_factor (float width,
+                             float height,
+-                            float radius)
++                            float sigma)
+ {
+   float downscale_factor = 1.0;
+   float scaled_width = width;
+   float scaled_height = height;
+-  float scaled_radius = radius;
++  float scaled_sigma = sigma;
+ 
+   /* Keep downscaling until the blur radius is below the threshold, as long
+    * as the downscaled texture keeps a few pixels per side.
+@@ -561,7 +563,7 @@ calculate_downscale_factor (float width,
+    * Raspberry Pi 5. Halving the copy and the radius blurs the same way (it is
+    * what every larger surface already got), for a quarter of the work.
+    */
+-  while (scaled_radius > MAX_RADIUS &&
++  while (scaled_sigma > MAX_SIGMA &&
+          scaled_width / 2.f >= MIN_DOWNSCALED_SIZE &&
+          scaled_height / 2.f >= MIN_DOWNSCALED_SIZE)
+     {
+@@ -569,7 +571,7 @@ calculate_downscale_factor (float width,
+ 
+       scaled_width = width / downscale_factor;
+       scaled_height = height / downscale_factor;
+-      scaled_radius = radius / downscale_factor;
++      scaled_sigma = sigma / downscale_factor;
+     }
+ 
+   return downscale_factor;
+@@ -861,7 +863,9 @@ wire_blur_pipelines (ShellBlurEffect *self,
+                                        target->hblur_fb.texture);
+     }
+ 
+-  sigma = self->radius / target->downscale_factor / 2.f;
++  /* Luma: radius is CSS blur()'s length, the Gaussian's standard deviation.
++   * It was halved here, so radius 28 blurred like CSS blur(14px). */
++  sigma = self->radius / target->downscale_factor;
+   if (resized || sigma != target->blur_sigma)
+     {
+       update_blur_uniforms (target->vblur_fb.pipeline, sigma,
+@@ -1464,6 +1468,12 @@ shell_blur_effect_class_init (ShellBlurEffectClass *klass)
+ 
+   effect_class->paint_node = shell_blur_effect_paint_node;
+ 
++  /**
++   * ShellBlurEffect:radius:
++   *
++   * The blur's standard deviation in actor pixels, the length CSS
++   * `blur()` and `backdrop-filter: blur()` take.
++   */
+   properties[PROP_RADIUS] =
+     g_param_spec_int ("radius", NULL, NULL,
+                       0, G_MAXINT, 0,

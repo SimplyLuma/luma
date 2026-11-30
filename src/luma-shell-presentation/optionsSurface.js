@@ -7,6 +7,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {gettext as _} from 'gettext';
+import {shellMaterial} from './materialTokens.js';
 
 function move(actor, parent) {
     actor.get_parent()?.remove_child(actor);
@@ -43,8 +44,10 @@ export class OptionsSurface {
         menu._boxPointer.set_offscreen_redirect(Clutter.OffscreenRedirect.AUTOMATIC);
         menu._dimEffect.enabled = false;
         menu._materialBinding.setCornerRadii(26);
-        menu._materialBinding.setTranslucentRecipe({radius: 36, saturation: 1.2});
-        menu._materialBinding.setFloatingRecipe({radius: 36, saturation: 1.2});
+        // The kit's pop material; ShellBlurEffect's radius is CSS blur()'s length.
+        const pop = {radius: shellMaterial.pop.blur_px, saturation: shellMaterial.pop.saturate_scale};
+        menu._materialBinding.setTranslucentRecipe(pop);
+        menu._materialBinding.setFloatingRecipe(pop);
         menu._grid.hide();
         move(menu._lumaHeader, menu._mainPage);
         menu._mainPage.set_child_at_index(menu._lumaHeader, 0);

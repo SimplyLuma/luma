@@ -3487,6 +3487,8 @@
   --lumaui-message-run-join: 5px;
   --lumaui-message-run-gap: 2px;
   --lumaui-message-run-wider-slack: 3px;
+  --lumaui-shell-material-pop-blur: 28px;
+  --lumaui-shell-material-pop-saturate-scale: 1.5;
   --lumaui-inset-padding: 8px;
   --lumaui-inset-radius: 20px;
   --lumaui-inset-card-padding: 16px;
