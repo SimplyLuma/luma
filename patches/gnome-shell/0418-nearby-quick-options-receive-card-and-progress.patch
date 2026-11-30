@@ -42,10 +42,11 @@ Nothing shows until org.projectluma.Nearby1.Hand is on the session bus.
  .../luma-nearby-user-round-symbolic.svg       |   5 +
  data/theme/luma-nearby.css                    |  77 ++
  js/js-resources.gresource.xml                 |   1 +
- js/ui/lumaNearby.js                           | 994 ++++++++++++++++++
+ js/ui/lumaNearby.js                           | 998 ++++++++++++++++++
+ js/ui/lumaNotificationBeacon.js               |   5 +
  js/ui/main.js                                 |  12 +
  js/ui/quickSettings.js                        |   9 +
- 10 files changed, 1113 insertions(+)
+ 11 files changed, 1122 insertions(+)
  create mode 100644 data/icons/scalable/status/luma-nearby-ban-symbolic.svg
  create mode 100644 data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg
  create mode 100644 data/icons/scalable/status/luma-nearby-user-round-symbolic.svg
@@ -209,10 +210,10 @@ index 6aa14a2..2b06e0b 100644
      <file>ui/lumaConnectSyncRestore.js</file>
 diff --git a/js/ui/lumaNearby.js b/js/ui/lumaNearby.js
 new file mode 100644
-index 0000000..3ce3a0e
+index 0000000..970a4fe
 --- /dev/null
 +++ b/js/ui/lumaNearby.js
-@@ -0,0 +1,994 @@
+@@ -0,0 +1,998 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +//
 +// Nearby (ADR-059, working name Hand): the Shell's side of sending to and
@@ -1009,8 +1010,12 @@ index 0000000..3ce3a0e
 +    update(t) {
 +        const text = this._nearby.progressText(t);
 +        this.text.text = text;
-+        // A fixed slot (luma-nearby.css): the lip sizes the pill once, when it is shown.
-+        this.left.text = timeLeft(t.left);
++        const left = timeLeft(t.left);
++        const resized = left.length !== this.left.text.length || text !== this._text;
++        this._text = text;
++        this.left.text = left;
++        // The lip sizes the pill to its natural width: ask again when that changes.
++        if (resized) peekNotificationLip()?.statusResized?.();
 +        this.ring.fraction = t.total ? t.done / t.total : 0;
 +        this.actor.accessible_name = this.left.text ? `${text}, ${this.left.text}` : text;
 +    }
@@ -1207,6 +1212,22 @@ index 0000000..3ce3a0e
 +        this.quickSettingsItems.push(new NearbyToggle(nearby));
 +    }
 +});
+diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
+index 2c264bc..ad30312 100644
+--- a/js/ui/lumaNotificationBeacon.js
++++ b/js/ui/lumaNotificationBeacon.js
+@@ -365,6 +365,11 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+         this._statusChild = null;
+         this._render();
+     }
++    // The shown status changed its natural size (new words, time left):
++    // measure it again, outside the layout pass.
++    statusResized() {
++        if (this._statusShown && this._state === 'pill') this._queuePlace();
++    }
+     get _statusShown() {
+         return !!this._statusChild && this._surface.child === this._statusChild;
+     }
 diff --git a/js/ui/main.js b/js/ui/main.js
 index d4fbcd8..588af6f 100644
 --- a/js/ui/main.js
