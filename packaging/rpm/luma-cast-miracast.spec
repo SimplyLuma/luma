@@ -29,7 +29,12 @@ BuildRequires:  pkgconfig(json-glib-1.0)
 BuildRequires:  systemd-rpm-macros
 
 # Only useful as a luma-cast backend; the core activates it over D-Bus.
-Requires:       luma-cast
+# The routes need the core's route `endpoint` key.
+Requires:       luma-cast >= 0.1.0-@RELEASE:luma-cast@
+# The Beam routes (miracast, ms-mice) are served through the core by luma_cast_backend.coreroute
+Requires:       python3
+Requires:       python3-gobject-base
+Requires:       luma-cast-backend-common >= 0.1.0-@RELEASE:luma-cast-dlna@
 Supplements:    luma-cast
 Enhances:       luma-cast
 # RTSP server, RTP, MPEG-TS muxing and H.264 parsing
@@ -55,7 +60,8 @@ luma-cast-miracast lets Luma Cast show a screen on Miracast receivers, both
 over Wi-Fi Direct (through NetworkManager) and over the local network with
 Microsoft's Miracast over Infrastructure (MS-MICE). It is built on the Wi-Fi
 Display stack of GNOME Network Displays and runs as its own process, activated
-by the luma-cast service.
+by the luma-cast service. It also serves luma-nearbyd as the Beam routes
+miracast and ms-mice, through the luma-cast core.
 
 %prep
 %autosetup -n %{name}-%{version}
@@ -68,6 +74,22 @@ by the luma-cast service.
 %meson_install
 install -Dpm0644 gnd/README.md %{buildroot}%{_docdir}/%{name}/GND-README.md
 install -Dpm0644 gnd/MODIFICATIONS.md %{buildroot}%{_docdir}/%{name}/GND-MODIFICATIONS.md
+# Beam routes (docs/beam/routes.md). The backend answers only the luma-cast core,
+# so each route is a small process that casts through the core.
+for route in miracast ms-mice; do
+  cat > %{buildroot}%{_libexecdir}/luma-cast/luma-cast-route-$route <<EOS
+#!/usr/bin/python3 -sP
+import sys
+from luma_cast_backend.coreroute import main
+sys.exit(main(backend="miracast", protocol="$route"))
+EOS
+  chmod 0755 %{buildroot}%{_libexecdir}/luma-cast/luma-cast-route-$route
+  install -Dpm0644 data/$route.route %{buildroot}%{_datadir}/luma-nearbyd/routes/$route.route
+  install -Dpm0644 data/org.projectluma.Beam1.Route.$route.service \
+      %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Beam1.Route.$route.service
+  install -Dpm0644 data/luma-nearby-route-$route.service \
+      %{buildroot}%{_userunitdir}/luma-nearby-route-$route.service
+done
 
 %check
 %{buildroot}%{_libexecdir}/luma-cast/luma-cast-miracast --version
@@ -85,8 +107,22 @@ install -Dpm0644 gnd/MODIFICATIONS.md %{buildroot}%{_docdir}/%{name}/GND-MODIFIC
 %{_datadir}/dbus-1/services/org.projectluma.Cast1.Backend.Miracast.service
 %{_userunitdir}/luma-cast-backend-miracast.service
 %{_prefix}/lib/firewalld/zones/Luma-WiFi-Display.xml
+%{_libexecdir}/luma-cast/luma-cast-route-miracast
+%{_libexecdir}/luma-cast/luma-cast-route-ms-mice
+%{_datadir}/dbus-1/services/org.projectluma.Beam1.Route.miracast.service
+%{_datadir}/dbus-1/services/org.projectluma.Beam1.Route.ms-mice.service
+%{_userunitdir}/luma-nearby-route-miracast.service
+%{_userunitdir}/luma-nearby-route-ms-mice.service
+%dir %{_datadir}/luma-nearbyd
+%dir %{_datadir}/luma-nearbyd/routes
+%{_datadir}/luma-nearbyd/routes/miracast.route
+%{_datadir}/luma-nearbyd/routes/ms-mice.route
 
 %changelog
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Serve luma-nearbyd as the Beam routes miracast and ms-mice, through the
+  luma-cast core (luma_cast_backend.coreroute)
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
 - aarch64: no gstreamer1-plugins-bad-free-extras recommendation; it conflicts
   with the Raspberry Pi 5 bad-free override
