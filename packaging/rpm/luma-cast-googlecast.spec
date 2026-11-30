@@ -17,7 +17,7 @@
 
 Name:           luma-cast-googlecast
 Version:        0.1.0
-Release:        1.luma.4%{?dist}
+Release:        1.luma.5%{?dist}
 Summary:        Google Cast backend for Luma Cast
 # Luma code: MPL-2.0. Open Screen: BSD-3-Clause. Bundled in the sender binary:
 # abseil (Apache-2.0), BoringSSL (OpenSSL AND SSLeay AND ISC AND MIT AND BSD-3-Clause),
@@ -33,9 +33,9 @@ BuildRequires:  python3-devel
 BuildRequires:  python3-gobject
 BuildRequires:  systemd-rpm-macros
 # The backend is built on the shared helper; %check imports it.
-BuildRequires:  luma-cast-backend-common >= 0.1.0-@RELEASE:luma-cast-dlna@
+BuildRequires:  luma-cast-backend-common >= 0.1.0-1.luma.3
 Requires:       luma-cast >= 0.1.0-1.luma.2
-Requires:       luma-cast-backend-common >= 0.1.0-@RELEASE:luma-cast-dlna@
+Requires:       luma-cast-backend-common >= 0.1.0-1.luma.3
 Requires:       python3-gobject
 Requires:       python3-zeroconf
 # The sender is statically linked apart from glibc and libgcc.
@@ -104,7 +104,7 @@ sender/luma-cast-googlecast-sender --help 2>&1 | grep -q "usage: luma-cast-googl
 %{_datadir}/luma-nearbyd/routes/googlecast.route
 
 %changelog
-* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.5
 - Probe answers use the Beam route capability keys
 - Serve luma-nearbyd as the googlecast Beam route
 

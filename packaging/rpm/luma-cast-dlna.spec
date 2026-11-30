@@ -3,7 +3,7 @@
 
 Name:           luma-cast-dlna
 Version:        0.1.0
-Release:        1.luma.2%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        DLNA fallback backend for Luma Cast
 
 # Luma-original OS service code (ADR-034). gmrender-resurrect is used only as
@@ -120,7 +120,7 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -m pytest -q -p no:cachepro
 %{python3_sitelib}/luma_cast_backend/
 
 %changelog
-* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.3
 - luma-cast-backend-common: Probe() support for capability probes (on_probe,
   timeout, probe-ms) and netprobe (HTTP, SSDP helpers)
 - Probe a DLNA renderer: description, GetProtocolInfo sink list, audio codecs
