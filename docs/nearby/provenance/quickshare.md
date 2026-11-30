@@ -48,15 +48,25 @@ whole Luma diff:
 - Report a send that fails to connect or breaks (also before the handshake ends) and a dropped incoming transfer as
   `Disconnected` under its transfer id and direction; upstream logged these without telling the front end.
 - `build.rs`: drop the TypeScript `bindings/index.ts` generation (wrote into the source tree).
-- Remove the demo `core_bin`. Built with `default-features = false`: no BLE (BlueZ over D-Bus is outside the
-  bridge sandbox), so reach is LAN mDNS (`_FC9F5ED42C8A._tcp`) only.
+- Remove the demo `core_bin`. Built with `default-features = false`: rqs_lib's BLE code (bluer, btleplug and a
+  vendored libdbus) is not compiled; discovery is LAN mDNS (`_FC9F5ED42C8A._tcp`).
 - Drop the `sys_metrics` git dependency (AGPL-3.0, used only for the hostname): the hostname is read from
   `/proc/sys/kernel/hostname`. The aarch64-only `dbus` (vendored libdbus) dependency is now part of the
   `experimental` (BLE) feature, so the bridge links no C library from it.
 
+## BLE fast-init (src/ble.rs)
+
+While the bridge discovers, it registers one BlueZ `org.bluez.LEAdvertisement1` (type broadcast, service data under
+UUID 0xFE2C) over the system bus with zbus (MIT), and unregisters it when discovery stops. It uses the first powered
+adapter and never powers one on. This replaces rqs_lib's `hdl/blea.rs` (bluer) and sends the same 24 service-data
+bytes, taken from that file (GPL-3.0; this bridge is GPL-3.0-or-later), which reproduces what an Android phone
+broadcasts while its share sheet looks for receivers. The frame is fixed: it carries no device identity, key or
+secret, and no Google code is involved.
+rqs_lib's BLE listener (`hdl/ble.rs`, which notices Android phones that are sharing) is not ported.
+
 ## Limits
 
-- LAN only: no BLE advertisement, no Wi-Fi Direct or hotspot upgrade yet. Android devices must be on the same
+- No Wi-Fi Direct or hotspot upgrade yet; BLE only wakes Android receivers (transfers stay on the LAN). Android devices must be on the same
   network with Quick Share visibility set to Everyone (or the Luma device sharing to them).
 - Sending text is not supported (rqs_lib sends files only); the bridge answers such a send with `failed`.
 - rqs_lib keys discovered peers by `ip:port` and gives incoming offers no endpoint id, so peer ids are
