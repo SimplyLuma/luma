@@ -17,14 +17,14 @@ BuildRequires:  python3-pytest
 BuildRequires:  python3-gobject-base
 BuildRequires:  systemd-rpm-macros
 # %check imports luma_cast_backend
-BuildRequires:  luma-cast-backend-common >= 0.1.0-@RELEASE:luma-cast-dlna@
+BuildRequires:  luma-cast-backend-common >= 0.1.0-1.luma.3
 
 Requires:       luma-cast
 Supplements:    luma-cast
 Enhances:       luma-cast
 Requires:       python3
 Requires:       python3-gobject-base
-Requires:       luma-cast-backend-common >= 0.1.0-@RELEASE:luma-cast-dlna@
+Requires:       luma-cast-backend-common >= 0.1.0-1.luma.3
 
 %description
 The DIAL backend for Luma Cast. It finds Fire TV devices and other DIAL
