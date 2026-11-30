@@ -3,7 +3,7 @@
 
 Name:           luma-beam-in
 Version:        0.1.0
-Release:        1.luma.3%{?dist}
+Release:        1.luma.4%{?dist}
 Summary:        Beam cast-in bridges: receive from other ecosystems
 
 # Luma-original runtime (ADR-060 section 3, In). The bridges run third-party
@@ -159,7 +159,7 @@ done
 %{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@spotify.service
 
 %changelog
-* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.4
 - Spotify Connect bridge (librespot).
 - Bridge unit: bind the Wayland, PipeWire and pulse sockets and the receiver
   settings back in under ProtectHome=tmpfs; runtime directory for state.
