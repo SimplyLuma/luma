@@ -574,3 +574,11 @@ dropped. A click on a stale Bluetooth command with a refresh pending renders
 first; a retained, unchanged row then acts, a changed or detached row stays
 inert. Test: `luma-settings-live-bluetooth` (the test now waits on owner
 readback and leaves run-queue wait out of its main-loop gap checks).
+
+`0125-lumaui-appearance-measure-without-width.patch`: asked for a height with
+no width, the phone Light/Dark previews and the wallpaper grid answered with
+their natural-width height as the minimum, above what a phone-width column
+asks, so every fresh render of Appearance at phone width logged GTK
+min-over-natural layout warnings. They now answer the height at the minimum
+width as the minimum. Test: `/settings/view/live-handheld-wallpaper` (a pick
+redraws Appearance at phone width with warnings fatal).
