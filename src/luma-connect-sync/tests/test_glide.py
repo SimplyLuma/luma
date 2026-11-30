@@ -9,7 +9,7 @@ from pathlib import Path
 
 from test_sync import Base
 
-from luma_connect_sync import camera, glide
+from luma_connect_sync import camera, glide, hop
 from luma_connect_sync.crypto import CryptoError, unb64
 
 KEY = bytes(range(32))
@@ -47,6 +47,22 @@ class GlideZone(Base):
         stored = json.dumps(self.fake.__dict__, default=str)
         self.assertNotIn("192.0.2.10", stored)
         self.assertNotIn(KEY.hex(), stored)
+
+    def test_hop_zone_is_separate(self) -> None:
+        for d in (self.dell, self.surface):
+            d.hop = hop.Hop(d.engine, d.account, d.hub.device, d.glide.devices, networks=d.glide.networks)
+        self.assertEqual(self.surface.hop.publish(47130, KEY), "published")
+        peers = self.dell.hop.peers()
+        self.assertEqual([(p["device"], p["port"], unb64(p["key"])) for p in peers], [(self.surface.hub.device, 47130, KEY)])
+        self.assertEqual(self.dell.glide.peers(), [], "a Hop offer is not a Glide offer")
+        # A Glide record copied into the hop zone does not open there (domain separation).
+        payload = {"device": self.surface.hub.device, "name": "Surface", "class": "computer", "addresses": [], "port": 1, "key": "AA=="}
+        record = self._record(self.surface, payload)
+        with self.assertRaises(CryptoError):
+            glide.unseal(record, glide.offer_name(self.surface.hub.device), account=self.dell.account.account, reader=self.dell.hub.device,
+                         private=self.dell.account.keys().box, members=self.dell.account.members(), domain=hop.Hop.DOMAIN)
+        self.surface.hop.withdraw()
+        self.assertEqual(self.dell.hop.peers(), [])
 
     def test_withdraw(self) -> None:
         self.surface.glide.publish(47120, KEY)
