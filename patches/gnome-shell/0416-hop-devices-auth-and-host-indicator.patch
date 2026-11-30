@@ -30,14 +30,14 @@ Without luma-hop on the bus nothing changes: no Devices pill, no Hop
 in, no indicator.
 ---
  data/gnome-shell-theme.gresource.xml |   1 +
- data/theme/luma-hop.css              | 102 +++
+ data/theme/luma-hop.css              | 107 +++
  js/js-resources.gresource.xml        |   2 +
  js/ui/lumaGlide.js                   | 117 +++-
  js/ui/lumaHop.js                     | 918 +++++++++++++++++++++++++++
  js/ui/lumaHopAuth.js                 | 346 ++++++++++
  js/ui/lumaNotificationBeacon.js      |  16 +-
  js/ui/main.js                        |  13 +
- 8 files changed, 1501 insertions(+), 14 deletions(-)
+ 8 files changed, 1506 insertions(+), 14 deletions(-)
  create mode 100644 data/theme/luma-hop.css
  create mode 100644 js/ui/lumaHop.js
  create mode 100644 js/ui/lumaHopAuth.js
@@ -59,7 +59,7 @@ new file mode 100644
 index 0000000..cde8177
 --- /dev/null
 +++ b/data/theme/luma-hop.css
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,107 @@
 +/* Hop (working name): Quick Options › Devices, Hop in on Glide's card, the
 + * authentication box. Logical pixels. Design Center mockups/hop/ (hop.css).
 + * The host indicator wears Glide's session pill, card and tab (luma-glide.css). */
@@ -91,14 +91,19 @@ index 0000000..cde8177
 +.luma-hop-verb:hover, .luma-hop-verb:focus { background-color: rgba(255,255,255,.14); }
 +.luma-hop-verb-box { spacing: 6px; }
 +.luma-hop-verb-icon { icon-size: 15px; }
-+.luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #3a84ca; }
-+.luma-hop-verb.luma-hop-key:hover, .luma-hop-verb.luma-hop-key:focus { background-color: #4a91d4; }
++/* The key is the panel's primary (luma-cast.css .luma-cast-primary). */
++.luma-hop-verb.luma-hop-key { color: #242a30; background-color: #e6e9eb; }
++.luma-hop-verb.luma-hop-key:hover, .luma-hop-verb.luma-hop-key:focus { background-color: #ffffff; }
 +.luma-surface-light .luma-hop-verb, .luma-surface-glass .luma-hop-verb,
 +.luma-surface-frost .luma-hop-verb { color: #1d1f23; background-color: rgba(20,22,26,.07); }
 +.luma-surface-light .luma-hop-verb:hover, .luma-surface-glass .luma-hop-verb:hover,
 +.luma-surface-frost .luma-hop-verb:hover { background-color: rgba(20,22,26,.11); }
 +.luma-surface-light .luma-hop-verb.luma-hop-key, .luma-surface-glass .luma-hop-verb.luma-hop-key,
-+.luma-surface-frost .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #3a84ca; }
++.luma-surface-frost .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #31373e; }
++.luma-surface-light .luma-hop-verb.luma-hop-key:hover, .luma-surface-glass .luma-hop-verb.luma-hop-key:hover,
++.luma-surface-frost .luma-hop-verb.luma-hop-key:hover, .luma-surface-light .luma-hop-verb.luma-hop-key:focus,
++.luma-surface-glass .luma-hop-verb.luma-hop-key:focus,
++.luma-surface-frost .luma-hop-verb.luma-hop-key:focus { background-color: #252a30; }
 +
 +/* Phone: the page is the drawer; rows 52 tall, verbs 44 (Beam's phone drawer). */
 +.lumaui-compact-options .luma-hop-verbs-item { padding: 4px 10px 10px; border-radius: 0 0 16px 16px; }
