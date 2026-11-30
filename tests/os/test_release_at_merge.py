@@ -185,6 +185,23 @@ class Pending(unittest.TestCase):
                                      'src/luma-foo/foo.py': 'three\n'})
         self.assertEqual(pr.pending(self.repo.root, self.base, 'HEAD'), {})
 
+    def test_script_copying_part_of_a_folder_owns_that_part(self):
+        bar = FOO_SPEC.replace('luma-foo', 'luma-foo-bar')
+        self.repo.commit('bar', {
+            'packaging/rpm/luma-foo-bar.spec': bar,
+            'scripts/packages/build-luma-foo-bar.sh':
+                'name=luma-foo-bar\nspec="$repo_root/packaging/rpm/$name.spec"\ncp -R "$repo_root/src/luma-foo/backends/bar" x\n',
+            'src/luma-foo/backends/bar/bar.py': 'one\n',
+            'scripts/packages/build-luma-foo.sh':
+                'cp "$repo_root/src/luma-foo/foo.py" x\ncp "$repo_root/packaging/rpm/luma-foo.spec" y\n',
+        })
+        base = self.repo.git('rev-parse', 'HEAD')
+        self.repo.commit('bar code', {'src/luma-foo/backends/bar/bar.py': 'two\n'})
+        self.assertEqual(list(pr.pending(self.repo.root, base, 'HEAD')), ['luma-foo-bar'])
+        base = self.repo.git('rev-parse', 'HEAD')
+        self.repo.commit('foo code', {'src/luma-foo/foo.py': 'two\n'})
+        self.assertEqual(list(pr.pending(self.repo.root, base, 'HEAD')), ['luma-foo'])
+
     def test_spec_edit_other_than_release_is_a_source_change(self):
         self.repo.commit('spec', {'packaging/rpm/luma-foo.spec': FOO_SPEC.replace('Summary:        Foo\n', 'Summary:        Foo!\n', 1)})
         self.assertEqual(list(pr.pending(self.repo.root, self.base, 'HEAD')), ['luma-foo'])
