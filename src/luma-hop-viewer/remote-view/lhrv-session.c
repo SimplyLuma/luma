@@ -95,7 +95,8 @@ struct _LhrvSession {
   DispClientContext *disp;
   gboolean disp_ready;
   CliprdrClientContext *cliprdr;
-  gboolean clip_ready, clip_enabled, clip_huge;
+  gboolean clip_ready, clip_enabled;
+  guint32 clip_server_flags; /* the host's general capability flags */
   GArray *local_ids;
   GQueue fetches;   /* pending remote data requests: (serial << 32 | format id) as guint64* */
   gboolean fetch_outstanding;
@@ -624,9 +625,13 @@ clip_send_format_list (LhrvSession *s)
     for (guint i = 0; i < s->local_ids->len && n < G_N_ELEMENTS (fmts); i++)
       {
         guint32 id = g_array_index (s->local_ids, guint32, i);
-        const char *name = id == LHRV_CF_HTML ? LHRV_NAME_HTML : id == LHRV_CF_PNG ? LHRV_NAME_PNG : NULL;
-        fmts[n++] = (CLIPRDR_FORMAT) { id, (char *) name };
+        fmts[n++] = (CLIPRDR_FORMAT) { id, (char *) lhrv_clip_format_name (id) };
       }
+  GString *log = g_string_new (NULL);
+  for (UINT32 i = 0; i < n; i++)
+    g_string_append_printf (log, " %u:%s", fmts[i].formatId, fmts[i].formatName ? fmts[i].formatName : "");
+  g_debug ("clipboard: our format list%s", log->str);
+  g_string_free (log, TRUE);
   CLIPRDR_FORMAT_LIST list = { 0 };
   list.common.msgType = CB_FORMAT_LIST;
   list.numFormats = n;
@@ -642,8 +647,7 @@ clip_server_caps (CliprdrClientContext *c, const CLIPRDR_CAPABILITIES *caps)
     {
       const CLIPRDR_CAPABILITY_SET *set = &caps->capabilitySets[i];
       if (set->capabilitySetType == CB_CAPSTYPE_GENERAL)
-        s->clip_huge = (((const CLIPRDR_GENERAL_CAPABILITY_SET *) set)->generalFlags &
-                        CB_HUGE_FILE_SUPPORT_ENABLED) != 0;
+        s->clip_server_flags = ((const CLIPRDR_GENERAL_CAPABILITY_SET *) set)->generalFlags;
     }
   return CHANNEL_RC_OK;
 }
@@ -688,6 +692,7 @@ clip_server_format_list (CliprdrClientContext *c, const CLIPRDR_FORMAT_LIST *lis
   for (UINT32 i = 0; i < list->numFormats; i++)
     {
       LhrvFormat f = { list->formats[i].formatId, g_strdup (list->formats[i].formatName) };
+      g_debug ("clipboard: host format %u:%s", f.id, f.name ? f.name : "");
       g_array_append_val (fmts, f);
     }
   LhrvEvent ev = { .type = LHRV_EV_CLIP_FORMATS, .formats = fmts };
@@ -739,7 +744,8 @@ clip_respond_files (LhrvSession *s)
       fd[i].nFileSizeLow = e->dir ? 0 : (DWORD) e->size;
       (void) ConvertUtf8ToWChar (e->name, fd[i].cFileName, G_N_ELEMENTS (fd[i].cFileName));
     }
-  UINT rc = cliprdr_serialize_file_list_ex (s->clip_huge ? CB_HUGE_FILE_SUPPORT_ENABLED : 0, fd, n, &out, &out_len);
+  UINT rc = cliprdr_serialize_file_list_ex (lhrv_clip_file_list_flags (s->clip_server_flags), fd, n, &out,
+                                            &out_len);
   g_free (fd);
   clip_respond (s, rc == CHANNEL_RC_OK ? out : NULL, out_len);
   free (out);
@@ -1227,7 +1233,14 @@ run_cmd (LhrvSession *s, Cmd *c)
       break;
     case CMD_CLIP_ENABLE:
       s->clip_enabled = c->a;
-      clip_send_format_list (s); /* off: an empty list, so the host stops pasting from us */
+      if (!s->clip_enabled)
+        {
+          /* off: an empty list, so the host stops pasting from us; what we offered before is gone */
+          g_clear_pointer (&s->local_ids, g_array_unref);
+          clip_send_format_list (s);
+        }
+      /* on: the view offers what its clipboard holds now (a stale list would have the host ask for formats we no
+       * longer hold) */
       break;
     case CMD_CLIP_FORMATS:
       g_clear_pointer (&s->local_ids, g_array_unref);
