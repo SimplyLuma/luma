@@ -221,6 +221,16 @@ static void test_tv_fullscreen(void) {
   g_assert_cmpint(abs(gtk_widget_get_margin_bottom(widget) - (int)(LUMA_UI_TV_ACTION_BAR_BOTTOM * unit + 0.5)), <=, 1);
   /* a toast rises above the bar */
   g_assert_cmpint(luma_tv_action_bar_toast_bottom(window), >, (int)(LUMA_UI_TV_ACTION_BAR_HEIGHT * unit));
+  /* no frame: the window is a full-screen activity, its island edge to edge on black, the toast the TV's */
+  g_assert_true(gtk_widget_has_css_class(window, "lumaui-tv-frameless"));
+  GtkWidget *island = gtk_widget_get_ancestor(widget, LUMA_TYPE_ISLAND);
+  g_assert_cmpint(gtk_widget_get_width(island), ==, gtk_widget_get_width(window));
+  LumaToast *toast = luma_toast_show(gtk_widget_get_parent(widget), "Back opens Hop’s bar", "remote");
+  g_assert_nonnull(toast);
+  spin(100);
+  gtk_widget_measure(GTK_WIDGET(toast), GTK_ORIENTATION_VERTICAL, -1, &min, &nat, NULL, NULL);
+  g_assert_cmpint(min, >=, (int)(76 * unit) - 1);
+  luma_toast_dismiss(toast);
 
   /* the remote's arrows (GTK's directional focus): left to right */
   g_assert_true(gtk_widget_grab_focus(resume));

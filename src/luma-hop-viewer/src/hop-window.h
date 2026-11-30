@@ -22,4 +22,9 @@ GtkWindow *hop_window_new_fixture(GtkApplication *app, const char *fixture_path,
 const char *hop_window_get_session_id(GtkWindow *window);
 HopUiState hop_window_get_state(GtkWindow *window);
 
+/* TV posture, for tests: a key from the remote as the window's capture phase sees it (TRUE when Hop took it), and
+ * where the remote has put the pointer (in the remote view; FALSE before it moved). */
+gboolean hop_window_tv_key(GtkWindow *window, guint keyval, gboolean down);
+gboolean hop_window_get_tv_pointer(GtkWindow *window, double *x, double *y);
+
 G_END_DECLS

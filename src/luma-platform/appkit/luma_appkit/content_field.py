@@ -62,7 +62,7 @@ class TextField(Gtk.Box):
         self.entry = Gtk.Entry(text=value, input_purpose=FIELD_PURPOSES[purpose],
                                visibility=purpose not in ("password", "pin"))
         if purpose in ("password", "pin"):
-            self.entry.set_invisible_char(0x2022)  # the kit's dots (v70 "••••"), as the C field
+            self.entry.set_invisible_char("\u2022")  # the kit's dots (v70 "••••"), as the C field
         if placeholder:
             self.entry.set_placeholder_text(placeholder)
         self.entry.add_css_class("lumaui-field-well")

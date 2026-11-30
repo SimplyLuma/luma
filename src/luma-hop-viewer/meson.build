@@ -38,6 +38,11 @@ test('hop-window', executable('test-window', 'tests/test-window.c', 'src/hop-win
   env: {'LUMA_HOP_VIEWER_FIXTURE': meson.current_source_dir() / 'tests/fixtures/hop-viewer.json',
         'LUMA_PRESENTATION_MODE': 'windowed', 'GSK_RENDERER': 'cairo'},
   suite: 'viewer', timeout: 120)
+test('hop-tv', executable('test-tv', 'tests/test-tv.c', 'src/hop-window.c', hop_resources,
+    dependencies: viewer_deps),
+  env: {'LUMA_HOP_VIEWER_FIXTURE': meson.current_source_dir() / 'tests/fixtures/hop-viewer.json',
+        'LUMA_POSTURE': 'tv', 'GSK_RENDERER': 'cairo'},
+  suite: 'viewer', timeout: 120)
 hop_viewer_exe = executable('luma-hop-viewer', 'src/main.c', 'src/hop-window.c', hop_resources,
   dependencies: viewer_deps,
   c_args: ['-DG_LOG_DOMAIN="luma-hop-viewer"'],

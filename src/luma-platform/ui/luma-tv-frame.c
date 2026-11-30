@@ -318,6 +318,16 @@ typedef struct {
   guint restore_id;
 } TvFrame;
 
+/* the toast: the shared TV toast (tv/toast.js): bar material, 76 tall, one thing said (the frame's sheet and a
+ * frameless TV window's) */
+#define TV_TOAST_SHEET \
+"window.lumaui-tv .lumaui-toast { min-height: 76tv; padding: 12tv 30tv 12tv 16tv; border-radius: 28tv; border: none; border-spacing: 18tv;\n" \
+"  background-color: rgba(44, 46, 52, 0.94); background-image: none; color: @ink@;\n" \
+"  box-shadow: inset 0 1.5tv 0 @bar_glint@, 0 0 0 1.5tv @bar_rim@, 0 18tv 44tv -10tv @bar_drop@; }\n" \
+"window.lumaui-tv .lumaui-toast .lumaui-toast-text, window.lumaui-tv .lumaui-toast label { font-family: Figtree, sans-serif; font-size: 25tv; font-weight: 650; color: @ink@; }\n" \
+"window.lumaui-tv .lumaui-toast .lumaui-toast-icon { min-width: 52tv; min-height: 52tv; border-radius: 16tv; -gtk-icon-size: 28tv;\n" \
+"  background-color: alpha(white, 0.08); color: @ink@; }\n"
+
 static const char *const tv_sheet =
 "window.lumaui-tv { background-color: #05060a; color: @ink@; }\n"
 "window.lumaui-tv .luma-window-toolbar-view, window.lumaui-tv .luma-native-work-surface,\n"
@@ -715,13 +725,7 @@ static const char *const tv_sheet =
 "  box-shadow: 0 0 0 4tv white, 0 3tv 10tv @key_drop@; }\n"
 ".lumaui-tv-frame > .luma-island .lumaui-part-row button:focus-visible switch,\n"
 ".lumaui-tv-frame > .luma-island button.lumaui-part-row:focus-visible switch { box-shadow: none; }\n"
-/* the toast: the shared TV toast (tv/toast.js): bar material, 76 tall, one thing said */
-"window.lumaui-tv .lumaui-toast { min-height: 76tv; padding: 12tv 30tv 12tv 16tv; border-radius: 28tv; border: none; border-spacing: 18tv;\n"
-"  background-color: rgba(44, 46, 52, 0.94); background-image: none; color: @ink@;\n"
-"  box-shadow: inset 0 1.5tv 0 @bar_glint@, 0 0 0 1.5tv @bar_rim@, 0 18tv 44tv -10tv @bar_drop@; }\n"
-"window.lumaui-tv .lumaui-toast .lumaui-toast-text, window.lumaui-tv .lumaui-toast label { font-family: Figtree, sans-serif; font-size: 25tv; font-weight: 650; color: @ink@; }\n"
-"window.lumaui-tv .lumaui-toast .lumaui-toast-icon { min-width: 52tv; min-height: 52tv; border-radius: 16tv; -gtk-icon-size: 28tv;\n"
-"  background-color: alpha(white, 0.08); color: @ink@; }\n"
+TV_TOAST_SHEET
 /* a question over the page (LumaUI's dialog, libadwaita's dialogs): a TV sheet, TV type and buttons */
 "window.lumaui-tv .lumaui-dialog, window.lumaui-tv dialog > .dialog-contents, window.lumaui-tv dialog.alert > widget {\n"
 "  min-width: 760tv; padding: 40tv; border-radius: 36tv; border: none; border-spacing: 18tv;\n"
@@ -3221,6 +3225,8 @@ static void leave(TvFrame *f) {
   gtk_widget_remove_css_class(f->frame, "lumaui-tv-solo");
 }
 
+static void frameless_set(GtkWindow *window, gboolean on);
+
 static void frame_free(TvFrame *f) {
   g_clear_handle_id(&f->restore_id, g_source_remove);
   if (f->active && f->window != NULL) {
@@ -3258,8 +3264,12 @@ void luma_tv_frame_attach(GtkWindow *window, GtkWidget *content, GtkWidget *fram
   if (old != NULL && old->active)
     leave(old);
   g_object_set_data(G_OBJECT(window), "luma-tv-frame", NULL);
-  if (sidebar == NULL)
-    return; /* no sidebar, no island: the window's TV treatment is the title row's alone */
+  if (sidebar == NULL) {
+    /* no sidebar: no frame; on a TV the window is a full-screen activity (frameless_sheet) */
+    frameless_set(window, gtk_widget_has_css_class(GTK_WIDGET(window), "lumaui-tv"));
+    return;
+  }
+  frameless_set(window, FALSE);
   TvFrame *f = g_new0(TvFrame, 1);
   f->path = g_array_new(FALSE, FALSE, sizeof(int));
   f->window = window;
@@ -3277,9 +3287,84 @@ void luma_tv_frame_attach(GtkWindow *window, GtkWidget *content, GtkWidget *fram
   g_object_set_data_full(G_OBJECT(window), "luma-tv-frame", f, (GDestroyNotify)frame_free);
 }
 
+/* ── a TV window without the frame (no sidebar: a full-screen activity, Hop's remote screen) ──
+ * The room's black edge to edge, no window gutter or island card, and the shared TV toast: one provider per display at
+ * the newest such window's TV unit, followed as its surface is laid out (as luma-tv-action-bar.c's own sheet). */
+static const char *const frameless_sheet =
+"window.lumaui-tv.lumaui-tv-frameless { background-color: #000; color: @ink@; }\n"
+"window.lumaui-tv.lumaui-tv-frameless .luma-window-toolbar-view, window.lumaui-tv.lumaui-tv-frameless .luma-native-work-surface,\n"
+"window.lumaui-tv.lumaui-tv-frameless .luma-window-body, window.lumaui-tv.lumaui-tv-frameless .luma-island {\n"
+"  background: none; box-shadow: none; border: none; border-radius: 0; padding: 0; margin: 0; }\n"
+TV_TOAST_SHEET;
+
+typedef struct {
+  GtkCssProvider *provider;
+  double unit;
+} FramelessStyle;
+
+static void frameless_restyle(GtkWindow *window) {
+  if (!gtk_widget_has_css_class(GTK_WIDGET(window), "lumaui-tv-frameless"))
+    return;
+  double unit = luma_ui_tv_unit(gtk_widget_get_width(GTK_WIDGET(window)), gtk_widget_get_height(GTK_WIDGET(window)));
+  if (unit <= 0)
+    return;
+  GdkDisplay *display = gtk_widget_get_display(GTK_WIDGET(window));
+  FramelessStyle *style = g_object_get_data(G_OBJECT(display), "lumaui-tv-frameless-style");
+  if (style == NULL) {
+    style = g_new0(FramelessStyle, 1);
+    style->provider = gtk_css_provider_new();
+    /* over an app's own user-level rules, as the frame's sheet */
+    gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(style->provider),
+                                               GTK_STYLE_PROVIDER_PRIORITY_USER + 10U);
+    g_object_set_data(G_OBJECT(display), "lumaui-tv-frameless-style", style);
+  }
+  if (style->unit == unit)
+    return;
+  style->unit = unit;
+  g_autofree char *css = luma_tv_sheet_css(frameless_sheet, unit, FALSE);
+  gtk_css_provider_load_from_string(style->provider, css);
+}
+
+static gboolean frameless_idle(gpointer data) {
+  GtkWindow *window = data;
+  g_object_set_data(G_OBJECT(window), "lumaui-tv-frameless-idle", NULL);
+  frameless_restyle(window);
+  g_object_unref(window);
+  return G_SOURCE_REMOVE;
+}
+
+static void frameless_layout(GdkSurface *surface, int width, int height, GtkWindow *window) {
+  (void)surface; (void)width; (void)height;
+  if (g_object_get_data(G_OBJECT(window), "lumaui-tv-frameless-idle") != NULL)
+    return;
+  g_object_set_data(G_OBJECT(window), "lumaui-tv-frameless-idle", GINT_TO_POINTER(1));
+  g_idle_add(frameless_idle, g_object_ref(window)); /* not inside the layout pass */
+}
+
+static void frameless_realize(GtkWidget *window) {
+  GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(window));
+  if (surface != NULL)
+    g_signal_connect_object(surface, "layout", G_CALLBACK(frameless_layout), window, 0);
+  frameless_restyle(GTK_WINDOW(window));
+}
+
+static void frameless_set(GtkWindow *window, gboolean on) {
+  luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-tv-frameless", on);
+  if (!on || g_object_get_data(G_OBJECT(window), "lumaui-tv-frameless-hooked") != NULL)
+    return;
+  g_object_set_data(G_OBJECT(window), "lumaui-tv-frameless-hooked", GINT_TO_POINTER(1));
+  g_signal_connect(window, "realize", G_CALLBACK(frameless_realize), NULL);
+  if (gtk_widget_get_realized(GTK_WIDGET(window)))
+    frameless_realize(GTK_WIDGET(window));
+}
+
 void luma_tv_frame_set_active(GtkWindow *window, gboolean tv) {
   TvFrame *f = g_object_get_data(G_OBJECT(window), "luma-tv-frame");
-  if (f == NULL || f->active == tv)
+  if (f == NULL) {
+    frameless_set(window, tv);
+    return;
+  }
+  if (f->active == tv)
     return;
   if (tv) enter(f);
   else leave(f);

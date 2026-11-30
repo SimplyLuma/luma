@@ -62,6 +62,7 @@ TOAST_KINDS: dict[str, tuple[str, str]] = {
     "undone": ("undo-2", "muted"),
     "opening": ("square-arrow-out-up-right", "good"),
     "keys": ("keyboard", "muted"),
+    "remote": ("screen-share", "muted"),
     "warning": ("triangle-alert", "warning"),
     "error": ("circle-alert", "danger"),
 }

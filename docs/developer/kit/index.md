@@ -558,6 +558,11 @@ TvIdle(focus, seconds=20, on_idle=show_glance, on_wake=hide_glance)
 - **One toast** for every app: bottom centre on the safe line, rising above
   the action bar or keyboard. Parts: `lead`, `kicker`, `title`, `value`,
   `sub`, `tint`. It says one thing.
+- **C**: `LumaTvActionBar` (`luma_tv_action_bar_new[_transport]()`,
+  `set_heading()`, `add_item()`, `add_divider()`, `grow()`, `fold()`,
+  `back()`, `::back`) is the TV action bar for C apps; it pins and styles
+  itself. A sidebar-less `LumaApplicationWindow` on a TV is a full-screen
+  activity: black edge to edge, `LumaToast` in its TV form.
 - **Idle views**: an app may supply an idle layer that cross-fades in after a
   delay without input (Weather after 20 s, Tide after 15 s while playing). Any
   key wakes it and does nothing else.
@@ -836,6 +841,7 @@ The platform is a **0.x preview**. The C libraries use the `-1` namespace so
 | 9 | `device_noun()`; the floating island for every window: `luma_window_set_tv_frame`, `luma_window_set_tv_active` | Preview |
 | 10 | TV wide tiles and app surfaces | Preview |
 | 13 | The TV action bar: `TvActionBar`; `TvFocus.add(console=)`; `TvRoom.set_wallpaper()`, `desktop_wallpaper` | Preview |
+| 17 | The C TV action bar: `LumaTvActionBar`; a sidebar-less window on a TV is a full-screen activity | Preview |
 
 Read the [changelog](../CHANGELOG.md) before moving to a new platform release.
 
@@ -843,6 +849,7 @@ Read the [changelog](../CHANGELOG.md) before moving to a new platform release.
 
 | Date | Change |
 | --- | --- |
+| 30 Nov 2026 | Preview: the C TV action bar (`LumaTvActionBar`, transport form); full-screen TV windows without a frame get the room's black and the TV toast |
 | 11 Nov 2026 | Preview: the TV action bar (`TvActionBar`), consoles under the remote (`TvFocus.add(console=)`), the wallpaper as a TV room; an island on a TV stage draws no card |
 | 2 Nov 2026 | Preview: floating island for sidebar apps on TV (C and Python); TV system dialogs, quick panel and app switcher; TV wide tiles, shelves and grids; key repeat never activates on a TV |
 | 1 Nov 2026 | Preview: TV posture, the TV scale and materials, `TvFocus`, the TV toast, idle views, TV media parts, the system TV keyboard, remotes, gamepads and HDMI-CEC, `[tv]` in `luma-app.toml` |

@@ -3,6 +3,7 @@
 #include "hop-inhibit.h"
 #include "hop-session.h"
 #include "luma-hop-remote-view.h"
+#include "luma-hop-remote-view-private.h"
 #include <adwaita.h>
 #include <json-glib/json-glib.h>
 #include <luma-ui.h>
@@ -40,6 +41,12 @@ typedef struct {
   GtkWidget *bar_revealer, *bar, *route_chip[2], *route_label[2], *rtt_label[2], *clip_button, *display_button, *size_button,
       *fs_button, *bar_device, *handle, *drawer, *input_mode;
   GtkWidget *keys_menu, *display_menu;
+  /* TV: the transport bar Back brings; the remote drives the pointer (or, typing, sends its keys) */
+  GtkWidget *tv_bar, *tv_resume, *tv_keys, *tv_display;
+  gboolean tv_bar_up, tv_typing, tv_click;
+  guint tv_held, tv_tick_id;
+  gint64 tv_held_us, tv_last_us;
+  double tv_px, tv_py; /* in the remote widget (fixture: the picture), -1 until placed */
   LumaToast *toast; /* weak */
   gboolean toast_busy;
   guint fixture_waits, fixture_menus_id;
@@ -49,6 +56,8 @@ typedef struct {
 
 static HopWin *hw(GtkWindow *win) { return g_object_get_data(G_OBJECT(win), "hop-win"); }
 static void apply(HopWin *w);
+static void tv_apply(HopWin *w);
+static void tv_hint(HopWin *w);
 
 static void screen_free(gpointer p) {
   Screen *s = p;
@@ -79,7 +88,8 @@ static void hop_win_free(gpointer p) {
 static void shown_size(HopWin *w, int *width, int *height) {
   *width = *height = 0;
   if (w->fixture) {
-    Screen *s = w->screens->len > (guint)w->monitor ? w->screens->pdata[w->monitor] : NULL;
+    /* (the screens are read after the window is built, and a window built full screen notifies at once) */
+    Screen *s = w->screens != NULL && w->screens->len > (guint)w->monitor ? w->screens->pdata[w->monitor] : NULL;
     if (s != NULL) { *width = s->w; *height = s->h; }
   } else if (w->remote != NULL) {
     *width = luma_hop_remote_view_get_shown_width(LUMA_HOP_REMOTE_VIEW(w->remote));
@@ -129,7 +139,7 @@ static void hop_toast(HopWin *w, const char *msg, const char *kind, gboolean bus
   LumaToast *t = busy ? luma_toast_show_busy(w->view, msg) : luma_toast_show(w->view, msg, kind);
   if (t == NULL) return;
   gtk_widget_set_name(GTK_WIDGET(t), "hop-toast");
-  luma_toast_set_place(t, busy ? LUMA_TOAST_PLACE_CENTER : LUMA_TOAST_PLACE_TOP, 16);
+  if (busy || !w->tv) luma_toast_set_place(t, busy ? LUMA_TOAST_PLACE_CENTER : LUMA_TOAST_PLACE_TOP, 16);
   g_clear_weak_pointer(&w->toast);
   g_set_weak_pointer(&w->toast, t);
   w->toast_busy = busy;
@@ -318,10 +328,12 @@ static void on_fullscreen(GSimpleAction *a, GVariant *p, gpointer data) {
 static void on_fullscreened(GObject *o, GParamSpec *pspec, gpointer data) {
   (void)o; (void)pspec;
   HopWin *w = data;
+  /* a phone, a tablet and a TV are full screen by posture: there it is not the desktop's full-screen state */
+  if (w->phone || w->tablet || w->tv) return;
   gboolean full = gtk_window_is_fullscreen(w->win);
   if (full) w->flags |= HOP_VIEW_FULLSCREEN;
   else w->flags &= ~HOP_VIEW_FULLSCREEN;
-  if (!w->phone && !w->tablet && !w->tv) w->windowed = !full;
+  w->windowed = !full;
   update_shape(w, FALSE);
   apply(w);
 }
@@ -381,7 +393,10 @@ static void on_view_state(GObject *o, GParamSpec *pspec, gpointer data) {
   else if (s == LUMA_HOP_VIEW_STALLED) w->state = HOP_UI_RECONNECTING;
   else if (s == LUMA_HOP_VIEW_CONNECTING && !hop_ui_state_is_live(w->state)) w->state = HOP_UI_CONNECTING;
   apply(w);
-  if (s == LUMA_HOP_VIEW_CONNECTED) gtk_widget_grab_focus(w->remote);
+  if (s == LUMA_HOP_VIEW_CONNECTED) {
+    gtk_widget_grab_focus(w->remote);
+    if (w->tv && !w->tv_bar_up) tv_hint(w);
+  }
 }
 
 static void finish(HopWin *w) {
@@ -590,7 +605,8 @@ static void apply(HopWin *w) {
   gtk_widget_set_visible(w->display_button, (w->flags & (HOP_VIEW_MONITORS | HOP_VIEW_MONITOR_2)) != 0);
   if (!live) gtk_revealer_set_reveal_child(GTK_REVEALER(w->bar_revealer), FALSE);
   else if (bar_forced(w) && !w->phone) gtk_revealer_set_reveal_child(GTK_REVEALER(w->bar_revealer), TRUE);
-  gtk_widget_set_visible(w->bar_revealer, !w->phone);
+  gtk_widget_set_visible(w->bar_revealer, !w->phone && !w->tv);
+  tv_apply(w);
   gtk_widget_set_visible(w->drawer, w->phone && live && bar_forced(w));
   gtk_widget_set_visible(w->handle, (w->phone || w->tablet) && live && !bar_forced(w));
   update_route(w);
@@ -815,6 +831,280 @@ static void build_phone(HopWin *w) {
   gtk_box_append(GTK_BOX(w->drawer), row);
 }
 
+/* ── TV (mockups/hop posture=tv): full screen; the remote drives the pointer; only Back belongs to Hop: it brings
+ * the TV action bar's transport form (device, route · round trip; Resume · Type · Special keys · Display ·
+ * Disconnect), Special keys and Display grow it a row. Type hands the remote's keys to the remote until Back. ── */
+
+enum { TV_LEFT = 1, TV_RIGHT = 2, TV_UP = 4, TV_DOWN = 8 };
+#define TV_NUDGE 12.0   /* TV units a press moves the pointer */
+#define TV_HOLD_US 250000 /* held this long, the pointer glides */
+#define TV_SPEED_MIN 360.0 /* TV units a second, rising over TV_RAMP_S to the max */
+#define TV_SPEED_MAX 1440.0
+#define TV_RAMP_S 0.8
+
+static GtkWidget *tv_target(HopWin *w) { return w->remote != NULL ? w->remote : w->picture; }
+
+/* the remote screen inside the target (it letterboxes at the remote's aspect), in the target's coordinates */
+static void tv_rect(HopWin *w, graphene_rect_t *r) {
+  GtkWidget *t = tv_target(w);
+  double W = gtk_widget_get_width(t), H = gtk_widget_get_height(t);
+  int sw, sh;
+  shown_size(w, &sw, &sh);
+  double f = sw > 0 && sh > 0 && w->remote != NULL ? MIN(W / sw, H / sh) : 0;
+  double rw = f > 0 ? sw * f : W, rh = f > 0 ? sh * f : H;
+  graphene_rect_init(r, (W - rw) / 2, (H - rh) / 2, rw, rh);
+}
+
+static void tv_point(HopWin *w, double dx, double dy) {
+  graphene_rect_t r;
+  tv_rect(w, &r);
+  if (r.size.width <= 0 || r.size.height <= 0) return;
+  if (w->tv_px < 0) { w->tv_px = r.origin.x + r.size.width / 2; w->tv_py = r.origin.y + r.size.height / 2; }
+  w->tv_px = CLAMP(w->tv_px + dx, r.origin.x, r.origin.x + r.size.width - 1);
+  w->tv_py = CLAMP(w->tv_py + dy, r.origin.y, r.origin.y + r.size.height - 1);
+  if (w->remote != NULL) lhrv_view_motion(LUMA_HOP_REMOTE_VIEW(w->remote), w->tv_px, w->tv_py);
+}
+
+static double tv_unit(HopWin *w) {
+  double u = luma_ui_tv_unit(gtk_widget_get_width(GTK_WIDGET(w->win)), gtk_widget_get_height(GTK_WIDGET(w->win)));
+  return u > 0 ? u : 1;
+}
+
+static void tv_dir(guint held, double *dx, double *dy) {
+  *dx = ((held & TV_RIGHT) ? 1 : 0) - ((held & TV_LEFT) ? 1 : 0);
+  *dy = ((held & TV_DOWN) ? 1 : 0) - ((held & TV_UP) ? 1 : 0);
+}
+
+static gboolean tv_glide(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
+  (void)widget;
+  HopWin *w = data;
+  if (w->tv_held == 0) { w->tv_tick_id = 0; return G_SOURCE_REMOVE; }
+  gint64 now = gdk_frame_clock_get_frame_time(clock);
+  double held_s = (now - w->tv_held_us) / 1e6, dt = MIN((now - w->tv_last_us) / 1e6, 0.05);
+  w->tv_last_us = now;
+  if (now - w->tv_held_us < TV_HOLD_US) return G_SOURCE_CONTINUE;
+  double ramp = CLAMP((held_s - TV_HOLD_US / 1e6) / TV_RAMP_S, 0, 1);
+  double v = (TV_SPEED_MIN + (TV_SPEED_MAX - TV_SPEED_MIN) * ramp) * tv_unit(w) * dt, dx, dy;
+  tv_dir(w->tv_held, &dx, &dy);
+  tv_point(w, dx * v, dy * v);
+  return G_SOURCE_CONTINUE;
+}
+
+static guint tv_arrow(guint key) {
+  switch (key) {
+  case GDK_KEY_Left: case GDK_KEY_KP_Left: return TV_LEFT;
+  case GDK_KEY_Right: case GDK_KEY_KP_Right: return TV_RIGHT;
+  case GDK_KEY_Up: case GDK_KEY_KP_Up: return TV_UP;
+  case GDK_KEY_Down: case GDK_KEY_KP_Down: return TV_DOWN;
+  default: return 0;
+  }
+}
+
+static gboolean tv_ok(guint key) {
+  return key == GDK_KEY_Return || key == GDK_KEY_KP_Enter || key == GDK_KEY_ISO_Enter || key == GDK_KEY_space;
+}
+
+static void tv_release(HopWin *w) {
+  w->tv_held = 0;
+  if (w->tv_click && w->remote != NULL) lhrv_view_button(LUMA_HOP_REMOTE_VIEW(w->remote), 1, FALSE);
+  w->tv_click = FALSE;
+}
+
+static void tv_fold(HopWin *w) {
+  luma_tv_action_bar_fold(LUMA_TV_ACTION_BAR(w->tv_bar));
+  luma_tv_action_bar_item_set_on(LUMA_TV_ACTION_BAR_ITEM(w->tv_keys), FALSE);
+  luma_tv_action_bar_item_set_on(LUMA_TV_ACTION_BAR_ITEM(w->tv_display), FALSE);
+}
+
+static void tv_bar_set(HopWin *w, gboolean up) {
+  w->tv_bar_up = up;
+  if (up) { tv_release(w); w->tv_typing = FALSE; }
+  else tv_fold(w);
+  apply(w);
+  if (up) {
+    gtk_window_set_focus_visible(w->win, TRUE); /* the remote is on an item: the key shows where */
+    gtk_widget_grab_focus(w->tv_resume);
+  }
+  else if (w->remote != NULL && hop_ui_state_is_live(w->state)) gtk_widget_grab_focus(w->remote);
+}
+
+/* Capture phase, so the remote view (which takes every key while focused) never sees the remote's own keys. */
+static gboolean tv_key(GtkEventControllerKey *c, guint key, guint code, GdkModifierType mods, gpointer data) {
+  (void)c; (void)code;
+  HopWin *w = data;
+  if (!hop_ui_state_is_live(w->state)) return GDK_EVENT_PROPAGATE;
+  gboolean back = key == GDK_KEY_Escape || key == GDK_KEY_Back || key == GDK_KEY_Menu;
+  if (w->tv_bar_up) {
+    /* the bar has the remote: Back folds a grown row (and its item's "on" with it), then puts the bar away */
+    if (!(back || key == GDK_KEY_BackSpace)) return GDK_EVENT_PROPAGATE;
+    if (luma_tv_action_bar_get_grown(LUMA_TV_ACTION_BAR(w->tv_bar)) != NULL) tv_fold(w);
+    else luma_tv_action_bar_back(LUMA_TV_ACTION_BAR(w->tv_bar));
+    return GDK_EVENT_STOP;
+  }
+  if (back && (mods & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) == 0) {
+    tv_bar_set(w, TRUE);
+    return GDK_EVENT_STOP;
+  }
+  if (w->tv_typing) return GDK_EVENT_PROPAGATE;
+  guint dir = tv_arrow(key);
+  if (dir != 0) {
+    if (w->tv_held & dir) return GDK_EVENT_STOP; /* a repeat: the glide moves it */
+    double dx, dy, u = tv_unit(w) * TV_NUDGE;
+    tv_dir(dir, &dx, &dy);
+    tv_point(w, dx * u, dy * u);
+    if (w->tv_held == 0) {
+      w->tv_held_us = w->tv_last_us = g_get_monotonic_time();
+      if (w->tv_tick_id == 0) w->tv_tick_id = gtk_widget_add_tick_callback(w->view, tv_glide, w, NULL);
+    }
+    w->tv_held |= dir;
+    return GDK_EVENT_STOP;
+  }
+  if (tv_ok(key)) {
+    /* OK is the button: down with it, up with it (held, it drags) */
+    if (!w->tv_click) {
+      w->tv_click = TRUE;
+      tv_point(w, 0, 0);
+      if (w->remote != NULL) lhrv_view_button(LUMA_HOP_REMOTE_VIEW(w->remote), 1, TRUE);
+    }
+    return GDK_EVENT_STOP;
+  }
+  return GDK_EVENT_PROPAGATE;
+}
+
+static void tv_key_up(GtkEventControllerKey *c, guint key, guint code, GdkModifierType mods, gpointer data) {
+  (void)c; (void)code; (void)mods;
+  HopWin *w = data;
+  w->tv_held &= ~tv_arrow(key);
+  if (tv_ok(key) && w->tv_click) {
+    w->tv_click = FALSE;
+    if (w->remote != NULL) lhrv_view_button(LUMA_HOP_REMOTE_VIEW(w->remote), 1, FALSE);
+  }
+}
+
+static void on_tv_back(LumaTvActionBar *bar, gpointer data) {
+  (void)bar;
+  tv_bar_set(data, FALSE);
+}
+
+static void on_tv_resume(GSimpleAction *a, GVariant *p, gpointer data) {
+  (void)a; (void)p;
+  tv_bar_set(data, FALSE);
+}
+
+static void on_tv_type(GSimpleAction *a, GVariant *p, gpointer data) {
+  (void)a; (void)p;
+  HopWin *w = data;
+  tv_bar_set(w, FALSE);
+  w->tv_typing = TRUE;
+  g_autofree char *msg = g_strdup_printf("Keys now go to %s. Back brings Hop’s bar.", w->name);
+  hop_toast(w, msg, "keys", FALSE);
+}
+
+static void tv_grow(HopWin *w, GtkWidget *item) {
+  gboolean open = luma_tv_action_bar_item_get_on(LUMA_TV_ACTION_BAR_ITEM(item));
+  tv_fold(w);
+  if (open) { gtk_widget_grab_focus(item); return; }
+  luma_tv_action_bar_item_set_on(LUMA_TV_ACTION_BAR_ITEM(item), TRUE);
+  GtkWidget *row = luma_tv_action_bar_grow(LUMA_TV_ACTION_BAR(w->tv_bar));
+  GtkWidget *first = NULL, *it;
+  if (item == w->tv_keys) {
+    static const char *KEYS[] = {"Ctrl Alt Delete", "Super", "Print Screen", "Ctrl Alt F2"};
+    for (int i = 0; i < 4; i++) {
+      it = luma_tv_action_bar_add_item(LUMA_TV_ACTION_BAR(w->tv_bar), KEYS[i], NULL, NULL, FALSE);
+      gtk_actionable_set_action_target(GTK_ACTIONABLE(it), "i", i);
+      gtk_actionable_set_action_name(GTK_ACTIONABLE(it), "win.key");
+      if (first == NULL) first = it;
+    }
+  } else {
+    guint n = w->fixture ? w->screens->len
+                         : (w->remote ? luma_hop_remote_view_get_n_monitors(LUMA_HOP_REMOTE_VIEW(w->remote)) : 0);
+    for (guint i = 0; i < n; i++) {
+      g_autofree char *name = NULL;
+      if (w->fixture) name = g_strdup(((Screen *)w->screens->pdata[i])->name);
+      else {
+        GdkRectangle r;
+        gboolean primary = FALSE;
+        luma_hop_remote_view_get_monitor(LUMA_HOP_REMOTE_VIEW(w->remote), i, &r, &primary);
+        name = primary ? g_strdup("Main display") : g_strdup_printf("Display %u", i + 1);
+      }
+      it = luma_tv_action_bar_add_item(LUMA_TV_ACTION_BAR(w->tv_bar), name, "monitor", NULL, FALSE);
+      gtk_actionable_set_action_target(GTK_ACTIONABLE(it), "i", (int)i);
+      gtk_actionable_set_action_name(GTK_ACTIONABLE(it), "win.show-display");
+      luma_tv_action_bar_item_set_on(LUMA_TV_ACTION_BAR_ITEM(it), (int)i == w->monitor);
+      if (first == NULL || (int)i == w->monitor) first = it;
+    }
+  }
+  gtk_widget_set_name(row, item == w->tv_keys ? "hop-tv-keys-row" : "hop-tv-display-row");
+  if (first != NULL) gtk_widget_grab_focus(first);
+}
+
+static void on_tv_keys(GSimpleAction *a, GVariant *p, gpointer data) {
+  (void)a; (void)p;
+  HopWin *w = data;
+  tv_grow(w, w->tv_keys);
+}
+
+static void on_tv_display(GSimpleAction *a, GVariant *p, gpointer data) {
+  (void)a; (void)p;
+  HopWin *w = data;
+  tv_grow(w, w->tv_display);
+}
+
+static GtkWidget *tv_item(HopWin *w, const char *name, const char *label, const char *icon, const char *action) {
+  GtkWidget *it = luma_tv_action_bar_add_item(LUMA_TV_ACTION_BAR(w->tv_bar), label, icon, NULL, FALSE);
+  gtk_widget_set_name(it, name);
+  gtk_actionable_set_action_name(GTK_ACTIONABLE(it), action);
+  return it;
+}
+
+static void build_tv(HopWin *w) {
+  w->tv_px = w->tv_py = -1;
+  if (!w->tv) return;
+  w->tv_bar = luma_tv_action_bar_new_transport("Hop");
+  gtk_widget_set_name(w->tv_bar, "hop-tv-bar");
+  gtk_widget_set_halign(w->tv_bar, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign(w->tv_bar, GTK_ALIGN_END);
+  w->tv_resume = tv_item(w, "hop-tv-resume", "Resume", "play", "win.tv-resume");
+  tv_item(w, "hop-tv-type", "Type", "keyboard", "win.tv-type");
+  w->tv_keys = tv_item(w, "hop-tv-special-keys", "Special keys", "keyboard", "win.tv-keys");
+  w->tv_display = tv_item(w, "hop-tv-display", "Display", "monitor", "win.tv-display");
+  tv_item(w, "hop-tv-disconnect", "Disconnect", "x", "win.disconnect");
+  g_signal_connect(w->tv_bar, "back", G_CALLBACK(on_tv_back), w);
+  gtk_widget_set_visible(w->tv_bar, FALSE);
+  gtk_overlay_add_overlay(GTK_OVERLAY(w->view), w->tv_bar);
+  GtkEventController *keys = gtk_event_controller_key_new();
+  gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
+  g_signal_connect(keys, "key-pressed", G_CALLBACK(tv_key), w);
+  g_signal_connect(keys, "key-released", G_CALLBACK(tv_key_up), w);
+  gtk_widget_add_controller(GTK_WIDGET(w->win), keys);
+  /* the remote drives the pointer: the view draws the remote's cursor and touches are a touchpad */
+  if (w->remote != NULL) luma_hop_remote_view_set_input_mode(LUMA_HOP_REMOTE_VIEW(w->remote), LUMA_HOP_INPUT_TOUCHPAD);
+}
+
+static void tv_apply(HopWin *w) {
+  if (!w->tv) return;
+  gboolean live = hop_ui_state_is_live(w->state);
+  if (!live) { w->tv_bar_up = FALSE; w->tv_typing = FALSE; tv_release(w); }
+  g_autofree char *rtt = hop_rtt_label(w->rtt_ms);
+  g_autofree char *time = *rtt ? g_strdup_printf("%s · %s", hop_route_label(w->route ? w->route : "local"), rtt)
+                               : g_strdup(hop_route_label(w->route ? w->route : "local"));
+  luma_tv_action_bar_set_heading(LUMA_TV_ACTION_BAR(w->tv_bar), w->name, w->icon, time, NULL);
+  gtk_widget_set_visible(w->tv_display, (w->flags & (HOP_VIEW_MONITORS | HOP_VIEW_MONITOR_2)) != 0);
+  gtk_widget_set_visible(w->tv_bar, live && w->tv_bar_up);
+}
+
+/* the first time on a TV: how to reach the bar */
+static void tv_hint(HopWin *w) {
+  g_autofree char *dir = g_build_filename(g_get_user_state_dir(), "luma-hop-viewer", NULL);
+  g_autofree char *mark = g_build_filename(dir, "tv-hint-shown", NULL);
+  if (!w->fixture) {
+    if (g_file_test(mark, G_FILE_TEST_EXISTS)) return;
+    g_mkdir_with_parents(dir, 0700);
+    g_file_set_contents(mark, "", 0, NULL);
+  }
+  hop_toast(w, "Back opens Hop’s bar", "remote", FALSE);
+}
+
 static void on_toggle_bar(GSimpleAction *a, GVariant *p, gpointer data) {
   (void)a; (void)p;
   HopWin *w = data;
@@ -838,6 +1128,16 @@ static gboolean open_fixture_menus(gpointer data) {
       w->fixture_waits++ < 50)
     return G_SOURCE_CONTINUE;
   w->fixture_menus_id = 0;
+  if (w->tv) {
+    if (w->tv_bar_up) {
+      gtk_window_set_focus_visible(w->win, TRUE);
+      gtk_widget_grab_focus(w->tv_resume);
+    }
+    if (w->flags & HOP_VIEW_KEYS) tv_grow(w, w->tv_keys);
+    else if ((w->flags & HOP_VIEW_MONITORS) && !(w->flags & HOP_VIEW_MONITOR_2)) tv_grow(w, w->tv_display);
+    else if (!w->tv_bar_up) tv_hint(w);
+    return G_SOURCE_REMOVE;
+  }
   if (w->flags & HOP_VIEW_KEYS) open_menu(w, w->keys_menu, "hop-special-keys");
   else if ((w->flags & HOP_VIEW_MONITORS) && !(w->flags & HOP_VIEW_MONITOR_2))
     open_menu(w, w->display_menu, "hop-display");
@@ -893,6 +1193,10 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
     {"disconnect", on_disconnect, NULL, NULL, NULL, {0}},
     {"again", on_again, NULL, NULL, NULL, {0}},
     {"bar", on_toggle_bar, NULL, NULL, NULL, {0}},
+    {"tv-resume", on_tv_resume, NULL, NULL, NULL, {0}},
+    {"tv-type", on_tv_type, NULL, NULL, NULL, {0}},
+    {"tv-keys", on_tv_keys, NULL, NULL, NULL, {0}},
+    {"tv-display", on_tv_display, NULL, NULL, NULL, {0}},
   };
   g_action_map_add_action_entries(G_ACTION_MAP(w->win), entries, G_N_ELEMENTS(entries), w);
 
@@ -1002,6 +1306,7 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
 
   build_bar(w);
   build_phone(w);
+  build_tv(w);
   gtk_overlay_add_overlay(GTK_OVERLAY(w->view), w->bar_revealer);
   gtk_overlay_add_overlay(GTK_OVERLAY(w->view), w->handle);
   gtk_overlay_add_overlay(GTK_OVERLAY(w->view), w->drawer);
@@ -1161,6 +1466,21 @@ GtkWindow *hop_window_attach_client(GtkApplication *app, GtkWindow *window, cons
   return w->win;
 }
 
+gboolean hop_window_tv_key(GtkWindow *window, guint keyval, gboolean down) {
+  HopWin *w = hw(window);
+  g_return_val_if_fail(w != NULL && w->tv, FALSE);
+  if (!down) { tv_key_up(NULL, keyval, 0, 0, w); return FALSE; }
+  return tv_key(NULL, keyval, 0, 0, w) == GDK_EVENT_STOP;
+}
+
+gboolean hop_window_get_tv_pointer(GtkWindow *window, double *x, double *y) {
+  HopWin *w = hw(window);
+  g_return_val_if_fail(w != NULL, FALSE);
+  *x = w->tv_px;
+  *y = w->tv_py;
+  return w->tv_px >= 0;
+}
+
 /* ── fixture ── */
 
 GtkWindow *hop_window_new_fixture(GtkApplication *app, const char *path, const char *state_name, GError **error) {
@@ -1176,7 +1496,8 @@ GtkWindow *hop_window_new_fixture(GtkApplication *app, const char *path, const c
   g_autoptr(LumaContext) ctx = luma_context_new_from_environment();
   gboolean mobile = luma_context_get_presentation(ctx) == LUMA_PRESENTATION_FULLSCREEN_MOBILE;
   /* the display chooser only exists for a remote with more than one display: those states view the desktop's */
-  const char *posture = mobile && !(flags & (HOP_VIEW_MONITORS | HOP_VIEW_MONITOR_2))
+  const char *posture = luma_context_get_tv(ctx) ? "tv"
+                        : mobile && !(flags & (HOP_VIEW_MONITORS | HOP_VIEW_MONITOR_2))
                             ? (g_strcmp0(luma_context_get_experience(ctx), "tablet") == 0 ? "tablet" : "phone")
                             : "desktop";
   JsonObject *p = json_object_has_member(root, posture) ? json_object_get_object_member(root, posture)
@@ -1208,6 +1529,12 @@ GtkWindow *hop_window_new_fixture(GtkApplication *app, const char *path, const c
   w->flags = flags;
   w->monitor = (flags & HOP_VIEW_MONITOR_2) ? 1 : 0;
   if (flags & HOP_VIEW_MONITOR_2) w->flags |= HOP_VIEW_MONITORS;
+  if (w->tv) {
+    /* as the mockup: a TV is full screen already (fullscreen = the bar), fits (no actual size) and has no shortcuts */
+    if (w->flags & HOP_VIEW_FULLSCREEN) w->flags |= HOP_VIEW_BAR;
+    w->flags &= ~(HOP_VIEW_FULLSCREEN | HOP_VIEW_ACTUAL | HOP_VIEW_SHORTCUTS | HOP_VIEW_FILES);
+    w->tv_bar_up = (w->flags & (HOP_VIEW_BAR | HOP_VIEW_KEYS | HOP_VIEW_MONITORS)) != 0;
+  }
   if (flags & HOP_VIEW_KEYS) w->inhibit_wanted = TRUE;
   if (flags & HOP_VIEW_FULLSCREEN) gtk_window_fullscreen(w->win);
   /* a fixture session: busy/attempts come from the defaults (2 tries left, 15 minutes) */
@@ -1220,7 +1547,7 @@ GtkWindow *hop_window_new_fixture(GtkApplication *app, const char *path, const c
   if (state == HOP_UI_AUTH_LOCKED || state == HOP_UI_AUTH_OUT)
     luma_text_field_set_text(LUMA_TEXT_FIELD(w->password), "hop-demo");
   gtk_window_present(w->win);
-  if (flags & (HOP_VIEW_KEYS | HOP_VIEW_MONITORS | HOP_VIEW_SHORTCUTS | HOP_VIEW_FILES))
+  if (w->tv ? hop_ui_state_is_live(state) : (flags & (HOP_VIEW_KEYS | HOP_VIEW_MONITORS | HOP_VIEW_SHORTCUTS | HOP_VIEW_FILES)) != 0)
     w->fixture_menus_id = g_timeout_add(100, open_fixture_menus, w);
   return w->win;
 }
