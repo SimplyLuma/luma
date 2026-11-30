@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Mon, 30 Nov 2026 11:16:47 -0600
+Subject: [PATCH] Glide: hide the pointer on the controlled device once it
+ leaves
+
+Only the controlling device hid its pointer (state "away"). On the
+controlled device luma-glide's injected pointer stayed drawn where it left
+after the pointer crossed back, Esc, Stop or the fail-safe: the session
+stays "controlled" and nothing inhibited the cursor there.
+
+lumaGlidePointer.js holds the rule for both ends: the device that does not
+have the pointer hides it. On Crossed "out" while "controlled" the Shell
+inhibits cursor visibility until Crossed "in"/"home", or until this
+device's own pointer moves (MetaCursorTracker position-invalidated, later
+than 150 ms after "out" and to a new position, so Glide's own last move
+does not count), also after the session ends. A lock or luma-glide leaving
+the bus shows it at once.
+---
+ js/js-resources.gresource.xml |  1 +
+ js/ui/lumaGlide.js            | 39 ++++++++++++++++---
+ js/ui/lumaGlidePointer.js     | 70 +++++++++++++++++++++++++++++++++++
+ 3 files changed, 104 insertions(+), 6 deletions(-)
+ create mode 100644 js/ui/lumaGlidePointer.js
+
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index 7c4216f..7ec079f 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -126,6 +126,7 @@
+     <file>ui/mediaSelection.js</file>
+     <file>ui/liveActivity.js</file>
+     <file>ui/lumaPopoverPlacement.js</file>
++    <file>ui/lumaGlidePointer.js</file>
+     <file>ui/lumaCapture.js</file>
+     <file>ui/lumaSealAuth.js</file>
+     <file>ui/lumaSealCopy.js</file>
+diff --git a/js/ui/lumaGlide.js b/js/ui/lumaGlide.js
+index ac4692d..6409c05 100644
+--- a/js/ui/lumaGlide.js
++++ b/js/ui/lumaGlide.js
+@@ -20,7 +20,9 @@
+ // - While the pointer is away on another device, this device's pointer is
+ //   hidden: Mutter holds it at the capture barrier until it comes home, by
+ //   crossing back, a held Esc, the fail-safe, Stop, a lock or the daemon
+-//   going away, and it shows again there.
++//   going away, and it shows again there. The controlled device hides the
++//   pointer Glide moved there once it has left again, until it comes back
++//   or this device's own pointer moves (lumaGlidePointer.js).
+ //
+ // Without the daemon on the bus nothing here exists: no barriers, no pills,
+ // no errors. The edge luma-glide has armed keeps no barrier of ours: Mutter's
+@@ -44,6 +46,7 @@ import St from 'gi://St';
+ import * as Main from './main.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
+ import {peekNotificationLip} from './lumaNotificationBeacon.js';
++import {PointerPolicy} from './lumaGlidePointer.js';
+ 
+ const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-glide.css';
+ const BUS_NAME = 'org.projectluma.Glide1';
+@@ -1215,6 +1218,8 @@ export class Glide {
+         this._stateSerial = 0;
+         this._cursorTracker = global.backend.get_cursor_tracker();
+         this._pointerHidden = false;
++        this._pointerPolicy = new PointerPolicy();
++        this._pointerMovedId = 0;
+         this._watchId = Gio.bus_watch_name(Gio.BusType.SESSION, BUS_NAME,
+             Gio.BusNameWatcherFlags.NONE,
+             () => this._appeared(),
+@@ -1265,6 +1270,7 @@ export class Glide {
+         this._session = {state: 'idle', device: '', name: '', edge: ''};
+         this._picker?.close();
+         this._push?.reset();
++        this._pointerPolicy.reset();
+         this._syncBarriers();
+         this._syncPill();
+         this._syncPointer();
+@@ -1311,6 +1317,9 @@ export class Glide {
+     // "out" where the pointer leaves this device, "in" or "home" where it
+     // arrives: the same halo at both ends, nothing else.
+     _onCrossed(kind, x, y) {
++        const [px, py] = global.get_pointer();
++        this._pointerPolicy.crossed(kind, this._session.state, px, py, GLib.get_monotonic_time() / 1000);
++        this._syncPointer();
+         if (!this._open || reduceFeedback())
+             return;
+         if (['in', 'home', 'out'].includes(kind))
+@@ -1327,19 +1336,31 @@ export class Glide {
+         if (!this._open) {
+             this._picker?.close();
+             this._push?.reset();
++            this._pointerPolicy.reset();
+         }
+         this._syncBarriers();
+         this._syncPill();
+         this._syncPointer();
+     }
+ 
+-    // ── The pointer while it is away ──
++    // ── The pointer while it is elsewhere ──
+ 
+-    // Hidden only while luma-glide is on the bus and says the pointer is on
+-    // the other device; every other state, the name vanishing and a lock
+-    // show it again. Mutter counts inhibitions, this holds at most one.
++    // Hidden while luma-glide is on the bus and the pointer is on the other
++    // device: "away" here, or gone from here again after controlling this
++    // device until it comes back or this device's own pointer moves
++    // (PointerPolicy). The name vanishing and a lock show it again. Mutter
++    // counts inhibitions, this holds at most one.
+     _syncPointer() {
+-        const hide = !!this._proxy && this._open && this._session.state === 'away';
++        const hide = this._pointerPolicy.hidden({
++            daemon: !!this._proxy, open: this._open, state: this._session.state});
++        const watch = hide && this._pointerPolicy.left;
++        if (watch && !this._pointerMovedId) {
++            this._pointerMovedId = this._cursorTracker.connect('position-invalidated',
++                () => this._pointerMoved());
++        } else if (!watch && this._pointerMovedId) {
++            this._cursorTracker.disconnect(this._pointerMovedId);
++            this._pointerMovedId = 0;
++        }
+         if (hide === this._pointerHidden)
+             return;
+         this._pointerHidden = hide;
+@@ -1349,6 +1370,12 @@ export class Glide {
+             this._cursorTracker.uninhibit_cursor_visibility();
+     }
+ 
++    _pointerMoved() {
++        const [x, y] = global.get_pointer();
++        if (this._pointerPolicy.moved(x, y, GLib.get_monotonic_time() / 1000))
++            this._syncPointer();
++    }
++
+     _syncBarriers() {
+         for (const {barrier} of this._barriers)
+             barrier.destroy();
+diff --git a/js/ui/lumaGlidePointer.js b/js/ui/lumaGlidePointer.js
+new file mode 100644
+index 0000000..3554773
+--- /dev/null
++++ b/js/ui/lumaGlidePointer.js
+@@ -0,0 +1,70 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Glide (ADR-063): whether this device hides its pointer (lumaGlide.js).
++//
++// The device that does not have the pointer hides it, at both ends of a
++// session:
++//
++// - The controlling device, while its pointer is away on the other one
++//   (state "away"): Mutter holds it at the capture barrier until it comes
++//   home.
++// - The controlled device, once the pointer has left it again (Crossed "out"
++//   while "controlled": crossing back, a held Esc, Stop, the fail-safe). The
++//   pointer luma-glide moved here would otherwise stay drawn where it left.
++//   It shows again when the pointer comes back ("in") or when this device's
++//   own mouse or touchpad moves it, also after the session has ended.
++//
++// The daemon going away and a lock show it at once. Plain JavaScript, no gi
++// imports: tests/gnome-shell/glide-pointer-policy.js runs it under gjs.
++
++// luma-glide's last injected move can reach Mutter just after the "out"
++// that follows it; motion this soon after "out" is still Glide's own.
++export const SETTLE_MS = 150;
++
++export class PointerPolicy {
++    constructor() {
++        this._leftAt = null;
++        this._at = null;
++    }
++
++    // Waiting for this device's own pointer to move (the controlled side).
++    get left() {
++        return this._leftAt !== null;
++    }
++
++    // luma-glide's Crossed(kind) while the session is `state`, with the
++    // pointer at (x, y) at `now` (ms).
++    crossed(kind, state, x, y, now) {
++        if (kind === 'out' && state === 'controlled') {
++            this._leftAt = now;
++            this._at = [x, y];
++        } else if (kind === 'in' || kind === 'home') {
++            this.reset();
++        }
++    }
++
++    // The pointer is at (x, y) at `now` (ms). True when this ends the hide:
++    // this device's own pointer moved.
++    moved(x, y, now) {
++        if (this._leftAt === null)
++            return false;
++        if (now - this._leftAt < SETTLE_MS) {
++            this._at = [x, y];
++            return false;
++        }
++        if (this._at && x === this._at[0] && y === this._at[1])
++            return false;
++        this.reset();
++        return true;
++    }
++
++    reset() {
++        this._leftAt = null;
++        this._at = null;
++    }
++
++    hidden({daemon, open, state}) {
++        if (!daemon || !open)
++            return false;
++        return state === 'away' || this._leftAt !== null;
++    }
++}
