@@ -36,7 +36,9 @@ def command(s, decision, state_dir):
 
 
 def environment(s, decision, state_dir):
-    return {"XDG_CONFIG_HOME": str(state_dir / "config"),
+    # GSETTINGS_BACKEND=memory: Rygel reads no dconf settings of the person's.
+    return {"GSETTINGS_BACKEND": "memory",
+            "XDG_CONFIG_HOME": str(state_dir / "config"),
             "XDG_CACHE_HOME": str(state_dir / "cache"),
             "XDG_DATA_HOME": str(state_dir / "data")}
 

@@ -15,11 +15,10 @@ from dataclasses import dataclass
 from .settings import ReceiverSettings
 
 # How each bridge can admit a sender outside open LAN discovery.
-#   "code":    a code shown on this screen (AirPlay PIN, YouTube TV code)
+#   "code":    a code shown on this screen (YouTube TV code)
 #   "account": the person's own account on the service
 #   None:      the protocol has no admission step (UPnP)
 ADMISSION = {
-    "airplay": "code",
     "youtube": "code",
     "spotify": "account",
     "jellyfin": "account",

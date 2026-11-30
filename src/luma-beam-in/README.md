@@ -6,10 +6,10 @@ ecosystems through separate, sandboxed processes that never see Luma keys
 
 | Bridge | Receiver | Admission outside room mode |
 |---|---|---|
-| airplay | UxPlay (Fedora `uxplay`) | PIN shown on screen per new sender |
 | dlna | Rygel Playbin renderer (Fedora `rygel`) | none possible: room mode only |
 | youtube | Luma lounge screen (`luma_beam_in.ytlounge`), Fedora `mpv` + `yt-dlp` | YouTube "Link with TV code" code shown on screen |
 | jellyfin | Jellyfin cast target playing in mpv (Fedora `mpv`) | the person's own account (Quick Connect code shown on screen) |
+| spotify | librespot (`librespot`, Luma package) | the person's own account (`spotify-sign-in`) |
 
 ## Runtime
 
@@ -41,6 +41,7 @@ Jellyfin: set `[jellyfin] server=` in receiver.conf (LAN discovery only in
 room mode without a room code). The bridge shows a Quick Connect code; approve
 it in a Jellyfin app (Settings > Quick Connect) and this screen appears in the
 app's cast menu. Media plays direct (`static=true`) in mpv. Plex: not shipped,
-see `docs/beam/provenance/plex.md`.
+see `docs/beam/provenance/plex.md`. AirPlay: not
+shipped, see `docs/beam/provenance/airplay.md`.
 
 Provenance reviews: `docs/beam/provenance/`.

@@ -2876,6 +2876,26 @@
       "license_identifiers": [],
       "origin_document": "docs/devices.md",
       "origin_line": 141
+    },
+    {
+      "component": "LIBRESPOT-BEAM-SPOTIFY",
+      "upstream": [
+        {
+          "name": "librespot-org/librespot",
+          "url": "https://github.com/librespot-org/librespot"
+        }
+      ],
+      "recorded_revisions": [
+        "d36f9f1907e8cc9d68a93f8ebc6b627b1bf7267d"
+      ],
+      "recorded_versions": [
+        "0.8.0"
+      ],
+      "license_identifiers": [
+        "MIT"
+      ],
+      "origin_document": "docs/beam/provenance/spotify.md",
+      "origin_line": 16
     }
   ],
   "spdx_license_ids_observed": [
@@ -13989,4 +14009,3 @@
     "src/luma-terminal/LICENSES/MPL-2.0.txt"
   ]
 }
-

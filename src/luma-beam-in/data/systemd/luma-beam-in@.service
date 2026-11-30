@@ -9,17 +9,26 @@ After=graphical-session.target pipewire.service wireplumber.service
 ExecCondition=/usr/libexec/luma-beam-in/luma-beam-in allow %i
 ExecStart=/usr/libexec/luma-beam-in/luma-beam-in exec %i
 StateDirectory=luma-beam-in
+# State and events for the notify path, writable under ProtectSystem=strict.
+RuntimeDirectory=luma-beam-in
+RuntimeDirectoryPreserve=yes
 Restart=on-failure
 RestartSec=5
 Slice=app.slice
 # A bridge is a separate process given the network, the display and audio
 # sockets, and its own state directory: never the session bus, keys or home
 # (ADR-059 section 6).
-UnsetEnvironment=DBUS_SESSION_BUS_ADDRESS
+UnsetEnvironment=DBUS_SESSION_BUS_ADDRESS DISPLAY XAUTHORITY
 InaccessiblePaths=-%t/bus -%t/keyring -%t/gnupg -%t/gcr -%t/systemd -%t/flatpak-helper
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=tmpfs
+# The person's receiver settings: the one part of home a bridge reads.
+BindReadOnlyPaths=-%h/.config/luma/beam
+# ProtectHome= also empties /run/user: bind back the display and audio sockets
+# (libpulse wants its runtime directory writable).
+BindReadOnlyPaths=-%t/wayland-0 -%t/pipewire-0
+BindPaths=-%t/pulse
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
