@@ -1,0 +1,218 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Mon, 30 Nov 2026 04:16:36 -0600
+Subject: [PATCH] st: clip outer box-shadows to outside the border box
+
+CSS paints an outer box-shadow only outside the element's border box; St
+painted the whole blurred shadow, so it showed through translucent
+backgrounds and darkened the surface. The box-shadow pipeline now carries
+the actor-local position as layer 1's texture coordinates and scales the
+shadow by the outside coverage of the rounded border box (per-corner radii,
+one device pixel of anti-aliasing). Slices wholly inside the border box are
+not drawn. Inset shadows are unchanged.
+---
+ src/st/st-private.c            | 114 ++++++++++++++++++++++++++++++++-
+ src/st/st-private.h            |   8 +++
+ src/st/st-theme-node-drawing.c |  26 +++++++-
+ 3 files changed, 142 insertions(+), 6 deletions(-)
+
+diff --git a/src/st/st-private.c b/src/st/st-private.c
+index 6b1c720..e79c3f5 100644
+--- a/src/st/st-private.c
++++ b/src/st/st-private.c
+@@ -418,6 +418,84 @@ _st_box_shadow_get_texture_coords (CoglPipeline *pipeline)
+   return g_object_get_data (G_OBJECT (pipeline), "st-box-shadow-texture-coords");
+ }
+ 
++/* CSS paints an outer box-shadow only outside the element's border box:
++ * nothing of it shows through a translucent background. The fragment's
++ * actor-local position arrives as layer 1's texture coordinate; the shadow is
++ * scaled by the coverage of the rounded border box (per-corner radii,
++ * anti-aliased over one device pixel). */
++static const char box_shadow_outside_glsl_declarations[] =
++  "uniform vec4 st_shadow_clip_box;\n"
++  "uniform vec4 st_shadow_clip_radii;\n"
++  "uniform float st_shadow_clip_pixel;\n";
++
++static const char box_shadow_outside_glsl[] =
++  "vec2 st_p = cogl_tex_coord_in[1].xy;\n"
++  "vec2 st_c = 0.5 * (st_shadow_clip_box.xy + st_shadow_clip_box.zw);\n"
++  "vec2 st_h = 0.5 * (st_shadow_clip_box.zw - st_shadow_clip_box.xy);\n"
++  "float st_r = st_p.y < st_c.y\n"
++  "  ? (st_p.x < st_c.x ? st_shadow_clip_radii.x : st_shadow_clip_radii.y)\n"
++  "  : (st_p.x < st_c.x ? st_shadow_clip_radii.w : st_shadow_clip_radii.z);\n"
++  "vec2 st_q = abs (st_p - st_c) - st_h + vec2 (st_r);\n"
++  "float st_d = length (max (st_q, 0.0)) + min (max (st_q.x, st_q.y), 0.0) - st_r;\n"
++  "cogl_color_out *= clamp (0.5 + st_d / st_shadow_clip_pixel, 0.0, 1.0);\n";
++
++static CoglPipeline *box_shadow_pipeline_template = NULL;
++
++static float
++box_shadow_clip_distance (const ClutterActorBox *box,
++                          const float            radius[4],
++                          float                  x,
++                          float                  y)
++{
++  float cx = 0.5f * (box->x1 + box->x2), cy = 0.5f * (box->y1 + box->y2);
++  float r = y < cy ? (x < cx ? radius[0] : radius[1])
++                   : (x < cx ? radius[3] : radius[2]);
++  float qx = fabsf (x - cx) - 0.5f * (box->x2 - box->x1) + r;
++  float qy = fabsf (y - cy) - 0.5f * (box->y2 - box->y1) + r;
++
++  return hypotf (MAX (qx, 0.f), MAX (qy, 0.f)) + MIN (MAX (qx, qy), 0.f) - r;
++}
++
++/* Clip an outer box-shadow pipeline to outside @border_box (actor-local,
++ * @radius in StCorner order) for the next paint. */
++void
++_st_box_shadow_set_outside_clip (CoglPipeline          *pipeline,
++                                 const ClutterActorBox *border_box,
++                                 const guint            radius[4],
++                                 float                  resource_scale)
++{
++  float clip_box[4] = { border_box->x1, border_box->y1, border_box->x2, border_box->y2 };
++  float clip_radii[4] = { radius[0], radius[1], radius[2], radius[3] };
++  float pixel = 1.f / MAX (resource_scale, 1e-3f);
++
++  cogl_pipeline_set_uniform_float (pipeline,
++                                   cogl_pipeline_get_uniform_location (pipeline, "st_shadow_clip_box"),
++                                   4, 1, clip_box);
++  cogl_pipeline_set_uniform_float (pipeline,
++                                   cogl_pipeline_get_uniform_location (pipeline, "st_shadow_clip_radii"),
++                                   4, 1, clip_radii);
++  cogl_pipeline_set_uniform_1f (pipeline,
++                                cogl_pipeline_get_uniform_location (pipeline, "st_shadow_clip_pixel"),
++                                pixel);
++}
++
++/* TRUE when @rect lies wholly inside the rounded @border_box (at least half a
++ * device pixel in), so an outside-clipped shadow paints nothing there. */
++gboolean
++_st_box_shadow_rect_is_clipped (const ClutterActorBox *border_box,
++                                const guint            radius[4],
++                                float                  resource_scale,
++                                const ClutterActorBox *rect)
++{
++  float r[4] = { radius[0], radius[1], radius[2], radius[3] };
++  float limit = -0.5f / MAX (resource_scale, 1e-3f);
++
++  return box_shadow_clip_distance (border_box, r, rect->x1, rect->y1) <= limit &&
++         box_shadow_clip_distance (border_box, r, rect->x2, rect->y1) <= limit &&
++         box_shadow_clip_distance (border_box, r, rect->x2, rect->y2) <= limit &&
++         box_shadow_clip_distance (border_box, r, rect->x1, rect->y2) <= limit;
++}
++
+ static CoglPipeline *
+ create_shadow_pipeline (StShadow            *shadow_spec,
+                             ClutterPaintContext *paint_context,
+@@ -541,7 +619,33 @@ create_shadow_pipeline (StShadow            *shadow_spec,
+                                        NULL);
+     }
+ 
+-  pipeline = cogl_pipeline_copy (shadow_pipeline_template);
++  if (box_shadow)
++    {
++      if (G_UNLIKELY (box_shadow_pipeline_template == NULL))
++        {
++          CoglSnippet *snippet;
++
++          /* Layer 1 only carries the actor-local position of each vertex
++           * (its texture coordinates) for the outside clip below. */
++          box_shadow_pipeline_template = cogl_pipeline_copy (shadow_pipeline_template);
++          cogl_pipeline_set_layer_combine (box_shadow_pipeline_template, 1,
++                                           "RGBA = REPLACE (PREVIOUS)", NULL);
++          cogl_pipeline_set_layer_wrap_mode (box_shadow_pipeline_template, 1,
++                                             COGL_PIPELINE_WRAP_MODE_CLAMP_TO_EDGE);
++          snippet = cogl_snippet_new (COGL_SNIPPET_HOOK_FRAGMENT,
++                                      box_shadow_outside_glsl_declarations,
++                                      box_shadow_outside_glsl);
++          cogl_pipeline_add_snippet (box_shadow_pipeline_template, snippet);
++          g_object_unref (snippet);
++        }
++
++      pipeline = cogl_pipeline_copy (box_shadow_pipeline_template);
++      cogl_pipeline_set_layer_texture (pipeline, 1, texture);
++    }
++  else
++    {
++      pipeline = cogl_pipeline_copy (shadow_pipeline_template);
++    }
+   cogl_pipeline_set_layer_texture (pipeline, 0, texture);
+ 
+   if (box_shadow)
+@@ -934,6 +1038,10 @@ _st_paint_box_shadow_with_opacity (StShadow         *shadow_spec,
+ 
+   pipeline_node = clutter_pipeline_node_new (shadow_pipeline);
+   clutter_paint_node_add_child (node, pipeline_node);
+-  clutter_paint_node_add_texture_rectangle (pipeline_node, &shadow_box,
+-                                            0, 0, coords->x_end, coords->y_end);
++  clutter_paint_node_add_multitexture_rectangle (pipeline_node, &shadow_box,
++                                                 (float[8]) {
++                                                   0, 0, coords->x_end, coords->y_end,
++                                                   shadow_box.x1, shadow_box.y1,
++                                                   shadow_box.x2, shadow_box.y2,
++                                                 }, 8);
+ }
+diff --git a/src/st/st-private.h b/src/st/st-private.h
+index c13af39..0808a3c 100644
+--- a/src/st/st-private.h
++++ b/src/st/st-private.h
+@@ -87,6 +87,14 @@ CoglPipeline *_st_create_box_shadow_pipeline (StShadow            *shadow_spec,
+                                               ClutterPaintContext *paint_context,
+                                               CoglTexture         *src_texture,
+                                               float                resource_scale);
++void _st_box_shadow_set_outside_clip (CoglPipeline          *pipeline,
++                                      const ClutterActorBox *border_box,
++                                      const guint            radius[4],
++                                      float                  resource_scale);
++gboolean _st_box_shadow_rect_is_clipped (const ClutterActorBox *border_box,
++                                         const guint            radius[4],
++                                         float                  resource_scale,
++                                         const ClutterActorBox *rect);
+ void _st_paint_box_shadow_with_opacity (StShadow         *shadow_spec,
+                                        ClutterPaintNode *node,
+                                        CoglPipeline     *shadow_pipeline,
+diff --git a/src/st/st-theme-node-drawing.c b/src/st/st-theme-node-drawing.c
+index 1109dfc..dccd1c1 100644
+--- a/src/st/st-theme-node-drawing.c
++++ b/src/st/st-theme-node-drawing.c
+@@ -2534,9 +2534,23 @@ st_theme_node_paint_sliced_shadow (StThemeNodePaintState *state,
+   clutter_paint_node_set_static_name (pipeline_node,
+                                       "StThemeNode (CSS box-shadow)");
+   clutter_paint_node_add_child (root, pipeline_node);
+-  clutter_paint_node_add_texture_rectangles (pipeline_node,
+-                                             rectangles,
+-                                             idx / 8);
++  /* Layer 1's coordinates are the actor-local position for the outside
++   * clip; a slice wholly inside the border box would paint nothing. */
++  for (int i = 0; i < idx; i += 8)
++    {
++      const float *r = &rectangles[i];
++      ClutterActorBox slice = { r[0], r[1], r[2], r[3] };
++
++      if (_st_box_shadow_rect_is_clipped (box, border_radius, state->resource_scale, &slice))
++        continue;
++
++      clutter_paint_node_add_multitexture_rectangle (pipeline_node,
++                                                     &slice,
++                                                     (float[8]) {
++                                                       r[4], r[5], r[6], r[7],
++                                                       r[0], r[1], r[2], r[3],
++                                                     }, 8);
++    }
+ 
+ #if 0
+   gfloat shadow_width = state->box_shadow_width + 2 * shadow_blur_radius;
+@@ -3043,6 +3057,12 @@ st_theme_node_paint (StThemeNode           *node,
+ 
+   if (state->box_shadow_pipeline)
+     {
++      guint shadow_radius[4];
++
++      st_theme_node_reduce_border_radius (node, width, height, shadow_radius);
++      _st_box_shadow_set_outside_clip (state->box_shadow_pipeline, &allocation,
++                                       shadow_radius, resource_scale);
++
+       if (state->prerendered_texture || node->border_slices_texture ||
+           state->alloc_width < node->box_shadow_min_width ||
+           state->alloc_height < node->box_shadow_min_height)
