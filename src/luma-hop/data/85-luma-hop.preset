@@ -1,2 +1,4 @@
-# Hop serves nothing until "Allow my devices to Hop in" is on; Settings enables the unit with the switch.
-disable luma-hop.service
+# luma-hop runs in every session: Hop in (viewing your other devices) needs it on the bus. Incoming Hop
+# stays off until "Allow my devices to Hop in" (HopAuth1.Enabled) is on: until then the daemon starts no
+# RDP host and opens no port, and it restarts itself to serve when the switch turns on (exit 75).
+enable luma-hop.service
