@@ -10,13 +10,20 @@
  *   capture monitor CONNECTOR PREFIX STOPFILE RRGGBB...
  *   capture area X,Y,W,H PREFIX STOPFILE RRGGBB...
  *   capture window WINDOW_ID PREFIX STOPFILE RRGGBB...
+ *   capture virtual WxH PREFIX STOPFILE RRGGBB...
  *   capture png FILE RRGGBB...
+ *
+ * "virtual" adds a virtual monitor of that size (RecordVirtual), as Beam's
+ * Extend and Stage do. With CAPTURE_DMABUF=1 the stream is read as linear
+ * DMA-bufs, so Mutter records it with record_to_framebuffer() (a GPU copy or
+ * paint) rather than record_to_buffer() (a paint into shared memory).
  */
 #include <cairo.h>
 #include <gio/gio.h>
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
+#include <gst/video/gstvideometa.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -109,6 +116,54 @@ write_png (const guint8 *data, int stride, int width, int height, const char *pa
   cairo_surface_destroy (surface);
 }
 
+/* Size, stride and format of a sample: system memory (video/x-raw) or a
+ * linear DMA-buf (video/x-raw(memory:DMABuf), format=DMA_DRM), whose stride
+ * is in its GstVideoMeta. */
+static gboolean
+sample_layout (GstSample *sample, int *width, int *height, int *stride,
+               const char **format)
+{
+  GstCaps *caps = gst_sample_get_caps (sample);
+  GstBuffer *buffer = gst_sample_get_buffer (sample);
+  GstVideoMeta *meta = gst_buffer_get_video_meta (buffer);
+  GstVideoInfoDmaDrm drm_info;
+  GstVideoInfo info;
+
+  if (gst_video_is_dma_drm_caps (caps))
+    {
+      if (!gst_video_info_dma_drm_from_caps (&drm_info, caps) ||
+          drm_info.drm_modifier != 0 /* DRM_FORMAT_MOD_LINEAR */)
+        return FALSE;
+      *width = GST_VIDEO_INFO_WIDTH (&drm_info.vinfo);
+      *height = GST_VIDEO_INFO_HEIGHT (&drm_info.vinfo);
+      *stride = meta ? meta->stride[0] : *width * 4;
+      *format = drm_info.drm_fourcc == GST_MAKE_FOURCC ('A', 'R', '2', '4') ?
+                "DMABuf-AR24" : "DMABuf-XR24";
+      return TRUE;
+    }
+  gst_video_info_from_caps (&info, caps);
+  *width = GST_VIDEO_INFO_WIDTH (&info);
+  *height = GST_VIDEO_INFO_HEIGHT (&info);
+  *stride = meta ? meta->stride[0] : GST_VIDEO_INFO_PLANE_STRIDE (&info, 0);
+  *format = gst_video_format_to_string (GST_VIDEO_INFO_FORMAT (&info));
+  return TRUE;
+}
+
+/* The rows a frame covers, copied to system memory with memcpy: a DMA-buf
+ * mapping is uncached device memory, where per-byte reads take seconds per
+ * frame. */
+static guint8 *
+copy_rows (GstBuffer *buffer, int stride, int cy, int ch)
+{
+  GstMapInfo map;
+  guint8 *rows;
+
+  gst_buffer_map (buffer, &map, GST_MAP_READ);
+  rows = g_memdup2 (map.data + (gsize) cy * stride, (gsize) ch * stride);
+  gst_buffer_unmap (buffer, &map);
+  return rows;
+}
+
 static void
 parse_colours (char **argv, int argc)
 {
@@ -161,7 +216,7 @@ main (int argc, char **argv)
     }
   if (argc < 6)
     {
-      fprintf (stderr, "usage: capture monitor|area|window WHAT PREFIX STOPFILE RRGGBB...\n");
+      fprintf (stderr, "usage: capture monitor|area|window|virtual WHAT PREFIX STOPFILE RRGGBB...\n");
       return 2;
     }
   mode = argv[1];
@@ -201,6 +256,22 @@ main (int argc, char **argv)
       stream_ret = call (connection, session_path, "org.gnome.Mutter.ScreenCast.Session",
                          "RecordArea", g_variant_new ("(iiiia{sv})", x, y, w, h, &props));
     }
+  else if (g_str_equal (mode, "virtual"))
+    {
+      GVariantBuilder modes, mode_props;
+      guint w, h;
+
+      if (sscanf (what, "%ux%u", &w, &h) != 2)
+        return 2;
+      g_variant_builder_init (&mode_props, G_VARIANT_TYPE ("a{sv}"));
+      g_variant_builder_add (&mode_props, "{sv}", "size", g_variant_new ("(uu)", w, h));
+      g_variant_builder_add (&mode_props, "{sv}", "is-preferred", g_variant_new_boolean (TRUE));
+      g_variant_builder_init (&modes, G_VARIANT_TYPE ("aa{sv}"));
+      g_variant_builder_add_value (&modes, g_variant_builder_end (&mode_props));
+      g_variant_builder_add (&props, "{sv}", "modes", g_variant_builder_end (&modes));
+      stream_ret = call (connection, session_path, "org.gnome.Mutter.ScreenCast.Session",
+                         "RecordVirtual", g_variant_new ("(a{sv})", &props));
+    }
   else
     {
       stream_ret = call (connection, session_path, "org.gnome.Mutter.ScreenCast.Session",
@@ -219,9 +290,15 @@ main (int argc, char **argv)
       return 2;
     }
 
-  description = g_strdup_printf ("pipewiresrc path=%u always-copy=true ! "
-                                 "appsink name=sink caps=video/x-raw sync=false "
-                                 "max-buffers=4 drop=true", node_id);
+  if (g_strcmp0 (g_getenv ("CAPTURE_DMABUF"), "1") == 0)
+    description = g_strdup_printf ("pipewiresrc path=%u ! "
+                                   "appsink name=sink caps=\"video/x-raw(memory:DMABuf),"
+                                   "format=DMA_DRM,drm-format={XR24,AR24}\" sync=false "
+                                   "max-buffers=4 drop=true", node_id);
+  else
+    description = g_strdup_printf ("pipewiresrc path=%u always-copy=true ! "
+                                   "appsink name=sink caps=video/x-raw sync=false "
+                                   "max-buffers=4 drop=true", node_id);
   pipeline = gst_parse_launch (description, NULL);
   sink = gst_bin_get_by_name (GST_BIN (pipeline), "sink");
   gst_element_set_state (pipeline, GST_STATE_PLAYING);
@@ -231,11 +308,12 @@ main (int argc, char **argv)
     {
       GstSample *sample;
       GstBuffer *buffer;
-      GstVideoInfo info;
-      GstMapInfo map;
       GstVideoCropMeta *crop;
       int counts[MAX_COLOURS];
-      int cx, cy, cw, ch;
+      g_autofree guint8 *rows = NULL;
+      gint64 read_start, read_us;
+      int width, height, stride, cx, cy, cw, ch;
+      const char *format;
       g_autofree char *head = NULL;
 
       sample = gst_app_sink_try_pull_sample (GST_APP_SINK (sink), 100 * GST_MSECOND);
@@ -243,22 +321,26 @@ main (int argc, char **argv)
       if (!sample)
         continue;
       buffer = gst_sample_get_buffer (sample);
-      gst_video_info_from_caps (&info, gst_sample_get_caps (sample));
+      if (!sample_layout (sample, &width, &height, &stride, &format))
+        {
+          printf ("{\"error\": \"not a linear DMA-buf\"}\n");
+          gst_sample_unref (sample);
+          break;
+        }
       crop = gst_buffer_get_video_crop_meta (buffer);
       cx = crop ? (int) crop->x : 0;
       cy = crop ? (int) crop->y : 0;
-      cw = crop ? (int) crop->width : GST_VIDEO_INFO_WIDTH (&info);
-      ch = crop ? (int) crop->height : GST_VIDEO_INFO_HEIGHT (&info);
-      gst_buffer_map (buffer, &map, GST_MAP_READ);
-      count (map.data + (gsize) cy * GST_VIDEO_INFO_PLANE_STRIDE (&info, 0) + cx * 4,
-             GST_VIDEO_INFO_PLANE_STRIDE (&info, 0), cw, ch, counts);
-      gst_buffer_unmap (buffer, &map);
-      head = g_strdup_printf ("\"frame\": %d, \"t_ms\": %d, \"format\": \"%s\", "
-                              "\"width\": %d, \"height\": %d",
+      cw = crop ? (int) crop->width : width;
+      ch = crop ? (int) crop->height : height;
+      read_start = g_get_monotonic_time ();
+      rows = copy_rows (buffer, stride, cy, ch);
+      read_us = g_get_monotonic_time () - read_start;
+      count (rows + cx * 4, stride, cw, ch, counts);
+      head = g_strdup_printf ("\"frame\": %d, \"t_ms\": %d, \"read_ms\": %d, "
+                              "\"format\": \"%s\", \"width\": %d, \"height\": %d",
                               frames++,
                               (int) ((g_get_monotonic_time () - started) / 1000),
-                              gst_video_format_to_string (GST_VIDEO_INFO_FORMAT (&info)),
-                              cw, ch);
+                              (int) (read_us / 1000), format, cw, ch);
       print_counts (head, counts);
       if (last)
         gst_sample_unref (last);
@@ -269,20 +351,18 @@ main (int argc, char **argv)
     {
       GstBuffer *buffer = gst_sample_get_buffer (last);
       GstVideoCropMeta *crop = gst_buffer_get_video_crop_meta (buffer);
-      GstVideoInfo info;
-      GstMapInfo map;
       g_autofree char *png = g_strdup_printf ("%s-last.png", prefix);
-      int stride, cx, cy, cw, ch;
+      g_autofree guint8 *rows = NULL;
+      int width, height, stride, cx, cy, cw, ch;
+      const char *format;
 
-      gst_video_info_from_caps (&info, gst_sample_get_caps (last));
-      stride = GST_VIDEO_INFO_PLANE_STRIDE (&info, 0);
+      sample_layout (last, &width, &height, &stride, &format);
       cx = crop ? (int) crop->x : 0;
       cy = crop ? (int) crop->y : 0;
-      cw = crop ? (int) crop->width : GST_VIDEO_INFO_WIDTH (&info);
-      ch = crop ? (int) crop->height : GST_VIDEO_INFO_HEIGHT (&info);
-      gst_buffer_map (buffer, &map, GST_MAP_READ);
-      write_png (map.data + (gsize) cy * stride + cx * 4, stride, cw, ch, png);
-      gst_buffer_unmap (buffer, &map);
+      cw = crop ? (int) crop->width : width;
+      ch = crop ? (int) crop->height : height;
+      rows = copy_rows (buffer, stride, cy, ch);
+      write_png (rows + cx * 4, stride, cw, ch, png);
       gst_sample_unref (last);
     }
   printf ("{\"final\": true, \"frames\": %d}\n", frames);
