@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Hop1
+Exec=/usr/libexec/luma-hop daemon
+SystemdService=luma-hop.service

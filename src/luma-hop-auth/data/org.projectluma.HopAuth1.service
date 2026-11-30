@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+[D-BUS Service]
+Name=org.projectluma.HopAuth1
+Exec=/bin/false
+User=root
+SystemdService=luma-hop-auth.service

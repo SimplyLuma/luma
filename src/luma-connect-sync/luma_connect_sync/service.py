@@ -285,7 +285,7 @@ class Service(OverviewMethods):
             return False
         signature = {"StateChanged": "()", "AppsChanged": "()", "RestoreChanged": "(s)", "JoinChanged": "(s)",
                      "JoinRequested": "(ssss)", "JoinCleared": "(ss)", "RecoveryJoined": "(sss)",
-                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()",
+                     "ContinueOfferChanged": "()", "ClipboardChanged": "(s)", "CamerasChanged": "()", "GlidePeersChanged": "()", "HopPeersChanged": "()",
                      "SettingsApplied": "(s)"}[name]
         if name == "SettingsApplied":
             self._settings_toast(json.loads(args[0]))
@@ -771,6 +771,17 @@ class Service(OverviewMethods):
 
     def m_GlidePeers(self, _sender):
         return self._json(self.sync.glide.peers())
+
+    # Hop (hop.py): luma-hop offers its transport key while it serves and reads which devices may connect.
+    def m_PublishHopOffer(self, _sender, port, key):
+        return GLib.Variant("(s)", (self.sync.hop.publish(int(port), bytes(key)),))
+
+    def m_WithdrawHopOffer(self, _sender):
+        self.sync.hop.withdraw()
+        return None
+
+    def m_HopPeers(self, _sender):
+        return self._json(self.sync.hop.peers())
 
     # Continuity Camera (camera.py)
     def _cameras_changed(self) -> None:

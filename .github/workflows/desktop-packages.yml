@@ -8,6 +8,10 @@ on:
       - 'scripts/packages/build-gtk3.sh'
       - 'patches/gtk3/**'
       - 'scripts/packages/build-luma-search.sh'
+      - 'scripts/packages/build-luma-hop-auth.sh'
+      - 'src/luma-hop-auth/**'
+      - 'tests/luma-hop-auth/**'
+      - 'packaging/rpm/luma-hop-auth.spec'
       - 'src/luma-search/**'
       - 'packaging/rpm/luma-search.spec'
       - 'scripts/packages/build-luma-keyring.sh'
@@ -96,6 +100,8 @@ jobs:
         run: bash scripts/packages/build-luma-connect-sync.sh
       - name: Build and check the setup package (unit tests in %check)
         run: bash scripts/packages/build-luma-setup.sh
+      - name: Build and check the Hop password check package (unit tests in %check)
+        run: bash scripts/packages/build-luma-hop-auth.sh
       - name: Build and check the shared GTK3 package
         run: bash scripts/packages/build-gtk3.sh
       - name: Retain checked packages and source RPMs
@@ -118,6 +124,9 @@ jobs:
             build/packages/luma-setup/RPMS/
             build/packages/luma-setup/SRPMS/
             build/packages/luma-setup/SHA256SUMS
+            build/packages/luma-hop-auth/RPMS/
+            build/packages/luma-hop-auth/SRPMS/
+            build/packages/luma-hop-auth/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
 
