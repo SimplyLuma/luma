@@ -271,7 +271,8 @@ async function progress(nearby) {
     await waitFor('progress: card', () => nearby.card?.offer.id === 'o5');
     nearby.card.buttons[1].emit('clicked', 1);
     await waitFor('progress: Accept answers', () => calls('Answer').at(-1)?.args.join() === 'o5,accept');
-    await mock('MockProgress', '(stt)', ['o5', 0, 14 * MB]);
+    // From 33.9% to 42% in ~1 s: the pill reads "8 s" left, as the spec.
+    await mock('MockProgress', '(stt)', ['o5', Math.round(0.339 * 14 * MB), 14 * MB]);
     await sleep(1000);
     await mock('MockProgress', '(stt)', ['o5', Math.round(0.42 * 14 * MB), 14 * MB]);
     await waitFor('progress: in the lip', () => lip._status && nearby._status);
