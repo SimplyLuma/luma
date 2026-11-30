@@ -33,6 +33,7 @@
 #include "luma-navigation-sidebar.h"
 #include "luma-action-center.h"
 #include "luma-layer-host.h"
+#include "luma-tv-action-bar.h"
 #include <adwaita.h>
 #include <math.h>
 #include <string.h>
@@ -986,9 +987,9 @@ static char *in_pixels(const char *css, double unit) {
   return g_string_free(out, FALSE);
 }
 
-static void tv_css(TvFrame *f) {
-  if (f->provider == NULL || f->unit <= 0)
-    return;
+/* A TV sheet as CSS: its @materials@ (opaque surfaces under Reduce Transparency and High Contrast)
+ * and its NNtv lengths in pixels for @unit (luma-tv-frame-private.h). */
+char *luma_tv_sheet_css(const char *sheet, double unit, gboolean opaque) {
   const struct { const char *name, *value; } colours[] = {
     {"@ink@", LUMA_UI_TV_MATERIALS_INK}, {"@ink_2@", LUMA_UI_TV_MATERIALS_INK_2}, {"@ink_3@", LUMA_UI_TV_MATERIALS_INK_3},
     {"@well@", LUMA_UI_TV_MATERIALS_WELL}, {"@well_rim@", LUMA_UI_TV_MATERIALS_WELL_RIM},
@@ -1010,18 +1011,27 @@ static void tv_css(TvFrame *f) {
     /* a filled accent surface (a hero's tile, a switch that is on, a slider's fill): the mockup's oklch(0.62 0.15 250) */
     {"@accent_fill@", LUMA_UI_TV_MATERIALS_ACCENT_FOCUS_LOW},
     {"@divider@", "rgba(255, 255, 255, 0.08)"},
+    {"@tv_divider@", LUMA_UI_TV_MATERIALS_DIVIDER},
+    /* the transport bar: @bar_solid@, and a surface (opaque under Reduce Transparency) */
+    {"@ab_solid@", "rgba(34, 36, 40, 0.95)"},
   };
   /* Reduce Transparency and High Contrast make the surfaces opaque (as the TV home). */
-  static const char *const surfaces[] = {"@well@", "@chip@", "@bar@", "@sheet@", NULL};
-  GString *css = g_string_new(tv_sheet);
-  g_string_append(css, tv_parts_sheet);
-  g_string_append(css, tv_key_sheet);
+  static const char *const surfaces[] = {"@well@", "@chip@", "@bar@", "@sheet@", "@ab_solid@", NULL};
+  GString *css = g_string_new(sheet);
   for (guint i = 0; i < G_N_ELEMENTS(colours); i++) {
-    g_autofree char *value = material(colours[i].value, f->opaque && g_strv_contains(surfaces, colours[i].name));
+    g_autofree char *value = material(colours[i].value, opaque && g_strv_contains(surfaces, colours[i].name));
     g_string_replace(css, colours[i].name, value, 0);
   }
-  g_autofree char *pixels = in_pixels(css->str, f->unit);
+  char *pixels = in_pixels(css->str, unit);
   g_string_free(css, TRUE);
+  return pixels;
+}
+
+static void tv_css(TvFrame *f) {
+  if (f->provider == NULL || f->unit <= 0)
+    return;
+  g_autofree char *sheet = g_strconcat(tv_sheet, tv_parts_sheet, tv_key_sheet, NULL);
+  g_autofree char *pixels = luma_tv_sheet_css(sheet, f->unit, f->opaque);
   if (g_strcmp0(g_getenv("LUMA_TV_DEBUG"), "noshadow") == 0) {
     /* profiling aid: the same sheet without any shadow, to weigh what shadows cost a frame */
     GString *flat = g_string_new(NULL);
@@ -2630,6 +2640,12 @@ static GtkWidget *hold_modal(TvFrame *f) {
   return modal;
 }
 
+/* Back while the remote is in a TV action bar is the bar's first (luma_tv_action_bar_back). */
+static gboolean bar_back(GtkWidget *focus) {
+  GtkWidget *bar = focus != NULL ? gtk_widget_get_ancestor(focus, LUMA_TYPE_TV_ACTION_BAR) : NULL;
+  return bar != NULL && luma_tv_action_bar_back(LUMA_TV_ACTION_BAR(bar));
+}
+
 static gboolean modal_key(TvFrame *f, GtkWidget *modal, guint key) {
   GtkDirectionType dir;
   switch (key) {
@@ -2638,6 +2654,8 @@ static gboolean modal_key(TvFrame *f, GtkWidget *modal, guint key) {
   case GDK_KEY_Left: case GDK_KEY_KP_Left: dir = GTK_DIR_LEFT; break;
   case GDK_KEY_Right: case GDK_KEY_KP_Right: dir = GTK_DIR_RIGHT; break;
   default:
+    if ((key == GDK_KEY_Escape || key == GDK_KEY_Back) && bar_back(focus_of(f)))
+      return GDK_EVENT_STOP; /* a TV action bar: a grown row folds, then the app puts it away */
     if ((key == GDK_KEY_Escape || key == GDK_KEY_Back) && LUMA_IS_ACTION_CENTER(modal)) {
       /* the bar on demand: a grown row folds first, then the bar gives the remote back */
       LumaActionCenter *center = LUMA_ACTION_CENTER(modal);
@@ -2834,6 +2852,8 @@ static gboolean key_handled(GtkEventControllerKey *controller, guint key, guint 
   if (is_back(key)) {
     if (text && key == GDK_KEY_BackSpace)
       return GDK_EVENT_PROPAGATE;
+    if (bar_back(focus))
+      return GDK_EVENT_STOP;
     /* In what a row grew (a network's actions or its password): back to the row itself first. */
     GtkWidget *row = part_row_of(f, focus);
     GtkWidget *head = row != NULL && gtk_widget_has_css_class(row, "vertical") ? gtk_widget_get_first_child(row) : NULL;

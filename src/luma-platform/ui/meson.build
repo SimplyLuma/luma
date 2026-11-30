@@ -30,6 +30,7 @@ ui_headers = files(
 # its implementation, in ui_part_sources.
 ui_part_headers = files(
   'luma-ui-kit.h',
+  'luma-tv-action-bar.h',
   'luma-layer-host.h',
   'luma-mode-switch.h',
   'luma-corner-pill.h',
