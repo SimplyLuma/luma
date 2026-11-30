@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Hop host service runs as this user; only it (and root) may ask luma-hop-auth.
+u luma-hop - "Luma Hop host" /var/lib/luma-hop-host /usr/sbin/nologin

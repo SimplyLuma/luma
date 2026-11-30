@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<policyconfig>
+  <vendor>Project Luma</vendor>
+  <vendor_url>https://projectluma.org</vendor_url>
+  <action id="org.projectluma.hop.enable">
+    <description>Allow your devices to Hop in</description>
+    <message>Authentication is required to let your other devices view and control this computer</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+  <action id="org.projectluma.hop.disable">
+    <description>Stop Hop</description>
+    <message>Authentication is required to stop Hop</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+  <action id="org.projectluma.hop.read">
+    <description>See Hop sessions and history</description>
+    <message>Authentication is required to see Hop history</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+</policyconfig>
