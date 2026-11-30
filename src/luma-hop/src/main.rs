@@ -30,6 +30,15 @@ async fn main() {
         Some("daemon") => std::process::exit(daemon().await),
         Some("view") | Some("connect") => {
             let Some(device) = args.get(1) else { usage() };
+            // In a graphical session the Hop window runs the whole session (window first, Hop1.Connect).
+            if window_first(&args[2..], graphical_session()) {
+                if let Some(v) = viewer::find_hop_viewer() {
+                    use std::os::unix::process::CommandExt;
+                    let e = std::process::Command::new(&v).args(["--device", device]).exec();
+                    eprintln!("luma-hop: {v}: {e}");
+                    std::process::exit(1);
+                }
+            }
             let mut opts = viewer::Options { password_stdin: false, client: None, extra: vec![], no_client: false };
             let mut it = args[2..].iter();
             while let Some(a) = it.next() {
@@ -54,6 +63,16 @@ async fn main() {
         Some("key") => { let (k, stored) = keys::load_or_create().await; println!("{}{}", peers::hex(&k.public), if stored { "" } else { "\t(not stored: no Secret Service)" }); }
         _ => usage(),
     }
+}
+
+fn graphical_session() -> bool {
+    ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+}
+
+/// `view <device>` with no terminal options opens the Hop window; --client, --no-client and --password-stdin keep the
+/// terminal path (tests, measurement, scripts).
+fn window_first(opts: &[String], graphical: bool) -> bool {
+    graphical && opts.is_empty()
 }
 
 /// Incoming Hop is on: luma-hop-auth's admin-gated switch, for this account (security.md O-2).
@@ -181,3 +200,18 @@ async fn watch(want: bool) {
 }
 async fn wait_allowed() { watch(true).await }
 async fn wait_disallowed() { watch(false).await }
+
+#[cfg(test)]
+mod tests {
+    use super::window_first;
+
+    #[test]
+    fn view_opens_the_window_only_without_terminal_options() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(window_first(&v(&[]), true));
+        assert!(!window_first(&v(&[]), false));
+        for o in [&["--client", "x"][..], &["--no-client"], &["--password-stdin"], &["--", "/f"]] {
+            assert!(!window_first(&v(o), true), "{o:?}");
+        }
+    }
+}

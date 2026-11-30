@@ -13,12 +13,37 @@ use tokio::sync::Notify;
 pub struct Options { pub password_stdin: bool, pub client: Option<String>, pub extra: Vec<String>, pub no_client: bool }
 
 const CLIENTS: [&str; 6] = ["sdl-freerdp3", "sdl-freerdp", "wlfreerdp3", "wlfreerdp", "xfreerdp3", "xfreerdp"];
+/// The Hop viewer app: libexec first, then PATH. It takes FreeRDP-style arguments and reads status lines on stdin.
+pub const HOP_VIEWER: &str = "luma-hop-viewer";
+const LIBEXEC: [&str; 2] = ["/usr/libexec", "/usr/local/libexec"];
 
 fn find_client() -> Option<String> {
     let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin".into());
-    CLIENTS.iter().find_map(|c| path.split(':').map(|d| std::path::Path::new(d).join(c)).find(|p| p.exists()))
+    find_client_in(&LIBEXEC, &path)
+}
+
+fn find_client_in(libexec: &[&str], path: &str) -> Option<String> {
+    let in_path = |c: &str| path.split(':').filter(|d| !d.is_empty()).map(|d| std::path::Path::new(d).join(c)).find(|p| p.is_file());
+    libexec.iter().map(|d| std::path::Path::new(d).join(HOP_VIEWER)).find(|p| p.is_file())
+        .or_else(|| in_path(HOP_VIEWER))
+        .or_else(|| CLIENTS.iter().find_map(|c| in_path(c)))
         .map(|p| p.to_string_lossy().into_owned())
 }
+
+/// The Hop viewer binary on its own (libexec, then PATH), for the window-first `view`.
+pub fn find_hop_viewer() -> Option<String> {
+    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin".into());
+    find_client_in(&LIBEXEC, &path).filter(|c| is_hop_viewer(c))
+}
+
+/// The client is the Hop viewer (it keeps stdin open for status lines) rather than a FreeRDP binary.
+pub fn is_hop_viewer(client: &str) -> bool {
+    std::path::Path::new(client).file_name().is_some_and(|n| n == HOP_VIEWER)
+}
+
+/// Status line for the Hop viewer's stdin, one per tick.
+fn status_line(route: &str, rtt_ms: Option<f64>) -> String { format!("route={route} rtt_ms={:.1}\n", rtt_ms.unwrap_or(0.0)) }
+fn end_line(reason: &str) -> String { format!("end reason={reason}\n") }
 
 fn read_password(prompt: &str, from_stdin: bool) -> std::io::Result<String> {
     let mut line = String::new();
@@ -138,17 +163,26 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
     let _ = std::fs::remove_file(&sock);
     let listener = tokio::net::UnixListener::bind(&sock).map_err(|e| e.to_string())?;
     let mut child = None;
+    let mut status: Option<tokio::process::ChildStdin> = None;
     if !opts.no_client {
-        let client = opts.client.clone().or_else(find_client).ok_or("no FreeRDP client installed")?;
+        let client = opts.client.clone().or_else(find_client).ok_or("no Hop viewer or FreeRDP client installed")?;
+        let hop = is_hop_viewer(&client);
         let mut cmd = tokio::process::Command::new(&client);
         cmd.arg(format!("/v:{}", sock.display())).arg(format!("/u:{}", creds.0)).arg("/d:").arg("/from-stdin:force")
             .arg(format!("/cert:fingerprint:sha256:{}", creds.2)).arg(format!("/title:Hop into {}", peer.name))
             .args(["/network:lan", "/gfx:AVC444", "+clipboard", "/dynamic-resolution", "-wallpaper", "/audio-mode:0"])
-            .args(&opts.extra).stdin(Stdio::piped()).kill_on_drop(true);
+            .args(&opts.extra).stdin(Stdio::piped()).kill_on_drop(!hop);
+        // The viewer attaches this RDP session to the window that ran Connect for it.
+        if let (true, Some(c)) = (hop, &ctl) { cmd.env("LUMA_HOP_SESSION", &c.id); }
         let mut c = cmd.spawn().map_err(|e| format!("{client}: {e}"))?;
         let mut stdin = c.stdin.take().unwrap();
         stdin.write_all(format!("{}\n", creds.1).as_bytes()).await.map_err(|e| e.to_string())?;
-        drop(stdin);
+        if hop {
+            let _ = stdin.write_all(status_line(route.as_str(), rtt).as_bytes()).await;
+            status = Some(stdin);
+        } else {
+            drop(stdin);
+        }
         child = Some(c);
     } else {
         // Measurement and tests: print where to connect and with what (stdout only).
@@ -163,20 +197,79 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
     if !pending.is_empty() { local.write_all(&pending).await.map_err(|e| e.to_string())?; }
     let pump = tokio::io::copy_bidirectional(&mut local, &mut tls);
     tokio::pin!(pump);
-    let mut tick = tokio::time::interval(Duration::from_secs(if ctl.is_some() { 1 } else { 5 }));
+    let mut tick = tokio::time::interval(Duration::from_secs(if ctl.is_some() || status.is_some() { 1 } else { 5 }));
     let stop = ctl.as_ref().map(|c| c.stop.clone()).unwrap_or_default();
     let mut stopped = false;
     loop {
         tokio::select! {
             r = &mut pump => { let _ = r; break; }
             _ = stop.notified() => { stopped = true; break; }
-            _ = tick.tick() => if let Some(r) = rtt_fd.and_then(crate::transport::tcp_rtt) {
-                match &ctl { Some(c) => c.set(|s| s.rtt_ms = r), None => eprintln!("route {} rtt {r:.1} ms", route.as_str()) }
-            },
+            _ = tick.tick() => {
+                let r = rtt_fd.and_then(crate::transport::tcp_rtt);
+                if let Some(w) = status.as_mut() {
+                    if w.write_all(status_line(route.as_str(), r).as_bytes()).await.is_err() { status = None; }
+                }
+                if let Some(r) = r {
+                    match &ctl { Some(c) => c.set(|s| s.rtt_ms = r), None => if status.is_none() { eprintln!("route {} rtt {r:.1} ms", route.as_str()) } }
+                }
+            }
         }
+    }
+    // The Hop viewer shows why it ended and closes on its own; a FreeRDP client is stopped with the session.
+    if let Some(mut w) = status.take() {
+        let _ = w.write_all(end_line(if stopped { "stopped" } else { "closed" }).as_bytes()).await;
+        drop(w);
+        if let Some(c) = child.take() { tokio::spawn(async move { let mut c = c; let _ = c.wait().await; }); }
     }
     if stopped { if let Some(c) = child.as_mut() { let _ = c.kill().await; } return Err("stopped".into()); }
     if let Some(mut c) = child { let _ = c.wait().await; }
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn touch(dir: &std::path::Path, name: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+
+    #[test]
+    fn prefers_the_hop_viewer() {
+        let t = std::env::temp_dir().join(format!("hop-client-{}", std::process::id()));
+        let (lx, bin) = (t.join("libexec"), t.join("bin"));
+        touch(&bin, "sdl-freerdp3");
+        let path = bin.to_string_lossy().into_owned();
+        let lx_s = lx.to_string_lossy().into_owned();
+        assert_eq!(find_client_in(&[&lx_s], &path).unwrap(), bin.join("sdl-freerdp3").to_string_lossy());
+        touch(&bin, HOP_VIEWER);
+        assert_eq!(find_client_in(&[&lx_s], &path).unwrap(), bin.join(HOP_VIEWER).to_string_lossy());
+        touch(&lx, HOP_VIEWER);
+        assert_eq!(find_client_in(&[&lx_s], &path).unwrap(), lx.join(HOP_VIEWER).to_string_lossy());
+        assert_eq!(find_client_in(&[], ""), None);
+        std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn hop_viewer_detection() {
+        assert!(is_hop_viewer("/usr/libexec/luma-hop-viewer"));
+        assert!(is_hop_viewer("luma-hop-viewer"));
+        assert!(!is_hop_viewer("/usr/bin/sdl-freerdp3"));
+        assert!(!is_hop_viewer("/usr/bin/luma-hop-viewer-old"));
+    }
+
+    #[test]
+    fn status_lines() {
+        assert_eq!(status_line("direct", Some(18.04)), "route=direct rtt_ms=18.0\n");
+        assert_eq!(status_line("local", None), "route=local rtt_ms=0.0\n");
+        assert_eq!(end_line("stopped"), "end reason=stopped\n");
+    }
+
+    #[test]
+    fn end_reasons() {
+        assert_eq!(reason_of("Surface: busy"), "busy");
+        assert_eq!(reason_of("stopped"), "stopped");
+        assert_eq!(reason_of("cannot reach Surface: refused"), "error");
+    }
+}
