@@ -1025,7 +1025,7 @@
     {
       "id": "connect-sync-whole-pixel-rows",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
-      "apps": ["settings-connect-sync", "continue-settings-sync"],
+      "apps": ["settings-connect-sync", "continue-settings-sync", "settings-nearby"],
       "reason": "settings.html's two-line rows are 53.7 px (fractional line boxes); Settings allocates whole pixels (54), so a card's rows drift by 0.3 px each, at most 4.5 px at the foot of What syncs.",
       "group": "row groups",
       "prop": "^(position|size)$",
