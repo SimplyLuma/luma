@@ -888,10 +888,10 @@ index c0228b8..9aa0bff 100644
    # within the sandbox are resolved
 diff --git a/test/automated/displayless/test-filer-nearby.c b/test/automated/displayless/test-filer-nearby.c
 new file mode 100644
-index 0000000..d354ce1
+index 0000000..f408cf6
 --- /dev/null
 +++ b/test/automated/displayless/test-filer-nearby.c
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,237 @@
 +/* Filer's Nearby share target against a stand-in org.projectluma.Nearby1.Hand
 + * on a private session bus. */
 +#include <gio/gio.h>
@@ -1122,6 +1122,8 @@ index 0000000..d354ce1
 +main (int   argc,
 +      char *argv[])
 +{
++    /* GDaemonVfs holds the session bus, which g_test_dbus_down() waits to finalize. */
++    g_setenv ("GIO_USE_VFS", "local", TRUE);
 +    g_test_init (&argc, &argv, NULL);
 +    g_test_add_func ("/filer/nearby/items", test_items);
 +    g_test_add_func ("/filer/nearby/hand", test_hand);
