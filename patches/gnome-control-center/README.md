@@ -527,3 +527,9 @@ polkit asks for the administrator's password to turn it on, not to turn it
 off), "Paused after many wrong passwords" with Resume, and one row per device
 viewing now with its route and Stop. Without luma-hop-auth the switch shows
 off. Fixtures: `CFSYNC.hop {enabled, paused, sessions: [{id, name, route}]}`.
+
+`0121-lumaui-reopen-apps-choice.patch`: under "Reopen windows after restart"
+(0113), while it is on, three choices bound to `org.projectluma.session`
+`reopen-apps` (Shell 0416, key `reopenApps`): All apps, Luma and Linux apps
+(Android apps don't reopen) or Android apps. A Shell without the key shows no
+choice.

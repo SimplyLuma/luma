@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Mon, 30 Nov 2026 16:00:00 +1000
+Subject: [PATCH] luma: Windows: choose which apps reopen after restart
+
+Under "Reopen windows after restart", while it is on, three choices bound
+to org.projectluma.session reopen-apps (Shell 0416): All apps, Luma and
+Linux apps (Android apps don't reopen) or Android apps. The row only
+appears when the Shell has the key. The Windows choice validator accepts
+the three values; without that every pick was refused ("Choose a value
+within the available range") and the tapped dot stayed lit beside the
+current one.
+---
+ shell/cc-luma-desktop.c      | 3 ++-
+ shell/cc-luma-live-windows.c | 3 ++-
+ shell/cc-luma-view-windows.c | 8 +++++++-
+ 3 files changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/shell/cc-luma-desktop.c b/shell/cc-luma-desktop.c
+index 4c22d82..8ab8b14 100644
+--- a/shell/cc-luma-desktop.c
++++ b/shell/cc-luma-desktop.c
+@@ -8,7 +8,8 @@ static gboolean choice_allowed (const char *key, const char *value)
+   if (!key || !value) return FALSE;
+   return (g_str_equal (key, "ws") && (g_str_equal (value, "dynamic") || g_str_equal (value, "fixed"))) ||
+     (g_str_equal (key, "wsMon") && (g_str_equal (value, "primary") || g_str_equal (value, "all"))) ||
+-    (g_str_equal (key, "swi") && (g_str_equal (value, "current") || g_str_equal (value, "all")));
++    (g_str_equal (key, "swi") && (g_str_equal (value, "current") || g_str_equal (value, "all"))) ||
++    (g_str_equal (key, "reopenApps") && (g_str_equal (value, "all") || g_str_equal (value, "native") || g_str_equal (value, "android")));
+ }
+ static gboolean number_allowed (const char *key, gint64 value)
+ {
+diff --git a/shell/cc-luma-live-windows.c b/shell/cc-luma-live-windows.c
+index 5d895c6..2bcf30f 100644
+--- a/shell/cc-luma-live-windows.c
++++ b/shell/cc-luma-live-windows.c
+@@ -14,6 +14,7 @@
+ static const CcLumaGsRow rows[] = {
+   { "windowBorder", "org.project_luma.shell-state", "window-border-enabled", CC_LUMA_GS_BOOLEAN },
+   { "reopen", "org.projectluma.session", "reopen-windows", CC_LUMA_GS_BOOLEAN },
++  { "reopenApps", "org.projectluma.session", "reopen-apps", CC_LUMA_GS_CHOICE, (const char * const[]) { "all", "all", "native", "native", "android", "android", NULL } },
+   { "edges", "org.gnome.mutter", "edge-tiling", CC_LUMA_GS_BOOLEAN },
+   { "hot", "org.gnome.desktop.interface", "enable-hot-corners", CC_LUMA_GS_BOOLEAN },
+   { "ws", "org.gnome.mutter", "dynamic-workspaces", CC_LUMA_GS_CHOICE, (const char * const[]) { "dynamic", "true", "fixed", "false", NULL } },
+@@ -100,7 +101,7 @@ windows_start (CcLumaFixture *model)
+   self->model = g_object_ref (model);
+   self->cancel = g_cancellable_new ();
+   self->table = cc_luma_gs_table_new (model, rows, G_N_ELEMENTS (rows));
+-  cc_luma_gs_table_verify (self->table, (const char * const[]) { "windowBorder", "reopen", "edges", "hot", "ws", "wsN", "wsMon", "swi", NULL });
++  cc_luma_gs_table_verify (self->table, (const char * const[]) { "windowBorder", "reopen", "reopenApps", "edges", "hot", "ws", "wsN", "wsMon", "swi", NULL });
+   if (shell && g_settings_schema_has_key (shell, "enabled-extensions") && g_settings_schema_has_key (shell, "disabled-extensions"))
+     self->tiling = tiling_settings ();
+   if (self->tiling)
+diff --git a/shell/cc-luma-view-windows.c b/shell/cc-luma-view-windows.c
+index 2b2439a..2a8f745 100644
+--- a/shell/cc-luma-view-windows.c
++++ b/shell/cc-luma-view-windows.c
+@@ -189,7 +189,7 @@ static GtkWidget *tiles (View *v)
+ 
+ static char *windows_structure (View *v)
+ {
+-  const char *keys[] = { "reopen", "tile", "edgeTile", "resizeTogether", "windowBorder", "hot", "edges", "ws", "wsMon", "swi" };
++  const char *keys[] = { "reopen", "reopenApps", "tile", "edgeTile", "resizeTogether", "windowBorder", "hot", "edges", "ws", "wsMon", "swi" };
+   GString *signature = g_string_new (NULL);
+   for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
+     {
+@@ -258,6 +258,12 @@ void cc_luma_view_windows_render (View *v)
+       card = cf_group (v, "Windows", NULL);
+       cf_sw (v, card, "reopen", "Reopen windows after restart",
+              "After an update, a restart or a crash, your windows come back where they were", cf_lead_icon ("rotate-ccw"));
++      if (cc_luma_fixture_get (v->model, "reopenApps") && cc_luma_view_flag (v, "reopen"))
++        {
++          radio (v, card, "reopenApps", "all", "All apps", NULL);
++          radio (v, card, "reopenApps", "native", "Luma and Linux apps", "Android apps don't reopen");
++          radio (v, card, "reopenApps", "android", "Android apps", "Only Android apps reopen");
++        }
+     }
+   if (tiling)
+     {

@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Mon, 30 Nov 2026 16:00:00 +1000
+Subject: [PATCH] Session restore: choose which apps reopen at login
+
+The login restore (ADR-055) reopens every window of the last session,
+Android apps included. A person may want their Luma and Linux apps back
+but not Android apps (which start Android at login and come back without
+their saved state), or the other way round.
+
+Add org.projectluma.session reopen-apps: 'all' (the default, as before),
+'native' (everything except Android apps) or 'android'. reopen-windows
+stays the switch for the whole restore. At login, the windows of the apps
+not chosen are left out before the restore starts, so they are not
+launched and not reported as missing or late; if nothing is left, nothing
+is restored. An Android app is one whose desktop entry has
+X-Luma-Android=true; an app that is no longer installed counts as native,
+so it is still reported as not installed. Continuing from another device
+is not affected.
+---
+ data/org.projectluma.session.gschema.xml | 10 +++++++
+ js/ui/lumaSession.js                     | 35 +++++++++++++++++++++++-
+ 2 files changed, 44 insertions(+), 1 deletion(-)
+
+diff --git a/data/org.projectluma.session.gschema.xml b/data/org.projectluma.session.gschema.xml
+index 0d47b91..124cb5e 100644
+--- a/data/org.projectluma.session.gschema.xml
++++ b/data/org.projectluma.session.gschema.xml
+@@ -7,6 +7,16 @@
+       <summary>Reopen windows after restart</summary>
+       <description>At login after a log-out, restart, shutdown or crash, open the windows that were open, where they were.</description>
+     </key>
++    <key name="reopen-apps" type="s">
++      <choices>
++        <choice value="all"/>
++        <choice value="native"/>
++        <choice value="android"/>
++      </choices>
++      <default>'all'</default>
++      <summary>Which apps reopen after restart</summary>
++      <description>The apps whose windows reopen-windows reopens at login: all of them, only native apps (everything except Android apps) or only Android apps.</description>
++    </key>
+     <key name="continue-offer" type="b">
+       <default>true</default>
+       <summary>Offer to continue from other devices</summary>
+diff --git a/js/ui/lumaSession.js b/js/ui/lumaSession.js
+index 180ab7d..8de5433 100644
+--- a/js/ui/lumaSession.js
++++ b/js/ui/lumaSession.js
+@@ -496,6 +496,15 @@ export class LumaSession extends Signals.EventEmitter {
+         return this._settings?.get_boolean('reopen-windows') ?? true;
+     }
+ 
++    // Which apps the login restore reopens: 'all', 'native' (everything but
++    // Android apps) or 'android'.
++    get reopenApps() {
++        const schema = this._settings?.settings_schema;
++        if (!schema?.has_key('reopen-apps'))
++            return 'all';
++        return this._settings.get_string('reopen-apps');
++    }
++
+     // --- snapshots -------------------------------------------------------
+ 
+     _monitors() {
+@@ -950,6 +959,11 @@ export class LumaSession extends Signals.EventEmitter {
+             log('windows already open, not restoring');
+             return;
+         }
++        const chosen = this._chooseApps(snapshot, this.reopenApps);
++        if (chosen.windows.length === 0) {
++            log(`nothing to reopen (reopen-apps ${this.reopenApps})`);
++            return;
++        }
+         snapshot.restoredAt = Math.floor(Date.now() / 1000);
+         snapshot.restoreAttempts = (snapshot.restoreAttempts ?? 0) + 1;
+         try {
+@@ -958,7 +972,26 @@ export class LumaSession extends Signals.EventEmitter {
+             logError(e, '[luma-session] could not mark the session restored');
+             return;
+         }
+-        this.restore(snapshot, 'restore');
++        this.restore(chosen, 'restore');
++    }
++
++    // The snapshot with only the windows of the apps reopen-apps chooses.
++    // An Android app is one whose desktop entry says X-Luma-Android; an app
++    // that isn't installed any more counts as native, so it is still
++    // reported as missing.
++    _chooseApps(snapshot, which) {
++        if (which !== 'native' && which !== 'android')
++            return snapshot;
++        const appSystem = Shell.AppSystem.get_default();
++        const android = id => {
++            const info = id ? appSystem.lookup_app(id)?.get_app_info() : null;
++            return Boolean(info?.has_key?.('X-Luma-Android') && info.get_boolean('X-Luma-Android'));
++        };
++        const keep = (snapshot.windows ?? []).filter(w => android(w.app) === (which === 'android'));
++        const left = (snapshot.windows ?? []).length - keep.length;
++        if (left > 0)
++            log(`reopen-apps ${which}: leaving out ${left} windows`);
++        return {...snapshot, windows: keep};
+     }
+ 
+     // options.handheld: a phone or tablet places nothing (its presentation

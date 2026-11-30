@@ -1196,3 +1196,14 @@ the display was off. Beam is not sized without a work area. The presentation
 (`src/luma-shell-presentation`: Tablet's side-by-side pair, the TV app
 switcher and quick panel) waits for a monitor in the same way. Tested by
 `tests/gnome-shell/monitor-hotplug/run.sh`.
+
+`0416-session-reopen-apps-choice.patch`: `org.projectluma.session`
+`reopen-apps` chooses which apps the login restore (0392) reopens: `all` (the
+default, as before), `native` (everything except Android apps) or `android`.
+`reopen-windows` stays the switch for the whole restore. The windows of the
+apps not chosen are left out before the restore starts, so they are neither
+launched nor reported as missing or late. An Android app is one whose desktop
+entry has `X-Luma-Android=true`; an app that is no longer installed counts as
+native and is still reported as not installed. Continue is not affected.
+Settings shows the choice under "Reopen windows after restart"
+(gnome-control-center 0121).
