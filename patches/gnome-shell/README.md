@@ -1206,3 +1206,21 @@ taps at one more downscale step. Quick Options takes its blur and saturation
 from the kit's `pop` material (`config/shared/design-tokens.d/shell-materials.json`,
 generated into `lumaPresentation/materialTokens.js`): blur 28, saturate 1.5,
 instead of the hand-set radius 36 and saturation 1.2.
+
+`0421-box-shadow-paints-only-outside-the-border-box.patch`: St painted the
+whole blurred box-shadow, including under the element, so a translucent
+background showed its own shadow through it and the surface came out darker
+than the same CSS in a browser (a `0 24px 60px -24px` shadow under a 50 %
+fill: 26/255 mean difference inside the box). Outer box-shadows are now
+clipped to outside the rounded border box, as in CSS: the box-shadow pipeline
+carries the actor-local position as layer 1's texture coordinates and its
+fragment snippet scales the shadow by the outside coverage (per-corner radii,
+one device pixel of anti-aliasing). Shadow slices wholly inside the border box
+are not drawn. Inset shadows are unchanged. Tested by
+`tests/gnome-shell/st-box-shadow/run.sh` against a browser render of the same
+CSS.
+The dark Quick Options and floating island fills had been lowered to make up
+for the shadow underneath; with it gone they take the kit's values again
+(`src/luma-shell-presentation/optionsSurface.css`: `.86` and `.78`, held to
+`shell_material.*.fill_dark` in `config/shared/design-tokens.d/shell-materials.json`
+by `tests/unit/test_shell_material_fill.py`).

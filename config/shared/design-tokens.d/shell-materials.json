@@ -1,8 +1,9 @@
 {
   "lumaui": {
     "shell_material": {
-      "_doc": "Shell frost materials from the Design Center kit. blur_px is the CSS backdrop-filter blur() length, the Gaussian's standard deviation in logical pixels; ShellBlurEffect's radius has the same meaning. saturate_scale is CSS saturate(). pop: the Quick Options surface (.pop: blur(28px) saturate(1.5)).",
-      "pop": {"blur_px": 28, "saturate_scale": 1.5}
+      "_doc": "Shell frost materials from the Design Center kit. blur_px is the CSS backdrop-filter blur() length, the Gaussian's standard deviation in logical pixels; ShellBlurEffect's radius has the same meaning. saturate_scale is CSS saturate(). fill_dark is the dark-appearance fill over the blur (src/luma-shell-presentation/optionsSurface.css; St has no custom properties, tests/unit/test_shell_material_fill.py holds the sheet to it). pop: the Quick Options surface (shell.css .pop: rgba(32,33,36,.86) blur(28px) saturate(1.5)). island: a floating Shelf island (shell.css --fl-fill, --fl-blur).",
+      "pop": {"blur_px": 28, "saturate_scale": 1.5, "fill_dark": "rgba(32,33,36,.86)"},
+      "island": {"blur_px": 24, "saturate_scale": 1.5, "fill_dark": "rgba(32,33,36,.78)"}
     }
   }
 }
