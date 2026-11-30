@@ -42,10 +42,10 @@ Nothing shows until org.projectluma.Nearby1.Hand is on the session bus.
  .../luma-nearby-user-round-symbolic.svg       |   5 +
  data/theme/luma-nearby.css                    |  77 ++
  js/js-resources.gresource.xml                 |   1 +
- js/ui/lumaNearby.js                           | 945 ++++++++++++++++++
+ js/ui/lumaNearby.js                           | 994 ++++++++++++++++++
  js/ui/main.js                                 |  12 +
  js/ui/quickSettings.js                        |   9 +
- 10 files changed, 1064 insertions(+)
+ 10 files changed, 1113 insertions(+)
  create mode 100644 data/icons/scalable/status/luma-nearby-ban-symbolic.svg
  create mode 100644 data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg
  create mode 100644 data/icons/scalable/status/luma-nearby-user-round-symbolic.svg
@@ -209,10 +209,10 @@ index 6aa14a2..2b06e0b 100644
      <file>ui/lumaConnectSyncRestore.js</file>
 diff --git a/js/ui/lumaNearby.js b/js/ui/lumaNearby.js
 new file mode 100644
-index 0000000..f1261dc
+index 0000000..3ce3a0e
 --- /dev/null
 +++ b/js/ui/lumaNearby.js
-@@ -0,0 +1,945 @@
+@@ -0,0 +1,994 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +//
 +// Nearby (ADR-059, working name Hand): the Shell's side of sending to and
@@ -307,8 +307,16 @@ index 0000000..f1261dc
 +    nobody: () => _('Nobody'), 'my-devices': () => _('My devices'), contacts: () => _('Contacts'),
 +    everyone: () => _('Everyone'),
 +};
-+// Contacts' initials sit on one of these (oklch 0.66 0.13, six hues).
-+const AVATAR = ['#d67161', '#c0851f', '#5aa75e', '#00a9b1', '#5894e0', '#b576c3'];
++// A contact's initials sit on LumaUI's avatar face, oklch(0.62 0.12 h), in
++// the hue LumaUI gives the name (luma_appkit.lumaui.person_hue: CRC-32 of the
++// trimmed, case-folded name, mod 360), so the Shell and the apps agree.
++const AVATAR_FACE = {lightness: 0.62, chroma: 0.12};
++const CRC32 = Array.from({length: 256}, (_, n) => {
++    let c = n;
++    for (let k = 0; k < 8; k++)
++        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
++    return c >>> 0;
++});
 +
 +const log = message => console.log(`Luma Nearby: ${message}`);
 +
@@ -370,11 +378,32 @@ index 0000000..f1261dc
 +    return ((words[0]?.[0] ?? '') + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase() || '?';
 +}
 +
++function personHue(name) {
++    let crc = 0xffffffff;
++    for (const byte of new TextEncoder().encode((name ?? '').trim().toLowerCase()))
++        crc = CRC32[(crc ^ byte) & 0xff] ^ (crc >>> 8);
++    return ((crc ^ 0xffffffff) >>> 0) % 360;
++}
++
++// lumaui.oklch_rgba: OKLCH to sRGB, clipped.
++function oklch(lightness, chroma, hue) {
++    const rad = hue * Math.PI / 180;
++    const a = chroma * Math.cos(rad), b = chroma * Math.sin(rad);
++    const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
++    const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
++    const s = (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3;
++    const encode = v => {
++        v = Math.max(0, Math.min(1, v));
++        return Math.round((v > 0.0031308 ? 1.055 * v ** (1 / 2.4) - 0.055 : 12.92 * v) * 255);
++    };
++    const rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
++        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
++        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s].map(encode);
++    return `rgb(${rgb.join(', ')})`;
++}
++
 +function avatarColor(name) {
-+    let h = 0;
-+    for (const c of name ?? '')
-+        h = (h * 31 + c.charCodeAt(0)) >>> 0;
-+    return AVATAR[h % AVATAR.length];
++    return oklch(AVATAR_FACE.lightness, AVATAR_FACE.chroma, personHue(name));
 +}
 +
 +// The verified line: in your contacts (with the device), one of yours, or not verified.
@@ -716,21 +745,41 @@ index 0000000..f1261dc
 +        return this._trayed;
 +    }
 +
++    // The done banner's tile is the app the files landed in (the standard
++    // banner draws its source's icon, rounded, unbadged), still titled Nearby.
++    _landedSource(app) {
++        if (!app?.get_icon())
++            return this._source();
++        this._landed ??= new Map();
++        const id = app.get_id() ?? app.get_name();
++        let source = this._landed.get(id);
++        if (!source) {
++            source = new MessageTray.Source({
++                title: _('Nearby'), icon: app.get_icon(),
++                policy: new MessageTray.NotificationGenericPolicy(),
++            });
++            source.connect('destroy', () => this._landed?.delete(id));
++            this._landed.set(id, source);
++            Main.messageTray.add(source);
++        }
++        return source;
++    }
++
 +    // Done: the standard banner, what came, where it went, Show.
 +    _notifyReceived(offer, receipt) {
 +        const paths = receipt.paths ?? [];
 +        const mime = offer.items?.[0]?.mime;
 +        const app = mime ? Gio.AppInfo.get_default_for_type(mime, false) : null;
++        const source = this._landedSource(app);
 +        const notification = new MessageTray.Notification({
-+            source: this._source(),
++            source,
 +            title: capitalize(_('%s from %s').format(offerWhat(offer), offer.peer?.name ?? _('Someone'))),
 +            body: landedLine(receipt),
-+            gicon: app?.get_icon() ?? null,
 +            isTransient: false,
 +        });
 +        if (paths.length > 0)
 +            notification.addAction(_('Show'), () => this._show(paths));
-+        this._source().addNotification(notification);
++        source.addNotification(notification);
 +        this.emit('received', notification);
 +    }
 +
