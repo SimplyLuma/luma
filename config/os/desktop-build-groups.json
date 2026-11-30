@@ -309,6 +309,14 @@
         "packaging/rpm/luma-hop.spec",
         "scripts/packages/build-luma-hop-source.sh"
       ]
+    },
+    "hop-net": {
+      "recipe": "scripts/packages/build-luma-hop-net.sh",
+      "paths": [
+        "src/luma-hop-net/",
+        "packaging/rpm/luma-hop-net.spec",
+        "scripts/packages/build-luma-hop-net-source.sh"
+      ]
     }
   }
 }
