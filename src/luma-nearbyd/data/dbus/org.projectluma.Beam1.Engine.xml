@@ -1,0 +1,50 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<node>
+  <!--
+    Internal interface of a luma-beam media engine instance (owned by src/luma-beam).
+
+    Not on a bus: luma-nearbyd starts /usr/libexec/luma-beam-engine with fd 3 = a peer-to-peer
+    D-Bus connection (luma-nearbyd is the client) and fd 4 = the cast's transport socket
+    (SOCK_SEQPACKET, framing in docs/beam/protocol-outline.md §3). The engine exports this
+    interface at /org/projectluma/Beam1/Engine. Contract: docs/beam/api.md §6.
+  -->
+  <interface name="org.projectluma.Beam1.Engine">
+    <property name="Version" type="u" access="read"/>
+    <!-- idle | starting | active | paused | ended -->
+    <property name="State" type="s" access="read"/>
+
+    <!-- role, mode, monitor/window, audio, codecs, limits, transport ("quic" on fd 4 | "webrtc"). -->
+    <method name="Start">
+      <arg name="config" type="a{sv}" direction="in"/>
+    </method>
+    <method name="Update">
+      <arg name="config" type="a{sv}" direction="in"/>
+    </method>
+    <method name="Pause"/>
+    <method name="Resume"/>
+    <method name="Stop">
+      <arg name="reason" type="s" direction="in"/>
+    </method>
+
+    <signal name="StateChanged">
+      <arg name="state" type="s"/>
+      <arg name="reason" type="s"/>
+    </signal>
+    <signal name="Stats">
+      <arg name="stats" type="a{sv}"/>
+    </signal>
+    <!-- Media mode (receiver): playback state for the sender's remote. -->
+    <signal name="MediaStatus">
+      <arg name="status" type="a{sv}"/>
+    </signal>
+    <!-- WebRTC transport: signalling to relay ("offer", "answer", "candidate"). -->
+    <signal name="Signal">
+      <arg name="message" type="a{sv}"/>
+    </signal>
+    <method name="DeliverSignal">
+      <arg name="message" type="a{sv}" direction="in"/>
+    </method>
+  </interface>
+</node>
