@@ -133,6 +133,28 @@
         "src/luma-hop/",
         "packaging/rpm/luma-hop.spec",
         "scripts/packages/build-luma-hop-source.sh"
+        ]
+      },
+    "nearby-hand": {
+      "recipe": "scripts/packages/build-luma-nearby-hand.sh",
+      "paths": [
+        "src/luma-nearby-hand/",
+        "packaging/rpm/luma-nearby-hand.spec"
+      ]
+    },
+    "nearby-bridge-localsend": {
+      "recipe": "scripts/packages/build-luma-nearby-bridge-localsend.sh",
+      "paths": [
+        "src/luma-nearby-bridges/localsend/",
+        "packaging/rpm/luma-nearby-bridge-localsend.spec"
+      ]
+    },
+    "nearby-bridge-quickshare": {
+      "recipe": "scripts/packages/build-luma-nearby-bridge-quickshare.sh",
+      "paths": [
+        "src/luma-nearby-bridges/quickshare/",
+        "packaging/rpm/luma-nearby-bridge-quickshare.spec",
+        "scripts/packages/build-luma-nearby-bridge-quickshare-source.sh"
       ]
     },
     "hop-net": {
