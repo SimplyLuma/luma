@@ -1,0 +1,2607 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick <nick@Nicks-MacBook-Pro.local>
+Date: Sun, 29 Nov 2026 11:46:06 -0600
+Subject: [PATCH] Beam: the Beam page, island, approval card and room code
+
+---
+ data/gnome-shell-theme.gresource.xml          |   1 +
+ .../status/luma-beam-cast-symbolic.svg        |   7 +
+ .../luma-beam-shield-alert-symbolic.svg       |   6 +
+ data/theme/luma-beam.css                      | 219 ++++
+ js/js-resources.gresource.xml                 |   3 +
+ js/ui/lumaBeamApproval.js                     | 467 +++++++++
+ js/ui/lumaBeamClient.js                       | 605 +++++++++++
+ js/ui/lumaBeamPanel.js                        | 959 ++++++++++++++++++
+ js/ui/lumaCast.js                             |   4 +-
+ js/ui/main.js                                 |   9 +
+ js/ui/messageTray.js                          |   2 +-
+ js/ui/shelf.js                                |  33 +-
+ js/ui/shelfArrangement.js                     |   5 +-
+ js/ui/status/cast.js                          |  13 +-
+ 14 files changed, 2320 insertions(+), 13 deletions(-)
+ create mode 100644 data/icons/hicolor/scalable/status/luma-beam-cast-symbolic.svg
+ create mode 100644 data/icons/hicolor/scalable/status/luma-beam-shield-alert-symbolic.svg
+ create mode 100644 data/theme/luma-beam.css
+ create mode 100644 js/ui/lumaBeamApproval.js
+ create mode 100644 js/ui/lumaBeamClient.js
+ create mode 100644 js/ui/lumaBeamPanel.js
+
+diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
+index 7619490..c8d9bb2 100644
+--- a/data/gnome-shell-theme.gresource.xml
++++ b/data/gnome-shell-theme.gresource.xml
+@@ -13,6 +13,7 @@
+     <file>luma-share.css</file>
+     <file>luma-glide.css</file>
+     <file>luma-continue.css</file>
++    <file>luma-beam.css</file>
+     <file>luma-cast.css</file>
+     <file>luma-shelf.css</file>
+     <file>luma-presentation.css</file>
+diff --git a/data/icons/hicolor/scalable/status/luma-beam-cast-symbolic.svg b/data/icons/hicolor/scalable/status/luma-beam-cast-symbolic.svg
+new file mode 100644
+index 0000000..af30615
+--- /dev/null
++++ b/data/icons/hicolor/scalable/status/luma-beam-cast-symbolic.svg
+@@ -0,0 +1,7 @@
++<!-- Lucide geometry, ISC; adapted to GTK 4.20+ symbolic stroke classes. -->
++<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-cast" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
++  <path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M2 12a9 9 0 0 1 8 8" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M2 16a5 5 0 0 1 4 4" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M2 20L2.01 20" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++</svg>
+diff --git a/data/icons/hicolor/scalable/status/luma-beam-shield-alert-symbolic.svg b/data/icons/hicolor/scalable/status/luma-beam-shield-alert-symbolic.svg
+new file mode 100644
+index 0000000..1cf8099
+--- /dev/null
++++ b/data/icons/hicolor/scalable/status/luma-beam-shield-alert-symbolic.svg
+@@ -0,0 +1,6 @@
++<!-- Lucide geometry, ISC; adapted to GTK 4.20+ symbolic stroke classes. -->
++<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-shield-alert" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
++  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M12 8v4" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M12 16h.01" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++</svg>
+diff --git a/data/theme/luma-beam.css b/data/theme/luma-beam.css
+new file mode 100644
+index 0000000..d95bddb
+--- /dev/null
++++ b/data/theme/luma-beam.css
+@@ -0,0 +1,219 @@
++/* Beam (ADR-060 §4, §6): design-center mockups/beam (README "For the Shell", bm.css).
++   The page is one more Quick Options page (the Bluetooth page's rows and groups);
++   only what those parts lack is here. Accent oklch(0.64 0.15 250) = #3690e3,
++   Stop red oklch(0.6 0.2 25) = #de3b3d. */
++
++/* ── the Beam page (.k-qs .q2): Quick Options' Beam page and the panel above
++   the island. Both carry the name luma-beam, so these rules outrank Quick
++   Options' own page rules without restating them. Ink per appearance: dark
++   and smoked Frost take the dark family's, Light and Glass the light family's
++   (a light rule is written for both, on the surface itself or above it). ── */
++#luma-beam { spacing: 0; }
++#luma-beam .luma-bm-heading { min-height: 0; padding: 20px 4px 11px 6px; margin: 0; spacing: 8px; font-size: 12px; font-weight: 650; color: rgba(231,233,232,.62); background-color: transparent; }
++#luma-beam .luma-bm-scan { spacing: 7px; font-size: 12px; font-weight: 600; color: #73b0ee; }
++#luma-beam .luma-bm-scan-ring { width: 12px; height: 12px; border: 1px solid #73b0ee; border-radius: 7px; }
++#luma-beam .luma-bm-list,
++#luma-beam .luma-bm-now { padding: 4px; spacing: 1px; border: none; border-radius: 16px; background-color: rgba(0,0,0,.22); box-shadow: inset 0 1px 2px rgba(0,0,0,.3); }
++#luma-beam .luma-bm-row { min-height: 34px; padding: 5px 10px 5px 5px; margin: 0; spacing: 10px; border-radius: 12px; color: #e7e9e8; }
++#luma-beam .luma-bm-row:hover,
++#luma-beam .luma-bm-row:focus { background-color: rgba(255,255,255,.075); }
++#luma-beam .luma-bm-row:checked { background-color: transparent; }
++#luma-beam .luma-bm-row .luma-sheet-row-icon { width: 34px; height: 34px; icon-size: 17px; border-radius: 10px; background-color: transparent; color: #e7e9e8; }
++#luma-beam .luma-bm-row:checked .luma-sheet-row-icon { color: #73b0ee; }
++#luma-beam .luma-bm-row .luma-sheet-row-copy { spacing: 0; }
++#luma-beam .luma-bm-row .luma-sheet-row-title { font-size: 13px; font-weight: 650; color: #e7e9e8; }
++#luma-beam .luma-bm-row .luma-sheet-row-state { font-size: 11.5px; font-weight: 400; color: rgba(231,233,232,.62); }
++#luma-beam .luma-bm-row .luma-bm-spinner { width: 34px; height: 34px; }
++#luma-beam .luma-bm-row .luma-bm-net { icon-size: 14px; color: rgba(231,233,232,.42); }
++/* Quick Options' page header sits right above the page (.q2h, then the first
++   group 13 below it); Quick Options marks its surface luma-bm-open while the
++   Beam page is shown, and the page wells reach the surface's padding. */
++.quick-settings.luma-studio-options.luma-bm-open .luma-options-page { spacing: 0; }
++.quick-settings.luma-studio-options.luma-bm-open .luma-options-page-header { margin-bottom: 0; }
++.quick-settings.luma-studio-options.luma-bm-open .luma-options-page-scroll { padding: 0; margin: 0; }
++#luma-beam.luma-bm-page .luma-bm-heading.luma-bm-first { padding-top: 13px; }
++#luma-beam.luma-bm-page .luma-bm-ended.luma-bm-first { margin-top: 9px; }
++/* a chosen screen grows in place: the row and its block are one --qw block */
++#luma-beam .luma-bm-row.luma-bm-picked,
++#luma-beam .luma-bm-row.luma-bm-picked:hover { background-color: rgba(255,255,255,.07); border-radius: 12px 12px 0 0; }
++#luma-beam .luma-bm-pick { padding: 3px 0 6px; margin: 0; spacing: 0; border-radius: 0 0 12px 12px; background-color: rgba(255,255,255,.07); color: #e7e9e8; }
++#luma-beam .luma-bm-modes { margin: 0 6px; spacing: 6px; }
++#luma-beam .luma-bm-button { height: 32px; padding: 0 10px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #e7e9e8; background-color: rgba(255,255,255,.07); transition-duration: 150ms; }
++#luma-beam .luma-bm-button:hover { background-color: rgba(255,255,255,.12); }
++#luma-beam .luma-bm-button:checked,
++#luma-beam .luma-bm-button:checked:hover { background-color: #3690e3; color: #ffffff; }
++#luma-beam .luma-bm-button:focus { box-shadow: inset 0 0 0 2px rgba(115,176,238,.8); }
++#luma-beam .luma-bm-hint { margin: 0 10px 4px 49px; font-size: 12px; color: rgba(231,233,232,.62); }
++#luma-beam .luma-bm-code { padding: 2px 10px 4px 49px; spacing: 7px; }
++#luma-beam .luma-bm-code-say { font-size: 12px; color: rgba(231,233,232,.62); }
++#luma-beam .luma-bm-code-wells { spacing: 5px; }
++#luma-beam .luma-bm-code-digit { width: 30px; height: 38px; border-radius: 9px; background-color: rgba(255,255,255,.1); text-align: center; font-size: 20px; font-weight: 650; color: #e7e9e8; }
++#luma-beam .luma-bm-code-digit.typed { color: #ffffff; background-color: #3690e3; }
++#luma-beam .luma-bm-windows { margin: 0 6px; spacing: 2px; }
++#luma-beam .luma-bm-window-button { padding: 6px 8px; border-radius: 10px; color: #e7e9e8; }
++#luma-beam .luma-bm-window-button:hover { background-color: rgba(255,255,255,.08); }
++#luma-beam .luma-bm-window { spacing: 10px; font-size: 12.5px; font-weight: 600; }
++/* the Now well: the screen lit, its modes, then Sound (On the TV / Here) and Stop */
++#luma-beam .luma-bm-now { padding-bottom: 10px; spacing: 4px; }
++#luma-beam .luma-bm-now .luma-bm-row,
++#luma-beam .luma-bm-now .luma-bm-row:hover { background-color: transparent; }
++#luma-beam .luma-bm-now-controls { padding: 0; margin: 0; background-color: transparent; }
++#luma-beam .luma-bm-now-box { spacing: 4px; }
++#luma-beam .luma-bm-now-box .luma-bm-modes { margin: 0 6px; }
++#luma-beam .luma-bm-sound { spacing: 8px; padding: 4px 6px 0 10px; }
++#luma-beam .luma-bm-sound-label { font-size: 12px; font-weight: 600; color: rgba(231,233,232,.62); }
++#luma-beam .luma-bm-seg { spacing: 4px; }
++#luma-beam .luma-bm-button.luma-bm-stop { color: #e0716b; }
++#luma-beam .luma-bm-button.luma-bm-stop:hover { background-color: #de3b3d; color: #ffffff; }
++/* the receiver ended it: said once, at the top, no dialog */
++#luma-beam .luma-bm-ended { spacing: 8px; padding: 9px 12px; margin: 20px 0 0; border-radius: 12px; background-color: rgba(255,255,255,.07); font-size: 12.5px; font-weight: 600; color: #e7e9e8; }
++#luma-beam .luma-bm-ended-icon { icon-size: 15px; color: rgba(231,233,232,.62); }
++#luma-beam .luma-bm-empty { min-height: 34px; padding: 5px 10px; font-size: 12px; color: rgba(231,233,232,.62); background-color: transparent; }
++#luma-beam .luma-bm-settings { min-height: 28px; height: 28px; padding: 0 8px; margin: 14px 0 0 -2px; border-radius: 8px; font-size: 12px; font-weight: 600; color: #73b0ee; background-color: transparent; }
++#luma-beam .luma-bm-settings:hover,
++#luma-beam .luma-bm-settings:focus { background-color: rgba(255,255,255,.075); }
++
++/* Light and Glass: the light family's ink and wells */
++.luma-surface-light #luma-beam .luma-bm-heading, #luma-beam.luma-surface-light .luma-bm-heading,
++.luma-surface-glass #luma-beam .luma-bm-heading, #luma-beam.luma-surface-glass .luma-bm-heading,
++.luma-surface-light #luma-beam .luma-bm-row .luma-sheet-row-state, #luma-beam.luma-surface-light .luma-bm-row .luma-sheet-row-state,
++.luma-surface-glass #luma-beam .luma-bm-row .luma-sheet-row-state, #luma-beam.luma-surface-glass .luma-bm-row .luma-sheet-row-state,
++.luma-surface-light #luma-beam .luma-bm-hint, #luma-beam.luma-surface-light .luma-bm-hint,
++.luma-surface-glass #luma-beam .luma-bm-hint, #luma-beam.luma-surface-glass .luma-bm-hint,
++.luma-surface-light #luma-beam .luma-bm-code-say, #luma-beam.luma-surface-light .luma-bm-code-say,
++.luma-surface-glass #luma-beam .luma-bm-code-say, #luma-beam.luma-surface-glass .luma-bm-code-say,
++.luma-surface-light #luma-beam .luma-bm-sound-label, #luma-beam.luma-surface-light .luma-bm-sound-label,
++.luma-surface-glass #luma-beam .luma-bm-sound-label, #luma-beam.luma-surface-glass .luma-bm-sound-label,
++.luma-surface-light #luma-beam .luma-bm-ended-icon, #luma-beam.luma-surface-light .luma-bm-ended-icon,
++.luma-surface-glass #luma-beam .luma-bm-ended-icon, #luma-beam.luma-surface-glass .luma-bm-ended-icon,
++.luma-surface-light #luma-beam .luma-bm-empty, #luma-beam.luma-surface-light .luma-bm-empty,
++.luma-surface-glass #luma-beam .luma-bm-empty, #luma-beam.luma-surface-glass .luma-bm-empty { color: rgba(22,25,29,.76); }
++.luma-surface-light #luma-beam .luma-bm-row .luma-bm-net, #luma-beam.luma-surface-light .luma-bm-row .luma-bm-net,
++.luma-surface-glass #luma-beam .luma-bm-row .luma-bm-net, #luma-beam.luma-surface-glass .luma-bm-row .luma-bm-net { color: rgba(22,25,29,.56); }
++.luma-surface-light #luma-beam .luma-bm-row, #luma-beam.luma-surface-light .luma-bm-row,
++.luma-surface-glass #luma-beam .luma-bm-row, #luma-beam.luma-surface-glass .luma-bm-row,
++.luma-surface-light #luma-beam .luma-bm-row .luma-sheet-row-icon, #luma-beam.luma-surface-light .luma-bm-row .luma-sheet-row-icon,
++.luma-surface-glass #luma-beam .luma-bm-row .luma-sheet-row-icon, #luma-beam.luma-surface-glass .luma-bm-row .luma-sheet-row-icon,
++.luma-surface-light #luma-beam .luma-bm-row .luma-sheet-row-title, #luma-beam.luma-surface-light .luma-bm-row .luma-sheet-row-title,
++.luma-surface-glass #luma-beam .luma-bm-row .luma-sheet-row-title, #luma-beam.luma-surface-glass .luma-bm-row .luma-sheet-row-title,
++.luma-surface-light #luma-beam .luma-bm-pick, #luma-beam.luma-surface-light .luma-bm-pick,
++.luma-surface-glass #luma-beam .luma-bm-pick, #luma-beam.luma-surface-glass .luma-bm-pick,
++.luma-surface-light #luma-beam .luma-bm-button, #luma-beam.luma-surface-light .luma-bm-button,
++.luma-surface-glass #luma-beam .luma-bm-button, #luma-beam.luma-surface-glass .luma-bm-button,
++.luma-surface-light #luma-beam .luma-bm-code-digit, #luma-beam.luma-surface-light .luma-bm-code-digit,
++.luma-surface-glass #luma-beam .luma-bm-code-digit, #luma-beam.luma-surface-glass .luma-bm-code-digit,
++.luma-surface-light #luma-beam .luma-bm-window-button, #luma-beam.luma-surface-light .luma-bm-window-button,
++.luma-surface-glass #luma-beam .luma-bm-window-button, #luma-beam.luma-surface-glass .luma-bm-window-button,
++.luma-surface-light #luma-beam .luma-bm-ended, #luma-beam.luma-surface-light .luma-bm-ended,
++.luma-surface-glass #luma-beam .luma-bm-ended, #luma-beam.luma-surface-glass .luma-bm-ended { color: #16191d; }
++.luma-surface-light #luma-beam .luma-bm-row:checked .luma-sheet-row-icon, #luma-beam.luma-surface-light .luma-bm-row:checked .luma-sheet-row-icon,
++.luma-surface-glass #luma-beam .luma-bm-row:checked .luma-sheet-row-icon, #luma-beam.luma-surface-glass .luma-bm-row:checked .luma-sheet-row-icon,
++.luma-surface-light #luma-beam .luma-bm-scan, #luma-beam.luma-surface-light .luma-bm-scan,
++.luma-surface-glass #luma-beam .luma-bm-scan, #luma-beam.luma-surface-glass .luma-bm-scan,
++.luma-surface-light #luma-beam .luma-bm-settings, #luma-beam.luma-surface-light .luma-bm-settings,
++.luma-surface-glass #luma-beam .luma-bm-settings, #luma-beam.luma-surface-glass .luma-bm-settings { color: #2a75ba; }
++.luma-surface-light #luma-beam .luma-bm-scan-ring, #luma-beam.luma-surface-light .luma-bm-scan-ring,
++.luma-surface-glass #luma-beam .luma-bm-scan-ring, #luma-beam.luma-surface-glass .luma-bm-scan-ring { border-color: #2a75ba; }
++.luma-surface-light #luma-beam .luma-bm-list, #luma-beam.luma-surface-light .luma-bm-list,
++.luma-surface-glass #luma-beam .luma-bm-list, #luma-beam.luma-surface-glass .luma-bm-list,
++.luma-surface-light #luma-beam .luma-bm-now, #luma-beam.luma-surface-light .luma-bm-now,
++.luma-surface-glass #luma-beam .luma-bm-now, #luma-beam.luma-surface-glass .luma-bm-now { background-color: rgba(25,27,31,.055); box-shadow: inset 0 1px 2px rgba(25,27,31,.1); }
++.luma-surface-light #luma-beam .luma-bm-row:hover, #luma-beam.luma-surface-light .luma-bm-row:hover,
++.luma-surface-glass #luma-beam .luma-bm-row:hover, #luma-beam.luma-surface-glass .luma-bm-row:hover,
++.luma-surface-light #luma-beam .luma-bm-row.luma-bm-picked, #luma-beam.luma-surface-light .luma-bm-row.luma-bm-picked,
++.luma-surface-glass #luma-beam .luma-bm-row.luma-bm-picked, #luma-beam.luma-surface-glass .luma-bm-row.luma-bm-picked,
++.luma-surface-light #luma-beam .luma-bm-pick, #luma-beam.luma-surface-light .luma-bm-pick,
++.luma-surface-glass #luma-beam .luma-bm-pick, #luma-beam.luma-surface-glass .luma-bm-pick,
++.luma-surface-light #luma-beam .luma-bm-button, #luma-beam.luma-surface-light .luma-bm-button,
++.luma-surface-glass #luma-beam .luma-bm-button, #luma-beam.luma-surface-glass .luma-bm-button,
++.luma-surface-light #luma-beam .luma-bm-ended, #luma-beam.luma-surface-light .luma-bm-ended,
++.luma-surface-glass #luma-beam .luma-bm-ended, #luma-beam.luma-surface-glass .luma-bm-ended { background-color: rgba(20,22,26,.05); }
++.luma-surface-light #luma-beam .luma-bm-button:hover, #luma-beam.luma-surface-light .luma-bm-button:hover,
++.luma-surface-glass #luma-beam .luma-bm-button:hover, #luma-beam.luma-surface-glass .luma-bm-button:hover,
++.luma-surface-light #luma-beam .luma-bm-code-digit, #luma-beam.luma-surface-light .luma-bm-code-digit,
++.luma-surface-glass #luma-beam .luma-bm-code-digit, #luma-beam.luma-surface-glass .luma-bm-code-digit { background-color: rgba(20,22,26,.09); }
++.luma-surface-light #luma-beam .luma-bm-button:checked, #luma-beam.luma-surface-light .luma-bm-button:checked,
++.luma-surface-glass #luma-beam .luma-bm-button:checked, #luma-beam.luma-surface-glass .luma-bm-button:checked,
++.luma-surface-light #luma-beam .luma-bm-code-digit.typed, #luma-beam.luma-surface-light .luma-bm-code-digit.typed,
++.luma-surface-glass #luma-beam .luma-bm-code-digit.typed, #luma-beam.luma-surface-glass .luma-bm-code-digit.typed { background-color: #3690e3; color: #ffffff; }
++.luma-surface-light #luma-beam .luma-bm-button.luma-bm-stop, #luma-beam.luma-surface-light .luma-bm-button.luma-bm-stop,
++.luma-surface-glass #luma-beam .luma-bm-button.luma-bm-stop, #luma-beam.luma-surface-glass .luma-bm-button.luma-bm-stop { color: #b8403b; }
++.luma-surface-light #luma-beam .luma-bm-button.luma-bm-stop:hover, #luma-beam.luma-surface-light .luma-bm-button.luma-bm-stop:hover,
++.luma-surface-glass #luma-beam .luma-bm-button.luma-bm-stop:hover, #luma-beam.luma-surface-glass .luma-bm-button.luma-bm-stop:hover { background-color: #de3b3d; color: #ffffff; }
++.luma-surface-light #luma-beam .luma-bm-now .luma-bm-row, #luma-beam.luma-surface-light .luma-bm-now .luma-bm-row,
++.luma-surface-glass #luma-beam .luma-bm-now .luma-bm-row, #luma-beam.luma-surface-glass .luma-bm-now .luma-bm-row,
++.luma-surface-light #luma-beam .luma-bm-heading, #luma-beam.luma-surface-light .luma-bm-heading,
++.luma-surface-glass #luma-beam .luma-bm-heading, #luma-beam.luma-surface-glass .luma-bm-heading,
++.luma-surface-light #luma-beam .luma-bm-settings, #luma-beam.luma-surface-light .luma-bm-settings,
++.luma-surface-glass #luma-beam .luma-bm-settings, #luma-beam.luma-surface-glass .luma-bm-settings { background-color: transparent; }
++
++/* phone: the page is Quick Options' drawer (rows 52, tiles 36, buttons 40) */
++.lumaui-compact-options #luma-beam .luma-bm-heading { padding: 16px 6px 2px; font-size: 13px; }
++.lumaui-compact-options #luma-beam .luma-bm-list,
++.lumaui-compact-options #luma-beam .luma-bm-now { border-radius: 18px; }
++.lumaui-compact-options #luma-beam .luma-bm-row { min-height: 40px; padding: 6px 12px 6px 6px; spacing: 12px; border-radius: 14px; }
++.lumaui-compact-options #luma-beam .luma-bm-row .luma-sheet-row-icon { width: 36px; height: 36px; icon-size: 18px; border-radius: 11px; }
++.lumaui-compact-options #luma-beam .luma-bm-row .luma-sheet-row-title { font-size: 15px; font-weight: 600; }
++.lumaui-compact-options #luma-beam .luma-bm-row .luma-sheet-row-state { font-size: 12.5px; }
++.lumaui-compact-options #luma-beam .luma-bm-row.luma-bm-picked { border-radius: 14px 14px 0 0; }
++.lumaui-compact-options #luma-beam .luma-bm-pick { border-radius: 0 0 14px 14px; }
++.lumaui-compact-options #luma-beam .luma-bm-button { height: 40px; border-radius: 12px; font-size: 13px; }
++.lumaui-compact-options #luma-beam .luma-bm-hint,
++.lumaui-compact-options #luma-beam .luma-bm-code { margin-left: 54px; }
++
++/* the panel above the Beam island: #pop.k-qs, 372 wide, the page without Back */
++#luma-beam.luma-bm-pop { width: 372px; min-width: 372px; max-width: 372px; padding: 14px; border-radius: 24px; }
++#luma-beam .luma-bm-pop-title { padding: 0 12px 0; margin: 0; min-height: 0; font-size: 14.5px; font-weight: 650; color: #e7e9e8; background-color: transparent; }
++#luma-beam.luma-surface-light .luma-bm-pop-title, #luma-beam.luma-surface-glass .luma-bm-pop-title { color: #16191d; }
++
++/* ── the Beam island (shelf island 'beam'): a live island ── */
++.luma-bm-island { spacing: 10px; padding: 0 10px 0 0; }
++.luma-bm-hit { padding: 0 10px 0 0; border-radius: 11px; }
++.luma-bm-hit:hover { background-color: rgba(255,255,255,.075); }
++.luma-bm-hit:active { background-color: rgba(255,255,255,.13); }
++.luma-bm-hit-box { spacing: 10px; }
++.luma-bm-tile { width: 45px; height: 45px; border-radius: 11px; background-color: #3690e3; color: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition-duration: 200ms; }
++.luma-bm-tile-icon { icon-size: 20px; color: #fff; }
++.luma-bm-paused .luma-bm-tile { background-color: rgba(255,255,255,.1); box-shadow: none; }
++.luma-bm-paused .luma-bm-tile-icon { color: rgba(231,233,232,.62); }
++.luma-bm-copy { max-width: 150px; }
++.luma-bm-name { font-size: 13px; font-weight: 650; color: #e7e9e8; }
++.luma-bm-line { font-size: 11.5px; font-weight: 500; color: rgba(231,233,232,.62); }
++.luma-bm-controls { spacing: 6px; }
++.luma-bm-round { width: 32px; height: 32px; border-radius: 16px; background-color: rgba(255,255,255,.1); color: rgba(255,255,255,.92); }
++.luma-bm-round:hover { background-color: rgba(255,255,255,.16); }
++.luma-bm-round-icon { icon-size: 15px; }
++.luma-bm-round-stop .luma-bm-round-icon { icon-size: 13px; }
++.luma-bm-round.luma-bm-round-stop:hover { background-color: #de3b3d; color: #fff; }
++.luma-surface-light .luma-bm-name, .luma-surface-glass .luma-bm-name { color: #16191d; }
++.luma-surface-light .luma-bm-line, .luma-surface-glass .luma-bm-line { color: rgba(22,25,29,.76); }
++.luma-surface-light .luma-bm-round, .luma-surface-glass .luma-bm-round { background-color: rgba(20,22,26,.06); color: #1d1f23; }
++.luma-surface-light .luma-bm-round:hover, .luma-surface-glass .luma-bm-round:hover { background-color: rgba(20,22,26,.1); }
++.luma-surface-light .luma-bm-paused .luma-bm-tile, .luma-surface-glass .luma-bm-paused .luma-bm-tile { background-color: rgba(20,22,26,.06); }
++.luma-surface-light .luma-bm-paused .luma-bm-tile-icon, .luma-surface-glass .luma-bm-paused .luma-bm-tile-icon { color: rgba(22,25,29,.76); }
++
++/* ── the approval card: Connect Sync's (.luma-sync-appr); the small line verified or not ── */
++.luma-bm-appr .luma-bm-appr-from-icon { icon-size: 15px; }
++.luma-bm-appr .luma-bm-ver { spacing: 5px; margin-top: 3px; color: rgba(236,238,241,.66); }
++.luma-bm-appr.luma-sync-light .luma-bm-ver { color: rgba(31,35,40,.62); }
++.luma-bm-appr .luma-bm-ver-icon { icon-size: 14px; }
++.luma-bm-appr .luma-bm-ok .luma-bm-ver-icon { color: #73b0ee; }
++.luma-bm-appr.luma-sync-light .luma-bm-ok .luma-bm-ver-icon { color: #2a75ba; }
++.luma-bm-appr .luma-bm-ver.luma-bm-warn { color: #f2af48; }
++.luma-bm-appr.luma-sync-light .luma-bm-ver.luma-bm-warn { color: #a75c00; }
++.luma-bm-tv-dim { background-color: rgba(0,0,0,.45); }
++
++/* ── TV: the room code sheet (bottom left of the home) ── */
++.luma-bm-room { background-color: rgba(36,38,42,.97); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 0 0 1.5px rgba(255,255,255,.06); color: #eceef1; }
++.luma-bm-room-title { font-weight: 700; color: #eceef1; }
++.luma-bm-room-body { color: rgba(236,238,241,.66); }
++.luma-bm-room-digit { text-align: center; font-family: "IBM Plex Mono", monospace; font-weight: 600; background-color: rgba(255,255,255,.08); color: #eceef1; }
++
++/* ── phone: the lip card (Glide's one-line card) and the resting tab ── */
++.luma-bm-ban { spacing: 6px; }
++.luma-bm-ban .luma-bm-ban-tile { background-color: #3690e3; color: #fff; }
++.luma-bm-ban.luma-bm-paused .luma-bm-ban-tile { background-color: rgba(255,255,255,.09); color: rgba(236,238,241,.6); }
++.luma-bm-ban .luma-bm-ban-text { font-size: 13.5px; font-weight: 650; margin-right: 4px; }
++.luma-bm-ban .luma-bm-ban-button { width: 30px; height: 30px; border-radius: 10px; }
++.luma-bm-ban .luma-bm-ban-button .luma-bm-round-icon { icon-size: 13px; }
++.luma-bm-ban .luma-bm-ban-button.luma-bm-round-stop .luma-bm-round-icon { icon-size: 12px; }
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index 9b9cc82..92afaaa 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -112,6 +112,9 @@
+     <file>ui/lumaFileDragModel.js</file>
+     <file>ui/lumaDockWindows.js</file>
+     <file>ui/lumaNotificationBeacon.js</file>
++    <file>ui/lumaBeamApproval.js</file>
++    <file>ui/lumaBeamClient.js</file>
++    <file>ui/lumaBeamPanel.js</file>
+     <file>ui/lumaCast.js</file>
+     <file>ui/lumaCastDialogs.js</file>
+     <file>ui/lumaCastSheet.js</file>
+diff --git a/js/ui/lumaBeamApproval.js b/js/ui/lumaBeamApproval.js
+new file mode 100644
+index 0000000..cc2f22f
+--- /dev/null
++++ b/js/ui/lumaBeamApproval.js
+@@ -0,0 +1,467 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//
++// Beam (ADR-060 §4, §6, design-center mockups/beam): the receiver's side and
++// what ties Beam into the Shell.
++//   - the approval card: Connect Sync's card (lumaConnectSync.js) with Beam's
++//     words, for what the service asks about (never for the person's own
++//     devices or in room mode: the service decides). Decline and Accept at
++//     equal width; nothing times out on screen. Phone: its bottom sheet. TV:
++//     x1.5, centred over a dim, the remote's focus on Decline.
++//   - the room code on a TV: room mode with a code, while nothing is beamed
++//     here, a sheet at the bottom left of the home.
++//   - while receiving: the TV bar pill ("Priya's Pixel is beaming", Stop), or
++//     the lip pill elsewhere.
++//   - privacy while sending: notifications silenced (Cast's setting), and a
++//     password prompt pauses the session (the receiver keeps the last frame)
++//     before it is drawn, resuming when it closes.
++import Atk from 'gi://Atk';
++import Clutter from 'gi://Clutter';
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import Pango from 'gi://Pango';
++import St from 'gi://St';
++
++import * as Main from './main.js';
++import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
++import {peekNotificationLip} from './lumaNotificationBeacon.js';
++import {peekCast, containsSecretEntry, PaintHold} from './lumaCast.js';
++import {getBeam} from './lumaBeamClient.js';
++import {BeamSenderLip, CAST_ICON, loadStylesheet, posture} from './lumaBeamPanel.js';
++
++const SENDER_KIND_ICON = {
++    computer: 'lumaui-laptop-symbolic', handheld: 'lumaui-smartphone-symbolic', tablet: 'lumaui-tablet-symbolic',
++    tv: 'lumaui-tv-symbolic', other: 'lumaui-smartphone-symbolic',
++};
++const MODE_SAY = {
++    mirror: 'Wants to mirror its screen.',
++    extend: 'Wants to use this screen as a second screen.',
++    window: 'Wants to show one app.',
++    stage: 'Wants to present.',
++    media: 'Wants to play a video.',
++};
++const CURTAIN_TIMEOUT_MS = 1500;
++
++function icon(name, styleClass = null) {
++    const params = {gicon: new Gio.ThemedIcon({name}), y_align: Clutter.ActorAlign.CENTER};
++    if (styleClass)
++        params.style_class = styleClass;
++    return new St.Icon(params);
++}
++
++function spaced(styleClass, text, px) {
++    const label = new St.Label({style_class: styleClass, y_align: Clutter.ActorAlign.CENTER});
++    label.clutter_text.set_markup(
++        `<span letter_spacing="${Math.round(px * 1024)}">${GLib.markup_escape_text(text, -1)}</span>`);
++    label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
++    return label;
++}
++
++function paragraph(styleClass, text, lineHeight) {
++    const label = new St.Label({style_class: styleClass});
++    label.clutter_text.set_markup(
++        `<span line_height="${Math.round(lineHeight * 1024)}">${GLib.markup_escape_text(text, -1)}</span>`);
++    label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
++    label.clutter_text.line_wrap = true;
++    label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
++    return label;
++}
++
++// ── The approval card ───────────────────────────────────────────────────
++
++class ApprovalCard {
++    constructor(request, answer) {
++        this.request = request;
++        this._where = posture();
++        const tv = this._where === 'tv';
++        this.actor = new St.BoxLayout({
++            style_class: `luma-sync-appr luma-sync-appr-${this._where} luma-bm-appr`,
++            orientation: Clutter.Orientation.VERTICAL, reactive: true,
++            accessible_role: Atk.Role.DIALOG,
++        });
++        if (SurfaceMaterials.LIGHT_FAMILY.has(SurfaceMaterials.effectiveTreatment()) && !tv)
++            this.actor.add_style_class_name('luma-sync-light');
++        const from = new St.BoxLayout({style_class: 'luma-sync-appr-from'});
++        from.add_child(icon(CAST_ICON, 'luma-sync-appr-from-icon luma-bm-appr-from-icon'));
++        from.add_child(spaced('luma-sync-appr-from-text', _('Beam').toLocaleUpperCase(), tv ? 1.2 : 0.8));
++        this.actor.add_child(from);
++        const head = new St.BoxLayout({style_class: 'luma-sync-appr-head'});
++        const tile = new St.Bin({style_class: 'luma-sync-appr-tile', y_align: Clutter.ActorAlign.CENTER});
++        tile.set_child(icon(SENDER_KIND_ICON[request.kind] ?? SENDER_KIND_ICON.other, 'luma-sync-appr-glyph'));
++        head.add_child(tile);
++        const words = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
++            y_align: Clutter.ActorAlign.CENTER, x_expand: true});
++        const name = request.sender_name || _('A device');
++        this._title = new St.Label({style_class: 'luma-sync-appr-title', text: _('Beam from %s?').format(name)});
++        this._title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++        words.add_child(this._title);
++        const verified = !!request.verified;
++        const sub = new St.BoxLayout({style_class: `luma-sync-appr-sub luma-bm-ver ${verified ? 'luma-bm-ok' : 'luma-bm-warn'}`});
++        sub.add_child(icon(verified ? 'lumaui-shield-check-symbolic' : 'luma-beam-shield-alert-symbolic', 'luma-bm-ver-icon'));
++        // A verified sender is a contact or a saved device: its person's name, then "verified".
++        const who = request.person ?? '';
++        sub.add_child(new St.Label({y_align: Clutter.ActorAlign.CENTER, style_class: 'luma-bm-ver-text',
++            text: verified ? (who ? _('%s · verified').format(who) : _('Verified')) : _('Not verified')}));
++        words.add_child(sub);
++        head.add_child(words);
++        this.actor.add_child(head);
++        this.actor.add_child(paragraph('luma-sync-appr-body', _(MODE_SAY[request.mode] ?? MODE_SAY.mirror),
++            tv ? 27.19 : 18.13));
++        const buttons = new St.BoxLayout({style_class: 'luma-sync-appr-buttons'});
++        buttons.layout_manager.homogeneous = true;
++        this._buttons = [[_('Decline'), 'deny'], [_('Accept'), 'allow']].map(([label, response]) => {
++            const button = new St.Button({style_class: 'luma-sync-appr-button', label, can_focus: true, x_expand: true});
++            button.connect('clicked', () => answer(this, response));
++            buttons.add_child(button);
++            return button;
++        });
++        this.actor.add_child(buttons);
++        this.actor.connect('key-press-event', (_a, event) =>
++            global.focus_manager.navigate_from_event(event) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE);
++        if (tv) {
++            this._dim = new St.Widget({style_class: 'luma-bm-tv-dim', reactive: true});
++            this.actor.set_pivot_point(0.5, 0.5);
++        }
++    }
++
++    get buttons() {
++        return this._buttons;
++    }
++
++    show() {
++        if (this._dim)
++            Main.layoutManager.addTopChrome(this._dim);
++        Main.layoutManager.addTopChrome(this.actor);
++        this.place();
++        Main.layoutManager.connectObject('monitors-changed', () => this.place(), this);
++        if (this._where === 'phone')
++            this.actor.connectObject('notify::height', () => this.place(), this);
++        if (this._where === 'tv') {
++            this._grab = Main.pushModal(this.actor);
++            this._buttons[0].grab_key_focus();
++        }
++    }
++
++    place() {
++        const monitor = Main.layoutManager.primaryMonitor;
++        if (!monitor)
++            return;
++        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        const [, width] = this.actor.get_preferred_width(-1);
++        const [, height] = this.actor.get_preferred_height(width);
++        if (this._where === 'phone') {
++            this.actor.set_width(monitor.width);
++            this.actor.set_position(monitor.x, monitor.y + monitor.height -
++                (this.actor.has_allocation() ? this.actor.height : height));
++        } else if (this._where === 'tv') {
++            this._dim?.set({x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height});
++            this.actor.set_position(Math.round(monitor.x + (monitor.width - width) / 2),
++                Math.round(monitor.y + (monitor.height - height) / 2));
++        } else {
++            this.actor.set_position(Math.round(monitor.x + (monitor.width - width) / 2), monitor.y + 56 * scale);
++        }
++    }
++
++    destroy() {
++        Main.layoutManager.disconnectObject(this);
++        if (this._grab)
++            Main.popModal(this._grab);
++        this._grab = null;
++        this._dim?.destroy();
++        this.actor.destroy();
++    }
++}
++
++// ── TV: the room code sheet and the bar pill ─────────────────────────────
++
++class RoomSheet {
++    constructor(name, code) {
++        const tv = Main.presentation?._tv;
++        const monitor = Main.layoutManager.primaryMonitor;
++        const u = (monitor?.height ?? 1080) / 1080;
++        const px = v => tv?._px ? tv._px(v) : `${Math.round(v * u)}px`;
++        this._u = u;
++        this.actor = new St.BoxLayout({style_class: 'luma-bm-room', orientation: Clutter.Orientation.VERTICAL,
++            accessible_role: Atk.Role.STATUSBAR,
++            style: `padding: ${px(34)} ${px(40)} ${px(30)}; border-radius: ${px(36)};`});
++        this._title = new St.Label({style_class: 'luma-bm-room-title', text: _('Beam to %s').format(name),
++            style: `font-size: ${px(30)};`});
++        this.actor.add_child(this._title);
++        this._wells = new St.BoxLayout({style_class: 'luma-bm-room-wells',
++            style: `spacing: ${px(14)}; margin-top: ${px(24)};`});
++        this.actor.add_child(this._wells);
++        this._body = new St.Label({style_class: 'luma-bm-room-body', text: _('Type this code on your device'),
++            style: `font-size: ${px(26)}; margin-top: ${px(18)};`});
++        this.actor.add_child(this._body);
++        this._px = px;
++        this.update(name, code);
++        Main.layoutManager.addTopChrome(this.actor);
++        this.place();
++        Main.layoutManager.connectObject('monitors-changed', () => this.place(), this);
++        this.actor.connectObject('notify::height', () => this.place(), this);
++    }
++
++    update(name, code) {
++        this._title.text = _('Beam to %s').format(name);
++        this._wells.destroy_all_children();
++        for (const digit of code) {
++            this._wells.add_child(new St.Label({style_class: 'luma-bm-room-digit', text: digit,
++                style: `width: ${this._px(92)}; padding: ${this._px(20)} 0; border-radius: ${this._px(22)};
++                    font-size: ${this._px(64)};`}));
++        }
++        this.code = code;
++    }
++
++    place() {
++        const monitor = Main.layoutManager.primaryMonitor;
++        if (!monitor)
++            return;
++        const height = this.actor.has_allocation() ? this.actor.height : this.actor.get_preferred_height(-1)[1];
++        this.actor.set_position(Math.round(monitor.x + 96 * this._u),
++            Math.round(monitor.y + monitor.height - 56 * this._u - height));
++    }
++
++    destroy() {
++        Main.layoutManager.disconnectObject(this);
++        this.actor.destroy();
++    }
++}
++
++function tvPill(tv, text, stop) {
++    const px = v => tv._px(v);
++    const m = name => tv._material(name);
++    const box = new St.BoxLayout({
++        style_class: 'luma-bm-tv-pill', y_align: Clutter.ActorAlign.CENTER,
++        accessible_role: Atk.Role.STATUSBAR, accessible_name: text,
++        style: `height: ${px(74)}; padding: 0 ${px(9)} 0 ${px(26)}; spacing: ${px(16)};
++            border-radius: ${px(25)}; background-color: ${m('bar')};
++            border: ${px(1.5)} solid ${m('bar_rim')};`,
++    });
++    const glyph = icon(SENDER_KIND_ICON.handheld);
++    glyph.style = `icon-size: ${px(28)}; color: ${m('ink_2')};`;
++    box.add_child(glyph);
++    box.add_child(new St.Label({text, y_align: Clutter.ActorAlign.CENTER,
++        style: `${tv._font(24, 600)} color: ${m('ink')};`}));
++    const button = new St.Button({style_class: 'luma-bm-tv-stop', label: _('Stop'), can_focus: true,
++        y_align: Clutter.ActorAlign.CENTER, accessible_name: _('Stop')});
++    button.style = `height: ${px(56)}; padding: 0 ${px(26)}; border-radius: ${px(16)};
++        ${tv._font(24, 650)} color: ${m('ink')}; background-color: ${m('chip')};
++        border: ${px(1.5)} solid ${m('chip_rim')};`;
++    button.connect('key-focus-in', () => {
++        button.style += `background-gradient-direction: vertical; background-gradient-start: ${m('key_top')};
++            background-gradient-end: ${m('key_bottom')}; color: ${m('key_ink')}; border-color: ${m('key_rim')};`;
++    });
++    button.connect('clicked', stop);
++    box.add_child(button);
++    box._glyph = glyph;
++    return box;
++}
++
++function lipPill(text, stop) {
++    const box = new St.BoxLayout({style_class: 'luma-glide-pill luma-bm-pill', reactive: true,
++        accessible_role: Atk.Role.STATUSBAR, accessible_name: text});
++    box.add_child(icon(CAST_ICON, 'luma-glide-pill-glyph'));
++    const label = new St.Label({style_class: 'luma-glide-pill-text', text, y_align: Clutter.ActorAlign.CENTER});
++    label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++    box.add_child(label);
++    const button = new St.Button({style_class: 'luma-glide-pill-stop', label: _('Stop'), can_focus: true,
++        y_align: Clutter.ActorAlign.CENTER, accessible_name: _('Stop')});
++    button.connect('clicked', stop);
++    box.add_child(button);
++    return box;
++}
++
++// ── Everything together ─────────────────────────────────────────────────
++
++export class Beam {
++    constructor() {
++        loadStylesheet();
++        this._beam = getBeam();
++        this._cards = [];
++        this._card = null;
++        this._room = null;
++        this._pillKey = null;
++        this._paused = new Map();
++        this._senderLip = new BeamSenderLip();
++        this._beam.connectObject(
++            'approval-requested', (_b, id, request) => this._requested(id, request),
++            'approval-cancelled', (_b, id) => this._cancelled(id),
++            'receiver-changed', () => this._syncReceiver(),
++            'available-changed', () => this._syncReceiver(),
++            'session-changed', () => this._syncPrivacy(),
++            this);
++        Main.layoutManager.connectObject('system-modal-opened', () => this._onSystemModalOpened(), this);
++        Main.presentation?.connectObject?.('notify::mode', () => this._syncReceiver(), this);
++        this._syncReceiver();
++    }
++
++    // ── approval ──
++
++    _requested(id, request) {
++        if (this._card?.request.id === id || this._cards.some(r => r.id === id))
++            return;
++        this._cards.push(request);
++        this._next();
++    }
++
++    _cancelled(id) {
++        this._cards = this._cards.filter(r => r.id !== id);
++        if (this._card?.request.id === id) {
++            this._card.destroy();
++            this._card = null;
++            this._next();
++        }
++    }
++
++    _next() {
++        if (this._card || !this._cards.length)
++            return;
++        const request = this._cards.shift();
++        this._card = new ApprovalCard(request, (card, response) => {
++            this._beam.respond(card.request.id, response);
++            if (this._card === card) {
++                card.destroy();
++                this._card = null;
++            }
++            this._next();
++        });
++        this._card.show();
++        this._syncReceiver();
++    }
++
++    get card() {
++        return this._card;
++    }
++
++    // ── receiving: the room code and the pill ──
++
++    _syncReceiver() {
++        const beam = this._beam;
++        const receiver = beam.receiver;
++        const incoming = beam.incoming && beam.incoming.live ? beam.incoming : null;
++        const where = posture();
++        const room = beam.available && where === 'tv' && receiver.enabled && receiver.roomMode &&
++            receiver.roomCodeRequired && /^[0-9]{4}$/.test(receiver.roomCode) && !incoming && !this._card;
++        if (room && !this._room)
++            this._room = new RoomSheet(receiver.name, receiver.roomCode);
++        else if (room)
++            this._room.update(receiver.name, receiver.roomCode);
++        else if (this._room) {
++            this._room.destroy();
++            this._room = null;
++        }
++        this._syncPill(incoming, where);
++    }
++
++    get roomSheet() {
++        return this._room;
++    }
++
++    _syncPill(incoming, where) {
++        const beaming = incoming && ['active', 'paused', 'starting'].includes(incoming.state);
++        const name = beaming ? incoming.peer.name ?? '' : '';
++        const key = beaming ? `${incoming.path}:${name}:${where}` : null;
++        if (key === this._pillKey)
++            return;
++        const had = this._pillKey;
++        this._pillKey = key;
++        this._tvPill?.destroy();
++        this._tvPill = null;
++        const lip = peekNotificationLip();
++        if (!beaming) {
++            if (had)
++                lip?.setStatus?.(null);
++            return;
++        }
++        const text = _('%s is beaming').format(name || _('A device'));
++        const stop = () => incoming.stop();
++        const tv = Main.presentation?._tv;
++        if (where === 'tv' && tv?.active && tv._now) {
++            const pill = this._tvPill = tvPill(tv, text, stop);
++            const kind = incoming.peer.kind;
++            if (SENDER_KIND_ICON[kind])
++                pill._glyph.gicon = new Gio.ThemedIcon({name: SENDER_KIND_ICON[kind]});
++            pill.connect('destroy', () => {
++                if (this._tvPill === pill)
++                    this._tvPill = null;
++                tv._layout?.();
++            });
++            tv._now.insert_child_at_index(pill, 0);
++            tv._layout?.();
++            return;
++        }
++        lip?.setStatus?.({className: 'luma-glide-lip-pill', build: () => lipPill(text, stop)});
++    }
++
++    get tvPill() {
++        return this._tvPill;
++    }
++
++    // ── privacy while sending ──
++
++    // Silenced like Cast (messageTray.js), by Cast's own setting.
++    get silencing() {
++        const s = this._beam.sender;
++        return !!s && s.beaming && (peekCast()?.silenceNotifications ?? true);
++    }
++
++    _syncPrivacy() {
++        const key = this.silencing;
++        if (key !== this._silenced) {
++            this._silenced = key;
++            Main.messageTray?.castPrivacyChanged?.();
++        }
++    }
++
++    // A password prompt while the screen goes out: Beam1 has no curtain call,
++    // so the session is paused (the receiver keeps the last frame) before the
++    // prompt is drawn, and resumed when it closes. A service that does not
++    // answer in time has the session stopped instead.
++    _onSystemModalOpened() {
++        const s = this._beam.sender;
++        if (!s || s.state !== 'active' || !['mirror', 'extend'].includes(s.mode))
++            return;
++        const top = Main.modalActorFocusStack.at(-1)?.actor;
++        if (!top || this._paused.has(top) || !containsSecretEntry(top))
++            return;
++        const hold = new PaintHold();
++        top.add_effect_with_name('luma-beam-curtain-hold', hold);
++        const release = () => {
++            if (top.get_effect('luma-beam-curtain-hold'))
++                top.remove_effect(hold);
++        };
++        this._paused.set(top, s);
++        const timeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CURTAIN_TIMEOUT_MS, () => {
++            console.warn('Luma Beam: no pause in time; stopping the session');
++            s.stop();
++            release();
++            return GLib.SOURCE_REMOVE;
++        });
++        s.pause().then(() => {
++            GLib.source_remove(timeout);
++            release();
++        });
++        top.connect('destroy', () => {
++            if (this._paused.get(top) === s && s.state === 'paused')
++                s.resume();
++            this._paused.delete(top);
++        });
++        top.connect('notify::visible', () => {
++            if (top.visible || this._paused.get(top) !== s)
++                return;
++            if (s.state === 'paused')
++                s.resume();
++            this._paused.delete(top);
++        });
++    }
++
++    destroy() {
++        this._beam.disconnectObject(this);
++        Main.layoutManager.disconnectObject(this);
++        Main.presentation?.disconnectObject?.(this);
++        this._senderLip.destroy();
++        this._card?.destroy();
++        this._room?.destroy();
++        this._tvPill?.destroy();
++    }
++}
++
+diff --git a/js/ui/lumaBeamClient.js b/js/ui/lumaBeamClient.js
+new file mode 100644
+index 0000000..413a416
+--- /dev/null
++++ b/js/ui/lumaBeamClient.js
+@@ -0,0 +1,605 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//
++// Beam (ADR-060): the Shell's client of luma-nearbyd's org.projectluma.Beam1
++// (docs/beam/api.md). Screens, the sender's session, the receiver's state and
++// its approval requests. Properties are watched, never polled. Discovery is
++// held only while a Beam page is open (hold/release, reference counted here
++// and by the service per caller). Unknown keys are ignored and unknown
++// enumeration values take the documented fallback.
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++
++import * as Signals from '../misc/signals.js';
++
++export const BUS_NAME = 'org.projectluma.Beam1';
++export const OBJECT_PATH = '/org/projectluma/Beam1';
++
++// src/luma-nearbyd/data/dbus/org.projectluma.Beam1.xml, the parts the Shell uses.
++const BEAM_XML = `<node><interface name="org.projectluma.Beam1">
++  <property name="Version" type="u" access="read"/>
++  <property name="Discovering" type="b" access="read"/>
++  <property name="SenderModes" type="as" access="read"/>
++  <property name="Sessions" type="ao" access="read"/>
++  <method name="StartDiscovery"><arg name="options" type="a{sv}" direction="in"/></method>
++  <method name="StopDiscovery"/>
++  <method name="GetScreens"><arg name="screens" type="aa{sv}" direction="out"/></method>
++  <method name="ProbeScreen"><arg name="screen_id" type="s" direction="in"/><arg name="refresh" type="b" direction="in"/><arg name="screen" type="a{sv}" direction="out"/></method>
++  <method name="Cast"><arg name="screen_id" type="s" direction="in"/><arg name="mode" type="s" direction="in"/><arg name="options" type="a{sv}" direction="in"/><arg name="session" type="o" direction="out"/></method>
++  <method name="SetScreenPreferences"><arg name="screen_id" type="s" direction="in"/><arg name="preferences" type="a{sv}" direction="in"/></method>
++  <signal name="ScreensChanged"><arg name="added_or_changed" type="aa{sv}"/><arg name="removed_ids" type="as"/></signal>
++</interface></node>`;
++const RECEIVER_XML = `<node><interface name="org.projectluma.Beam1.Receiver">
++  <property name="Enabled" type="b" access="read"/>
++  <property name="Name" type="s" access="read"/>
++  <property name="RoomMode" type="b" access="read"/>
++  <property name="RoomCodeRequired" type="b" access="read"/>
++  <property name="RoomCode" type="s" access="read"/>
++  <method name="GetPendingRequests"><arg name="requests" type="aa{sv}" direction="out"/></method>
++  <method name="Respond"><arg name="request_id" type="s" direction="in"/><arg name="response" type="s" direction="in"/><arg name="options" type="a{sv}" direction="in"/></method>
++  <signal name="ApprovalRequested"><arg name="request_id" type="s"/><arg name="request" type="a{sv}"/></signal>
++  <signal name="ApprovalCancelled"><arg name="request_id" type="s"/><arg name="reason" type="s"/></signal>
++  <signal name="IncomingSession"><arg name="session" type="o"/></signal>
++</interface></node>`;
++const SESSION_XML = `<node><interface name="org.projectluma.Beam1.Session">
++  <property name="Role" type="s" access="read"/>
++  <property name="Screen" type="s" access="read"/>
++  <property name="ScreenName" type="s" access="read"/>
++  <property name="Peer" type="a{sv}" access="read"/>
++  <property name="Mode" type="s" access="read"/>
++  <property name="State" type="s" access="read"/>
++  <property name="EndReason" type="s" access="read"/>
++  <property name="EndMessage" type="s" access="read"/>
++  <property name="Audio" type="b" access="read"/>
++  <method name="Pause"/>
++  <method name="Resume"/>
++  <method name="Stop"/>
++  <method name="SubmitCode"><arg name="code" type="s" direction="in"/></method>
++  <method name="Update"><arg name="options" type="a{sv}" direction="in"/></method>
++  <signal name="StateChanged"><arg name="state" type="s"/><arg name="reason" type="s"/></signal>
++</interface></node>`;
++
++const BeamProxy = Gio.DBusProxy.makeProxyWrapper(BEAM_XML);
++const ReceiverProxy = Gio.DBusProxy.makeProxyWrapper(RECEIVER_XML);
++const SessionProxy = Gio.DBusProxy.makeProxyWrapper(SESSION_XML);
++
++export const MODES = ['mirror', 'extend', 'window', 'stage', 'media'];
++const STATES = ['connecting', 'needs-code', 'waiting-approval', 'starting', 'active', 'paused',
++    'stopping', 'ended'];
++const END_REASONS = ['stopped', 'stopped-by-peer', 'declined', 'blocked', 'reach-denied',
++    'approval-timeout', 'wrong-code', 'network-lost', 'peer-unreachable', 'screen-locked',
++    'capture-ended', 'replaced', 'unsupported', 'route-error', 'media-error'];
++const TRUST_ORDER = ['mine', 'contact', 'known', 'everyone', 'other'];
++export const KINDS = ['tv', 'monitor', 'projector', 'computer', 'handheld', 'tablet', 'speaker',
++    'browser', 'other'];
++
++const log = message => console.log(`Luma Beam: ${message}`);
++
++function unpack(value) {
++    return value instanceof GLib.Variant ? value.deepUnpack() : value;
++}
++
++export function unpackDict(dict) {
++    const out = {};
++    for (const [key, value] of Object.entries(dict ?? {}))
++        out[key] = unpack(value);
++    return out;
++}
++
++function vardict(options) {
++    const out = {};
++    for (const [key, value] of Object.entries(options)) {
++        if (value instanceof GLib.Variant)
++            out[key] = value;
++        else if (typeof value === 'boolean')
++            out[key] = new GLib.Variant('b', value);
++        else if (typeof value === 'string')
++            out[key] = new GLib.Variant('s', value);
++        else if (typeof value === 'number')
++            out[key] = new GLib.Variant('u', value);
++    }
++    return out;
++}
++
++// A screen's dictionary with the documented fallbacks for what it lacks.
++function screenOf(raw) {
++    const s = unpackDict(raw);
++    const modes = (s.modes ?? []).filter(m => MODES.includes(m));
++    return {
++        ...s,
++        id: s.id ?? '',
++        name: s.name || s.id || '',
++        kind: KINDS.includes(s.kind) ? s.kind : 'other',
++        trust: TRUST_ORDER.includes(s.trust) ? s.trust : 'other',
++        modes,
++        media_only: !!s.media_only || (modes.length > 0 && modes.every(m => m === 'media')),
++        needs_code: !!s.needs_code,
++        available: s.available ?? true,
++        default_mode: modes.includes(s.default_mode) ? s.default_mode : modes.includes('mirror') ? 'mirror' : modes[0],
++        pinned: !!s.pinned,
++    };
++}
++
++// A session of either role, as the panel and the island read it.
++class BeamSession extends Signals.EventEmitter {
++    constructor(client, path, proxy) {
++        super();
++        this.client = client;
++        this.path = path;
++        this._proxy = proxy;
++        this._activeSeen = false;
++        this._reason = '';
++        proxy.connectObject('g-properties-changed', () => this._changed(), this);
++        this._signalId = proxy.connectSignal('StateChanged', (_p, _s, [state, reason]) => {
++            this._reason = reason;
++            this._changed();
++        });
++        this._changed();
++    }
++
++    get role() {
++        return this._proxy.Role === 'receiver' ? 'receiver' : 'sender';
++    }
++
++    get state() {
++        const state = this._proxy.State;
++        if (STATES.includes(state))
++            return state;
++        return this._activeSeen ? 'ended' : 'connecting';
++    }
++
++    get screen() {
++        return this._proxy.Screen ?? '';
++    }
++
++    get screenName() {
++        return this._proxy.ScreenName || this.client.screens.get(this.screen)?.name || '';
++    }
++
++    get peer() {
++        return unpackDict(this._proxy.Peer);
++    }
++
++    // The other side's name: the screen for a sender, the sender for a receiver.
++    get otherName() {
++        return this.role === 'sender' ? this.screenName : this.peer.name ?? '';
++    }
++
++    get mode() {
++        return MODES.includes(this._proxy.Mode) ? this._proxy.Mode : 'mirror';
++    }
++
++    get audio() {
++        return this._proxy.Audio ?? true;
++    }
++
++    get endReason() {
++        const reason = this._proxy.EndReason || this._reason;
++        return END_REASONS.includes(reason) ? reason : 'route-error';
++    }
++
++    get endMessage() {
++        return this._proxy.EndMessage ?? '';
++    }
++
++    get reason() {
++        return this._reason;
++    }
++
++    get live() {
++        return !['stopping', 'ended'].includes(this.state);
++    }
++
++    get beaming() {
++        return ['active', 'paused'].includes(this.state);
++    }
++
++    _changed() {
++        if (['active', 'paused'].includes(this._proxy.State))
++            this._activeSeen = true;
++        this.emit('changed');
++        this.client._sessionChanged(this);
++    }
++
++    _call(method, ...args) {
++        return this._proxy[`${method}Async`](...args).catch(e => {
++            log(`${method} on ${this.path}: ${e.message}`);
++            throw e;
++        });
++    }
++
++    pause() {
++        return this._call('Pause').catch(() => {});
++    }
++
++    resume() {
++        return this._call('Resume').catch(() => {});
++    }
++
++    stop() {
++        return this._call('Stop').catch(() => {});
++    }
++
++    submitCode(code) {
++        return this._call('SubmitCode', code).catch(() => {});
++    }
++
++    update(options) {
++        return this._call('Update', vardict(options)).catch(() => {});
++    }
++
++    destroy() {
++        this._proxy.disconnectObject(this);
++        if (this._signalId)
++            this._proxy.disconnectSignal(this._signalId);
++        this._signalId = 0;
++    }
++}
++
++// Signals: available-changed, screens-changed, session-changed (sender),
++// receiver-changed (receiver properties and session), approval-requested
++// (id, request), approval-cancelled (id, reason), ended (session) once a
++// session ends.
++class BeamClient extends Signals.EventEmitter {
++    constructor() {
++        super();
++        this.available = false;
++        this.screens = new Map();
++        this.sessions = new Map();
++        this.sender = null;
++        this.incoming = null;
++        this.lastEnded = null;
++        this.pending = new Map();
++        this.discovering = false;
++        this._holds = 0;
++        this._lastUsed = new Map();
++        this._lastMode = new Map();
++        this._watchId = Gio.bus_watch_name(Gio.BusType.SESSION, BUS_NAME,
++            Gio.BusNameWatcherFlags.NONE, () => this._appeared(), () => this._vanished());
++    }
++
++    // ── bus ──
++
++    async _appeared() {
++        if (this._beam)
++            return;
++        try {
++            const [beam, receiver] = await Promise.all([
++                newProxy(BeamProxy, OBJECT_PATH),
++                newProxy(ReceiverProxy, OBJECT_PATH),
++            ]);
++            this._beam = beam;
++            this._receiver = receiver;
++        } catch (e) {
++            log(`could not connect: ${e.message}`);
++            return;
++        }
++        const beam = this._beam;
++        beam.connectObject('g-properties-changed', (_p, changed) => {
++            const props = changed.deepUnpack();
++            if ('Sessions' in props)
++                this._syncSessions();
++            if ('Discovering' in props) {
++                this.discovering = !!beam.Discovering;
++                this.emit('screens-changed');
++            }
++        }, this);
++        this._screensId = beam.connectSignal('ScreensChanged', (_p, _s, [changed, removed]) => {
++            for (const raw of changed) {
++                const screen = screenOf(raw);
++                if (screen.id)
++                    this.screens.set(screen.id, screen);
++            }
++            for (const id of removed)
++                this.screens.delete(id);
++            this.emit('screens-changed');
++        });
++        const receiver = this._receiver;
++        receiver.connectObject('g-properties-changed', () => this.emit('receiver-changed'), this);
++        this._receiverIds = [
++            receiver.connectSignal('ApprovalRequested', (_p, _s, [id, request]) => this._requested(id, request)),
++            receiver.connectSignal('ApprovalCancelled', (_p, _s, [id, reason]) => this._cancelled(id, reason)),
++            receiver.connectSignal('IncomingSession', (_p, _s, [path]) => this._addSession(path)),
++        ];
++        this.available = true;
++        this.discovering = !!beam.Discovering;
++        this.emit('available-changed');
++        this._refreshScreens();
++        this._syncSessions();
++        receiver.GetPendingRequestsAsync().then(([requests]) => {
++            for (const request of requests) {
++                const r = unpackDict(request);
++                if (r.request_id ?? r.id)
++                    this._requested(r.request_id ?? r.id, request);
++            }
++        }).catch(e => log(`GetPendingRequests: ${e.message}`));
++        // A page that was open across a service restart holds discovery again.
++        if (this._holds > 0)
++            this._startDiscovery();
++    }
++
++    _vanished() {
++        if (!this._beam && !this.available)
++            return;
++        this._beam?.disconnectObject(this);
++        if (this._screensId)
++            this._beam?.disconnectSignal(this._screensId);
++        this._receiver?.disconnectObject(this);
++        for (const id of this._receiverIds ?? [])
++            this._receiver?.disconnectSignal(id);
++        this._beam = this._receiver = null;
++        this._screensId = 0;
++        this._receiverIds = [];
++        for (const session of this.sessions.values())
++            session.destroy();
++        this.sessions.clear();
++        this.sender = this.incoming = null;
++        this.screens.clear();
++        for (const id of [...this.pending.keys()])
++            this._cancelled(id, 'withdrawn');
++        this.available = false;
++        this.discovering = false;
++        this.emit('available-changed');
++        this.emit('screens-changed');
++        this.emit('session-changed');
++        this.emit('receiver-changed');
++    }
++
++    async _refreshScreens() {
++        try {
++            const [screens] = await this._beam.GetScreensAsync();
++            this.screens.clear();
++            for (const raw of screens) {
++                const screen = screenOf(raw);
++                if (screen.id)
++                    this.screens.set(screen.id, screen);
++            }
++        } catch (e) {
++            log(`GetScreens: ${e.message}`);
++        }
++        this.emit('screens-changed');
++    }
++
++    _syncSessions() {
++        const paths = new Set(this._beam?.Sessions ?? []);
++        for (const path of paths)
++            this._addSession(path);
++        for (const [path, session] of this.sessions) {
++            if (!paths.has(path) && !session.live)
++                this._dropSession(path);
++        }
++    }
++
++    // One proxy per session path; a Cast reply and the Sessions property can
++    // both name a new path first, so both wait on the same addition.
++    _addSession(path) {
++        if (this.sessions.has(path))
++            return Promise.resolve(this.sessions.get(path));
++        this._adding ??= new Map();
++        if (!this._adding.has(path)) {
++            this._adding.set(path, (async () => {
++                try {
++                    const proxy = await newProxy(SessionProxy, path);
++                    if (!this._beam)
++                        return null;
++                    const session = new BeamSession(this, path, proxy);
++                    this.sessions.set(path, session);
++                    this._sessionChanged(session);
++                    return session;
++                } catch (e) {
++                    log(`session ${path}: ${e.message}`);
++                    return null;
++                } finally {
++                    this._adding.delete(path);
++                }
++            })());
++        }
++        return this._adding.get(path);
++    }
++
++    _dropSession(path) {
++        const session = this.sessions.get(path);
++        if (!session)
++            return;
++        session.destroy();
++        this.sessions.delete(path);
++        if (this.sender === session) {
++            this.sender = null;
++            this.emit('session-changed');
++        }
++        if (this.incoming === session) {
++            this.incoming = null;
++            this.emit('receiver-changed');
++        }
++    }
++
++    _sessionChanged(session) {
++        if (!this.sessions.has(session.path))
++            return;
++        const receiver = session.role === 'receiver';
++        if (session.live) {
++            if (receiver)
++                this.incoming = session;
++            else
++                this.sender = session;
++        }
++        if (session.state === 'ended' && !session._endSeen) {
++            session._endSeen = true;
++            // Said once, in words: anything but this side's own Stop.
++            if (session.endReason !== 'stopped') {
++                this.lastEnded = {role: session.role, name: session.otherName,
++                    reason: session.endReason, message: session.endMessage};
++            }
++            this.emit('ended', session);
++            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
++                if (this.sender === session || this.incoming === session ||
++                    !(this._beam?.Sessions ?? []).includes(session.path))
++                    this._dropSession(session.path);
++                if (this.sender === session)
++                    this.sender = null;
++                if (this.incoming === session)
++                    this.incoming = null;
++                this.emit(receiver ? 'receiver-changed' : 'session-changed');
++                return GLib.SOURCE_REMOVE;
++            });
++        }
++        this.emit(receiver ? 'receiver-changed' : 'session-changed');
++    }
++
++    // ── discovery: only while a Beam page is open ──
++
++    hold() {
++        this._holds++;
++        if (this._holds === 1 && this._beam)
++            this._startDiscovery();
++    }
++
++    release() {
++        if (this._holds === 0)
++            return;
++        this._holds--;
++        if (this._holds === 0 && this._beam && this._discoveryHeld) {
++            this._discoveryHeld = false;
++            this._beam.StopDiscoveryAsync().catch(e => log(`StopDiscovery: ${e.message}`));
++        }
++    }
++
++    _startDiscovery() {
++        if (this._discoveryHeld)
++            return;
++        this._discoveryHeld = true;
++        this._beam.StartDiscoveryAsync({purpose: new GLib.Variant('s', 'beam')})
++            .catch(e => {
++                this._discoveryHeld = false;
++                log(`StartDiscovery: ${e.message}`);
++            });
++        this._refreshScreens();
++    }
++
++    // ── sending ──
++
++    // Yours first, then Nearby; the screen used last first in its group, then
++    // pinned, trust and name (api.md §5.1).
++    groups() {
++        const order = s => [this._lastUsed.get(s.id) ?? 0, s.pinned ? 1 : 0];
++        const sorted = [...this.screens.values()].filter(s => s.available !== false).sort((a, b) => {
++            const [ua, pa] = order(a), [ub, pb] = order(b);
++            return ub - ua || pb - pa ||
++                TRUST_ORDER.indexOf(a.trust) - TRUST_ORDER.indexOf(b.trust) ||
++                a.name.localeCompare(b.name);
++        });
++        return {
++            mine: sorted.filter(s => s.trust === 'mine'),
++            nearby: sorted.filter(s => s.trust !== 'mine'),
++        };
++    }
++
++    lastMode(screen) {
++        const mode = this._lastMode.get(screen.id);
++        return screen.modes.includes(mode) ? mode : screen.default_mode;
++    }
++
++    async cast(screenId, mode, options = {}) {
++        if (!this._beam)
++            return null;
++        this._lastUsed.set(screenId, GLib.get_monotonic_time());
++        this._lastMode.set(screenId, mode);
++        try {
++            const [path] = await this._beam.CastAsync(screenId, mode, vardict(options));
++            const session = await this._addSession(path);
++            if (session)
++                this._sessionChanged(session);
++            return session;
++        } catch (e) {
++            log(`Cast ${screenId} ${mode}: ${e.message}`);
++            const screen = this.screens.get(screenId);
++            this.lastEnded = {role: 'sender', name: screen?.name ?? '', reason: errorReason(e), message: e.message};
++            this.emit('session-changed');
++            return null;
++        }
++    }
++
++    // Switch what is shown without reconnecting (README: the Now well).
++    switchMode(mode) {
++        if (!this.sender)
++            return;
++        this._lastMode.set(this.sender.screen, mode);
++        this.sender.update({mode});
++    }
++
++    dismissEnded() {
++        this.lastEnded = null;
++    }
++
++    // ── receiving ──
++
++    get receiver() {
++        const r = this._receiver;
++        return {
++            enabled: !!r?.Enabled,
++            name: r?.Name ?? '',
++            roomMode: !!r?.RoomMode,
++            roomCodeRequired: !!r?.RoomCodeRequired,
++            roomCode: r?.RoomCode ?? '',
++        };
++    }
++
++    _requested(id, raw) {
++        const request = unpackDict(raw);
++        request.id = id;
++        this.pending.set(id, request);
++        this.emit('approval-requested', id, request);
++    }
++
++    _cancelled(id, reason) {
++        if (!this.pending.delete(id))
++            return;
++        this.emit('approval-cancelled', id, reason);
++    }
++
++    respond(id, response) {
++        this.pending.delete(id);
++        this._receiver?.RespondAsync(id, response, {})
++            .catch(e => log(`Respond ${id} ${response}: ${e.message}`));
++    }
++
++    destroy() {
++        Gio.bus_unwatch_name(this._watchId);
++        this._vanished();
++    }
++}
++
++function errorReason(error) {
++    const name = Gio.DBusError.get_remote_error(error) ?? '';
++    return {
++        'org.projectluma.Beam1.Error.Declined': 'declined',
++        'org.projectluma.Beam1.Error.Blocked': 'blocked',
++        'org.projectluma.Beam1.Error.ReachDenied': 'reach-denied',
++        'org.projectluma.Beam1.Error.Unavailable': 'peer-unreachable',
++        'org.projectluma.Beam1.Error.Unsupported': 'unsupported',
++        'org.projectluma.Beam1.Error.Busy': 'replaced',
++    }[name] ?? 'route-error';
++}
++
++function newProxy(Wrapper, path) {
++    return new Promise((resolve, reject) => {
++        // eslint-disable-next-line no-new
++        new Wrapper(Gio.DBus.session, BUS_NAME, path, (proxy, error) => {
++            if (error)
++                reject(error);
++            else
++                resolve(proxy);
++        }, null, Gio.DBusProxyFlags.DO_NOT_AUTO_START);
++    });
++}
++
++let _client = null;
++
++/** @returns {BeamClient} */
++export function getBeam() {
++    _client ??= new BeamClient();
++    return _client;
++}
++
++export function peekBeam() {
++    return _client;
++}
+diff --git a/js/ui/lumaBeamPanel.js b/js/ui/lumaBeamPanel.js
+new file mode 100644
+index 0000000..c84d6c1
+--- /dev/null
++++ b/js/ui/lumaBeamPanel.js
+@@ -0,0 +1,959 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//
++// Beam (ADR-060 §4, design-center mockups/beam): the sender's side.
++//   - the Beam page: Quick Options' Beam tile opens it, the Beam island opens
++//     it above itself. Your devices first, then Nearby; one row per screen
++//     with its modes ("Mirror · Extend · One app") or "Media only". Choosing a
++//     screen opens its modes in place; One app lists the windows; a screen
++//     that asks for its code shows the code wells. While beaming the page
++//     starts with the Now well: the screen, its modes, Sound and Stop.
++//   - the Beam island on the shelf, only while beaming: the screen's glyph
++//     tile, its name over what is shown, Pause and Stop.
++//   - phone: the page is Quick Options' drawer; beaming is the lip card for
++//     4 s, then the resting tab.
++import Atk from 'gi://Atk';
++import Clutter from 'gi://Clutter';
++import Gio from 'gi://Gio';
++import Graphene from 'gi://Graphene';
++import GLib from 'gi://GLib';
++import GObject from 'gi://GObject';
++import Meta from 'gi://Meta';
++import Pango from 'gi://Pango';
++import Shell from 'gi://Shell';
++import St from 'gi://St';
++
++import * as Main from './main.js';
++import * as PopupMenu from './popupMenu.js';
++import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
++import {Spinner} from './animation.js';
++import {QuickMenuToggle, QuickSheetRow} from './quickSettings.js';
++import {peekNotificationLip} from './lumaNotificationBeacon.js';
++import {getBeam} from './lumaBeamClient.js';
++
++const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-beam.css';
++export const CAST_ICON = 'luma-beam-cast-symbolic';
++const KIND_ICON = {
++    tv: 'lumaui-tv-symbolic', monitor: 'lumaui-monitor-symbolic', projector: 'lumaui-monitor-symbolic',
++    computer: 'lumaui-laptop-symbolic', handheld: 'lumaui-smartphone-symbolic',
++    tablet: 'lumaui-tablet-symbolic', browser: 'lumaui-monitor-symbolic',
++};
++const MODE_LABEL = {mirror: 'Mirror', extend: 'Extend', window: 'One app', stage: 'Stage'};
++const CONNECTING_AFTER_MS = 150;
++const PHONE_CARD_MS = 4000;
++
++let stylesheetLoaded = false;
++export function loadStylesheet() {
++    if (stylesheetLoaded)
++        return;
++    stylesheetLoaded = true;
++    St.ThemeContext.get_for_stage(global.stage).get_theme()
++        .load_stylesheet(Gio.File.new_for_uri(STYLESHEET_URI));
++}
++
++// desktop | tablet | phone | tv
++export function posture() {
++    if (Main.presentation?._state?.posture?.effective === 'tv')
++        return 'tv';
++    return {mobile: 'phone', tablet: 'tablet'}[Main.presentation?.mode] ?? 'desktop';
++}
++
++export function kindIcon(kind) {
++    return KIND_ICON[kind] ?? 'lumaui-monitor-symbolic';
++}
++
++function icon(name, styleClass = null, size = 0) {
++    const params = {gicon: new Gio.ThemedIcon({name}), y_align: Clutter.ActorAlign.CENTER};
++    if (styleClass)
++        params.style_class = styleClass;
++    if (size)
++        params.icon_size = size;
++    return new St.Icon(params);
++}
++
++function modesOf(screen) {
++    return screen.modes.filter(m => MODE_LABEL[m]);
++}
++
++export function modesLine(screen) {
++    if (screen.media_only || !modesOf(screen).length)
++        return _('Media only');
++    return modesOf(screen).map(m => _(MODE_LABEL[m])).join(' · ');
++}
++
++// What the island and the Now row say is being shown.
++export function doingLine(session, windowTitle = '') {
++    if (session.state === 'paused')
++        return _('Paused');
++    switch (session.mode) {
++    case 'extend':
++        return _('Extending');
++    case 'window':
++        return windowTitle ? _('Sharing %s').format(windowTitle) : _('Sharing one app');
++    case 'stage':
++        return _('Presenting');
++    case 'media':
++        return _('Playing');
++    default:
++        return _('Mirroring');
++    }
++}
++
++// The end reason, once, in words (api.md §5.2; unknown = route-error).
++export function endedText(ended) {
++    const name = ended.name || _('The screen');
++    switch (ended.reason) {
++    case 'stopped-by-peer':
++        return _('%s ended Beam').format(name);
++    case 'declined':
++        return _('%s declined').format(name);
++    case 'approval-timeout':
++        return _('%s didn’t answer').format(name);
++    case 'blocked':
++    case 'reach-denied':
++        return _('%s doesn’t take Beam from this device').format(name);
++    case 'wrong-code':
++        return _('The code for %s was wrong').format(name);
++    case 'network-lost':
++    case 'peer-unreachable':
++        return _('Lost the connection to %s').format(name);
++    case 'screen-locked':
++        return _('Beam stopped when this device locked');
++    case 'capture-ended':
++        return _('Beam stopped: what was shared closed');
++    case 'replaced':
++        return _('%s is showing something else').format(name);
++    case 'unsupported':
++        return _('%s can’t show that').format(name);
++    default:
++        return _('Beam to %s stopped').format(name);
++    }
++}
++
++function windowTitleOf(id) {
++    if (!id)
++        return '';
++    const window = global.display.list_all_windows().find(w => w.get_id() === id);
++    if (!window)
++        return '';
++    return Shell.WindowTracker.get_default().get_window_app(window)?.get_name() ?? window.get_title() ?? '';
++}
++
++// ── The page ────────────────────────────────────────────────────────────
++
++// The scope of every Beam page rule (luma-beam.css): the Quick Options page
++// and the panel above the island both carry it.
++export const PAGE_NAME = 'luma-beam';
++
++// A part of the page that is not an action itself (a group label, the chosen
++// row's block, the Now well's foot): it does not activate or highlight, and
++// it is not drawn as an insensitive menu item either.
++const StaticItem = GObject.registerClass(
++class BeamStaticItem extends PopupMenu.PopupBaseMenuItem {
++    _init(params = {}) {
++        super._init({can_focus: false, ...params, reactive: true, activate: false});
++        this.track_hover = false;
++    }
++
++    syncSensitive() {
++        this.notify('sensitive');
++        return false;
++    }
++});
++
++const ScreenRow = GObject.registerClass(
++class BeamScreenRow extends QuickSheetRow {
++    _init(params = {}) {
++        super._init(params);
++        this.add_style_class_name('luma-bm-row');
++        this._spinner = new Spinner(16, {animate: true, hideOnStop: true});
++        this._spinner.add_style_class_name('luma-bm-spinner');
++        this.insert_child_above(this._spinner, this.iconActor);
++        this._net = icon('lumaui-cloud-symbolic', 'luma-bm-net');
++        this._net.visible = false;
++        this.insert_child_below(this._net, this._dot);
++        this._dot.visible = false;
++        this.onChoose = null;
++    }
++
++    // Choosing a screen opens its modes in place: the page stays open
++    // (PopupBaseMenuItem's 'activate' closes the whole menu).
++    activate(_event) {
++        this.onChoose?.();
++    }
++
++    setScreen(screen, {state = null, busy = false, lit = false, picked = false} = {}) {
++        this.screenId = screen.id;
++        this.setTitle(screen.name);
++        this.setState(state ?? modesLine(screen));
++        this.setIcon(busy ? null : kindIcon(screen.kind));
++        if (busy)
++            this._spinner.play();
++        else
++            this._spinner.stop();
++        // A device of yours reached over the internet (provisional key, see STATUS for C).
++        this._net.visible = screen.via === 'internet';
++        this.setCurrent(lit);
++        this._dot.opacity = 0;
++        for (const [name, on] of [['luma-bm-picked', picked], ['luma-bm-busy', busy]]) {
++            if (on)
++                this.add_style_class_name(name);
++            else
++                this.remove_style_class_name(name);
++        }
++    }
++});
++
++// The block under a chosen row: its modes, the media hint, the code wells or
++// the window list.
++const PickItem = GObject.registerClass(
++class BeamPickItem extends StaticItem {
++    _init() {
++        super._init({style_class: 'luma-bm-pick'});
++        this._box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true});
++        this.add_child(this._box);
++    }
++
++    clear() {
++        this._box.destroy_all_children();
++    }
++
++    showModes(screen, lit, onMode) {
++        this.clear();
++        this._box.add_child(modeButtons(modesOf(screen), lit, onMode));
++    }
++
++    showHint() {
++        this.clear();
++        const hint = new St.Label({style_class: 'luma-bm-hint', text: _('Start it from an app’s Beam button.')});
++        hint.clutter_text.line_wrap = true;
++        this._box.add_child(hint);
++    }
++
++    showCode(screen, typed, wrong) {
++        this.clear();
++        const box = new St.BoxLayout({style_class: 'luma-bm-code', orientation: Clutter.Orientation.VERTICAL});
++        const say = new St.Label({style_class: 'luma-bm-code-say'});
++        say.clutter_text.set_markup(wrong
++            ? GLib.markup_escape_text(_('Wrong code. Type the code on %s again').format(screen.name), -1)
++            : _('Type the code on <b>%s</b>').format(GLib.markup_escape_text(screen.name, -1)));
++        say.clutter_text.line_wrap = true;
++        box.add_child(say);
++        const wells = new St.BoxLayout({style_class: 'luma-bm-code-wells'});
++        for (let i = 0; i < 4; i++) {
++            const well = new St.Label({style_class: 'luma-bm-code-digit', text: typed[i] ?? '',
++                y_align: Clutter.ActorAlign.CENTER});
++            if (i < typed.length)
++                well.add_style_class_name('typed');
++            wells.add_child(well);
++        }
++        box.add_child(wells);
++        this._box.add_child(box);
++        this.can_focus = true;
++    }
++
++    showWindows(onWindow) {
++        this.clear();
++        const tracker = Shell.WindowTracker.get_default();
++        const windows = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
++            .filter(w => !w.skip_taskbar && !w.hidden_from_capture); // ADR-053: never offered
++        if (!windows.length) {
++            this._box.add_child(new St.Label({style_class: 'luma-bm-hint', text: _('No windows are open.')}));
++            return;
++        }
++        const list = new St.BoxLayout({style_class: 'luma-bm-windows', orientation: Clutter.Orientation.VERTICAL});
++        for (const window of windows) {
++            const app = tracker.get_window_app(window);
++            const row = new St.BoxLayout({style_class: 'luma-bm-window'});
++            row.add_child(app ? app.create_icon_texture(20) : icon('lumaui-monitor-symbolic', null, 20));
++            const title = new St.Label({text: window.get_title() ?? app?.get_name() ?? '',
++                x_expand: true, y_align: Clutter.ActorAlign.CENTER});
++            title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++            row.add_child(title);
++            const button = new St.Button({style_class: 'luma-bm-window-button', child: row, can_focus: true,
++                x_expand: true, accessible_name: title.text});
++            button.connect('clicked', () => onWindow(window));
++            list.add_child(button);
++        }
++        this._box.add_child(list);
++    }
++});
++
++function modeButtons(modes, lit, onMode) {
++    const box = new St.BoxLayout({style_class: 'luma-bm-modes', x_expand: true});
++    box.layout_manager.homogeneous = true;
++    for (const mode of modes) {
++        const button = new St.Button({style_class: 'luma-bm-button', label: _(MODE_LABEL[mode]),
++            can_focus: true, x_expand: true, toggle_mode: false});
++        button._beamMode = mode;
++        if (mode === lit)
++            button.add_style_pseudo_class('checked');
++        button.connect('clicked', () => onMode(mode));
++        box.add_child(button);
++    }
++    return box;
++}
++
++// The Now well's foot: its modes, then Sound (On the TV / Here) and Stop.
++const NowControls = GObject.registerClass(
++class BeamNowControls extends StaticItem {
++    _init(page) {
++        super._init({style_class: 'luma-bm-now-controls'});
++        this._page = page;
++        this._box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true,
++            style_class: 'luma-bm-now-box'});
++        this.add_child(this._box);
++    }
++
++    sync(session, screen) {
++        this._box.destroy_all_children();
++        const beam = getBeam();
++        const modes = screen ? modesOf(screen) : [session.mode];
++        if (session.mode !== 'media' && modes.length > 1)
++            this._box.add_child(modeButtons(modes, session.mode, mode => beam.switchMode(mode)));
++        const sound = new St.BoxLayout({style_class: 'luma-bm-sound'});
++        sound.add_child(new St.Label({style_class: 'luma-bm-sound-label', text: _('Sound'),
++            y_align: Clutter.ActorAlign.CENTER}));
++        const seg = new St.BoxLayout({style_class: 'luma-bm-seg', x_expand: true});
++        seg.layout_manager.homogeneous = true;
++        const there = screen?.kind === 'tv' ? _('On the TV') : _('On the screen');
++        for (const [label, audio] of [[there, true], [_('Here'), false]]) {
++            const button = new St.Button({style_class: 'luma-bm-button', label, can_focus: true, x_expand: true});
++            if (session.audio === audio)
++                button.add_style_pseudo_class('checked');
++            button.connect('clicked', () => session.update({audio}));
++            seg.add_child(button);
++        }
++        sound.add_child(seg);
++        const stop = new St.Button({style_class: 'luma-bm-button luma-bm-stop', label: _('Stop'), can_focus: true});
++        stop.connect('clicked', () => session.stop());
++        sound.add_child(stop);
++        this._box.add_child(sound);
++    }
++});
++
++function heading(text) {
++    const item = new StaticItem({style_class: 'luma-bm-heading'});
++    item.label = new St.Label({text, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
++    item.add_child(item.label);
++    return item;
++}
++
++// One Beam page, filled into a menu: Quick Options' Beam page (a studio page
++// with Back) or the panel above the Beam island (no Back).
++export class BeamPage {
++    constructor(menu, {context = 'quick-options', onClose = () => {}} = {}) {
++        this._menu = menu;
++        this._context = context;
++        this._onClose = onClose;
++        this._beam = getBeam();
++        this._picked = null;
++        this._pickView = null;
++        this._typed = '';
++        this._windows = new Map();
++        this._open = false;
++
++        this._ended = new StaticItem({style_class: 'luma-bm-ended'});
++        this._endedIcon = icon('lumaui-tv-symbolic', 'luma-bm-ended-icon');
++        this._endedLabel = new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER});
++        this._endedLabel.clutter_text.line_wrap = true;
++        this._ended.add_child(this._endedIcon);
++        this._ended.add_child(this._endedLabel);
++        menu.addMenuItem(this._ended);
++
++        this._nowHead = heading(_('Now'));
++        menu.addMenuItem(this._nowHead);
++        this._now = new PopupMenu.PopupMenuSection();
++        this._now.actor.add_style_class_name('luma-options-list luma-bm-now');
++        this._nowRow = new ScreenRow({can_focus: false});
++        this._nowRow.add_style_class_name('luma-bm-now-row');
++        this._now.addMenuItem(this._nowRow);
++        this._nowControls = new NowControls(this);
++        this._now.addMenuItem(this._nowControls);
++        menu.addMenuItem(this._now);
++
++        this._mineHead = heading(_('Your devices'));
++        menu.addMenuItem(this._mineHead);
++        this._mine = new PopupMenu.PopupMenuSection();
++        this._mine.actor.add_style_class_name('luma-options-list luma-bm-list');
++        menu.addMenuItem(this._mine);
++
++        this._nearHead = heading(_('Nearby'));
++        // Looking: a ring that pings while discovery is held.
++        this._looking = new St.BoxLayout({style_class: 'luma-bm-scan', y_align: Clutter.ActorAlign.CENTER});
++        this._scanRing = new St.Widget({style_class: 'luma-bm-scan-ring', y_align: Clutter.ActorAlign.CENTER,
++            pivot_point: new Graphene.Point({x: 0.5, y: 0.5})});
++        this._looking.add_child(this._scanRing);
++        this._looking.add_child(new St.Label({text: _('Looking'), y_align: Clutter.ActorAlign.CENTER}));
++        this._nearHead.add_child(this._looking);
++        menu.addMenuItem(this._nearHead);
++        this._near = new PopupMenu.PopupMenuSection();
++        this._near.actor.add_style_class_name('luma-options-list luma-bm-list');
++        menu.addMenuItem(this._near);
++        this._empty = new StaticItem({style_class: 'luma-bm-empty'});
++        this._empty.add_child(new St.Label({text: _('No screens nearby yet.'), y_align: Clutter.ActorAlign.CENTER}));
++        this._near.addMenuItem(this._empty);
++
++        this._settings = new PopupMenu.PopupMenuItem(_('Beam settings'), {style_class: 'luma-bm-settings'});
++        this._settings.connect('activate', () => {
++            this._onClose();
++            Main.overview.hide();
++            Shell.util_spawn_async(null, ['gnome-control-center', 'display', 'beam'], null, GLib.SpawnFlags.SEARCH_PATH);
++        });
++        menu.addMenuItem(this._settings);
++
++        this._rows = new Map();
++
++        this._beam.connectObject('screens-changed', () => this._sync(),
++            'session-changed', () => this._sync(), 'available-changed', () => this._sync(), this);
++        this._sync();
++    }
++
++    get pickItems() {
++        return [this._mine._beamPick, this._near._beamPick].filter(Boolean);
++    }
++
++    open() {
++        if (this._open)
++            return;
++        this._open = true;
++        this._beam.hold();
++        this._endedShown = this._beam.lastEnded;
++        this._sync();
++    }
++
++    close() {
++        if (!this._open)
++            return;
++        this._open = false;
++        this._beam.release();
++        // Said once: what was on the page when it opened is not said again.
++        if (this._endedShown && this._beam.lastEnded === this._endedShown)
++            this._beam.dismissEnded();
++        this._endedShown = null;
++        this._picked = null;
++        this._pickView = null;
++        this._typed = '';
++        this._sync();
++    }
++
++    destroy() {
++        this.close();
++        this._beam.disconnectObject(this);
++        if (this._busyId)
++            GLib.source_remove(this._busyId);
++        this._busyId = 0;
++    }
++
++    _session() {
++        const s = this._beam.sender;
++        return s && s.live ? s : null;
++    }
++
++    // Choosing a screen (api.md §5.2): media only says so; one mode starts at
++    // once; more open in place.
++    _choose(screen) {
++        const session = this._session();
++        if (session && session.screen === screen.id)
++            return;
++        if (this._picked === screen.id && this._pickView !== 'code') {
++            this._picked = null;
++            this._sync();
++            return;
++        }
++        this._picked = screen.id;
++        this._typed = '';
++        const modes = modesOf(screen);
++        if (screen.media_only || !modes.length) {
++            this._pickView = 'hint';
++        } else if (modes.length === 1) {
++            this._pickView = null;
++            this._start(screen, modes[0]);
++        } else {
++            this._pickView = 'modes';
++        }
++        this._sync();
++    }
++
++    _start(screen, mode) {
++        if (mode === 'window') {
++            this._pickView = 'windows';
++            this._sync();
++            return;
++        }
++        this._picked = screen.id;
++        this._pickView = null;
++        this._busySince = GLib.get_monotonic_time();
++        this._beam.cast(screen.id, mode, {}).then(() => this._sync());
++        this._sync();
++    }
++
++    _startWindow(screen, window) {
++        const id = window.get_id();
++        this._pickView = null;
++        this._busySince = GLib.get_monotonic_time();
++        this._beam.cast(screen.id, 'window', {window: new GLib.Variant('t', id)}).then(session => {
++            if (session)
++                this._windows.set(session.path, id);
++            this._sync();
++        });
++        this._sync();
++    }
++
++    _codeKey(event) {
++        const session = this._session();
++        if (!session || session.state !== 'needs-code')
++            return Clutter.EVENT_PROPAGATE;
++        const sym = event.get_key_symbol();
++        if (sym === Clutter.KEY_BackSpace) {
++            this._typed = this._typed.slice(0, -1);
++        } else {
++            const ch = String.fromCharCode(Clutter.keysym_to_unicode(sym));
++            if (!/^[0-9]$/.test(ch))
++                return Clutter.EVENT_PROPAGATE;
++            this.typeDigit(ch);
++            return Clutter.EVENT_STOP;
++        }
++        this._sync();
++        return Clutter.EVENT_STOP;
++    }
++
++    typeDigit(ch) {
++        const session = this._session();
++        if (!session || session.state !== 'needs-code' || this._typed.length >= 4)
++            return;
++        this._typed += ch;
++        this._wrong = false;
++        if (this._typed.length === 4) {
++            const code = this._typed;
++            session.submitCode(code);
++        }
++        this._sync();
++    }
++
++    _sync() {
++        const beam = this._beam;
++        const session = this._session();
++        const ended = this._open ? this._endedShown : null;
++        this._ended.visible = !!ended && !session;
++        if (ended) {
++            this._endedLabel.text = endedText(ended);
++            const screen = [...beam.screens.values()].find(s => s.name === ended.name);
++            this._endedIcon.gicon = new Gio.ThemedIcon({name: kindIcon(screen?.kind ?? 'tv')});
++        }
++
++        // The Now well: beaming (or paused).
++        const beaming = !!session && session.beaming;
++        this._nowHead.visible = beaming;
++        this._now.actor.visible = beaming;
++        if (beaming) {
++            const screen = beam.screens.get(session.screen) ??
++                {id: session.screen, name: session.screenName, kind: 'tv', modes: [session.mode]};
++            this._nowRow.setScreen(screen, {state: doingLine(session, windowTitleOf(this._windows.get(session.path))), lit: true});
++            this._nowControls.sync(session, beam.screens.get(session.screen));
++        }
++
++        // A session that is starting belongs to its row: connecting, or the code.
++        const starting = session && !session.beaming ? session : null;
++        if (starting) {
++            this._picked = starting.screen;
++            if (starting.state === 'needs-code') {
++                if (this._pickView !== 'code')
++                    this._typed = '';
++                if (starting.reason === 'wrong-code' && this._typed.length === 4) {
++                    this._typed = '';
++                    this._wrong = true;
++                }
++                this._pickView = 'code';
++            } else {
++                this._pickView = null;
++            }
++        } else if (this._pickView === 'code' || (this._picked && !this._pickView)) {
++            this._picked = null;
++            this._pickView = null;
++        }
++
++        const {mine, nearby} = beam.groups();
++        const skip = beaming ? session.screen : null;
++        this._fill(this._mine, mine.filter(s => s.id !== skip), starting);
++        this._fill(this._near, nearby.filter(s => s.id !== skip), starting);
++        this._mineHead.visible = this._mine._lumaCount > 0;
++        this._mine.actor.visible = this._mine._lumaCount > 0;
++        // The first part under the title sits closer to it (luma-beam.css).
++        const first = [this._ended, this._nowHead, this._mineHead, this._nearHead].find(i => i.visible);
++        for (const item of [this._ended, this._nowHead, this._mineHead, this._nearHead]) {
++            if (item === first)
++                item.add_style_class_name('luma-bm-first');
++            else
++                item.remove_style_class_name('luma-bm-first');
++        }
++        this._empty.visible = this._near._lumaCount === 0;
++        this._looking.visible = beam.discovering;
++        this._syncScan();
++
++        if (this._busyId)
++            GLib.source_remove(this._busyId);
++        this._busyId = 0;
++        if (starting && starting.state !== 'needs-code' && !this._connectingShown()) {
++            const wait = Math.max(0, CONNECTING_AFTER_MS - (GLib.get_monotonic_time() - (this._busySince ?? 0)) / 1000);
++            this._busyId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, wait + 1, () => {
++                this._busyId = 0;
++                this._sync();
++                return GLib.SOURCE_REMOVE;
++            });
++        }
++    }
++
++    _syncScan() {
++        const on = this._open && this._looking.visible && this._near.actor.visible;
++        if (on === !!this._scanning)
++            return;
++        this._scanning = on;
++        this._scanRing.remove_all_transitions();
++        this._scanRing.set({scale_x: 1, scale_y: 1, opacity: 255});
++        if (on) {
++            this._scanRing.ease({
++                scale_x: 0.55, scale_y: 0.55, opacity: 110, duration: 800,
++                mode: Clutter.AnimationMode.EASE_IN_OUT_SINE, repeatCount: -1, autoReverse: true,
++            });
++        }
++    }
++
++    _connectingShown() {
++        return (GLib.get_monotonic_time() - (this._busySince ?? 0)) / 1000 >= CONNECTING_AFTER_MS;
++    }
++
++    _fill(section, screens, starting) {
++        const wanted = [];
++        for (const screen of screens) {
++            let row = this._rows.get(screen.id);
++            if (!row || row._section !== section) {
++                row?.destroy();
++                row = new ScreenRow();
++                row._section = section;
++                row.onChoose = () => {
++                    const s = this._beam.screens.get(row.screenId);
++                    if (s)
++                        this._choose(s);
++                };
++                row.connect('destroy', () => {
++                    if (this._rows.get(row.screenId) === row)
++                        this._rows.delete(row.screenId);
++                });
++                this._rows.set(screen.id, row);
++                section.addMenuItem(row);
++            }
++            const busy = starting?.screen === screen.id && starting.state !== 'needs-code';
++            const picked = this._picked === screen.id && (!!this._pickView || busy);
++            const state = busy ? (this._connectingShown() ? _('Connecting…') : modesLine(screen))
++                : this._pickView === 'hint' && this._picked === screen.id ? _('Media only') : null;
++            row.setScreen(screen, {state, busy, lit: picked, picked: picked && !!this._pickView});
++            wanted.push(row);
++            if (picked && this._pickView) {
++                const item = this._pickFor(section);
++                if (this._pickView === 'modes')
++                    item.showModes(screen, this._beam.lastMode(screen), mode => this._start(screen, mode));
++                else if (this._pickView === 'hint')
++                    item.showHint();
++                else if (this._pickView === 'code')
++                    item.showCode(screen, this._typed, this._wrong);
++                else if (this._pickView === 'windows')
++                    item.showWindows(window => this._startWindow(screen, window));
++                wanted.push(item);
++            }
++        }
++        const pick = this._pickFor(section);
++        pick.visible = wanted.includes(pick);
++        for (const [id, row] of [...this._rows]) {
++            if (row._section === section && !wanted.includes(row)) {
++                this._rows.delete(id);
++                row.destroy();
++            }
++        }
++        wanted.forEach((item, index) => section.moveMenuItem(item, index));
++        if (!pick.visible)
++            section.moveMenuItem(pick, wanted.length);
++        if (section === this._near)
++            section.moveMenuItem(this._empty, wanted.length + 1);
++        section._lumaCount = screens.length;
++        if (this._pickView === 'code' && pick.visible && this._open)
++            pick.grab_key_focus();
++    }
++
++    // One block per group, under whichever of its rows is chosen.
++    _pickFor(section) {
++        if (!section._beamPick) {
++            const item = section._beamPick = new PickItem();
++            item.visible = false;
++            item.connect('key-press-event', (_a, event) => this._codeKey(event));
++            section.addMenuItem(item);
++        }
++        return section._beamPick;
++    }
++}
++
++// ── Quick Options: the Beam tile and its page ────────────────────────────
++
++export const BeamToggle = GObject.registerClass(
++class BeamToggle extends QuickMenuToggle {
++    constructor() {
++        super({
++            title: _('Beam'),
++            iconName: CAST_ICON,
++            toggleMode: false,
++            menuButtonAccessibleName: _('Choose a screen'),
++        });
++        loadStylesheet();
++        this.add_style_class_name('luma-bm-toggle');
++        this._beam = getBeam();
++        this.menu.box.add_style_class_name('luma-bm-page');
++        this.menu.box.name = PAGE_NAME;
++        // Quick Options shows this as a page: mark its surface while it does.
++        this.menu._lumaPageOpened = () => this._markSurface(true);
++        this.menu._lumaPageClosed = () => this._markSurface(false);
++        this.menu._studioTitle = _('Beam');
++        this.page = new BeamPage(this.menu, {
++            context: 'quick-options',
++            onClose: () => Main.panel.closeQuickSettings(),
++        });
++        this.menu.connect('open-state-changed', (_menu, open) => {
++            if (open) {
++                this.page.open();
++            } else {
++                this.page.close();
++                this._markSurface(false);
++            }
++        });
++        this.connect('clicked', () => {
++            if (this.menu.isOpen)
++                this.menu.close();
++            else
++                this.menu.open();
++        });
++        this._beam.connectObject('available-changed', () => this._sync(),
++            'session-changed', () => this._sync(), this);
++        this.connect('destroy', () => this.page.destroy());
++        this._sync();
++    }
++
++    _markSurface(open) {
++        let surface = this.menu.box.get_parent();
++        while (surface && !surface.has_style_class_name?.('luma-studio-options'))
++            surface = surface.get_parent();
++        if (open)
++            surface?.add_style_class_name('luma-bm-open');
++        else
++            surface?.remove_style_class_name('luma-bm-open');
++    }
++
++    _sync() {
++        const session = this._beam.sender;
++        const beaming = !!session && session.beaming;
++        this.visible = this._beam.available;
++        this.checked = beaming;
++        this.title = beaming ? session.screenName : _('Beam');
++        this.subtitle = null;
++        this.accessible_name = beaming ? _('Beaming to %s').format(session.screenName) : _('Beam');
++    }
++});
++
++// ── The Beam island ─────────────────────────────────────────────────────
++
++function roundButton(name, accessibleName, callback, extra = '') {
++    const button = new St.Button({style_class: `luma-bm-round ${extra}`, can_focus: true,
++        y_align: Clutter.ActorAlign.CENTER, accessible_name: accessibleName,
++        child: icon(name, 'luma-bm-round-icon')});
++    button.connect('clicked', callback);
++    return button;
++}
++
++// The shelf builds one (shelf.js, island id 'beam'); it shows only while
++// beaming, and its name opens the Beam page above it.
++export const BeamIsland = GObject.registerClass(
++class BeamIsland extends St.BoxLayout {
++    _init() {
++        super._init({style_class: 'luma-bm-island', y_align: Clutter.ActorAlign.CENTER,
++            visible: false, reactive: true});
++        loadStylesheet();
++        this._beam = getBeam();
++        const hitBox = new St.BoxLayout({style_class: 'luma-bm-hit-box'});
++        this._tile = new St.Bin({style_class: 'luma-bm-tile', y_align: Clutter.ActorAlign.CENTER});
++        this._glyph = icon('lumaui-tv-symbolic', 'luma-bm-tile-icon');
++        this._tile.set_child(this._glyph);
++        hitBox.add_child(this._tile);
++        const copy = new St.BoxLayout({style_class: 'luma-bm-copy', orientation: Clutter.Orientation.VERTICAL,
++            y_align: Clutter.ActorAlign.CENTER});
++        this._name = new St.Label({style_class: 'luma-bm-name'});
++        this._line = new St.Label({style_class: 'luma-bm-line'});
++        for (const label of [this._name, this._line]) {
++            label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++            copy.add_child(label);
++        }
++        hitBox.add_child(copy);
++        this._hit = new St.Button({style_class: 'luma-bm-hit', child: hitBox, can_focus: true,
++            accessible_role: Atk.Role.PUSH_BUTTON, y_align: Clutter.ActorAlign.CENTER});
++        this._hit.connect('clicked', () => this.toggleMenu());
++        this.add_child(this._hit);
++        const controls = new St.BoxLayout({style_class: 'luma-bm-controls', y_align: Clutter.ActorAlign.CENTER});
++        this._pause = roundButton('lumaui-pause-filled-symbolic', _('Pause'), () => {
++            const s = this._beam.sender;
++            if (s?.state === 'paused')
++                s.resume();
++            else
++                s?.pause();
++        });
++        this._stop = roundButton('lumaui-square-filled-symbolic', _('Stop'), () => this._beam.sender?.stop(),
++            'luma-bm-round-stop');
++        controls.add_child(this._pause);
++        controls.add_child(this._stop);
++        this.add_child(controls);
++
++        this._menu = new PopupMenu.PopupMenu(this._hit, 0.5, St.Side.BOTTOM);
++        this._menu.box.add_style_class_name('quick-settings luma-studio-options luma-quick-options luma-options-detail luma-bm-pop');
++        this._menu.actor.add_style_class_name('luma-bm-pop-sheet');
++        Main.uiGroup.add_child(this._menu.actor);
++        this._menu.actor.hide();
++        SurfaceMaterials.bindSurface?.(this._menu.box, {backdrop: false});
++        this._menuManager = new PopupMenu.PopupMenuManager(this);
++        this._menuManager.addMenu(this._menu);
++        this._menu.box.name = PAGE_NAME;
++        const title = new StaticItem({style_class: 'luma-bm-pop-title'});
++        title.add_child(new St.Label({text: _('Beam'), x_expand: true}));
++        this._menu.addMenuItem(title);
++        this.page = new BeamPage(this._menu, {context: 'island', onClose: () => this._menu.close()});
++        this._menu.connect('open-state-changed', (_m, open) => {
++            if (open) {
++                this._hit.add_style_pseudo_class('active');
++                this.page.open();
++            } else {
++                this._hit.remove_style_pseudo_class('active');
++                this.page.close();
++            }
++        });
++        this._beam.connectObject('session-changed', () => this._sync(),
++            'screens-changed', () => this._sync(), this);
++        this.connect('destroy', () => {
++            this.page.destroy();
++            this._menu.destroy();
++            this._beam.disconnectObject(this);
++        });
++        this._sync();
++    }
++
++    get body() {
++        return this._hit;
++    }
++
++    setMenuSide(side) {
++        this._menu._arrowSide = side;
++        this._menu._boxPointer._arrowSide = side;
++        this._menu._boxPointer._userArrowSide = side;
++    }
++
++    toggleMenu() {
++        this._menu.toggle();
++    }
++
++    _sync() {
++        const s = this._beam.sender;
++        // The phone and TV have no shelf island: the lip card and the TV list.
++        const show = !!s && s.beaming && ['desktop', 'tablet'].includes(posture());
++        if (show) {
++            const screen = this._beam.screens.get(s.screen);
++            this._glyph.gicon = new Gio.ThemedIcon({name: kindIcon(screen?.kind ?? 'tv')});
++            this._name.text = s.screenName;
++            this._line.text = doingLine(s);
++            const paused = s.state === 'paused';
++            this._pause.child.gicon = new Gio.ThemedIcon({
++                name: paused ? 'lumaui-play-filled-symbolic' : 'lumaui-pause-filled-symbolic'});
++            this._pause.accessible_name = paused ? _('Resume') : _('Pause');
++            if (paused)
++                this.add_style_class_name('luma-bm-paused');
++            else
++                this.remove_style_class_name('luma-bm-paused');
++            this._hit.accessible_name = _('Beaming to %s').format(s.screenName);
++        } else {
++            this._menu.close();
++        }
++        this.visible = show;
++    }
++});
++
++// ── Phone: the lip card for 4 s, then the resting tab ──────────────────────
++
++function lipCard(session, beam) {
++    const box = new St.BoxLayout({style_class: 'luma-glide-ban luma-bm-ban', reactive: true,
++        accessible_role: Atk.Role.STATUSBAR});
++    const paused = session.state === 'paused';
++    if (paused)
++        box.add_style_class_name('luma-bm-paused');
++    box.add_child(new St.Bin({style_class: 'luma-glide-ban-tile luma-bm-ban-tile', y_align: Clutter.ActorAlign.CENTER,
++        child: icon(kindIcon(beam.screens.get(session.screen)?.kind ?? 'tv'))}));
++    const text = new St.Label({style_class: 'luma-glide-ban-text luma-bm-ban-text', x_expand: true,
++        y_align: Clutter.ActorAlign.CENTER,
++        text: paused ? _('Paused · %s').format(session.screenName) : _('Beaming to %s').format(session.screenName)});
++    text.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++    box.accessible_name = text.text;
++    box.add_child(text);
++    box.add_child(roundButton(paused ? 'lumaui-play-filled-symbolic' : 'lumaui-pause-filled-symbolic',
++        paused ? _('Resume') : _('Pause'), () => (paused ? session.resume() : session.pause()), 'luma-bm-ban-button'));
++    box.add_child(roundButton('lumaui-square-filled-symbolic', _('Stop'), () => session.stop(),
++        'luma-bm-ban-button luma-bm-round-stop'));
++    return box;
++}
++
++function lipTab(session, reopen) {
++    const box = new St.BoxLayout({style_class: 'luma-glide-tab luma-bm-tab'});
++    box.add_child(icon(CAST_ICON));
++    box.add_child(new St.Label({text: session.screenName, y_align: Clutter.ActorAlign.CENTER}));
++    const button = new St.Button({child: box, reactive: true, can_focus: true,
++        accessible_name: _('Beaming to %s').format(session.screenName)});
++    button.connect('clicked', reopen);
++    return button;
++}
++
++export class BeamSenderLip {
++    constructor() {
++        this._beam = getBeam();
++        this._key = null;
++        this._beam.connectObject('session-changed', () => this._sync(), this);
++    }
++
++    _sync() {
++        const s = this._beam.sender;
++        const where = posture();
++        const on = !!s && s.beaming && ['phone'].includes(where);
++        const key = on ? `${s.path}:${s.state}:${s.screenName}` : null;
++        if (key === this._key)
++            return;
++        const was = this._key;
++        this._key = key;
++        if (this._cardId)
++            GLib.source_remove(this._cardId);
++        this._cardId = 0;
++        const lip = peekNotificationLip();
++        if (!lip?.setStatus)
++            return;
++        if (!on) {
++            if (was)
++                lip.setStatus(null);
++            return;
++        }
++        const showCard = () => {
++            lip.setStatus({className: 'luma-glide-lip-card', build: () => lipCard(s, this._beam)});
++            if (this._cardId)
++                GLib.source_remove(this._cardId);
++            this._cardId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PHONE_CARD_MS, () => {
++                this._cardId = 0;
++                lip.setStatus({className: 'luma-glide-lip-tab', build: () => lipTab(s, showCard)});
++                return GLib.SOURCE_REMOVE;
++            });
++        };
++        showCard();
++    }
++
++    destroy() {
++        this._beam.disconnectObject(this);
++        if (this._cardId)
++            GLib.source_remove(this._cardId);
++    }
++}
+diff --git a/js/ui/lumaCast.js b/js/ui/lumaCast.js
+index fc6233b..7efc0b0 100644
+--- a/js/ui/lumaCast.js
++++ b/js/ui/lumaCast.js
+@@ -224,7 +224,7 @@ function optionalSettings(schemaId) {
+ 
+ // Every descendant that takes a secret: a password entry, or any text whose
+ // characters are drawn masked.
+-function containsSecretEntry(actor) {
++export function containsSecretEntry(actor) {
+     if (actor instanceof St.PasswordEntry)
+         return true;
+     if (actor instanceof Clutter.Text && actor.password_char !== 0)
+@@ -240,7 +240,7 @@ const CURTAIN_TIMEOUT_MS = 1500;
+ 
+ // Draws nothing: the dialog it is attached to stays unpainted, but keeps its
+ // layout, focus and grab, until the curtain is up.
+-const PaintHold = GObject.registerClass(
++export const PaintHold = GObject.registerClass(
+ class PaintHold extends Clutter.Effect {
+     vfunc_paint(_node, _paintContext, _flags) {
+     }
+diff --git a/js/ui/main.js b/js/ui/main.js
+index d4fbcd8..f06eb4c 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -44,6 +44,7 @@ import * as LumaAppPermissions from './lumaAppPermissions.js';
+ import * as LumaLayerShell from './lumaLayerShell.js';
+ import * as LumaConnectSync from './lumaConnectSync.js';
+ import * as LumaGlide from './lumaGlide.js';
++import * as LumaBeam from './lumaBeamApproval.js';
+ import * as NotificationDaemon from './notificationDaemon.js';
+ import * as WindowAttentionHandler from './windowAttentionHandler.js';
+ import * as Screenshot from './screenshot.js';
+@@ -83,6 +84,7 @@ export let lumaSession = null;
+ export let lumaShare = null;
+ export let lumaConnectSync = null;
+ export let lumaGlide = null;
++export let lumaBeam = null;
+ export let runDialog = null;
+ export let lookingGlass = null;
+ export let welcomeDialog = null;
+@@ -415,6 +417,13 @@ async function _initializeUI() {
+         } catch (e) {
+             logError(e, 'Luma Glide could not be started');
+         }
++        // Beam (ADR-060): the approval card, the room code, the receiving
++        // pill and the sender's lip card. Idle until luma-nearbyd is on the bus.
++        try {
++            lumaBeam = new LumaBeam.Beam();
++        } catch (e) {
++            logError(e, 'Luma Beam could not be started');
++        }
+     }
+ 
+     // The login screen builds no Presentation, which owns the handheld power
+diff --git a/js/ui/messageTray.js b/js/ui/messageTray.js
+index 73062f8..36a94b7 100644
+--- a/js/ui/messageTray.js
++++ b/js/ui/messageTray.js
+@@ -1427,7 +1427,7 @@ export const MessageTray = GObject.registerClass({
+ 
+     _isLimited() {
+         return this._busy || !!this._monitor?.inFullscreen ||
+-            Boolean(peekCast()?.silencing) || Boolean(peekShare()?.silencing) ||
++            Boolean(peekCast()?.silencing) || Boolean(peekShare()?.silencing) || Boolean(Main.lumaBeam?.silencing) ||
+             this._isCaptured();
+     }
+ 
+diff --git a/js/ui/shelf.js b/js/ui/shelf.js
+index ba65d56..751b407 100644
+--- a/js/ui/shelf.js
++++ b/js/ui/shelf.js
+@@ -11,6 +11,7 @@ import * as Main from './main.js';
+ import * as AppFavorites from './appFavorites.js';
+ import * as PanelMenu from './panelMenu.js';
+ import {ShelfMedia} from './shelfMedia.js';
++import {BeamIsland} from './lumaBeamPanel.js';
+ import {MediaIslandGuard} from './lumaMediaIslandGuard.js';
+ import {Well} from './lumaWell.js';
+ import {FocusVisible} from './lumaFocusVisible.js';
+@@ -113,7 +114,7 @@ export function dashCornerRadii(edge, protrude, touchesStart, touchesEnd) {
+ 
+ // Islands that come and go with what is happening: they hold an edge only
+ // while they show, and arrange mode shows a ghost in their slot otherwise.
+-const TRANSIENT_ISLANDS = ['notifications', 'live', 'live2', 'media'];
++const TRANSIENT_ISLANDS = ['notifications', 'live', 'live2', 'media', 'beam'];
+ // Panel indicators the Dash leaves in the (hidden) panel.
+ const NEVER_ADOPTED = ['tilingshell@ferrarodomenico.com'];
+ // The ghost each hidden slot shows in arrange mode.
+@@ -901,6 +902,25 @@ export const Shelf = GObject.registerClass({
+         this._mediaIsland.connectObject('notify::width', () => this._queueDockWidth(),
+             'notify::height', () => this._queueDockWidth(), this);
+ 
++        // Beam (ADR-060): while beaming, the screen, what is shown, Pause and
++        // Stop, against Quick Options; its name opens the Beam page above it.
++        this._beamIsland = null;
++        try {
++            this._beam = new BeamIsland();
++            this._beamIsland = new ShelfIsland('luma-shelf-beam-island', new St.Bin({child: this._beam}));
++            this._beamIsland.visible = this._beam.visible;
++            this._beamIsland.setBody(this._beam.body);
++            this._beam.connectObject('notify::visible', () => {
++                const arriving = this._beam.visible && !this._beamIsland.visible;
++                this._beamIsland.visible = this._beam.visible;
++                this._queueDockWidth();
++                if (arriving)
++                    this._growIsland(this._beamIsland, 'beam');
++            }, 'notify::width', () => this._queueDockWidth(), this);
++        } catch (e) {
++            logError(e, 'Beam island unavailable');
++        }
++
+         // Notifications live in the Shelf (owner, 2026-09-18): the
+         // notifications island is the last island of the row, shown while
+         // anything is unread, and there are no banners at the top.
+@@ -919,6 +939,7 @@ export const Shelf = GObject.registerClass({
+         // island joins when it is first built.
+         this._islands = new Map();
+         for (const [id, island] of [['dock', this._dockIsland], ['media', this._mediaIsland],
++            ...(this._beamIsland ? [['beam', this._beamIsland]] : []),
+             ['notifications', this._beaconIsland], ['quick-options', this._actionsIsland],
+             ['folders', this._foldersIsland], ['aux', this._auxIsland]])
+             this._registerIsland(id, island);
+@@ -966,7 +987,7 @@ export const Shelf = GObject.registerClass({
+             this._syncAgainId = 0;
+             if (this._indicatorLaterId) GLib.source_remove(this._indicatorLaterId);
+             this._indicatorLaterId = 0;
+-            for (const island of [this._auxIsland, this._dockIsland, this._foldersIsland, this._actionsIsland, this._liveIsland, this._mediaIsland, this._beaconIsland, this._wellIsland, this._clockIsland, ...(this._ghosts?.values() ?? [])])
++            for (const island of [this._auxIsland, this._dockIsland, this._foldersIsland, this._actionsIsland, this._liveIsland, this._mediaIsland, this._beamIsland, this._beaconIsland, this._wellIsland, this._clockIsland, ...(this._ghosts?.values() ?? [])])
+                 if (island && !island.get_parent()) island.destroy();
+         });
+ 
+@@ -2047,7 +2068,7 @@ export const Shelf = GObject.registerClass({
+     // Quick Options is drawn by the Quick Options island.
+     islandActorFor(id) {
+         if (this._ghostWanted(id))
+-            return this._ghostIsland(id === 'media' || id === 'live2' ? 'live' : id);
++            return this._ghostIsland(id === 'media' || id === 'live2' || id === 'beam' ? 'live' : id);
+         if (id === 'well' && this._wellIsland && !this._actionsParts?.includes('well'))
+             return this._wellIsland;
+         if (id === 'clock' && this._clockIsland && !this._actionsParts?.includes('clock'))
+@@ -2109,7 +2130,7 @@ export const Shelf = GObject.registerClass({
+     _ghostWanted(id) {
+         if (!this._arrange?.active)
+             return false;
+-        if (id === 'live' || id === 'live2' || id === 'media')
++        if (id === 'live' || id === 'live2' || id === 'media' || id === 'beam')
+             return !!this._actionsVisible;
+         // The system tray is a placeholder too: arranging never shows the
+         // icons that happen to be in it, and nor are the dock's folders.
+@@ -2177,7 +2198,7 @@ export const Shelf = GObject.registerClass({
+             return this._dockVisible;
+         if (id === 'notifications')
+             return !!this._beacon?.visible && !!this._beaconIsland?.visible;
+-        if (id === 'live' || id === 'live2' || id === 'media')
++        if (id === 'live' || id === 'live2' || id === 'media' || id === 'beam')
+             return this._actionsVisible && !!this.getIsland(id)?.visible;
+         // The tray is there while it has something in it, like the live and
+         // media islands: an item with nothing to show takes no width, no
+@@ -2378,7 +2399,7 @@ export const Shelf = GObject.registerClass({
+                 // live extension, so it can be seen and placed.
+                 if (this._ghostWanted(id)) {
+                     // One placeholder for the live family.
+-                    const ghost = this._ghostIsland(id === 'media' || id === 'live2' ? 'live' : id);
++                    const ghost = this._ghostIsland(id === 'media' || id === 'live2' || id === 'beam' ? 'live' : id);
+                     if (!actors.includes(ghost))
+                         actors.push(ghost);
+                     actorOfId.set(id, ghost);
+diff --git a/js/ui/shelfArrangement.js b/js/ui/shelfArrangement.js
+index 8013733..95c2e7f 100644
+--- a/js/ui/shelfArrangement.js
++++ b/js/ui/shelfArrangement.js
+@@ -17,7 +17,7 @@
+ // start/end are physical: left/right on horizontal edges, top/bottom on
+ // vertical ones, in RTL too.
+ 
+-export const ISLAND_IDS = Object.freeze(['dock', 'folders', 'live', 'live2', 'media', 'well',
++export const ISLAND_IDS = Object.freeze(['dock', 'folders', 'live', 'live2', 'media', 'beam', 'well',
+     'quick-options', 'clock', 'notifications']);
+ // 'folders' is the dock folders rail as an island of its own. It exists only
+ // while the folders are separated from the dock; married, the rail is a part
+@@ -64,7 +64,8 @@ export const HYSTERESIS = 24;
+ export const SOFT_SNAP = 12;
+ // Every live extension shows in one slot: the live island and the media
+ // island (what is playing) are one family, in one group, moved together.
+-export const LIVE_FAMILY = Object.freeze(['live', 'live2', 'media']);
++// Beam's island (while beaming) is one of them, against Quick Options.
++export const LIVE_FAMILY = Object.freeze(['live', 'live2', 'media', 'beam']);
+ export const ZONE_LENGTH = 120;       // the dashed placeholder of an empty zone
+ export const DRAG_THRESHOLD = 8;
+ export const HOLD_FEEDBACK_TIME = 150;
+diff --git a/js/ui/status/cast.js b/js/ui/status/cast.js
+index af35c4b..edcb476 100644
+--- a/js/ui/status/cast.js
++++ b/js/ui/status/cast.js
+@@ -14,6 +14,8 @@ import * as SurfaceMaterials from '../lumaSurfaceMaterials.js';
+ import {QuickMenuToggle, SystemIndicator} from '../quickSettings.js';
+ import {getCast, describeError, reduceMotion} from '../lumaCast.js';
+ import {CastPane} from '../lumaCastSheet.js';
++import {getBeam} from '../lumaBeamClient.js';
++import {BeamToggle} from '../lumaBeamPanel.js';
+ 
+ // A failure stays on the shelf this long, then the indicator leaves.
+ const ENDED_LINGER_SECONDS = 8;
+@@ -66,6 +68,9 @@ class CastToggle extends QuickMenuToggle {
+         this._network = Gio.NetworkMonitor.get_default();
+         this._network.connectObject('notify::network-available',
+             () => this._sync(), this);
++        // Beam supersedes Cast (ADR-060 §2): with org.projectluma.Beam1 on the
++        // bus the tile is Beam's; Cast shows only where Cast1 alone exists.
++        getBeam().connectObject('available-changed', () => this._sync(), this);
+         this._sync();
+     }
+ 
+@@ -81,7 +86,7 @@ class CastToggle extends QuickMenuToggle {
+     _sync() {
+         const cast = this._cast;
+         const session = cast.session;
+-        this.visible = cast.available && this._hasTargets();
++        this.visible = cast.available && this._hasTargets() && !getBeam().available;
+         this.checked = cast.casting && session.state === 'streaming';
+         this.icon_name = cast.casting ? 'luma-cast-on-symbolic' : 'luma-cast-symbolic';
+         if (!cast.casting) {
+@@ -107,6 +112,7 @@ class Indicator extends SystemIndicator {
+     constructor() {
+         super();
+         this.quickSettingsItems.push(new CastToggle());
++        this.quickSettingsItems.push(new BeamToggle());
+         CodePrompter.get();
+     }
+ });
+@@ -153,6 +159,7 @@ class CastingIndicator extends PanelMenu.Button {
+         });
+ 
+         this._cast.connectObject('session-changed', () => this._sync(), this);
++        getBeam().connectObject('available-changed', () => this._sync(), this);
+         this.connect('destroy', () => {
+             if (this._lingerId)
+                 GLib.source_remove(this._lingerId);
+@@ -171,7 +178,9 @@ class CastingIndicator extends PanelMenu.Button {
+             this._lingerId = 0;
+         }
+ 
+-        if (cast.casting) {
++        if (getBeam().available && !cast.casting) {
++            this._hide();
++        } else if (cast.casting) {
+             const streaming = session.state === 'streaming';
+             this._icon.icon_name = streaming ? 'luma-cast-on-symbolic' : 'luma-cast-symbolic';
+             this._label.text = streaming ? session.deviceName
+-- 
+2.54.0 (Apple Git-157)
+

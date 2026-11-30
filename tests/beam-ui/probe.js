@@ -4,6 +4,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const OUT = GLib.getenv('OUT') ?? '/out';
@@ -32,7 +33,14 @@ const calls = async () => JSON.parse((await call(T, 'org.projectluma.Beam1.Test'
 const reset = () => call(T, 'org.projectluma.Beam1.Test', 'Reset');
 const named = (list, method) => list.filter(c => c[1] === method);
 
-async function shot(name) {
+// shot(name, actor): the whole stage, and the actor's box for the conform crop
+// (out/TAG.txt "box NAME x y w h").
+async function shot(name, actor = null) {
+    if (actor?.mapped) {
+        const [x, y] = actor.get_transformed_position();
+        const [w, h] = actor.get_transformed_size();
+        log(`box ${name} ${Math.round(x)} ${Math.round(y)} ${Math.round(w)} ${Math.round(h)}`);
+    }
     try {
         const file = Gio.File.new_for_path(`${OUT}/${TAG}-${name}.png`);
         const stream = file.replace(null, false, Gio.FileCreateFlags.NONE, null);
@@ -80,7 +88,28 @@ const toggle = () => qs()?._cast?.quickSettingsItems?.find(i => i.constructor.na
 const island = () => Main.shelf?._beam;
 const rows = page => [...page._rows.values()];
 const rowOf = (page, name) => rows(page).find(r => r._titleLabel.text === name);
+// The whole Quick Options popup (the mockup's #pop) and the island's material.
+const qsBox = () => qs().menu.box;
+const islandBox = () => {
+    for (let a = island(); a; a = a.get_parent()) {
+        if ((a.style_class ?? '').includes('luma-shelf-material'))
+            return a;
+    }
+    return island();
+};
 const pickOf = page => page.pickItems.find(p => p.visible);
+
+// DUMP=1: the chain from an actor up to the stage, with boxes and classes.
+function dumpUp(actor) {
+    for (let a = actor; a; a = a.get_parent()) {
+        const [x, y] = a.get_transformed_position();
+        const n = a.get_theme_node?.();
+        const pad = n ? ['top', 'right', 'bottom', 'left'].map(s => n.get_padding(St.Side[s.toUpperCase()])).join(',') : '';
+        log(`DUMP ${a.constructor.name} ${a.style_class ?? ''} #${a.name ?? ''} at ${Math.round(x)},${Math.round(y)} ${a.width}x${a.height} pad ${pad} spacing ${a.layout_manager?.spacing ?? ''}`);
+        if (GLib.getenv('DUMP') === '2')
+            for (const c of a.get_children()) log(`DUMP   - ${c.style_class ?? c.constructor.name} y=${Math.round(c.get_transformed_position()[1])} h=${c.height} vis=${c.visible}`);
+    }
+}
 
 async function openPage() {
     qs().menu.open();
@@ -110,17 +139,19 @@ async function sender() {
     check('modes line', rowOf(page, 'Living room TV')._stateLabel.text === 'Mirror · Extend · One app');
     check('media only line', rowOf(page, 'Den TV')._stateLabel.text === 'Media only');
     check('cloud only on the one over the internet', rowOf(page, 'Surface Pro 11')._net.visible && !rowOf(page, 'Living room TV')._net.visible);
-    await shot('qo');
+    if (GLib.getenv('DUMP'))
+        dumpUp(rowOf(page, 'Living room TV'));
+    await shot('qo', qsBox());
     // pick: modes in place
     rowOf(page, 'Living room TV').activate(null);
     await wait(300);
     const pick = pickOf(page);
     check('pick shows three modes', pick?._box.get_first_child()?.get_n_children() === 3);
-    await shot('pick');
+    await shot('pick', qsBox());
     rowOf(page, 'Den TV').activate(null);
     await wait(300);
     check('media only hint', pickOf(page)?._box.get_first_child()?.text?.startsWith('Start it from'));
-    await shot('pick-media');
+    await shot('pick-media', qsBox());
     // code: Bedroom TV asks for its code
     rowOf(page, 'Bedroom TV').activate(null);
     await wait(300);
@@ -130,7 +161,7 @@ async function sender() {
     check('needs-code shows the wells', !!pickOf(page)?._box.get_first_child()?.get_child_at_index(1));
     page.typeDigit('4'); page.typeDigit('8');
     await wait(200);
-    await shot('pick-code');
+    await shot('pick-code', qsBox());
     page.typeDigit('1'); page.typeDigit('7');
     await until(() => B().sender?.state === 'active', 3000);
     let c = await calls();
@@ -147,7 +178,7 @@ async function sender() {
     check('no Connecting… before 150 ms', rowOf(page, 'Office projector')._stateLabel.text !== 'Connecting…');
     await wait(300);
     check('Connecting… after 150 ms', rowOf(page, 'Office projector')._stateLabel.text === 'Connecting…');
-    await shot('connecting');
+    await shot('connecting', qsBox());
     await scene('release');
     await until(() => B().sender?.state === 'active', 3000);
     B().sender.stop();
@@ -165,12 +196,12 @@ async function sender() {
     if (POSTURE === 'desktop') {
         check('island shown while beaming', !!island()?.visible && island()._name.text === 'Living room TV' &&
             island()._line.text === 'Mirroring', `${island()?._name.text}/${island()?._line.text}`);
-        await shot('island');
+        await shot('island', islandBox());
         island().toggleMenu();
         await wait(600);
         const ipage = island().page;
         check('panel above the island has the Now well', ipage._now.actor.visible && !rows(ipage).some(r => r._titleLabel.text === 'Living room TV'));
-        await shot('panel');
+        await shot('panel', island()._menu.box);
         const modes = ipage._nowControls._box.get_first_child();
         modes.get_child_at_index(1).emit('clicked', 0);   // Extend
         await until(() => B().sender?.mode === 'extend', 2000);
@@ -183,18 +214,18 @@ async function sender() {
         await until(() => B().sender?.state === 'paused', 2000);
         await wait(300);
         check('paused line', island()._line.text === 'Paused');
-        await shot('paused');
+        await shot('paused', islandBox());
         island()._pause.emit('clicked', 0);
         await until(() => B().sender?.state === 'active', 2000);
     } else if (POSTURE === 'phone') {
         const lip = (await import('resource:///org/gnome/shell/ui/lumaNotificationBeacon.js')).peekNotificationLip();
         check('lip card while beaming', lip?._statusClass === 'luma-glide-lip-card', lip?._statusClass);
-        await shot('island');
+        await shot('island', lip);
         await wait(4300);
         check('resting tab after 4 s', lip?._statusClass === 'luma-glide-lip-tab', lip?._statusClass);
-        await shot('island-rest');
+        await shot('island-rest', lip);
         page = await openPage();
-        await shot('panel');
+        await shot('panel', qsBox());
         await closeAll();
     }
     // the receiver ends it: island folds, Quick Options says it once
@@ -204,7 +235,7 @@ async function sender() {
     check('island folds', !island()?.visible);
     page = await openPage();
     check('ended line once', page._ended.visible && page._endedLabel.text === 'Living room TV ended Beam', page._endedLabel.text);
-    await shot('ended');
+    await shot('ended', qsBox());
     await closeAll();
     page = await openPage();
     check('ended line not said twice', !page._ended.visible);
@@ -226,7 +257,7 @@ async function receiver() {
         await wait(500);
         const card = Main.lumaBeam.card;
         check(`card shown (${sceneName})`, !!card && card._title.text === 'Beam from Priya’s Pixel?');
-        await shot(sceneName);
+        await shot(sceneName, card);
         card.buttons[verified ? 1 : 0].emit('clicked', 0);
         await wait(500);
         check(`card gone after answer (${sceneName})`, !Main.lumaBeam.card);
@@ -234,7 +265,7 @@ async function receiver() {
     await until(() => B().incoming?.state === 'active', 3000);
     await wait(500);
     check('receiving pill', POSTURE === 'tv' ? !!Main.lumaBeam.tvPill : !!Main.lumaBeam._pillKey);
-    await shot('receiving');
+    await shot('receiving', POSTURE === 'tv' ? Main.lumaBeam.tvPill : null);
     B().incoming?.stop();
     await until(() => !B().incoming, 3000);
     const c = await calls();
@@ -244,7 +275,7 @@ async function receiver() {
         await until(() => Main.lumaBeam.roomSheet, 3000);
         await wait(500);
         check('room code sheet', Main.lumaBeam.roomSheet?.code === '4817');
-        await shot('room');
+        await shot('room', Main.lumaBeam.roomSheet);
         await scene('receiver-off');
         await wait(300);
         check('room sheet leaves', !Main.lumaBeam.roomSheet);
