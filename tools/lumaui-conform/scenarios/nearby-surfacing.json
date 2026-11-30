@@ -1,0 +1,108 @@
+{
+ "app": "nearby-surfacing",
+ "title": "Nearby: Shell surfaces (Quick Options page, receive card, lip pill, done banner)",
+ "about": "gnome-shell 0418 against design-center mockups/nearby (README Decisions). Pixel mode, 1x pad-0 crops of the Shell actors from tests/gnome-shell/nearby-surfacing (driver writes conform/<variant>/<state>.png). The receive card is Connect Sync's approval card; the Quick Options page sits in the Shell's shared page (one well, 56 px sheet rows for the switch and code rows); the reach heading names the device class, not the model.",
+ "spec": {
+  "root": "design-center",
+  "url": "mockups/nearby/nearby.html",
+  "phone_url": "mockups/nearby/nearby.html?posture=phone",
+  "window": "#stage",
+  "ready": "html[data-ready]",
+  "viewport": {
+   "width": 1280,
+   "height": 800
+  },
+  "phone_viewport": {
+   "width": 400,
+   "height": 860
+  },
+  "init_script": "if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'mode=light');"
+ },
+ "states": [
+  {
+   "name": "qo",
+   "window": "#stage .nb-qs",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','qo'); Q.delete('f'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='nearby.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "qo-everyone",
+   "window": "#stage .nb-qs",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','qo'); Q.set('f','everyone'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='nearby.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "receive",
+   "window": "#stage .cs-appr",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','receive'); Q.delete('f'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='nearby.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "receive-unverified",
+   "window": "#stage .cs-appr",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','receive'); Q.set('f','unverified'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='nearby.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "progress",
+   "window": "#stage .nb-pill, #stage .nb-pban",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','progress'); Q.delete('f'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='nearby.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "done",
+   "window": "#stage .nb-ban",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','progress'); Q.set('f','done'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='nearby.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ]
+  }
+ ],
+ "phone_states": [
+  "receive",
+  "receive-unverified",
+  "progress"
+ ],
+ "groups": [
+  {
+   "name": "fills",
+   "spec": "#stage .cs-appr, #stage .cs-btns button, #stage .nb-av"
+  },
+  {
+   "name": "content",
+   "spec": "#stage .cs-from, #stage h3, #stage small, #stage .nb-prev em, #stage .cs-btns button, #stage .nb-block, #stage .q2t b, #stage .q2t small, #stage .pill b, #stage .ban b"
+  }
+ ],
+ "pairs": [],
+ "text_aliases": {},
+ "pixel": {
+  "max_mean": 4.0,
+  "max_over10": 1.0,
+  "fills": "fills",
+  "max_fill_over10": 0.005,
+  "glyphs_as_text": true,
+  "mean_without_text": true
+ }
+}
