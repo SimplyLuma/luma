@@ -101,12 +101,17 @@ pub async fn enabled(system: Option<&zbus::Connection>) -> bool {
     on && owner == crate::host::user_name()
 }
 
+/// Tests that point LUMA_HOP_AUTH_SOCKET at a stand-in hold this, so they don't race on the variable.
+#[cfg(test)]
+pub static TEST_SOCKET: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[tokio::test]
     async fn packet_format_and_reply() {
+        let _env = TEST_SOCKET.lock().await;
         let dir = std::env::temp_dir().join(format!("hop-auth-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("auth.sock");
