@@ -8,8 +8,8 @@ python.install_sources(
   'luma_cast/__init__.py', 'luma_cast/audio.py', 'luma_cast/backends.py', 'luma_cast/cli.py',
   'luma_cast/compose.py', 'luma_cast/dbus.py', 'luma_cast/devices.py', 'luma_cast/displays.py',
   'luma_cast/encoders.py', 'luma_cast/frames.py', 'luma_cast/guard.py', 'luma_cast/journal.py',
-  'luma_cast/mutter.py', 'luma_cast/pipeline.py', 'luma_cast/service.py', 'luma_cast/session.py',
-  'luma_cast/state.py',
+  'luma_cast/mutter.py', 'luma_cast/pipeline.py', 'luma_cast/probe.py', 'luma_cast/service.py',
+  'luma_cast/session.py', 'luma_cast/state.py',
   subdir: 'luma_cast')
 
 datadir = get_option('datadir')

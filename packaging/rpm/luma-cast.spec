@@ -68,6 +68,8 @@ list only when LUMA_CAST_BACKEND_DIRS points there. Not for everyday systems.
 
 %check
 PYTHONPATH=$PWD %{python3} -m unittest discover -s tests -p "test_*.py" -v
+# Every module the tests import is installed (a missing one stops luma-cast-service at import).
+for f in luma_cast/*.py; do test -f "%{buildroot}%{python3_sitelib}/$f" || { echo "not installed: $f"; exit 1; }; done
 glib-compile-schemas --strict --dry-run data/glib-2.0
 # The first-boot setup session runs Cast (ADR-034); the greeter and system accounts do not.
 conf=%{buildroot}%{_userunitdir}/luma-cast.service.d/10-luma-person-session.conf
