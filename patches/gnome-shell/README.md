@@ -1196,6 +1196,21 @@ the display was off. Beam is not sized without a work area. The presentation
 (`src/luma-shell-presentation`: Tablet's side-by-side pair, the TV app
 switcher and quick panel) waits for a monitor in the same way. Tested by
 `tests/gnome-shell/monitor-hotplug/run.sh`.
++
++`0418-nearby-quick-options-receive-card-and-progress.patch` (Nearby, ADR-059,
++working name Hand): the Shell's part of sending to and receiving from devices
++nearby (luma-nearbyd, `org.projectluma.Nearby1.Hand`). Quick Options gains a
++Nearby control labelled with the current reach; its page holds the one choice
++(Nobody, My devices, Contacts, Everyone for 10 minutes with its countdown), Ask
++before receiving, Use a code and the Settings link. An incoming offer is Connect
++Sync's approval card (sender, what and how much, verified or not, preview,
++Decline/Accept, Block): top centre on a desktop, a bottom sheet on a phone, x1.5
++at the right on a TV. A transfer shows in the lip as Glide's pill with a ring
++(the lip card and tab on a phone); done is a banner with Show. Quick Options now
++keeps toggles added after its surface is laid out (they were dropped by a
++refused insert) and makes them round controls (`OptionsSurface.adoptToggle`).
++Nothing shows until the service is on the bus. tests/gnome-shell/nearby-surfacing
++runs every surface in a headless Shell against a stand-in for the service.
 
 `0419-blur-radius-is-the-css-blur-length.patch`: `ShellBlurEffect:radius` is
 CSS `blur()`'s length, the Gaussian's standard deviation in actor pixels. The
