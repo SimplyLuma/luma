@@ -1,0 +1,1125 @@
+From: Project Luma
+Subject: [PATCH] lumaui: Settings › Nearby
+
+A Nearby page, listed after Bluetooth while luma-nearbyd's
+org.projectluma.Nearby1 answers (design-center mockups/nearby/settings.html):
+- Who can see this device: Nobody, My devices, Contacts, Everyone for 10
+  minutes (SetReach); Everyone counts down from ReachRevertsAt.
+- Receiving: Ask before receiving (SetAskFirst; off limits while everyone).
+  Save received files to: org.projectluma.nearby save-folder.
+- Other devices: org.projectluma.nearby bridges and experimental-bridges
+  (experimental only with Everyone).
+- Devices you saved: GetTrusted entries with trust "known", Forget; Use a code
+  (Nearby1.Hand ShowCode, the digits in wells); Blocked (trust "blocked",
+  Unblock on its own page).
+
+Rows bound to org.projectluma.nearby are left out while no installed package
+ships that schema.
+---
+diff --git a/shell/cc-luma-live-nearby.c b/shell/cc-luma-live-nearby.c
+new file mode 100644
+index 0000000..cf45a9b
+--- /dev/null
++++ b/shell/cc-luma-live-nearby.c
+@@ -0,0 +1,296 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Live Nearby (ADR-059, docs/beam/api.md §4): Settings › Nearby from luma-nearbyd.
++ *   org.projectluma.Nearby1        Reach, ReachRevertsAt, AskFirst, Device; GetTrusted, again on
++ *                                  DevicesChanged
++ *   org.projectluma.Nearby1.Hand   ShowCode (the one-time code; same name and object)
++ * published as nearbyOwned, nearbyReach, nearbyLeft (m:ss while everyone counts down), nearbyAsk,
++ * nearbyDevice, nearbyCode and CFNEARBY { saved, blocked }. Where received files go and the
++ * bridges are org.projectluma.nearby save-folder, bridges and experimental-bridges; while no
++ * installed package ships that schema those rows are left out.
++ * Writes: nearbyReach SetReach, nearbyAsk SetAskFirst, nearbyForget Forget, nearbyUnblock Unblock,
++ * nearbyShowCode ShowCode. */
++#include "cc-luma-live-gsettings.h"
++
++#define ADAPTER "nearby"
++#define NEARBY_BUS "org.projectluma.Nearby1"
++#define NEARBY_PATH "/org/projectluma/Nearby1"
++#define NEARBY_IFACE "org.projectluma.Nearby1"
++#define HAND_IFACE "org.projectluma.Nearby1.Hand"
++
++static const char * const pages[] = { "nearby", "nearby-blocked", NULL };
++
++static const CcLumaGsRow nearby_rows[] = {
++  { "nearbyBridges", "org.projectluma.nearby", "bridges", CC_LUMA_GS_BOOLEAN },
++  { "nearbyExperimental", "org.projectluma.nearby", "experimental-bridges", CC_LUMA_GS_BOOLEAN },
++};
++
++typedef struct {
++  CcLumaFixture *model;
++  GCancellable *cancel;
++  GDBusConnection *bus;
++  GDBusProxy *proxy;
++  CcLumaGsTable *table;
++  GSettings *settings;   /* org.projectluma.nearby, when installed: save-folder */
++  guint watch, devices_signal, tick;
++  gboolean ready;
++} Nearby;
++
++static void
++mark_ready (Nearby *s)
++{
++  if (s->ready) return;
++  s->ready = TRUE;
++  cc_luma_live_ready (s->model, ADAPTER);
++}
++
++/* save-folder: a path; empty is Downloads. The row shows the folder's name. */
++static void
++publish_folder (Nearby *s)
++{
++  g_autofree char *path = s->settings ? g_settings_get_string (s->settings, "save-folder") : NULL;
++  g_autofree char *name = path && *path ? g_path_get_basename (path) : g_strdup ("Downloads");
++  cc_luma_fixture_publish_string (s->model, "nearbyFolder", name);
++}
++
++static void
++folder_changed (GSettings *settings, const char *key, gpointer data)
++{
++  publish_folder (data);
++}
++
++static GVariant *
++prop (Nearby *s, const char *name, const GVariantType *type)
++{
++  GVariant *value = s->proxy ? g_dbus_proxy_get_cached_property (s->proxy, name) : NULL;
++  if (value && !g_variant_is_of_type (value, type)) g_clear_pointer (&value, g_variant_unref);
++  return value;
++}
++
++static gboolean
++publish_left (gpointer data)
++{
++  Nearby *s = data;
++  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING);
++  g_autoptr (GVariant) at = prop (s, "ReachRevertsAt", G_VARIANT_TYPE_INT64);
++  gint64 left = at && reach && g_str_equal (g_variant_get_string (reach, NULL), "everyone") ?
++                g_variant_get_int64 (at) - g_get_real_time () / G_USEC_PER_SEC : 0;
++  g_autofree char *text = left > 0 ? g_strdup_printf ("%d:%02d", (int) (left / 60), (int) (left % 60)) : g_strdup ("");
++  cc_luma_fixture_publish_string (s->model, "nearbyLeft", text);
++  if (left > 0 && !s->tick) s->tick = g_timeout_add_seconds (1, publish_left, s);
++  if (left > 0) return G_SOURCE_CONTINUE;
++  s->tick = 0;
++  return G_SOURCE_REMOVE;
++}
++
++static void
++publish_props (Nearby *s)
++{
++  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING);
++  g_autoptr (GVariant) ask = prop (s, "AskFirst", G_VARIANT_TYPE_BOOLEAN);
++  g_autoptr (GVariant) device = prop (s, "Device", G_VARIANT_TYPE_VARDICT);
++  const char *name = NULL;
++  if (device) g_variant_lookup (device, "name", "&s", &name);
++  cc_luma_fixture_publish_string (s->model, "nearbyReach", reach ? g_variant_get_string (reach, NULL) : "");
++  cc_luma_fixture_publish_boolean (s->model, "nearbyAsk", ask && g_variant_get_boolean (ask));
++  cc_luma_fixture_publish_string (s->model, "nearbyDevice", name ? name : "");
++  g_clear_handle_id (&s->tick, g_source_remove);
++  publish_left (s);
++}
++
++static void
++publish_devices (Nearby *s, GVariant *list)
++{
++  g_autoptr (JsonObject) nearby = json_object_new ();
++  JsonArray *saved = json_array_new (), *blocked = json_array_new ();
++  for (gsize i = 0; list && i < g_variant_n_children (list); i++)
++    {
++      g_autoptr (GVariant) device = g_variant_get_child_value (list, i);
++      const char *trust = "";
++      g_variant_lookup (device, "trust", "&s", &trust);
++      if (g_str_equal (trust, "blocked")) json_array_add_element (blocked, json_gvariant_serialize (device));
++      else if (g_str_equal (trust, "known")) json_array_add_element (saved, json_gvariant_serialize (device));
++    }
++  json_object_set_array_member (nearby, "saved", saved);
++  json_object_set_array_member (nearby, "blocked", blocked);
++  g_autoptr (JsonNode) node = json_node_init_object (json_node_alloc (), json_object_ref (nearby));
++  cc_luma_fixture_publish_data (s->model, "CFNEARBY", node);
++}
++
++static void
++got_trusted (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  g_autoptr (GVariant) list = reply ? g_variant_get_child_value (reply, 0) : NULL;
++  publish_devices (data, list);
++}
++
++static void
++read_devices (Nearby *s)
++{
++  g_dbus_connection_call (s->bus, NEARBY_BUS, NEARBY_PATH, NEARBY_IFACE, "GetTrusted", NULL,
++                          G_VARIANT_TYPE ("(aa{sv})"), G_DBUS_CALL_FLAGS_NONE, 10000, s->cancel, got_trusted, s);
++}
++
++static void
++devices_changed (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *signal,
++                 GVariant *parameters, gpointer data)
++{
++  read_devices (data);
++}
++
++static void
++props_changed (GDBusProxy *proxy, GVariant *changed, GStrv invalidated, gpointer data)
++{
++  publish_props (data);
++}
++
++static void
++got_proxy (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  GDBusProxy *proxy = g_dbus_proxy_new_finish (result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  Nearby *s = data;
++  g_clear_object (&s->proxy);
++  s->proxy = proxy;
++  if (proxy) g_signal_connect (proxy, "g-properties-changed", G_CALLBACK (props_changed), s);
++  g_autoptr (GVariant) reach = prop (s, "Reach", G_VARIANT_TYPE_STRING);
++  publish_props (s);
++  cc_luma_fixture_publish_boolean (s->model, "nearbyOwned", reach != NULL);
++  mark_ready (s);
++}
++
++static void
++appeared (GDBusConnection *bus, const char *name, const char *owner, gpointer data)
++{
++  Nearby *s = data;
++  g_dbus_proxy_new (bus, G_DBUS_PROXY_FLAGS_NONE, NULL, NEARBY_BUS, NEARBY_PATH, NEARBY_IFACE, s->cancel, got_proxy, s);
++  read_devices (s);
++}
++
++static void
++vanished (GDBusConnection *bus, const char *name, gpointer data)
++{
++  Nearby *s = data;
++  g_clear_object (&s->proxy);
++  cc_luma_fixture_publish_boolean (s->model, "nearbyOwned", FALSE);
++  publish_props (s);
++  publish_devices (s, NULL);
++  mark_ready (s);
++}
++
++static void
++call_done (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
++  Nearby *s = data;
++  if (!reply)
++    {
++      g_dbus_error_strip_remote_error (error);
++      cc_luma_fixture_report_write_error (s->model, error);
++    }
++  else if (g_variant_is_of_type (reply, G_VARIANT_TYPE ("(s)")))
++    {
++      /* ShowCode: the code, shown until it lapses (2 minutes, Nearby1.Hand) */
++      const char *code = NULL;
++      g_variant_get (reply, "(&s)", &code);
++      cc_luma_fixture_publish_string (s->model, "nearbyCode", code);
++    }
++  read_devices (s);
++}
++
++static const char *
++value_string (JsonNode *value)
++{
++  return value && JSON_NODE_HOLDS_VALUE (value) && json_node_get_value_type (value) == G_TYPE_STRING ? json_node_get_string (value) : NULL;
++}
++
++static gboolean
++nearby_write (gpointer state, const char *key, JsonNode *value, GError **error)
++{
++  Nearby *s = state;
++  const char *iface = NEARBY_IFACE, *method = NULL, *text = value_string (value);
++  const GVariantType *reply = NULL;
++  GVariant *args = NULL;
++  if (cc_luma_gs_table_covers (s->table, key)) return cc_luma_gs_table_write (s->table, key, value, error);
++  if (g_str_equal (key, "nearbyFolder") && s->settings && text && g_path_is_absolute (text))
++    return g_settings_set_string (s->settings, "save-folder", text) ||
++           (g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Couldn’t save the folder"), FALSE);
++  if (g_str_equal (key, "nearbyAsk") && value && JSON_NODE_HOLDS_VALUE (value) && json_node_get_value_type (value) == G_TYPE_BOOLEAN)
++    { method = "SetAskFirst"; args = g_variant_new ("(b)", json_node_get_boolean (value)); }
++  else if (g_str_equal (key, "nearbyReach") && text &&
++           (g_str_equal (text, "nobody") || g_str_equal (text, "my-devices") || g_str_equal (text, "contacts") || g_str_equal (text, "everyone")))
++    { method = "SetReach"; args = g_variant_new ("(s)", text); }
++  else if (g_str_equal (key, "nearbyForget") && text) { method = "Forget"; args = g_variant_new ("(s)", text); }
++  else if (g_str_equal (key, "nearbyUnblock") && text) { method = "Unblock"; args = g_variant_new ("(s)", text); }
++  else if (g_str_equal (key, "nearbyShowCode")) { iface = HAND_IFACE; method = "ShowCode"; reply = G_VARIANT_TYPE ("(s)"); }
++  if (!method || !s->proxy)
++    {
++      if (args) g_variant_unref (g_variant_ref_sink (args));
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, s->proxy ? "Invalid Nearby setting: %s" : "Nearby isn’t running", key);
++      return FALSE;
++    }
++  g_dbus_connection_call (s->bus, NEARBY_BUS, NEARBY_PATH, iface, method, args, reply, G_DBUS_CALL_FLAGS_NONE,
++                          10000, s->cancel, call_done, s);
++  return TRUE;
++}
++
++static gpointer
++nearby_start (CcLumaFixture *model)
++{
++  g_autoptr (GError) error = NULL;
++  Nearby *s = g_new0 (Nearby, 1);
++  s->model = model;
++  s->cancel = g_cancellable_new ();
++  s->table = cc_luma_gs_table_new (model, nearby_rows, G_N_ELEMENTS (nearby_rows));
++  {
++    GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++    g_autoptr (GSettingsSchema) schema = source ? g_settings_schema_source_lookup (source, "org.projectluma.nearby", TRUE) : NULL;
++    if (schema && g_settings_schema_has_key (schema, "save-folder"))
++      {
++        s->settings = g_settings_new ("org.projectluma.nearby");
++        g_signal_connect (s->settings, "changed::save-folder", G_CALLBACK (folder_changed), s);
++        cc_luma_fixture_own_key (model, "nearbyFolder");
++        cc_luma_fixture_verify_key (model, "nearbyFolder");
++      }
++  }
++  cc_luma_fixture_publish_boolean (model, "nearbyFolderOwned", s->settings != NULL);
++  publish_folder (s);
++  cc_luma_fixture_publish_boolean (model, "nearbyBridgesOwned", cc_luma_gs_table_covers (s->table, "nearbyBridges"));
++  cc_luma_gs_table_verify (s->table, (const char * const[]) { "nearbyBridges", "nearbyExperimental", NULL });
++  cc_luma_fixture_publish_boolean (model, "nearbyOwned", FALSE);
++  cc_luma_fixture_publish_string (model, "nearbyCode", "");
++  publish_props (s);
++  publish_devices (s, NULL);
++  for (guint i = 0; i < 5; i++)
++    cc_luma_fixture_own_key (model, (const char * const[]) { "nearbyReach", "nearbyAsk", "nearbyForget", "nearbyUnblock", "nearbyShowCode" }[i]);
++  s->bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
++  if (!s->bus) { mark_ready (s); return s; }
++  s->devices_signal = g_dbus_connection_signal_subscribe (s->bus, NEARBY_BUS, NEARBY_IFACE, "DevicesChanged", NEARBY_PATH, NULL,
++                                                          G_DBUS_SIGNAL_FLAGS_NONE, devices_changed, s, NULL);
++  /* luma-nearbyd is D-Bus activated (org.projectluma.Nearby1.service) */
++  s->watch = g_bus_watch_name_on_connection (s->bus, NEARBY_BUS, G_BUS_NAME_WATCHER_FLAGS_AUTO_START, appeared, vanished, s, NULL);
++  return s;
++}
++
++static void
++nearby_stop (gpointer state)
++{
++  Nearby *s = state;
++  g_cancellable_cancel (s->cancel);
++  g_clear_handle_id (&s->tick, g_source_remove);
++  if (s->watch) g_bus_unwatch_name (s->watch);
++  if (s->devices_signal) g_dbus_connection_signal_unsubscribe (s->bus, s->devices_signal);
++  g_clear_object (&s->proxy);
++  g_clear_object (&s->settings);
++  g_clear_object (&s->bus);
++  g_clear_object (&s->cancel);
++  g_clear_pointer (&s->table, cc_luma_gs_table_free);
++  g_free (s);
++}
++
++const CcLumaAdapter cc_luma_adapter_nearby = { ADAPTER, pages, nearby_start, nearby_write, nearby_stop };
+diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
+index bd9e0e1..790e511 100644
+--- a/shell/cc-luma-live.c
++++ b/shell/cc-luma-live.c
+@@ -17,7 +17,7 @@ extern const CcLumaAdapter cc_luma_adapter_users, cc_luma_adapter_about, cc_luma
+ extern const CcLumaAdapter cc_luma_adapter_apps, cc_luma_adapter_appoptions, cc_luma_adapter_tv, cc_luma_adapter_tv_account,
+   cc_luma_adapter_openh264, cc_luma_adapter_layer,
+   cc_luma_adapter_app_permissions, cc_luma_adapter_sync, cc_luma_adapter_dock_sync,
+-  cc_luma_adapter_beam;
++  cc_luma_adapter_beam, cc_luma_adapter_nearby;
+ static const CcLumaAdapter *adapters[] = {
+   &cc_luma_adapter_network, &cc_luma_adapter_airplane, &cc_luma_adapter_proxy,
+   /* Bluetooth reads BlueZ over D-Bus: no second BluetoothClient beside the panel's. */
+@@ -50,7 +50,7 @@ static const CcLumaAdapter *adapters[] = {
+   /* Use the same dock as your other computers (luma-connect-syncd's dock group): Dash and Home Screen. */
+   &cc_luma_adapter_dock_sync,
+   &cc_luma_adapter_tv, &cc_luma_adapter_tv_account,
+-  &cc_luma_adapter_beam,
++  &cc_luma_adapter_beam, &cc_luma_adapter_nearby,
+   NULL
+ };
+ 
+@@ -235,12 +235,12 @@ cc_luma_live_model_new (GError **error)
+   cc_luma_fixture_verify_key (model, "syncOn");
+   cc_luma_fixture_verify_key (model, "syncCat");
+   cc_luma_fixture_verify_key (model, "syncApp");
+-  /* Beam (luma-nearbyd): every row against a stand-in Beam1 on a private bus (switch or choice →
+-   * the call → the property read back: test-luma-live-beam); the VM run against luma-nearbyd itself
+-   * is still owed. */
+-  for (guint i = 0; i < 7; i++)
++  /* Beam and Nearby (luma-nearbyd): every row against a stand-in Beam1/Nearby1 on a private bus
++   * (test-luma-live-beam, test-luma-live-nearby: switch or choice → the call → the property read
++   * back); the VM run against luma-nearbyd itself is still owed. */
++  for (guint i = 0; i < 12; i++)
+     cc_luma_fixture_verify_key (model, (const char * const[]) { "beamOn", "beamReach", "beamRoom", "beamCode", "beamNewCode",
+-      "beamPin", "beamForget" }[i]);
++      "beamPin", "beamForget", "nearbyReach", "nearbyAsk", "nearbyForget", "nearbyUnblock", "nearbyShowCode" }[i]);
+   /* Join and mirror with two displays: Mirror then Revert Settings goes back
+    * (VM run 20260930T230328-dp13-heads2-mirror), Mirror kept and kept on
+    * reopening (20260930T230745-dp15-heads2-mirror-keep), Join from mirror
+diff --git a/shell/cc-luma-view-nearby.c b/shell/cc-luma-view-nearby.c
+new file mode 100644
+index 0000000..7f0b9b0
+--- /dev/null
++++ b/shell/cc-luma-view-nearby.c
+@@ -0,0 +1,208 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Settings › Nearby (ADR-059; design-center mockups/nearby/settings.html): who can see this device,
++ * receiving (Ask before receiving, where files go), other devices (the bridges), devices you saved,
++ * Use a code and Blocked (nearby-blocked). Drawn from nearby* keys and CFNEARBY, which
++ * cc-luma-live-nearby.c keeps from luma-nearbyd's org.projectluma.Nearby1. */
++#include "cc-luma-rows.h"
++
++gboolean cc_luma_view_nearby_page (const char *page)
++{
++  return g_strcmp0 (page, "nearby") == 0 || g_strcmp0 (page, "nearby-blocked") == 0;
++}
++
++static JsonArray *devices (View *v, const char *which)
++{
++  JsonObject *data = cc_luma_fixture_get_data (v->model);
++  JsonObject *nearby = data && json_object_has_member (data, "CFNEARBY") ? json_object_get_object_member (data, "CFNEARBY") : NULL;
++  return nearby && json_object_has_member (nearby, which) ? json_object_get_array_member (nearby, which) : NULL;
++}
++
++static void act (View *v, const char *key, JsonNode *value)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (JsonNode) owned = value;
++  if (!cc_luma_fixture_write (v->model, key, owned, &error)) cc_luma_view_report_error (v, error);
++}
++
++static void device_clicked (GtkButton *button, GtkWidget *root)
++{
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  if (v) act (v, g_object_get_data (G_OBJECT (button), "cf-key"),
++              json_node_init_string (json_node_alloc (), g_object_get_data (G_OBJECT (button), "cf-device")));
++}
++
++static void reach_clicked (GtkButton *button, GtkWidget *root)
++{
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  if (v) cc_luma_view_choose (v, "nearbyReach", g_object_get_data (G_OBJECT (button), "cf-reach"));
++}
++
++static void show_code (GtkButton *button, View *v)
++{
++  act (v, "nearbyShowCode", json_node_init_boolean (json_node_alloc (), TRUE));
++}
++
++static void folder_chosen (GObject *source, GAsyncResult *result, gpointer data)
++{
++  GtkWidget *root = data;
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  g_autoptr (GFile) folder = gtk_file_dialog_select_folder_finish (GTK_FILE_DIALOG (source), result, NULL);
++  g_autofree char *path = folder ? g_file_get_path (folder) : NULL;
++  if (v && path) act (v, "nearbyFolder", json_node_init_string (json_node_alloc (), path));
++  g_object_unref (root);
++}
++
++static void choose_folder (GtkButton *button, View *v)
++{
++  g_autoptr (GtkFileDialog) dialog = gtk_file_dialog_new ();
++  gtk_file_dialog_set_title (dialog, "Save received files to");
++  GtkRoot *window = gtk_widget_get_root (v->root);
++  gtk_file_dialog_select_folder (dialog, GTK_IS_WINDOW (window) ? GTK_WINDOW (window) : NULL, NULL, folder_chosen, g_object_ref (v->root));
++}
++
++static GtkWidget *device_button (View *v, const char *label, const char *key, const char *id)
++{
++  GtkWidget *b = cf_button (label, NULL, FALSE);
++  g_object_set_data_full (G_OBJECT (b), "cf-key", g_strdup (key), g_free);
++  g_object_set_data_full (G_OBJECT (b), "cf-device", g_strdup (id), g_free);
++  g_signal_connect_object (b, "clicked", G_CALLBACK (device_clicked), v->root, 0);
++  return b;
++}
++
++static const char *device_icon (const char *kind)
++{
++  static const char * const icons[] = { "computer", "laptop", "handheld", "smartphone", "tablet", "tablet", "tv", "tv",
++    "speaker", "speaker", NULL };
++  for (guint i = 0; kind && icons[i]; i += 2)
++    if (g_str_equal (kind, icons[i])) return icons[i + 1];
++  return "smartphone";
++}
++
++/* The mockup's navigation trail: value (.val) and chevron (.go), 8 px apart as .cfc's gap. */
++static GtkWidget *nav_trail (const char *value)
++{
++  GtkWidget *trail = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
++  GtkWidget *go = cf_chevron ();
++  if (value && *value)
++    {
++      GtkWidget *l = cf_value (value, FALSE);
++      gtk_widget_add_css_class (l, "nb-val");
++      gtk_box_append (GTK_BOX (trail), l);
++    }
++  gtk_widget_add_css_class (go, "nb-go");
++  gtk_box_append (GTK_BOX (trail), go);
++  return trail;
++}
++
++static GtkWidget *nav_value (View *v, GtkBox *card, const char *icon, const char *title, const char *subtitle,
++                             const char *value, GCallback callback)
++{
++  GtkWidget *row = cf_row (card, cf_lead_icon (icon), title, subtitle, nav_trail (value), TRUE);
++  cc_luma_view_bind_command (v, row, callback);
++  return row;
++}
++
++static void nearby_page (View *v)
++{
++  const char *reach = cc_luma_view_text (v, "nearbyReach"), *left = cc_luma_view_text (v, "nearbyLeft");
++  const char *device = v->phone ? "phone" : *cc_luma_view_text (v, "nearbyDevice") ? cc_luma_view_text (v, "nearbyDevice") : "computer";
++  gboolean everyone = g_str_equal (reach, "everyone"), live = cc_luma_fixture_is_live (v->model);
++  cf_header (v, "Nearby", "Send and receive files, links and text with devices around you.", NULL);
++
++  g_autofree char *heading = g_strdup_printf ("Who can see this %s", device);
++  g_autofree char *nobody = g_strdup_printf ("This %s can’t be seen", device);
++  g_autofree char *counting = *left ? g_strdup_printf ("%s left · then it goes back", left) : NULL;
++  GtkBox *card = cf_group (v, heading, NULL);
++  const char *choices[][3] = {
++    { "nobody", "Nobody", nobody },
++    { "my-devices", "My devices", "Only devices signed in to your Luma account" },
++    { "contacts", "Contacts", "People in your contacts, and your devices" },
++    { "everyone", "Everyone for 10 minutes", counting ? counting : "Anyone nearby can ask to send you something, then it goes back" },
++  };
++  for (guint i = 0; i < G_N_ELEMENTS (choices); i++)
++    {
++      gboolean on = g_str_equal (reach, choices[i][0]);
++      GtkWidget *check = luma_ui_icon_new ("check");
++      gtk_widget_add_css_class (check, "nb-check");
++      gtk_widget_set_opacity (check, on ? 1 : 0);
++      GtkWidget *row = cf_row (card, NULL, choices[i][1], choices[i][2], check, TRUE);
++      g_object_set (row, "accessible-role", GTK_ACCESSIBLE_ROLE_RADIO, NULL);
++      gtk_accessible_update_state (GTK_ACCESSIBLE (row), GTK_ACCESSIBLE_STATE_CHECKED,
++                                   on ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
++      g_object_set_data (G_OBJECT (row), "cf-reach", (gpointer) choices[i][0]);
++      g_signal_connect_object (row, "clicked", G_CALLBACK (reach_clicked), v->root, 0);
++    }
++
++  card = cf_group (v, "Receiving", NULL);
++  GtkWidget *ask = cf_sw (v, card, "nearbyAsk", "Ask before receiving", "From contacts. From everyone, it always asks.", cf_lead_icon ("user-round"));
++  if (everyone) gtk_widget_set_sensitive (ask, FALSE);
++  if (!live || cc_luma_view_flag (v, "nearbyFolderOwned"))
++    nav_value (v, card, "folder", "Save received files to", "Photos go to Photos, everything else here",
++               cc_luma_view_text (v, "nearbyFolder"), G_CALLBACK (choose_folder));
++
++  if (!live || cc_luma_view_flag (v, "nearbyBridgesOwned"))
++    {
++      g_autofree char *found = g_strdup_printf ("They can find this %s when it’s set to Contacts or Everyone", device);
++      card = cf_group (v, "Other devices", NULL);
++      cf_sw (v, card, "nearbyBridges", "Phones and computers that aren’t Luma", found, cf_lead_icon ("smartphone"));
++      /* settable at any reach: the bridge runs only while reach is Everyone, as its line says */
++      cf_sw (v, card, "nearbyExperimental", "More phones and tablets (experimental)", "Works with some Wi-Fi chips, and only with Everyone", cf_lead_icon ("sparkles"));
++    }
++
++  card = cf_group (v, "Devices you saved", NULL);
++  JsonArray *saved = devices (v, "saved");
++  for (guint i = 0; saved && i < json_array_get_length (saved); i++)
++    {
++      JsonObject *d = json_array_get_object_element (saved, i);
++      cf_row (card, cf_lead_icon (device_icon (json_object_get_string_member_with_default (d, "kind", NULL))),
++              json_object_get_string_member_with_default (d, "name", ""), json_object_get_string_member_with_default (d, "how", "Saved with a code"),
++              device_button (v, "Forget", "nearbyForget", json_object_get_string_member_with_default (d, "id", "")), FALSE);
++    }
++  const char *code = cc_luma_view_text (v, "nearbyCode");
++  if (*code)
++    {
++      /* the code this device shows for 2 minutes: one well per digit (Nearby1.Hand ShowCode) */
++      GtkWidget *wells = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
++      gtk_widget_add_css_class (wells, "cs-code");
++      gtk_widget_add_css_class (wells, "bm-code");
++      for (const char *c = code; *c; c = g_utf8_next_char (c))
++        {
++          g_autofree char *digit = g_utf8_substring (c, 0, 1);
++          GtkWidget *well = gtk_label_new (digit);
++          gtk_widget_add_css_class (well, "cs-well");
++          gtk_box_append (GTK_BOX (wells), well);
++        }
++      gtk_accessible_update_property (GTK_ACCESSIBLE (wells), GTK_ACCESSIBLE_PROPERTY_LABEL, code, -1);
++      cf_row (card, cf_lead_icon ("hash"), "Use a code", "On the other device, open Nearby and type this code.", wells, FALSE);
++    }
++  else
++    nav_value (v, card, "hash", "Use a code", "For a device that can’t see this one", NULL, G_CALLBACK (show_code));
++  JsonArray *blocked = devices (v, "blocked");
++  guint n = blocked ? json_array_get_length (blocked) : 0;
++  g_autofree char *count = n ? g_strdup_printf (n == 1 ? "%u device" : "%u devices", n) : NULL;
++  GtkWidget *row = cf_row (card, cf_lead_icon ("ban"), "Blocked", NULL, nav_trail (count ? count : "None"), TRUE);
++  gtk_widget_set_name (row, "cf-go-nearby-blocked");
++  cc_luma_view_bind_navigation (v, row, "nearby-blocked");
++}
++
++static void blocked_page (View *v)
++{
++  cf_header (v, "Blocked", "They can’t see this device or send it anything.", NULL);
++  GtkBox *card = cf_group (v, NULL, NULL);
++  JsonArray *blocked = devices (v, "blocked");
++  for (guint i = 0; blocked && i < json_array_get_length (blocked); i++)
++    {
++      JsonObject *d = json_array_get_object_element (blocked, i);
++      cf_row (card, cf_lead_icon (device_icon (json_object_get_string_member_with_default (d, "kind", NULL))),
++              json_object_get_string_member_with_default (d, "name", ""), NULL,
++              device_button (v, "Unblock", "nearbyUnblock", json_object_get_string_member_with_default (d, "id", "")), FALSE);
++    }
++  if (!blocked || !json_array_get_length (blocked))
++    cf_row (card, NULL, "No blocked devices", NULL, NULL, FALSE);
++}
++
++void cc_luma_view_nearby_render (View *v)
++{
++  if (g_str_equal (v->page, "nearby-blocked")) blocked_page (v);
++  else nearby_page (v);
++}
+diff --git a/shell/cc-luma-view-private.h b/shell/cc-luma-view-private.h
+index 08f9606..ae25819 100644
+--- a/shell/cc-luma-view-private.h
++++ b/shell/cc-luma-view-private.h
+@@ -201,9 +201,11 @@ void cc_luma_view_home_render (View *v);
+ /* TV posture's own pages: Idle & Sleep (tv-idle) and Remotes (tv-remotes). */
+ gboolean cc_luma_view_tv_page (const char *page);
+ void cc_luma_view_tv_render (View *v);
+-/* Settings › Displays › Beam (display-beam). */
++/* Settings › Displays › Beam (display-beam) and Settings › Nearby (nearby, nearby-blocked). */
+ gboolean cc_luma_view_beam_page (const char *page);
+ void cc_luma_view_beam_render (View *v);
++gboolean cc_luma_view_nearby_page (const char *page);
++void cc_luma_view_nearby_render (View *v);
+ /* TV posture's hero line: the thing's icon tile beside its name and state (cc-luma-view-tv.c). */
+ GtkWidget *cc_luma_view_tv_hero_line (const char *icon, const char *title, const char *subtitle);
+ /* Display's TV-only rows (Fit › Screen edges), drawn only in TV posture. */
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index c2bffb1..78721d9 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -100,7 +100,7 @@ static gboolean page_supported (const char *page)
+   if (page && g_str_has_prefix (page, "app:")) return TRUE;
+   if (cc_luma_view_hardware_page (page) || cc_luma_view_people_page (page) || cc_luma_view_system_page (page)) return TRUE;
+   if (cc_luma_view_tv_page (page)) return TRUE;
+-  if (cc_luma_view_beam_page (page)) return TRUE;
++  if (cc_luma_view_beam_page (page) || cc_luma_view_nearby_page (page)) return TRUE;
+   const char *pages[] = { "wifi", "wifi-net", "wifi-known", "hotspot", "network",
+     "bluetooth", "windows", "shelf", "appearance", "home-screen", "notifications", "search", "search-places", "displays", "nightlight", "sound", "sound-levels", "sound-alert", "sound-mixer", "power", "mouse", "keyboard", "defaults", "media", "apps", "overlay-apps", "all-files", "a11y", "a-see", "a-hear", "a-type", "a-point", "a-zoom", "sync", "sync-apps", "sync-versions" };
+   for (guint i = 0; i < G_N_ELEMENTS (pages); i++)
+@@ -1372,6 +1372,7 @@ static void render_page (View *v)
+   else if (cc_luma_view_system_page (v->page)) cc_luma_view_system_render (v);
+   else if (cc_luma_view_tv_page (v->page)) cc_luma_view_tv_render (v);
+   else if (cc_luma_view_beam_page (v->page)) cc_luma_view_beam_render (v);
++  else if (cc_luma_view_nearby_page (v->page)) cc_luma_view_nearby_render (v);
+ }
+ static void search_render (View *v);
+ static gboolean restore_scroll (gpointer data);
+@@ -1580,7 +1581,7 @@ static gboolean page_valid (CcLumaFixture *model, const char *page)
+ {
+   if (cc_luma_view_hardware_page (page) || cc_luma_view_people_page (page) || cc_luma_view_system_page (page)) return TRUE;
+   if (cc_luma_view_tv_page (page)) return TRUE;
+-  if (cc_luma_view_beam_page (page)) return TRUE; /* drawn from what CFBEAM holds, or none */
++  if (cc_luma_view_beam_page (page) || cc_luma_view_nearby_page (page)) return TRUE; /* drawn from what CFBEAM / CFNEARBY hold, or none */
+   if (g_str_equal (page, "apps")) return cc_luma_fixture_apps_validate (model);
+   if (g_str_equal (page, "overlay-apps")) return TRUE; /* drawn from whatever CFLAYER holds, or none */
+   if (g_str_equal (page, "sync") || g_str_equal (page, "sync-apps") || g_str_equal (page, "sync-versions")) return TRUE; /* drawn from whatever CFSYNC holds, or none */
+diff --git a/shell/cc-luma-window.c b/shell/cc-luma-window.c
+index a737d9c..6aac39c 100644
+--- a/shell/cc-luma-window.c
++++ b/shell/cc-luma-window.c
+@@ -23,6 +23,7 @@ static const Destination destinations[] = {
+   { "mobile", "Mobile Network", "radio-tower", "modem" },
+   { "network", "Network", "ethernet-port" },
+   { "bluetooth", "Bluetooth", "bluetooth" },
++  { "nearby", "Nearby", "radio-tower", "nearbyOwned" },
+   { "appearance", "Appearance", "palette" },
+   { "home-screen", "Home Screen", "layout-grid" },
+   { "shelf", "Dash", "panel-bottom" },
+diff --git a/shell/luma-settings-devices.css b/shell/luma-settings-devices.css
+index 6fb40ea..6cd5e04 100644
+--- a/shell/luma-settings-devices.css
++++ b/shell/luma-settings-devices.css
+@@ -128,3 +128,9 @@ button.cf-keys.edit { padding: 0 12px; background: alpha(@luma_accent, 0.2); col
+ button.bm-pin { min-width: 28px; min-height: 28px; padding: 0; border-radius: 8px; color: @luma_muted; }
+ button.bm-pin image { -gtk-icon-size: 16px; }
+ button.bm-pin.on { background: none; color: oklch(from @luma_accent 0.72 0.12 h); }
++
++/* Settings › Nearby (design-center mockups/nearby/settings.html .cfc .pk, .val) */
++.nb-check { min-width: 16px; min-height: 16px; -gtk-icon-size: 16px; color: oklch(from @luma_accent 0.55 0.13 h); }
++.luma-treatment-dark .nb-check { color: oklch(from @luma_accent 0.74 0.11 h); }
++.nb-val { font-size: 12.5px; color: @luma_ink; opacity: 0.62; margin-right: 4px; }
++.nb-go { -gtk-icon-size: 16px; color: @luma_ink; opacity: 0.5; }
+diff --git a/shell/luma-settings-structure.json b/shell/luma-settings-structure.json
+index abde8a8..b553599 100644
+--- a/shell/luma-settings-structure.json
++++ b/shell/luma-settings-structure.json
+@@ -1 +1 @@
+-{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","£1,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 €","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1 234 567,89","1 234,56 €","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","₹1,234.56","Metric","A4"],"JP":["日本","2026年9月24日木曜日","15:42","1,234,567.89","￥1,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Español"],["fr-FR","Français"],["hi-IN","हिन्दी"],["ja-JP","日本語"],["pt-BR","Português (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = ⌫","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 ß ´ ⌫","Tab q w e r t z u i o p ü + #","Caps a s d f g h j k l ö ä Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Français":["² & é \" ' ( - è _ ç à ) = ⌫","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m ù Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi‑Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"display-beam","title":"Beam","parent":"displays"},{"id":"display-cast","title":"Cast","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"overlay-apps","title":"Display over other apps","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"}]}
+\ No newline at end of file
++{"version":1,"spec_sha256":"66d185165a453b0691e3b1603260651652d575110280af0855369aa7423ba454","selected":"wifi","settings":{"homeColumns":"auto","homeRows":"auto","homeIconSize":"automatic","homeLabels":true,"homeReset":false},"data":{"CFGRPS":[["",["wifi","mobile","network","bluetooth","nearby"]],["Personalization",["appearance","home-screen","shelf","windows","notifications","search"]],["Devices",["displays","sound","power","mouse","keyboard","printers"]],["You",["apps","accounts","privacy","wellbeing","a11y"]],["System",["sharing","region","datetime","users","remote","ssh","about"]]],"CFACC":[[250,"Blue"],[195,"Teal"],[150,"Green"],[95,"Yellow"],[55,"Orange"],[25,"Red"],[350,"Pink"],[300,"Purple"]],"CFPRE":[["luma","Luma",{"edge":"bottom","spread":"together","joined":"separate","float":"floating"}],["one","One bar",{"edge":"bottom","spread":"together","joined":"joined","float":"floating"}],["grown","Grown",{"edge":"bottom","spread":"together","joined":"separate","float":"edge"}],["tabs","Tabs",{"edge":"bottom","spread":"spread","joined":"separate","float":"edge"}],["taskbar","Taskbar",{"edge":"bottom","spread":"spread","joined":"joined","float":"edge"}],["split","Split",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}],["side","Side",{"edge":"left","spread":"spread","joined":"separate","float":"floating"}],["free","Free",{"edge":"bottom","spread":"spread","joined":"separate","float":"floating"}]],"CFPERM":{"search":["Search","Offers results when you search"],"notif":["Notifications","Shows notifications"],"bg":["Run in background","Keeps working when its window is closed"],"shot":["Screenshots","Can take pictures of the screen at any time"],"wall":["Change wallpaper","Can set the desktop background"],"sound":["Sounds","Plays sounds"],"inh":["Keyboard shortcuts","Can block system shortcuts while focused"],"cam":["Camera","Takes pictures and video"],"mic":["Microphone","Records sound"],"loc":["Location","Knows where this computer is"]},"CFMINS":[["1","1 minute"],["2","2 minutes"],["3","3 minutes"],["5","5 minutes"],["8","8 minutes"],["10","10 minutes"],["15","15 minutes"],["0","Never"]],"CFAPPCATS":{"filer":"tools","photos":"media","viola":"work","write":"work","tide":"media","messages":"work","notes":"work","contacts":"work","calendar":"work","maps":"tools","camera":"media","memos":"tools","canvas":"create","reel":"create","term":"tools"},"CFFMT":{"US":["United States","Thursday, September 24, 2026","3:42 PM","1,234,567.89","$1,234.56","Imperial","Letter"],"GB":["United Kingdom","Thursday 24 September 2026","15:42","1,234,567.89","£1,234.56","Metric","A4"],"DE":["Deutschland","Donnerstag, 24. September 2026","15:42","1.234.567,89","1.234,56 €","Metric","A4"],"FR":["France","jeudi 24 septembre 2026","15:42","1 234 567,89","1 234,56 €","Metric","A4"],"IN":["India","Thursday, 24 September 2026","3:42 pm","12,34,567.89","₹1,234.56","Metric","A4"],"JP":["日本","2026年9月24日木曜日","15:42","1,234,567.89","￥1,235","Metric","A4"]},"CFLANG":[["en-US","English (United States)"],["en-GB","English (United Kingdom)"],["de-DE","Deutsch"],["es-ES","Español"],["fr-FR","Français"],["hi-IN","हिन्दी"],["ja-JP","日本語"],["pt-BR","Português (Brasil)"]],"CFZONE":[["America/Chicago","Chicago"],["America/New_York","New York"],["America/Los_Angeles","Los Angeles"],["Europe/London","London"],["Europe/Berlin","Berlin"],["Asia/Kolkata","Kolkata"],["Asia/Tokyo","Tokyo"],["Australia/Sydney","Sydney"]],"CFKB":{"codes":[["Backquote","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9","Digit0","Minus","Equal","Backspace"],["Tab","KeyQ","KeyW","KeyE","KeyR","KeyT","KeyY","KeyU","KeyI","KeyO","KeyP","BracketLeft","BracketRight","Backslash"],["CapsLock","KeyA","KeyS","KeyD","KeyF","KeyG","KeyH","KeyJ","KeyK","KeyL","Semicolon","Quote","Enter"],["ShiftLeft","KeyZ","KeyX","KeyC","KeyV","KeyB","KeyN","KeyM","Comma","Period","Slash","ShiftRight"],["ControlLeft","MetaLeft","AltLeft","Space","AltRight","ContextMenu","ControlRight"]],"w":{"Backspace":1.9,"Tab":1.5,"Backslash":1.4,"CapsLock":1.8,"Enter":2.1,"ShiftLeft":2.35,"ShiftRight":2.55,"ControlLeft":1.3,"MetaLeft":1.3,"AltLeft":1.3,"Space":6,"AltRight":1.3,"ContextMenu":1.3,"ControlRight":1.3},"L":{"English (US)":["` 1 2 3 4 5 6 7 8 9 0 - = ⌫","Tab q w e r t y u i o p [ ] \\","Caps a s d f g h j k l ; ' Return","Shift z x c v b n m , . / Shift","Ctrl Super Alt _ Alt Menu Ctrl"],"Deutsch":["^ 1 2 3 4 5 6 7 8 9 0 ß ´ ⌫","Tab q w e r t z u i o p ü + #","Caps a s d f g h j k l ö ä Return","Shift y x c v b n m , . - Shift","Strg Super Alt _ AltGr Menu Strg"],"Français":["² & é \" ' ( - è _ ç à ) = ⌫","Tab a z e r t y u i o p ^ $ *","Caps q s d f g h j k l m ù Return","Shift w x c v b n , ; : ! Shift","Ctrl Super Alt _ AltGr Menu Ctrl"]}}},"pages":[{"id":"me","title":"Luma account","parent":null},{"id":"wifi","title":"Wi‑Fi","parent":null},{"id":"wifi-net","title":"Studio North","parent":"wifi"},{"id":"wifi-known","title":"Known networks","parent":"wifi"},{"id":"hotspot","title":"Hotspot","parent":"wifi"},{"id":"mobile","title":"Mobile Network","parent":null},{"id":"network","title":"Network","parent":null},{"id":"bluetooth","title":"Bluetooth","parent":null},{"id":"nearby","title":"Nearby","parent":null},{"id":"nearby-blocked","title":"Blocked","parent":"nearby"},{"id":"appearance","title":"Appearance","parent":null},{"id":"home-screen","title":"Home Screen","parent":null},{"id":"shelf","title":"Dash","parent":null},{"id":"windows","title":"Windows & Workspaces","parent":null},{"id":"notifications","title":"Notifications","parent":null},{"id":"search","title":"Search","parent":null},{"id":"search-places","title":"Folders to search","parent":"search"},{"id":"displays","title":"Displays","parent":null},{"id":"nightlight","title":"Night Light","parent":"displays"},{"id":"display-beam","title":"Beam","parent":"displays"},{"id":"display-cast","title":"Cast","parent":"displays"},{"id":"sound","title":"Sound","parent":null},{"id":"sound-levels","title":"Volume by app","parent":"sound"},{"id":"sound-alert","title":"Alert sound","parent":"sound"},{"id":"sound-mixer","title":"Volume mixer","parent":"sound"},{"id":"power","title":"Power","parent":null},{"id":"mouse","title":"Mouse & Touchpad","parent":null},{"id":"keyboard","title":"Keyboard","parent":null},{"id":"shortcuts","title":"Keyboard shortcuts","parent":"keyboard"},{"id":"printers","title":"Printers","parent":null},{"id":"apps","title":"Apps","parent":null},{"id":"defaults","title":"Default apps","parent":"apps"},{"id":"media","title":"Removable media","parent":"apps"},{"id":"overlay-apps","title":"Display over other apps","parent":"apps"},{"id":"accounts","title":"Online Accounts","parent":null},{"id":"acct-fm","title":"Fastmail","parent":"accounts"},{"id":"acct-nc","title":"Nextcloud","parent":"accounts"},{"id":"privacy","title":"Privacy & Security","parent":null},{"id":"p-lock","title":"Screen lock","parent":"privacy"},{"id":"p-loc","title":"Location","parent":"privacy"},{"id":"p-cam","title":"Camera","parent":"privacy"},{"id":"p-mic","title":"Microphone","parent":"privacy"},{"id":"p-files","title":"File history and trash","parent":"privacy"},{"id":"p-diag","title":"Problem reports","parent":"privacy"},{"id":"p-dev","title":"Device security","parent":"privacy"},{"id":"wellbeing","title":"Wellbeing","parent":null},{"id":"a11y","title":"Accessibility","parent":null},{"id":"a-see","title":"Seeing","parent":"a11y"},{"id":"a-hear","title":"Hearing","parent":"a11y"},{"id":"a-type","title":"Typing","parent":"a11y"},{"id":"a-point","title":"Pointing and clicking","parent":"a11y"},{"id":"a-zoom","title":"Zoom","parent":"a11y"},{"id":"sharing","title":"Sharing","parent":null},{"id":"region","title":"Region & Language","parent":null},{"id":"datetime","title":"Date & Time","parent":null},{"id":"users","title":"Users","parent":null},{"id":"user-priya","title":"Priya Raman","parent":"users"},{"id":"remote","title":"Remote Desktop","parent":null},{"id":"ssh","title":"Secure Shell","parent":null},{"id":"about","title":"About","parent":null},{"id":"about-sys","title":"System details","parent":"about"},{"id":"sync","title":"Sync","parent":"me"},{"id":"sync-apps","title":"App data","parent":"sync"},{"id":"sync-versions","title":"Versions","parent":"sync"}]}
+\ No newline at end of file
+diff --git a/shell/meson.build b/shell/meson.build
+index a140b6b..45e55d1 100644
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -109,6 +109,7 @@ common_sources = files(
+   'cc-luma-live-shelf.c',
+   'cc-luma-live-tv.c',
+   'cc-luma-live-beam.c',
++  'cc-luma-live-nearby.c',
+   'cc-luma-live-windows.c',
+   'cc-luma-live-notifications.c',
+   'cc-luma-live-search.c',
+@@ -130,6 +131,7 @@ common_sources = files(
+   'cc-luma-view-shelf.c',
+   'cc-luma-view-tv.c',
+   'cc-luma-view-beam.c',
++  'cc-luma-view-nearby.c',
+   'cc-luma-view-appearance.c',
+   'cc-luma-view-discovery.c',
+   'cc-luma-view-displays.c',
+@@ -396,7 +398,7 @@ applications_test = executable('test-luma-applications',
+   ['test-luma-applications.c', 'cc-luma-applications.c'], dependencies: [gio_dep])
+ test('luma-settings-applications', applications_test, env: ['G_DEBUG=fatal-warnings'])
+ 
+-fixture_view_sources = ['cc-luma-view.c', 'cc-luma-rows.c', 'cc-luma-view-hardware.c', 'cc-luma-view-people.c', 'cc-luma-view-system.c', 'cc-luma-view-image.c', 'cc-luma-view-bluetooth.c', 'cc-luma-view-windows.c', 'cc-luma-view-shelf.c', 'cc-luma-view-tv.c', 'cc-luma-view-beam.c', 'cc-luma-view-appearance.c', 'cc-luma-view-discovery.c', 'cc-luma-view-displays.c', 'cc-luma-view-sound.c', 'cc-luma-view-mixer.c', 'cc-luma-view-nightlight.c', 'cc-luma-view-devices.c', 'cc-luma-view-privacy.c', 'cc-luma-view-keyboard.c', 'cc-luma-view-application-options.c', 'cc-luma-view-app-permissions.c', 'cc-luma-view-app-windows.c', 'cc-luma-app-permissions.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'cc-luma-desktop.c', 'cc-luma-discovery.c', 'cc-luma-displays.c', 'cc-luma-sound.c', 'cc-luma-device-options.c', 'cc-luma-privacy.c', 'cc-luma-keyboard.c', 'cc-luma-application-options.c', 'cc-luma-search-locations.c', 'cc-luma-backup.c']
++fixture_view_sources = ['cc-luma-view.c', 'cc-luma-rows.c', 'cc-luma-view-hardware.c', 'cc-luma-view-people.c', 'cc-luma-view-system.c', 'cc-luma-view-image.c', 'cc-luma-view-bluetooth.c', 'cc-luma-view-windows.c', 'cc-luma-view-shelf.c', 'cc-luma-view-tv.c', 'cc-luma-view-beam.c', 'cc-luma-view-nearby.c', 'cc-luma-view-appearance.c', 'cc-luma-view-discovery.c', 'cc-luma-view-displays.c', 'cc-luma-view-sound.c', 'cc-luma-view-mixer.c', 'cc-luma-view-nightlight.c', 'cc-luma-view-devices.c', 'cc-luma-view-privacy.c', 'cc-luma-view-keyboard.c', 'cc-luma-view-application-options.c', 'cc-luma-view-app-permissions.c', 'cc-luma-view-app-windows.c', 'cc-luma-app-permissions.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'cc-luma-desktop.c', 'cc-luma-discovery.c', 'cc-luma-displays.c', 'cc-luma-sound.c', 'cc-luma-device-options.c', 'cc-luma-privacy.c', 'cc-luma-keyboard.c', 'cc-luma-application-options.c', 'cc-luma-search-locations.c', 'cc-luma-backup.c']
+ fixture_view_sources += ['cc-luma-view-layer-shell.c', 'cc-luma-layer-shell.c']
+ fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c']
+ fixture_view_sources += ['cc-luma-view-live-permission.c', 'cc-luma-permissions.c', 'cc-luma-applications.c']
+@@ -436,6 +438,13 @@ live_beam_test = executable('test-luma-live-beam',
+   include_directories: top_inc, dependencies: fixture_view_deps)
+ test('luma-settings-live-beam', live_beam_test, timeout: 60,
+   env: ['GTK_A11Y=none', 'GSK_RENDERER=cairo', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'TZ=UTC'])
++# Nearby (0122): Settings › Nearby against a stand-in Nearby1 + Nearby1.Hand on a private bus:
++# reach, Ask before receiving, Use a code, Forget and Unblock reach their calls and are read back.
++live_nearby_test = executable('test-luma-live-nearby',
++  ['test-luma-live-nearby.c', 'cc-luma-live-nearby.c', 'cc-luma-live-gsettings.c'] + fixture_view_sources + generated_sources,
++  include_directories: top_inc, dependencies: fixture_view_deps)
++test('luma-settings-live-nearby', live_nearby_test, timeout: 60,
++  env: ['GTK_A11Y=none', 'GSK_RENDERER=cairo', 'G_DEBUG=fatal-criticals', 'GSETTINGS_BACKEND=memory', 'TZ=UTC'])
+ 
+ live_bluetooth_test = executable('test-luma-live-bluetooth', ['test-luma-live-bluetooth.c', 'cc-luma-live-bluetooth.c'] + fixture_view_sources, dependencies: fixture_view_deps)
+ test('luma-settings-live-bluetooth', live_bluetooth_test, timeout: 45,
+diff --git a/shell/test-luma-live-nearby.c b/shell/test-luma-live-nearby.c
+new file mode 100644
+index 0000000..3d4b9fe
+--- /dev/null
++++ b/shell/test-luma-live-nearby.c
+@@ -0,0 +1,420 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Settings › Nearby (0122) against a stand-in luma-nearbyd (org.projectluma.Nearby1 and
++ * Nearby1.Hand on the same name and object) on a private bus. Each row is used as a person
++ * would and must reach the service as its call, change it there, and come back into the page:
++ * Who can see this computer (SetReach; Everyone counts down from ReachRevertsAt), Ask before
++ * receiving (SetAskFirst), Use a code (Hand ShowCode, its digits drawn), a saved device's
++ * Forget (Forget) and, on Blocked, Unblock (Unblock), each list read again from GetTrusted. */
++#include "cc-luma-live.h"
++#include "cc-luma-view.h"
++#include <gio/gio.h>
++#include <gtk/gtk.h>
++#include <adwaita.h>
++#include <sys/prctl.h>
++#include <signal.h>
++
++extern const CcLumaAdapter cc_luma_adapter_nearby;
++static gboolean ready;
++void cc_luma_live_ready (CcLumaFixture *model, const char *adapter) { ready |= g_str_equal (adapter, "nearby"); }
++
++#define BUS "org.projectluma.Nearby1"
++#define PATH "/org/projectluma/Nearby1"
++
++static const char xml[] =
++  "<node><interface name='org.projectluma.Nearby1'>"
++  "<property name='Version' type='u' access='read'/><property name='Device' type='a{sv}' access='read'/>"
++  "<property name='Reach' type='s' access='read'/><property name='ReachRevertsAt' type='x' access='read'/>"
++  "<property name='AskFirst' type='b' access='read'/>"
++  "<method name='SetReach'><arg type='s' direction='in'/></method>"
++  "<method name='SetAskFirst'><arg type='b' direction='in'/></method>"
++  "<method name='GetTrusted'><arg type='aa{sv}' direction='out'/></method>"
++  "<method name='Forget'><arg type='s' direction='in'/></method>"
++  "<method name='Unblock'><arg type='s' direction='in'/></method>"
++  "<signal name='DevicesChanged'><arg type='aa{sv}'/><arg type='as'/></signal>"
++  "</interface><interface name='org.projectluma.Nearby1.Hand'>"
++  "<method name='ShowCode'><arg type='s' direction='out'/></method>"
++  "</interface></node>";
++
++typedef struct {
++  GDBusConnection *bus;
++  GPtrArray *calls;
++  gboolean ask, forgotten, unblocked;
++  gint64 reverts;
++  char *reach;
++} Service;
++
++static void
++add_device (GVariantBuilder *b, const char *id, const char *name, const char *kind, const char *trust)
++{
++  g_variant_builder_open (b, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (b, "{sv}", "id", g_variant_new_string (id));
++  g_variant_builder_add (b, "{sv}", "name", g_variant_new_string (name));
++  g_variant_builder_add (b, "{sv}", "kind", g_variant_new_string (kind));
++  g_variant_builder_add (b, "{sv}", "trust", g_variant_new_string (trust));
++  g_variant_builder_close (b);
++}
++
++static GVariant *
++trusted (Service *s)
++{
++  GVariantBuilder b;
++  g_variant_builder_init (&b, G_VARIANT_TYPE ("aa{sv}"));
++  add_device (&b, "surface", "Surface Pro 11", "laptop", "known");
++  if (!s->forgotten) add_device (&b, "pixel", "Pixel 9", "handheld", "known");
++  if (!s->unblocked) add_device (&b, "tablet", "Galaxy Tab", "tablet", "blocked");
++  return g_variant_builder_end (&b);
++}
++
++static GVariant *
++get_property (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *name,
++              GError **error, gpointer data)
++{
++  Service *s = data;
++  if (g_str_equal (name, "Version")) return g_variant_new_uint32 (1);
++  if (g_str_equal (name, "Reach")) return g_variant_new_string (s->reach);
++  if (g_str_equal (name, "ReachRevertsAt")) return g_variant_new_int64 (s->reverts);
++  if (g_str_equal (name, "AskFirst")) return g_variant_new_boolean (s->ask);
++  if (g_str_equal (name, "Device"))
++    {
++      GVariantBuilder b;
++      g_variant_builder_init (&b, G_VARIANT_TYPE_VARDICT);
++      g_variant_builder_add (&b, "{sv}", "id", g_variant_new_string ("SHA256:stand-in"));
++      g_variant_builder_add (&b, "{sv}", "name", g_variant_new_string ("Nick’s XPS"));
++      g_variant_builder_add (&b, "{sv}", "kind", g_variant_new_string ("laptop"));
++      return g_variant_builder_end (&b);
++    }
++  return NULL;
++}
++
++static void
++changed (Service *s, GVariantBuilder *props)
++{
++  g_dbus_connection_emit_signal (s->bus, NULL, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
++                                 g_variant_new ("(sa{sv}as)", "org.projectluma.Nearby1", props, NULL), NULL);
++}
++
++static void
++call (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *method,
++      GVariant *parameters, GDBusMethodInvocation *invocation, gpointer data)
++{
++  Service *s = data;
++  if (g_str_equal (method, "GetTrusted"))
++    {
++      g_dbus_method_invocation_return_value (invocation, g_variant_new_tuple ((GVariant *[]) { trusted (s) }, 1));
++      return;
++    }
++  g_autofree char *args = g_variant_print (parameters, FALSE);
++  g_ptr_array_add (s->calls, g_strdup_printf ("%s.%s %s", iface, method, args));
++  if (g_str_equal (method, "ShowCode"))
++    {
++      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(s)", "418207"));
++      return;
++    }
++  GVariantBuilder props;
++  g_variant_builder_init (&props, G_VARIANT_TYPE_VARDICT);
++  if (g_str_equal (method, "SetReach"))
++    {
++      g_free (s->reach);
++      g_variant_get (parameters, "(s)", &s->reach);
++      s->reverts = g_str_equal (s->reach, "everyone") ? g_get_real_time () / G_USEC_PER_SEC + 600 : 0;
++      g_variant_builder_add (&props, "{sv}", "Reach", g_variant_new_string (s->reach));
++      g_variant_builder_add (&props, "{sv}", "ReachRevertsAt", g_variant_new_int64 (s->reverts));
++    }
++  else if (g_str_equal (method, "SetAskFirst"))
++    {
++      g_variant_get (parameters, "(b)", &s->ask);
++      g_variant_builder_add (&props, "{sv}", "AskFirst", g_variant_new_boolean (s->ask));
++    }
++  else if (g_str_equal (method, "Forget") || g_str_equal (method, "Unblock"))
++    {
++      const char *id;
++      g_variant_get (parameters, "(&s)", &id);
++      if (g_str_equal (method, "Forget") && g_str_equal (id, "pixel")) s->forgotten = TRUE;
++      if (g_str_equal (method, "Unblock") && g_str_equal (id, "tablet")) s->unblocked = TRUE;
++    }
++  g_dbus_method_invocation_return_value (invocation, NULL);
++  if (g_str_equal (method, "Forget") || g_str_equal (method, "Unblock"))
++    {
++      const char *removed[] = { g_str_equal (method, "Forget") ? "pixel" : "tablet", NULL };
++      GVariantBuilder none;
++      g_variant_builder_init (&none, G_VARIANT_TYPE ("aa{sv}"));
++      g_dbus_connection_emit_signal (bus, NULL, PATH, "org.projectluma.Nearby1", "DevicesChanged",
++                                     g_variant_new ("(aa{sv}^as)", &none, removed), NULL);
++      g_variant_builder_clear (&props);
++    }
++  else
++    changed (s, &props);
++}
++
++static const GDBusInterfaceVTable vtable = { .method_call = call, .get_property = get_property };
++
++static void
++spin (guint ms)
++{
++  gint64 end = g_get_monotonic_time () + ms * 1000;
++  while (g_get_monotonic_time () < end) g_main_context_iteration (NULL, FALSE);
++}
++
++static gboolean
++called (Service *s, const char *text)
++{
++  for (guint i = 0; i < s->calls->len; i++)
++    if (g_str_equal (s->calls->pdata[i], text)) return TRUE;
++  return FALSE;
++}
++
++static void
++wait_call (Service *s, const char *text)
++{
++  for (guint i = 0; i < 150 && !called (s, text); i++) spin (20);
++  if (!called (s, text))
++    {
++      for (guint j = 0; j < s->calls->len; j++) g_printerr ("call: %s\n", (char *) s->calls->pdata[j]);
++      g_error ("no %s", text);
++    }
++  spin (300);
++}
++
++static GtkWidget *
++named (GtkWidget *root, const char *name)
++{
++  if (g_strcmp0 (gtk_widget_get_name (root), name) == 0) return root;
++  for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w))
++    {
++      GtkWidget *found = named (w, name);
++      if (found) return found;
++    }
++  return NULL;
++}
++
++static GtkWidget *
++label (GtkWidget *root, const char *text)
++{
++  if (GTK_IS_LABEL (root) && g_strcmp0 (gtk_label_get_text (GTK_LABEL (root)), text) == 0) return root;
++  for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w))
++    {
++      GtkWidget *found = label (w, text);
++      if (found) return found;
++    }
++  return NULL;
++}
++
++/* The button that holds the words (a row, or a dialog's button), in any window. */
++static GtkWidget *
++button_anywhere (const char *text)
++{
++  GListModel *windows = gtk_window_get_toplevels ();
++  for (guint i = 0; i < g_list_model_get_n_items (windows); i++)
++    {
++      g_autoptr (GtkWidget) window = g_list_model_get_item (windows, i);
++      for (GtkWidget *w = label (window, text); w; w = gtk_widget_get_parent (w))
++        if (GTK_IS_BUTTON (w)) return w;
++    }
++  return NULL;
++}
++
++/* A device's button ("cf-device" data): Forget or Unblock. */
++static GtkWidget *
++device_control (GtkWidget *root, const char *id)
++{
++  if (GTK_IS_BUTTON (root) && g_strcmp0 (g_object_get_data (G_OBJECT (root), "cf-device"), id) == 0) return root;
++  for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w))
++    {
++      GtkWidget *found = device_control (w, id);
++      if (found) return found;
++    }
++  return NULL;
++}
++
++static GtkWidget *
++css (GtkWidget *root, const char *cls)
++{
++  if (gtk_widget_has_css_class (root, cls)) return root;
++  for (GtkWidget *w = gtk_widget_get_first_child (root); w; w = gtk_widget_get_next_sibling (w))
++    {
++      GtkWidget *found = css (w, cls);
++      if (found) return found;
++    }
++  return NULL;
++}
++
++static gboolean
++radio_on (const char *title)
++{
++  GtkWidget *row = button_anywhere (title);
++  g_assert_nonnull (row);
++  GtkAccessibleRole role = gtk_accessible_get_accessible_role (GTK_ACCESSIBLE (row));
++  g_assert_cmpint (role, ==, GTK_ACCESSIBLE_ROLE_RADIO);
++  /* the row's check mark is drawn (opacity 1) only on the chosen reach */
++  GtkWidget *mark = css (row, "nb-check");
++  if (mark) return gtk_widget_get_opacity (mark) > 0.5;
++  g_error ("no check mark on %s", title);
++}
++
++static void
++click (GtkWidget *b)
++{
++  g_assert_nonnull (b);
++  g_assert_true (gtk_widget_is_sensitive (b));
++  g_signal_emit_by_name (b, "clicked");
++  spin (150);
++}
++
++static gboolean
++switch_on (GtkWidget *view, const char *key)
++{
++  g_autofree char *name = g_strconcat ("cf-", key, NULL);
++  GtkWidget *b = named (view, name);
++  g_assert_nonnull (b);
++  return gtk_switch_get_active (GTK_SWITCH (g_object_get_data (G_OBJECT (b), "cf-switch")));
++}
++
++static void
++toggle (GtkWidget *view, const char *key)
++{
++  g_autofree char *name = g_strconcat ("cf-", key, NULL);
++  click (named (view, name));
++}
++
++static const char *
++text (CcLumaFixture *model, const char *key)
++{
++  JsonNode *n = cc_luma_fixture_get (model, key);
++  return n && JSON_NODE_HOLDS_VALUE (n) && json_node_get_value_type (n) == G_TYPE_STRING ? json_node_get_string (n) : "";
++}
++
++static gboolean
++writer (CcLumaFixture *model, const char *key, JsonNode *value, gpointer state, GError **error)
++{
++  return cc_luma_adapter_nearby.write (state, key, value, error);
++}
++
++static void bus_child_setup (gpointer data) { prctl (PR_SET_PDEATHSIG, SIGTERM); }
++
++static const char structure[] =
++  "{\"version\":1,\"settings\":{},\"data\":{},"
++  "\"pages\":[{\"id\":\"nearby\",\"title\":\"Nearby\",\"parent\":null},{\"id\":\"nearby-blocked\",\"title\":\"Blocked\",\"parent\":\"nearby\"}]}";
++
++static GtkWidget *
++show (CcLumaFixture *model, const char *page)
++{
++  g_autoptr (GError) error = NULL;
++  GtkWidget *view = cc_luma_view_new (model, page, &error);
++  g_assert_no_error (error);
++  GtkWidget *window = gtk_window_new ();
++  gtk_window_set_default_size (GTK_WINDOW (window), 1000, 900);
++  gtk_window_set_child (GTK_WINDOW (window), view);
++  gtk_window_present (GTK_WINDOW (window));
++  spin (300);
++  return view;
++}
++
++static void
++test_live (void)
++{
++  g_autoptr (GSubprocessLauncher) launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDOUT_PIPE);
++  g_subprocess_launcher_set_child_setup (launcher, bus_child_setup, NULL, NULL);
++  g_autoptr (GSubprocess) daemon = g_subprocess_launcher_spawn (launcher, NULL, "dbus-daemon", "--session", "--nofork", "--print-address=1", NULL);
++  g_assert_nonnull (daemon);
++  g_autoptr (GDataInputStream) output = g_data_input_stream_new (g_subprocess_get_stdout_pipe (daemon));
++  g_autofree char *address = g_data_input_stream_read_line (output, NULL, NULL, NULL);
++  g_assert_nonnull (address);
++  g_setenv ("DBUS_SESSION_BUS_ADDRESS", address, TRUE);
++
++  Service s = { 0 };
++  s.calls = g_ptr_array_new_with_free_func (g_free);
++  s.reach = g_strdup ("contacts");
++  s.ask = TRUE;
++  s.bus = g_dbus_connection_new_for_address_sync (address, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
++                                                  G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, NULL, NULL);
++  g_assert_nonnull (s.bus);
++  g_autoptr (GDBusNodeInfo) info = g_dbus_node_info_new_for_xml (xml, NULL);
++  g_assert_cmpuint (g_dbus_connection_register_object (s.bus, PATH, info->interfaces[0], &vtable, &s, NULL, NULL), >, 0);
++  g_assert_cmpuint (g_dbus_connection_register_object (s.bus, PATH, info->interfaces[1], &vtable, &s, NULL, NULL), >, 0);
++  g_autoptr (GVariant) owned = g_dbus_connection_call_sync (s.bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
++                                                            "RequestName", g_variant_new ("(su)", BUS, 4), NULL,
++                                                            G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
++  g_assert_nonnull (owned);
++
++  g_autoptr (JsonNode) root = json_from_string (structure, NULL);
++  g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (root);
++  gpointer state = cc_luma_adapter_nearby.start (model);
++  cc_luma_fixture_set_writer (model, writer, state);
++  cc_luma_fixture_verify_owned_keys (model);
++  for (guint i = 0; i < 150 && !ready; i++) spin (20);
++  g_assert_true (ready);
++  for (guint i = 0; i < 100 && !*text (model, "nearbyReach"); i++) spin (20);
++  g_assert_cmpstr (text (model, "nearbyReach"), ==, "contacts");
++
++  adw_init ();
++  GtkWidget *view = show (model, "nearby");
++  g_assert_nonnull (label (view, "Who can see this Nick’s XPS"));
++  g_assert_true (radio_on ("Contacts"));
++  g_assert_true (switch_on (view, "nearbyAsk"));
++  g_assert_nonnull (device_control (view, "pixel"));
++  g_assert_nonnull (label (view, "1 device"));
++
++  /* Who can see › My devices: SetReach, read back into the check mark. */
++  click (button_anywhere ("My devices"));
++  wait_call (&s, "org.projectluma.Nearby1.SetReach ('my-devices',)");
++  g_assert_cmpstr (s.reach, ==, "my-devices");
++  g_assert_cmpstr (text (model, "nearbyReach"), ==, "my-devices");
++  g_assert_true (radio_on ("My devices"));
++  g_assert_false (radio_on ("Contacts"));
++
++  /* Everyone for 10 minutes: SetReach, and the row counts down from ReachRevertsAt. */
++  click (button_anywhere ("Everyone for 10 minutes"));
++  wait_call (&s, "org.projectluma.Nearby1.SetReach ('everyone',)");
++  g_assert_true (radio_on ("Everyone for 10 minutes"));
++  const char *left = text (model, "nearbyLeft");
++  g_assert_true (g_str_equal (left, "10:00") || g_str_equal (left, "9:59") || g_str_equal (left, "9:58"));
++  g_autofree char *counting = g_strdup_printf ("%s left · then it goes back", left);
++  g_assert_nonnull (label (view, counting));
++  click (button_anywhere ("Nobody"));
++  wait_call (&s, "org.projectluma.Nearby1.SetReach ('nobody',)");
++  g_assert_cmpstr (text (model, "nearbyLeft"), ==, "");
++  g_assert_true (radio_on ("Nobody"));
++
++  /* Ask before receiving: SetAskFirst, the switch read back. */
++  toggle (view, "nearbyAsk");
++  wait_call (&s, "org.projectluma.Nearby1.SetAskFirst (false,)");
++  g_assert_false (s.ask);
++  g_assert_false (switch_on (view, "nearbyAsk"));
++
++  /* Use a code: Hand ShowCode, one well per digit. */
++  click (button_anywhere ("Use a code"));
++  wait_call (&s, "org.projectluma.Nearby1.Hand.ShowCode ()");
++  g_assert_cmpstr (text (model, "nearbyCode"), ==, "418207");
++  g_assert_nonnull (label (view, "8"));
++  g_assert_nonnull (label (view, "On the other device, open Nearby and type this code."));
++
++  /* A saved device's Forget: Forget, the list read again without it. */
++  click (device_control (view, "pixel"));
++  wait_call (&s, "org.projectluma.Nearby1.Forget ('pixel',)");
++  g_assert_null (device_control (view, "pixel"));
++  g_assert_nonnull (device_control (view, "surface"));
++
++  /* Blocked › Unblock: Unblock, the page empties, Nearby's count reads None. */
++  GtkWidget *blocked = show (model, "nearby-blocked");
++  g_assert_nonnull (label (blocked, "Galaxy Tab"));
++  click (device_control (blocked, "tablet"));
++  wait_call (&s, "org.projectluma.Nearby1.Unblock ('tablet',)");
++  g_assert_null (device_control (blocked, "tablet"));
++  g_assert_nonnull (label (blocked, "No blocked devices"));
++  g_assert_nonnull (label (view, "None"));
++
++  gtk_window_destroy (GTK_WINDOW (gtk_widget_get_root (blocked)));
++  gtk_window_destroy (GTK_WINDOW (gtk_widget_get_root (view)));
++  spin (100);
++  cc_luma_adapter_nearby.stop (state);
++  g_ptr_array_unref (s.calls);
++  g_free (s.reach);
++}
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  g_test_add_func ("/settings/nearby/live", test_live);
++  return g_test_run ();
++}

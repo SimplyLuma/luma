@@ -527,3 +527,22 @@ polkit asks for the administrator's password to turn it on, not to turn it
 off), "Paused after many wrong passwords" with Resume, and one row per device
 viewing now with its route and Stop. Without luma-hop-auth the switch shows
 off. Fixtures: `CFSYNC.hop {enabled, paused, sessions: [{id, name, route}]}`.
+
+`0121-lumaui-displays-beam-page.patch`: Settings › Displays › Beam (ADR-060),
+the page `display-beam` (`cc-luma-view-beam.c`) and the live adapter `beam`
+(`cc-luma-live-beam.c`: keys `beamOwned`, `beamOn`, `beamReach`, `beamRoom`,
+`beamCode`, `beamCodeText`, `beamName`, `beamSilence`, actions `beamNewCode`,
+`beamPin`, `beamForget`; data `CFBEAM.screens`) on luma-nearbyd's
+`org.projectluma.Beam1` and `Beam1.Receiver`. Displays shows a Beam row while
+Beam1 is on the bus and a Cast row (the 0016 page) otherwise; `display beam`
+and `display cast` follow the same rule. Conform: `settings-beam`.
+
+`0122-lumaui-nearby-page.patch`: Settings › Nearby (ADR-059), pages `nearby`
+and `nearby-blocked` (`cc-luma-view-nearby.c`), listed after Bluetooth while
+`org.projectluma.Nearby1` answers; live adapter `nearby`
+(`cc-luma-live-nearby.c`: `nearbyReach`, `nearbyLeft`, `nearbyAsk`,
+`nearbyDevice`, `nearbyCode`, actions `nearbyForget`, `nearbyUnblock`,
+`nearbyShowCode`; data `CFNEARBY.saved/blocked` from `GetTrusted`). Save folder
+and bridges are `org.projectluma.nearby` `save-folder` (s), `bridges` (b) and
+`experimental-bridges` (b); their rows stay hidden until a package ships that
+schema. Conform: `settings-nearby`.
