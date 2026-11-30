@@ -1,0 +1,14 @@
+{
+ "size": [960, 640],
+ "backdrop": "#b4b4b4",
+ "cases": [
+  {"name": "qo", "x": 40, "y": 80, "w": 160, "h": 140, "radius": 20, "bg": "rgba(32,33,36,0.5)", "shadow": "0 24px 60px -24px rgba(0,0,0,0.5)"},
+  {"name": "qo-plain", "x": 280, "y": 80, "w": 160, "h": 140, "radius": 20, "bg": "rgba(32,33,36,0.5)", "shadow": ""},
+  {"name": "lip", "x": 520, "y": 80, "w": 160, "h": 140, "radius": 16, "bg": "rgba(32,33,36,0.78)", "shadow": "0 8px 24px -4px rgba(0,0,0,0.24)"},
+  {"name": "lip-plain", "x": 760, "y": 80, "w": 160, "h": 140, "radius": 16, "bg": "rgba(32,33,36,0.78)", "shadow": ""},
+  {"name": "opaque", "x": 40, "y": 380, "w": 160, "h": 140, "radius": 16, "bg": "rgb(32,33,36)", "shadow": "0 8px 24px rgba(0,0,0,0.5)"},
+  {"name": "inset", "x": 280, "y": 380, "w": 160, "h": 140, "radius": 16, "bg": "rgba(255,255,255,0.3)", "shadow": "inset 0 2px 6px rgba(0,0,0,0.4)"},
+  {"name": "light", "x": 520, "y": 380, "w": 160, "h": 140, "radius": 24, "bg": "rgba(255,255,255,0.6)", "shadow": "0 4px 12px rgba(0,0,0,0.3)"},
+  {"name": "light-plain", "x": 760, "y": 380, "w": 160, "h": 140, "radius": 24, "bg": "rgba(255,255,255,0.6)", "shadow": ""}
+ ]
+}
