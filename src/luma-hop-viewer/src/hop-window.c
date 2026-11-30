@@ -349,10 +349,6 @@ static void on_field_activate(LumaTextField *f, const char *text, gpointer data)
   on_password_activate(data);
 }
 
-static void on_go(GtkButton *b, gpointer data) {
-  (void)b;
-  on_password_activate(data);
-}
 
 /* ── the remote view ── */
 
@@ -502,14 +498,13 @@ static void apply_auth(HopWin *w) {
   gtk_widget_set_visible(w->go, !approve && !lock);
   gtk_widget_set_sensitive(w->go, !busy);
   gtk_widget_set_tooltip_text(w->go, out ? "Sign in" : "Unlock");
+  gtk_accessible_update_property(GTK_ACCESSIBLE(w->go), GTK_ACCESSIBLE_PROPERTY_LABEL, out ? "Sign in" : "Unlock", -1);
   g_autofree char *hint = NULL;
   if (wrong) {
     int left = w->session != NULL ? hop_session_get_attempts_left(w->session) : 2;
     hint = left == 1 ? g_strdup("Wrong password. 1 try left.") : g_strdup_printf("Wrong password. %d tries left.", left);
   }
-  luma_text_field_set_hint(LUMA_TEXT_FIELD(w->password), hint);
-  if (wrong) gtk_widget_add_css_class(w->password, "error");
-  else gtk_widget_remove_css_class(w->password, "error");
+  luma_text_field_set_error(LUMA_TEXT_FIELD(w->password), hint);
   gtk_widget_set_visible(w->auth, TRUE);
   gtk_widget_set_visible(w->lockbg, TRUE);
   if (!approve && !lock && !busy) gtk_widget_grab_focus(w->password);
@@ -918,13 +913,16 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
   gtk_widget_add_css_class(w->lockbg, "hop-lockbg");
   gtk_widget_set_can_target(w->lockbg, FALSE);
   gtk_overlay_add_overlay(GTK_OVERLAY(w->view), w->lockbg);
-  w->auth = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  /* the kit's sheet card (lumakit .sheet), 340 wide */
+  w->auth = luma_card_new(NULL, TRUE);
+  luma_card_set_shape(LUMA_CARD(w->auth), "sheet");
+  gtk_orientable_set_orientation(GTK_ORIENTABLE(w->auth), GTK_ORIENTATION_VERTICAL);
+  gtk_widget_set_size_request(w->auth, 340, -1);
   gtk_widget_set_name(w->auth, "hop-auth");
-  gtk_widget_add_css_class(w->auth, "luma-sheet-frame");
   gtk_widget_add_css_class(w->auth, "hop-auth");
   gtk_widget_set_halign(w->auth, GTK_ALIGN_CENTER);
   gtk_widget_set_valign(w->auth, GTK_ALIGN_CENTER);
-  w->auth_avatar = adw_avatar_new(56, w->user, TRUE);
+  w->auth_avatar = luma_person_avatar_new(w->user != NULL ? w->user : "", 56);
   gtk_widget_add_css_class(w->auth_avatar, "hop-av");
   gtk_widget_set_halign(w->auth_avatar, GTK_ALIGN_CENTER);
   w->approve_spinner = adw_spinner_new();
@@ -939,19 +937,16 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
   gtk_label_set_max_width_chars(GTK_LABEL(w->auth_body), 36);
   gtk_widget_add_css_class(w->auth_body, "hop-auth-body");
   luma_ui_apply_type_full(w->auth_body, "body", TRUE);
-  GtkWidget *field_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  /* the kit's .fld: no label over it (the sheet says what it asks), the lock and the go key inside */
   w->password = luma_text_field_new("Password", "password");
-  gtk_widget_set_name(w->password, "hop-password");
-  gtk_widget_set_hexpand(w->password, TRUE);
+  luma_text_field_set_size(LUMA_TEXT_FIELD(w->password), "inline");
+  luma_text_field_set_label_visible(LUMA_TEXT_FIELD(w->password), FALSE);
+  luma_text_field_set_glyph(LUMA_TEXT_FIELD(w->password), "lock");
+  w->go = luma_text_field_set_go_key(LUMA_TEXT_FIELD(w->password), "arrow-right", "Unlock");
+  gtk_widget_add_css_class(w->password, "hop-pw");
+  gtk_widget_set_name(luma_text_field_get_well(LUMA_TEXT_FIELD(w->password)), "hop-password");
+  gtk_widget_set_name(luma_text_field_get_hint_label(LUMA_TEXT_FIELD(w->password)), "hop-password-help");
   g_signal_connect(w->password, "activate", G_CALLBACK(on_field_activate), w);
-  for (GtkWidget *c = gtk_widget_get_first_child(w->password); c != NULL; c = gtk_widget_get_next_sibling(c))
-    if (gtk_widget_has_css_class(c, "lumaui-field-hint")) gtk_widget_set_name(c, "hop-password-help");
-  w->go = luma_icon_button_new("arrow-right", "Unlock");
-  gtk_widget_add_css_class(w->go, "key");
-  gtk_widget_set_valign(w->go, GTK_ALIGN_END);
-  g_signal_connect(w->go, "clicked", G_CALLBACK(on_go), w);
-  gtk_box_append(GTK_BOX(field_row), w->password);
-  gtk_box_append(GTK_BOX(field_row), w->go);
   GtkWidget *cancel = luma_text_button_new("Cancel", NULL, "fill");
   gtk_actionable_set_action_name(GTK_ACTIONABLE(cancel), "win.disconnect");
   g_object_bind_property(w->approve_spinner, "visible", cancel, "visible", G_BINDING_SYNC_CREATE);
@@ -960,7 +955,7 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
   gtk_box_append(GTK_BOX(w->auth), w->approve_spinner);
   gtk_box_append(GTK_BOX(w->auth), w->auth_title);
   gtk_box_append(GTK_BOX(w->auth), w->auth_body);
-  gtk_box_append(GTK_BOX(w->auth), field_row);
+  gtk_box_append(GTK_BOX(w->auth), w->password);
   gtk_box_append(GTK_BOX(w->auth), cancel);
   gtk_overlay_add_overlay(GTK_OVERLAY(w->view), w->auth);
 
@@ -1164,7 +1159,7 @@ GtkWindow *hop_window_new_fixture(GtkApplication *app, const char *path, const c
   if (json_object_has_member(root, "user")) {
     g_free(w->user);
     w->user = g_strdup(json_object_get_string_member(root, "user"));
-    adw_avatar_set_text(ADW_AVATAR(w->auth_avatar), w->user);
+    luma_person_avatar_set_name(LUMA_PERSON_AVATAR(w->auth_avatar), w->user);
   }
   w->route = g_strdup(json_object_get_string_member_with_default(root, "route", "local"));
   w->rtt_ms = json_object_get_double_member_with_default(root, "rtt_ms", 3);

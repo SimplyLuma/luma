@@ -257,7 +257,9 @@ static void inline_field(GtkTextDirection direction) {
   /* keyboard: focus lands in the text, the key is not a Tab stop */
   gtk_widget_grab_focus(widget);
   spin();
-  g_assert_true(gtk_widget_is_focus(entry) || gtk_widget_has_focus(gtk_widget_get_first_child(entry)));
+  /* the window's focus widget (has-focus also needs an active window, which a shared X server may not give) */
+  GtkWidget *focus = gtk_root_get_focus(GTK_ROOT(window));
+  g_assert_true(focus != NULL && (focus == entry || gtk_widget_is_ancestor(focus, entry)));
 
   /* removing the parts leaves the box, the label comes back as the visible name */
   g_assert_null(luma_text_field_set_go_key(self, NULL, NULL));
