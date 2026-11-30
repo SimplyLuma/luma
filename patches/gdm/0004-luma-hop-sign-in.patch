@@ -22,6 +22,12 @@ query is answered from the pipe, any other query ends the sign-in, and the
 greeter is not told about the conversation. When the session opens, the
 manager starts it without waiting for the greeter, as it does for
 automatic login; the call returns then, or with the PAM error.
+
+The greeter still thinks it is asking for a password on that session.
+Stopped, it cancels its conversation, and a cancel resets the session,
+which ended the new session about 12 s after sign-in. The greeter's
+connections to the session are closed before the session starts; libgdm
+then opens the login window's new session for the next prompt.
 ---
 diff --git a/daemon/gdm-manager.c b/daemon/gdm-manager.c
 index 6135884..ab83bbb 100644
@@ -265,7 +271,7 @@ index 6135884..ab83bbb 100644
  }
  
 diff --git a/daemon/gdm-session.c b/daemon/gdm-session.c
-index 0b2666f..4523dd9 100644
+index 0b2666f..9348514 100644
 --- a/daemon/gdm-session.c
 +++ b/daemon/gdm-session.c
 @@ -27,6 +27,7 @@
@@ -517,6 +523,49 @@ index 0b2666f..4523dd9 100644
                  report_and_stop_conversation (self, service_name, error);
                  g_error_free (error);
          }
+@@ -3046,6 +3170,32 @@ on_start_program_cb (GdmDBusWorker *worker,
+ }
+ 
+ 
++/* A Hop sign-in leaves the greeter out, so the greeter still thinks it is
++ * asking for a password on this session. The greeter of a keyboard sign-in
++ * lets go of the session once it opens; this one cancels it when it is
++ * stopped, and a cancel resets the session: the person's new session ends.
++ * Close the greeter's connections before the session starts. libgdm then
++ * opens the login window's new session for its next prompt. */
++static void
++luma_hop_close_greeters (GdmSession *self)
++{
++        g_autoptr (GList) connections = NULL;
++        GList *node;
++
++        connections = g_steal_pointer (&self->outside_connections);
++
++        for (node = connections; node != NULL; node = node->next) {
++                GDBusConnection *connection = node->data;
++
++                g_debug ("GdmSession: closing greeter connection for Hop session");
++                g_signal_handlers_disconnect_by_func (connection,
++                                                      G_CALLBACK (on_outside_connection_closed),
++                                                      self);
++                g_dbus_connection_close_sync (connection, NULL, NULL);
++                g_object_unref (connection);
++        }
++}
++
+ void
+ gdm_session_start_session (GdmSession *self,
+                            const char *service_name)
+@@ -3067,6 +3217,9 @@ gdm_session_start_session (GdmSession *self,
+                 return;
+         }
+ 
++        if (conversation->is_luma_hop)
++                luma_hop_close_greeters (self);
++
+         stop_all_other_conversations (self, conversation, FALSE);
+ 
+         command = get_session_command (self, &error);
 diff --git a/daemon/gdm-session.h b/daemon/gdm-session.h
 index 6ff8537..7d003e6 100644
 --- a/daemon/gdm-session.h
