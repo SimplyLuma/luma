@@ -1,7 +1,7 @@
 {
  "app": "hop-surfacing",
  "title": "Hop: Shell surfaces (Devices, Glide card, auth box, host pill and banner)",
- "about": "gnome-shell 0416 against design-center mockups/hop (README Decisions). Pixel mode, 1x pad-0 crops of the Shell actors from tests/gnome-shell/hop-surfacing (driver writes conform/<variant>/<state>.png). Auth states drop the mockup ask button (Ask someone at the Surface instead): security.md A-1 makes approval an addition after the password, never instead, and api.md offers no AskApproval.",
+ "about": "gnome-shell 0423 against design-center mockups/hop (README Decisions). Pixel mode, 1x pad-0 crops of the Shell actors from tests/gnome-shell/hop-surfacing (driver writes conform/<variant>/<state>.png). Auth states drop the mockup ask button (Ask someone at the Surface instead): security.md A-1 makes approval an addition after the password, never instead, and api.md offers no AskApproval.",
  "spec": {
   "root": "design-center",
   "url": "mockups/hop/hop.html",

@@ -1225,7 +1225,7 @@ for the shadow underneath; with it gone they take the kit's values again
 `shell_material.*.fill_dark` in `config/shared/design-tokens.d/shell-materials.json`
 by `tests/unit/test_shell_material_fill.py`).
 
-`0416-hop-devices-auth-and-host-indicator.patch` (Hop, working name): the
+`0423-hop-devices-auth-and-host-indicator.patch` (Hop, working name): the
 Shell's part of opening the screen of one of the person's own devices
 (luma-hop, `org.projectluma.Hop1`, docs/hop/api.md and docs/hop/shell.md).
 Quick Options gains a Devices pill whose page lists the account's other

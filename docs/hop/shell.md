@@ -1,6 +1,6 @@
 # Hop in the Shell
 
-gnome-shell patch 0416 draws Hop's surfaces: Quick Options › Devices, Hop in on
+gnome-shell patch 0423 draws Hop's surfaces: Quick Options › Devices, Hop in on
 Glide's card, search, the authentication box and the host indicator. It reads
 `org.projectluma.Hop1` as docs/hop/api.md describes it, Connect Sync
 (`ListDevices`, `GlidePeers`) and Glide (`Peers`). Reference: Design Center

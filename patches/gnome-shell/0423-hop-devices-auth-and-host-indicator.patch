@@ -30,7 +30,7 @@ Without luma-hop on the bus nothing changes: no Devices pill, no Hop
 in, no indicator.
 ---
  data/gnome-shell-theme.gresource.xml |   1 +
- data/theme/luma-hop.css              | 107 +++
+ data/theme/luma-hop.css              | 107 ++++
  js/js-resources.gresource.xml        |   2 +
  js/ui/lumaGlide.js                   | 117 +++-
  js/ui/lumaHop.js                     | 924 +++++++++++++++++++++++++++
@@ -43,20 +43,20 @@ in, no indicator.
  create mode 100644 js/ui/lumaHopAuth.js
 
 diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
-index 7619490..4d1a1ab 100644
+index 7619490..d66e3f8 100644
 --- a/data/gnome-shell-theme.gresource.xml
 +++ b/data/gnome-shell-theme.gresource.xml
-@@ -12,6 +12,7 @@
-     <file>luma-seal.css</file>
-     <file>luma-share.css</file>
-     <file>luma-glide.css</file>
-+    <file>luma-hop.css</file>
-     <file>luma-continue.css</file>
+@@ -16,6 +16,7 @@
      <file>luma-cast.css</file>
      <file>luma-shelf.css</file>
+     <file>luma-presentation.css</file>
++    <file>luma-hop.css</file>
+     <file>luma-dock-applications.svg</file>
+     <file>luma-dock-downloads.svg</file>
+     <file>gnome-shell-start.svg</file>
 diff --git a/data/theme/luma-hop.css b/data/theme/luma-hop.css
 new file mode 100644
-index 0000000..cde8177
+index 0000000..250ae33
 --- /dev/null
 +++ b/data/theme/luma-hop.css
 @@ -0,0 +1,107 @@
@@ -168,18 +168,18 @@ index 0000000..cde8177
 +.luma-hop-auth-drawer .luma-hop-field { height: 52px; border-radius: 16px; }
 +.luma-hop-auth-drawer .luma-hop-submit { width: 42px; height: 42px; border-radius: 12px; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index 6aa14a2..1814e1e 100644
+index ddbc937..d4ea0bf 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
-@@ -133,6 +133,8 @@
-     <file>ui/lumaSealGlyph.js</file>
-     <file>ui/lumaShare.js</file>
-     <file>ui/lumaGlide.js</file>
-+    <file>ui/lumaHop.js</file>
-+    <file>ui/lumaHopAuth.js</file>
+@@ -136,6 +136,8 @@
      <file>ui/lumaConnectSync.js</file>
      <file>ui/lumaConnectSyncModel.js</file>
      <file>ui/lumaConnectSyncRestore.js</file>
++    <file>ui/lumaHop.js</file>
++    <file>ui/lumaHopAuth.js</file>
+     <file>ui/lumaPermissionOffer.js</file>
+     <file>ui/lumaAppPermissions.js</file>
+     <file>ui/lumaAppPermissionsModel.js</file>
 diff --git a/js/ui/lumaGlide.js b/js/ui/lumaGlide.js
 index ac4692d..2b4de4c 100644
 --- a/js/ui/lumaGlide.js
@@ -421,7 +421,7 @@ index ac4692d..2b4de4c 100644
          this._session = {state: 'armed', device: peer.device, name: peer.name, edge: edge.side, cls: peer.cls};
 diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
 new file mode 100644
-index 0000000..9b00540
+index 0000000..8cfc481
 --- /dev/null
 +++ b/js/ui/lumaHop.js
 @@ -0,0 +1,924 @@
@@ -1729,26 +1729,26 @@ index 2c264bc..77cf63d 100644
          this._render();
      }
 diff --git a/js/ui/main.js b/js/ui/main.js
-index d4fbcd8..ed4c850 100644
+index d4fbcd8..eeec279 100644
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
-@@ -44,6 +44,7 @@ import * as LumaAppPermissions from './lumaAppPermissions.js';
- import * as LumaLayerShell from './lumaLayerShell.js';
- import * as LumaConnectSync from './lumaConnectSync.js';
- import * as LumaGlide from './lumaGlide.js';
+@@ -38,6 +38,7 @@ import * as LookingGlass from './lookingGlass.js';
+ import * as LumaSearch from './lumaSearch.js';
+ import * as LumaWindowCorners from './lumaWindowCorners.js';
+ import * as LumaWindowWatch from './lumaWindowWatch.js';
 +import * as LumaHop from './lumaHop.js';
- import * as NotificationDaemon from './notificationDaemon.js';
- import * as WindowAttentionHandler from './windowAttentionHandler.js';
- import * as Screenshot from './screenshot.js';
-@@ -83,6 +84,7 @@ export let lumaSession = null;
+ import * as LumaSession from './lumaSession.js';
+ import * as LumaShare from './lumaShare.js';
+ import * as LumaAppPermissions from './lumaAppPermissions.js';
+@@ -79,6 +80,7 @@ export let overview = null;
+ export let lumaSearch = null;
+ export let lumaWindowCorners = null;
+ export let lumaWindowWatch = null;
++export let lumaHop = null;
+ export let lumaSession = null;
  export let lumaShare = null;
  export let lumaConnectSync = null;
- export let lumaGlide = null;
-+export let lumaHop = null;
- export let runDialog = null;
- export let lookingGlass = null;
- export let welcomeDialog = null;
-@@ -417,6 +419,17 @@ async function _initializeUI() {
+@@ -435,6 +437,17 @@ async function _initializeUI() {
          }
      }
  
@@ -1763,6 +1763,6 @@ index d4fbcd8..ed4c850 100644
 +        }
 +    }
 +
-     // The login screen builds no Presentation, which owns the handheld power
-     // button, so a short press there did nothing. Give the greeter its own:
-     // it blanks and wakes the display (nothing to lock before a login).
+     new PointerA11yTimeout.PointerA11yTimeout();
+ 
+     global.connect('locate-pointer', () => {

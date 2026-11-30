@@ -389,7 +389,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1415:      0415-survive-losing-every-monitor.patch
 +Patch1419:      0419-blur-radius-is-the-css-blur-length.patch
 +Patch1421:      0421-box-shadow-paints-only-outside-the-border-box.patch
-+Patch1416:      0416-hop-devices-auth-and-host-indicator.patch
++Patch1423:      0423-hop-devices-auth-and-host-indicator.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
 +Source9002:     window-corners-first-commit.js

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Hop's Shell surfaces (patches/gnome-shell 0416) in a headless Luma Shell
+# Hop's Shell surfaces (patches/gnome-shell 0423) in a headless Luma Shell
 # against mock-services.py: Quick Options › Devices, the authentication box,
 # the host indicator, search and Hop in on Glide's card. Writes
 # OUTDIR/checks-<mode>-<posture>.json (every check must be ok),
