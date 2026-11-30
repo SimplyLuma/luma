@@ -161,6 +161,9 @@ done
 %changelog
 * Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.4
 - Spotify Connect bridge (librespot).
+- Bridge unit: bind the Wayland, PipeWire and pulse sockets and the receiver
+  settings back in under ProtectHome=tmpfs; runtime directory for state.
+- DLNA: GSettings in memory; provenance review.
 - Drop the AirPlay bridge: UxPlay embeds FairPlay key material extracted from
   Apple software.
 

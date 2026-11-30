@@ -76,6 +76,29 @@ class BridgeArgsTest(unittest.TestCase):
             self.assertEqual(argv[:2], ["/usr/bin/rygel", "--config"])
             self.assertTrue(Path(argv[2]).is_file())
 
+    def test_dlna_environment_isolated(self):
+        s = load("[receiver]\nroom-mode=true\n")
+        env = dlna.environment(s, policy.decide("dlna", s), Path("/state/dlna"))
+        self.assertEqual(env["GSETTINGS_BACKEND"], "memory")
+        self.assertEqual(env["XDG_CONFIG_HOME"], "/state/dlna/config")
+
+
+class UnitTest(unittest.TestCase):
+    UNIT = Path(__file__).resolve().parents[1] / "data" / "systemd" / "luma-beam-in@.service"
+
+    def test_sandbox_keeps_display_audio_settings(self):
+        # ProtectHome=tmpfs empties /run/user and home: the unit binds back only
+        # the display and audio sockets, the receiver settings and its own
+        # runtime directory.
+        text = self.UNIT.read_text()
+        self.assertIn("ProtectHome=tmpfs", text)
+        self.assertIn("BindReadOnlyPaths=-%t/wayland-0 -%t/pipewire-0", text)
+        self.assertIn("BindPaths=-%t/pulse", text)
+        self.assertIn("BindReadOnlyPaths=-%h/.config/luma/beam", text)
+        self.assertIn("RuntimeDirectory=luma-beam-in", text)
+        self.assertIn("UnsetEnvironment=DBUS_SESSION_BUS_ADDRESS", text)
+        self.assertNotIn("%t/bus", text.split("InaccessiblePaths=")[0])
+
 
 if __name__ == "__main__":
     unittest.main()
