@@ -150,6 +150,7 @@ async fn beam(conn: &zbus::Connection, args: &[String]) -> Result<(), String> {
         }
         "cast" => {
             // cast <screen> <mode> [route|-] [key=value ...]: true/false are booleans, digits u32, else strings.
+            // `code` is always a string: room codes are digits and may start with 0.
             let mut o = HashMap::new();
             if let Some(route) = args.get(3).filter(|r| r.as_str() != "-" && !r.contains('=')) {
                 o.insert("route".to_string(), OwnedValue::from(zbus::zvariant::Str::from(route.clone())));
@@ -157,6 +158,7 @@ async fn beam(conn: &zbus::Connection, args: &[String]) -> Result<(), String> {
             for kv in args.iter().skip(3) {
                 let Some((k, v)) = kv.split_once('=') else { continue };
                 let v = match v {
+                    s if k == "code" => OwnedValue::from(zbus::zvariant::Str::from(s.to_string())),
                     "true" => OwnedValue::from(true),
                     "false" => OwnedValue::from(false),
                     n if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => OwnedValue::from(n.parse::<u32>().map_err(|x| x.to_string())?),
