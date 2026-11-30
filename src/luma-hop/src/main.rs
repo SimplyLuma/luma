@@ -9,6 +9,8 @@ mod auth;
 mod grd;
 mod host;
 mod keys;
+mod netwatch;
+mod offer;
 mod peers;
 mod proto;
 mod service;
@@ -78,8 +80,9 @@ async fn daemon() -> i32 {
     if let Err(e) = bus.request_name(service::NAME).await { eprintln!("luma-hop: {} is taken: {e}", service::NAME); return 1; }
     tokio::spawn(service::pump(bus.clone(), rx));
     tokio::spawn(service::watch_stop(bus.clone(), state.clone()));
+    let reload = Arc::new(tokio::sync::Notify::new());
     {
-        let (bus, dir) = (bus.clone(), dir.clone());
+        let (bus, dir, reload) = (bus.clone(), dir.clone(), reload.clone());
         tokio::spawn(async move {
             use futures_util::StreamExt;
             let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.projectluma.ConnectSync1")
@@ -87,7 +90,10 @@ async fn daemon() -> i32 {
             let Ok(mut s) = zbus::MessageStream::for_match_rule(rule, &bus, None).await else { return };
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
             loop {
-                tokio::select! { _ = s.next() => {}, _ = tick.tick() => {} }
+                tokio::select! {
+                    _ = s.next() => {}, _ = tick.tick() => {},
+                    _ = reload.notified() => eprintln!("luma-hop: a device with a key not on the list tried to connect: reading the list again"),
+                }
                 let before = dir.list();
                 dir.refresh(Some(&bus)).await;
                 if dir.list() != before {
@@ -109,14 +115,24 @@ async fn daemon() -> i32 {
         Err(e) => { eprintln!("luma-hop: RDP host: {e}"); grd::stop().await; return 1; }
     }
     let listener = match transport::listen(transport::PORT).await { Ok(l) => l, Err(e) => { eprintln!("luma-hop: listen: {e}"); grd::stop().await; return 1; } };
-    publish(&bus, &key).await;
+    let offering = tokio::spawn({
+        let (bus, public) = (bus.clone(), key.public.to_vec());
+        let said = Arc::new(std::sync::Mutex::new(String::new()));
+        offer::keep(move || {
+            let (bus, public, said) = (bus.clone(), public.clone(), said.clone());
+            async move {
+                let now = publish(&bus, public).await;
+                let mut said = said.lock().unwrap();
+                if now != "unchanged" && *said != now { eprintln!("luma-hop: offer: {now}"); *said = now; }
+            }
+        }, offer::address_changes())
+    });
     if let Ok(i) = bus.object_server().interface::<_, service::Hop>(service::PATH).await {
         i.get_mut().await.listening = true;
         let _ = i.get().await.listening_changed(i.signal_emitter()).await;
     }
     eprintln!("luma-hop: listening on port {} with key {}", transport::PORT, peers::hex(&key.public));
-    let d2 = dir.clone();
-    let acceptor = tokio_rustls::TlsAcceptor::from(tls::server(&key, Arc::new(move |k| d2.by_key(k).is_some())));
+    let acceptor = tokio_rustls::TlsAcceptor::from(tls::server(&key, Arc::new(dir.admit(reload.clone()))));
     let mut off = Box::pin(wait_disallowed());
     let code = loop {
         tokio::select! {
@@ -141,15 +157,20 @@ async fn daemon() -> i32 {
             }
         }
     };
+    offering.abort();
     for s in state.list() { state.stop(&s.id); }
     withdraw(&bus).await;
     grd::stop().await;
     code
 }
 
-async fn publish(bus: &zbus::Connection, key: &keys::DeviceKey) {
-    let _ = bus.call_method(Some("org.projectluma.ConnectSync1"), "/org/projectluma/ConnectSync1", Some("org.projectluma.ConnectSync1"),
-                            "PublishHopOffer", &(transport::PORT as u32, key.public.to_vec())).await;
+/// Connect Sync's answer ("unchanged" when it had nothing new to write), or the error.
+async fn publish(bus: &zbus::Connection, public: Vec<u8>) -> String {
+    match bus.call_method(Some("org.projectluma.ConnectSync1"), "/org/projectluma/ConnectSync1", Some("org.projectluma.ConnectSync1"),
+                          "PublishHopOffer", &(transport::PORT as u32, public)).await {
+        Ok(reply) => reply.body().deserialize::<String>().unwrap_or_else(|e| e.to_string()),
+        Err(e) => e.to_string(),
+    }
 }
 async fn withdraw(bus: &zbus::Connection) {
     let _ = bus.call_method(Some("org.projectluma.ConnectSync1"), "/org/projectluma/ConnectSync1", Some("org.projectluma.ConnectSync1"),

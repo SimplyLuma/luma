@@ -1225,6 +1225,20 @@ for the shadow underneath; with it gone they take the kit's values again
 `shell_material.*.fill_dark` in `config/shared/design-tokens.d/shell-materials.json`
 by `tests/unit/test_shell_material_fill.py`).
 
+`0422-glide-controlled-device-hides-the-pointer-it-left.patch` (ADR-063, on
+0413): only the controlling device hid its pointer (state `away`). On the
+controlled device the pointer luma-glide injects stayed drawn where it left
+after the pointer crossed back, a held Esc, Stop or the fail-safe: the
+session stays `controlled` there and nothing inhibited the cursor.
+`js/ui/lumaGlidePointer.js` (`PointerPolicy`, no gi imports) holds the rule
+for both ends, the device that does not have the pointer hides it: on
+`Crossed` `out` while `controlled` the Shell inhibits cursor visibility until
+`Crossed` `in` or `home`, or until this device's own pointer moves
+(`MetaCursorTracker::position-invalidated` to a new position more than
+150 ms after `out`, so Glide's last injected move does not count), also after
+the session ends. A lock or luma-glide leaving the bus shows it at once. The
+same module runs on desktops, phones and TVs. Tested by
+`tests/gnome-shell/glide-pointer-policy.js` in `%check`.
 `0423-hop-devices-auth-and-host-indicator.patch` (Hop, working name): the
 Shell's part of opening the screen of one of the person's own devices
 (luma-hop, `org.projectluma.Hop1`, docs/hop/api.md and docs/hop/shell.md).
