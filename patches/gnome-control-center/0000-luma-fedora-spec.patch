@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,148 @@
+@@ -28,14 +28,149 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -137,6 +137,7 @@
 +Patch1119:      0120-lumaui-sync-hop-group.patch
 +Patch1120:      0121-lumaui-displays-beam-page.patch
 +Patch1121:      0122-lumaui-nearby-page.patch
++Patch1122:      0123-lumaui-panel-deeper-stays.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.150
@@ -150,7 +151,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +219,14 @@
+@@ -85,6 +220,14 @@
  %endif
  
  # Versioned library deps
@@ -165,7 +166,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -170,16 +312,10 @@
+@@ -170,16 +313,10 @@
  
  %build
  %meson \
@@ -184,7 +185,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +336,56 @@
+@@ -200,6 +337,56 @@
  
  %find_lang %{name} --all-name --with-gnome
  

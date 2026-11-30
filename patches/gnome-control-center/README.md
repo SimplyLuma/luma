@@ -546,3 +546,9 @@ and `nearby-blocked` (`cc-luma-view-nearby.c`), listed after Bluetooth while
 and bridges are `org.projectluma.nearby` `save-folder` (s), `bridges` (b) and
 `experimental-bridges` (b); their rows stay hidden until a package ships that
 schema. Conform: `settings-nearby`.
+
+`0123-lumaui-panel-deeper-stays.patch`: a page shown as its GNOME panel while
+its owners report still becomes the LumaUI page (`model_changed`), except when
+the panel was opened with parameters (`gnome-control-center system datetime`)
+or shows a subpage past the one Settings opened it on (pushed by the panel or
+the person). Test: `/settings/window/panel-deeper-stays`.
