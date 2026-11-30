@@ -301,6 +301,14 @@
         "src/luma-openh264/",
         "packaging/rpm/luma-openh264.spec"
       ]
+    },
+    "hop": {
+      "recipe": "scripts/packages/build-luma-hop.sh",
+      "paths": [
+        "src/luma-hop/",
+        "packaging/rpm/luma-hop.spec",
+        "scripts/packages/build-luma-hop-source.sh"
+      ]
     }
   }
 }

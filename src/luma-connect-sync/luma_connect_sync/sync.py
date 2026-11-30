@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import apps, apps_used, appdata, camera, clipboard, glide, passwords, portal_secrets, profile, sessions, settings_sync, wifi
+from . import apps, apps_used, appdata, camera, clipboard, glide, hop, passwords, portal_secrets, profile, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -134,6 +134,7 @@ class Sync:
                                              enabled=self.clipboard_on)
         self.cameras = camera.Cameras(self.engine, self.account, self.local, registration.device, self.devices, self.keystore)
         self.glide = glide.Glide(self.engine, self.account, registration.device, self.devices)
+        self.hop = hop.Hop(self.engine, self.account, registration.device, self.devices)
         self.system_settings = settings_sync.SystemSettings(self.engine, self.local, registration.device, self.device_class)
         self.wifi = wifi.Wifi(self.engine, self.local, registration.device)
         self.passwords = passwords.Passwords(self.engine, self.local, registration.device, self.device_class)
@@ -381,6 +382,9 @@ class Sync:
         glide_zone = self.engine.zone_id(glide.ZONE)
         if self._listing is not None and listing.get(glide_zone) != self._listing.get(glide_zone):
             self.emit("GlidePeersChanged")     # luma-glide reads the offers itself (GlidePeers)
+        hop_zone = self.engine.zone_id(hop.ZONE)
+        if self._listing is not None and listing.get(hop_zone) != self._listing.get(hop_zone):
+            self.emit("HopPeersChanged")       # luma-hop reads the offers itself (HopPeers)
         self.engine.listing_fresh = True
         try:
             self.sessions.refresh()
@@ -406,7 +410,7 @@ class Sync:
             return False
         if self._listing is None:
             return False                    # the first cycle of this process looks at everything
-        light = {self.engine.zone_id(sessions.ZONE), self.engine.zone_id(glide.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
+        light = {self.engine.zone_id(sessions.ZONE), self.engine.zone_id(glide.ZONE), self.engine.zone_id(hop.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
                                                        for k in ("shared", *settings_sync.CLASSES, *settings_sync.DOCK_GROUPS)}
         changed = {zone for zone, seq in self._listed().items() if self._listing.get(zone) != seq}
         changed |= set(self._listing) - set(self._listed())
