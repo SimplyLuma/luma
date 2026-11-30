@@ -12,7 +12,8 @@
 #   OVERLAY=dir run.sh OUTDIR         G_RESOURCE_OVERLAYS root (js/ui, data/theme,
 #                                     data/icons) instead of the installed Shell
 #   THUMBS=dir run.sh OUTDIR          life-hero-writing.jpg, life-sync-terrace.jpg,
-#                                     life-ari-street.jpg as the offer's thumbnails
+#                                     life-ari-street.jpg as the offer's thumbnails,
+#                                     at the card's display size (thumbs.py)
 #   BACKDROPS=dir run.sh OUTDIR       prism.png, meadow.png (Design Center wallpapers/)
 #                                     and dell-desk.jpg (mockups/hop/img/): the
 #                                     pictures the reference draws each surface over,
