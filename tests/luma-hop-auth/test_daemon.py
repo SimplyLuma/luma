@@ -5,6 +5,7 @@ import pwd
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 from luma_hop_auth import daemon
 
@@ -57,9 +58,9 @@ class DaemonTest(unittest.TestCase):
         d.owner = lambda: (me.pw_name, me.pw_uid)
         return d
 
-    def verify(self, d, password, device="mac", connection="c1", pid=None):
+    def verify(self, d, password, device="mac", connection="c1", pid=None, **extra):
         header, secret = daemon.parse_request(request("verify", password.encode(), device=device, name="Mac",
-                                                      connection=connection, route="local"))
+                                                      connection=connection, route="local", **extra))
         return dict(line.split("=", 1) for line in d.handle(header, secret, pid).decode().splitlines())
 
     def tearDown(self):
@@ -68,7 +69,8 @@ class DaemonTest(unittest.TestCase):
 
     def test_locked_target_unlocks_and_relocks(self):
         d = self.make("locked")
-        self.assertEqual(self.verify(d, CANARY), {"result": "ok", "action": "unlocked", "presence": "unattended"})
+        self.assertEqual(self.verify(d, CANARY), {"result": "ok", "action": "unlocked", "presence": "unattended",
+                                                 "approval": "none"})
         self.assertEqual(self.target.calls, ["unlock"])
         last = json.load(open(os.path.join(self.tmp.name, "run", "last-sign-in")))
         self.assertEqual((last["name"], last["action"]), ("Mac", "unlocked"))
@@ -82,7 +84,8 @@ class DaemonTest(unittest.TestCase):
         self.target.lock_result = "signed-out"
         header, secret = daemon.parse_request(request("end", connection="c1"))
         self.assertIn(b"locked=1", d.handle(header, secret))
-        audit = [json.loads(line) for line in open(os.path.join(self.tmp.name, "log", "audit.jsonl"))]
+        with open(os.path.join(self.tmp.name, "log", "audit.jsonl")) as log:
+            audit = [json.loads(line) for line in log]
         self.assertEqual(audit[-1]["result"], "signed-out")
 
     def test_host_exit_without_end_relocks(self):
@@ -98,7 +101,8 @@ class DaemonTest(unittest.TestCase):
             context.iteration(True)
         self.assertNotIn("c1", d.connections)
         self.assertEqual(self.target.calls, ["unlock", "lock"])
-        audit = [json.loads(line) for line in open(os.path.join(self.tmp.name, "log", "audit.jsonl"))]
+        with open(os.path.join(self.tmp.name, "log", "audit.jsonl")) as log:
+            audit = [json.loads(line) for line in log]
         self.assertEqual((audit[-1]["result"], audit[-1]["detail"]), ("locked", "by host exit"))
 
     def test_end_drops_the_host_watch(self):
@@ -128,9 +132,63 @@ class DaemonTest(unittest.TestCase):
         self.assertEqual(self.verify(d, CANARY)["action"], "signed-in")
         self.assertEqual(self.target.calls[0][2], CANARY.encode())
 
-    def test_attended_target_needs_approval(self):
+    def test_attended_target_asks_unverified_peer(self):
+        # A peer the host only knows from its hand-written list (no peer= or peer=listed) still needs approval
+        # (A-1), and A-3 caps the prompts.
         d = self.make("attended")
-        self.assertEqual(self.verify(d, CANARY)["presence"], "attended")
+        reply = self.verify(d, CANARY)
+        self.assertEqual((reply["presence"], reply["approval"]), ("attended", "ask"))
+        for i in range(2):
+            self.assertEqual(self.verify(d, CANARY, connection=f"l{i}", peer="listed")["approval"], "ask")
+        self.assertEqual(self.verify(d, CANARY, connection="l9", peer="listed")["result"], "approval-limit")
+
+    def test_own_device_comes_in_unattended(self):
+        # A-1 (owner decision 2026-11-30): an account member on the right password is never asked about,
+        # someone at the target or not, and no approval prompt is counted against A-3.
+        d = self.make("attended")
+        for i in range(5):
+            reply = self.verify(d, CANARY, connection=f"m{i}", peer="member")
+            self.assertEqual(reply, {"result": "ok", "action": "none", "presence": "attended", "approval": "none"})
+        self.assertEqual(d.state.devices["mac"].approvals if "mac" in d.state.devices else [], [])
+        with open(os.path.join(self.tmp.name, "log", "audit.jsonl")) as log:
+            audit = [json.loads(line) for line in log]
+        self.assertEqual(audit[-1]["detail"], "peer=member approval=none")
+
+    def test_own_device_unlocks_and_signs_in_without_approval(self):
+        for state, action in (("locked", "unlocked"), ("signed-out", "signed-in"), ("active", "none")):
+            d = self.make(state)
+            reply = self.verify(d, CANARY, peer="member")
+            self.assertEqual((reply["result"], reply["action"], reply["approval"]), ("ok", action, "none"), state)
+            header, secret = daemon.parse_request(request("end", connection="c1"))
+            d.handle(header, secret)
+            if action != "none":
+                self.assertEqual(self.target.calls[-1], "lock", state)
+            self.tmp.cleanup()
+
+    def test_own_device_lockout_unchanged(self):
+        d = self.make("attended")
+        results = [self.verify(d, "nope", connection=f"c{i}", peer="member")["result"] for i in range(6)]
+        self.assertEqual(results, ["wrong"] * 4 + ["locked-out", "locked-out"])
+        self.assertEqual(self.verify(d, CANARY, connection="c9", peer="member")["result"], "locked-out")
+
+    def test_ask_own_devices_setting(self):
+        d = self.make("attended")
+        d.set_ask_own_devices(True)
+        self.assertEqual(self.verify(d, CANARY, peer="member")["approval"], "ask")
+        with open(os.path.join(self.tmp.name, "state", "config.json")) as config:
+            stored = json.load(config)
+        self.assertTrue(stored["ask_own_devices"])
+        # Turning Hop on again keeps the choice.
+        fake = pwd.struct_passwd(("hopper", "x", 1000, 1000, "", "/home/hopper", "/bin/sh"))
+        with unittest.mock.patch.object(daemon.pwd, "getpwuid", return_value=fake):
+            d.set_enabled(True, 1000)
+        self.assertTrue(d.config["ask_own_devices"])
+        d.set_ask_own_devices(False)
+        self.assertEqual(self.verify(d, CANARY, connection="c2", peer="member")["approval"], "none")
+
+    def test_bad_peer_refused(self):
+        d = self.make("attended")
+        self.assertEqual(self.verify(d, CANARY, peer="stranger")["result"], "error")
 
     def test_wrong_password_never_logged_and_locks_out(self):
         d = self.make("locked")

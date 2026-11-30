@@ -8,15 +8,18 @@ Luma Hop lets the account's other devices view and control this one
 Sync page gets a Hop group beside Continue on member devices: "Allow my
 devices to Hop in" (org.projectluma.HopAuth1.SetEnabled; turning it on
 asks for the administrator's password through polkit, turning it off does
-not), "Paused after many wrong passwords" with Resume when luma-hop-auth
+not), "Ask before letting my devices in" (HopAuth1.SetAskOwnDevices; off by
+default, so the account's devices come in on the password alone; on, someone
+using this computer allows or denies each one; turning it off needs the
+administrator's password), "Paused after many wrong passwords" with Resume when luma-hop-auth
 paused Hop, and one row per device viewing now with its route and Stop.
-The fixture keeps CFSYNC.hop {enabled, paused, sessions}.
+The fixture keeps CFSYNC.hop {enabled, ask, paused, sessions}.
 ---
 diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
 index cf4fcba..b98543c 100644
 --- a/shell/cc-luma-view-sync.c
 +++ b/shell/cc-luma-view-sync.c
-@@ -2263,6 +2263,189 @@ continue_group (View *v, JsonObject *sync)
+@@ -2263,6 +2263,214 @@ continue_group (View *v, JsonObject *sync)
    gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), note);
  }
  
@@ -24,10 +27,10 @@ index cf4fcba..b98543c 100644
 + * control this one. Device-local and off by default. Live state is luma-hop-auth's
 + * (org.projectluma.HopAuth1 on the system bus); turning it on asks for the administrator's
 + * password there (polkit org.projectluma.hop.enable), turning it off and Stop do not.
-+ * The fixture keeps CFSYNC.hop {enabled, paused, sessions: [{id, name, route}]}. */
++ * The fixture keeps CFSYNC.hop {enabled, ask, paused, sessions: [{id, name, route}]}. */
 +#define HOP_NAME "org.projectluma.HopAuth1"
 +#define HOP_PATH "/org/projectluma/HopAuth1"
-+#define HOP_NOTE "Each time, your device asks for this computer's password, and this computer shows who is viewing with Stop."
++#define HOP_NOTE "Each time, your device asks for this computer's password. It works when nobody is here, locked or signed out. This computer shows who is viewing, with Stop."
 +
 +static JsonObject *
 +hop_fixture (View *v)
@@ -57,7 +60,8 @@ index cf4fcba..b98543c 100644
 +hop_flag (View *v, const char *key)
 +{
 +  if (!live (v)) return flag (hop_fixture (v), key, FALSE);
-+  g_autoptr (GVariant) value = hop_property (g_str_equal (key, "enabled") ? "Enabled" : "Paused");
++  g_autoptr (GVariant) value = hop_property (g_str_equal (key, "enabled") ? "Enabled"
++                                            : g_str_equal (key, "ask") ? "AskOwnDevices" : "Paused");
 +  return value && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean (value);
 +}
 +
@@ -96,6 +100,20 @@ index cf4fcba..b98543c 100644
 +      return;
 +    }
 +  hop_call (row, "SetEnabled", g_variant_new ("(b)", on));
++}
++
++/* A-1: off (the default), your own devices come in on the password alone; on, someone using this
++ * computer allows or denies each one. Turning it off asks for the administrator's password. */
++static void
++flip_hop_ask (View *v, GtkWidget *row, gboolean on)
++{
++  if (!live (v))
++    {
++      json_object_set_boolean_member (hop_fixture (v), "ask", on);
++      cc_luma_view_queue_refresh (v);
++      return;
++    }
++  hop_call (row, "SetAskOwnDevices", g_variant_new ("(b)", on));
 +}
 +
 +static void
@@ -168,6 +186,16 @@ index cf4fcba..b98543c 100644
 +  custom_row (card, cf_lead_icon ("monitor-up"), t, sub_label (line), g_object_get_data (G_OBJECT (button), "cf-switch"),
 +              button);
 +  if (!on) return;
++  gboolean ask = hop_flag (v, "ask");
++  const char *ask_title = "Ask before letting my devices in";
++  GtkWidget *ask_button = switch_button (ask_title, ask, flip_hop_ask, "cs-hop-ask");
++  GtkWidget *ask_t = wrap (cf_text (ask_title, "cf-title"));
++  luma_ui_apply_type (ask_t, "row-title");
++  g_autofree char *ask_line = ask ? g_strdup_printf ("When someone is using this %s, they allow or deny each one",
++                                                     device_name (sync))
++                                  : g_strdup ("Off: the right password is enough, even with nobody here");
++  custom_row (card, cf_lead_icon ("hand"), ask_t, sub_label (ask_line),
++              g_object_get_data (G_OBJECT (ask_button), "cf-switch"), ask_button);
 +  if (hop_flag (v, "paused"))
 +    {
 +      GtkWidget *resume = cf_button ("Resume", "fill", TRUE);
@@ -206,7 +234,7 @@ index cf4fcba..b98543c 100644
  /* Fixture capture of the hero states (LUMA_SETTINGS_SYNC_STATE=on|off|waiting|removed|newkey, LUMA_SETTINGS_SYNC_HELD=N):
   * the fixture's own CFSYNC, changed once. */
  static void
-@@ -2337,6 +2520,8 @@ cc_luma_view_sync_render (View *v)
+@@ -2337,6 +2545,8 @@ cc_luma_view_sync_render (View *v)
      }
    /* Between What syncs and App data: device-local, so on every member device. */
    if (member (st)) continue_group (v, sync);

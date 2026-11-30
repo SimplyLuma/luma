@@ -524,9 +524,13 @@ Connect Sync the group is left out; fixtures carry no dock keys.
 group after Continue on member devices (docs/hop/security.md): "Allow my
 devices to Hop in" (`org.projectluma.HopAuth1.SetEnabled` on the system bus;
 polkit asks for the administrator's password to turn it on, not to turn it
-off), "Paused after many wrong passwords" with Resume, and one row per device
-viewing now with its route and Stop. Without luma-hop-auth the switch shows
-off. Fixtures: `CFSYNC.hop {enabled, paused, sessions: [{id, name, route}]}`.
+off), "Ask before letting my devices in" (`SetAskOwnDevices`, off by default:
+the account's own devices come in on the password alone, security.md A-1; on,
+someone using the computer allows or denies each one; turning it off needs the
+administrator's password), "Paused after many wrong passwords" with Resume, and
+one row per device viewing now with its route and Stop. Without luma-hop-auth
+the switch shows off. Fixtures: `CFSYNC.hop {enabled, ask, paused, sessions:
+[{id, name, route}]}`.
 
 `0121-lumaui-displays-beam-page.patch`: Settings › Displays › Beam (ADR-060),
 the page `display-beam` (`cc-luma-view-beam.c`) and the live adapter `beam`

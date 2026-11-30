@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The host side: accept a tunnel from one of the account's devices, prove the person (this account's password
-//! through luma-hop-auth on every connection, then approval here as well when someone is at this device; security.md
-//! P-1, A-1), then hand the tunnel to grd. Lockout and pause are luma-hop-auth's (L-1).
+//! through luma-hop-auth on every connection, security.md P-1), then hand the tunnel to grd. The account's own
+//! devices come in on the password alone, unattended; luma-hop-auth says when someone at this device must approve
+//! as well (a peer that is not a verified member, or the owner chose to be asked; A-1). Lockout and pause are
+//! luma-hop-auth's (L-1). The session is always visible here with a Stop (V-1, the shell's indicator).
 use crate::proto::{recv, send, Msg};
 use crate::transport::Route;
 use std::collections::HashMap;
@@ -74,6 +76,16 @@ pub fn user_name() -> String {
     }
 }
 
+/// After `result=ok`: does someone at this device have to allow it too? luma-hop-auth decides (`approval=ask|none`);
+/// a reply without `approval` (an older luma-hop-auth) falls back to asking whenever someone is here.
+fn needs_approval(reply: &crate::auth::Reply) -> bool {
+    match reply.get("approval").map(String::as_str) {
+        Some("none") => false,
+        Some(_) => true,
+        None => reply.get("presence").map(String::as_str) != Some("unattended"),
+    }
+}
+
 /// One incoming tunnel, already TLS-authenticated as `peer`.
 pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send>(
     state: Arc<State>, peer: crate::peers::Peer, route: Route,
@@ -81,7 +93,8 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
     let mut io = tokio::io::BufReader::new(tls);
     let dev = peer.device.clone();
     let id = session_id();
-    let ids = crate::auth::Ids { device: &dev, name: &peer.name, connection: &id, route: route.as_str() };
+    let ids = crate::auth::Ids { device: &dev, name: &peer.name, connection: &id, route: route.as_str(),
+                                 peer: if peer.member { "member" } else { "listed" } };
     // One Hop session per target at a time (A-2).
     let Ok(_guard) = state.busy.try_lock() else {
         crate::auth::audit("tunnel-refused", &ids, "busy").await;
@@ -105,7 +118,7 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
         };
         send(&mut io, &Msg::Auth { method: "password".into(), user: user.clone(), target: target.into() }).await?;
         let mut tries = 0;
-        let presence = loop {
+        let approval = loop {
             let Msg::Password { password } = tokio::time::timeout(Duration::from_secs(120), recv(&mut io)).await
                 .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?? else { return Ok(Err("closed")) };
             let reply = match crate::auth::verify(&ids, password).await {
@@ -113,7 +126,7 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
                 Err(e) => { audit(&format!("{}: luma-hop-auth unavailable: {e}", peer.name)); return Ok(Err("auth-failed")); }
             };
             match reply.get("result").map(String::as_str).unwrap_or("error") {
-                "ok" => { verified = true; break reply.get("presence").cloned().unwrap_or_default(); }
+                "ok" => { verified = true; break needs_approval(&reply); }
                 "wrong" => {
                     tries += 1;
                     if tries >= ATTEMPTS_PER_CONNECTION { return Ok(Err("auth-failed")); }
@@ -126,8 +139,8 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
                 _ => return Ok(Err("auth-failed")),
             }
         };
-        // Someone is at this device: they allow it as well (A-1), default Deny after 30 s.
-        if presence == "attended" {
+        // luma-hop-auth wants someone at this device to allow it as well (A-1), default Deny after 30 s.
+        if approval {
             state.update(&id, |s| s.state = "awaiting-approval");
             send(&mut io, &Msg::Auth { method: "approval".into(), user: user.clone(), target: String::new() }).await?;
             let (tx, rx) = oneshot::channel();
@@ -204,6 +217,13 @@ mod tests {
     /// A stand-in luma-hop-auth on a SOCK_SEQPACKET socket: `op=state` says `attended`, each `op=verify` takes the
     /// next verdict, everything else is ok. Returns the ops it saw, in order.
     fn fake_auth(verdicts: Vec<&'static str>) -> (std::path::PathBuf, Arc<StdMutex<Vec<String>>>) {
+        fake_auth_with("attended", "result=ok\naction=none\npresence=attended\n", verdicts)
+    }
+
+    /// As `fake_auth`, with the target state luma-hop-auth reports and its reply to a right password. Verify lines
+    /// in the log carry the `peer=` header the host sent.
+    fn fake_auth_with(target: &'static str, ok: &'static str, verdicts: Vec<&'static str>)
+        -> (std::path::PathBuf, Arc<StdMutex<Vec<String>>>) {
         let dir = std::env::temp_dir().join(format!("hop-host-test-{}-{}", std::process::id(), session_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("auth.sock");
@@ -230,12 +250,14 @@ mod tests {
                 let op = header.lines().find_map(|l| l.strip_prefix("op=")).unwrap_or("").to_string();
                 let event = header.lines().find_map(|l| l.strip_prefix("event=")).map(|e| format!(":{e}")).unwrap_or_default();
                 let reply = match op.as_str() {
-                    "state" => "result=ok\ntarget=attended\n".to_string(),
+                    "state" => format!("result=ok\ntarget={target}\n"),
                     "verify" => {
                         let secret = text.split_once("\n\n").map(|x| x.1).unwrap_or("");
+                        let peer = header.lines().find_map(|l| l.strip_prefix("peer=")).unwrap_or("");
                         log.lock().unwrap().push(format!("verify:{secret}"));
+                        log.lock().unwrap().push(format!("peer:{peer}"));
                         match verdicts.next().unwrap_or("error") {
-                            "ok" => "result=ok\naction=none\npresence=attended\n".into(),
+                            "ok" => ok.into(),
                             v => format!("result={v}\nretry-after=900\n"),
                         }
                     }
@@ -249,7 +271,40 @@ mod tests {
     }
 
     fn peer() -> crate::peers::Peer {
-        crate::peers::Peer { device: "dev1".into(), name: "Viewer".into(), class: String::new(), addrs: vec![], key: [7; 32], same_network: true }
+        crate::peers::Peer { device: "dev1".into(), name: "Viewer".into(), class: String::new(), addrs: vec![], key: [7; 32],
+                             same_network: true, member: false }
+    }
+    fn own_device() -> crate::peers::Peer { crate::peers::Peer { member: true, ..peer() } }
+
+    /// A stand-in grd: `grdctl` on PATH that accepts the session credentials, and the RDP socket in
+    /// $XDG_RUNTIME_DIR/luma-hop that echoes what it gets. Call with TEST_SOCKET held (it sets process env).
+    fn fake_grd() -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("hop-grd-test-{}-{}", std::process::id(), session_id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::create_dir_all(dir.join("run/luma-hop")).unwrap();
+        let grdctl = dir.join("bin/grdctl");
+        std::fs::write(&grdctl, "#!/bin/sh\ncat >/dev/null\nexit 0\n").unwrap();
+        std::fs::set_permissions(&grdctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("PATH", format!("{}:{}", dir.join("bin").display(), std::env::var("PATH").unwrap_or_default()));
+        std::env::set_var("XDG_RUNTIME_DIR", dir.join("run"));
+        let listener = std::os::unix::net::UnixListener::bind(dir.join("run/luma-hop/rdp.sock")).unwrap();
+        std::thread::spawn(move || {
+            for c in listener.incoming() {
+                let Ok(mut c) = c else { return };
+                std::thread::spawn(move || { let mut r = c.try_clone().unwrap(); let _ = std::io::copy(&mut r, &mut c); });
+            }
+        });
+        dir
+    }
+
+    /// The viewer side up to the password: Hello, the password request, the password.
+    async fn hello_and_password<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(v: &mut tokio::io::BufReader<S>, pw: &str) -> String {
+        send(v, &Msg::Hello { v: 1, name: "Viewer".into() }).await.unwrap();
+        let Msg::Auth { method, target, .. } = recv(v).await.unwrap() else { panic!("no password request") };
+        assert_eq!(method, "password");
+        send(v, &Msg::Password { password: pw.into() }).await.unwrap();
+        target
     }
 
     async fn approval_sender(state: &State, id_wait: Duration) -> Option<oneshot::Sender<bool>> {
@@ -293,7 +348,8 @@ mod tests {
         assert!(state.list().is_empty());
     }
 
-    /// L-1 (H4-4): luma-hop-auth's lockout is final for the connection; the host keeps no count of its own.
+    /// L-1 (H4-4): luma-hop-auth's lockout is final for the connection; the host keeps no count of its own. The
+    /// account's own devices, which skip approval, are locked out the same way.
     #[tokio::test]
     async fn locked_out_ends_without_approval_or_rdp() {
         let _env = crate::auth::TEST_SOCKET.lock().await;
@@ -301,7 +357,7 @@ mod tests {
         std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
         let state = Arc::new(State::default());
         let (viewer, host) = tokio::io::duplex(1 << 16);
-        let task = tokio::spawn(serve(state.clone(), peer(), Route::Direct, host, None));
+        let task = tokio::spawn(serve(state.clone(), own_device(), Route::Direct, host, None));
         let mut v = tokio::io::BufReader::new(viewer);
         send(&mut v, &Msg::Hello { v: 1, name: "Viewer".into() }).await.unwrap();
         let _ = recv(&mut v).await.unwrap();
@@ -310,5 +366,95 @@ mod tests {
         task.await.unwrap();
         let ops = seen.lock().unwrap().clone();
         assert!(!ops.iter().any(|o| o.contains("approval") || o == "end"), "{ops:?}");
+    }
+    /// A-1 (owner decision 2026-11-30): one of the account's own devices with the right password comes in with
+    /// nobody at this device answering anything, even when someone is here. The session is listed (the shell's
+    /// indicator and resident notification read Sessions, V-1), Stop here ends it, and luma-hop-auth relocks.
+    #[tokio::test]
+    async fn own_device_comes_in_unattended_and_stop_ends_it() {
+        let _env = crate::auth::TEST_SOCKET.lock().await;
+        let (path, seen) = fake_auth_with("attended", "result=ok\naction=none\npresence=attended\napproval=none\n", vec!["ok"]);
+        std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
+        let _grd = fake_grd();
+        let state = Arc::new(State::default());
+        *state.cert_sha256.lock().unwrap() = "ab".repeat(32);
+        let (viewer, host) = tokio::io::duplex(1 << 16);
+        let task = tokio::spawn(serve(state.clone(), own_device(), Route::Local, host, None));
+        let mut v = tokio::io::BufReader::new(viewer);
+        hello_and_password(&mut v, "right").await;
+        // Straight to RDP: no approval message, no approval request on the bus.
+        let Msg::Ready { rdp_user, rdp_password, cert_sha256 } = recv(&mut v).await.unwrap() else { panic!("not ready") };
+        assert!(rdp_user.starts_with("hop-") && rdp_password.len() >= 24 && cert_sha256 == "ab".repeat(32));
+        assert!(state.approvals.lock().unwrap().is_empty());
+        // The tunnel now carries RDP to grd.
+        v.get_mut().write_all(b"rdp-bytes").await.unwrap();
+        let mut echo = [0u8; 9];
+        tokio::io::AsyncReadExt::read_exact(&mut v, &mut echo).await.unwrap();
+        assert_eq!(&echo, b"rdp-bytes");
+        let s = state.list();
+        assert_eq!((s.len(), s[0].state, s[0].direction, s[0].name.as_str()), (1, "active", "incoming", "Viewer"));
+        state.stop(&s[0].id);
+        task.await.unwrap();
+        assert!(state.list().is_empty());
+        let ops = seen.lock().unwrap().clone();
+        assert!(ops.contains(&"peer:member".to_string()), "{ops:?}");
+        assert!(!ops.iter().any(|o| o.contains("approval")), "{ops:?}");
+        let at = |op: &str| ops.iter().position(|o| o == op).unwrap_or_else(|| panic!("{op} missing from {ops:?}"));
+        assert!(at("audit:session-start") < at("end") && at("end") < at("audit:session-stop"), "{ops:?}");
+    }
+
+    /// The locked and signed-out targets take the same unattended path: luma-hop-auth unlocks or signs in on the
+    /// right password (S-1, S-2), the host tells the viewer which, and nothing waits for an answer here.
+    #[tokio::test]
+    async fn own_device_into_locked_and_signed_out_targets() {
+        for (target, shown, action) in [("locked", "locked", "unlocked"), ("signed-out", "login", "signed-in")] {
+            let _env = crate::auth::TEST_SOCKET.lock().await;
+            let ok: &'static str = Box::leak(format!("result=ok\naction={action}\npresence=unattended\napproval=none\n").into_boxed_str());
+            let (path, seen) = fake_auth_with(target, ok, vec!["ok"]);
+            std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
+            let _grd = fake_grd();
+            let state = Arc::new(State::default());
+            let (viewer, host) = tokio::io::duplex(1 << 16);
+            let task = tokio::spawn(serve(state.clone(), own_device(), Route::Direct, host, None));
+            let mut v = tokio::io::BufReader::new(viewer);
+            assert_eq!(hello_and_password(&mut v, "right").await, shown);
+            assert!(matches!(recv(&mut v).await.unwrap(), Msg::Ready { .. }), "{target}");
+            drop(v);
+            task.await.unwrap();
+            let ops = seen.lock().unwrap().clone();
+            assert!(ops.contains(&"end".to_string()) && !ops.iter().any(|o| o.contains("approval")), "{target}: {ops:?}");
+        }
+    }
+
+    /// A peer only in peers.json is not a verified account member: luma-hop-auth says `approval=ask` and the host
+    /// asks someone here, as before. An older luma-hop-auth without `approval=` still gets asked when attended.
+    #[tokio::test]
+    async fn non_member_still_needs_approval() {
+        for ok in ["result=ok\naction=none\npresence=attended\napproval=ask\n", "result=ok\naction=none\npresence=attended\n"] {
+            let _env = crate::auth::TEST_SOCKET.lock().await;
+            let (path, seen) = fake_auth_with("attended", ok, vec!["ok"]);
+            std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
+            let state = Arc::new(State::default());
+            let (viewer, host) = tokio::io::duplex(1 << 16);
+            let task = tokio::spawn(serve(state.clone(), peer(), Route::Local, host, None));
+            let mut v = tokio::io::BufReader::new(viewer);
+            hello_and_password(&mut v, "right").await;
+            assert!(matches!(recv(&mut v).await.unwrap(), Msg::Auth { method, .. } if method == "approval"));
+            approval_sender(&state, Duration::from_secs(5)).await.expect("approval asked").send(false).unwrap();
+            assert_eq!(recv(&mut v).await.unwrap(), Msg::End { reason: "denied".into() });
+            task.await.unwrap();
+            assert!(seen.lock().unwrap().contains(&"peer:listed".to_string()));
+        }
+    }
+
+    #[test]
+    fn approval_verdict() {
+        let r = |s: &str| s.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        assert!(!needs_approval(&r("presence=attended\napproval=none")));
+        assert!(needs_approval(&r("presence=unattended\napproval=ask")));
+        assert!(needs_approval(&r("presence=attended")));
+        assert!(!needs_approval(&r("presence=unattended")));
+        assert!(needs_approval(&r("approval=garbage")));
+        assert!(needs_approval(&r("")), "no presence from an old luma-hop-auth: ask");
     }
 }
