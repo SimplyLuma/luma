@@ -10,6 +10,7 @@ mod keys;
 mod net;
 mod pairing;
 mod proto;
+mod secret;
 mod settings;
 mod store;
 mod token;

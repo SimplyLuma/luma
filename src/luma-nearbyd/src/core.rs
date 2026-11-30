@@ -117,7 +117,19 @@ impl Core {
     pub async fn start(notices: mpsc::UnboundedSender<Notice>) -> std::io::Result<Arc<Core>> {
         let dir = store::state_dir();
         std::fs::create_dir_all(&dir)?;
-        let keys = Keys::load_or_create(&dir)?;
+        let backend = if std::env::var_os("LUMA_NEARBY_KEYS_FILE").is_some() {
+            None
+        } else {
+            match crate::secret::SecretService::connect(&dir).await {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    eprintln!("luma-nearbyd: keys stay in {}: {e}", crate::keys::KEYS_FILE);
+                    None
+                }
+            }
+        };
+        let (keys, source) = crate::secret::load(backend.as_ref(), &dir).await?;
+        eprintln!("luma-nearbyd: device keys: {source:?}");
         let trust = TrustStore::load(&dir)?;
         let kind = Kind::detect();
         let (mut settings, settings_path) = Settings::load(&dir, kind)?;

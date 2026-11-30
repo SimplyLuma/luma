@@ -50,6 +50,8 @@ struct Stored {
     contacts_token: String,
 }
 
+pub const KEYS_FILE: &str = "keys.json";
+
 pub struct Keys {
     signing: SigningKey,
     pub mine_token: [u8; 32],
@@ -65,29 +67,58 @@ fn random32() -> [u8; 32] {
 impl Keys {
     /// Load the keys from `dir/keys.json` (0600), creating them on first use.
     pub fn load_or_create(dir: &Path) -> std::io::Result<Keys> {
-        let path = dir.join("keys.json");
-        if let Some(stored) = store::read_json::<Stored>(&path)? {
-            let t = store::unb64_32(&stored.transport);
-            let m = store::unb64_32(&stored.mine_token);
-            let c = store::unb64_32(&stored.contacts_token);
-            if let (Some(t), Some(m), Some(c)) = (t, m, c) {
-                return Ok(Keys { signing: SigningKey::from_bytes(&t), mine_token: m, contacts_token: c });
-            }
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "keys.json is damaged"));
+        if let Some(keys) = Keys::from_file(dir)? {
+            return Ok(keys);
         }
-        let keys = Keys { signing: SigningKey::from_bytes(&random32()), mine_token: random32(), contacts_token: random32() };
+        let keys = Keys::generate();
         keys.save(dir)?;
         Ok(keys)
     }
 
-    fn save(&self, dir: &Path) -> std::io::Result<()> {
-        let stored = Stored {
+    pub fn generate() -> Keys {
+        Keys { signing: SigningKey::from_bytes(&random32()), mine_token: random32(), contacts_token: random32() }
+    }
+
+    /// The keys in `dir/keys.json`, if the file exists.
+    pub fn from_file(dir: &Path) -> std::io::Result<Option<Keys>> {
+        match store::read_json::<Stored>(&dir.join(KEYS_FILE))? {
+            Some(stored) => Keys::from_stored(stored).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn from_stored(stored: Stored) -> std::io::Result<Keys> {
+        let t = store::unb64_32(&stored.transport);
+        let m = store::unb64_32(&stored.mine_token);
+        let c = store::unb64_32(&stored.contacts_token);
+        if let (Some(t), Some(m), Some(c)) = (t, m, c) {
+            return Ok(Keys { signing: SigningKey::from_bytes(&t), mine_token: m, contacts_token: c });
+        }
+        Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "stored keys are damaged"))
+    }
+
+    fn stored(&self) -> Stored {
+        Stored {
             v: 1,
             transport: store::b64(self.signing.as_bytes()),
             mine_token: store::b64(&self.mine_token),
             contacts_token: store::b64(&self.contacts_token),
-        };
-        store::write_json_private(&dir.join("keys.json"), &stored)
+        }
+    }
+
+    /// The keys as the JSON document kept in keys.json or the Secret Service.
+    pub fn to_json(&self) -> Vec<u8> {
+        serde_json::to_vec(&self.stored()).expect("keys JSON")
+    }
+
+    pub fn from_json(bytes: &[u8]) -> std::io::Result<Keys> {
+        let stored = serde_json::from_slice::<Stored>(bytes)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        Keys::from_stored(stored)
+    }
+
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        store::write_json_private(&dir.join(KEYS_FILE), &self.stored())
     }
 
     pub fn public(&self) -> [u8; 32] {

@@ -12,7 +12,7 @@ Summary:        Nearby trust, discovery and sessions for Nearby sharing and Beam
 # curve25519-dalek, subtle and ed25519 helpers BSD-3-Clause; unicode-ident with
 # Unicode-3.0; memchr Unlicense OR MIT; rustix and linux-raw-sys with
 # LLVM-exception; zerocopy BSD-2-Clause OR Apache-2.0 OR MIT.
-License:        Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND Unicode-3.0 AND (Unlicense OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT) AND (MIT OR Apache-2.0 OR Zlib) AND (Apache-2.0 OR ISC OR MIT)
+License:        Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND Unicode-3.0 AND (Unlicense OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT) AND (MIT OR Apache-2.0 OR Zlib) AND (Apache-2.0 OR ISC OR MIT) AND (MIT OR Apache-2.0 OR LGPL-2.1-or-later)
 URL:            https://gitlab.com/simplyluma/luma
 ExclusiveArch:  x86_64 aarch64
 # scripts/packages/build-luma-nearbyd-source.sh: the crate with every dependency
@@ -93,6 +93,9 @@ systemctl --no-reload --global preset luma-nearbyd.service >/dev/null 2>&1 || :
 %dir %{_datadir}/luma-nearbyd/routes
 
 %changelog
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Device keys in the Secret Service (oo7), migrated from keys.json
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.1
 - First release: the luma-nearbyd session service (ADR-059), org.projectluma.Nearby1
 - Ed25519 transport key, trust store, reach setting with the ten-minute revert
