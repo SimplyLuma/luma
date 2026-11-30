@@ -5,7 +5,7 @@
 
 Name:           luma-nearbyd
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Nearby trust, discovery and sessions for Nearby sharing and Beam
 # luma-nearbyd: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
 # MIT OR Apache-2.0; ring Apache-2.0 AND ISC; rustls-webpki and untrusted ISC;
@@ -93,7 +93,7 @@ systemctl --no-reload --global preset luma-nearbyd.service >/dev/null 2>&1 || :
 %dir %{_datadir}/luma-nearbyd/routes
 
 %changelog
-* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
 - Device keys in the Secret Service (oo7), migrated from keys.json
 
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.1
